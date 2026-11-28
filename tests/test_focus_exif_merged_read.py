@@ -320,3 +320,52 @@ def test_merged_tags_is_deduped_superset():
     ):
         for tag in group:
             assert tag in det.MERGED_TAGS
+
+
+# --------------------------------------------------------------------------
+# 6. 外部修改后缓存过期 / stale after an outside edit (follow-up to PR #174)
+# --------------------------------------------------------------------------
+
+def test_external_edit_with_new_mtime_forces_reread(sample_raw, fake_manager):
+    """
+    文件被其他软件（如 Lightroom）改写、修改时间变了：不能再返回缓存里的旧值。
+
+    缓存在整个应用进程里有效，失效钩子只覆盖本程序自己的写入；外部改写没有任何
+    通知，只能靠文件签名（修改时间 + 大小）判断。
+    An outside edit sends no invalidation, so the file signature must expire the entry.
+    """
+    mgr = fake_manager({"Title": "旧标题"})
+    det = FocusPointDetector()
+    assert det.read_exif(sample_raw, ["Title"]) == {"Title": "旧标题"}
+
+    mgr.payload = {"Title": "新标题"}
+    st = os.stat(sample_raw)
+    os.utime(sample_raw, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+
+    assert det.read_exif(sample_raw, ["Title"]) == {"Title": "新标题"}
+    assert len(mgr.calls) == 2
+
+
+def test_external_edit_with_same_mtime_but_new_size_forces_reread(sample_raw, fake_manager):
+    """修改时间被保留（exiftool -P 之类）但大小变了，同样要重读。"""
+    mgr = fake_manager({"City": "Perth"})
+    det = FocusPointDetector()
+    det.read_exif(sample_raw, ["City"])
+
+    st = os.stat(sample_raw)
+    with open(sample_raw, "ab") as fh:
+        fh.write(b"\x00" * 64)
+    os.utime(sample_raw, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+    mgr.payload = {"City": "Adelaide"}
+    assert det.read_exif(sample_raw, ["City"]) == {"City": "Adelaide"}
+    assert len(mgr.calls) == 2
+
+
+def test_unchanged_file_still_hits_cache(sample_raw, fake_manager):
+    """文件没变时仍然只读一次（签名校验不能把缓存变成摆设）。"""
+    mgr = fake_manager({"Make": "NIKON CORPORATION"})
+    det = FocusPointDetector()
+    for _ in range(3):
+        assert det.read_exif(sample_raw, ["Make"]) == {"Make": "NIKON CORPORATION"}
+    assert len(mgr.calls) == 1

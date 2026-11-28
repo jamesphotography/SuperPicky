@@ -86,9 +86,19 @@ FALLBACK_FRAME_BYTES: int = 172 * 1024 * 1024
 # Share of available memory decoding may use; 20% stays free for the models, TOPIQ and the OS.
 DECODE_MEMORY_SHARE: float = 0.80
 
-# 解码线程下限：再小的机器也至少两条，否则并行解码形同虚设（用户明确要求）。
-# Lower bound for decoders: even tiny machines get two, or parallel decode is pointless.
-MIN_DECODE_WORKERS: int = 2
+# 解码线程下限：1。SUPERPICKY_DECODE_PREFETCH_DEPTH=1 是给内存紧张机器的退路，必须真的
+# 只开 1 条；内存极紧时也允许缩到 1 条（PR #174 跟进，原为 2）。
+# Lower bound for decoders: 1. An explicit request for one decoder is the escape hatch
+# for low-memory machines and must be honoured (follow-up to PR #174; was 2).
+MIN_DECODE_WORKERS: int = 1
+
+# 各设备的默认解码线程数。MPS（Apple Silicon）实测瓶颈在 GPU 推理：440 张 Z9 NEF 上 4 条与
+# 2 条耗时相同（127.6s / 127.9s），4 条多占约 300MB，因此默认 2 条；CUDA / CPU 沿用作者在
+# Windows 上的实测拐点 4 条。
+# Default decoder count per device. On MPS the GPU is the bottleneck (4 vs 2 decoders: same
+# time, ~300MB more memory), so it defaults to 2; CUDA/CPU keep the measured knee of 4.
+DEFAULT_DECODE_WORKERS_MPS: int = 2
+DEFAULT_DECODE_WORKERS_OTHER: int = 4
 
 # 硬上限：任何环境变量都不能突破，防止把线程数当作无成本旋钮。
 # Hard caps no environment variable may exceed.
@@ -550,6 +560,26 @@ class InflightByteBudget:
             }
 
 
+def default_decode_workers(device_type: str, cpu_count: Optional[int]) -> int:
+    """
+    按推理设备给出默认解码线程数（尚未经过内存约束）。
+
+    参数:
+    device_type (str): get_best_device().type，如 "mps" / "cuda" / "cpu"
+    cpu_count (Optional[int]): os.cpu_count() 的结果，None 表示未知
+
+    返回:
+    int: 默认线程数，不超过逻辑核心数；核心数未知时为 1
+
+    Default decoder count for the inference device, before memory limits: 2 on MPS,
+    4 elsewhere, never above the logical core count (1 when the count is unknown).
+    """
+    cores = int(cpu_count) if cpu_count else 1
+    wanted = (DEFAULT_DECODE_WORKERS_MPS if str(device_type).lower() == "mps"
+              else DEFAULT_DECODE_WORKERS_OTHER)
+    return max(1, min(wanted, cores))
+
+
 def clamp_prefetch_workers(
     requested: int,
     per_frame_bytes: int = FALLBACK_FRAME_BYTES,
@@ -563,12 +593,12 @@ def clamp_prefetch_workers(
 
     线程数只是解码并行的上限；真正决定能同时解几张的是 InflightByteBudget 的字节额度。
     这里仍按内存给一个上限，是为了在小内存机器上连线程栈与调度都不必开满，同时保证任何
-    情况下都不低于 MIN_DECODE_WORKERS（用户要求：最少 2 条解码线程）。
+    情况下都不低于 MIN_DECODE_WORKERS（1 条，见常量说明）。
 
     The thread count is only the ceiling of decode parallelism; how many frames really run
     concurrently is decided by InflightByteBudget. The memory-derived ceiling still matters
     on small machines (no point spawning threads that all block), and it never drops below
-    MIN_DECODE_WORKERS (per the user: at least two decoders).
+    MIN_DECODE_WORKERS (one decoder, see the constant).
 
     解码期间的瞬时缓冲约为一个完整数组，因此在途一帧按 per_frame_bytes x 2 记账；这与
     InflightByteBudget._estimate_locked() 的口径一致，两处不能各写一套。

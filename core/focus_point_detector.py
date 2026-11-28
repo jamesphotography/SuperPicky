@@ -741,7 +741,7 @@ class FocusPointDetector:
         __init__ via object.__new__, so cache state is always initialised here.
         """
         if getattr(self, "_exif_cache", None) is None:
-            self._exif_cache: "OrderedDict[str, dict]" = OrderedDict()
+            self._exif_cache: "OrderedDict[str, Tuple[Tuple[int, int], dict]]" = OrderedDict()
             self._exif_cache_lock = threading.RLock()
 
     def invalidate_cache(self, file_path: Optional[str] = None) -> None:
@@ -776,6 +776,26 @@ class FocusPointDetector:
         """
         return os.path.normcase(os.path.abspath(file_path))
 
+    @staticmethod
+    def _file_signature(file_path: str) -> Optional[Tuple[int, int]]:
+        """
+        文件签名：(修改时间纳秒, 字节数)，用来判断缓存条目是否已被外部改写。
+
+        参数:
+        file_path (str): 文件路径
+
+        返回:
+        Optional[Tuple[int, int]]: 签名；stat 失败返回 None（调用方据此不缓存）
+
+        File signature (mtime in ns, size) used to detect outside edits; None when
+        the file cannot be stat'ed, in which case the caller does not cache.
+        """
+        try:
+            st = os.stat(file_path)
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size)
+
     def _read_merged_exif(self, file_path: str) -> Optional[dict]:
         """
         读取合并超集（带缓存）。
@@ -792,11 +812,22 @@ class FocusPointDetector:
         """
         self._ensure_cache()
         key = self._cache_key(file_path)
+        # 文件签名（修改时间 + 大小）随条目一起存：缓存在整个应用进程里有效，失效钩子
+        # 只覆盖本程序自己的写入，Lightroom 等外部软件改写文件不会通知我们，只能靠签名
+        # 发现条目已过期（PR #174 跟进）。
+        # Store the file signature with the entry: invalidation hooks only cover our own
+        # writes, so an outside edit (e.g. Lightroom) is caught by the signature instead.
+        signature = self._file_signature(file_path)
         with self._exif_cache_lock:
             cached = self._exif_cache.get(key)
             if cached is not None:
-                self._exif_cache.move_to_end(key)
-                return dict(cached)
+                cached_signature, cached_data = cached
+                if signature is not None and cached_signature == signature:
+                    self._exif_cache.move_to_end(key)
+                    return dict(cached_data)
+                # 签名不符（或取不到）：丢掉旧条目，下面重读
+                # Signature mismatch (or unavailable): drop the entry and re-read
+                self._exif_cache.pop(key, None)
 
         manager = get_exiftool_manager()
         extra_args = ['-n', '-charset', 'utf8'] + [f'-{tag}' for tag in self.MERGED_TAGS]
@@ -805,9 +836,13 @@ class FocusPointDetector:
             # 读取失败或文件无任何标签：不写入缓存，避免把「暂时性失败」永久固化
             # Do not cache failures: a transient error would otherwise stick.
             return merged
+        if signature is None:
+            # 取不到签名就无法判断以后是否过期，宁可不缓存
+            # Without a signature staleness cannot be detected, so do not cache
+            return dict(merged)
 
         with self._exif_cache_lock:
-            self._exif_cache[key] = dict(merged)
+            self._exif_cache[key] = (signature, dict(merged))
             self._exif_cache.move_to_end(key)
             while len(self._exif_cache) > self._EXIF_CACHE_MAX_ENTRIES:
                 self._exif_cache.popitem(last=False)

@@ -143,7 +143,9 @@ def test_workers_shrink_under_memory_pressure():
     Decoding-time scratch doubles the charge, so 1GB leaves room for two frames only.
     """
     workers, limited = clamp_prefetch_workers(8, available_bytes=1 * GIB)
-    assert workers == MIN_DECODE_WORKERS
+    # 1GB x 80% / (172MB x 2) = 2 帧：按内存算出的值，不是下限（下限已改为 1，PR #174 跟进）
+    # 1GB x 80% / (172MB x 2) = 2 frames: the memory-derived value, not the floor (now 1)
+    assert workers == 2
     assert limited is True
 
 

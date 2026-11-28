@@ -47,6 +47,7 @@ from core.memory_budget import (
     available_memory_bytes,
     clamp_count,
     clamp_prefetch_workers,
+    default_decode_workers,
     clamp_queue_depth,
     MAX_EXIF_BATCH_SIZE,
     MAX_EXIF_QUEUE_BATCHES,
@@ -2085,7 +2086,10 @@ class PhotoProcessor:
         # Still shrunk by the logical core count so small machines keep their cores, and
         # overridable via SUPERPICKY_DECODE_PREFETCH_DEPTH (name kept from step 2). Index
         # handout and delivery order live in core.ordered_decode.OrderedDecodeGate.
-        decode_workers = max(1, min(4, os.cpu_count() or 1))
+        # PR #174 跟进：MPS 上默认 2 条（瓶颈在 GPU，4 条只多占内存），其余设备 4 条。
+        # Follow-up to PR #174: 2 decoders on MPS (GPU-bound), 4 elsewhere.
+        decode_workers = default_decode_workers(
+            'mps' if mps_available else 'other', os.cpu_count())
         env_decode_workers = os.getenv("SUPERPICKY_DECODE_PREFETCH_DEPTH", "").strip()
         if env_decode_workers.isdigit():
             decode_workers = max(1, int(env_decode_workers))
