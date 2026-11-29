@@ -1,3 +1,31 @@
+# SuperPicky 4.6.5 RC9
+
+**What's new since RC8:**
+
+- **Faster culling, especially on Windows.** Decoding, bird detection, keypoints and aesthetics now run
+  side by side instead of one after another, and the EXIF data for each photo is read once instead of
+  three times. The contributor measured about 11% faster culling on Windows with an NVIDIA GPU and about
+  39% faster on Windows without one (CPU only); on Apple silicon Macs speed is about the same as RC8 and
+  memory use is slightly lower. Ratings and all other results are the same as RC8. Thanks @yblpoi. (PR #174)
+- **Windows testers:** please compare a folder culled with RC8 and RC9 and tell us the total time from
+  the log, and whether culling ever stalls or uses much more memory.
+- This test build has no CUDA 13 installer; RTX 50 users can use the CPU build, which gains the most here.
+
+---
+
+# SuperPicky 4.6.5 RC9（中文）
+
+**相比 RC8 的变化：**
+
+- **选片更快，Windows 上尤其明显。** 解码、鸟检测、关键点和美学评分改为同时进行，不再一步等一步；每张照片的
+  EXIF 也从读三次改为读一次。贡献者实测：Windows + NVIDIA 显卡快约 11%，没有显卡（只用 CPU）快约 39%；
+  苹果芯片的 Mac 速度与 RC8 基本相同，内存略少。星级和其他选片结果与 RC8 完全一致。感谢 @yblpoi。（PR #174）
+- **Windows 用户请帮忙对比：** 同一个目录分别用 RC8 和 RC9 选片，告诉我们日志里的总耗时，以及有没有出现
+  卡住不动或内存明显变多的情况。
+- 本测试版不提供 CUDA 13 安装包，RTX 50 显卡请用 CPU 版，这次提速最多的正是 CPU 版。
+
+---
+
 # SuperPicky 4.6.5 RC8
 
 **What's new since RC7:**
