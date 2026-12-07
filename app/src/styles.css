@@ -33,6 +33,11 @@
   --color-label-green: #46a758;
   --color-label-blue: #3e7bfa;
   --color-label-purple: #8e4ec6;
+  --color-speed-red: #e5484d;
+  --color-speed-orange: #f76b15;
+  --color-speed-yellow: #f5c542;
+  --color-speed-green: #46a758;
+  --color-speed-blue: #3e7bfa;
 
   --font-sans: var(--font-ui);
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;

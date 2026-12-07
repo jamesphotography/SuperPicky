@@ -18,7 +18,8 @@
     "devHud": "显示性能数据",
     "scrollTest": "滚动测试",
     "showHidden": "显示隐藏文件夹",
-    "shortcutBar": "底部显示快捷键"
+    "shortcutBar": "底部显示快捷键",
+    "driveSpeed": "测量磁盘速度"
   },
   "empty": {
     "title": "打开一个文件夹开始选片",
@@ -126,5 +127,17 @@
     "unavailable": "不可用",
     "remove": "从列表中移除",
     "clear": "清空"
+  },
+  "drives": {
+    "speed": "读取速度 {{speed}}",
+    "latency": "打开延迟 {{ms}} ms",
+    "tested": "测于 {{ago}}",
+    "testing": "正在测速…",
+    "smallSample": "样本偏小，可能不准",
+    "noFile": "没有可用于测速的大文件",
+    "never": "尚未测速：用到这个盘时会自动测",
+    "solid": "固态盘",
+    "rotational": "机械盘或未知",
+    "network": "网络盘"
   }
 }

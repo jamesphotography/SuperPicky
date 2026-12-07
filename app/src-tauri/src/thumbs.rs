@@ -124,6 +124,11 @@ impl Thumbs {
         f.paths.get(idx as usize).cloned()
     }
 
+    /// Thumbnails are waiting to be generated.
+    pub fn busy(&self) -> bool {
+        !self.stack.lock().unwrap().is_empty()
+    }
+
     pub fn stats(&self) -> Stats {
         let mut s = *self.stats.lock().unwrap();
         s.queued = self.stack.lock().unwrap().len();

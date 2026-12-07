@@ -464,6 +464,11 @@ export default function App() {
                 label={t("settings.showHidden")}
               />
               <Switch
+                checked={settings.driveSpeed}
+                onChange={(driveSpeed) => updateSettings({ driveSpeed })}
+                label={t("settings.driveSpeed")}
+              />
+              <Switch
                 checked={settings.shortcutBar}
                 onChange={(shortcutBar) => updateSettings({ shortcutBar })}
                 label={t("settings.shortcutBar")}
@@ -489,7 +494,7 @@ export default function App() {
       <Workspace
         layout="lightroom"
         showSides={panels}
-        left={<FolderPanel showHidden={settings.showHidden} current={folder?.root ?? null} onOpen={(p) => void load(p, recursive)} />}
+        left={<FolderPanel showHidden={settings.showHidden} driveSpeed={settings.driveSpeed} current={folder?.root ?? null} onOpen={(p) => void load(p, recursive)} />}
         center={
           folder && view === "compare" && cmp ? (
             <div className="flex h-full flex-col">

@@ -19,6 +19,8 @@ export interface FolderNode {
   hasChildren: boolean;
   imageCount: number;
   countCapped: boolean;
+  /** False when listed light (slow drive): count unknown, hasChildren a guess. */
+  counted: boolean;
 }
 
 export interface FileInfo {
@@ -74,8 +76,19 @@ export const thumbUrl = (generation: number, idx: number, attempt: number) =>
   convertFileSrc(`${generation}-${idx}`, "thumb") + (attempt ? `?r=${attempt}` : "");
 
 export const folderRoots = (showHidden: boolean) => invoke<FolderNode[]>("folder_roots", { showHidden });
-export const listFolders = (path: string, showHidden: boolean) =>
-  invoke<FolderNode[]>("list_folders", { path, showHidden });
+export const listFolders = (path: string, showHidden: boolean, light: boolean) =>
+  invoke<FolderNode[]>("list_folders", { path, showHidden, light });
+export const countFolder = (path: string, showHidden: boolean) => invoke<FolderNode>("count_folder", { path, showHidden });
+/** Backend drive-speed event (`drive-speed`). */
+export interface DriveEvent {
+  root: string;
+  state: "testing" | "done" | "noFile" | "failed";
+  medium: "solid" | "rotational" | "network" | null;
+  sample: { mbps: number; latencyMs: number; bytes: number; smallSample: boolean } | null;
+  testedAt: number;
+}
+export const drivesStartup = (roots: { path: string; kind: FolderKind }[]) => invoke<void>("drives_startup", { roots });
+export const driveTouch = (root: string, kind: FolderKind, hint: string) => invoke<void>("drive_touch", { root, kind, hint });
 export const existingDirs = (paths: string[]) => invoke<boolean[]>("existing_dirs", { paths });
 export const fileInfo = (generation: number, index: number) =>
   invoke<FileInfo>("file_info", { generation, index });

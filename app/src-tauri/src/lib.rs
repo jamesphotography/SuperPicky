@@ -1,3 +1,4 @@
+mod drives;
 mod folders;
 mod marks;
 mod previews;
@@ -91,9 +92,30 @@ async fn existing_dirs(paths: Vec<String>) -> Result<Vec<bool>, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Measures the solid-state drives among the tree's roots (in the background).
 #[tauri::command]
-async fn list_folders(path: String, show_hidden: bool) -> Result<Vec<folders::FolderNode>, String> {
-    tauri::async_runtime::spawn_blocking(move || folders::children(std::path::Path::new(&path), show_hidden))
+fn drives_startup(roots: Vec<drives::DriveRoot>, drives: State<'_, Arc<drives::Drives>>) {
+    drives.startup(roots);
+}
+
+/// The user is browsing `hint` on drive `root`: it is awake, measure it soon.
+#[tauri::command]
+fn drive_touch(root: String, kind: folders::Kind, hint: String, drives: State<'_, Arc<drives::Drives>>) {
+    drives.touch(root, kind, hint);
+}
+
+/// Counts one folder's images (a folder opened on a slow drive, listed light).
+#[tauri::command]
+async fn count_folder(path: String, show_hidden: bool) -> Result<folders::FolderNode, String> {
+    tauri::async_runtime::spawn_blocking(move || folders::count(std::path::Path::new(&path), show_hidden))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// `light`: slow drive, list names only (see `folders::children`).
+#[tauri::command]
+async fn list_folders(path: String, show_hidden: bool, light: bool) -> Result<Vec<folders::FolderNode>, String> {
+    tauri::async_runtime::spawn_blocking(move || folders::children(std::path::Path::new(&path), show_hidden, light))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
@@ -221,19 +243,25 @@ pub fn run() {
     let for_protocol = Arc::clone(&thumbs);
     let previews = Previews::new(Arc::clone(&thumbs));
     let previews_protocol = Arc::clone(&previews);
+    let thumbs_for_drives = Arc::clone(&thumbs);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(thumbs)
         .manage(previews)
         .manage(Arc::new(marks::Store::default()))
+        .setup(move |app| {
+            use tauri::Manager;
+            app.manage(drives::Drives::new(app.handle().clone(), thumbs_for_drives));
+            Ok(())
+        })
         .register_asynchronous_uri_scheme_protocol("thumb", move |_ctx, request, responder| {
             for_protocol.handle(request, responder);
         })
         .register_asynchronous_uri_scheme_protocol("preview", move |_ctx, request, responder| {
             previews_protocol.handle(request, responder);
         })
-        .invoke_handler(tauri::generate_handler![open_folder, set_visible, thumb_stats, initial_folder, report, folder_roots, list_folders, file_info, load_marks, save_mark, set_preview_wanted, existing_dirs])
+        .invoke_handler(tauri::generate_handler![open_folder, set_visible, thumb_stats, initial_folder, report, folder_roots, list_folders, file_info, load_marks, save_mark, set_preview_wanted, existing_dirs, drives_startup, drive_touch, count_folder])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

@@ -19,7 +19,8 @@
     "devHud": "Show performance data",
     "scrollTest": "Scroll test",
     "showHidden": "Show hidden folders",
-    "shortcutBar": "Show shortcuts at the bottom"
+    "shortcutBar": "Show shortcuts at the bottom",
+    "driveSpeed": "Measure drive speed"
   },
   "empty": {
     "title": "Open a folder to start culling",
@@ -133,5 +134,17 @@
     "unavailable": "Unavailable",
     "remove": "Remove from list",
     "clear": "Clear"
+  },
+  "drives": {
+    "speed": "Read speed {{speed}}",
+    "latency": "Open latency {{ms}} ms",
+    "tested": "Tested {{ago}}",
+    "testing": "Measuring…",
+    "smallSample": "Small sample, may be inaccurate",
+    "noFile": "No large file to measure with",
+    "never": "Not measured yet: measured when you use this drive",
+    "solid": "SSD",
+    "rotational": "Hard disk or unknown",
+    "network": "Network drive"
   }
 }

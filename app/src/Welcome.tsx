@@ -26,7 +26,7 @@ function parentPath(path: string) {
 }
 
 /** "3 分钟前", "yesterday", … in the UI language. */
-function useAgo() {
+export function useAgo() {
   const { i18n } = useTranslation();
   const fmt = new Intl.RelativeTimeFormat(i18n.language, { numeric: "auto" });
   return (t: number) => {

@@ -10,7 +10,7 @@
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::scanner::is_image_ext;
 
@@ -20,7 +20,7 @@ const MAX_COUNT: u32 = 5000;
 /// At most this many subfolders are returned per folder.
 const MAX_CHILDREN: usize = 2000;
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
     /// The startup disk.
@@ -47,6 +47,9 @@ pub struct FolderNode {
     /// Images directly inside (RAW and JPEG counted separately), capped.
     pub image_count: u32,
     pub count_capped: bool,
+    /// False when the folder was not read (slow drives): `image_count` is
+    /// unknown and `has_children` is just a guess.
+    pub counted: bool,
 }
 
 /// Dot names, plus whatever the OS marks hidden (macOS `chflags hidden`,
@@ -137,7 +140,11 @@ pub fn roots(show_hidden: bool) -> Vec<FolderNode> {
         sys.name = system_name;
         sys.has_children = true;
         out.push(sys);
-        out.extend(vols.iter().map(|(p, k)| node(p, Some(*k), show_hidden)));
+        // A network share is not read at startup: that could wake the NAS.
+        out.extend(vols.iter().map(|(p, k)| match k {
+            Kind::Network => light_node(p, Some(*k)),
+            _ => node(p, Some(*k), show_hidden),
+        }));
     }
     #[cfg(target_os = "windows")]
     for letter in b'A'..=b'Z' {
@@ -158,12 +165,19 @@ pub fn roots(show_hidden: bool) -> Vec<FolderNode> {
 
 /// Subfolders of `path`, sorted by name (case-insensitive). On macOS the
 /// system disk's list starts with the user's standard folders.
-pub fn children(path: &Path, show_hidden: bool) -> std::io::Result<Vec<FolderNode>> {
+///
+/// `light` (slow drives): only `path` itself is read. Reading every
+/// subfolder to count its images costs a round trip each, which on a NAS
+/// turned a 157-folder year into a 47 s wait.
+pub fn children(path: &Path, show_hidden: bool, light: bool) -> std::io::Result<Vec<FolderNode>> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(path)?
         .flatten()
+        .filter(|e| {
+            // The entry's type comes with the listing; only symlinks need a stat.
+            e.file_type().is_ok_and(|t| t.is_dir() || (t.is_symlink() && e.path().is_dir()))
+        })
         .filter(|e| show_hidden || !is_hidden(&e.file_name().to_string_lossy(), e.metadata().ok().as_ref()))
         .map(|e| e.path())
-        .filter(|p| p.is_dir())
         .take(MAX_CHILDREN)
         .collect();
     dirs.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
@@ -171,8 +185,27 @@ pub fn children(path: &Path, show_hidden: bool) -> std::io::Result<Vec<FolderNod
     if cfg!(target_os = "macos") && path == Path::new("/") {
         out = favourites(show_hidden);
     }
-    out.extend(dirs.iter().map(|p| node(p, None, show_hidden)));
+    out.extend(dirs.iter().map(|p| if light { light_node(p, None) } else { node(p, None, show_hidden) }));
     Ok(out)
+}
+
+/// One folder, counted (for a folder just opened on a slow drive).
+pub fn count(path: &Path, show_hidden: bool) -> FolderNode {
+    node(path, None, show_hidden)
+}
+
+/// A folder by name only, without reading it.
+fn light_node(path: &Path, kind: Option<Kind>) -> FolderNode {
+    let name = path.file_name().map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
+    FolderNode {
+        name,
+        path: path.to_string_lossy().into_owned(),
+        kind,
+        has_children: true,
+        image_count: 0,
+        count_capped: false,
+        counted: false,
+    }
 }
 
 fn node(path: &Path, kind: Option<Kind>, show_hidden: bool) -> FolderNode {
@@ -205,7 +238,7 @@ fn node(path: &Path, kind: Option<Kind>, show_hidden: bool) -> FolderNode {
             }
         }
     }
-    FolderNode { name, path: path.to_string_lossy().into_owned(), kind, has_children, image_count, count_capped }
+    FolderNode { name, path: path.to_string_lossy().into_owned(), kind, has_children, image_count, count_capped, counted: true }
 }
 
 #[cfg(target_os = "macos")]
@@ -233,5 +266,76 @@ mod mac {
         }
         let fstype = unsafe { CStr::from_ptr(st.f_fstypename.as_ptr()) }.to_string_lossy();
         Some(if matches!(fstype.as_ref(), "smbfs" | "afpfs" | "nfs" | "webdav") { Kind::Network } else { Kind::Volume })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Tmp(PathBuf);
+    impl Tmp {
+        fn new(name: &str) -> Self {
+            let p = std::env::temp_dir().join(format!("bv-folders-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            Tmp(p)
+        }
+        fn touch(&self, rel: &str) {
+            let p = self.0.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"").unwrap();
+        }
+    }
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn tree(name: &str) -> Tmp {
+        let t = Tmp::new(name);
+        t.touch("a/1.nef");
+        t.touch("a/2.jpg");
+        t.touch("a/deeper/3.nef");
+        std::fs::create_dir_all(t.0.join("empty")).unwrap();
+        t
+    }
+
+    #[test]
+    fn children_counts_images_on_fast_drives() {
+        let t = tree("full");
+        let kids = children(&t.0, false, false).unwrap();
+        let a = kids.iter().find(|n| n.name == "a").unwrap();
+        assert!(a.counted);
+        assert_eq!(a.image_count, 2);
+        assert!(a.has_children);
+        let empty = kids.iter().find(|n| n.name == "empty").unwrap();
+        assert!(empty.counted);
+        assert!(!empty.has_children);
+    }
+
+    #[test]
+    fn children_light_lists_names_without_reading_subfolders() {
+        let t = tree("light");
+        let kids = children(&t.0, false, true).unwrap();
+        let mut names: Vec<_> = kids.iter().map(|n| n.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["a", "empty"]);
+        for n in &kids {
+            assert!(!n.counted, "{} was read", n.name);
+            assert_eq!(n.image_count, 0);
+            // Unknown, so offer to expand; expanding an empty one shows nothing.
+            assert!(n.has_children);
+        }
+    }
+
+    #[test]
+    fn count_one_folder() {
+        let t = tree("one");
+        let n = count(&t.0.join("a"), false);
+        assert!(n.counted);
+        assert_eq!(n.image_count, 2);
+        assert!(n.has_children);
     }
 }

@@ -18,7 +18,8 @@
     "devHud": "顯示效能資料",
     "scrollTest": "捲動測試",
     "showHidden": "顯示隱藏資料夾",
-    "shortcutBar": "底部顯示快速鍵"
+    "shortcutBar": "底部顯示快速鍵",
+    "driveSpeed": "測量磁碟速度"
   },
   "empty": {
     "title": "開啟一個資料夾開始選片",
@@ -126,5 +127,17 @@
     "unavailable": "無法使用",
     "remove": "從列表中移除",
     "clear": "清除"
+  },
+  "drives": {
+    "speed": "讀取速度 {{speed}}",
+    "latency": "開啟延遲 {{ms}} ms",
+    "tested": "測於 {{ago}}",
+    "testing": "正在測速…",
+    "smallSample": "樣本偏小，可能不準",
+    "noFile": "沒有可用於測速的大檔案",
+    "never": "尚未測速：用到這個磁碟時會自動測",
+    "solid": "固態硬碟",
+    "rotational": "傳統硬碟或未知",
+    "network": "網路磁碟"
   }
 }

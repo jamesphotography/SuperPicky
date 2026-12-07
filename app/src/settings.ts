@@ -9,10 +9,12 @@ export interface Settings {
   showHidden: boolean;
   /** Bottom bar with the current view's shortcuts. */
   shortcutBar: boolean;
+  /** Measure drive read speed for the folder tree. */
+  driveSpeed: boolean;
 }
 
 const KEY = "bv.settings";
-const DEFAULTS: Settings = { theme: "dark", devHud: false, showHidden: false, shortcutBar: true };
+const DEFAULTS: Settings = { theme: "dark", devHud: false, showHidden: false, shortcutBar: true, driveSpeed: true };
 
 function load(): Settings {
   try {
