@@ -36,9 +36,10 @@ export function getMark(idx: number): Mark {
 }
 
 export function updateMark(idx: number, patch: Partial<Mark>) {
-  const prev = getMark(idx);
-  const next = { ...prev, ...patch };
-  if (next.rating === prev.rating && next.flag === prev.flag && next.label === prev.label) return;
+  const next = { ...getMark(idx), ...patch };
+  // Write even when nothing seems to change: the file may hold the same mark
+  // in a form other apps miss (xmp:Rating -1 reads as reject here, but
+  // Lightroom only knows xmpDM:pick), and saving normalises it.
   marks.set(idx, next);
   touched.add(idx);
   emit();
