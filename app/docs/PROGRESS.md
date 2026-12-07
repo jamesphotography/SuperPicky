@@ -1,11 +1,11 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-07（单张视图第一步完成，待用户手动试用）
+> 最后更新：2026-12-07（胶片条、目录树 Finder 化已提交）
 
 ---
 
-## 当前状态：M1 进行中（布局、XMP、单张视图已完成；下一步：用户试用单张视图 → 胶片条）
+## 当前状态：M1 进行中（布局、XMP、单张视图、胶片条、Finder 式目录树已完成）
 
 M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下方"以后再做"。
 
@@ -124,7 +124,7 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
 
 ---
 
-### 单张视图 Loupe（M1，2026-12-07，未提交）
+### 单张视图 Loupe（M1，2026-12-07，提交 02bd531，用户试用满意）
 - 后端 `src-tauri/src/previews.rs`：`preview://localhost/<generation>-<index>-<size>`，size 为设备像素长边（前端按 512 取整，最小 1024），0 = 全尺寸。独立 3 线程 LIFO 池（不排在网格缩略图后面），相同请求合并为一个任务，384 MB LRU；`set_preview_wanted(generation, indices)` 之外的排队任务回 503。
   - 方向为 1 且内嵌图不大于所需尺寸时，原样返回相机 JPEG（先过 `thumb::check_source` 的炸弹检查）；否则 `thumb::make_preview_oriented` 解码缩放并转正（解码缓冲上限 256 MB），质量 90。
 - `bv-preview/thumb.rs`：尺寸检查抽成 `checked_header`，新增 `check_source`、`make_preview_oriented`。
@@ -136,12 +136,28 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
 - App：G 网格 / E 单张 / 网格中 Enter 或双击格子进入单张 / Esc 返回网格；单张内 ←/→ 翻页，↑/↓ 不动；打星、标记照旧。工具栏"单张"已启用。
 - `BV_BENCH=1` 新增单张翻页计时；`BV_LOUPE=fit|full` 启动即进入单张（截图用，因为 osascript 没有发按键的权限）。
 - 实测（2026-10-26 文件夹，Z9 NEF，release）：连续快翻 p50 33 / p95 39 ms；按 300 ms 节奏翻（预取生效）p50 15 / p95 17 ms。截图确认适合窗口和 100% 显示正确、清晰。
-- **还没验证**：鼠标点击放大、拖动、光标样式需用户手动试（自动化发不了点击）；竖拍样片仍然没有。
+- 竖拍样片仍然没有。
+
+### 胶片条（M1，2026-12-07，已提交）
+- `src/Filmstrip.tsx`：单张视图下方，高 96 px，TanStack Virtual 横向虚拟化，正方形格子；当前张居中高亮，点击切换，竖向滚轮转成横向滚动。格子上显示星级、色标、旗标，排除的变暗。
+- 显示时由胶片条负责 `set_visible`（可见范围再加当前张前后 2 张）；F6 隐藏后改由 Loupe 自己报告（`ownsThumbRange`）。
+- `Grid.tsx` 抽出 `ThumbImage`（带取消重试的缩略图），网格和胶片条共用。
+- 实测：翻页 bench 连续快翻 p50 9 / p95 17 ms，按 300 ms 节奏 p50 14 ms；网格滚动仍 60 fps、0 掉帧。截图确认显示正确。
+
+### 目录树 Finder 化（M1，2026-12-07，已提交）
+- 用户反馈：看 Mac 上的图片或文稿目录要点很多层。现在按 Finder 的逻辑：
+  - 系统盘（`/Volumes` 里指向 `/` 的符号链接，名称取自它，如 "Macintosh HD"）排第一，路径为 `/`；展开后**先列出图片、影片、文稿、桌面、下载、主目录**，再列出 `/` 下的文件夹。这几个文件夹的名称跟随界面语言（图片/圖片/Pictures）。
+  - 其他卷：只显示真正的挂载点（`statfs` 的 `f_mntonname` 等于该路径），并跳过带 `MNT_DONTBROWSE` 标志的卷。Recovery、Time Machine 以及 `/Volumes` 里残留的普通目录都不显示。SMB/AFP/NFS/WebDAV 卷用服务器图标（`kind: network`）。
+  - Windows/Linux：用户文件夹放在顶层。
+- 隐藏文件夹：点开头的名称 + macOS `UF_HIDDEN` 标志（同 Finder，所以 `/` 下只剩 Applications/Library/System/Users）+ Windows hidden 属性。默认不显示，设置里有"显示隐藏文件夹"开关（`settings.showHidden`）；同时影响目录树和"包含子文件夹"递归扫描（`scanner::list` 的 `show_hidden`，打开的文件夹本身即使是隐藏的也照常列出）。
+- `FolderNode.kind`：system/volume/network/home/pictures/movies/documents/desktop/downloads，前端据此选图标和译名。同一文件夹可能出现两次（系统盘下的"图片"和主目录下的 Pictures），所以行的 key 用树中位置。
+- 新增 `libc`（仅 macOS）。`folder_roots` 改为 async（网络卷 stat 可能慢）。
+- 测试：scanner 新增隐藏文件夹测试；截图确认系统盘展开和卷列表正确。
 
 ## 下一步
 
-1. 用户试用单张视图，按反馈调整，然后提交。
-2. M1 单张视图第二步：底部胶片条（Lightroom 式）。
+1. 和用户商量下一步。
+2. 之后可选：对比视图（C）、磁盘缓存 + SQLite、CR3/RAF 的 EXIF（见下）。
 
 ## 以后再做
 

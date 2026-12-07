@@ -17,7 +17,8 @@
     "themeDark": "Dark",
     "themeGrey": "Grey",
     "devHud": "Show performance data",
-    "scrollTest": "Scroll test"
+    "scrollTest": "Scroll test",
+    "showHidden": "Show hidden folders"
   },
   "empty": {
     "title": "Open a folder to start culling",
@@ -36,7 +37,12 @@
     "compare": "Compare"
   },
   "folders": {
-    "title": "Folders"
+    "title": "Folders",
+    "pictures": "Pictures",
+    "movies": "Movies",
+    "documents": "Documents",
+    "desktop": "Desktop",
+    "downloads": "Downloads"
   },
   "grid": {
     "items_one": "{{count}} item",

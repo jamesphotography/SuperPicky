@@ -1,6 +1,13 @@
 //! Folder tree for the left panel: roots (volumes) and lazily listed
 //! subfolders. Only directory entries are read, never file contents.
+//!
+//! Finder-like on macOS: the system disk comes first and opens onto the
+//! user's Pictures, Movies, Documents, … before the disk's own folders;
+//! volumes Finder hides (Recovery, Time Machine, anything mounted
+//! `nobrowse`) are left out, and so are folders Finder hides (dot names and
+//! the `hidden` flag) unless the user asks for hidden folders.
 
+use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -13,70 +20,153 @@ const MAX_COUNT: u32 = 5000;
 /// At most this many subfolders are returned per folder.
 const MAX_CHILDREN: usize = 2000;
 
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    /// The startup disk.
+    System,
+    Volume,
+    /// SMB / AFP / NFS / WebDAV share.
+    Network,
+    Home,
+    Pictures,
+    Movies,
+    Documents,
+    Desktop,
+    Downloads,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderNode {
     pub name: String,
     pub path: String,
+    /// Set for disks and the user's standard folders (icon and translated name).
+    pub kind: Option<Kind>,
     pub has_children: bool,
     /// Images directly inside (RAW and JPEG counted separately), capped.
     pub image_count: u32,
     pub count_capped: bool,
 }
 
-/// Top-level places: mounted volumes, plus the user's Pictures folder.
-pub fn roots() -> Vec<FolderNode> {
+/// Dot names, plus whatever the OS marks hidden (macOS `chflags hidden`,
+/// Windows' hidden attribute). `meta` must not follow symlinks.
+pub fn is_hidden(name: &str, meta: Option<&Metadata>) -> bool {
+    if name.starts_with('.') {
+        return true;
+    }
+    let Some(_m) = meta else { return false };
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        const UF_HIDDEN: u32 = 0x8000;
+        if _m.st_flags() & UF_HIDDEN != 0 {
+            return true;
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        if _m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
+}
+
+/// The user's standard folders that exist, Finder's order.
+fn favourites(show_hidden: bool) -> Vec<FolderNode> {
+    let Some(home) = home() else { return Vec::new() };
+    let mut out: Vec<FolderNode> = [
+        ("Pictures", Kind::Pictures),
+        ("Movies", Kind::Movies),
+        ("Documents", Kind::Documents),
+        ("Desktop", Kind::Desktop),
+        ("Downloads", Kind::Downloads),
+    ]
+    .into_iter()
+    .filter_map(|(dir, kind)| {
+        let p = home.join(dir);
+        p.is_dir().then(|| node(&p, Some(kind), show_hidden))
+    })
+    .collect();
+    out.push(node(&home, Some(Kind::Home), show_hidden));
+    out
+}
+
+/// Top-level places: the system disk, then other mounted volumes.
+pub fn roots(show_hidden: bool) -> Vec<FolderNode> {
     let mut out = Vec::new();
     #[cfg(target_os = "macos")]
-    if let Ok(rd) = std::fs::read_dir("/Volumes") {
-        let mut vols: Vec<PathBuf> = rd
-            .flatten()
-            .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-            .map(|e| e.path())
-            .filter(|p| p.is_dir())
-            .collect();
-        vols.sort();
-        out.extend(vols.iter().filter_map(|p| node(p)));
+    {
+        let mut system_name = "Macintosh HD".to_string();
+        let mut vols: Vec<(PathBuf, Kind)> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir("/Volumes") {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let p = e.path();
+                // The startup disk appears as a symlink to "/".
+                if std::fs::canonicalize(&p).is_ok_and(|c| c == Path::new("/")) {
+                    system_name = name;
+                    continue;
+                }
+                if let Some(kind) = mac::browsable_mount(&p) {
+                    vols.push((p, kind));
+                }
+            }
+        }
+        vols.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut sys = node(Path::new("/"), Some(Kind::System), show_hidden);
+        sys.name = system_name;
+        sys.has_children = true;
+        out.push(sys);
+        out.extend(vols.iter().map(|(p, k)| node(p, Some(*k), show_hidden)));
     }
     #[cfg(target_os = "windows")]
     for letter in b'A'..=b'Z' {
         let p = PathBuf::from(format!("{}:\\", letter as char));
-        if p.is_dir()
-            && let Some(mut n) = node(&p)
-        {
+        if p.is_dir() {
+            let mut n = node(&p, Some(Kind::Volume), show_hidden);
             n.name = format!("{}:", letter as char);
             out.push(n);
         }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
-    if let Some(n) = node(Path::new("/")) {
-        out.push(n);
-    }
-    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-        let pictures = Path::new(&home).join("Pictures");
-        if pictures.is_dir()
-            && let Some(n) = node(&pictures)
-        {
-            out.push(n);
-        }
-    }
+    out.push(node(Path::new("/"), Some(Kind::System), show_hidden));
+    // Elsewhere the user's folders sit at the top level.
+    #[cfg(not(target_os = "macos"))]
+    out.splice(0..0, favourites(show_hidden));
     out
 }
 
-/// Subfolders of `path`, sorted by name (case-insensitive).
-pub fn children(path: &Path) -> std::io::Result<Vec<FolderNode>> {
+/// Subfolders of `path`, sorted by name (case-insensitive). On macOS the
+/// system disk's list starts with the user's standard folders.
+pub fn children(path: &Path, show_hidden: bool) -> std::io::Result<Vec<FolderNode>> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(path)?
         .flatten()
-        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+        .filter(|e| show_hidden || !is_hidden(&e.file_name().to_string_lossy(), e.metadata().ok().as_ref()))
         .map(|e| e.path())
         .filter(|p| p.is_dir())
         .take(MAX_CHILDREN)
         .collect();
     dirs.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
-    Ok(dirs.iter().filter_map(|p| node(p)).collect())
+    let mut out = Vec::new();
+    if cfg!(target_os = "macos") && path == Path::new("/") {
+        out = favourites(show_hidden);
+    }
+    out.extend(dirs.iter().map(|p| node(p, None, show_hidden)));
+    Ok(out)
 }
 
-fn node(path: &Path) -> Option<FolderNode> {
+fn node(path: &Path, kind: Option<Kind>, show_hidden: bool) -> FolderNode {
     let name = path.file_name().map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
     let mut has_children = false;
     let mut image_count = 0u32;
@@ -92,11 +182,13 @@ fn node(path: &Path) -> Option<FolderNode> {
             let fname = e.file_name();
             let fname = fname.to_string_lossy();
             if fname.starts_with('.') {
-                continue;
+                continue; // dotfiles and `._*` AppleDouble files: never images
             }
             let Ok(ft) = e.file_type() else { continue };
             if ft.is_dir() || (ft.is_symlink() && e.path().is_dir()) {
-                has_children = true;
+                if !has_children && (show_hidden || !is_hidden(&fname, e.metadata().ok().as_ref())) {
+                    has_children = true;
+                }
             } else if let Some((_, ext)) = fname.rsplit_once('.')
                 && is_image_ext(&ext.to_ascii_lowercase())
             {
@@ -104,5 +196,33 @@ fn node(path: &Path) -> Option<FolderNode> {
             }
         }
     }
-    Some(FolderNode { name, path: path.to_string_lossy().into_owned(), has_children, image_count, count_capped })
+    FolderNode { name, path: path.to_string_lossy().into_owned(), kind, has_children, image_count, count_capped }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::ffi::{CStr, CString};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    use super::Kind;
+
+    /// `Some` if `path` is itself a mount point Finder would show (not
+    /// `nobrowse`, which covers Recovery and Time Machine volumes). Leftover
+    /// plain folders in /Volumes are not mount points and are skipped.
+    pub fn browsable_mount(path: &Path) -> Option<Kind> {
+        let c = CString::new(path.as_os_str().as_bytes()).ok()?;
+        let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+        // SAFETY: `c` is a valid C string and `st` a properly sized buffer.
+        if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
+            return None;
+        }
+        // SAFETY: statfs fills both fields with NUL-terminated strings.
+        let on = unsafe { CStr::from_ptr(st.f_mntonname.as_ptr()) };
+        if on.to_bytes() != path.as_os_str().as_bytes() || st.f_flags & libc::MNT_DONTBROWSE as u32 != 0 {
+            return None;
+        }
+        let fstype = unsafe { CStr::from_ptr(st.f_fstypename.as_ptr()) }.to_string_lossy();
+        Some(if matches!(fstype.as_ref(), "smbfs" | "afpfs" | "nfs" | "webdav") { Kind::Network } else { Kind::Volume })
+    }
 }

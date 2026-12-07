@@ -5,10 +5,12 @@ export type Theme = "dark" | "grey";
 export interface Settings {
   theme: Theme;
   devHud: boolean;
+  /** Show dot folders and folders the OS marks hidden (tree and subfolder scans). */
+  showHidden: boolean;
 }
 
 const KEY = "bv.settings";
-const DEFAULTS: Settings = { theme: "dark", devHud: false };
+const DEFAULTS: Settings = { theme: "dark", devHud: false, showHidden: false };
 
 function load(): Settings {
   try {
@@ -21,6 +23,8 @@ function load(): Settings {
 let current = load();
 const listeners = new Set<() => void>();
 document.documentElement.dataset.theme = current.theme;
+
+export const getSettings = (): Settings => current;
 
 export function updateSettings(patch: Partial<Settings>) {
   current = { ...current, ...patch };

@@ -1,10 +1,40 @@
-import { memo, useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Folder, FolderOpen, HardDrive } from "lucide-react";
+import {
+  ChevronRight,
+  Clapperboard,
+  Download,
+  FileText,
+  Folder,
+  FolderOpen,
+  HardDrive,
+  House,
+  Image,
+  Monitor,
+  Server,
+  type LucideIcon,
+} from "lucide-react";
 import clsx from "clsx";
-import { folderRoots, listFolders, type FolderNode } from "../api";
+import { folderRoots, listFolders, type FolderKind, type FolderNode } from "../api";
+
+const KIND_ICONS: Record<FolderKind, LucideIcon> = {
+  system: HardDrive,
+  volume: HardDrive,
+  network: Server,
+  home: House,
+  pictures: Image,
+  movies: Clapperboard,
+  documents: FileText,
+  desktop: Monitor,
+  downloads: Download,
+};
+
+/** Standard folders get the system's translated name (Finder shows 图片, not Pictures). */
+const TRANSLATED: ReadonlySet<FolderKind> = new Set(["pictures", "movies", "documents", "desktop", "downloads"]);
 
 interface Props {
+  /** Show hidden folders (setting). */
+  showHidden: boolean;
   /** The folder shown in the grid; highlighted and revealed in the tree. */
   current: string | null;
   onOpen: (path: string) => void;
@@ -17,21 +47,34 @@ function within(path: string, dir: string) {
   return path.startsWith(d);
 }
 
-export function FolderPanel({ current, onOpen }: Props) {
+export function FolderPanel({ showHidden, current, onOpen }: Props) {
   const { t } = useTranslation();
   const [roots, setRoots] = useState<FolderNode[]>([]);
   const [children, setChildren] = useState<Map<string, FolderNode[]>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
-  useEffect(() => {
-    void folderRoots().then(setRoots);
-  }, []);
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
 
-  const load = useCallback(async (path: string) => {
-    const kids = await listFolders(path).catch(() => [] as FolderNode[]);
-    setChildren((m) => new Map(m).set(path, kids));
-    return kids;
-  }, []);
+  const load = useCallback(
+    async (path: string) => {
+      const kids = await listFolders(path, showHidden).catch(() => [] as FolderNode[]);
+      setChildren((m) => new Map(m).set(path, kids));
+      return kids;
+    },
+    [showHidden],
+  );
+
+  // (Re)list everything open when the hidden-folder setting changes.
+  useEffect(() => {
+    let live = true;
+    void folderRoots(showHidden).then((r) => live && setRoots(r));
+    setChildren(new Map());
+    for (const path of expandedRef.current) void load(path);
+    return () => {
+      live = false;
+    };
+  }, [showHidden, load]);
 
   const toggle = useCallback(
     (node: FolderNode) => {
@@ -64,25 +107,27 @@ export function FolderPanel({ current, onOpen }: Props) {
     };
   }, [current, roots, load]);
 
-  const rows: { node: FolderNode; depth: number; isRoot: boolean }[] = [];
-  const walk = (nodes: FolderNode[], depth: number) => {
+  // A folder can appear twice (Pictures under the system disk and under the
+  // home folder), so rows are keyed by their position in the tree.
+  const rows: { key: string; node: FolderNode; depth: number }[] = [];
+  const walk = (nodes: FolderNode[], depth: number, parent: string) => {
     for (const node of nodes) {
-      rows.push({ node, depth, isRoot: depth === 0 });
-      if (expanded.has(node.path)) walk(children.get(node.path) ?? [], depth + 1);
+      const key = `${parent}\u0000${node.path}`;
+      rows.push({ key, node, depth });
+      if (expanded.has(node.path) && depth < 64) walk(children.get(node.path) ?? [], depth + 1, key);
     }
   };
-  walk(roots, 0);
+  walk(roots, 0, "");
 
   return (
     <div className="flex h-full flex-col">
       <div className="px-3 pt-3 pb-1.5 text-xs font-semibold tracking-wide text-text-tertiary">{t("folders.title")}</div>
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2" role="tree" aria-label={t("folders.title")}>
-        {rows.map(({ node, depth, isRoot }) => (
+        {rows.map(({ key, node, depth }) => (
           <FolderRow
-            key={node.path}
+            key={key}
             node={node}
             depth={depth}
-            isRoot={isRoot}
             open={expanded.has(node.path)}
             active={node.path === current}
             onToggle={toggle}
@@ -97,15 +142,16 @@ export function FolderPanel({ current, onOpen }: Props) {
 interface RowProps {
   node: FolderNode;
   depth: number;
-  isRoot: boolean;
   open: boolean;
   active: boolean;
   onToggle: (n: FolderNode) => void;
   onOpen: (path: string) => void;
 }
 
-const FolderRow = memo(function FolderRow({ node, depth, isRoot, open, active, onToggle, onOpen }: RowProps) {
-  const Icon = isRoot ? HardDrive : open ? FolderOpen : Folder;
+const FolderRow = memo(function FolderRow({ node, depth, open, active, onToggle, onOpen }: RowProps) {
+  const { t } = useTranslation();
+  const Icon = node.kind ? KIND_ICONS[node.kind] : open ? FolderOpen : Folder;
+  const name = node.kind && TRANSLATED.has(node.kind) ? t(`folders.${node.kind}`) : node.name;
   const count = node.imageCount > 0 ? `${node.imageCount.toLocaleString()}${node.countCapped ? "+" : ""}` : "";
   return (
     <div
@@ -134,7 +180,7 @@ const FolderRow = memo(function FolderRow({ node, depth, isRoot, open, active, o
         <ChevronRight size={13} className={clsx("transition-transform duration-150", open && "rotate-90")} />
       </button>
       <Icon size={15} strokeWidth={1.75} className="shrink-0" />
-      <span className="min-w-0 flex-1 truncate">{node.name}</span>
+      <span className="min-w-0 flex-1 truncate">{name}</span>
       <span className="tabular shrink-0 text-xs text-text-tertiary">{count}</span>
     </div>
   );

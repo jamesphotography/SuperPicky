@@ -16,7 +16,8 @@
     "themeDark": "深色",
     "themeGrey": "中灰",
     "devHud": "顯示效能資料",
-    "scrollTest": "捲動測試"
+    "scrollTest": "捲動測試",
+    "showHidden": "顯示隱藏資料夾"
   },
   "empty": {
     "title": "開啟一個資料夾開始選片",
@@ -35,7 +36,12 @@
     "compare": "比較"
   },
   "folders": {
-    "title": "資料夾"
+    "title": "資料夾",
+    "pictures": "圖片",
+    "movies": "影片",
+    "documents": "文件",
+    "desktop": "桌面",
+    "downloads": "下載"
   },
   "grid": {
     "items_other": "{{count}} 項",

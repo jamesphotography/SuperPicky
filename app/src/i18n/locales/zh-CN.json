@@ -16,7 +16,8 @@
     "themeDark": "深色",
     "themeGrey": "中灰",
     "devHud": "显示性能数据",
-    "scrollTest": "滚动测试"
+    "scrollTest": "滚动测试",
+    "showHidden": "显示隐藏文件夹"
   },
   "empty": {
     "title": "打开一个文件夹开始选片",
@@ -35,7 +36,12 @@
     "compare": "对比"
   },
   "folders": {
-    "title": "文件夹"
+    "title": "文件夹",
+    "pictures": "图片",
+    "movies": "影片",
+    "documents": "文稿",
+    "desktop": "桌面",
+    "downloads": "下载"
   },
   "grid": {
     "items_other": "{{count}} 项",

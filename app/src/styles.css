@@ -264,3 +264,70 @@
 .label-green { background: var(--color-label-green); }
 .label-blue { background: var(--color-label-blue); }
 .label-purple { background: var(--color-label-purple); }
+
+/* --- Filmstrip (under the loupe) --- */
+
+.film-cell {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  padding: 4px 2px;
+  contain: strict;
+}
+
+.film-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  overflow: hidden;
+  cursor: pointer;
+}
+.film-cell:hover .film-card {
+  background: var(--color-card-active);
+}
+.film-card.selected {
+  background: var(--color-card-active);
+  box-shadow: inset 0 0 0 2px var(--color-accent);
+}
+.film-card img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 2px;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.film-card img.loaded {
+  opacity: 1;
+}
+.film-card.rejected img.loaded {
+  opacity: 0.35;
+}
+
+.film-marks {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgb(0 0 0 / 0.55);
+  font-size: 9px;
+  line-height: 13px;
+}
+
+.film-flag {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  filter: drop-shadow(0 0 2px rgb(0 0 0 / 0.8));
+}

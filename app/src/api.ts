@@ -9,9 +9,13 @@ export interface Entry {
   sidecars: string[];
 }
 
+export type FolderKind = "system" | "volume" | "network" | "home" | "pictures" | "movies" | "documents" | "desktop" | "downloads";
+
 export interface FolderNode {
   name: string;
   path: string;
+  /** Disks and the user's standard folders. */
+  kind: FolderKind | null;
   hasChildren: boolean;
   imageCount: number;
   countCapped: boolean;
@@ -50,8 +54,8 @@ export interface ThumbStats {
   workers: number;
 }
 
-export const openFolder = (path: string, recursive: boolean) =>
-  invoke<Opened>("open_folder", { path, recursive });
+export const openFolder = (path: string, recursive: boolean, showHidden: boolean) =>
+  invoke<Opened>("open_folder", { path, recursive, showHidden });
 
 export const setVisible = (generation: number, first: number, last: number) =>
   invoke<void>("set_visible", { generation, first, last });
@@ -67,8 +71,9 @@ export const report = (line: string) => invoke<void>("report", { line });
 export const thumbUrl = (generation: number, idx: number, attempt: number) =>
   convertFileSrc(`${generation}-${idx}`, "thumb") + (attempt ? `?r=${attempt}` : "");
 
-export const folderRoots = () => invoke<FolderNode[]>("folder_roots");
-export const listFolders = (path: string) => invoke<FolderNode[]>("list_folders", { path });
+export const folderRoots = (showHidden: boolean) => invoke<FolderNode[]>("folder_roots", { showHidden });
+export const listFolders = (path: string, showHidden: boolean) =>
+  invoke<FolderNode[]>("list_folders", { path, showHidden });
 export const fileInfo = (generation: number, index: number) =>
   invoke<FileInfo>("file_info", { generation, index });
 

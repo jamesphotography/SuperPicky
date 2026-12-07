@@ -35,6 +35,8 @@ interface Props {
   mark: Mark;
   zoom: Zoom;
   onZoom: (z: Zoom) => void;
+  /** Report the thumbnail range ourselves (the filmstrip does it when shown). */
+  ownsThumbRange: boolean;
   /** The screen preview of `idx` is on screen (bench timing). */
   onShown?: (idx: number) => void;
 }
@@ -44,7 +46,7 @@ interface Center {
   y: number;
 }
 
-export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, onShown }: Props) {
+export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown }: Props) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
@@ -65,15 +67,16 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, onS
   const size = Math.min(16384, Math.max(1024, Math.ceil((Math.max(box.w, box.h) * dpr) / 512) * 512));
   const idx = pos >= 0 ? items[pos] : null;
 
-  // Tell both pools what we want, then warm the neighbours.
+  // Tell the preview pool what we want (the filmstrip keeps the thumbnail
+  // pool's range, neighbours included), then warm the neighbours.
   const prefetched = useRef<HTMLImageElement[]>([]);
   useEffect(() => {
     if (idx === null) return;
     const near = PREFETCH.map((d) => items[pos + d]).filter((i): i is number => i !== undefined);
     const all = [idx, ...near];
     void setPreviewWanted(generation, all);
-    void setVisible(generation, Math.min(...all), Math.max(...all));
-  }, [generation, items, pos, idx]);
+    if (ownsThumbRange) void setVisible(generation, Math.min(...all), Math.max(...all));
+  }, [generation, items, pos, idx, ownsThumbRange]);
 
   const onScreenLoaded = useCallback(
     (shown: number) => {

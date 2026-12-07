@@ -28,12 +28,13 @@ struct Opened {
 async fn open_folder(
     path: String,
     recursive: bool,
+    show_hidden: bool,
     thumbs: State<'_, Arc<Thumbs>>,
     store: State<'_, Arc<marks::Store>>,
 ) -> Result<Opened, String> {
     let t = Instant::now();
     let root = PathBuf::from(&path);
-    let listing = tauri::async_runtime::spawn_blocking(move || scanner::list(&root, recursive))
+    let listing = tauri::async_runtime::spawn_blocking(move || scanner::list(&root, recursive, show_hidden))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("{path}: {e}"))?;
@@ -73,13 +74,14 @@ fn set_preview_wanted(generation: u64, indices: Vec<u32>, previews: State<'_, Ar
 }
 
 #[tauri::command]
-fn folder_roots() -> Vec<folders::FolderNode> {
-    folders::roots()
+async fn folder_roots(show_hidden: bool) -> Result<Vec<folders::FolderNode>, String> {
+    // Network volumes can be slow to stat: keep it off the main thread.
+    tauri::async_runtime::spawn_blocking(move || folders::roots(show_hidden)).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn list_folders(path: String) -> Result<Vec<folders::FolderNode>, String> {
-    tauri::async_runtime::spawn_blocking(move || folders::children(std::path::Path::new(&path)))
+async fn list_folders(path: String, show_hidden: bool) -> Result<Vec<folders::FolderNode>, String> {
+    tauri::async_runtime::spawn_blocking(move || folders::children(std::path::Path::new(&path), show_hidden))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())

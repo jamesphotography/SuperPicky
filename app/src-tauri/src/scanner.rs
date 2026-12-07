@@ -64,14 +64,22 @@ struct Found {
     mtime: u64,
 }
 
-pub fn list(root: &Path, recursive: bool) -> std::io::Result<Listing> {
+/// `show_hidden`: also descend into hidden subfolders (see
+/// `folders::is_hidden`). The opened folder itself is always listed.
+pub fn list(root: &Path, recursive: bool, show_hidden: bool) -> std::io::Result<Listing> {
     if !root.is_dir() {
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "not a folder"));
     }
     let depth = if recursive { MAX_DEPTH } else { 1 };
     let mut groups: HashMap<String, Vec<Found>> = HashMap::new();
     let mut xmps: HashMap<String, PathBuf> = HashMap::new();
-    for e in WalkDir::new(root).max_depth(depth).follow_links(false) {
+    let walk = WalkDir::new(root).max_depth(depth).follow_links(false).into_iter().filter_entry(|e| {
+        show_hidden
+            || e.depth() == 0
+            || !e.file_type().is_dir()
+            || !crate::folders::is_hidden(&e.file_name().to_string_lossy(), e.metadata().ok().as_ref())
+    });
+    for e in walk {
         let Ok(e) = e else { continue };
         if !e.file_type().is_file() {
             continue;
@@ -146,7 +154,7 @@ mod tests {
         for f in ["A.NEF", "A.JPG", "A.XMP", "B.jpg", "C.orf", "C.ori", ".hidden.nef", "._A.NEF", "notes.txt", "sub/A.NEF", "lone.xmp"] {
             fs::write(dir.join(f), b"x").unwrap();
         }
-        let l = list(&dir, true).unwrap();
+        let l = list(&dir, true, false).unwrap();
         let got: Vec<_> = l.entries.iter().map(|e| (e.rel.as_str(), e.sidecars.clone())).collect();
         let xmp: Vec<_> = l.xmp.iter().map(|x| x.as_ref().map(|p| p.file_name().unwrap().to_string_lossy().into_owned())).collect();
         fs::remove_dir_all(&dir).unwrap();
@@ -160,6 +168,24 @@ mod tests {
                 ("sub/A.NEF", vec![]),
             ]
         );
+    }
+
+    #[test]
+    fn skips_hidden_folders_unless_asked() {
+        let dir = std::env::temp_dir().join(format!("bv-scan-hidden-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".cache")).unwrap();
+        fs::create_dir_all(dir.join("shown")).unwrap();
+        fs::write(dir.join(".cache/A.NEF"), b"x").unwrap();
+        fs::write(dir.join("shown/B.NEF"), b"x").unwrap();
+        let rels = |show| -> Vec<String> { list(&dir, true, show).unwrap().entries.into_iter().map(|e| e.rel).collect() };
+        let (hidden, all) = (rels(false), rels(true));
+        // The opened folder itself is listed even when it is hidden.
+        let inside = list(&dir.join(".cache"), false, false).unwrap().entries.len();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(hidden, vec!["shown/B.NEF"]);
+        assert_eq!(all, vec![".cache/A.NEF", "shown/B.NEF"]);
+        assert_eq!(inside, 1);
     }
 
     #[test]

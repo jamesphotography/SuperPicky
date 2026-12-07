@@ -7,7 +7,7 @@ import { DevHud, type OpenTiming } from "./DevHud";
 import { Opened, initialFolder, openFolder, report, thumbStats } from "./api";
 import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
-import { updateSettings, useSettings } from "./settings";
+import { getSettings, updateSettings, useSettings } from "./settings";
 import { getMark, LABELS, openMarks, setMarksErrorHandler, toggleLabel, updateMark, useMarksVersion } from "./marks";
 import { Button, IconButton, Popover, SegmentedControl, Switch } from "./ui";
 import { Workspace } from "./Workspace";
@@ -15,6 +15,7 @@ import { FolderPanel } from "./panels/FolderPanel";
 import { GridPanel, NO_FILTER, type Counts, type Filter } from "./panels/GridPanel";
 import { InfoPanel } from "./panels/InfoPanel";
 import { Loupe, type Zoom } from "./Loupe";
+import { Filmstrip } from "./Filmstrip";
 
 const IS_MAC = navigator.userAgent.includes("Mac");
 
@@ -33,6 +34,7 @@ export default function App() {
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
   const [panels, setPanels] = useState(true);
   const [view, setView] = useState<"grid" | "loupe">("grid");
+  const [filmstrip, setFilmstrip] = useState(true);
   const [zoom, setZoom] = useState<Zoom>("fit");
   /** Bench: resolves when the loupe shows a given entry. */
   const shownWaiter = useRef<{ idx: number; resolve: () => void } | null>(null);
@@ -61,7 +63,7 @@ export default function App() {
     openStart.current = performance.now();
     firstScreen.current = { count: 0, seen: new Set(), done: false };
     try {
-      const opened = await openFolder(path, rec);
+      const opened = await openFolder(path, rec, getSettings().showHidden);
       setSelected(opened.entries.length > 0 ? 0 : null);
       setFolder(opened);
       const marksStart = performance.now();
@@ -231,6 +233,11 @@ export default function App() {
         setPanels((v) => !v);
         return;
       }
+      if (e.key === "F6") {
+        e.preventDefault();
+        setFilmstrip((v) => !v);
+        return;
+      }
       if (items.length === 0) return;
       const key = e.key.toLowerCase();
       if (key === "g" || (key === "escape" && view === "loupe")) {
@@ -325,6 +332,15 @@ export default function App() {
                   onChange={(theme) => updateSettings({ theme })}
                 />
               </SettingRow>
+              <Switch
+                checked={settings.showHidden}
+                onChange={(showHidden) => {
+                  updateSettings({ showHidden });
+                  // A subfolder scan may now include or drop hidden folders.
+                  if (folder && recursive) void load(folder.root, recursive);
+                }}
+                label={t("settings.showHidden")}
+              />
               <div className="h-px bg-border-color" />
               <Switch checked={settings.devHud} onChange={(devHud) => updateSettings({ devHud })} label={t("settings.devHud")} />
               {settings.devHud && (
@@ -346,19 +362,34 @@ export default function App() {
       <Workspace
         layout="lightroom"
         showSides={panels}
-        left={<FolderPanel current={folder?.root ?? null} onOpen={(p) => void load(p, recursive)} />}
+        left={<FolderPanel showHidden={settings.showHidden} current={folder?.root ?? null} onOpen={(p) => void load(p, recursive)} />}
         center={
           folder && view === "loupe" ? (
-            <Loupe
-              generation={folder.generation}
-              entries={folder.entries}
-              items={items}
-              pos={selectedPos}
-              mark={selected !== null ? getMark(selected) : getMark(-1)}
-              zoom={zoom}
-              onZoom={setZoom}
-              onShown={onLoupeShown}
-            />
+            <div className="flex h-full flex-col">
+              <div className="min-h-0 flex-1">
+                <Loupe
+                  generation={folder.generation}
+                  entries={folder.entries}
+                  items={items}
+                  pos={selectedPos}
+                  mark={selected !== null ? getMark(selected) : getMark(-1)}
+                  zoom={zoom}
+                  onZoom={setZoom}
+                  ownsThumbRange={!filmstrip}
+                  onShown={onLoupeShown}
+                />
+              </div>
+              {filmstrip && (
+                <Filmstrip
+                  generation={folder.generation}
+                  entries={folder.entries}
+                  items={items}
+                  pos={selectedPos}
+                  onSelect={setSelected}
+                  marksVersion={marksVersion}
+                />
+              )}
+            </div>
           ) : folder ? (
             <GridPanel
               folder={folder}

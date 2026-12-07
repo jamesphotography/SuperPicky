@@ -153,12 +153,35 @@ interface ThumbProps {
   onLoaded: (idx: number) => void;
 }
 
-const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, onSelect, onOpen, onLoaded }: ThumbProps) {
+/**
+ * A `thumb://` image that retries while mounted: the backend cancels
+ * requests for cells that scrolled away, and a cancel must not stick.
+ * Gets the `loaded` class once shown (CSS fades it in).
+ */
+export function ThumbImage({ generation, idx, onLoaded }: { generation: number; idx: number; onLoaded?: (idx: number) => void }) {
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  return (
+    <img
+      src={thumbUrl(generation, idx, attempt)}
+      alt=""
+      decoding="async"
+      draggable={false}
+      className={loaded ? "loaded" : undefined}
+      onLoad={() => {
+        setLoaded(true);
+        onLoaded?.(idx);
+      }}
+      onError={() => {
+        timer.current = window.setTimeout(() => setAttempt((a) => a + 1), RETRY_MS);
+      }}
+    />
+  );
+}
 
+const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, onSelect, onOpen, onLoaded }: ThumbProps) {
   const name = entry.rel.slice(entry.rel.lastIndexOf("/") + 1);
   const stem = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : name;
   const badge = [entry.ext, ...entry.sidecars].map((e) => e.toUpperCase()).join("+");
@@ -170,20 +193,7 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
         onDoubleClick={() => onOpen(idx)}
       >
         <div className="grid-image">
-          <img
-            src={thumbUrl(generation, idx, attempt)}
-            decoding="async"
-            draggable={false}
-            className={loaded ? "loaded" : undefined}
-            onLoad={() => {
-              setLoaded(true);
-              onLoaded(idx);
-            }}
-            onError={() => {
-              // Cancelled because it scrolled away; we are still mounted, so retry.
-              timer.current = window.setTimeout(() => setAttempt((a) => a + 1), RETRY_MS);
-            }}
-          />
+          <ThumbImage generation={generation} idx={idx} onLoaded={onLoaded} />
         </div>
         <div className="grid-caption">
           <span className="stars" aria-label={`${mark.rating} stars`}>
