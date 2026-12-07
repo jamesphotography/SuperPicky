@@ -1,0 +1,25 @@
+{
+  "app": { "name": "Birdsville" },
+  "toolbar": {
+    "openFolder": "Open Folder",
+    "reload": "Reload",
+    "subfolders": "Include subfolders",
+    "thumbSize": "Thumbnail size",
+    "settings": "Settings",
+    "fileCount_one": "{{count}} file",
+    "fileCount_other": "{{count}} files"
+  },
+  "settings": {
+    "language": "Language",
+    "theme": "Theme",
+    "themeDark": "Dark",
+    "themeGrey": "Grey",
+    "devHud": "Show performance data",
+    "scrollTest": "Scroll test"
+  },
+  "empty": {
+    "title": "Open a folder to start culling",
+    "hint": "NEF, CR3, ARW, RAF, ORF, DNG and JPEG"
+  },
+  "error": { "openFailed": "Couldn't open folder: {{detail}}" }
+}

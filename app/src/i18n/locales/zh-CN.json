@@ -1,0 +1,24 @@
+{
+  "app": { "name": "Birdsville" },
+  "toolbar": {
+    "openFolder": "打开文件夹",
+    "reload": "重新载入",
+    "subfolders": "包含子文件夹",
+    "thumbSize": "缩略图大小",
+    "settings": "设置",
+    "fileCount_other": "{{count}} 个文件"
+  },
+  "settings": {
+    "language": "语言",
+    "theme": "主题",
+    "themeDark": "深色",
+    "themeGrey": "中灰",
+    "devHud": "显示性能数据",
+    "scrollTest": "滚动测试"
+  },
+  "empty": {
+    "title": "打开一个文件夹开始选片",
+    "hint": "支持 NEF、CR3、ARW、RAF、ORF、DNG 和 JPEG"
+  },
+  "error": { "openFailed": "无法打开文件夹：{{detail}}" }
+}

@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { useTranslation } from "react-i18next";
+import { FolderOpen, Image, Images, RotateCw, Settings2 } from "lucide-react";
 import { Grid } from "./Grid";
-import { Opened, initialFolder, openFolder, report, thumbStats, ThumbStats } from "./api";
-import { autoScroll, FrameSummary, startFpsMeter } from "./perf";
+import { DevHud, type OpenTiming } from "./DevHud";
+import { Opened, initialFolder, openFolder, report, thumbStats } from "./api";
+import { autoScroll, FrameSummary } from "./perf";
+import { LANGUAGES, setLanguage, type Language } from "./i18n";
+import { updateSettings, useSettings } from "./settings";
+import { Button, IconButton, Popover, SegmentedControl, Slider, Switch } from "./ui";
+import clsx from "clsx";
 
-interface OpenTiming {
-  listMs: number; // Rust: directory walk
-  gridMs?: number; // click → grid painted
-  firstScreenMs?: number; // click → every first-screen thumbnail shown
-  firstScreenCount?: number;
-}
+const IS_MAC = navigator.userAgent.includes("Mac");
 
 export default function App() {
   const [folder, setFolder] = useState<Opened | null>(null);
@@ -17,8 +19,8 @@ export default function App() {
   const [cellSize, setCellSize] = useState(220);
   const [error, setError] = useState<string | null>(null);
   const [timing, setTiming] = useState<OpenTiming | null>(null);
-  const [fps, setFps] = useState<{ fps: number; worst: number } | null>(null);
-  const [stats, setStats] = useState<ThumbStats | null>(null);
+  const { t, i18n } = useTranslation();
+  const settings = useSettings();
   const [bench, setBench] = useState<FrameSummary | "running" | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const benchMode = useRef(false);
@@ -77,24 +79,17 @@ export default function App() {
     });
   }, [load]);
 
-  useEffect(() => startFpsMeter((f, worst) => setFps({ fps: f, worst })), []);
-
-  useEffect(() => {
-    const id = window.setInterval(() => void thumbStats().then(setStats), 500);
-    return () => window.clearInterval(id);
-  }, []);
-
   // BV_BENCH=1: once the first screen is filled, run the scroll test and
   // print everything to the terminal.
   const ranBench = useRef(false);
   useEffect(() => {
     if (!benchMode.current || ranBench.current || !folder || timing?.firstScreenMs === undefined) return;
     ranBench.current = true;
-    const t = timing;
+    const tm = timing;
     void (async () => {
       await report(
-        `open ${folder.root} (${folder.entries.length} files): list ${t.listMs.toFixed(1)} ms, grid ${t.gridMs?.toFixed(0)} ms, ` +
-          `first screen (${t.firstScreenCount}) ${t.firstScreenMs?.toFixed(0)} ms`,
+        `open ${folder.root} (${folder.entries.length} files): list ${tm.listMs.toFixed(1)} ms, grid ${tm.gridMs?.toFixed(0)} ms, ` +
+          `first screen (${tm.firstScreenCount}) ${tm.firstScreenMs?.toFixed(0)} ms`,
       );
       await new Promise((r) => setTimeout(r, 500));
       const el = scrollRef.current!;
@@ -124,79 +119,122 @@ export default function App() {
     setBench(await autoScroll(el, 3000));
   };
 
+  const folderName = folder ? folder.root.split(/[\\/]/).filter(Boolean).pop() ?? folder.root : "";
+
   return (
-    <div className="app">
-      <header className="toolbar">
-        <button onClick={pick}>Open folder…</button>
-        <label>
-          <input type="checkbox" checked={recursive} onChange={(e) => setRecursive(e.target.checked)} />
-          subfolders
-        </label>
+    <div className={clsx("flex h-full flex-col gap-1.5 p-1.5", IS_MAC && "pt-1")}>
+      {/* macOS: the title bar is hidden and the traffic lights sit over this bar. */}
+      <header
+        data-tauri-drag-region
+        className={clsx("flex h-11 shrink-0 items-center gap-2 rounded-lg bg-bg-secondary px-2", IS_MAC && "pl-[78px]")}
+      >
+        <Button variant="primary" icon={FolderOpen} onClick={pick}>
+          {t("toolbar.openFolder")}
+        </Button>
         {folder && (
-          <button onClick={() => void load(folder.root, recursive)} title="Re-open (memory cache is cleared)">
-            Reload
-          </button>
+          <IconButton icon={RotateCw} label={t("toolbar.reload")} onClick={() => void load(folder.root, recursive)} />
         )}
-        <label>
-          size
-          <input
-            type="range"
-            min={100}
+        {folder && (
+          <div className="ml-1 flex min-w-0 items-baseline gap-2" title={folder.root}>
+            <span className="truncate text-md font-semibold">{folderName}</span>
+            <span className="tabular shrink-0 text-sm text-text-secondary">
+              {t("toolbar.fileCount", { count: folder.entries.length })}
+            </span>
+          </div>
+        )}
+
+        <div className="ml-auto flex items-center gap-4">
+          <Switch checked={recursive} onChange={setRecursive} label={t("toolbar.subfolders")} />
+          <Slider
+            className="w-36"
+            label={t("toolbar.thumbSize")}
+            min={120}
             max={480}
             step={10}
             value={cellSize}
-            onChange={(e) => setCellSize(Number(e.target.value))}
+            onChange={setCellSize}
+            iconMin={Image}
+            iconMax={Image}
           />
-        </label>
-        <button onClick={runBench} disabled={!folder || bench === "running"}>
-          Scroll test
-        </button>
-        <span className="path">{folder ? `${folder.root} · ${folder.entries.length} files` : ""}</span>
+          <Popover
+            trigger={(isOpen, toggle) => (
+              <IconButton icon={Settings2} label={t("toolbar.settings")} active={isOpen} onClick={toggle} />
+            )}
+          >
+            <div className="flex w-64 flex-col gap-3">
+              <SettingRow label={t("settings.language")}>
+                <SegmentedControl
+                  options={LANGUAGES.map((l) => ({ id: l.id, label: l.label }))}
+                  value={i18n.language as Language}
+                  onChange={setLanguage}
+                />
+              </SettingRow>
+              <SettingRow label={t("settings.theme")}>
+                <SegmentedControl
+                  options={[
+                    { id: "dark", label: t("settings.themeDark") },
+                    { id: "grey", label: t("settings.themeGrey") },
+                  ]}
+                  value={settings.theme}
+                  onChange={(theme) => updateSettings({ theme })}
+                />
+              </SettingRow>
+              <div className="h-px bg-border-color" />
+              <Switch
+                checked={settings.devHud}
+                onChange={(devHud) => updateSettings({ devHud })}
+                label={t("settings.devHud")}
+              />
+              {settings.devHud && (
+                <Button size="sm" onClick={runBench} disabled={!folder || bench === "running"}>
+                  {t("settings.scrollTest")}
+                </Button>
+              )}
+            </div>
+          </Popover>
+        </div>
       </header>
 
-      <div className="hud">
-        {timing && (
-          <span>
-            list {timing.listMs.toFixed(0)} ms · grid {timing.gridMs?.toFixed(0) ?? "…"} ms · first screen (
-            {timing.firstScreenCount ?? "?"}) {timing.firstScreenMs?.toFixed(0) ?? "…"} ms
-          </span>
-        )}
-        {fps && (
-          <span>
-            {fps.fps.toFixed(0)} fps · worst {fps.worst.toFixed(1)} ms
-          </span>
-        )}
-        {stats && (
-          <span>
-            thumbs {stats.generated} ({stats.generated ? (stats.genMsTotal / stats.generated).toFixed(1) : "–"}{" "}
-            ms avg, {stats.workers} workers) · hits {stats.cacheHits} · cancelled {stats.cancelled} · failed{" "}
-            {stats.failed} · queued {stats.queued} · {stats.cacheMb.toFixed(0)} MB
-          </span>
-        )}
-        {bench === "running" && <span>scroll test running…</span>}
-        {bench && bench !== "running" && (
-          <span className="bench">
-            scroll test: {bench.fps.toFixed(1)} fps over {bench.seconds.toFixed(1)} s · p50{" "}
-            {bench.p50.toFixed(1)} / p95 {bench.p95.toFixed(1)} / p99 {bench.p99.toFixed(1)} / max{" "}
-            {bench.max.toFixed(1)} ms · janky {bench.janky}/{bench.frames}
-          </span>
-        )}
-        {error && <span className="error">{error}</span>}
-      </div>
+      {error && (
+        <div className="shrink-0 rounded-md bg-reject/15 px-3 py-1.5 text-sm text-reject">
+          {t("error.openFailed", { detail: error })}
+        </div>
+      )}
 
-      <div className="scroller" ref={scrollRef}>
-        {folder && (
-          <Grid
-            generation={folder.generation}
-            entries={folder.entries}
-            cellSize={cellSize}
-            scrollRef={scrollRef}
-            onThumbLoaded={onThumbLoaded}
-            onFirstScreen={onFirstScreen}
-          />
+      <main className="relative min-h-0 flex-1 overflow-hidden rounded-lg bg-bg-secondary">
+        <div className="h-full overflow-x-hidden overflow-y-auto [contain:strict]" ref={scrollRef}>
+          {folder && (
+            <Grid
+              generation={folder.generation}
+              entries={folder.entries}
+              cellSize={cellSize}
+              scrollRef={scrollRef}
+              onThumbLoaded={onThumbLoaded}
+              onFirstScreen={onFirstScreen}
+            />
+          )}
+        </div>
+        {!folder && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center">
+            <Images size={44} strokeWidth={1.25} className="text-text-tertiary" />
+            <div className="text-lg font-semibold">{t("empty.title")}</div>
+            <div className="text-sm text-text-secondary">{t("empty.hint")}</div>
+            <Button variant="primary" icon={FolderOpen} className="mt-2" onClick={pick}>
+              {t("toolbar.openFolder")}
+            </Button>
+          </div>
         )}
-        {!folder && <div className="empty">Open a folder of RAW files to start.</div>}
-      </div>
+        {settings.devHud && <DevHud timing={timing} bench={bench} />}
+      </main>
+    </div>
+  );
+}
+
+function SettingRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-xs font-medium text-text-secondary">{label}</span>
+      {children}
     </div>
   );
 }

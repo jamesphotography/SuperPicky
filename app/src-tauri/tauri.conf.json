@@ -14,7 +14,15 @@
       {
         "title": "Birdsville",
         "width": 1400,
-        "height": 900
+        "height": 900,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "minWidth": 900,
+        "minHeight": 600,
+        "trafficLightPosition": {
+          "x": 20,
+          "y": 26
+        }
       }
     ],
     "security": {

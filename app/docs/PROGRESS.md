@@ -55,6 +55,15 @@
 - 第一版没加余量时，每张新挂载的图都会被误取消一次（请求比 `set_visible` 先到），加了"两侧各一倍"余量后误取消为 0。
 - 60 fps 可能是 WKWebView 的 rAF 上限，ProMotion 120 Hz 还没验证。
 
+### UI 基础（M1 第 0 步，部分完成）
+- Tailwind v4 + `src/styles.css` 里的设计变量（颜色/字号/圆角，改编自 RapidRAW，文件头注明来源）。主题：深色（默认）、中灰；`data-theme` 切换。打星/旗标/色标颜色固定，不随主题变。
+- 字体：Poppins 打包在本地（`@fontsource/poppins`，不走 Google Fonts）；中文按 `<html lang>` 回退苹方 SC/TC、微软雅黑/正黑。
+- 组件 `src/ui/`：Button（primary/secondary/ghost）、IconButton、SegmentedControl、Switch、Slider、Kbd、Popover。图标用 lucide-react。
+- i18n：`src/i18n/`，react-i18next，zh-CN / zh-TW / en；默认跟随系统（zh-Hant/TW/HK/MO→繁体），设置里可切换，存在 localStorage。
+- 设置：`src/settings.ts`（主题、性能数据开关）。性能 HUD 改成 `DevHud.tsx`，默认隐藏。
+- macOS 隐藏原生标题栏（`titleBarStyle: Overlay`），红绿灯嵌在工具栏里，工具栏可拖动窗口。
+- 截图验证：`screencapture -l<窗口号>` 只截本 App 窗口，窗口号用 CGWindowList 查（别截整屏，会拍到用户的其他窗口）。
+
 ### 测试素材
 - **用户原片（只读，绝不写入）**：
   - `/Volumes/990PRO4TB/2026/`：188 GB，约 3900 张 NEF、1 万张 JPG、几个 MOV
@@ -93,7 +102,7 @@
 3. **竖拍**：找一张 orientation≠1 的 RAW（可让用户拍一张，或从 raw.pixls 下载），验证 `orient()`。
 4. **纯 JPG 的 EXIF 方向还没读**（`Format::Jpeg` 的 `orientation` 总是 None），竖拍 JPG 会横着显示。可在 `lib.rs` 里解析 APP1 Exif 复用 tiff walker。
 5. 用户亲手用触控板快速滑动体验（自动测试是主线程设置 scrollTop，比真实滚动更保守）；检查 120 Hz。
-6. 之后进入 M1。**M1 第 0 步：UI 基础**——接入 Tailwind v4 和设计参数（CSS 变量），搭 Lightroom 式布局骨架（工具栏、网格、胶片条、侧栏），接入 react-i18next（zh-CN / zh-TW / en），HUD 改成开发者模式开关。先做 2–3 版界面草图给用户挑。
+6. 之后进入 M1。**M1 第 0 步：UI 基础**（进行中：主题变量、字体、按钮等基础组件、i18n、标题栏已完成，见下方"UI 基础"；布局草图待用户挑选）——接入 Tailwind v4 和设计参数（CSS 变量），搭 Lightroom 式布局骨架（工具栏、网格、胶片条、侧栏），接入 react-i18next（zh-CN / zh-TW / en），HUD 改成开发者模式开关。先做 2–3 版界面草图给用户挑。
 7. 然后做 M1 功能：RAW+JPEG 配对、磁盘缓存 + SQLite、单张视图（`preview://`）、打星。
 
 ## 待定问题

@@ -1,93 +1,167 @@
+/*
+ * Birdsville design tokens and base styles.
+ * Theme palette and token names adapted from RapidRAW
+ * (https://github.com/CyberTimon/RapidRAW, © CyberTimon, AGPL-3.0):
+ * src/styles.css and src/utils/themes.ts.
+ */
+@import "tailwindcss";
+
+@import "@fontsource/poppins/latin-400.css";
+@import "@fontsource/poppins/latin-500.css";
+@import "@fontsource/poppins/latin-600.css";
+@import "@fontsource/poppins/latin-700.css";
+
+@theme {
+  --color-bg-primary: var(--app-bg-primary);
+  --color-bg-secondary: var(--app-bg-secondary);
+  --color-surface: var(--app-surface);
+  --color-card-active: var(--app-card-active);
+  --color-button-text: var(--app-button-text);
+  --color-text-primary: var(--app-text-primary);
+  --color-text-secondary: var(--app-text-secondary);
+  --color-text-tertiary: var(--app-text-tertiary);
+  --color-accent: var(--app-accent);
+  --color-border-color: var(--app-border-color);
+  --color-hover-color: var(--app-hover-color);
+
+  /* Culling marks: same in every theme so they read the same everywhere. */
+  --color-star: #f5c542;
+  --color-pick: #4ade80;
+  --color-reject: #f87171;
+  --color-label-red: #e5484d;
+  --color-label-yellow: #f5c542;
+  --color-label-green: #46a758;
+  --color-label-blue: #3e7bfa;
+  --color-label-purple: #8e4ec6;
+
+  --font-sans: var(--font-ui);
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --text-2xs: 10px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 15px;
+
+  --shadow-shiny: 0 0 24px rgba(255, 255, 255, 0.12);
+}
+
+/* Themes. Dark is the default; grey is the neutral 18%-ish surround
+   photographers use for judging exposure and colour. */
+:root,
+[data-theme="dark"] {
+  --app-bg-primary: rgb(24, 24, 24);
+  --app-bg-secondary: rgb(35, 35, 35);
+  --app-surface: rgb(28, 28, 28);
+  --app-card-active: rgb(43, 43, 43);
+  --app-button-text: rgb(0, 0, 0);
+  --app-text-primary: rgb(232, 234, 237);
+  --app-text-secondary: rgb(158, 158, 158);
+  --app-text-tertiary: rgb(110, 110, 110);
+  --app-accent: rgb(255, 255, 255);
+  --app-border-color: rgb(45, 45, 45);
+  --app-hover-color: rgb(255, 255, 255);
+}
+
+[data-theme="grey"] {
+  --app-bg-primary: rgb(112, 112, 112);
+  --app-bg-secondary: rgb(118, 118, 118);
+  --app-surface: rgb(108, 108, 108);
+  --app-card-active: rgb(133, 133, 133);
+  --app-button-text: rgb(45, 45, 45);
+  --app-text-primary: rgb(250, 250, 250);
+  --app-text-secondary: rgb(215, 215, 215);
+  --app-text-tertiary: rgb(185, 185, 185);
+  --app-accent: rgb(230, 230, 230);
+  --app-border-color: rgb(138, 138, 138);
+  --app-hover-color: rgb(230, 230, 230);
+}
+
+/* Latin glyphs come from Poppins; CJK falls back to the system font for
+   the current language (simplified vs traditional glyph shapes differ). */
 :root {
-  color-scheme: dark;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-size: 13px;
-  color: #ddd;
-  background: #161616;
+  --font-ui: "Poppins", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+:root:lang(zh-TW) {
+  --font-ui: "Poppins", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
 }
 
-* {
-  box-sizing: border-box;
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+  }
+
+  body {
+    @apply bg-bg-primary text-text-primary font-sans text-base antialiased;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+  }
+
+  :where(button, [role="button"]):not([disabled]) {
+    cursor: pointer;
+  }
+
+  :focus {
+    outline: none;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+
+  /* Numbers that update (counts, timings) should not jitter. */
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--color-text-tertiary);
+    border-radius: 10px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--color-text-secondary);
+  }
 }
 
-html,
-body,
-#root {
-  margin: 0;
-  height: 100%;
-  overflow: hidden;
-  user-select: none;
+@utility text-shadow-shiny {
+  text-shadow: 0 0 18px rgba(255, 255, 255, 0.35);
 }
 
-.app {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
+@utility slider-input {
+  @apply h-1 w-full cursor-pointer appearance-none rounded-full bg-bg-primary;
+  &::-webkit-slider-thumb {
+    @apply h-3.5 w-3.5 appearance-none rounded-full bg-accent;
+    transition: transform 150ms ease-in-out;
+  }
+  &:active::-webkit-slider-thumb {
+    transform: scale(1.15);
+  }
 }
 
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
-  background: #222;
-  border-bottom: 1px solid #000;
-}
+/* --- Grid (perf-critical: plain CSS, no per-cell utility churn) --- */
 
-.toolbar label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.toolbar button {
-  background: #333;
-  color: #eee;
-  border: 1px solid #444;
-  border-radius: 4px;
-  padding: 4px 10px;
-  font: inherit;
-}
-
-.toolbar button:disabled {
-  opacity: 0.5;
-}
-
-.path {
-  color: #999;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.hud {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 18px;
-  padding: 4px 12px;
-  font: 11px ui-monospace, Menlo, monospace;
-  color: #8c8;
-  background: #1c1c1c;
-  border-bottom: 1px solid #000;
-  min-height: 21px;
-}
-
-.hud .bench {
-  color: #ec6;
-}
-
-.hud .error {
-  color: #f77;
-}
-
-.scroller {
-  flex: 1;
-  overflow-y: auto;
-  overflow-x: hidden;
-  contain: strict;
-}
-
-.row {
+.grid-row {
   position: absolute;
   top: 0;
   left: 0;
@@ -96,53 +170,66 @@ body,
   will-change: transform;
 }
 
-.cell {
+.grid-cell {
   position: relative;
-  padding: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  padding: 3px;
   contain: strict;
 }
 
-.cell img {
+.grid-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  overflow: hidden;
+  transition: background-color 120ms;
+}
+.grid-cell:hover .grid-card {
+  background: var(--color-card-active);
+}
+
+.grid-image {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 6px 0;
+}
+
+.grid-image img {
   max-width: 100%;
-  max-height: calc(100% - 18px);
+  max-height: 100%;
   object-fit: contain;
+  border-radius: 2px;
   opacity: 0;
   transition: opacity 120ms;
 }
-
-.cell img.loaded {
+.grid-image img.loaded {
   opacity: 1;
 }
 
-.caption {
-  position: absolute;
-  left: 6px;
-  right: 6px;
-  bottom: 2px;
+.grid-caption {
   display: flex;
+  align-items: center;
   gap: 6px;
-  font-size: 11px;
-  color: #999;
+  height: 22px;
+  padding: 0 8px;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
   white-space: nowrap;
-  overflow: hidden;
 }
-
-.caption .name {
+.grid-caption .name {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-.badge {
-  color: #ccc;
-  background: #333;
-  border-radius: 3px;
-  padding: 0 4px;
-}
-
-.empty {
-  padding: 40px;
-  color: #777;
+.grid-caption .badge {
+  flex-shrink: 0;
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--color-text-tertiary);
 }

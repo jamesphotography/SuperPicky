@@ -1,0 +1,45 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import clsx from "clsx";
+
+interface Props {
+  /** Renders the trigger; call `toggle` from its onClick. */
+  trigger: (open: boolean, toggle: () => void) => ReactNode;
+  children: ReactNode;
+  align?: "left" | "right";
+  className?: string;
+}
+
+/** Minimal click-to-open panel that closes on outside click or Escape. */
+export function Popover({ trigger, children, align = "right", className }: Props) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      {trigger(open, () => setOpen((o) => !o))}
+      {open && (
+        <div
+          className={clsx(
+            "absolute top-full z-50 mt-1.5 min-w-56 rounded-lg border border-border-color bg-bg-secondary p-3 shadow-2xl",
+            align === "right" ? "right-0" : "left-0",
+            className,
+          )}
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
