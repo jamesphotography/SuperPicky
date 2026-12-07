@@ -13,10 +13,30 @@ pub enum ThumbError {
     TooLarge(usize, usize),
 }
 
-/// Largest source we will decode. Real cameras top out around 150 MP; a
-/// forged header can claim 65535×65535 and make libjpeg-turbo allocate
-/// gigabytes (progressive JPEGs buffer every coefficient at full size).
+/// Largest baseline source we will decode. Real cameras top out around
+/// 150 MP. Baseline JPEGs decode as a stream, so libjpeg-turbo's own memory
+/// stays small; our buffer is bounded by `MAX_DECODE_BYTES`.
 pub const MAX_SOURCE_PIXELS: usize = 200_000_000;
+
+/// Progressive JPEGs make libjpeg-turbo allocate a coefficient buffer for the
+/// whole image (up to ~6 bytes/pixel) before it reads any scan data, so a
+/// few-KB forged file could cost gigabytes. Camera previews are baseline;
+/// progressive files are web exports, so a tighter cap costs little.
+pub const MAX_PROGRESSIVE_PIXELS: usize = 50_000_000;
+
+/// A real JPEG needs at least this many compressed bytes per this many
+/// pixels; anything denser is a forged header (checked for progressive).
+const MIN_BYTES_PER_PIXELS: usize = 512;
+
+/// Ceiling on the RGB buffer we allocate for the scaled decode.
+const MAX_DECODE_BYTES: usize = 64 << 20;
+
+/// libjpeg-turbo's recommended guard against scan-count CPU bombs.
+const SCAN_LIMIT: u32 = 100;
+
+/// Progressive decodes run one at a time, so at most one whole-image
+/// coefficient buffer (≤ ~300 MB) exists at once across all workers.
+static PROGRESSIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub struct Thumbnail {
     pub jpeg: Vec<u8>,
@@ -55,14 +75,30 @@ pub fn make_thumbnail_oriented(
 ) -> Result<Thumbnail, ThumbError> {
     let mut dec = Decompressor::new()?;
     let header = dec.read_header(jpeg)?;
-    if header.width == 0 || header.height == 0 || header.width.saturating_mul(header.height) > MAX_SOURCE_PIXELS {
+    let area = header.width.saturating_mul(header.height);
+    let too_large = header.width == 0
+        || header.height == 0
+        || area > MAX_SOURCE_PIXELS
+        || (header.is_progressive
+            && (area > MAX_PROGRESSIVE_PIXELS || jpeg.len() < area / MIN_BYTES_PER_PIXELS));
+    if too_large {
         return Err(ThumbError::TooLarge(header.width, header.height));
     }
+    let _serial = if header.is_progressive {
+        dec.set_scan_limit(SCAN_LIMIT)?;
+        Some(PROGRESSIVE.lock().unwrap_or_else(|e| e.into_inner()))
+    } else {
+        None
+    };
     let scale = pick_scale(header.width, header.height, target);
     dec.set_scaling_factor(scale)?;
     let scaled = header.scaled(scale);
     let (sw, sh) = (scaled.width, scaled.height);
-    let mut pixels = vec![0u8; sw * sh * 3];
+    let bytes = sw.checked_mul(sh).and_then(|n| n.checked_mul(3)).filter(|&n| n <= MAX_DECODE_BYTES);
+    let Some(bytes) = bytes else {
+        return Err(ThumbError::TooLarge(header.width, header.height));
+    };
+    let mut pixels = vec![0u8; bytes];
     dec.decompress(
         jpeg,
         Image { pixels: pixels.as_mut_slice(), width: sw, pitch: sw * 3, height: sh, format: PixelFormat::RGB },
@@ -137,31 +173,51 @@ pub fn orient(px: Vec<u8>, w: usize, h: usize, orientation: u16) -> (Vec<u8>, us
 mod limit_tests {
     use super::{make_thumbnail, ThumbError};
 
-    /// Minimal baseline JPEG header claiming 60000×60000 (libjpeg-turbo itself stops at 65500); no scan data needed
-    /// because the size check must happen before any decode.
-    #[test]
-    fn rejects_huge_header() {
+    /// Minimal one-component JPEG header with no real scan data: the size
+    /// checks must reject it before any decode. `sof` is 0xC0 (baseline) or
+    /// 0xC2 (progressive).
+    fn forged(sof: u8, w: u16, h: u16) -> Vec<u8> {
         let mut j = vec![0xFF, 0xD8];
-        // DQT (table 0, all ones)
-        j.extend([0xFF, 0xDB, 0x00, 0x43, 0x00]);
+        j.extend([0xFF, 0xDB, 0x00, 0x43, 0x00]); // DQT, table 0
         j.extend([1u8; 64]);
-        // SOF0: 8-bit, 60000×60000, 1 component
-        j.extend([0xFF, 0xC0, 0x00, 0x0B, 0x08, 0xEA, 0x60, 0xEA, 0x60, 0x01, 0x01, 0x11, 0x00]);
-        // DHT DC table 0 with one code, AC table 0 with one code
-        j.extend([0xFF, 0xC4, 0x00, 0x14, 0x00, 1]);
-        j.extend([0u8; 15]);
-        j.push(0);
-        j.extend([0xFF, 0xC4, 0x00, 0x14, 0x10, 1]);
-        j.extend([0u8; 15]);
-        j.push(0);
-        // SOS
-        j.extend([0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00]);
+        let [wh, wl] = w.to_be_bytes();
+        let [hh, hl] = h.to_be_bytes();
+        j.extend([0xFF, sof, 0x00, 0x0B, 0x08, hh, hl, wh, wl, 0x01, 0x01, 0x11, 0x00]);
+        for class in [0x00, 0x10] {
+            j.extend([0xFF, 0xC4, 0x00, 0x14, class, 1]); // DHT with one code
+            j.extend([0u8; 15]);
+            j.push(0);
+        }
+        let (ss, se) = if sof == 0xC2 { (0x00, 0x00) } else { (0x00, 0x3F) };
+        j.extend([0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, ss, se, 0x00]);
         j.extend([0x00, 0xFF, 0xD9]);
-        match make_thumbnail(&j, 800, 80) {
-            Err(ThumbError::TooLarge(60000, 60000)) => {}
+        j
+    }
+
+    fn assert_too_large(j: &[u8], w: usize, h: usize) {
+        match make_thumbnail(j, 800, 80) {
+            Err(ThumbError::TooLarge(a, b)) if (a, b) == (w, h) => {}
             Err(e) => panic!("expected TooLarge, got {e}"),
             Ok(_) => panic!("expected TooLarge, got Ok"),
         }
+    }
+
+    #[test]
+    fn rejects_huge_baseline() {
+        // 3.6 GP; libjpeg-turbo itself only stops at 65500 px per side.
+        assert_too_large(&forged(0xC0, 60000, 60000), 60000, 60000);
+    }
+
+    #[test]
+    fn rejects_large_progressive() {
+        // 64 MP: under the baseline cap, over the progressive one.
+        assert_too_large(&forged(0xC2, 8000, 8000), 8000, 8000);
+    }
+
+    #[test]
+    fn rejects_progressive_with_too_little_data() {
+        // 16 MP progressive in a ~200-byte file.
+        assert_too_large(&forged(0xC2, 4000, 4000), 4000, 4000);
     }
 }
 
