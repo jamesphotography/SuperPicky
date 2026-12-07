@@ -1,5 +1,6 @@
 mod drives;
 mod editors;
+mod fileops;
 mod focus;
 mod folders;
 mod marks;
@@ -16,7 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem, Submenu, SubmenuBuilder};
+use tauri::{AppHandle, Emitter, State, Wry};
 
 use previews::Previews;
 use thumbs::{Stats, Thumbs};
@@ -508,6 +510,156 @@ async fn load_superpicky(root: String, rels: Vec<String>) -> Result<Option<super
         .map_err(|e| e.to_string())
 }
 
+struct FileMenuState {
+    file_submenu: Submenu<Wry>,
+    open_item: MenuItem<Wry>,
+    move_item: MenuItem<Wry>,
+    copy_item: MenuItem<Wry>,
+    trash_item: MenuItem<Wry>,
+}
+
+#[tauri::command]
+fn set_file_menu_enabled(has_selection: bool, menu: State<'_, FileMenuState>) {
+    let _ = menu.move_item.set_enabled(has_selection);
+    let _ = menu.copy_item.set_enabled(has_selection);
+    let _ = menu.trash_item.set_enabled(has_selection);
+}
+
+#[tauri::command]
+fn set_file_menu_labels(
+    file: String,
+    open_folder: String,
+    move_to: String,
+    copy_to: String,
+    move_to_trash: String,
+    menu: State<'_, FileMenuState>,
+) {
+    let _ = menu.file_submenu.set_text(&file);
+    let _ = menu.open_item.set_text(&open_folder);
+    let _ = menu.move_item.set_text(&move_to);
+    let _ = menu.copy_item.set_text(&copy_to);
+    let _ = menu.trash_item.set_text(&move_to_trash);
+}
+
+#[tauri::command]
+async fn folder_create(parent: String, name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || fileops::create_folder(std::path::Path::new(&parent), &name))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn folder_rename(path: String, new_name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || fileops::rename_folder(std::path::Path::new(&path), &new_name))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn folder_trash(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || fileops::trash_folder(std::path::Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn folder_file_count(path: String) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || fileops::count_files_in_folder(std::path::Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn folder_delete_permanently(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || fileops::delete_folder_permanently(std::path::Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn folder_affected_batches(workspace: String, path: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fileops::affected_batches(std::path::Path::new(&workspace), std::path::Path::new(&path))
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+fn resolve_bundles(thumbs: &Thumbs, generation: u64, items: &[(u32, Vec<String>)]) -> Result<Vec<fileops::Bundle>, String> {
+    let mut out = Vec::with_capacity(items.len());
+    for (idx, paired) in items {
+        let p = thumbs
+            .path(generation, *idx)
+            .ok_or_else(|| "folder changed".to_string())?;
+        out.push(fileops::collect_bundle(&p, paired));
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+async fn photos_move(
+    generation: u64,
+    items: Vec<(u32, Vec<String>)>,
+    dest: String,
+    policy: fileops::ConflictPolicy,
+    thumbs: State<'_, Arc<Thumbs>>,
+) -> Result<fileops::OpReport, String> {
+    let thumbs = Arc::clone(&thumbs);
+    tauri::async_runtime::spawn_blocking(move || {
+        let bundles = resolve_bundles(&thumbs, generation, &items)?;
+        Ok(fileops::move_bundles(&bundles, std::path::Path::new(&dest), policy))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn photos_copy(
+    generation: u64,
+    items: Vec<(u32, Vec<String>)>,
+    dest: String,
+    policy: fileops::ConflictPolicy,
+    thumbs: State<'_, Arc<Thumbs>>,
+) -> Result<fileops::OpReport, String> {
+    let thumbs = Arc::clone(&thumbs);
+    tauri::async_runtime::spawn_blocking(move || {
+        let bundles = resolve_bundles(&thumbs, generation, &items)?;
+        Ok(fileops::copy_bundles(&bundles, std::path::Path::new(&dest), policy))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn photos_trash(
+    generation: u64,
+    items: Vec<(u32, Vec<String>)>,
+    thumbs: State<'_, Arc<Thumbs>>,
+) -> Result<fileops::TrashReport, String> {
+    let thumbs = Arc::clone(&thumbs);
+    tauri::async_runtime::spawn_blocking(move || {
+        let bundles = resolve_bundles(&thumbs, generation, &items)?;
+        Ok(fileops::trash_bundles(&bundles))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn paths_delete_permanently(paths: Vec<String>) -> Result<fileops::OpReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ps: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        fileops::delete_paths_permanently(&ps)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let marks_store = Arc::new(marks::Store::default());
@@ -528,6 +680,74 @@ pub fn run() {
         .setup(move |app| {
             use tauri::Manager;
             app.manage(drives::Drives::new(app.handle().clone(), thumbs_for_drives));
+
+            let open_item = MenuItemBuilder::with_id("open-folder", "Open Folder…")
+                .accelerator("CmdOrCtrl+O")
+                .build(app)?;
+            let move_item = MenuItemBuilder::with_id("move-photos", "Move to…")
+                .enabled(false)
+                .build(app)?;
+            let copy_item = MenuItemBuilder::with_id("copy-photos", "Copy to…")
+                .enabled(false)
+                .build(app)?;
+            let trash_item = MenuItemBuilder::with_id("trash-photos", "Move to Trash")
+                .enabled(false)
+                .build(app)?;
+
+            let file_menu = SubmenuBuilder::new(app, "File")
+                .item(&open_item)
+                .separator()
+                .item(&move_item)
+                .item(&copy_item)
+                .item(&trash_item)
+                .build()?;
+
+            let edit_menu = SubmenuBuilder::new(app, "Edit")
+                .undo()
+                .redo()
+                .separator()
+                .cut()
+                .copy()
+                .paste()
+                .select_all()
+                .build()?;
+
+            let window_menu = SubmenuBuilder::new(app, "Window")
+                .minimize()
+                .maximize()
+                .separator()
+                .close_window()
+                .build()?;
+
+            let mut menu_builder = MenuBuilder::new(app);
+            #[cfg(target_os = "macos")]
+            {
+                let app_menu = SubmenuBuilder::new(app, "Birdsville")
+                    .about(None)
+                    .separator()
+                    .item(&PredefinedMenuItem::services(app, None)?)
+                    .separator()
+                    .hide()
+                    .hide_others()
+                    .show_all()
+                    .separator()
+                    .quit()
+                    .build()?;
+                menu_builder = menu_builder.item(&app_menu);
+            }
+            let menu = menu_builder
+                .item(&file_menu)
+                .item(&edit_menu)
+                .item(&window_menu)
+                .build()?;
+            app.set_menu(menu)?;
+            app.manage(FileMenuState { file_submenu: file_menu, open_item, move_item, copy_item, trash_item });
+            app.on_menu_event(|handle, ev| {
+                let id = ev.id().as_ref();
+                if matches!(id, "open-folder" | "move-photos" | "copy-photos" | "trash-photos") {
+                    let _ = handle.emit("menu-action", id);
+                }
+            });
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("thumb", move |_ctx, request, responder| {
@@ -564,7 +784,19 @@ pub fn run() {
             reveal,
             focus_point,
             rotate_entries,
-            load_superpicky
+            load_superpicky,
+            set_file_menu_enabled,
+            set_file_menu_labels,
+            folder_create,
+            folder_rename,
+            folder_trash,
+            folder_file_count,
+            folder_delete_permanently,
+            folder_affected_batches,
+            photos_move,
+            photos_copy,
+            photos_trash,
+            paths_delete_permanently
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

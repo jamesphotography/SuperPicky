@@ -250,3 +250,59 @@ export interface SuperPickyFolder {
 
 export const loadSuperPicky = (root: string, rels: string[]) =>
   invoke<SuperPickyFolder | null>("load_superpicky", { root, rels });
+
+export type ConflictPolicy = "rename" | "skip";
+
+export interface OpReport {
+  succeeded: string[];
+  skipped: string[];
+  failed: [string, string][];
+}
+
+export interface PartialTrashFailure {
+  label: string;
+  remaining: string[];
+  partialTrashed: number;
+  error: string;
+}
+
+export interface TrashReport {
+  trashed: string[];
+  needPermanent: PartialTrashFailure[];
+}
+
+export const setFileMenuEnabled = (hasSelection: boolean) =>
+  invoke<void>("set_file_menu_enabled", { hasSelection });
+export const setFileMenuLabels = (labels: {
+  file: string;
+  openFolder: string;
+  moveTo: string;
+  copyTo: string;
+  moveToTrash: string;
+}) => invoke<void>("set_file_menu_labels", labels);
+export const folderCreate = (parent: string, name: string) =>
+  invoke<string>("folder_create", { parent, name });
+export const folderRename = (path: string, newName: string) =>
+  invoke<string>("folder_rename", { path, newName });
+export const folderTrash = (path: string) => invoke<void>("folder_trash", { path });
+export const folderFileCount = (path: string) => invoke<number>("folder_file_count", { path });
+export const folderDeletePermanently = (path: string) =>
+  invoke<void>("folder_delete_permanently", { path });
+export const folderAffectedBatches = (workspace: string, path: string) =>
+  invoke<string[]>("folder_affected_batches", { workspace, path });
+export const photosMove = (
+  generation: number,
+  items: [number, string[]][],
+  dest: string,
+  policy: ConflictPolicy,
+) => invoke<OpReport>("photos_move", { generation, items, dest, policy });
+export const photosCopy = (
+  generation: number,
+  items: [number, string[]][],
+  dest: string,
+  policy: ConflictPolicy,
+) => invoke<OpReport>("photos_copy", { generation, items, dest, policy });
+export const photosTrash = (generation: number, items: [number, string[]][]) =>
+  invoke<TrashReport>("photos_trash", { generation, items });
+export const pathsDeletePermanently = (paths: string[]) =>
+  invoke<OpReport>("paths_delete_permanently", { paths });

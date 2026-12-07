@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { all, contextPick, EMPTY, extendTo, isMulti, onlyActive, pickModsOf, prune, range, setActive, single, targets, toggle } from "./selection";
+import { all, contextPick, EMPTY, extendTo, isMulti, onlyActive, pickModsOf, prune, range, restorePos, setActive, single, targets, toggle } from "./selection";
 
 const items = [10, 11, 12, 13, 14];
 
@@ -82,4 +82,18 @@ test("pickModsOf: Mac ctrl-click is a right click, not a toggle", () => {
   expect(pickModsOf(ev({ metaKey: true }), true)).toEqual({ meta: true, shift: false });
   expect(pickModsOf(ev({ ctrlKey: true }), false)).toEqual({ meta: true, shift: false });
   expect(pickModsOf(ev({ metaKey: true }), false)).toEqual({ meta: false, shift: false });
+});
+
+test("restorePos picks next item in filtered list after deletion", () => {
+  // Filtered view had entries [2, 5, 9]; user deleted pos 1 (entry 5).
+  // After reload, filtered items become [2, 8] (old entry 9 shifted to index 8).
+  const after = restorePos([2, 8], 1);
+  expect(after.active).toBe(8);
+  expect(targets(after)).toEqual([8]);
+
+  // Deleting the last filtered item falls back to the previous one.
+  expect(restorePos([2], 1).active).toBe(2);
+
+  // Empty filtered list yields EMPTY.
+  expect(restorePos([], 0)).toBe(EMPTY);
 });

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Copy, FolderOpen, RotateCcw, RotateCw, Send } from "lucide-react";
+import { ChevronRight, Copy, FolderInput, FolderOpen, RotateCcw, RotateCw, Send, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { existingDirs, reveal, type Editor } from "./api";
 import { ContextMenu, Kbd } from "./ui";
@@ -91,6 +91,9 @@ export function SendContextMenu({
   activePath,
   onPick,
   onRotate,
+  onMove,
+  onCopy,
+  onTrash,
   onClose,
 }: {
   x: number;
@@ -103,6 +106,9 @@ export function SendContextMenu({
   activePath: string | null;
   onPick: (editor: Editor) => void;
   onRotate?: (deltaCw: 1 | -1) => void;
+  onMove?: () => void;
+  onCopy?: () => void;
+  onTrash?: () => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -182,6 +188,50 @@ export function SendContextMenu({
             </span>
             <Kbd>{`${MOD}]`}</Kbd>
           </button>
+        </>
+      )}
+      {(onMove || onCopy || onTrash) && (
+        <>
+          <div className="my-1 h-px bg-border-color" />
+          {onMove && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onMove();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+            >
+              <FolderInput size={14} className="text-text-secondary" />
+              <span>{t("fileops.moveTo")}</span>
+            </button>
+          )}
+          {onCopy && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onCopy();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+            >
+              <Copy size={14} className="text-text-secondary" />
+              <span>{t("fileops.copyTo")}</span>
+            </button>
+          )}
+          {onTrash && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onTrash();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-reject hover:bg-reject/15"
+            >
+              <Trash2 size={14} />
+              <span>{t("fileops.moveToTrash")}</span>
+            </button>
+          )}
         </>
       )}
       {paths.length > 0 && (

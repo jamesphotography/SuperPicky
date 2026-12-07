@@ -66,6 +66,11 @@ export async function openMarks(gen: number) {
   emit();
 }
 
+/** Waits until all queued XMP writes have finished before any move/copy/delete/rename. */
+export function flushMarks(): Promise<void> {
+  return queue.then(() => undefined);
+}
+
 /** Where failed writes are reported. */
 export function setMarksErrorHandler(fn: (message: string) => void) {
   onError = fn;

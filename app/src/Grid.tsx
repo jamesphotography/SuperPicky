@@ -5,6 +5,7 @@ import clsx from "clsx";
 import { Entry, imageVersion, setVisible, thumbUrl, type SuperPickyRecord } from "./api";
 import { getMark, type Mark } from "./marks";
 import { pickModsOf, type PickMods } from "./selection";
+import { DRAG_MIME } from "./panels/FolderPanel";
 
 export type { PickMods };
 const IS_MAC = navigator.userAgent.includes("Mac");
@@ -145,6 +146,7 @@ export function Grid(props: GridProps) {
               checked={selection.size > 1 && selection.has(idx)}
               imgVer={imageVersion(generation, idx)}
               sp={props.spRecords?.[idx] ?? null}
+              dragIndices={selection.has(idx) ? [...selection].sort((a, b) => a - b) : [idx]}
               onPick={onPick}
               onContext={onContext}
               onOpen={onOpen}
@@ -173,6 +175,7 @@ interface ThumbProps {
   checked: boolean;
   imgVer: number;
   sp: SuperPickyRecord | null;
+  dragIndices: number[];
   onPick: (idx: number, mods: PickMods) => void;
   onContext: (idx: number, x: number, y: number) => void;
   onOpen: (idx: number) => void;
@@ -216,13 +219,19 @@ export function SelectTick({ small = false }: { small?: boolean }) {
   );
 }
 
-const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, checked, imgVer: _imgVer, sp, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
+const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, checked, imgVer: _imgVer, sp, dragIndices, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
   const name = entry.rel.slice(entry.rel.lastIndexOf("/") + 1);
   const stem = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : name;
   const badge = [entry.ext, ...entry.sidecars].map((e) => e.toUpperCase()).join("+");
   return (
     <div className="grid-cell" style={{ width: size, height: size }} title={entry.rel}>
       <div
+        draggable
+        onDragStart={(e) => {
+          if (!selected && !checked) onPick(idx, { meta: false, shift: false });
+          e.dataTransfer.setData(DRAG_MIME, JSON.stringify(dragIndices));
+          e.dataTransfer.effectAllowed = "copyMove";
+        }}
         className={clsx("grid-card", selected && "selected", checked && !selected && "in-selection", mark.flag === "reject" && "rejected")}
         onMouseDown={(e) => onPickDown(e, (m) => onPick(idx, m))}
         onContextMenu={(e) => {

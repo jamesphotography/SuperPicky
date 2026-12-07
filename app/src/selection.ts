@@ -114,3 +114,10 @@ export function targets(s: Selection): number[] {
 export function isMulti(s: Selection): boolean {
   return s.set.size > 1;
 }
+
+/** Restores selection to `pos` within the (possibly filtered) `items` list after a refresh. */
+export function restorePos(items: readonly number[], pos: number): Selection {
+  if (items.length === 0) return EMPTY;
+  const p = Math.min(Math.max(0, pos), items.length - 1);
+  return single(items[p]);
+}

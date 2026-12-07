@@ -1,7 +1,7 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-07（旋转与 SuperPicky 选鸟结果数据库接入已完成并提交）
+> 最后更新：2026-12-08（M2-A 目录与文件管理已提交；下一步 M2-B 导卡）
 
 ---
 
@@ -236,11 +236,28 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
   - 前端：无数据库时零干扰；有数据库时在 `GridPanel` 出现 SuperPicky 筛选与排序条（鸟种、精选、飞版、精焦/合焦/失焦、有鸟/无鸟；按文件名/头部锐度/美学分/罕见度/颜值排序），网格卡片右上角显示精选/飞版/对焦角标，右侧 `InfoPanel` 显示完整 SuperPicky 选鸟详情卡片（含 IUCN、置信度、疑似鸟种、连拍组、选片备注）。
 - 验证：`cargo test`（95+1）、`cargo clippy --all-targets`（0 警告）、`pnpm test`（16/16）、`pnpm tauri build --no-bundle` 全部通过；已在真实目录 `/Volumes/990PRO4TB/2026/2026-10-23/` 实测通过。
 
+### M2-A 目录与文件管理（2026-12-08 提交；Claude 两轮审核通过，用户在 NAS 上验证了"无法恢复"二次确认）
+- 审核后修复：刷新期间先清空选中、打标记按键暂停到选中按筛选结果里的位置恢复为止（NAS 上 XMP 读几秒，旧序号会指向别的照片）；开着 SuperPicky 筛选时等其结果；打开别的文件夹会解除暂停。
+- 设计：`docs/superpowers/specs/2026-12-07-ingest-and-file-mgmt-design.md`；计划：`docs/superpowers/plans/2026-12-07-file-management.md`。
+- 后端：
+  - `staging::copy_file_atomic` 补齐 `sync_all()` 与 `File::set_modified` 保留原 mtime。
+  - `src-tauri/src/fileops.rs`：复用 `staging::sidecars_of` 收集完整 File Bundle（主片 + 配对 JPG/ORI + `.xmp` + `.dop`）；整组统一 `-2` 重名改名；同卷 `rename` 回滚与跨卷整组复制校验完再删源；文件夹新建/重命名/文件计数/未写回批次检测（`affected_batches`）；废纸篓在 macOS 显式使用 `trash` crate `DeleteMethod::NsFileManager`，失败绝不静默永久删除，精确报告 `remaining` 与 `partial_trashed`（8 个单元测试全通过）。
+  - `lib.rs`：新增 11 个文件/文件夹命令与 macOS 顶部「文件」菜单（`⌘O` 打开、无快捷键的移动/复制/移入废纸篓，动态随选择启用/禁用）；`tauri.conf.json` 设 `dragDropEnabled: false` 避免拦截内部 HTML5 拖拽。
+- 前端：
+  - `src/marks.ts` 导出 `flushMarks()`（`marks.test.ts` 验证写入队列排空再移动）；`src/favorites.ts`（`favorites.test.ts`）与 `recent.ts` 的 `renameRecentPrefix` 同步重命名路径。
+  - `FolderPanel.tsx` 收藏夹置顶区块、文件夹右键新建/重命名/废纸篓/未写回批次提醒、永久删除二次确认含文件数、拖放高亮；`FileOpsDialogs.tsx` 目标选择器（含 Lightroom/DxO/SuperPicky 提示）、废纸篓确认与 NAS 永久删除二次确认；`SendMenu.tsx` 增加无快捷键的移动/复制/移入废纸篓；`App.tsx` 移除重复 `⌘O` 监听并给 `load()` 增加 `refresh` 刷新模式（保持视图与选中位置、不写最近打开）；`Grid.tsx` 支持拖拽多选到目录树。
+- 自动化验证：`cargo test`（103+1）、`cargo clippy --all-targets`（0 警告）、`pnpm test`（20/20，含 `restorePos` 筛选后删除恢复测试）、`pnpm build` 全部通过。
+- 复核修正：筛选态刷新后按 `items` 位置精准恢复选中（并退出对比视图）；子文件夹重命名/删除与复制到当前目录内均自动刷新；原生顶部「文件」菜单文字随语言切换同步更新；文件操作期间暂停打标记与旋转按键；`resolve_bundles` 发现过期 `generation` 时返回 `"folder changed"` 错误。
+- 待用户真机验证：`samples/fileops-test/` 副本测试拖拽、移动/复制/废纸篓与顶部「文件」菜单，以及在 NAS 上用空测试文件验证「无法恢复」二次确认框。
+
 ## 下一步
 
-**下一步：发送到编辑器 + 临时工作区**（用户 2026-12-07 改定，缓存往后放）：设计 `docs/superpowers/specs/2026-12-07-workspace-design.md`，计划 `docs/superpowers/plans/2026-12-07-send-to-editor.md`。用户可能让 Antigravity 按计划实现，完成后由 Claude 审核。
+**下一步：M2-B 相机存储卡导入（Ingest）**（待 M2-A 复核通过并提交后开始）：
+- 设计稿：`docs/superpowers/specs/2026-12-07-ingest-and-file-mgmt-design.md`（§3 已定稿：6 类文件精准分类、伴随 JPG 默认跳过并提示、`.LRF` 始终跳过、`.SRT` 默认不导、视频分流 `<日期>/Video/`、读一次卡双备份 + `xxh3` + `sync_all` + 照片默认读回校验、视频可选校验、双卡槽配对与 `-2` 撞名序号、`scanner.rs` 补 `hif`/`heif`）。
+- 下一步动作：先写 `docs/superpowers/plans/2026-12-07-ingest.md` 交 Claude 审核，通过后实施。
+- 后续（M2-C）：网格显示视频占位图标 + 双击系统播放器打开、XnView 式可切换布局。
 
-原定的缩略图磁盘缓存：目标主要是 NAS：再次打开同一文件夹直接出图，单张视图翻页省掉每张约 500 ms 的解析（顺带缓存内嵌预览的位置和 EXIF）。设计见 Design.md §5；实测缩略图平均 22 KB/张。开工前先和用户确认：只缓存浏览过的文件夹，还是也支持对指定目录在后台预热。之后做第 2 个项目：临时工作区（见上节）。
+原定的缩略图磁盘缓存：目标主要是 NAS：再次打开同一文件夹直接出图，单张视图翻页省掉每张约 500 ms 的解析（顺带缓存内嵌预览的位置和 EXIF）。设计见 Design.md §5；实测缩略图平均 22 KB/张。开工前先和用户确认：只缓存浏览过的文件夹，还是也支持对指定目录在后台预热。
 
 其他候选：
 1. **磁盘缓存 + SQLite**：缩略图落盘，再次打开同一文件夹（尤其大文件夹、网络盘）直接出图。**等两台 NAS 的测速数字出来再决定。**

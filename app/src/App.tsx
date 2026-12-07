@@ -1,14 +1,36 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
 import { Columns2, Copy, Crosshair, FolderOpen, History, Inbox, LayoutGrid, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Square, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
-import { Opened, bumpImageVersions, initialFolder, loadSuperPicky, openFolder, report, reveal, rotateEntries, sendCancel, thumbStats, type Editor, type SuperPickyFolder } from "./api";
+import {
+  Opened,
+  bumpImageVersions,
+  initialFolder,
+  loadSuperPicky,
+  openFolder,
+  pathsDeletePermanently,
+  photosCopy,
+  photosMove,
+  photosTrash,
+  report,
+  reveal,
+  rotateEntries,
+  sendCancel,
+  setFileMenuEnabled,
+  setFileMenuLabels,
+  thumbStats,
+  type ConflictPolicy,
+  type Editor,
+  type PartialTrashFailure,
+  type SuperPickyFolder,
+} from "./api";
 import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
 import { getSettings, updateSettings, useSettings } from "./settings";
-import { getMark, LABELS, openMarks, setMarksErrorHandler, toggleLabel, updateMark, useMarksVersion } from "./marks";
+import { flushMarks, getMark, LABELS, openMarks, setMarksErrorHandler, toggleLabel, updateMark, useMarksVersion } from "./marks";
 import { Button, IconButton, Popover, SegmentedControl, Switch } from "./ui";
 import { Workspace } from "./Workspace";
 import { FolderPanel } from "./panels/FolderPanel";
@@ -19,7 +41,7 @@ import { Filmstrip } from "./Filmstrip";
 import { Compare, type Side } from "./Compare";
 import { ShortcutBar } from "./ShortcutBar";
 import { addRecent, useRecent, type Recent } from "./recent";
-import { all, contextPick, EMPTY, extendTo, onlyActive, prune, range, setActive, single, targets, toggle, type Selection } from "./selection";
+import { all, contextPick, EMPTY, extendTo, onlyActive, prune, range, restorePos, setActive, single, targets, toggle, type Selection } from "./selection";
 import type { PickMods } from "./Grid";
 import { RecentList, Welcome } from "./Welcome";
 import { within } from "./drives";
@@ -27,6 +49,8 @@ import { formatBytes, initEditors, sendTo, useBatches, useSendProgress } from ".
 import { EditorMenuList, SendContextMenu } from "./SendMenu";
 import { EditorsSettings } from "./EditorsSettings";
 import { BatchesDialog } from "./Batches";
+import { MoveCopyDialog, PermanentDeletePhotosDialog, TrashPhotosConfirm } from "./FileOpsDialogs";
+import { replacePathPrefix } from "./favorites";
 import { invalidateFocus } from "./focus";
 
 const IS_MAC = navigator.userAgent.includes("Mac");
@@ -91,6 +115,19 @@ export default function App() {
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const [sendBanner, setSendBanner] = useState<{ batchPath: string; editor: string; copied?: boolean } | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [treeVersion, setTreeVersion] = useState(0);
+  const [fileOpDialog, setFileOpDialog] = useState<
+    | { kind: "move" | "copy"; indices: number[] }
+    | { kind: "trash"; indices: number[] }
+    | { kind: "perm"; failures: PartialTrashFailure[] }
+    | null
+  >(null);
+  const [fileOpNotice, setFileOpNotice] = useState<string | null>(null);
+  const fileOpBusy = useRef(false);
+  const pendingRestore = useRef<{ gen: number; pos: number } | null>(null);
+  const [marksReadyGen, setMarksReadyGen] = useState(0);
+  /** Generation whose SuperPicky lookup finished (found, absent or failed). */
+  const [spReadyGen, setSpReadyGen] = useState(0);
 
   // First-screen bookkeeping lives in refs: thumbnails load hundreds of times a second.
   const openStart = useRef(0);
@@ -100,46 +137,64 @@ export default function App() {
     done: true,
   });
 
-  const load = useCallback(async (path: string, rec: boolean) => {
-    setError(null);
-    setBench(null);
-    openStart.current = performance.now();
-    firstScreen.current = { count: 0, seen: new Set(), done: false };
-    try {
-      const opened = await openFolder(path, rec, getSettings().showHidden);
-      setSelected(opened.entries.length > 0 ? 0 : null);
-      setCmp(null);
-      setView((v) => (v === "compare" ? "loupe" : v));
-      setFolder(opened);
-      setSp(null);
-      setSpFilter(NO_SP_FILTER);
-      addRecent(opened.root, rec, opened.kind);
-      const gen = opened.generation;
-      void loadSuperPicky(opened.root, opened.entries.map((e) => e.rel))
-        .then((res) => {
-          setFolder((cur) => {
-            if (cur?.generation === gen) setSp(res);
-            return cur;
+  const load = useCallback(
+    async (path: string, rec: boolean, opts?: { refresh?: boolean; keepPos?: number }) => {
+      setError(null);
+      setBench(null);
+      openStart.current = performance.now();
+      firstScreen.current = { count: 0, seen: new Set(), done: false };
+      try {
+        const opened = await openFolder(path, rec, getSettings().showHidden);
+        setCmp(null);
+        setView((v) => (v === "compare" ? "loupe" : v));
+        if (opts?.refresh) {
+          pendingRestore.current = { gen: opened.generation, pos: opts.keepPos ?? 0 };
+          // Old indices point at other photos in the new listing: select nothing
+          // (mark keys stay paused via fileOpBusy) until the position is restored.
+          setSel(EMPTY);
+        } else {
+          pendingRestore.current = null;
+          // Opening another folder abandons a pending restore: never leave marks paused.
+          fileOpBusy.current = false;
+          setSelected(opened.entries.length > 0 ? 0 : null);
+          addRecent(opened.root, rec, opened.kind);
+        }
+        setFolder(opened);
+        setSp(null);
+        if (!opts?.refresh) setSpFilter(NO_SP_FILTER);
+        const gen = opened.generation;
+        void loadSuperPicky(opened.root, opened.entries.map((e) => e.rel))
+          .then((res) => {
+            setFolder((cur) => {
+              if (cur?.generation === gen) setSp(res);
+              return cur;
+            });
+          })
+          .catch(() => {})
+          .finally(() => setSpReadyGen(gen));
+        const marksStart = performance.now();
+        openMarks(opened.generation)
+          .then(() => {
+            setMarksReadyGen(gen);
+            if (benchMode.current) void report(`marks ${(performance.now() - marksStart).toFixed(0)} ms`);
+          })
+          .catch((e) => {
+            setMarksReadyGen(gen);
+            setError(String(e));
           });
-        })
-        .catch(() => {});
-      const marksStart = performance.now();
-      openMarks(opened.generation)
-        .then(() => {
-          if (benchMode.current) void report(`marks ${(performance.now() - marksStart).toFixed(0)} ms`);
-        })
-        .catch((e) => setError(String(e)));
-      setTiming({ listMs: opened.listMs });
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          const gridMs = performance.now() - openStart.current;
-          setTiming((t) => (t ? { ...t, gridMs } : t));
-        }),
-      );
-    } catch (e) {
-      setError(String(e));
-    }
-  }, [setSelected]);
+        setTiming({ listMs: opened.listMs });
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            const gridMs = performance.now() - openStart.current;
+            setTiming((t) => (t ? { ...t, gridMs } : t));
+          }),
+        );
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [setSelected],
+  );
 
   const recent = useRecent();
   const openRecent = useCallback(
@@ -328,8 +383,22 @@ export default function App() {
 
   const selectedPos = useMemo(() => (selected === null ? -1 : items.indexOf(selected)), [items, selected]);
 
+  // After a refresh reload, restore selection by position inside the filtered `items` list once marks are loaded.
+  useEffect(() => {
+    const req = pendingRestore.current;
+    if (!req || !folder || folder.generation !== req.gen || marksReadyGen !== req.gen) return;
+    // A SuperPicky filter shapes `items` too: wait for its results.
+    if (isSpFiltering(spFilter) && spReadyGen !== req.gen) return;
+    pendingRestore.current = null;
+    setSel(restorePos(items, req.pos));
+    fileOpBusy.current = false;
+  }, [folder, items, marksReadyGen, spReadyGen, spFilter]);
+
   // The filter hid some selected photos: drop them (keeps the object when nothing changed).
-  useEffect(() => setSel((s) => prune(s, items)), [items]);
+  useEffect(() => {
+    if (pendingRestore.current) return;
+    setSel((s) => prune(s, items));
+  }, [items]);
 
   /** Grid and filmstrip clicks: ⌘ toggles, Shift selects a range. */
   const onPick = useCallback(
@@ -358,6 +427,164 @@ export default function App() {
     },
     [folder, view, sel, selected],
   );
+
+  const bundleArgs = useCallback(
+    (indices: number[]): [number, string[]][] => {
+      if (!folder) return [];
+      return indices
+        .filter((i) => folder.entries[i])
+        .map((i) => [i, folder.entries[i].sidecars]);
+    },
+    [folder],
+  );
+
+  const runMoveOrCopy = useCallback(
+    async (mode: "move" | "copy", indices: number[], dest: string, policy: ConflictPolicy) => {
+      if (!folder || indices.length === 0) return;
+      setFileOpDialog(null);
+      setFileOpNotice(null);
+      const keepPos = Math.max(0, selectedPos);
+      fileOpBusy.current = true;
+      try {
+        await flushMarks();
+        const itemsArg = bundleArgs(indices);
+        const rep =
+          mode === "move"
+            ? await photosMove(folder.generation, itemsArg, dest, policy)
+            : await photosCopy(folder.generation, itemsArg, dest, policy);
+        if (rep.failed.length > 0) {
+          setSendError(rep.failed.map(([f, e]) => `${f}: ${e}`).join("; "));
+        } else if (rep.succeeded.length > 0) {
+          setFileOpNotice(
+            mode === "move"
+              ? t("fileops.movedNotice", { count: rep.succeeded.length })
+              : t("fileops.copiedNotice", { count: rep.succeeded.length }),
+          );
+        }
+        setTreeVersion((v) => v + 1);
+        const destInside = dest === folder.root || (recursive && within(dest, folder.root));
+        if ((mode === "move" || destInside) && rep.succeeded.length > 0) {
+          await load(folder.root, recursive, { refresh: true, keepPos });
+        }
+      } catch (e) {
+        setSendError(String(e));
+      } finally {
+        // A refresh keeps marks paused until the selection is restored.
+        if (!pendingRestore.current) fileOpBusy.current = false;
+      }
+    },
+    [folder, selectedPos, bundleArgs, load, recursive, t],
+  );
+
+  const runTrashPhotos = useCallback(
+    async (indices: number[]) => {
+      if (!folder || indices.length === 0) return;
+      setFileOpDialog(null);
+      setFileOpNotice(null);
+      const keepPos = Math.max(0, selectedPos);
+      fileOpBusy.current = true;
+      try {
+        await flushMarks();
+        const rep = await photosTrash(folder.generation, bundleArgs(indices));
+        setTreeVersion((v) => v + 1);
+        if (rep.trashed.length > 0) {
+          setFileOpNotice(t("fileops.trashedNotice", { count: rep.trashed.length }));
+          await load(folder.root, recursive, { refresh: true, keepPos });
+        }
+        if (rep.needPermanent.length > 0) {
+          setFileOpDialog({ kind: "perm", failures: rep.needPermanent });
+        }
+      } catch (e) {
+        setSendError(String(e));
+      } finally {
+        // A refresh keeps marks paused until the selection is restored.
+        if (!pendingRestore.current) fileOpBusy.current = false;
+      }
+    },
+    [folder, selectedPos, bundleArgs, load, recursive, t],
+  );
+
+  const runPermDeletePaths = useCallback(
+    async (paths: string[]) => {
+      if (!folder || paths.length === 0) return;
+      setFileOpDialog(null);
+      const keepPos = Math.max(0, selectedPos);
+      fileOpBusy.current = true;
+      try {
+        await flushMarks();
+        const rep = await pathsDeletePermanently(paths);
+        if (rep.failed.length > 0) {
+          setSendError(rep.failed.map(([f, e]) => `${f}: ${e}`).join("; "));
+        } else if (rep.succeeded.length > 0) {
+          setFileOpNotice(t("fileops.permDeletedNotice", { count: rep.succeeded.length }));
+        }
+        setTreeVersion((v) => v + 1);
+        if (rep.succeeded.length > 0) {
+          await load(folder.root, recursive, { refresh: true, keepPos });
+        }
+      } catch (e) {
+        setSendError(String(e));
+      } finally {
+        // A refresh keeps marks paused until the selection is restored.
+        if (!pendingRestore.current) fileOpBusy.current = false;
+      }
+    },
+    [folder, selectedPos, load, recursive, t],
+  );
+
+  // Keep native File menu labels synced with the active UI language.
+  useEffect(() => {
+    void setFileMenuLabels({
+      file: t("menu.file"),
+      openFolder: t("menu.openFolder"),
+      moveTo: t("fileops.moveTo"),
+      copyTo: t("fileops.copyTo"),
+      moveToTrash: t("fileops.moveToTrash"),
+    }).catch(() => {});
+  }, [i18n.language, t]);
+
+  // Keep macOS File menu items enabled only when photos are selected.
+  const hasSelection = !!folder && targets(sel).length > 0;
+  useEffect(() => {
+    void setFileMenuEnabled(hasSelection).catch(() => {});
+  }, [hasSelection]);
+
+  // Handle macOS File menu actions (Open Folder ⌘O, Move, Copy, Trash).
+  const menuHandlersRef = useRef({
+    open: () => void pick(),
+    move: () => {},
+    copy: () => {},
+    trash: () => {},
+  });
+  menuHandlersRef.current = {
+    open: () => void pick(),
+    move: () => {
+      const idxs = targets(sel);
+      if (folder && idxs.length > 0) setFileOpDialog({ kind: "move", indices: idxs });
+    },
+    copy: () => {
+      const idxs = targets(sel);
+      if (folder && idxs.length > 0) setFileOpDialog({ kind: "copy", indices: idxs });
+    },
+    trash: () => {
+      const idxs = targets(sel);
+      if (folder && idxs.length > 0) setFileOpDialog({ kind: "trash", indices: idxs });
+    },
+  };
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    void listen<string>("menu-action", ({ payload }) => {
+      if (payload === "open-folder") menuHandlersRef.current.open();
+      else if (payload === "move-photos") menuHandlersRef.current.move();
+      else if (payload === "copy-photos") menuHandlersRef.current.copy();
+      else if (payload === "trash-photos") menuHandlersRef.current.trash();
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
 
   const handleSend = useCallback(
     async (editor: Editor, indicesOverride?: number[]) => {
@@ -432,12 +659,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "o") {
-        e.preventDefault();
-        void pick();
-        return;
-      }
-      // ⌘E first editor, ⌘⌥E second editor.
+      // ⌘E first editor, ⌘⌥E second editor. (⌘O is handled via the native File menu.)
       if ((e.metaKey || e.ctrlKey) && folder && e.key.toLowerCase() === "e") {
         e.preventDefault();
         const eds = getSettings().editors ?? [];
@@ -448,7 +670,7 @@ export default function App() {
       // ⌘[ rotate CCW, ⌘] rotate CW.
       if ((e.metaKey || e.ctrlKey) && !e.altKey && folder && (e.key === "[" || e.key === "]")) {
         e.preventDefault();
-        void handleRotate(e.key === "]" ? 1 : -1);
+        if (!fileOpBusy.current) void handleRotate(e.key === "]" ? 1 : -1);
         return;
       }
       // ⌘A select all, ⌘D keep only the current photo (grid and single view).
@@ -546,7 +768,7 @@ export default function App() {
         case "Home": return move(0);
         case "End": return move(items.length - 1);
       }
-      if (selected === null) return;
+      if (selected === null || fileOpBusy.current) return;
       const k = e.key.toLowerCase();
       // Grid: marks apply to the whole selection. Single / compare: only the
       // current photo, as in Lightroom, so a batch is never changed unseen.
@@ -775,6 +997,13 @@ export default function App() {
         </div>
       )}
 
+      {fileOpNotice && (
+        <div className="flex shrink-0 items-center justify-between gap-2 rounded-md bg-bg-secondary px-3 py-1.5 text-xs text-text-primary">
+          <span>{fileOpNotice}</span>
+          <IconButton icon={X} label={t("send.dismiss")} size="sm" onClick={() => setFileOpNotice(null)} />
+        </div>
+      )}
+
       {sendBanner && (
         <div className="flex shrink-0 items-center gap-2 rounded-md bg-bg-secondary px-3 py-1.5 text-xs text-text-primary">
           <span className="shrink-0 font-medium">{t("send.stagedDone", { editor: sendBanner.editor })}</span>
@@ -802,7 +1031,36 @@ export default function App() {
       <Workspace
         layout="lightroom"
         showSides={panels}
-        left={<FolderPanel showHidden={settings.showHidden} driveSpeed={settings.driveSpeed} current={folder?.root ?? null} onOpen={(p) => void load(p, recursive)} />}
+        left={
+          <FolderPanel
+            showHidden={settings.showHidden}
+            driveSpeed={settings.driveSpeed}
+            current={folder?.root ?? null}
+            treeVersion={treeVersion}
+            onOpen={(p) => void load(p, recursive)}
+            onFolderRenamed={(oldPath, newPath) => {
+              if (!folder) return;
+              const updated = replacePathPrefix(folder.root, oldPath, newPath);
+              if (updated) {
+                void load(updated, recursive, { refresh: true, keepPos: Math.max(0, selectedPos) });
+              } else if (recursive && within(oldPath, folder.root)) {
+                void load(folder.root, recursive, { refresh: true, keepPos: Math.max(0, selectedPos) });
+              }
+            }}
+            onFolderDeleted={(deletedPath) => {
+              if (!folder) return;
+              if (within(folder.root, deletedPath)) {
+                setFolder(null);
+                setSel(EMPTY);
+                setCmp(null);
+                setView("grid");
+              } else if (recursive && within(deletedPath, folder.root)) {
+                void load(folder.root, recursive, { refresh: true, keepPos: Math.max(0, selectedPos) });
+              }
+            }}
+            onDropPhotos={(indices, dest, mode) => void runMoveOrCopy(mode, indices, dest, "rename")}
+          />
+        }
         center={
           folder && view === "compare" && cmp ? (
             <div className="flex h-full flex-col">
@@ -947,10 +1205,45 @@ export default function App() {
             activePath={activePath}
             onPick={(ed) => void handleSend(ed)}
             onRotate={(d) => void handleRotate(d, idxs)}
+            onMove={() => setFileOpDialog({ kind: "move", indices: idxs })}
+            onCopy={() => setFileOpDialog({ kind: "copy", indices: idxs })}
+            onTrash={() => setFileOpDialog({ kind: "trash", indices: idxs })}
             onClose={() => setCtxMenu(null)}
           />
         );
       })()}
+      {fileOpDialog && folder && fileOpDialog.kind === "move" && (
+        <MoveCopyDialog
+          mode="move"
+          count={fileOpDialog.indices.length}
+          currentRoot={folder.root}
+          onConfirm={(dest, policy) => void runMoveOrCopy("move", fileOpDialog.indices, dest, policy)}
+          onClose={() => setFileOpDialog(null)}
+        />
+      )}
+      {fileOpDialog && folder && fileOpDialog.kind === "copy" && (
+        <MoveCopyDialog
+          mode="copy"
+          count={fileOpDialog.indices.length}
+          currentRoot={folder.root}
+          onConfirm={(dest, policy) => void runMoveOrCopy("copy", fileOpDialog.indices, dest, policy)}
+          onClose={() => setFileOpDialog(null)}
+        />
+      )}
+      {fileOpDialog && fileOpDialog.kind === "trash" && (
+        <TrashPhotosConfirm
+          count={fileOpDialog.indices.length}
+          onConfirm={() => void runTrashPhotos(fileOpDialog.indices)}
+          onClose={() => setFileOpDialog(null)}
+        />
+      )}
+      {fileOpDialog && fileOpDialog.kind === "perm" && (
+        <PermanentDeletePhotosDialog
+          failures={fileOpDialog.failures}
+          onConfirm={(paths) => void runPermDeletePaths(paths)}
+          onClose={() => setFileOpDialog(null)}
+        />
+      )}
       {batchesOpen && (
         <BatchesDialog
           batches={batches}

@@ -146,7 +146,7 @@ fn temp_sibling(dst: &Path) -> io::Result<PathBuf> {
     Ok(parent.join(format!(".bv-tmp-{name}")))
 }
 
-fn copy_file_atomic(
+pub(crate) fn copy_file_atomic(
     src: &Path,
     dst: &Path,
     expected_size: u64,
@@ -158,6 +158,7 @@ fn copy_file_atomic(
     if let Some(parent) = dst.parent() {
         fs::create_dir_all(parent)?;
     }
+    let src_mtime = fs::metadata(src).ok().and_then(|m| m.modified().ok());
     let tmp = temp_sibling(dst)?;
     let res = (|| -> io::Result<()> {
         let mut reader = File::open(src)?;
@@ -178,6 +179,10 @@ fn copy_file_atomic(
             progress(*done, total);
         }
         writer.flush()?;
+        writer.sync_all()?;
+        if let Some(t) = src_mtime {
+            let _ = writer.set_modified(t);
+        }
         drop(writer);
         let actual = fs::metadata(&tmp)?.len();
         if actual != expected_size || written != expected_size {

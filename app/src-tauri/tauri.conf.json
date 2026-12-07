@@ -19,6 +19,7 @@
         "hiddenTitle": true,
         "minWidth": 900,
         "minHeight": 600,
+        "dragDropEnabled": false,
         "trafficLightPosition": {
           "x": 20,
           "y": 26

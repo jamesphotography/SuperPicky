@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { FolderKind } from "./api";
+import { replacePathPrefix } from "./favorites";
 
 /** Recently opened folders, newest first, kept in localStorage. */
 
@@ -44,6 +45,17 @@ export function addRecent(path: string, recursive: boolean, kind: FolderKind | n
 
 export function removeRecent(path: string) {
   set(current.filter((r) => r.path !== path));
+}
+
+export function renameRecentPrefix(oldPath: string, newPath: string) {
+  let changed = false;
+  const next = current.map((r) => {
+    const updated = replacePathPrefix(r.path, oldPath, newPath);
+    if (!updated) return r;
+    changed = true;
+    return { ...r, path: updated };
+  });
+  if (changed) set(next);
 }
 
 export function clearRecent() {
