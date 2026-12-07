@@ -13,6 +13,8 @@ export interface Settings {
   shortcutBar: boolean;
   /** Measure drive read speed for the folder tree. */
   driveSpeed: boolean;
+  /** Overlay camera AF focus point in loupe and compare views (F). */
+  showFocusPoint: boolean;
   /** null = first launch, populated from editorDefaults() once and persisted. */
   editors: Editor[] | null;
   /** null = defaultStagingDir() (~/Pictures/Birdsville). */
@@ -27,6 +29,7 @@ const DEFAULTS: Settings = {
   showHidden: false,
   shortcutBar: true,
   driveSpeed: true,
+  showFocusPoint: true,
   editors: null,
   stagingDir: null,
   stagingMode: "auto",

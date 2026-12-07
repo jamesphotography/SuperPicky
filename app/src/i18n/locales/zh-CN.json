@@ -20,6 +20,7 @@
     "showHidden": "显示隐藏文件夹",
     "shortcutBar": "底部显示快捷键",
     "driveSpeed": "测量磁盘速度",
+    "showFocusPoint": "显示对焦点",
     "editors": "编辑器",
     "addEditor": "添加…",
     "moveUp": "上移",
@@ -139,6 +140,7 @@
     "cmdClick": "⌘ 单击",
     "shiftClick": "Shift 单击",
     "sendTo": "发送到编辑器",
+    "focusPoint": "对焦点",
     "rightClick": "右键",
     "menu": "菜单"
   },

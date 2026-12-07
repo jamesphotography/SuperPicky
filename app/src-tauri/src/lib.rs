@@ -1,5 +1,6 @@
 mod drives;
 mod editors;
+mod focus;
 mod folders;
 mod marks;
 mod previews;
@@ -456,6 +457,22 @@ async fn reveal(path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn focus_point(
+    generation: u64,
+    index: u32,
+    thumbs: State<'_, Arc<Thumbs>>,
+    focus: State<'_, Arc<focus::FocusStore>>,
+) -> Result<Option<focus::FocusInfo>, String> {
+    let Some(path) = thumbs.path(generation, index) else {
+        return Ok(None);
+    };
+    let focus = Arc::clone(&focus);
+    tauri::async_runtime::spawn_blocking(move || focus.detect(&path))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let thumbs = Thumbs::new();
@@ -471,6 +488,7 @@ pub fn run() {
         .manage(previews)
         .manage(Arc::new(marks::Store::default()))
         .manage(Arc::new(SendState::default()))
+        .manage(Arc::new(focus::FocusStore::new()))
         .setup(move |app| {
             use tauri::Manager;
             app.manage(drives::Drives::new(app.handle().clone(), thumbs_for_drives));
@@ -507,7 +525,8 @@ pub fn run() {
             batch_plan,
             batch_write_back,
             batch_discard,
-            reveal
+            reveal,
+            focus_point
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

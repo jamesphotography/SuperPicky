@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Columns2, Copy, FolderOpen, History, Inbox, LayoutGrid, RotateCw, Send, Settings2, Square, X } from "lucide-react";
+import { Columns2, Copy, Crosshair, FolderOpen, History, Inbox, LayoutGrid, RotateCw, Send, Settings2, Square, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
 import { Opened, initialFolder, openFolder, report, reveal, sendCancel, thumbStats, type Editor } from "./api";
@@ -411,6 +411,11 @@ export default function App() {
         setView("grid");
         return;
       }
+      if (key === "f" && view !== "grid") {
+        e.preventDefault();
+        updateSettings({ showFocusPoint: !getSettings().showFocusPoint });
+        return;
+      }
       if (key === "e" || (key === "enter" && view === "grid")) {
         e.preventDefault();
         if (selected === null) setSelected(items[0]);
@@ -520,6 +525,14 @@ export default function App() {
               </span>
             </button>
           )}
+          {folder && view !== "grid" && (
+            <IconButton
+              icon={Crosshair}
+              label={`${t("settings.showFocusPoint")} (F)`}
+              active={settings.showFocusPoint}
+              onClick={() => updateSettings({ showFocusPoint: !settings.showFocusPoint })}
+            />
+          )}
           {folder && targets(sel).length > 0 && (
             <Popover
               trigger={(isOpen, toggle) => (
@@ -603,6 +616,11 @@ export default function App() {
                 checked={settings.driveSpeed}
                 onChange={(driveSpeed) => updateSettings({ driveSpeed })}
                 label={t("settings.driveSpeed")}
+              />
+              <Switch
+                checked={settings.showFocusPoint}
+                onChange={(showFocusPoint) => updateSettings({ showFocusPoint })}
+                label={t("settings.showFocusPoint")}
               />
               <Switch
                 checked={settings.shortcutBar}
@@ -702,6 +720,7 @@ export default function App() {
                   ownsThumbRange={!filmstrip}
                   marksVersion={marksVersion}
                   onContext={onContext}
+                  showFocusPoint={settings.showFocusPoint}
                 />
               </div>
               {filmstrip && (
@@ -731,6 +750,7 @@ export default function App() {
                   ownsThumbRange={!filmstrip}
                   onShown={onLoupeShown}
                   onContext={onContext}
+                  showFocusPoint={settings.showFocusPoint}
                 />
               </div>
               {filmstrip && (

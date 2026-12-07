@@ -49,6 +49,7 @@ const ITEMS: Record<View, Item[]> = {
   loupe: [
     [["←", "→"], "flip", "items"],
     [["@click", "Z", "Space"], "zoom", "items"],
+    [["F"], "focusPoint", "items"],
     [["@drag"], "pan", "items"],
     ...MARKS,
     [[`${MOD}E`, `${MOD}⌥E`], "sendTo", "items"],
@@ -64,6 +65,7 @@ const ITEMS: Record<View, Item[]> = {
     [["↓"], "swap"],
     [["@click"], "activate"],
     [["Z", "Space"], "zoom"],
+    [["F"], "focusPoint"],
     ...MARKS,
     [[`${MOD}E`, `${MOD}⌥E`], "sendTo", "items"],
     [["@rightClick"], "menu", "items"],

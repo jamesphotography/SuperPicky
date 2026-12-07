@@ -175,3 +175,22 @@ export const batchWriteBack = (batch: string, sourceRoot: string | null | undefi
   invoke<WriteReport>("batch_write_back", { batch, sourceRoot: sourceRoot ?? null, overwrite });
 export const batchDiscard = (batch: string) => invoke<void>("batch_discard", { batch });
 export const reveal = (path: string) => invoke<void>("reveal", { path });
+
+export interface FocusBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  kind: "focus" | "subject" | "eye";
+  focused: boolean;
+}
+
+export interface FocusInfo {
+  x: number;
+  y: number;
+  focused: boolean;
+  boxes: FocusBox[];
+}
+
+export const focusPoint = (generation: number, index: number) =>
+  invoke<FocusInfo | null>("focus_point", { generation, index });

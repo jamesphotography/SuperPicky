@@ -21,6 +21,7 @@
     "showHidden": "Show hidden folders",
     "shortcutBar": "Show shortcuts at the bottom",
     "driveSpeed": "Measure drive speed",
+    "showFocusPoint": "Show focus point",
     "editors": "Editors",
     "addEditor": "Add…",
     "moveUp": "Move up",
@@ -147,6 +148,7 @@
     "cmdClick": "⌘ click",
     "shiftClick": "Shift click",
     "sendTo": "Send to editor",
+    "focusPoint": "Focus point",
     "rightClick": "Right-click",
     "menu": "Menu"
   },

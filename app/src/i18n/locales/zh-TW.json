@@ -20,6 +20,7 @@
     "showHidden": "顯示隱藏資料夾",
     "shortcutBar": "底部顯示快速鍵",
     "driveSpeed": "測量磁碟速度",
+    "showFocusPoint": "顯示對焦點",
     "editors": "編輯器",
     "addEditor": "新增…",
     "moveUp": "上移",
@@ -139,6 +140,7 @@
     "cmdClick": "⌘ 點按",
     "shiftClick": "Shift 點按",
     "sendTo": "傳送到編輯器",
+    "focusPoint": "對焦點",
     "rightClick": "右鍵",
     "menu": "選單"
   },

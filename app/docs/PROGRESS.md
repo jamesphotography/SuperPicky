@@ -1,7 +1,7 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-07（发送到编辑器 + 临时工作区已按计划完成 Task 1–6 与 release 构建；待用户实测 DxO `.dop` 与 Photoshop 流程）
+> 最后更新：2026-12-07（对焦点显示 + 智能 100% 缩放已完成并提交；下一步：旋转 + 接入 SuperPicky 选鸟结果数据库）
 
 ---
 
@@ -221,6 +221,11 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
   - `.dop` 角标：`scanner.rs` 扫描目录时零额外 I/O 记录 `has_dop`（大小写不敏感），网格、胶片条、单张和对比视图显示 `DOP` 小标记。
 - 自动化验证：`cargo test`（89 单元/集成测试 + 1 doctest）、`cargo clippy --all-targets`（0 警告）、`pnpm test`（16/16）、`pnpm build` 全部通过。
 - 用户试用：已在真实 DxO 流程验证 `.dop` 写回与右键菜单，反馈通过并提交。
+
+### 对焦点显示与智能 100% 缩放（2026-12-07，已提交，用户试用通过）
+- 后端 `src-tauri/src/focus.rs`：常驻 `exiftool -stay_open True -@ -` 进程（自动兜底 `/opt/homebrew/bin/exiftool`）+ 512 条 LRU 缓存；移植 6 大品牌算法（Nikon 含 DX 裁切、Sony、Canon、Olympus/OM、Fujifilm 含主体/眼部框、Panasonic），补齐 `Orientation = 3/6/8` 旋转与宽高互换。3 个单元测试（含 5 张真机 RAW 样片）全部通过。
+- 前端：`src/focus.ts`（缓存+预取）、`src/FocusOverlay.tsx`（取景器四角 L 型括号 + 中空微十字 + 暗色外描边，合焦翠绿 / 未合焦琥珀橙虚线 / 眼部亮青 / 主体柔白虚线），接入 `Loupe.tsx` 与 `Compare.tsx`。
+- 交互：`F` 键和工具栏准星按钮开关（记忆在 `settings.showFocusPoint`）；`Z` / `空格` 放大到 100% 时，有对焦点以对焦点为中心、无对焦点以鼠标悬停位置为中心。
 
 ## 下一步
 

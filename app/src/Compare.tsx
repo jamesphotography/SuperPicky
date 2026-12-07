@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import clsx from "clsx";
-import { previewUrl, setPreviewWanted, setVisible, type Entry } from "./api";
-import { MarkBadges, Viewer, fileName, useZoom, warm, type Zoom } from "./Loupe";
+import { previewUrl, setPreviewWanted, setVisible, type Entry, type FocusInfo } from "./api";
+import { MarkBadges, Viewer, fileName, useZoom, warm, type Center, type Zoom } from "./Loupe";
+import { prefetchFocus, useFocusPoint } from "./focus";
 import { getMark } from "./marks";
 
 /**
@@ -32,12 +33,22 @@ interface Props {
   /** Re-renders the badges when marks change. */
   marksVersion: number;
   onContext?: (idx: number, x: number, y: number) => void;
+  showFocusPoint: boolean;
 }
 
-export function Compare({ generation, entries, items, pair, active, onActivate, zoom, onZoom, ownsThumbRange, onContext }: Props) {
+export function Compare({ generation, entries, items, pair, active, onActivate, zoom, onZoom, ownsThumbRange, onContext, showFocusPoint }: Props) {
   const { t } = useTranslation();
-  const z = useZoom(zoom, onZoom);
   const [a, b] = pair;
+  const focusA = useFocusPoint(generation, a, showFocusPoint);
+  const focusB = useFocusPoint(generation, b, showFocusPoint);
+  const activeFocusRef = useRef<FocusInfo | null>(null);
+  activeFocusRef.current = active === 0 ? focusA : focusB;
+  const hoverRef = useRef<Center | null>(null);
+  const z = useZoom(zoom, onZoom, () => {
+    const f = activeFocusRef.current;
+    if (f) return { x: f.x, y: f.y };
+    return hoverRef.current ?? { x: 0.5, y: 0.5 };
+  });
 
   // The candidate is what moves: prefetch around it.
   const neighbours = useCallback(() => {
@@ -49,7 +60,8 @@ export function Compare({ generation, entries, items, pair, active, onActivate, 
     const all = [a, b, ...neighbours()];
     void setPreviewWanted(generation, all);
     if (ownsThumbRange) void setVisible(generation, Math.min(...all), Math.max(...all));
-  }, [generation, a, b, neighbours, ownsThumbRange]);
+    if (showFocusPoint) prefetchFocus(generation, neighbours());
+  }, [generation, a, b, neighbours, ownsThumbRange, showFocusPoint]);
 
   const prefetched = useRef<HTMLImageElement[]>([]);
   const onScreenLoaded = useCallback(
@@ -70,7 +82,17 @@ export function Compare({ generation, entries, items, pair, active, onActivate, 
         className="relative min-w-0 flex-1 overflow-hidden rounded-md"
         onPointerDownCapture={() => onActivate(side)}
       >
-        <Viewer generation={generation} idx={idx} z={z} onScreenLoaded={onScreenLoaded} onContext={onContext}>
+        <Viewer
+          generation={generation}
+          idx={idx}
+          z={z}
+          onScreenLoaded={onScreenLoaded}
+          onContext={onContext}
+          focus={showFocusPoint ? (side === 0 ? focusA : focusB) : null}
+          onHoverImage={(c) => {
+            hoverRef.current = c;
+          }}
+        >
           <span className={side === active ? "font-semibold text-white" : "text-white/60"}>
             {side === 0 ? t("compare.select") : t("compare.candidate")}
           </span>

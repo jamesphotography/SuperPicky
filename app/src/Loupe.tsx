@@ -2,7 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { useTranslation } from "react-i18next";
 import { Flag as FlagIcon, X } from "lucide-react";
 import clsx from "clsx";
-import { fileInfo, previewUrl, setPreviewWanted, setVisible, thumbUrl, type Entry } from "./api";
+import { fileInfo, previewUrl, setPreviewWanted, setVisible, thumbUrl, type Entry, type FocusInfo } from "./api";
+import { FocusOverlay } from "./FocusOverlay";
+import { prefetchFocus, useFocusPoint } from "./focus";
 import type { Mark } from "./marks";
 
 /**
@@ -52,9 +54,12 @@ export function warm(urls: string[]): HTMLImageElement[] {
  * and the toggle animation; Z / Space toggle. One instance drives every pane
  * of a view, which is what keeps compare panes in sync.
  */
-export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void) {
+export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void, smartCenter?: () => Center | null) {
   const [center, setCenter] = useState<Center>({ x: 0.5, y: 0.5 });
   const [animate, setAnimate] = useState(false);
+  const smartRef = useRef(smartCenter);
+  smartRef.current = smartCenter;
+
   const changeZoom = useCallback(
     (z: Zoom, c?: Center) => {
       setAnimate(true);
@@ -70,7 +75,11 @@ export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void) {
       if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
       if (e.key === "z" || e.key === "Z" || e.key === " ") {
         e.preventDefault();
-        changeZoom(zoom === "fit" ? "full" : "fit");
+        if (zoom === "fit") {
+          changeZoom("full", smartRef.current?.() ?? { x: 0.5, y: 0.5 });
+        } else {
+          changeZoom("fit");
+        }
       }
     };
     window.addEventListener("keydown", onKey);
@@ -91,10 +100,14 @@ interface ViewerProps {
   children?: ReactNode;
   className?: string;
   onContext?: (idx: number, x: number, y: number) => void;
+  /** Optional autofocus overlay drawn aligned to the image. */
+  focus?: FocusInfo | null;
+  /** Reports the cursor's normalized image coordinates while hovering (for smart Z/Space zoom). */
+  onHoverImage?: (c: Center | null) => void;
 }
 
 /** One zoomable image filling its box. */
-export function Viewer({ generation, idx, z, onScreenLoaded, children, className, onContext }: ViewerProps) {
+export function Viewer({ generation, idx, z, onScreenLoaded, children, className, onContext, focus, onHoverImage }: ViewerProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const dpr = window.devicePixelRatio || 1;
@@ -135,6 +148,8 @@ export function Viewer({ generation, idx, z, onScreenLoaded, children, className
           onCenter={z.setCenter}
           onZoom={z.changeZoom}
           onScreenLoaded={loaded}
+          focus={focus}
+          onHoverImage={onHoverImage}
         />
       )}
       {children && (
@@ -176,12 +191,21 @@ interface Props {
   /** The screen preview of `idx` is on screen (bench timing). */
   onShown?: (idx: number) => void;
   onContext?: (idx: number, x: number, y: number) => void;
+  showFocusPoint: boolean;
 }
 
-export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, onContext }: Props) {
+export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, onContext, showFocusPoint }: Props) {
   const { t } = useTranslation();
-  const z = useZoom(zoom, onZoom);
   const idx = pos >= 0 ? items[pos] : null;
+  const focus = useFocusPoint(generation, idx, showFocusPoint);
+  const hoverRef = useRef<Center | null>(null);
+  const focusRef = useRef<FocusInfo | null>(null);
+  focusRef.current = focus;
+  const z = useZoom(zoom, onZoom, () => {
+    const f = focusRef.current;
+    if (f) return { x: f.x, y: f.y };
+    return hoverRef.current ?? { x: 0.5, y: 0.5 };
+  });
 
   // Tell the preview pool what we want (the filmstrip keeps the thumbnail
   // pool's range, neighbours included), then warm the neighbours.
@@ -192,7 +216,8 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
     const all = [idx, ...near];
     void setPreviewWanted(generation, all);
     if (ownsThumbRange) void setVisible(generation, Math.min(...all), Math.max(...all));
-  }, [generation, items, pos, idx, ownsThumbRange]);
+    if (showFocusPoint) prefetchFocus(generation, near.slice(0, 2));
+  }, [generation, items, pos, idx, ownsThumbRange, showFocusPoint]);
 
   const onScreenLoaded = useCallback(
     (shown: number, size: number) => {
@@ -216,7 +241,17 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
     return <div className="flex h-full items-center justify-center text-sm text-text-tertiary">{t("info.none")}</div>;
   }
   return (
-    <Viewer generation={generation} idx={idx} z={z} onScreenLoaded={onScreenLoaded} onContext={onContext}>
+    <Viewer
+      generation={generation}
+      idx={idx}
+      z={z}
+      onScreenLoaded={onScreenLoaded}
+      onContext={onContext}
+      focus={showFocusPoint ? focus : null}
+      onHoverImage={(c) => {
+        hoverRef.current = c;
+      }}
+    >
       <span>{fileName(entries[idx])}</span>
       {entries[idx].hasDop && (
         <span className="rounded bg-sky-500/30 px-1 py-px text-[10px] font-semibold leading-tight text-sky-200">
@@ -242,10 +277,12 @@ interface FrameProps {
   onCenter: (c: Center) => void;
   onZoom: (z: Zoom, c?: Center) => void;
   onScreenLoaded: (idx: number) => void;
+  focus?: FocusInfo | null;
+  onHoverImage?: (c: Center | null) => void;
 }
 
 /** One image; remounted per entry so load state never leaks between frames. */
-function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCenter, onZoom, onScreenLoaded }: FrameProps) {
+function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCenter, onZoom, onScreenLoaded, focus, onHoverImage }: FrameProps) {
   /** Full-resolution size (upright), from the file header. */
   const [full, setFull] = useState<{ w: number; h: number } | null>(null);
   /** Upright size of whatever layer loaded first, until `full` is known. */
@@ -314,6 +351,12 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
     drag.current = { x: e.clientX, y: e.clientY, c: { x: cx, y: cy }, moved: false, id: e.pointerId };
   };
   const onPointerMove = (e: React.PointerEvent) => {
+    if (onHoverImage) {
+      const r = e.currentTarget.getBoundingClientRect();
+      const nx = (e.clientX - r.left - left) / (W * s);
+      const ny = (e.clientY - r.top - top) / (H * s);
+      onHoverImage(nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1 ? { x: nx, y: ny } : null);
+    }
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
     const dx = e.clientX - d.x;
@@ -356,6 +399,7 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
         drag.current = null;
         setDragging(false);
       }}
+      onPointerLeave={() => onHoverImage?.(null)}
     >
       <div
         className="absolute"
@@ -398,6 +442,7 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
             onError={() => retry("full")}
           />
         )}
+        {focus && <FocusOverlay info={focus} width={W * s} height={H * s} />}
       </div>
     </div>
   );
