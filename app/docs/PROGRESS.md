@@ -72,7 +72,7 @@
 - 扫描时同名 RAW+JPEG（及 ORF+ORI）合并为一项，RAW 为主文件，`Entry.sidecars` 记配对扩展名。
 - EXIF：`bv-preview` 的 TIFF walker 顺带读 Make/Model/Lens/曝光/光圈/ISO/焦距/拍摄时间（`PreviewInfo.meta`），JPEG 也从 APP1 读取——**JPG 的 EXIF 方向也因此修好了**。CR3、RAF 的 EXIF 还没读（显示 —）。
 - 快捷键（同 Lightroom）：方向键/Home/End 移动，0–5 星，P/X/U 旗标，6–9 红黄绿蓝色标（再按一次清除），Tab 隐藏两侧面板，⌘O 打开文件夹。
-- **星级和标记只存在内存里**（`src/marks.ts`），换文件夹或退出就丢。下一步做 XMP 读写。
+- 星级和标记最初只在内存里；现已写入 XMP，见下节。
 - 单张 / 对比视图按钮已放上但禁用。
 - 实测：720 项 47 ms 出网格；整个 2026 库合并后 12967 项，列目录 231 ms、首屏 276 ms；两种滚动速度都 60 fps、0 掉帧。
 
