@@ -1,0 +1,13 @@
+[package]
+name = "bv-preview"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+fast_image_resize = "6.2.0"
+rayon = "1.12.0"
+thiserror = "2.0.21"
+turbojpeg = { version = "1.5.1", default-features = false, features = ["pkg-config"] }
+walkdir = "2.5.1"

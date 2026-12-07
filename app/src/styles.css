@@ -1,0 +1,148 @@
+:root {
+  color-scheme: dark;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 13px;
+  color: #ddd;
+  background: #161616;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  user-select: none;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: #222;
+  border-bottom: 1px solid #000;
+}
+
+.toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.toolbar button {
+  background: #333;
+  color: #eee;
+  border: 1px solid #444;
+  border-radius: 4px;
+  padding: 4px 10px;
+  font: inherit;
+}
+
+.toolbar button:disabled {
+  opacity: 0.5;
+}
+
+.path {
+  color: #999;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 4px 12px;
+  font: 11px ui-monospace, Menlo, monospace;
+  color: #8c8;
+  background: #1c1c1c;
+  border-bottom: 1px solid #000;
+  min-height: 21px;
+}
+
+.hud .bench {
+  color: #ec6;
+}
+
+.hud .error {
+  color: #f77;
+}
+
+.scroller {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  contain: strict;
+}
+
+.row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  display: flex;
+  will-change: transform;
+}
+
+.cell {
+  position: relative;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  contain: strict;
+}
+
+.cell img {
+  max-width: 100%;
+  max-height: calc(100% - 18px);
+  object-fit: contain;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.cell img.loaded {
+  opacity: 1;
+}
+
+.caption {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 2px;
+  display: flex;
+  gap: 6px;
+  font-size: 11px;
+  color: #999;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.caption .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.badge {
+  color: #ccc;
+  background: #333;
+  border-radius: 3px;
+  padding: 0 4px;
+}
+
+.empty {
+  padding: 40px;
+  color: #777;
+}

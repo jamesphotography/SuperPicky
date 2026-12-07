@@ -1,0 +1,316 @@
+//! TIFF-based RAW containers: NEF, ARW, ORF, DNG, PEF, …
+//!
+//! Walks the IFD chain, SubIFDs, the Exif IFD and the Nikon / Olympus maker
+//! notes, collecting every byte range that *might* be a JPEG. The caller
+//! validates candidates with [`crate::jpeg::probe`], so this module is free to
+//! be generous.
+
+use std::collections::HashSet;
+
+use crate::source::Source;
+use crate::{Candidate, Origin};
+
+/// Upper bounds that keep a corrupt or hostile file from looping forever.
+const MAX_IFDS: usize = 64;
+const MAX_ENTRIES: u16 = 1024;
+const MAX_ARRAY: u32 = 64;
+
+const TAG_COMPRESSION: u16 = 0x0103;
+const TAG_STRIP_OFFSETS: u16 = 0x0111;
+const TAG_ORIENTATION: u16 = 0x0112;
+const TAG_STRIP_BYTE_COUNTS: u16 = 0x0117;
+const TAG_SUB_IFDS: u16 = 0x014A;
+const TAG_JPEG_OFFSET: u16 = 0x0201;
+const TAG_JPEG_LENGTH: u16 = 0x0202;
+const TAG_EXIF_IFD: u16 = 0x8769;
+const TAG_MAKER_NOTE: u16 = 0x927C;
+const TAG_NIKON_PREVIEW_IFD: u16 = 0x0011;
+const TAG_OLYMPUS_CAMERA_SETTINGS: u16 = 0x2020;
+const TAG_OLYMPUS_PREVIEW_START: u16 = 0x0101;
+const TAG_OLYMPUS_PREVIEW_LENGTH: u16 = 0x0102;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Endian {
+    Little,
+    Big,
+}
+
+impl Endian {
+    fn from_marker(b: &[u8]) -> Option<Self> {
+        match b.get(..2)? {
+            b"II" => Some(Self::Little),
+            b"MM" => Some(Self::Big),
+            _ => None,
+        }
+    }
+    fn u16(self, b: &[u8]) -> u16 {
+        let a = [b[0], b[1]];
+        match self {
+            Self::Little => u16::from_le_bytes(a),
+            Self::Big => u16::from_be_bytes(a),
+        }
+    }
+    fn u32(self, b: &[u8]) -> u32 {
+        let a = [b[0], b[1], b[2], b[3]];
+        match self {
+            Self::Little => u32::from_le_bytes(a),
+            Self::Big => u32::from_be_bytes(a),
+        }
+    }
+}
+
+/// One TIFF "space": offsets inside it are relative to `base`.
+#[derive(Clone, Copy)]
+struct Space {
+    base: u64,
+    endian: Endian,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// IFD0, IFD1, … — the main chain.
+    Main,
+    Sub,
+    Exif,
+    NikonMaker,
+    NikonPreview,
+    OlympusMaker,
+    OlympusCameraSettings,
+}
+
+struct Entry {
+    tag: u16,
+    typ: u16,
+    count: u32,
+    /// The 4-byte value/offset field, raw.
+    raw: [u8; 4],
+}
+
+pub struct Walker<'a> {
+    src: &'a Source,
+    pub candidates: Vec<Candidate>,
+    pub orientation: Option<u16>,
+    visited: HashSet<u64>,
+    main_index: u8,
+    sub_index: u8,
+}
+
+/// Returns true when the header looks like a TIFF-family RAW we can walk.
+pub fn sniff(head: &[u8]) -> bool {
+    let Some(e) = Endian::from_marker(head) else { return false };
+    if head.len() < 8 {
+        return false;
+    }
+    // 42 = TIFF, 0x4F52 / 0x5352 = Olympus ORF ("IIRO" / "IIRS"), 0x55 = Panasonic RW2.
+    matches!(e.u16(&head[2..]), 42 | 0x4F52 | 0x5352 | 0x55)
+}
+
+impl<'a> Walker<'a> {
+    pub fn new(src: &'a Source) -> Self {
+        Self {
+            src,
+            candidates: Vec::new(),
+            orientation: None,
+            visited: HashSet::new(),
+            main_index: 0,
+            sub_index: 0,
+        }
+    }
+
+    pub fn run(&mut self) {
+        let head = self.src.head();
+        let Some(endian) = Endian::from_marker(head) else { return };
+        let space = Space { base: 0, endian };
+        let first = endian.u32(&head[4..]) as u64;
+        self.walk(space, first, Kind::Main);
+    }
+
+    fn walk(&mut self, space: Space, rel_off: u64, kind: Kind) {
+        let mut next = Some(rel_off);
+        while let Some(rel) = next.take() {
+            let abs = space.base + rel;
+            if rel == 0 || self.visited.len() >= MAX_IFDS || !self.visited.insert(abs) {
+                return;
+            }
+            let Some((entries, next_rel)) = self.read_ifd(space, abs) else { return };
+            self.visit(space, kind, &entries);
+            if kind == Kind::Main && next_rel != 0 {
+                self.main_index = self.main_index.saturating_add(1);
+                next = Some(next_rel as u64);
+            }
+        }
+    }
+
+    fn read_ifd(&self, space: Space, abs: u64) -> Option<(Vec<Entry>, u32)> {
+        let mut n = [0u8; 2];
+        self.src.read_at(abs, &mut n).ok()?;
+        let count = space.endian.u16(&n);
+        if count == 0 || count > MAX_ENTRIES {
+            return None;
+        }
+        let body = self.src.read_vec(abs + 2, count as u64 * 12 + 4).ok()?;
+        let entries = body[..count as usize * 12]
+            .as_chunks::<12>()
+            .0
+            .iter()
+            .map(|e| Entry {
+                tag: space.endian.u16(&e[0..]),
+                typ: space.endian.u16(&e[2..]),
+                count: space.endian.u32(&e[4..]),
+                raw: [e[8], e[9], e[10], e[11]],
+            })
+            .collect();
+        let next = space.endian.u32(&body[count as usize * 12..]);
+        Some((entries, next))
+    }
+
+    /// Reads SHORT / LONG / IFD values (inline or out-of-line) as u64s.
+    fn values(&self, space: Space, e: &Entry) -> Vec<u64> {
+        let size = match e.typ {
+            3 => 2,       // SHORT
+            4 | 13 => 4,  // LONG, IFD
+            _ => return Vec::new(),
+        };
+        let count = e.count.min(MAX_ARRAY);
+        let total = size * count as usize;
+        let buf;
+        let bytes: &[u8] = if total <= 4 {
+            &e.raw[..total]
+        } else {
+            let off = space.base + space.endian.u32(&e.raw) as u64;
+            match self.src.read_vec(off, total as u64) {
+                Ok(b) => {
+                    buf = b;
+                    &buf
+                }
+                Err(_) => return Vec::new(),
+            }
+        };
+        bytes
+            .chunks_exact(size)
+            .map(|c| if size == 2 { space.endian.u16(c) as u64 } else { space.endian.u32(c) as u64 })
+            .collect()
+    }
+
+    fn first(&self, space: Space, e: &Entry) -> Option<u64> {
+        self.values(space, e).first().copied()
+    }
+
+    fn visit(&mut self, space: Space, kind: Kind, entries: &[Entry]) {
+        let origin = match kind {
+            Kind::Main => Origin::Ifd(self.main_index),
+            Kind::Sub => Origin::SubIfd(self.sub_index),
+            Kind::Exif => Origin::ExifIfd,
+            Kind::NikonPreview | Kind::NikonMaker => Origin::NikonPreviewIfd,
+            Kind::OlympusMaker | Kind::OlympusCameraSettings => Origin::OlympusCameraSettings,
+        };
+
+        if kind == Kind::OlympusCameraSettings {
+            let get = |tag| entries.iter().find(|e| e.tag == tag).and_then(|e| self.first(space, e));
+            if let (Some(start), Some(len)) =
+                (get(TAG_OLYMPUS_PREVIEW_START), get(TAG_OLYMPUS_PREVIEW_LENGTH))
+            {
+                self.push(space.base + start, len, origin);
+            }
+            return;
+        }
+
+        let mut jpeg_off = None;
+        let mut jpeg_len = None;
+        let mut compression = None;
+        let mut strips = Vec::new();
+        let mut strip_counts = Vec::new();
+        let mut children: Vec<(u64, Kind)> = Vec::new();
+        let mut maker_note = None;
+
+        for e in entries {
+            match (kind, e.tag) {
+                (Kind::NikonMaker, TAG_NIKON_PREVIEW_IFD) => {
+                    if let Some(v) = self.first(space, e) {
+                        children.push((v, Kind::NikonPreview));
+                    }
+                }
+                (Kind::NikonMaker, _) => {}
+                (Kind::OlympusMaker, TAG_OLYMPUS_CAMERA_SETTINGS) => {
+                    // Stored as type IFD (13), or as UNDEFINED with an offset.
+                    let v = if e.typ == 13 || e.typ == 4 {
+                        self.first(space, e)
+                    } else {
+                        Some(space.endian.u32(&e.raw) as u64)
+                    };
+                    if let Some(v) = v {
+                        children.push((v, Kind::OlympusCameraSettings));
+                    }
+                }
+                (Kind::OlympusMaker, _) => {}
+                (_, TAG_JPEG_OFFSET) => jpeg_off = self.first(space, e),
+                (_, TAG_JPEG_LENGTH) => jpeg_len = self.first(space, e),
+                (_, TAG_COMPRESSION) => compression = self.first(space, e),
+                (_, TAG_STRIP_OFFSETS) => strips = self.values(space, e),
+                (_, TAG_STRIP_BYTE_COUNTS) => strip_counts = self.values(space, e),
+                (Kind::Main, TAG_ORIENTATION) if self.main_index == 0 => {
+                    self.orientation = self.first(space, e).map(|v| v as u16);
+                }
+                (Kind::Main | Kind::Sub, TAG_SUB_IFDS) => {
+                    children.extend(self.values(space, e).into_iter().map(|v| (v, Kind::Sub)));
+                }
+                (Kind::Main, TAG_EXIF_IFD) => {
+                    if let Some(v) = self.first(space, e) {
+                        children.push((v, Kind::Exif));
+                    }
+                }
+                (Kind::Exif, TAG_MAKER_NOTE) => {
+                    maker_note = Some(space.base + space.endian.u32(&e.raw) as u64);
+                }
+                _ => {}
+            }
+        }
+
+        if let (Some(off), Some(len)) = (jpeg_off, jpeg_len) {
+            self.push(space.base + off, len, origin);
+        }
+        // A single-strip, JPEG-compressed image (6 = old JPEG, 7 = JPEG). 7 is
+        // also used for lossless raw data; the JPEG probe rejects that.
+        if matches!(compression, Some(6 | 7)) && strips.len() == 1 && strip_counts.len() == 1 {
+            self.push(space.base + strips[0], strip_counts[0], origin);
+        }
+
+        for (rel, child) in children {
+            self.walk(space, rel, child);
+            if child == Kind::Sub {
+                self.sub_index = self.sub_index.saturating_add(1);
+            }
+        }
+        if let Some(mn) = maker_note {
+            self.maker_note(mn);
+        }
+    }
+
+    fn maker_note(&mut self, abs: u64) {
+        let mut h = [0u8; 18];
+        if self.src.read_at(abs, &mut h).is_err() {
+            return;
+        }
+        if h.starts_with(b"Nikon\0") && h[6] == 2 {
+            // An embedded TIFF header at +10; offsets are relative to it.
+            let base = abs + 10;
+            let Some(endian) = Endian::from_marker(&h[10..]) else { return };
+            let first = endian.u32(&h[14..]) as u64;
+            self.walk(Space { base, endian }, first, Kind::NikonMaker);
+        } else if h.starts_with(b"OLYMPUS\0") {
+            // "OLYMPUS\0" + "II" + version; IFD at +12; offsets relative to the note.
+            let Some(endian) = Endian::from_marker(&h[8..]) else { return };
+            self.walk(Space { base: abs, endian }, 12, Kind::OlympusMaker);
+        } else if h.starts_with(b"OM SYSTEM\0\0\0") {
+            // "OM SYSTEM\0\0\0" + "II" + version; IFD at +16.
+            let Some(endian) = Endian::from_marker(&h[12..]) else { return };
+            self.walk(Space { base: abs, endian }, 16, Kind::OlympusMaker);
+        }
+    }
+
+    fn push(&mut self, offset: u64, length: u64, origin: Origin) {
+        if length > 0 && offset < self.src.len() {
+            self.candidates.push(Candidate { offset, length, origin });
+        }
+    }
+}

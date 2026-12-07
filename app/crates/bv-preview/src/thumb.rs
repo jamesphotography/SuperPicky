@@ -1,0 +1,159 @@
+//! Grid thumbnails: DCT-scaled JPEG decode → resize → re-encode.
+
+use fast_image_resize as fr;
+use turbojpeg::{Compressor, Decompressor, Image, PixelFormat, ScalingFactor, Subsamp};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ThumbError {
+    #[error("jpeg: {0}")]
+    Jpeg(#[from] turbojpeg::Error),
+    #[error("resize: {0}")]
+    Resize(String),
+}
+
+pub struct Thumbnail {
+    pub jpeg: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Picks the smallest DCT scaling factor whose output long edge is still at
+/// least `target`. Decoding at 1/8 is many times faster than full size.
+pub fn pick_scale(width: usize, height: usize, target: u32) -> ScalingFactor {
+    let long = width.max(height);
+    let mut best = ScalingFactor::ONE;
+    for f in Decompressor::supported_scaling_factors() {
+        if f.num() > f.denom() {
+            continue;
+        }
+        let scaled = f.scale(long);
+        if scaled >= target as usize && scaled < best.scale(long) {
+            best = f;
+        }
+    }
+    best
+}
+
+pub fn make_thumbnail(jpeg: &[u8], target: u32, quality: i32) -> Result<Thumbnail, ThumbError> {
+    make_thumbnail_oriented(jpeg, target, quality, 1)
+}
+
+/// Like [`make_thumbnail`], then applies EXIF `orientation` (1–8) to the
+/// pixels. The output JPEG carries no EXIF, so it must already be upright.
+pub fn make_thumbnail_oriented(
+    jpeg: &[u8],
+    target: u32,
+    quality: i32,
+    orientation: u16,
+) -> Result<Thumbnail, ThumbError> {
+    let mut dec = Decompressor::new()?;
+    let header = dec.read_header(jpeg)?;
+    let scale = pick_scale(header.width, header.height, target);
+    dec.set_scaling_factor(scale)?;
+    let scaled = header.scaled(scale);
+    let (sw, sh) = (scaled.width, scaled.height);
+    let mut pixels = vec![0u8; sw * sh * 3];
+    dec.decompress(
+        jpeg,
+        Image { pixels: pixels.as_mut_slice(), width: sw, pitch: sw * 3, height: sh, format: PixelFormat::RGB },
+    )?;
+
+    let long = sw.max(sh) as f64;
+    let (dw, dh) = if long > target as f64 {
+        let k = target as f64 / long;
+        (((sw as f64) * k).round().max(1.0) as u32, ((sh as f64) * k).round().max(1.0) as u32)
+    } else {
+        (sw as u32, sh as u32)
+    };
+
+    let out_pixels = if (dw, dh) == (sw as u32, sh as u32) {
+        pixels
+    } else {
+        let src = fr::images::Image::from_vec_u8(sw as u32, sh as u32, pixels, fr::PixelType::U8x3)
+            .map_err(|e| ThumbError::Resize(e.to_string()))?;
+        let mut dst = fr::images::Image::new(dw, dh, fr::PixelType::U8x3);
+        let opts = fr::ResizeOptions::new()
+            .resize_alg(fr::ResizeAlg::Convolution(fr::FilterType::CatmullRom));
+        fr::Resizer::new()
+            .resize(&src, &mut dst, &opts)
+            .map_err(|e| ThumbError::Resize(e.to_string()))?;
+        dst.into_vec()
+    };
+
+    let (out_pixels, dw, dh) = orient(out_pixels, dw as usize, dh as usize, orientation);
+    let (dw, dh) = (dw as u32, dh as u32);
+
+    let mut comp = Compressor::new()?;
+    comp.set_quality(quality)?;
+    comp.set_subsamp(Subsamp::Sub2x2)?;
+    let jpeg = comp.compress_to_vec(Image {
+        pixels: out_pixels.as_slice(),
+        width: dw as usize,
+        pitch: dw as usize * 3,
+        height: dh as usize,
+        format: PixelFormat::RGB,
+    })?;
+    Ok(Thumbnail { jpeg, width: dw, height: dh })
+}
+
+/// Applies EXIF orientation to a packed RGB buffer. Unknown values are a no-op.
+pub fn orient(px: Vec<u8>, w: usize, h: usize, orientation: u16) -> (Vec<u8>, usize, usize) {
+    if !(2..=8).contains(&orientation) || px.len() != w * h * 3 {
+        return (px, w, h);
+    }
+    let swap = orientation >= 5;
+    let (ow, oh) = if swap { (h, w) } else { (w, h) };
+    let mut out = vec![0u8; px.len()];
+    for y in 0..h {
+        for x in 0..w {
+            let (dx, dy) = match orientation {
+                2 => (w - 1 - x, y),
+                3 => (w - 1 - x, h - 1 - y),
+                4 => (x, h - 1 - y),
+                5 => (y, x),
+                6 => (h - 1 - y, x),
+                7 => (h - 1 - y, w - 1 - x),
+                _ => (y, w - 1 - x), // 8
+            };
+            let s = (y * w + x) * 3;
+            let d = (dy * ow + dx) * 3;
+            out[d..d + 3].copy_from_slice(&px[s..s + 3]);
+        }
+    }
+    (out, ow, oh)
+}
+
+#[cfg(test)]
+mod orient_tests {
+    use super::orient;
+
+    // 2×1 image: pixel A at (0,0), B at (1,0).
+    const A: [u8; 3] = [1, 1, 1];
+    const B: [u8; 3] = [2, 2, 2];
+
+    fn img() -> Vec<u8> {
+        [A, B].concat()
+    }
+
+    #[test]
+    fn rotate_cw_90() {
+        // Orientation 6: stored image must be rotated 90° clockwise → 1×2, A on top.
+        let (p, w, h) = orient(img(), 2, 1, 6);
+        assert_eq!((w, h), (1, 2));
+        assert_eq!(p, [A, B].concat());
+    }
+
+    #[test]
+    fn rotate_ccw_90() {
+        let (p, w, h) = orient(img(), 2, 1, 8);
+        assert_eq!((w, h), (1, 2));
+        assert_eq!(p, [B, A].concat());
+    }
+
+    #[test]
+    fn rotate_180_and_noop() {
+        assert_eq!(orient(img(), 2, 1, 3).0, [B, A].concat());
+        assert_eq!(orient(img(), 2, 1, 1).0, img());
+        assert_eq!(orient(img(), 2, 1, 99).0, img());
+    }
+}

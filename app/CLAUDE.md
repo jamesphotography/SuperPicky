@@ -1,0 +1,49 @@
+# Birdsville
+
+Fast cross-platform RAW browser ("speed picking") for bird/wildlife photographers.
+SuperPicky (separate Python project) plugs in later as the bird-selection engine.
+Full design: `docs/Design.md` (Chinese). Read it before architectural changes.
+**Current status and next steps: `docs/PROGRESS.md` — read it first in a new session, update it at the end.**
+
+## Layout
+
+- `crates/bv-preview/` — embedded-JPEG extraction from RAW files + thumbnail generation.
+  Pure library (no Tauri dependency) plus a `bv-preview` CLI for inspection/benchmarks.
+  - `source.rs` positioned reads with 128 KB head cache · `jpeg.rs` SOF probe (rejects lossless JPEG)
+  - `tiff.rs` NEF/ARW/ORF/DNG (IFD chain, SubIFDs, Nikon & Olympus/OM maker notes)
+  - `cr3.rs` Canon ISO-BMFF · `raf.rs` Fujifilm · `thumb.rs` turbojpeg scaled decode → resize → encode
+- `src-tauri/` — Tauri 2 app crate `birdsville` (workspace member).
+  - `scanner.rs` folder listing (no file opens) · `thumbs.rs` `thumb://` protocol, LIFO worker pool, visible-range cancel, memory LRU
+- `src/` — React 19 + TS front end (Vite, pnpm): `Grid.tsx` TanStack Virtual grid · `perf.ts` fps / scroll test
+- `samples/raw-pixls/` — CC0 RAW samples from raw.pixls.us, gitignored. Re-download if missing.
+
+## Commands
+
+Rust comes from Homebrew's keg-only `rustup`; non-interactive shells need:
+`export PATH=/opt/homebrew/opt/rustup/bin:$PATH`
+
+```bash
+cargo test                      # sample-based tests skip if samples/ is missing
+cargo clippy --all-targets
+cargo build --release
+./target/release/bv-preview list FILE...
+./target/release/bv-preview bench DIR [--thumb 800] [--threads N] [--decode-full] [--out DIR]
+```
+
+```bash
+pnpm install
+pnpm tauri dev                  # dev app
+pnpm tauri build --no-bundle    # release binary: target/release/birdsville
+BV_OPEN=DIR [BV_RECURSIVE=1] [BV_BENCH=1] ./target/release/birdsville   # auto-open; BV_BENCH prints timings to stderr
+```
+
+Native deps: `brew install jpeg-turbo` (turbojpeg crate uses pkg-config).
+Edition 2024: `gen` is a reserved keyword — use `generation`.
+
+## Rules
+
+- **The user's photo folders (e.g. `/Volumes/990PRO4TB/...`) are originals: read-only.**
+  Anything that writes XMP, moves/renames files, or runs SuperPicky must work on a copy.
+- Never decode RAW sensor data when an embedded JPEG is big enough (design §4).
+- Images reach the WebView via custom protocols (`thumb://`, `preview://`), never base64 over IPC.
+- Parsers must treat files as untrusted: bound every loop/allocation, never panic on bad input.

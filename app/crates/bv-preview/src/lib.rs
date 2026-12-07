@@ -1,0 +1,184 @@
+//! Find and read the JPEG previews that cameras embed in RAW files.
+//!
+//! Nothing here decodes RAW sensor data. Opening a file reads its first
+//! 128 KB, walks the container structure (TIFF IFDs, maker notes, ISO BMFF
+//! boxes, RAF header) and validates each JPEG it finds by reading only the
+//! JPEG's header. Pixel bytes are read later, on demand, for the one preview
+//! that is actually needed.
+//!
+//! ```no_run
+//! let raw = bv_preview::RawFile::open("DSC_0001.NEF".as_ref())?;
+//! let full = raw.info().largest().unwrap();          // single-image view
+//! let grid = raw.info().smallest_at_least(400);      // thumbnail source
+//! let bytes = raw.read(full)?;
+//! # Ok::<(), bv_preview::Error>(())
+//! ```
+
+mod cr3;
+mod jpeg;
+mod raf;
+mod source;
+mod tiff;
+pub mod thumb;
+
+use std::fmt;
+use std::path::Path;
+
+use source::Source;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error("unsupported file format")]
+    Unsupported,
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    /// TIFF-family RAW: NEF, ARW, ORF, DNG, PEF, RW2, …
+    Tiff,
+    Cr3,
+    Raf,
+    /// A plain JPEG file: the file itself is the only "embedded" image.
+    Jpeg,
+}
+
+/// Where in the container an embedded image was found. Diagnostic only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Ifd(u8),
+    SubIfd(u8),
+    ExifIfd,
+    NikonPreviewIfd,
+    OlympusCameraSettings,
+    RafHeader,
+    Cr3Track(u8),
+    Cr3Prvw,
+    WholeFile,
+}
+
+impl fmt::Display for Origin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ifd(i) => write!(f, "IFD{i}"),
+            Self::SubIfd(i) => write!(f, "SubIFD{i}"),
+            Self::ExifIfd => write!(f, "ExifIFD"),
+            Self::NikonPreviewIfd => write!(f, "Nikon PreviewIFD"),
+            Self::OlympusCameraSettings => write!(f, "Olympus CameraSettings"),
+            Self::RafHeader => write!(f, "RAF header"),
+            Self::Cr3Track(i) => write!(f, "CR3 track {i}"),
+            Self::Cr3Prvw => write!(f, "CR3 PRVW"),
+            Self::WholeFile => write!(f, "whole file"),
+        }
+    }
+}
+
+/// An unvalidated byte range that might hold a JPEG.
+#[derive(Debug, Clone, Copy)]
+struct Candidate {
+    offset: u64,
+    length: u64,
+    origin: Origin,
+}
+
+/// A validated, DCT-coded JPEG inside the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EmbeddedJpeg {
+    pub offset: u64,
+    pub length: u64,
+    pub width: u32,
+    pub height: u32,
+    pub origin: Origin,
+}
+
+impl EmbeddedJpeg {
+    pub fn long_edge(&self) -> u32 {
+        self.width.max(self.height)
+    }
+    pub fn pixels(&self) -> u64 {
+        self.width as u64 * self.height as u64
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PreviewInfo {
+    pub format: Format,
+    /// EXIF orientation (1–8) from the container, when it records one.
+    pub orientation: Option<u16>,
+    /// Largest first. May be empty: the file has no usable embedded JPEG.
+    pub images: Vec<EmbeddedJpeg>,
+}
+
+impl PreviewInfo {
+    pub fn largest(&self) -> Option<&EmbeddedJpeg> {
+        self.images.first()
+    }
+
+    /// The cheapest image that still covers `long_edge` pixels, or the largest
+    /// one if none does. Use it to pick a thumbnail source.
+    pub fn smallest_at_least(&self, long_edge: u32) -> Option<&EmbeddedJpeg> {
+        self.images
+            .iter()
+            .rev()
+            .find(|i| i.long_edge() >= long_edge)
+            .or_else(|| self.largest())
+    }
+}
+
+pub struct RawFile {
+    src: Source,
+    info: PreviewInfo,
+}
+
+impl RawFile {
+    pub fn open(path: &Path) -> Result<Self> {
+        let src = Source::open(path)?;
+        let info = inspect(&src)?;
+        Ok(Self { src, info })
+    }
+
+    pub fn info(&self) -> &PreviewInfo {
+        &self.info
+    }
+
+    /// Reads the bytes of one embedded JPEG.
+    pub fn read(&self, img: &EmbeddedJpeg) -> Result<Vec<u8>> {
+        Ok(self.src.read_vec(img.offset, img.length)?)
+    }
+}
+
+fn inspect(src: &Source) -> Result<PreviewInfo> {
+    let head = src.head();
+    let mut orientation = None;
+    let (format, candidates) = if head.starts_with(raf::MAGIC) {
+        (Format::Raf, raf::candidates(src))
+    } else if cr3::sniff(head) {
+        (Format::Cr3, cr3::candidates(src))
+    } else if tiff::sniff(head) {
+        let mut w = tiff::Walker::new(src);
+        w.run();
+        orientation = w.orientation;
+        (Format::Tiff, w.candidates)
+    } else if head.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        let whole = Candidate { offset: 0, length: src.len(), origin: Origin::WholeFile };
+        (Format::Jpeg, vec![whole])
+    } else {
+        return Err(Error::Unsupported);
+    };
+
+    let mut images: Vec<EmbeddedJpeg> = Vec::with_capacity(candidates.len());
+    for c in candidates {
+        if images.iter().any(|i| i.offset == c.offset) {
+            continue;
+        }
+        let length = c.length.min(src.len().saturating_sub(c.offset));
+        if let Some((width, height)) = jpeg::probe(src, c.offset, length) {
+            images.push(EmbeddedJpeg { offset: c.offset, length, width, height, origin: c.origin });
+        }
+    }
+    images.sort_by_key(|i| std::cmp::Reverse(i.pixels()));
+    Ok(PreviewInfo { format, orientation, images })
+}

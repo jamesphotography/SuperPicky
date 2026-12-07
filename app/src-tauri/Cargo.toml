@@ -1,0 +1,22 @@
+[package]
+name = "birdsville"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Fast RAW browser for bird and wildlife photographers"
+
+[lib]
+name = "birdsville_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+bv-preview = { path = "../crates/bv-preview" }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+walkdir = "2.5.1"
+lru = "0.16"

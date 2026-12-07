@@ -1,0 +1,10 @@
+/target
+node_modules/
+dist/
+.DS_Store
+
+# RAW sample files (downloaded from raw.pixls.us, CC0) — large, not committed
+/samples/
+
+# Tauri-generated capability schemas
+/src-tauri/gen/

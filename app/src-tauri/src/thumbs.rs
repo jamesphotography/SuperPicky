@@ -1,0 +1,270 @@
+//! `thumb://` protocol: on-demand grid thumbnails with a memory LRU.
+//!
+//! Requests go onto a LIFO stack served by a fixed pool of worker threads, so
+//! whatever the user scrolled to most recently is generated first. Before
+//! doing any work a worker checks the job against the range the grid last
+//! reported as visible (plus overscan); a job that has left that range is
+//! answered with 503 and dropped. The front end re-requests a cell that is
+//! still mounted when its image fails, so a cancel is never permanent.
+//!
+//! URL: `thumb://localhost/<generation>-<index>` (Windows: `http://thumb.localhost/…`).
+//! `generation` identifies the folder listing, so a stale grid can never be served
+//! thumbnails from a newer folder.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::time::Instant;
+
+use lru::LruCache;
+use serde::Serialize;
+use tauri::http::{Request, Response, StatusCode, header};
+use tauri::UriSchemeResponder;
+
+pub const LONG_EDGE: u32 = 800;
+const QUALITY: i32 = 80;
+const CACHE_BYTES: usize = 512 << 20;
+
+/// Shown for files that have no usable preview. A real image, so the front
+/// end can tell it apart from a cancelled request (which errors).
+const NO_PREVIEW_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200" viewBox="0 0 300 200"><rect width="300" height="200" fill="#2a2a2a"/><text x="150" y="105" fill="#888" font-family="sans-serif" font-size="18" text-anchor="middle">no preview</text></svg>"##;
+
+type Key = (u64, u32);
+
+struct Job {
+    key: Key,
+    responder: UriSchemeResponder,
+}
+
+struct Folder {
+    generation: u64,
+    paths: Vec<PathBuf>,
+}
+
+struct Cache {
+    lru: LruCache<Key, Arc<Vec<u8>>>,
+    bytes: usize,
+}
+
+#[derive(Default, Serialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub struct Stats {
+    pub generated: u64,
+    pub gen_ms_total: f64,
+    pub cache_hits: u64,
+    pub cancelled: u64,
+    pub failed: u64,
+    pub queued: usize,
+    pub cache_mb: f64,
+    pub workers: usize,
+}
+
+pub struct Thumbs {
+    next_gen: AtomicU64,
+    folder: RwLock<Option<Arc<Folder>>>,
+    /// (generation, first, last) inclusive; requests outside it are cancelled.
+    wanted: Mutex<(u64, u32, u32)>,
+    stack: Mutex<Vec<Job>>,
+    ready: Condvar,
+    cache: Mutex<Cache>,
+    stats: Mutex<Stats>,
+}
+
+impl Thumbs {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            next_gen: AtomicU64::new(1),
+            folder: RwLock::new(None),
+            wanted: Mutex::new((0, 0, u32::MAX)),
+            stack: Mutex::new(Vec::new()),
+            ready: Condvar::new(),
+            cache: Mutex::new(Cache { lru: LruCache::unbounded(), bytes: 0 }),
+            stats: Mutex::new(Stats::default()),
+        })
+    }
+
+    pub fn start_workers(self: &Arc<Self>) -> usize {
+        let n = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(2).max(2);
+        for i in 0..n {
+            let me = Arc::clone(self);
+            std::thread::Builder::new()
+                .name(format!("thumb-{i}"))
+                .spawn(move || me.worker())
+                .expect("spawn thumbnail worker");
+        }
+        self.stats.lock().unwrap().workers = n;
+        n
+    }
+
+    /// Installs a new folder listing and returns its generation.
+    pub fn set_folder(&self, paths: Vec<PathBuf>) -> u64 {
+        let generation = self.next_gen.fetch_add(1, Ordering::Relaxed);
+        *self.folder.write().unwrap() = Some(Arc::new(Folder { generation, paths }));
+        *self.wanted.lock().unwrap() = (generation, 0, u32::MAX);
+        // Old-folder thumbnails are useless now; free the memory.
+        let mut c = self.cache.lock().unwrap();
+        c.lru.clear();
+        c.bytes = 0;
+        generation
+    }
+
+    /// Records the mounted range, widened by one range-length on each side:
+    /// a newly mounted cell's request can reach a worker before the
+    /// `set_visible` call that mounted it, and must not be cancelled for that.
+    pub fn set_wanted(&self, generation: u64, first: u32, last: u32) {
+        let span = last.saturating_sub(first).saturating_add(1);
+        *self.wanted.lock().unwrap() =
+            (generation, first.saturating_sub(span), last.saturating_add(span));
+    }
+
+    pub fn stats(&self) -> Stats {
+        let mut s = *self.stats.lock().unwrap();
+        s.queued = self.stack.lock().unwrap().len();
+        s.cache_mb = self.cache.lock().unwrap().bytes as f64 / 1048576.0;
+        s
+    }
+
+    /// Protocol entry point. Must not block: answers from cache or queues.
+    pub fn handle(&self, req: Request<Vec<u8>>, responder: UriSchemeResponder) {
+        let Some(key) = parse_key(req.uri().path()) else {
+            responder.respond(status(StatusCode::BAD_REQUEST));
+            return;
+        };
+        if let Some(bytes) = self.cache.lock().unwrap().lru.get(&key).cloned() {
+            self.stats.lock().unwrap().cache_hits += 1;
+            responder.respond(jpeg(bytes.as_ref().clone()));
+            return;
+        }
+        self.stack.lock().unwrap().push(Job { key, responder });
+        self.ready.notify_one();
+    }
+
+    fn worker(&self) {
+        loop {
+            let job = {
+                let mut stack = self.stack.lock().unwrap();
+                loop {
+                    if let Some(j) = stack.pop() {
+                        break j;
+                    }
+                    stack = self.ready.wait(stack).unwrap();
+                }
+            };
+            self.run(job);
+        }
+    }
+
+    fn run(&self, Job { key, responder }: Job) {
+        let (generation, idx) = key;
+        let path = {
+            let folder = self.folder.read().unwrap();
+            match folder.as_ref() {
+                Some(f) if f.generation == generation => f.paths.get(idx as usize).cloned(),
+                _ => None,
+            }
+        };
+        let Some(path) = path else {
+            responder.respond(status(StatusCode::GONE));
+            return;
+        };
+        let (wgen, first, last) = *self.wanted.lock().unwrap();
+        if wgen != generation || idx < first || idx > last {
+            self.stats.lock().unwrap().cancelled += 1;
+            responder.respond(status(StatusCode::SERVICE_UNAVAILABLE));
+            return;
+        }
+        // Another worker may have finished the same key meanwhile (a retry
+        // racing the original request).
+        if let Some(bytes) = self.cache.lock().unwrap().lru.get(&key).cloned() {
+            responder.respond(jpeg(bytes.as_ref().clone()));
+            return;
+        }
+
+        let t = Instant::now();
+        match make(&path) {
+            Some(bytes) => {
+                let ms = t.elapsed().as_secs_f64() * 1000.0;
+                {
+                    let mut s = self.stats.lock().unwrap();
+                    s.generated += 1;
+                    s.gen_ms_total += ms;
+                }
+                self.insert(key, bytes.clone());
+                responder.respond(jpeg(bytes));
+            }
+            None => {
+                self.stats.lock().unwrap().failed += 1;
+                let resp = Response::builder()
+                    .header(header::CONTENT_TYPE, "image/svg+xml")
+                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                    .body(NO_PREVIEW_SVG.as_bytes().to_vec())
+                    .unwrap();
+                responder.respond(resp);
+            }
+        }
+    }
+
+    fn insert(&self, key: Key, bytes: Vec<u8>) {
+        let mut c = self.cache.lock().unwrap();
+        // Only the current folder's thumbnails are worth keeping.
+        if self.folder.read().unwrap().as_ref().is_none_or(|f| f.generation != key.0) {
+            return;
+        }
+        c.bytes += bytes.len();
+        if let Some(old) = c.lru.put(key, Arc::new(bytes)) {
+            c.bytes -= old.len();
+        }
+        while c.bytes > CACHE_BYTES {
+            match c.lru.pop_lru() {
+                Some((_, v)) => c.bytes -= v.len(),
+                None => break,
+            }
+        }
+    }
+}
+
+fn make(path: &Path) -> Option<Vec<u8>> {
+    let raw = bv_preview::RawFile::open(path).ok()?;
+    let src = raw.info().smallest_at_least(LONG_EDGE)?;
+    let bytes = raw.read(src).ok()?;
+    let orientation = raw.info().orientation.unwrap_or(1);
+    let th = bv_preview::thumb::make_thumbnail_oriented(&bytes, LONG_EDGE, QUALITY, orientation).ok()?;
+    Some(th.jpeg)
+}
+
+/// `/<generation>-<index>` → key.
+fn parse_key(path: &str) -> Option<Key> {
+    let (g, i) = path.trim_start_matches('/').split_once('-')?;
+    Some((g.parse().ok()?, i.parse().ok()?))
+}
+
+fn jpeg(bytes: Vec<u8>) -> Response<Vec<u8>> {
+    Response::builder()
+        .header(header::CONTENT_TYPE, "image/jpeg")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .body(bytes)
+        .unwrap()
+}
+
+fn status(code: StatusCode) -> Response<Vec<u8>> {
+    Response::builder()
+        .status(code)
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .body(Vec::new())
+        .unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_key;
+
+    #[test]
+    fn keys() {
+        assert_eq!(parse_key("/3-17"), Some((3, 17)));
+        assert_eq!(parse_key("3-17"), Some((3, 17)));
+        assert_eq!(parse_key("/3"), None);
+        assert_eq!(parse_key("/a-1"), None);
+        assert_eq!(parse_key("/1-99999999999"), None);
+    }
+}
