@@ -184,10 +184,19 @@ fn other(e: impl ToString) -> std::io::Error {
 
 /// Writes `bytes` to `path` atomically, keeping the old file's permissions.
 fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let name = path.file_name().ok_or_else(|| other("no file name"))?.to_string_lossy();
-    let tmp = path.with_file_name(format!(".{name}.birdsville-tmp"));
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+    let tmp = path.with_file_name(format!(
+        ".{name}.{}-{nanos:x}-{}.birdsville-tmp",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    // create_new (O_EXCL) never follows or truncates an existing entry,
+    // including a symlink planted at this name.
+    let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
     let result = (|| {
-        let mut f = File::create(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
         if let Ok(m) = fs::metadata(path) {
