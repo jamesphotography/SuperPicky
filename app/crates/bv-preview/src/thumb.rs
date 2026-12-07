@@ -9,7 +9,14 @@ pub enum ThumbError {
     Jpeg(#[from] turbojpeg::Error),
     #[error("resize: {0}")]
     Resize(String),
+    #[error("image too large: {0}×{1}")]
+    TooLarge(usize, usize),
 }
+
+/// Largest source we will decode. Real cameras top out around 150 MP; a
+/// forged header can claim 65535×65535 and make libjpeg-turbo allocate
+/// gigabytes (progressive JPEGs buffer every coefficient at full size).
+pub const MAX_SOURCE_PIXELS: usize = 200_000_000;
 
 pub struct Thumbnail {
     pub jpeg: Vec<u8>,
@@ -48,6 +55,9 @@ pub fn make_thumbnail_oriented(
 ) -> Result<Thumbnail, ThumbError> {
     let mut dec = Decompressor::new()?;
     let header = dec.read_header(jpeg)?;
+    if header.width == 0 || header.height == 0 || header.width.saturating_mul(header.height) > MAX_SOURCE_PIXELS {
+        return Err(ThumbError::TooLarge(header.width, header.height));
+    }
     let scale = pick_scale(header.width, header.height, target);
     dec.set_scaling_factor(scale)?;
     let scaled = header.scaled(scale);
@@ -121,6 +131,38 @@ pub fn orient(px: Vec<u8>, w: usize, h: usize, orientation: u16) -> (Vec<u8>, us
         }
     }
     (out, ow, oh)
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::{make_thumbnail, ThumbError};
+
+    /// Minimal baseline JPEG header claiming 60000×60000 (libjpeg-turbo itself stops at 65500); no scan data needed
+    /// because the size check must happen before any decode.
+    #[test]
+    fn rejects_huge_header() {
+        let mut j = vec![0xFF, 0xD8];
+        // DQT (table 0, all ones)
+        j.extend([0xFF, 0xDB, 0x00, 0x43, 0x00]);
+        j.extend([1u8; 64]);
+        // SOF0: 8-bit, 60000×60000, 1 component
+        j.extend([0xFF, 0xC0, 0x00, 0x0B, 0x08, 0xEA, 0x60, 0xEA, 0x60, 0x01, 0x01, 0x11, 0x00]);
+        // DHT DC table 0 with one code, AC table 0 with one code
+        j.extend([0xFF, 0xC4, 0x00, 0x14, 0x00, 1]);
+        j.extend([0u8; 15]);
+        j.push(0);
+        j.extend([0xFF, 0xC4, 0x00, 0x14, 0x10, 1]);
+        j.extend([0u8; 15]);
+        j.push(0);
+        // SOS
+        j.extend([0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00]);
+        j.extend([0x00, 0xFF, 0xD9]);
+        match make_thumbnail(&j, 800, 80) {
+            Err(ThumbError::TooLarge(60000, 60000)) => {}
+            Err(e) => panic!("expected TooLarge, got {e}"),
+            Ok(_) => panic!("expected TooLarge, got Ok"),
+        }
+    }
 }
 
 #[cfg(test)]

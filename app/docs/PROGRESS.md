@@ -15,7 +15,7 @@
 | 3 | 满卡混合文件夹压力测试，确认网格滚动 60 fps | ⏭ **下一步**（大部分已在第 2 步测过，见下） |
 | 4 | raw-survey：批量统计更多机型的内嵌预览 | ⬜ 往后放（主力机型已覆盖） |
 
-**git**：第 0、1 步的文件已 `git add`，第 2 步的新文件尚未 add；**还没有任何提交**（等用户确认后再提交）。
+**git**：已推送到 https://github.com/jamesphotography/birdsville（public，AGPL-3.0）。
 
 ---
 
@@ -79,6 +79,9 @@
 4. **"内嵌图先显示、LibRaw 后台解码后淡入替换"要在 M1 实现**，不能拖到 M4，因为富士和奥巴用户离不开它。
 5. **奥巴的 `.orf` 和 `.ori` 伴随文件在网格里合并为一项**（类似 RAW+JPEG 配对）。
 6. 奥巴 MakerNote 里那张 160×120 的小缩略图不去读取，没有用处。
+7. **界面与多语言**（详见 Design.md §2.3）：首发支持简体、繁体、英文；外观借鉴 RapidRAW，可直接复用其代码（注明来源），布局和快捷键沿用 Lightroom 习惯。M1 第 0 步先搭主题参数、布局骨架和 i18n 框架，再做功能。
+8. **开源**：AGPL-3.0-or-later，GitHub 公开仓库 `jamesphotography/birdsville`。git 作者用 GitHub noreply 邮箱（已写入本仓库的 git config）。
+9. 缩略图解码前检查 JPEG 头尺寸，超过 2 亿像素直接拒绝（防止恶意文件把内存撑爆）。
 
 ---
 
@@ -90,7 +93,8 @@
 3. **竖拍**：找一张 orientation≠1 的 RAW（可让用户拍一张，或从 raw.pixls 下载），验证 `orient()`。
 4. **纯 JPG 的 EXIF 方向还没读**（`Format::Jpeg` 的 `orientation` 总是 None），竖拍 JPG 会横着显示。可在 `lib.rs` 里解析 APP1 Exif 复用 tiff walker。
 5. 用户亲手用触控板快速滑动体验（自动测试是主线程设置 scrollTop，比真实滚动更保守）；检查 120 Hz。
-6. 之后进入 M1：RAW+JPEG 配对、磁盘缓存 + SQLite、单张视图（`preview://`）、打星。
+6. 之后进入 M1。**M1 第 0 步：UI 基础**——接入 Tailwind v4 和设计参数（CSS 变量），搭 Lightroom 式布局骨架（工具栏、网格、胶片条、侧栏），接入 react-i18next（zh-CN / zh-TW / en），HUD 改成开发者模式开关。先做 2–3 版界面草图给用户挑。
+7. 然后做 M1 功能：RAW+JPEG 配对、磁盘缓存 + SQLite、单张视图（`preview://`）、打星。
 
 ## 待定问题
 
