@@ -79,22 +79,31 @@ fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
 }
 
-/// The user's standard folders that exist, Finder's order.
+/// The user's standard folders, Finder's order.
+const STANDARD: [(&str, Kind); 5] = [
+    ("Pictures", Kind::Pictures),
+    ("Movies", Kind::Movies),
+    ("Documents", Kind::Documents),
+    ("Desktop", Kind::Desktop),
+    ("Downloads", Kind::Downloads),
+];
+
+/// `Some` if `path` is one of the user's standard folders (for its translated name).
+pub fn standard_kind(path: &Path) -> Option<Kind> {
+    let home = home()?;
+    STANDARD.iter().find(|(dir, _)| home.join(dir) == path).map(|(_, k)| *k)
+}
+
+/// The user's standard folders that exist, then the home folder.
 fn favourites(show_hidden: bool) -> Vec<FolderNode> {
     let Some(home) = home() else { return Vec::new() };
-    let mut out: Vec<FolderNode> = [
-        ("Pictures", Kind::Pictures),
-        ("Movies", Kind::Movies),
-        ("Documents", Kind::Documents),
-        ("Desktop", Kind::Desktop),
-        ("Downloads", Kind::Downloads),
-    ]
-    .into_iter()
-    .filter_map(|(dir, kind)| {
-        let p = home.join(dir);
-        p.is_dir().then(|| node(&p, Some(kind), show_hidden))
-    })
-    .collect();
+    let mut out: Vec<FolderNode> = STANDARD
+        .into_iter()
+        .filter_map(|(dir, kind)| {
+            let p = home.join(dir);
+            p.is_dir().then(|| node(&p, Some(kind), show_hidden))
+        })
+        .collect();
     out.push(node(&home, Some(Kind::Home), show_hidden));
     out
 }

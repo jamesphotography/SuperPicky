@@ -16,7 +16,9 @@ Full design: `docs/Design.md` (Chinese). Read it before architectural changes.
   everything else, JPEG APP1 embed. Test files: `samples/xmp-test/` (copies only).
 - `src-tauri/` — Tauri 2 app crate `birdsville` (workspace member).
   - `scanner.rs` folder listing (no file opens) · `marks.rs` XMP load/save · `thumbs.rs` `thumb://` protocol, LIFO worker pool, visible-range cancel, memory LRU
+  - `previews.rs` `preview://` (loupe/compare: screen-sized or full embedded JPEG, own pool, merged requests) · `folders.rs` Finder-like tree (system disk → Pictures/Movies/…, skips `nobrowse` volumes and hidden folders)
 - `src/` — React 19 + TS front end (Vite, pnpm): `Grid.tsx` TanStack Virtual grid · `perf.ts` fps / scroll test
+  - `Loupe.tsx` single view + reusable `Viewer`/`useZoom` · `Compare.tsx` · `Filmstrip.tsx` · `ShortcutBar.tsx` (per-view shortcuts — update when keys change) · `Welcome.tsx` + `recent.ts` default page / recent folders
 - `samples/raw-pixls/` — CC0 RAW samples from raw.pixls.us, gitignored. Re-download if missing.
 
 ## Commands
@@ -36,7 +38,7 @@ cargo build --release
 pnpm install
 pnpm tauri dev                  # dev app
 pnpm tauri build --no-bundle    # release binary: target/release/birdsville
-BV_OPEN=DIR [BV_RECURSIVE=1] [BV_BENCH=1] ./target/release/birdsville   # auto-open; BV_BENCH prints timings to stderr
+BV_OPEN=DIR [BV_RECURSIVE=1] [BV_BENCH=1] [BV_LOUPE=fit|full] [BV_COMPARE=1] ./target/release/birdsville   # auto-open; BV_BENCH prints timings to stderr
 ```
 
 Native deps: `brew install jpeg-turbo` (turbojpeg crate uses pkg-config).

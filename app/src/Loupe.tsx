@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Flag as FlagIcon, X } from "lucide-react";
 import clsx from "clsx";
@@ -6,7 +6,8 @@ import { fileInfo, previewUrl, setPreviewWanted, setVisible, thumbUrl, type Entr
 import type { Mark } from "./marks";
 
 /**
- * Single-image view (Lightroom's Loupe, E).
+ * Single-image view (Lightroom's Loupe, E), and the pieces the compare view
+ * (C) reuses: `Viewer` (one zoomable image) and `useZoom` (shared zoom state).
  *
  * Three layers stacked in one box: the grid thumbnail (usually cached, shows
  * at once), a screen-sized preview, and — at 100% — the full-size embedded
@@ -20,11 +21,134 @@ import type { Mark } from "./marks";
 
 export type Zoom = "fit" | "full";
 
+export interface Center {
+  x: number;
+  y: number;
+}
+
 /** Neighbours to prefetch, nearest first; forward is the usual direction. */
 const PREFETCH = [1, -1, 2, -2];
 const RETRY_MS = 150;
 const DRAG_THRESHOLD = 3;
 const ANIM_MS = 160;
+
+/** Screen previews come in 512 px steps so a small window resize reuses them. */
+function previewSize(box: { w: number; h: number }, dpr: number) {
+  return Math.min(16384, Math.max(1024, Math.ceil((Math.max(box.w, box.h) * dpr) / 512) * 512));
+}
+
+/** Starts loading previews into the WebView/backend caches. Keep the result alive. */
+export function warm(urls: string[]): HTMLImageElement[] {
+  return urls.map((url) => {
+    const img = new Image();
+    img.decoding = "async";
+    img.src = url;
+    return img;
+  });
+}
+
+/**
+ * Zoom level (owned by the app, so it survives view switches), the centre
+ * and the toggle animation; Z / Space toggle. One instance drives every pane
+ * of a view, which is what keeps compare panes in sync.
+ */
+export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void) {
+  const [center, setCenter] = useState<Center>({ x: 0.5, y: 0.5 });
+  const [animate, setAnimate] = useState(false);
+  const changeZoom = useCallback(
+    (z: Zoom, c?: Center) => {
+      setAnimate(true);
+      window.setTimeout(() => setAnimate(false), ANIM_MS + 40);
+      if (c) setCenter(c);
+      onZoom(z);
+    },
+    [onZoom],
+  );
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
+      if (e.key === "z" || e.key === "Z" || e.key === " ") {
+        e.preventDefault();
+        changeZoom(zoom === "fit" ? "full" : "fit");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [zoom, changeZoom]);
+  return { zoom, center, setCenter, animate, changeZoom };
+}
+
+export type ZoomState = ReturnType<typeof useZoom>;
+
+interface ViewerProps {
+  generation: number;
+  idx: number;
+  z: ZoomState;
+  /** Called with the preview size used, so the caller can prefetch at it. */
+  onScreenLoaded?: (idx: number, size: number) => void;
+  /** Overlay (name, marks), bottom left. */
+  children?: ReactNode;
+  className?: string;
+}
+
+/** One zoomable image filling its box. */
+export function Viewer({ generation, idx, z, onScreenLoaded, children, className }: ViewerProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  const dpr = window.devicePixelRatio || 1;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    setBox({ w: el.clientWidth, h: el.clientHeight });
+    return () => ro.disconnect();
+  }, []);
+  const size = previewSize(box, dpr);
+  const loaded = useCallback((i: number) => onScreenLoaded?.(i, size), [onScreenLoaded, size]);
+  return (
+    <div ref={ref} className={clsx("relative h-full w-full overflow-hidden bg-bg-primary select-none", className)}>
+      {box.w > 0 && (
+        <Frame
+          key={`${generation}-${idx}`}
+          generation={generation}
+          idx={idx}
+          size={size}
+          box={box}
+          dpr={dpr}
+          zoom={z.zoom}
+          center={z.center}
+          animate={z.animate}
+          onCenter={z.setCenter}
+          onZoom={z.changeZoom}
+          onScreenLoaded={loaded}
+        />
+      )}
+      {children && (
+        <div className="tabular pointer-events-none absolute bottom-2.5 left-2.5 flex items-center gap-2 rounded-md bg-black/55 px-2.5 py-1 text-xs text-white/90">
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Stars, label, flag for a viewer overlay. */
+export function MarkBadges({ mark }: { mark: Mark }) {
+  return (
+    <>
+      {mark.rating > 0 && <span className="text-star">{"★".repeat(mark.rating)}</span>}
+      {mark.label && <span className={`label-dot label-${mark.label}`} />}
+      {mark.flag === "pick" && <FlagIcon size={12} className="fill-pick text-pick" />}
+      {mark.flag === "reject" && <X size={13} strokeWidth={2.5} className="text-reject" />}
+    </>
+  );
+}
+
+export function fileName(entry: Entry) {
+  return entry.rel.slice(entry.rel.lastIndexOf("/") + 1);
+}
 
 interface Props {
   generation: number;
@@ -41,30 +165,9 @@ interface Props {
   onShown?: (idx: number) => void;
 }
 
-interface Center {
-  x: number;
-  y: number;
-}
-
 export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown }: Props) {
   const { t } = useTranslation();
-  const ref = useRef<HTMLDivElement>(null);
-  const [box, setBox] = useState({ w: 0, h: 0 });
-  const [center, setCenter] = useState<Center>({ x: 0.5, y: 0.5 });
-  const [animate, setAnimate] = useState(false);
-  const dpr = window.devicePixelRatio || 1;
-
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth, h: el.clientHeight }));
-    ro.observe(el);
-    setBox({ w: el.clientWidth, h: el.clientHeight });
-    return () => ro.disconnect();
-  }, []);
-
-  // Screen previews come in 512 px steps so a small window resize reuses them.
-  const size = Math.min(16384, Math.max(1024, Math.ceil((Math.max(box.w, box.h) * dpr) / 512) * 512));
+  const z = useZoom(zoom, onZoom);
   const idx = pos >= 0 ? items[pos] : null;
 
   // Tell the preview pool what we want (the filmstrip keeps the thumbnail
@@ -79,85 +182,33 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
   }, [generation, items, pos, idx, ownsThumbRange]);
 
   const onScreenLoaded = useCallback(
-    (shown: number) => {
+    (shown: number, size: number) => {
       onShown?.(shown);
       if (shown !== idx) return;
       // Prefetch after the current image, so it never competes with it.
-      prefetched.current = PREFETCH.map((d) => items[pos + d])
-        .filter((i): i is number => i !== undefined)
-        .flatMap((i, n) => {
-          const urls = [previewUrl(generation, i, size)];
-          if (zoom === "full" && n === 0) urls.push(previewUrl(generation, i, 0));
-          return urls;
-        })
-        .map((url) => {
-          const img = new Image();
-          img.decoding = "async";
-          img.src = url;
-          return img;
-        });
+      prefetched.current = warm(
+        PREFETCH.map((d) => items[pos + d])
+          .filter((i): i is number => i !== undefined)
+          .flatMap((i, n) => {
+            const urls = [previewUrl(generation, i, size)];
+            if (zoom === "full" && n === 0) urls.push(previewUrl(generation, i, 0));
+            return urls;
+          }),
+      );
     },
-    [generation, items, pos, idx, size, zoom, onShown],
+    [generation, items, pos, idx, zoom, onShown],
   );
-
-  const changeZoom = useCallback(
-    (z: Zoom, c?: Center) => {
-      setAnimate(true);
-      window.setTimeout(() => setAnimate(false), ANIM_MS + 40);
-      if (c) setCenter(c);
-      onZoom(z);
-    },
-    [onZoom],
-  );
-
-  // Z / Space toggle around the current centre.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
-      if (e.key === "z" || e.key === "Z" || e.key === " ") {
-        e.preventDefault();
-        changeZoom(zoom === "fit" ? "full" : "fit");
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [zoom, changeZoom]);
 
   if (idx === null) {
     return <div className="flex h-full items-center justify-center text-sm text-text-tertiary">{t("info.none")}</div>;
   }
-  const entry = entries[idx];
-  const name = entry.rel.slice(entry.rel.lastIndexOf("/") + 1);
-
   return (
-    <div ref={ref} className="relative h-full w-full overflow-hidden bg-bg-primary select-none">
-      {box.w > 0 && (
-        <Frame
-          key={`${generation}-${idx}`}
-          generation={generation}
-          idx={idx}
-          size={size}
-          box={box}
-          dpr={dpr}
-          zoom={zoom}
-          center={center}
-          animate={animate}
-          onCenter={setCenter}
-          onZoom={changeZoom}
-          onScreenLoaded={onScreenLoaded}
-        />
-      )}
-      <div className="tabular pointer-events-none absolute bottom-2.5 left-2.5 flex items-center gap-2 rounded-md bg-black/55 px-2.5 py-1 text-xs text-white/90">
-        <span>{name}</span>
-        <span className="text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>
-        <span className="text-white/50">{zoom === "fit" ? t("loupe.fit") : "100%"}</span>
-        {mark.rating > 0 && <span className="text-star">{"★".repeat(mark.rating)}</span>}
-        {mark.label && <span className={`label-dot label-${mark.label}`} />}
-        {mark.flag === "pick" && <FlagIcon size={12} className="fill-pick text-pick" />}
-        {mark.flag === "reject" && <X size={13} strokeWidth={2.5} className="text-reject" />}
-      </div>
-    </div>
+    <Viewer generation={generation} idx={idx} z={z} onScreenLoaded={onScreenLoaded}>
+      <span>{fileName(entries[idx])}</span>
+      <span className="text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>
+      <span className="text-white/50">{zoom === "fit" ? t("loupe.fit") : "100%"}</span>
+      <MarkBadges mark={mark} />
+    </Viewer>
   );
 }
 

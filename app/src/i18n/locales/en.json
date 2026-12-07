@@ -18,7 +18,8 @@
     "themeGrey": "Grey",
     "devHud": "Show performance data",
     "scrollTest": "Scroll test",
-    "showHidden": "Show hidden folders"
+    "showHidden": "Show hidden folders",
+    "shortcutBar": "Show shortcuts at the bottom"
   },
   "empty": {
     "title": "Open a folder to start culling",
@@ -95,5 +96,42 @@
     "green": "Green",
     "blue": "Blue",
     "purple": "Purple"
+  },
+  "compare": {
+    "select": "Select",
+    "candidate": "Candidate"
+  },
+  "keys": {
+    "move": "Move",
+    "loupe": "Loupe",
+    "compare": "Compare",
+    "rate": "Rating",
+    "pick": "Pick",
+    "reject": "Reject",
+    "unflag": "Unflag",
+    "label": "Color label",
+    "panels": "Hide panels",
+    "openFolder": "Open folder",
+    "flip": "Previous/next",
+    "zoom": "Zoom 100%",
+    "pan": "Pan",
+    "grid": "Grid",
+    "filmstrip": "Filmstrip",
+    "candidate": "Next candidate",
+    "makeSelect": "Make select",
+    "swap": "Swap",
+    "activate": "Make active",
+    "doubleClick": "Double-click",
+    "click": "Click",
+    "drag": "Drag",
+    "continueLast": "Open last folder"
+  },
+  "recent": {
+    "title": "Recent folders",
+    "continue": "Continue where you left off",
+    "subfolders": "with subfolders",
+    "unavailable": "Unavailable",
+    "remove": "Remove from list",
+    "clear": "Clear"
   }
 }

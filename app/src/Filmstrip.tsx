@@ -23,12 +23,14 @@ interface Props {
   entries: Entry[];
   items: number[];
   pos: number;
+  /** Compare view: the other shown frame, outlined more quietly. */
+  partnerPos?: number;
   onSelect: (idx: number) => void;
   /** Changes whenever any mark changes, so cells re-render. */
   marksVersion: number;
 }
 
-export function Filmstrip({ generation, entries, items, pos, onSelect }: Props) {
+export function Filmstrip({ generation, entries, items, pos, partnerPos = -1, onSelect }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const v = useVirtualizer({
     horizontal: true,
@@ -89,6 +91,7 @@ export function Filmstrip({ generation, entries, items, pos, onSelect }: Props) 
               start={c.start}
               mark={getMark(idx)}
               selected={c.index === pos}
+              partner={c.index === partnerPos}
               onSelect={onSelect}
             />
           );
@@ -105,14 +108,15 @@ interface CellProps {
   start: number;
   mark: Mark;
   selected: boolean;
+  partner: boolean;
   onSelect: (idx: number) => void;
 }
 
-const FilmCell = memo(function FilmCell({ generation, idx, entry, start, mark, selected, onSelect }: CellProps) {
+const FilmCell = memo(function FilmCell({ generation, idx, entry, start, mark, selected, partner, onSelect }: CellProps) {
   return (
     <div className="film-cell" style={{ width: CELL, transform: `translateX(${start}px)` }} title={entry.rel}>
       <div
-        className={clsx("film-card", selected && "selected", mark.flag === "reject" && "rejected")}
+        className={clsx("film-card", selected && "selected", partner && "partner", mark.flag === "reject" && "rejected")}
         onMouseDown={() => onSelect(idx)}
       >
         <ThumbImage generation={generation} idx={idx} />

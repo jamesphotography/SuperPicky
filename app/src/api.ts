@@ -39,6 +39,8 @@ export interface FileInfo {
 export interface Opened {
   generation: number;
   root: string;
+  /** Set for the user's standard folders (Pictures, …), for the translated name. */
+  kind: FolderKind | null;
   entries: Entry[];
   listMs: number;
 }
@@ -63,7 +65,7 @@ export const setVisible = (generation: number, first: number, last: number) =>
 export const thumbStats = () => invoke<ThumbStats>("thumb_stats");
 
 export const initialFolder = () =>
-  invoke<{ path: string; recursive: boolean; bench: boolean; loupe: "fit" | "full" | null } | null>("initial_folder");
+  invoke<{ path: string; recursive: boolean; bench: boolean; loupe: "fit" | "full" | null; compare: boolean } | null>("initial_folder");
 
 export const report = (line: string) => invoke<void>("report", { line });
 
@@ -74,6 +76,7 @@ export const thumbUrl = (generation: number, idx: number, attempt: number) =>
 export const folderRoots = (showHidden: boolean) => invoke<FolderNode[]>("folder_roots", { showHidden });
 export const listFolders = (path: string, showHidden: boolean) =>
   invoke<FolderNode[]>("list_folders", { path, showHidden });
+export const existingDirs = (paths: string[]) => invoke<boolean[]>("existing_dirs", { paths });
 export const fileInfo = (generation: number, index: number) =>
   invoke<FileInfo>("file_info", { generation, index });
 

@@ -17,7 +17,8 @@
     "themeGrey": "中灰",
     "devHud": "显示性能数据",
     "scrollTest": "滚动测试",
-    "showHidden": "显示隐藏文件夹"
+    "showHidden": "显示隐藏文件夹",
+    "shortcutBar": "底部显示快捷键"
   },
   "empty": {
     "title": "打开一个文件夹开始选片",
@@ -88,5 +89,42 @@
     "green": "绿色",
     "blue": "蓝色",
     "purple": "紫色"
+  },
+  "compare": {
+    "select": "选择",
+    "candidate": "候选"
+  },
+  "keys": {
+    "move": "移动",
+    "loupe": "单张",
+    "compare": "对比",
+    "rate": "星级",
+    "pick": "留用",
+    "reject": "排除",
+    "unflag": "取消旗标",
+    "label": "色标",
+    "panels": "隐藏面板",
+    "openFolder": "打开文件夹",
+    "flip": "翻页",
+    "zoom": "100% 放大",
+    "pan": "平移",
+    "grid": "网格",
+    "filmstrip": "胶片条",
+    "candidate": "换候选",
+    "makeSelect": "候选设为选择",
+    "swap": "互换",
+    "activate": "设为当前",
+    "doubleClick": "双击",
+    "click": "单击",
+    "drag": "拖动",
+    "continueLast": "打开上次的文件夹"
+  },
+  "recent": {
+    "title": "最近打开",
+    "continue": "继续上次",
+    "subfolders": "含子文件夹",
+    "unavailable": "不可用",
+    "remove": "从列表中移除",
+    "clear": "清空"
   }
 }

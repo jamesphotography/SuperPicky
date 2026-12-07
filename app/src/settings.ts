@@ -7,10 +7,12 @@ export interface Settings {
   devHud: boolean;
   /** Show dot folders and folders the OS marks hidden (tree and subfolder scans). */
   showHidden: boolean;
+  /** Bottom bar with the current view's shortcuts. */
+  shortcutBar: boolean;
 }
 
 const KEY = "bv.settings";
-const DEFAULTS: Settings = { theme: "dark", devHud: false, showHidden: false };
+const DEFAULTS: Settings = { theme: "dark", devHud: false, showHidden: false, shortcutBar: true };
 
 function load(): Settings {
   try {

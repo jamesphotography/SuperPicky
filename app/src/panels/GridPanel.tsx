@@ -50,7 +50,9 @@ interface Props {
 export function GridPanel(p: Props) {
   const { t } = useTranslation();
   const { folder, filter, onFilter } = p;
-  const folderName = folder.root.split(/[\\/]/).filter(Boolean).pop() ?? folder.root;
+  const folderName = folder.kind
+    ? t(`folders.${folder.kind}`)
+    : (folder.root.split(/[\\/]/).filter(Boolean).pop() ?? folder.root);
   const paired = folder.entries.some((e) => e.sidecars.length > 0);
 
   const flagBtn = (id: FlagFilter, label: React.ReactNode, title: string) => (

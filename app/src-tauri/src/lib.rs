@@ -19,6 +19,8 @@ use thumbs::{Stats, Thumbs};
 struct Opened {
     generation: u64,
     root: String,
+    /// Set when the folder is one of the user's standard folders.
+    kind: Option<folders::Kind>,
     entries: Vec<scanner::Entry>,
     list_ms: f64,
 }
@@ -34,13 +36,14 @@ async fn open_folder(
 ) -> Result<Opened, String> {
     let t = Instant::now();
     let root = PathBuf::from(&path);
+    let kind = folders::standard_kind(&root);
     let listing = tauri::async_runtime::spawn_blocking(move || scanner::list(&root, recursive, show_hidden))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("{path}: {e}"))?;
     let generation = thumbs.set_folder(listing.paths.clone());
     store.set_folder(generation, listing.paths, listing.xmp);
-    Ok(Opened { generation, root: path, entries: listing.entries, list_ms: t.elapsed().as_secs_f64() * 1000.0 })
+    Ok(Opened { generation, root: path, kind, entries: listing.entries, list_ms: t.elapsed().as_secs_f64() * 1000.0 })
 }
 
 /// Ratings, flags and labels from each entry's XMP (sidecar or embedded).
@@ -77,6 +80,15 @@ fn set_preview_wanted(generation: u64, indices: Vec<u32>, previews: State<'_, Ar
 async fn folder_roots(show_hidden: bool) -> Result<Vec<folders::FolderNode>, String> {
     // Network volumes can be slow to stat: keep it off the main thread.
     tauri::async_runtime::spawn_blocking(move || folders::roots(show_hidden)).await.map_err(|e| e.to_string())
+}
+
+/// Which of `paths` are folders right now (recent list: unplugged drives).
+#[tauri::command]
+async fn existing_dirs(paths: Vec<String>) -> Result<Vec<bool>, String> {
+    // Network volumes can be slow to stat: keep it off the main thread.
+    tauri::async_runtime::spawn_blocking(move || paths.iter().take(64).map(|p| std::path::Path::new(p).is_dir()).collect())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -180,6 +192,8 @@ struct Initial {
     bench: bool,
     /// `BV_LOUPE=fit|full`: start in the single-image view (for screenshots).
     loupe: Option<String>,
+    /// `BV_COMPARE=1`: start in the compare view (for screenshots).
+    compare: bool,
 }
 
 /// Folder to open at launch, from `BV_OPEN` (+ `BV_RECURSIVE=1`), for
@@ -190,7 +204,8 @@ fn initial_folder() -> Option<Initial> {
     let recursive = std::env::var("BV_RECURSIVE").is_ok_and(|v| v == "1");
     let bench = std::env::var("BV_BENCH").is_ok_and(|v| v == "1");
     let loupe = std::env::var("BV_LOUPE").ok().filter(|v| v == "fit" || v == "full");
-    Some(Initial { path, recursive, bench, loupe })
+    let compare = std::env::var("BV_COMPARE").is_ok_and(|v| v == "1");
+    Some(Initial { path, recursive, bench, loupe, compare })
 }
 
 /// Prints a benchmark line from the front end to the terminal.
@@ -218,7 +233,7 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("preview", move |_ctx, request, responder| {
             previews_protocol.handle(request, responder);
         })
-        .invoke_handler(tauri::generate_handler![open_folder, set_visible, thumb_stats, initial_folder, report, folder_roots, list_folders, file_info, load_marks, save_mark, set_preview_wanted])
+        .invoke_handler(tauri::generate_handler![open_folder, set_visible, thumb_stats, initial_folder, report, folder_roots, list_folders, file_info, load_marks, save_mark, set_preview_wanted, existing_dirs])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

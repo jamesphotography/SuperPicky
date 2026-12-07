@@ -4,7 +4,8 @@ import clsx from "clsx";
 interface Props {
   /** Renders the trigger; call `toggle` from its onClick. */
   trigger: (open: boolean, toggle: () => void) => ReactNode;
-  children: ReactNode;
+  /** Content, or a function of `close` for content that should close the panel. */
+  children: ReactNode | ((close: () => void) => ReactNode);
   align?: "left" | "right";
   className?: string;
 }
@@ -37,7 +38,7 @@ export function Popover({ trigger, children, align = "right", className }: Props
             className,
           )}
         >
-          {children}
+          {typeof children === "function" ? children(() => setOpen(false)) : children}
         </div>
       )}
     </div>

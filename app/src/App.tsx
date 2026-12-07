@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Columns2, FolderOpen, Images, LayoutGrid, RotateCw, Settings2, Square } from "lucide-react";
+import { Columns2, FolderOpen, History, LayoutGrid, RotateCw, Settings2, Square } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
 import { Opened, initialFolder, openFolder, report, thumbStats } from "./api";
@@ -16,6 +16,10 @@ import { GridPanel, NO_FILTER, type Counts, type Filter } from "./panels/GridPan
 import { InfoPanel } from "./panels/InfoPanel";
 import { Loupe, type Zoom } from "./Loupe";
 import { Filmstrip } from "./Filmstrip";
+import { Compare, type Side } from "./Compare";
+import { ShortcutBar } from "./ShortcutBar";
+import { addRecent, useRecent, type Recent } from "./recent";
+import { RecentList, Welcome } from "./Welcome";
 
 const IS_MAC = navigator.userAgent.includes("Mac");
 
@@ -30,10 +34,21 @@ export default function App() {
   const [bench, setBench] = useState<FrameSummary | "running" | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const benchMode = useRef(false);
+  const pendingCompare = useRef(false);
   const [selected, setSelected] = useState<number | null>(null);
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
   const [panels, setPanels] = useState(true);
-  const [view, setView] = useState<"grid" | "loupe">("grid");
+  const [view, setView] = useState<"grid" | "loupe" | "compare">("grid");
+  /**
+   * Compare view: select (left), candidate (right) and the active side.
+   * `selected` always mirrors the active one, so the info panel, marks keys
+   * and filmstrip work unchanged.
+   */
+  const [cmp, setCmp] = useState<{ sel: number; cand: number; active: Side } | null>(null);
+  const applyCmp = useCallback((c: { sel: number; cand: number; active: Side }) => {
+    setCmp(c);
+    setSelected(c.active === 0 ? c.sel : c.cand);
+  }, []);
   const [filmstrip, setFilmstrip] = useState(true);
   const [zoom, setZoom] = useState<Zoom>("fit");
   /** Bench: resolves when the loupe shows a given entry. */
@@ -65,7 +80,10 @@ export default function App() {
     try {
       const opened = await openFolder(path, rec, getSettings().showHidden);
       setSelected(opened.entries.length > 0 ? 0 : null);
+      setCmp(null);
+      setView((v) => (v === "compare" ? "loupe" : v));
       setFolder(opened);
+      addRecent(opened.root, rec, opened.kind);
       const marksStart = performance.now();
       openMarks(opened.generation)
         .then(() => {
@@ -83,6 +101,15 @@ export default function App() {
       setError(String(e));
     }
   }, []);
+
+  const recent = useRecent();
+  const openRecent = useCallback(
+    (r: Recent) => {
+      setRecursive(r.recursive);
+      void load(r.path, r.recursive);
+    },
+    [load],
+  );
 
   const onFirstScreen = useCallback((count: number) => {
     firstScreen.current.count = count;
@@ -109,6 +136,7 @@ export default function App() {
           setView("loupe");
           setZoom(init.loupe);
         }
+        pendingCompare.current = init.compare;
         void load(init.path, init.recursive);
       }
     });
@@ -213,6 +241,42 @@ export default function App() {
   }, [folder, marksVersion]);
 
   const selectedPos = useMemo(() => (selected === null ? -1 : items.indexOf(selected)), [items, selected]);
+
+  /** Next entry from `from` in direction `dir` within the view, skipping `skip`. */
+  const step = useCallback(
+    (from: number, dir: 1 | -1, skip: number) => {
+      let p = items.indexOf(from) + dir;
+      if (items[p] === skip) p += dir;
+      return items[p] as number | undefined;
+    },
+    [items],
+  );
+
+  // BV_COMPARE=1: enter compare once the folder is listed.
+  useEffect(() => {
+    if (pendingCompare.current && items.length >= 2) {
+      pendingCompare.current = false;
+      enterCompare();
+    }
+  });
+
+  /** C: the current photo becomes the select, the next one the candidate. */
+  const enterCompare = useCallback(() => {
+    if (items.length < 2) return;
+    const sel = selected !== null && items.includes(selected) ? selected : items[0];
+    const cand = step(sel, 1, -1) ?? step(sel, -1, -1)!;
+    applyCmp({ sel, cand, active: 0 });
+    setView("compare");
+  }, [items, selected, step, applyCmp]);
+
+  /** Filmstrip click in compare: the select activates it, anything else becomes the candidate. */
+  const onCompareFilm = useCallback(
+    (idx: number) => {
+      if (!cmp) return;
+      applyCmp(idx === cmp.sel ? { ...cmp, active: 0 } : { ...cmp, cand: idx, active: 1 });
+    },
+    [cmp, applyCmp],
+  );
   const onColumns = useCallback((n: number) => {
     cols.current = n;
   }, []);
@@ -238,9 +302,22 @@ export default function App() {
         setFilmstrip((v) => !v);
         return;
       }
+      // Default page: Enter continues with the last folder.
+      if (!folder) {
+        if (e.key === "Enter" && recent.length > 0) {
+          e.preventDefault();
+          openRecent(recent[0]);
+        }
+        return;
+      }
       if (items.length === 0) return;
       const key = e.key.toLowerCase();
-      if (key === "g" || (key === "escape" && view === "loupe")) {
+      if (key === "c") {
+        e.preventDefault();
+        enterCompare();
+        return;
+      }
+      if (key === "g" || (key === "escape" && view !== "grid")) {
         e.preventDefault();
         setView("grid");
         return;
@@ -250,6 +327,29 @@ export default function App() {
         if (selected === null) setSelected(items[0]);
         setView("loupe");
         return;
+      }
+      if (view === "compare" && cmp) {
+        const { sel, cand } = cmp;
+        const to = (c: number | undefined) => {
+          e.preventDefault();
+          if (c !== undefined) applyCmp({ sel, cand: c, active: 1 });
+        };
+        switch (e.key) {
+          case "ArrowRight": return to(step(cand, 1, sel));
+          case "ArrowLeft": return to(step(cand, -1, sel));
+          case "Home": return to(items.find((i) => i !== sel));
+          case "End": return to([...items].reverse().find((i) => i !== sel));
+          case "ArrowUp": {
+            // Make select: the candidate wins, the next frame is the new candidate.
+            e.preventDefault();
+            const next = step(cand, 1, -1) ?? step(cand, -1, -1);
+            if (next !== undefined) applyCmp({ sel: cand, cand: next, active: 1 });
+            return;
+          }
+          case "ArrowDown":
+            e.preventDefault();
+            return applyCmp({ sel: cand, cand: sel, active: cmp.active === 0 ? 1 : 0 });
+        }
       }
       const pos = Math.max(0, selectedPos);
       const move = (to: number) => {
@@ -274,7 +374,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, pick, view]);
+  }, [items, selectedPos, selected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent]);
 
   const entry = folder && selected !== null ? folder.entries[selected] : null;
 
@@ -292,19 +392,41 @@ export default function App() {
           className="ml-4 w-72"
           value={view}
           onChange={(v) => {
-            if (v === "compare" || !folder) return;
+            if (!folder) return;
+            if (v === "compare") return enterCompare();
             if (v === "loupe" && selected === null && items.length > 0) setSelected(items[0]);
             setView(v);
           }}
           options={[
             { id: "grid", label: `${t("view.grid")} G`, icon: LayoutGrid },
             { id: "loupe", label: `${t("view.loupe")} E`, icon: Square, disabled: !folder },
-            { id: "compare", label: `${t("view.compare")} C`, icon: Columns2, disabled: true },
+            { id: "compare", label: `${t("view.compare")} C`, icon: Columns2, disabled: !folder || items.length < 2 },
           ]}
         />
         <div data-tauri-drag-region className="ml-auto flex items-center gap-1.5">
           {folder && (
             <IconButton icon={RotateCw} label={t("toolbar.reload")} onClick={() => void load(folder.root, recursive)} />
+          )}
+          {folder && recent.length > 0 && (
+            <Popover
+              trigger={(isOpen, toggle) => (
+                <IconButton icon={History} label={t("recent.title")} active={isOpen} onClick={toggle} />
+              )}
+            >
+              {(close) => (
+                <div className="flex w-80 flex-col gap-1">
+                  <span className="px-2 text-xs font-semibold text-text-tertiary">{t("recent.title")}</span>
+                  <RecentList
+                    compact
+                    recent={recent}
+                    onOpen={(r) => {
+                      close();
+                      openRecent(r);
+                    }}
+                  />
+                </div>
+              )}
+            </Popover>
           )}
           <Button variant="primary" icon={FolderOpen} onClick={pick} title="⌘O">
             {t("toolbar.openFolder")}
@@ -341,6 +463,11 @@ export default function App() {
                 }}
                 label={t("settings.showHidden")}
               />
+              <Switch
+                checked={settings.shortcutBar}
+                onChange={(shortcutBar) => updateSettings({ shortcutBar })}
+                label={t("settings.shortcutBar")}
+              />
               <div className="h-px bg-border-color" />
               <Switch checked={settings.devHud} onChange={(devHud) => updateSettings({ devHud })} label={t("settings.devHud")} />
               {settings.devHud && (
@@ -364,7 +491,35 @@ export default function App() {
         showSides={panels}
         left={<FolderPanel showHidden={settings.showHidden} current={folder?.root ?? null} onOpen={(p) => void load(p, recursive)} />}
         center={
-          folder && view === "loupe" ? (
+          folder && view === "compare" && cmp ? (
+            <div className="flex h-full flex-col">
+              <div className="min-h-0 flex-1">
+                <Compare
+                  generation={folder.generation}
+                  entries={folder.entries}
+                  items={items}
+                  pair={[cmp.sel, cmp.cand]}
+                  active={cmp.active}
+                  onActivate={(active) => active !== cmp.active && applyCmp({ ...cmp, active })}
+                  zoom={zoom}
+                  onZoom={setZoom}
+                  ownsThumbRange={!filmstrip}
+                  marksVersion={marksVersion}
+                />
+              </div>
+              {filmstrip && (
+                <Filmstrip
+                  generation={folder.generation}
+                  entries={folder.entries}
+                  items={items}
+                  pos={selectedPos}
+                  partnerPos={items.indexOf(cmp.active === 0 ? cmp.cand : cmp.sel)}
+                  onSelect={onCompareFilm}
+                  marksVersion={marksVersion}
+                />
+              )}
+            </div>
+          ) : folder && view !== "grid" ? (
             <div className="flex h-full flex-col">
               <div className="min-h-0 flex-1">
                 <Loupe
@@ -415,14 +570,7 @@ export default function App() {
               onFirstScreen={onFirstScreen}
             />
           ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
-              <Images size={44} strokeWidth={1.25} className="text-text-tertiary" />
-              <div className="text-lg font-semibold">{t("empty.title")}</div>
-              <div className="text-sm text-text-secondary">{t("empty.hint")}</div>
-              <Button variant="primary" icon={FolderOpen} className="mt-2" onClick={pick}>
-                {t("toolbar.openFolder")}
-              </Button>
-            </div>
+            <Welcome recent={recent} onOpen={openRecent} onPick={pick} />
           )
         }
         right={
@@ -435,6 +583,14 @@ export default function App() {
         }
         overlay={settings.devHud ? <DevHud timing={timing} bench={bench} /> : null}
       />
+      {settings.shortcutBar && (
+        <ShortcutBar
+          view={!folder ? "empty" : view === "compare" && !cmp ? "loupe" : view}
+          canCompare={items.length >= 2}
+          hasItems={items.length > 0}
+          hasRecent={recent.length > 0}
+        />
+      )}
     </div>
   );
 }
