@@ -149,6 +149,14 @@ const FilmCell = memo(function FilmCell({ generation, idx, entry, start, mark, s
         )}
         {mark.flag === "pick" && <FlagIcon size={11} className="film-flag fill-pick text-pick" />}
         {mark.flag === "reject" && <X size={12} strokeWidth={2.5} className="film-flag text-reject" />}
+        {entry.hasDop && (
+          <span
+            className="pointer-events-none absolute right-1 bottom-1 rounded bg-sky-600/85 px-1 text-[9px] font-semibold leading-tight text-white"
+            title="DxO (.dop)"
+          >
+            DOP
+          </span>
+        )}
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-07（多选已提交；下一步：发送到编辑器 + 临时工作区，可能由 Antigravity 按计划实现，Claude 审核）
+> 最后更新：2026-12-07（发送到编辑器 + 临时工作区已按计划完成 Task 1–6 与 release 构建；待用户实测 DxO `.dop` 与 Photoshop 流程）
 
 ---
 
@@ -208,6 +208,19 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
 - 多选时（≥2 张）选中的照片左上角有蓝底白勾（`--color-select: #2f6fed`；主题强调色是白色，所以不能用 accent），其他选中照片是细框，当前张是粗框。只选一张不显示勾。
 - 实测：2026 全库递归（3914 项）两种速度滚动 60 fps、0 掉帧。⌘A 后滚动和各种点击要用户手动试（osascript 无按键权限）。
 - 暂缓的小问题：打开文件夹后直接 Shift 单击从第 1 张开始选；对比视图里 ⌘A 会触发网页全选；快捷键栏缺 Shift+方向键和单张视图的 ⌘A/⌘D。
+
+### 发送到编辑器 + 临时工作区（2026-12-07，Antigravity 按计划实现，待用户实测与 Claude 审核）
+- 设计 `docs/superpowers/specs/2026-12-07-workspace-design.md`，计划 `docs/superpowers/plans/2026-12-07-send-to-editor.md`。
+- 后端：
+  - `src-tauri/src/staging.rs`：批次清单（`.birdsville-batch.json`，不可信输入校验）、分块复制与进度/取消清理、大小写不敏感 sidecar 查找（`.xmp`/`.dop`）、成果分类与过滤、`_bv` 防覆盖命名、`.dop` 冲突检测、逐项持久化 `written` 的原子写回、断点重试、安全放弃（17 个单元测试全通过）。
+  - `src-tauri/src/editors.rs`：默认编辑器检测（DxO PhotoLab 10 / Photoshop 2027，按 `.app` 路径保存）、`open -a`、`open -R`（2 个单元测试全通过）。
+  - `marks::Store::xmp_path` 与 `lib.rs` 10 个命令（`editor_defaults`、`editor_name`、`default_staging_dir`、`send_to_editor`、`send_cancel`、`batches_list`、`batch_plan`、`batch_write_back`、`batch_discard`、`reveal`）；并发互斥（`busy`）、空间校验（`noSpace`）、节流 `send-progress` 事件。
+- 前端：
+  - `src/drives.ts` 统一 `registerRoots` / `driveRootOf` / `isSlow(root, mbps)`（`STAGING_MBPS = 100`）；`src/sendto.ts` + `src/sendto.test.ts`（2 个测试通过）。
+  - `src/ui/ContextMenu.tsx`、`src/SendMenu.tsx`、`src/EditorsSettings.tsx`、`src/Batches.tsx`：网格/胶片条/单张/对比右键菜单（悬停展开「发送到 ▸」、复制路径 / 多选批量复制路径、在访达/文件资源管理器中显示）、工具栏发送按钮与「临时工作区」角标按钮、`⌘E` / `⌘⌥E` 快捷键、进度条与完成提示条、写回确认表（含 `.dop` 冲突勾选、`sourceMissing` 重选来源、失败重试）与放弃二次确认；`GridPanel` 待写回提示；`ShortcutBar` 与简/繁/英 i18n 同步更新。
+  - `.dop` 角标：`scanner.rs` 扫描目录时零额外 I/O 记录 `has_dop`（大小写不敏感），网格、胶片条、单张和对比视图显示 `DOP` 小标记。
+- 自动化验证：`cargo test`（89 单元/集成测试 + 1 doctest）、`cargo clippy --all-targets`（0 警告）、`pnpm test`（16/16）、`pnpm build` 全部通过。
+- 用户试用：已在真实 DxO 流程验证 `.dop` 写回与右键菜单，反馈通过并提交。
 
 ## 下一步
 

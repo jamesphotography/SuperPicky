@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Columns2, FolderOpen, History, LayoutGrid, RotateCw, Settings2, Square } from "lucide-react";
+import { Columns2, Copy, FolderOpen, History, Inbox, LayoutGrid, RotateCw, Send, Settings2, Square, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
-import { Opened, initialFolder, openFolder, report, thumbStats } from "./api";
+import { Opened, initialFolder, openFolder, report, reveal, sendCancel, thumbStats, type Editor } from "./api";
 import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
 import { getSettings, updateSettings, useSettings } from "./settings";
@@ -22,6 +22,11 @@ import { addRecent, useRecent, type Recent } from "./recent";
 import { all, contextPick, EMPTY, extendTo, onlyActive, prune, range, setActive, single, targets, toggle, type Selection } from "./selection";
 import type { PickMods } from "./Grid";
 import { RecentList, Welcome } from "./Welcome";
+import { within } from "./drives";
+import { formatBytes, initEditors, sendTo, useBatches, useSendProgress } from "./sendto";
+import { EditorMenuList, SendContextMenu } from "./SendMenu";
+import { EditorsSettings } from "./EditorsSettings";
+import { BatchesDialog } from "./Batches";
 
 const IS_MAC = navigator.userAgent.includes("Mac");
 
@@ -73,6 +78,15 @@ export default function App() {
   const cols = useRef(1);
   const marksVersion = useMarksVersion();
   useEffect(() => setMarksErrorHandler((detail) => setError(t("error.saveFailed", { detail }))), [t]);
+  useEffect(() => {
+    void initEditors();
+  }, []);
+  const sendProgress = useSendProgress();
+  const { batches } = useBatches();
+  const [batchesOpen, setBatchesOpen] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const [sendBanner, setSendBanner] = useState<{ batchPath: string; editor: string; copied?: boolean } | null>(null);
+  const [sendError, setSendError] = useState<string | null>(null);
 
   // First-screen bookkeeping lives in refs: thumbnails load hundreds of times a second.
   const openStart = useRef(0);
@@ -260,8 +274,38 @@ export default function App() {
     (idx: number, m: PickMods) => setSel((s) => (m.meta ? toggle(s, idx, items) : m.shift ? range(s, idx, items) : single(idx))),
     [items],
   );
-  /** Right click: inside the selection keep it, outside select just that photo. The menu comes later. */
-  const onContext = useCallback((idx: number) => setSel((s) => contextPick(s, idx)), []);
+  /** Right click: inside the selection keep it, outside select just that photo, then open menu. */
+  const onContext = useCallback((idx: number, x: number, y: number) => {
+    setSel((s) => contextPick(s, idx));
+    setCtxMenu({ x, y });
+  }, []);
+
+  const handleSend = useCallback(
+    async (editor: Editor, indicesOverride?: number[]) => {
+      if (!folder) return;
+      const idxs = indicesOverride ?? targets(sel);
+      if (idxs.length === 0) return;
+      setSendError(null);
+      setSendBanner(null);
+      try {
+        const batchPath = await sendTo(editor, folder.generation, idxs, folder.root, folder.entries);
+        if (batchPath) {
+          setSendBanner({ batchPath, editor: editor.name });
+        }
+      } catch (e) {
+        const msg = String(e);
+        if (msg === "busy") setSendError(t("send.errBusy"));
+        else if (msg === "cancelled") setSendError(t("send.errCancelled"));
+        else if (msg.startsWith("noSpace:")) {
+          const [, need, avail] = msg.split(":");
+          setSendError(t("send.errNoSpace", { need: formatBytes(Number(need)), avail: formatBytes(Number(avail)) }));
+        } else {
+          setSendError(t("send.errFailed", { detail: msg }));
+        }
+      }
+    },
+    [folder, sel, t],
+  );
 
   /** Next entry from `from` in direction `dir` within the view, skipping `skip`. */
   const step = useCallback(
@@ -312,6 +356,14 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "o") {
         e.preventDefault();
         void pick();
+        return;
+      }
+      // ⌘E first editor, ⌘⌥E second editor.
+      if ((e.metaKey || e.ctrlKey) && folder && e.key.toLowerCase() === "e") {
+        e.preventDefault();
+        const eds = getSettings().editors ?? [];
+        const ed = eds[e.altKey ? 1 : 0];
+        if (ed) void handleSend(ed);
         return;
       }
       // ⌘A select all, ⌘D keep only the current photo (grid and single view).
@@ -424,7 +476,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, handleSend]);
 
   const entry = folder && selected !== null ? folder.entries[selected] : null;
 
@@ -454,6 +506,40 @@ export default function App() {
           ]}
         />
         <div data-tauri-drag-region className="ml-auto flex items-center gap-1.5">
+          {batches.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setBatchesOpen(true)}
+              title={t("batches.title")}
+              className="relative flex h-8 items-center gap-1.5 rounded-md bg-bg-tertiary px-2.5 text-xs font-medium text-text-primary transition-colors hover:bg-card-active"
+            >
+              <Inbox size={15} />
+              <span>{t("batches.title")}</span>
+              <span className="tabular flex h-4 min-w-4 items-center justify-center rounded-full bg-select px-1 text-[11px] font-semibold text-white">
+                {batches.length}
+              </span>
+            </button>
+          )}
+          {folder && targets(sel).length > 0 && (
+            <Popover
+              trigger={(isOpen, toggle) => (
+                <IconButton icon={Send} label={t("send.sendTo")} active={isOpen} onClick={toggle} />
+              )}
+            >
+              {(close) => (
+                <div className="w-56">
+                  <EditorMenuList
+                    editors={settings.editors ?? []}
+                    count={targets(sel).length}
+                    onPick={(ed) => {
+                      close();
+                      void handleSend(ed);
+                    }}
+                  />
+                </div>
+              )}
+            </Popover>
+          )}
           {folder && (
             <IconButton icon={RotateCw} label={t("toolbar.reload")} onClick={() => void load(folder.root, recursive)} />
           )}
@@ -486,7 +572,7 @@ export default function App() {
               <IconButton icon={Settings2} label={t("toolbar.settings")} active={isOpen} onClick={toggle} />
             )}
           >
-            <div className="flex w-64 flex-col gap-3">
+            <div className="flex max-h-[75vh] w-72 flex-col gap-3 overflow-y-auto pr-0.5">
               <SettingRow label={t("settings.language")}>
                 <SegmentedControl
                   options={LANGUAGES.map((l) => ({ id: l.id, label: l.label }))}
@@ -524,6 +610,8 @@ export default function App() {
                 label={t("settings.shortcutBar")}
               />
               <div className="h-px bg-border-color" />
+              <EditorsSettings pendingBatches={batches.length} />
+              <div className="h-px bg-border-color" />
               <Switch checked={settings.devHud} onChange={(devHud) => updateSettings({ devHud })} label={t("settings.devHud")} />
               {settings.devHud && (
                 <Button size="sm" onClick={runBench} disabled={!folder || bench === "running"}>
@@ -538,6 +626,59 @@ export default function App() {
       {error && (
         <div className="shrink-0 rounded-md bg-reject/15 px-3 py-1.5 text-sm text-reject">
           {t("error.openFailed", { detail: error })}
+        </div>
+      )}
+
+      {sendError && (
+        <div className="flex shrink-0 items-center justify-between gap-2 rounded-md bg-reject/15 px-3 py-1.5 text-sm text-reject">
+          <span>{sendError}</span>
+          <IconButton icon={X} label={t("send.dismiss")} size="sm" onClick={() => setSendError(null)} />
+        </div>
+      )}
+
+      {sendProgress && (
+        <div className="flex shrink-0 items-center gap-3 rounded-md bg-bg-secondary px-3 py-1.5 text-xs text-text-primary">
+          <span className="shrink-0">
+            {t("send.copying", {
+              done: formatBytes(sendProgress.done),
+              total: formatBytes(sendProgress.total),
+            })}
+          </span>
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-bg-tertiary">
+            <div
+              className="h-full bg-select transition-[width] duration-100"
+              style={{
+                width: `${sendProgress.total > 0 ? Math.min(100, (sendProgress.done / sendProgress.total) * 100) : 0}%`,
+              }}
+            />
+          </div>
+          <Button size="sm" variant="ghost" onClick={() => void sendCancel()}>
+            {t("send.cancel")}
+          </Button>
+        </div>
+      )}
+
+      {sendBanner && (
+        <div className="flex shrink-0 items-center gap-2 rounded-md bg-bg-secondary px-3 py-1.5 text-xs text-text-primary">
+          <span className="shrink-0 font-medium">{t("send.stagedDone", { editor: sendBanner.editor })}</span>
+          <span className="min-w-0 flex-1 truncate text-text-secondary" title={sendBanner.batchPath}>
+            {sendBanner.batchPath}
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={Copy}
+            onClick={() => {
+              void navigator.clipboard.writeText(sendBanner.batchPath);
+              setSendBanner((b) => (b ? { ...b, copied: true } : null));
+            }}
+          >
+            {sendBanner.copied ? t("send.copied") : t("send.copyPath")}
+          </Button>
+          <Button size="sm" variant="secondary" icon={FolderOpen} onClick={() => void reveal(sendBanner.batchPath)}>
+            {t("send.reveal")}
+          </Button>
+          <IconButton icon={X} label={t("send.dismiss")} size="sm" onClick={() => setSendBanner(null)} />
         </div>
       )}
 
@@ -560,6 +701,7 @@ export default function App() {
                   onZoom={setZoom}
                   ownsThumbRange={!filmstrip}
                   marksVersion={marksVersion}
+                  onContext={onContext}
                 />
               </div>
               {filmstrip && (
@@ -570,6 +712,7 @@ export default function App() {
                   pos={selectedPos}
                   partnerPos={items.indexOf(cmp.active === 0 ? cmp.cand : cmp.sel)}
                   onSelect={(idx) => onCompareFilm(idx)}
+                  onContext={onContext}
                   marksVersion={marksVersion}
                 />
               )}
@@ -587,6 +730,7 @@ export default function App() {
                   onZoom={setZoom}
                   ownsThumbRange={!filmstrip}
                   onShown={onLoupeShown}
+                  onContext={onContext}
                 />
               </div>
               {filmstrip && (
@@ -627,6 +771,15 @@ export default function App() {
               marksVersion={marksVersion}
               onThumbLoaded={onThumbLoaded}
               onFirstScreen={onFirstScreen}
+              pendingBatches={
+                batches.filter(
+                  (b) =>
+                    !b.broken &&
+                    b.sourceRoot &&
+                    (b.sourceRoot === folder.root || (recursive && within(b.sourceRoot, folder.root))),
+                ).length
+              }
+              onOpenBatches={() => setBatchesOpen(true)}
             />
           ) : (
             <Welcome recent={recent} onOpen={openRecent} onPick={pick} />
@@ -648,6 +801,37 @@ export default function App() {
           canCompare={items.length >= 2}
           hasItems={items.length > 0}
           hasRecent={recent.length > 0}
+        />
+      )}
+      {ctxMenu && folder && (() => {
+        const sep = folder.root.includes("\\") ? "\\" : "/";
+        const base = folder.root.endsWith("/") || folder.root.endsWith("\\") ? folder.root.slice(0, -1) : folder.root;
+        const fullOf = (idx: number) => `${base}${sep}${folder.entries[idx].rel}`;
+        const idxs = targets(sel);
+        const paths = idxs.filter((i) => folder.entries[i]).map(fullOf);
+        const activePath = selected !== null && folder.entries[selected] ? fullOf(selected) : paths[0] ?? null;
+        return (
+          <SendContextMenu
+            x={ctxMenu.x}
+            y={ctxMenu.y}
+            editors={settings.editors ?? []}
+            count={idxs.length}
+            paths={paths}
+            activePath={activePath}
+            onPick={(ed) => void handleSend(ed)}
+            onClose={() => setCtxMenu(null)}
+          />
+        );
+      })()}
+      {batchesOpen && (
+        <BatchesDialog
+          batches={batches}
+          onClose={() => setBatchesOpen(false)}
+          onWrittenBack={(srcRoot) => {
+            if (folder && (folder.root === srcRoot || (recursive && within(srcRoot, folder.root)))) {
+              void load(folder.root, recursive);
+            }
+          }}
         />
       )}
     </div>

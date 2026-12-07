@@ -1,16 +1,20 @@
 mod drives;
+mod editors;
 mod folders;
 mod marks;
 mod previews;
 mod scanner;
+mod staging;
 mod thumbs;
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 use previews::Previews;
 use thumbs::{Stats, Thumbs};
@@ -236,6 +240,222 @@ fn report(line: String) {
     eprintln!("[bv] {line}");
 }
 
+#[derive(Default)]
+struct SendState {
+    busy: AtomicBool,
+    cancel: AtomicBool,
+}
+
+struct BusyGuard(Arc<SendState>);
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Serialize, Clone)]
+struct SendProgress {
+    done: u64,
+    total: u64,
+}
+
+#[tauri::command]
+fn editor_defaults() -> Vec<editors::Editor> {
+    editors::defaults()
+}
+
+#[tauri::command]
+fn editor_name(path: String) -> String {
+    editors::display_name(std::path::Path::new(&path))
+}
+
+#[tauri::command]
+fn default_staging_dir() -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    home.join("Pictures").join("Birdsville").to_string_lossy().into_owned()
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn send_to_editor(
+    app_handle: AppHandle,
+    generation: u64,
+    indices: Vec<u32>,
+    root: String,
+    app: String,
+    editor: String,
+    staged: bool,
+    workspace: String,
+    label: String,
+    thumbs: State<'_, Arc<Thumbs>>,
+    store: State<'_, Arc<marks::Store>>,
+    send: State<'_, Arc<SendState>>,
+) -> Result<Option<String>, String> {
+    if send.busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        return Err("busy".into());
+    }
+    send.cancel.store(false, Ordering::Relaxed);
+    let guard = BusyGuard(Arc::clone(&send));
+
+    let mut primaries: Vec<(u32, PathBuf)> = Vec::with_capacity(indices.len());
+    for idx in indices {
+        if let Some(p) = thumbs.path(generation, idx) {
+            primaries.push((idx, p));
+        }
+    }
+    if primaries.is_empty() {
+        return Err("no files selected".into());
+    }
+
+    let app_path = PathBuf::from(&app);
+    if !staged {
+        let files: Vec<PathBuf> = primaries.into_iter().map(|(_, p)| p).collect();
+        tauri::async_runtime::spawn_blocking(move || editors::open_with(&app_path, &files))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        drop(guard);
+        return Ok(None);
+    }
+
+    let source_root = PathBuf::from(&root);
+    let ws_path = PathBuf::from(&workspace);
+    let store = Arc::clone(&store);
+    let cancel_state = Arc::clone(&send);
+
+    let batch = tauri::async_runtime::spawn_blocking(move || -> Result<PathBuf, String> {
+        let mut to_copy: Vec<PathBuf> = Vec::with_capacity(primaries.len() * 2);
+        let mut primary_rels: Vec<PathBuf> = Vec::with_capacity(primaries.len());
+        for (idx, p) in &primaries {
+            let rel = p
+                .strip_prefix(&source_root)
+                .map_err(|_| "file is outside source root".to_string())?;
+            primary_rels.push(rel.to_path_buf());
+            to_copy.push(p.clone());
+
+            let known_xmp = store.xmp_path(generation, *idx as usize).filter(|x| x.is_file());
+            let has_known_xmp = known_xmp.is_some();
+            if let Some(xmp) = known_xmp {
+                to_copy.push(xmp);
+            }
+            for sc in staging::sidecars_of(p) {
+                let is_xmp = sc.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("xmp"));
+                if has_known_xmp && is_xmp {
+                    continue;
+                }
+                to_copy.push(sc);
+            }
+        }
+
+        let mut need = 0u64;
+        for f in &to_copy {
+            if let Ok(m) = std::fs::metadata(f) {
+                need = need.saturating_add(m.len());
+            }
+        }
+        let avail = staging::free_bytes(&ws_path).map_err(|e| e.to_string())?;
+        const MARGIN: u64 = 256 << 20;
+        if avail <= need.saturating_add(MARGIN) {
+            return Err(format!("noSpace:{need}:{avail}"));
+        }
+
+        let mut last_emit = Instant::now() - Duration::from_secs(1);
+        let batch = staging::create_batch(
+            &ws_path,
+            &label,
+            &source_root,
+            &editor,
+            &to_copy,
+            &cancel_state.cancel,
+            &mut |done, total| {
+                if done == total || last_emit.elapsed() >= Duration::from_millis(100) {
+                    last_emit = Instant::now();
+                    let _ = app_handle.emit("send-progress", SendProgress { done, total });
+                }
+            },
+        )
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::Interrupted {
+                "cancelled".to_string()
+            } else {
+                e.to_string()
+            }
+        })?;
+
+        let staged_primaries: Vec<PathBuf> = primary_rels.into_iter().map(|rel| batch.join(rel)).collect();
+        editors::open_with(&app_path, &staged_primaries).map_err(|e| e.to_string())?;
+        Ok(batch)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    drop(guard);
+    Ok(Some(batch.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+fn send_cancel(send: State<'_, Arc<SendState>>) {
+    send.cancel.store(true, Ordering::Relaxed);
+}
+
+#[tauri::command]
+async fn batches_list(workspace: String) -> Result<Vec<staging::BatchInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || staging::list_batches(std::path::Path::new(&workspace)))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn batch_plan(batch: String, source_root: Option<String>) -> Result<Vec<staging::WriteItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let b = PathBuf::from(&batch);
+        let m = staging::read_manifest(&b).ok_or_else(|| "invalidBatch".to_string())?;
+        let root = source_root.map(PathBuf::from).unwrap_or_else(|| m.source_root.clone());
+        if !root.is_dir() {
+            return Err("sourceMissing".into());
+        }
+        staging::plan_writeback(&b, &m, &root).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn batch_write_back(
+    batch: String,
+    source_root: Option<String>,
+    overwrite: Vec<String>,
+) -> Result<staging::WriteReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let b = PathBuf::from(&batch);
+        let m = staging::read_manifest(&b).ok_or_else(|| "invalidBatch".to_string())?;
+        let root = source_root.map(PathBuf::from).unwrap_or_else(|| m.source_root.clone());
+        if !root.is_dir() {
+            return Err("sourceMissing".into());
+        }
+        let ow: HashSet<String> = overwrite.into_iter().collect();
+        staging::write_back(&b, &root, &ow).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn batch_discard(batch: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || staging::discard(std::path::Path::new(&batch)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn reveal(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || editors::reveal(std::path::Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let thumbs = Thumbs::new();
@@ -250,6 +470,7 @@ pub fn run() {
         .manage(thumbs)
         .manage(previews)
         .manage(Arc::new(marks::Store::default()))
+        .manage(Arc::new(SendState::default()))
         .setup(move |app| {
             use tauri::Manager;
             app.manage(drives::Drives::new(app.handle().clone(), thumbs_for_drives));
@@ -261,7 +482,33 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("preview", move |_ctx, request, responder| {
             previews_protocol.handle(request, responder);
         })
-        .invoke_handler(tauri::generate_handler![open_folder, set_visible, thumb_stats, initial_folder, report, folder_roots, list_folders, file_info, load_marks, save_mark, set_preview_wanted, existing_dirs, drives_startup, drive_touch, count_folder])
+        .invoke_handler(tauri::generate_handler![
+            open_folder,
+            set_visible,
+            thumb_stats,
+            initial_folder,
+            report,
+            folder_roots,
+            list_folders,
+            file_info,
+            load_marks,
+            save_mark,
+            set_preview_wanted,
+            existing_dirs,
+            drives_startup,
+            drive_touch,
+            count_folder,
+            editor_defaults,
+            editor_name,
+            default_staging_dir,
+            send_to_editor,
+            send_cancel,
+            batches_list,
+            batch_plan,
+            batch_write_back,
+            batch_discard,
+            reveal
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

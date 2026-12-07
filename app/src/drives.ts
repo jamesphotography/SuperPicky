@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
-import type { DriveEvent } from "./api";
+import type { DriveEvent, FolderKind, FolderNode } from "./api";
 
 /** Drive read speeds for the folder tree. Last results persist in localStorage. */
 
@@ -43,6 +43,7 @@ export function formatSpeed(mbps: number): string {
 const KEY = "bv.drives";
 
 function load(): Record<string, DriveSpeed> {
+  if (typeof localStorage === "undefined") return {};
   try {
     const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? "{}");
     return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, DriveSpeed>) : {};
@@ -92,7 +93,7 @@ export function initDrives() {
           testedAt: e.testedAt,
         };
         saved = { ...saved, [e.root]: last };
-        localStorage.setItem(KEY, JSON.stringify(saved));
+        if (typeof localStorage !== "undefined") localStorage.setItem(KEY, JSON.stringify(saved));
         update(e.root, { last, fresh: true, testing: false, noFile: false });
         break;
       }
@@ -117,4 +118,38 @@ export function useDrive(root: string): DriveState {
     },
     () => stateOf(root),
   );
+}
+
+/** Thresholds (MB/s): tree listing switches to name-only below 500; staging activates below 100. */
+export const LIST_SLOW_MBPS = 500;
+export const STAGING_MBPS = 100;
+
+const DRIVE_KINDS: ReadonlySet<FolderKind> = new Set(["system", "volume", "network"]);
+const isDrive = (n: FolderNode) => !!n.kind && DRIVE_KINDS.has(n.kind);
+
+let knownRoots: FolderNode[] = [];
+
+export function registerRoots(roots: FolderNode[]): void {
+  knownRoots = roots;
+}
+
+/** True when `path` is `dir` itself or lies inside it. */
+export function within(path: string, dir: string): boolean {
+  if (path === dir) return true;
+  const d = dir.endsWith("/") || dir.endsWith("\\") ? dir : dir + (dir.includes("\\") ? "\\" : "/");
+  return path.startsWith(d);
+}
+
+/** The drive `path` lies on: the longest drive root containing it. */
+export function driveRootOf(path: string, roots: FolderNode[] = knownRoots): FolderNode | undefined {
+  return roots
+    .filter((r) => isDrive(r) && within(path, r.path))
+    .sort((a, b) => b.path.length - a.path.length)[0];
+}
+
+/** Network shares (until measured otherwise) and drives measured below `mbps`. */
+export function isSlow(root: FolderNode | undefined, mbps: number): boolean {
+  if (!root) return false;
+  const speed = getDrive(root.path).last?.mbps;
+  return speed !== undefined ? speed < mbps : root.kind === "network";
 }

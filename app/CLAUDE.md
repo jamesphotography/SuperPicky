@@ -17,9 +17,11 @@ Full design: `docs/Design.md` (Chinese). Read it before architectural changes.
 - `src-tauri/` — Tauri 2 app crate `birdsville` (workspace member).
   - `scanner.rs` folder listing (no file opens) · `marks.rs` XMP load/save · `thumbs.rs` `thumb://` protocol, LIFO worker pool, visible-range cancel, memory LRU
   - `drives.rs` drive read-speed tests for the folder tree (uncached reads, SSDs at startup, other drives only when used)
+  - `staging.rs` local staging batches (manifest, chunked copy, output classify, `_bv` write-back, discard) · `editors.rs` macOS `.app` defaults & `open -a`
   - `previews.rs` `preview://` (loupe/compare: screen-sized or full embedded JPEG, own pool, merged requests) · `folders.rs` Finder-like tree (system disk → Pictures/Movies/…, skips `nobrowse` volumes and hidden folders)
-- `src/` — React 19 + TS front end (Vite, pnpm): `Grid.tsx` TanStack Virtual grid · `perf.ts` fps / scroll test
+- `src/` — React 19 + TS front end (Vite, pnpm): `Grid.tsx` TanStack Virtual grid · `perf.ts` fps / scroll test · `selection.ts` Lightroom-style multi-select
   - `Loupe.tsx` single view + reusable `Viewer`/`useZoom` · `Compare.tsx` · `Filmstrip.tsx` · `ShortcutBar.tsx` (per-view shortcuts — update when keys change) · `Welcome.tsx` + `recent.ts` default page / recent folders
+  - `sendto.ts` + `SendMenu.tsx` + `EditorsSettings.tsx` + `Batches.tsx` send-to-editor & staging batches UI
 - `samples/raw-pixls/` — CC0 RAW samples from raw.pixls.us, gitignored. Re-download if missing.
 
 ## Commands

@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { Flag as FlagIcon, Image, X } from "lucide-react";
+import { Flag as FlagIcon, Image, Inbox, X } from "lucide-react";
 import clsx from "clsx";
 import { Grid, type PickMods } from "../Grid";
 import type { Opened } from "../api";
@@ -47,6 +47,9 @@ interface Props {
   marksVersion: number;
   onThumbLoaded: (idx: number) => void;
   onFirstScreen: (count: number) => void;
+  /** Number of pending staging batches originating from this folder. */
+  pendingBatches?: number;
+  onOpenBatches?: () => void;
 }
 
 export function GridPanel(p: Props) {
@@ -82,6 +85,16 @@ export function GridPanel(p: Props) {
             {paired && ` · ${t("grid.paired")}`}
           </span>
         </div>
+        {p.pendingBatches && p.pendingBatches > 0 && p.onOpenBatches ? (
+          <button
+            type="button"
+            onClick={p.onOpenBatches}
+            className="flex items-center gap-1 rounded-full bg-select/20 px-2.5 py-0.5 text-xs font-medium text-text-primary hover:bg-select/30"
+          >
+            <Inbox size={12} />
+            <span>{t("batches.pendingHint", { count: p.pendingBatches })}</span>
+          </button>
+        ) : null}
         <Switch checked={p.recursive} onChange={p.onRecursive} label={t("toolbar.subfolders")} />
 
         <div className="ml-auto flex items-center gap-3 text-xs text-text-secondary">

@@ -54,6 +54,12 @@ impl Store {
         *self.folder.lock().unwrap() = Some(Folder { generation, paths, xmp });
     }
 
+    pub fn xmp_path(&self, generation: u64, idx: usize) -> Option<PathBuf> {
+        let f = self.folder.lock().unwrap();
+        let f = f.as_ref().filter(|f| f.generation == generation)?;
+        f.xmp.get(idx)?.clone()
+    }
+
     fn files(&self, generation: u64) -> Option<(Vec<PathBuf>, Vec<Option<PathBuf>>)> {
         let f = self.folder.lock().unwrap();
         let f = f.as_ref().filter(|f| f.generation == generation)?;

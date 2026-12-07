@@ -236,6 +236,14 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
           </span>
           {mark.label && <span className={`label-dot label-${mark.label}`} />}
           <span className="name">{stem}</span>
+          {entry.hasDop && (
+            <span
+              className="shrink-0 rounded bg-sky-500/20 px-1 py-px text-[10px] font-semibold leading-tight text-sky-300"
+              title="DxO (.dop)"
+            >
+              DOP
+            </span>
+          )}
           <span className="badge">{badge}</span>
           {mark.flag === "pick" && <FlagIcon size={12} className="shrink-0 fill-pick text-pick" />}
           {mark.flag === "reject" && <X size={13} strokeWidth={2.5} className="shrink-0 text-reject" />}

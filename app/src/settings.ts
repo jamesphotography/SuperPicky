@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from "react";
+import type { Editor } from "./api";
 
 export type Theme = "dark" | "grey";
+export type StagingMode = "auto" | "always" | "never";
 
 export interface Settings {
   theme: Theme;
@@ -11,12 +13,27 @@ export interface Settings {
   shortcutBar: boolean;
   /** Measure drive read speed for the folder tree. */
   driveSpeed: boolean;
+  /** null = first launch, populated from editorDefaults() once and persisted. */
+  editors: Editor[] | null;
+  /** null = defaultStagingDir() (~/Pictures/Birdsville). */
+  stagingDir: string | null;
+  stagingMode: StagingMode;
 }
 
 const KEY = "bv.settings";
-const DEFAULTS: Settings = { theme: "dark", devHud: false, showHidden: false, shortcutBar: true, driveSpeed: true };
+const DEFAULTS: Settings = {
+  theme: "dark",
+  devHud: false,
+  showHidden: false,
+  shortcutBar: true,
+  driveSpeed: true,
+  editors: null,
+  stagingDir: null,
+  stagingMode: "auto",
+};
 
 function load(): Settings {
+  if (typeof localStorage === "undefined") return DEFAULTS;
   try {
     return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
   } catch {
@@ -26,14 +43,20 @@ function load(): Settings {
 
 let current = load();
 const listeners = new Set<() => void>();
-document.documentElement.dataset.theme = current.theme;
+if (typeof document !== "undefined") {
+  document.documentElement.dataset.theme = current.theme;
+}
 
 export const getSettings = (): Settings => current;
 
 export function updateSettings(patch: Partial<Settings>) {
   current = { ...current, ...patch };
-  localStorage.setItem(KEY, JSON.stringify(current));
-  document.documentElement.dataset.theme = current.theme;
+  if (typeof localStorage !== "undefined") {
+    localStorage.setItem(KEY, JSON.stringify(current));
+  }
+  if (typeof document !== "undefined") {
+    document.documentElement.dataset.theme = current.theme;
+  }
   listeners.forEach((l) => l());
 }
 

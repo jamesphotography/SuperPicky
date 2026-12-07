@@ -90,10 +90,11 @@ interface ViewerProps {
   /** Overlay (name, marks), bottom left. */
   children?: ReactNode;
   className?: string;
+  onContext?: (idx: number, x: number, y: number) => void;
 }
 
 /** One zoomable image filling its box. */
-export function Viewer({ generation, idx, z, onScreenLoaded, children, className }: ViewerProps) {
+export function Viewer({ generation, idx, z, onScreenLoaded, children, className, onContext }: ViewerProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const dpr = window.devicePixelRatio || 1;
@@ -108,7 +109,18 @@ export function Viewer({ generation, idx, z, onScreenLoaded, children, className
   const size = previewSize(box, dpr);
   const loaded = useCallback((i: number) => onScreenLoaded?.(i, size), [onScreenLoaded, size]);
   return (
-    <div ref={ref} className={clsx("relative h-full w-full overflow-hidden bg-bg-primary select-none", className)}>
+    <div
+      ref={ref}
+      className={clsx("relative h-full w-full overflow-hidden bg-bg-primary select-none", className)}
+      onContextMenu={
+        onContext
+          ? (e) => {
+              e.preventDefault();
+              onContext(idx, e.clientX, e.clientY);
+            }
+          : undefined
+      }
+    >
       {box.w > 0 && (
         <Frame
           key={`${generation}-${idx}`}
@@ -163,9 +175,10 @@ interface Props {
   ownsThumbRange: boolean;
   /** The screen preview of `idx` is on screen (bench timing). */
   onShown?: (idx: number) => void;
+  onContext?: (idx: number, x: number, y: number) => void;
 }
 
-export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown }: Props) {
+export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, onContext }: Props) {
   const { t } = useTranslation();
   const z = useZoom(zoom, onZoom);
   const idx = pos >= 0 ? items[pos] : null;
@@ -203,8 +216,13 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
     return <div className="flex h-full items-center justify-center text-sm text-text-tertiary">{t("info.none")}</div>;
   }
   return (
-    <Viewer generation={generation} idx={idx} z={z} onScreenLoaded={onScreenLoaded}>
+    <Viewer generation={generation} idx={idx} z={z} onScreenLoaded={onScreenLoaded} onContext={onContext}>
       <span>{fileName(entries[idx])}</span>
+      {entries[idx].hasDop && (
+        <span className="rounded bg-sky-500/30 px-1 py-px text-[10px] font-semibold leading-tight text-sky-200">
+          DOP
+        </span>
+      )}
       <span className="text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>
       <span className="text-white/50">{zoom === "fit" ? t("loupe.fit") : "100%"}</span>
       <MarkBadges mark={mark} />

@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import clsx from "clsx";
 import { countFolder, driveTouch, drivesStartup, folderRoots, listFolders, type FolderKind, type FolderNode } from "../api";
-import { formatSpeed, getDrive, initDrives, tier, useDrive } from "../drives";
+import { driveRootOf, formatSpeed, initDrives, isSlow, LIST_SLOW_MBPS, registerRoots, tier, useDrive, within } from "../drives";
 import { useAgo } from "../Welcome";
 
 const KIND_ICONS: Record<FolderKind, LucideIcon> = {
@@ -48,28 +48,6 @@ interface Props {
   onOpen: (path: string) => void;
 }
 
-/** True when `path` is `dir` itself or lies inside it. */
-function within(path: string, dir: string) {
-  if (path === dir) return true;
-  const d = dir.endsWith("/") || dir.endsWith("\\") ? dir : dir + (dir.includes("\\") ? "\\" : "/");
-  return path.startsWith(d);
-}
-
-/** The drive `path` lies on: the longest drive root containing it. */
-function rootOf(path: string, roots: FolderNode[]) {
-  return roots.filter((r) => isDrive(r) && within(path, r.path)).sort((a, b) => b.path.length - a.path.length)[0];
-}
-
-/** Below this a drive's folders are listed by name only (no per-folder reads). */
-const SLOW_MBPS = 500;
-
-/** Network shares (until measured otherwise) and drives measured below SLOW_MBPS. */
-function isSlow(root: FolderNode | undefined) {
-  if (!root) return false;
-  const mbps = getDrive(root.path).last?.mbps;
-  return mbps !== undefined ? mbps < SLOW_MBPS : root.kind === "network";
-}
-
 export function FolderPanel({ showHidden, driveSpeed, current, onOpen }: Props) {
   const { t } = useTranslation();
   const [roots, setRoots] = useState<FolderNode[]>([]);
@@ -84,7 +62,7 @@ export function FolderPanel({ showHidden, driveSpeed, current, onOpen }: Props) 
 
   const load = useCallback(
     async (path: string) => {
-      const light = isSlow(rootOf(path, rootsRef.current));
+      const light = isSlow(driveRootOf(path, rootsRef.current), LIST_SLOW_MBPS);
       const kids = await listFolders(path, showHidden, light).catch(() => [] as FolderNode[]);
       setChildren((m) => new Map(m).set(path, kids));
       return kids;
@@ -95,7 +73,11 @@ export function FolderPanel({ showHidden, driveSpeed, current, onOpen }: Props) 
   // (Re)list everything open when the hidden-folder setting changes.
   useEffect(() => {
     let live = true;
-    void folderRoots(showHidden).then((r) => live && setRoots(r));
+    void folderRoots(showHidden).then((r) => {
+      if (!live) return;
+      registerRoots(r);
+      setRoots(r);
+    });
     setChildren(new Map());
     for (const path of expandedRef.current) void load(path);
     return () => {
@@ -114,7 +96,7 @@ export function FolderPanel({ showHidden, driveSpeed, current, onOpen }: Props) 
   const touch = useCallback(
     (path: string) => {
       if (!driveSpeed) return;
-      const r = rootOf(path, roots);
+      const r = driveRootOf(path, roots);
       if (r) void driveTouch(r.path, r.kind!, path);
     },
     [driveSpeed, roots],
@@ -126,7 +108,7 @@ export function FolderPanel({ showHidden, driveSpeed, current, onOpen }: Props) 
 
   // A folder opened on a slow drive was listed without its count: fill it in.
   useEffect(() => {
-    if (!current || !isSlow(rootOf(current, rootsRef.current))) return;
+    if (!current || !isSlow(driveRootOf(current, rootsRef.current), LIST_SLOW_MBPS)) return;
     let live = true;
     void countFolder(current, showHidden).then((n) => {
       if (!live) return;

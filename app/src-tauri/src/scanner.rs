@@ -6,7 +6,7 @@
 //! camera JPEG (`_Z9W1451.NEF` + `_Z9W1451.JPG`), or an Olympus `.orf` with
 //! its `.ori` (PROGRESS.md decision 5). The RAW is the primary file.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -34,6 +34,8 @@ pub struct Entry {
     pub ext: String,
     /// Extensions of the files paired with it, e.g. `["jpg"]`.
     pub sidecars: Vec<String>,
+    /// True when a DxO `.dop` sidecar (`<filename>.dop`, any case) exists alongside the primary file.
+    pub has_dop: bool,
 }
 
 pub struct Listing {
@@ -73,6 +75,7 @@ pub fn list(root: &Path, recursive: bool, show_hidden: bool) -> std::io::Result<
     let depth = if recursive { MAX_DEPTH } else { 1 };
     let mut groups: HashMap<String, Vec<Found>> = HashMap::new();
     let mut xmps: HashMap<String, PathBuf> = HashMap::new();
+    let mut dops: HashSet<String> = HashSet::new();
     let walk = WalkDir::new(root).max_depth(depth).follow_links(false).into_iter().filter_entry(|e| {
         show_hidden
             || e.depth() == 0
@@ -94,6 +97,11 @@ pub fn list(root: &Path, recursive: bool, show_hidden: bool) -> std::io::Result<
         if ext == "xmp" {
             let rel = e.path().strip_prefix(root).unwrap_or(e.path()).to_string_lossy().replace('\\', "/");
             xmps.insert(stem(&rel).to_ascii_lowercase(), e.into_path());
+            continue;
+        }
+        if ext == "dop" {
+            let rel = e.path().strip_prefix(root).unwrap_or(e.path()).to_string_lossy().replace('\\', "/");
+            dops.insert(stem(&rel).to_ascii_lowercase());
             continue;
         }
         if !is_image_ext(&ext) {
@@ -124,7 +132,8 @@ pub fn list(root: &Path, recursive: bool, show_hidden: bool) -> std::io::Result<
             let mut it = files.into_iter();
             let p = it.next().expect("group is never empty");
             let sidecars = it.map(|f| f.ext).collect();
-            (Entry { rel: p.rel, size: p.size, mtime: p.mtime, ext: p.ext, sidecars }, p.path)
+            let has_dop = dops.contains(&p.rel.to_ascii_lowercase());
+            (Entry { rel: p.rel, size: p.size, mtime: p.mtime, ext: p.ext, sidecars, has_dop }, p.path)
         })
         .collect();
     items.sort_by(|a, b| a.0.rel.cmp(&b.0.rel));
@@ -151,21 +160,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("bv-scan-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("sub")).unwrap();
-        for f in ["A.NEF", "A.JPG", "A.XMP", "B.jpg", "C.orf", "C.ori", ".hidden.nef", "._A.NEF", "notes.txt", "sub/A.NEF", "lone.xmp"] {
+        for f in ["A.NEF", "A.JPG", "A.XMP", "A.nef.DOP", "B.jpg", "C.orf", "C.ori", ".hidden.nef", "._A.NEF", "notes.txt", "sub/A.NEF", "lone.xmp"] {
             fs::write(dir.join(f), b"x").unwrap();
         }
         let l = list(&dir, true, false).unwrap();
-        let got: Vec<_> = l.entries.iter().map(|e| (e.rel.as_str(), e.sidecars.clone())).collect();
+        let got: Vec<_> = l.entries.iter().map(|e| (e.rel.as_str(), e.sidecars.clone(), e.has_dop)).collect();
         let xmp: Vec<_> = l.xmp.iter().map(|x| x.as_ref().map(|p| p.file_name().unwrap().to_string_lossy().into_owned())).collect();
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(xmp, vec![Some("A.XMP".to_string()), None, None, None]);
         assert_eq!(
             got,
             vec![
-                ("A.NEF", vec!["jpg".to_string()]),
-                ("B.jpg", vec![]),
-                ("C.orf", vec!["ori".to_string()]),
-                ("sub/A.NEF", vec![]),
+                ("A.NEF", vec!["jpg".to_string()], true),
+                ("B.jpg", vec![], false),
+                ("C.orf", vec!["ori".to_string()], false),
+                ("sub/A.NEF", vec![], false),
             ]
         );
     }

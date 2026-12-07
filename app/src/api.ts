@@ -7,6 +7,8 @@ export interface Entry {
   ext: string;
   /** Extensions paired with this item, e.g. ["jpg"]. */
   sidecars: string[];
+  /** True when a DxO `.dop` sidecar exists alongside the primary file. */
+  hasDop: boolean;
 }
 
 export type FolderKind = "system" | "volume" | "network" | "home" | "pictures" | "movies" | "documents" | "desktop" | "downloads";
@@ -112,3 +114,64 @@ export const previewUrl = (generation: number, idx: number, size: number, attemp
 
 export const setPreviewWanted = (generation: number, indices: number[]) =>
   invoke<void>("set_preview_wanted", { generation, indices });
+
+export interface Editor {
+  name: string;
+  path: string;
+}
+
+export interface BatchInfo {
+  path: string;
+  name: string;
+  sourceRoot: string | null;
+  editor: string | null;
+  createdMs: number;
+  photos: number;
+  outputs: number;
+  bytes: number;
+  broken: boolean;
+}
+
+export type ItemKind = "output" | { dop: { conflict: boolean } };
+
+export interface WriteItem {
+  rel: string;
+  to: string;
+  kind: ItemKind;
+  size: number;
+  done: boolean;
+}
+
+export interface WriteReport {
+  written: string[];
+  failed: [string, string][];
+  skippedConflicts: string[];
+  removed: boolean;
+}
+
+export interface SendProgress {
+  done: number;
+  total: number;
+}
+
+export const editorDefaults = () => invoke<Editor[]>("editor_defaults");
+export const editorName = (path: string) => invoke<string>("editor_name", { path });
+export const defaultStagingDir = () => invoke<string>("default_staging_dir");
+export const sendToEditor = (args: {
+  generation: number;
+  indices: number[];
+  root: string;
+  app: string;
+  editor: string;
+  staged: boolean;
+  workspace: string;
+  label: string;
+}) => invoke<string | null>("send_to_editor", args);
+export const sendCancel = () => invoke<void>("send_cancel");
+export const batchesList = (workspace: string) => invoke<BatchInfo[]>("batches_list", { workspace });
+export const batchPlan = (batch: string, sourceRoot?: string | null) =>
+  invoke<WriteItem[]>("batch_plan", { batch, sourceRoot: sourceRoot ?? null });
+export const batchWriteBack = (batch: string, sourceRoot: string | null | undefined, overwrite: string[]) =>
+  invoke<WriteReport>("batch_write_back", { batch, sourceRoot: sourceRoot ?? null, overwrite });
+export const batchDiscard = (batch: string) => invoke<void>("batch_discard", { batch });
+export const reveal = (path: string) => invoke<void>("reveal", { path });

@@ -1,0 +1,183 @@
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { ChevronRight, Copy, FolderOpen, Send } from "lucide-react";
+import clsx from "clsx";
+import { existingDirs, reveal, type Editor } from "./api";
+import { ContextMenu, Kbd } from "./ui";
+
+const IS_MAC = navigator.userAgent.includes("Mac");
+const MOD = IS_MAC ? "⌘" : "Ctrl+";
+
+function useEditorAvailability(editors: Editor[]): boolean[] {
+  const [ok, setOk] = useState<boolean[]>(() => editors.map(() => true));
+  const key = editors.map((e) => e.path).join("\0");
+  useEffect(() => {
+    if (editors.length === 0) {
+      setOk([]);
+      return;
+    }
+    let live = true;
+    void existingDirs(editors.map((e) => e.path))
+      .then((res) => live && setOk(res))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return ok;
+}
+
+export function EditorMenuList({
+  editors,
+  count,
+  onPick,
+}: {
+  editors: Editor[];
+  count: number;
+  onPick: (editor: Editor) => void;
+}) {
+  const { t } = useTranslation();
+  const avail = useEditorAvailability(editors);
+
+  if (editors.length === 0) {
+    return (
+      <div className="px-2.5 py-2 text-xs text-text-tertiary">
+        {t("send.noEditors")}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-0.5">
+      {count > 1 && (
+        <div className="px-2.5 py-1 text-xs text-text-tertiary">
+          {t("send.selectedCount", { count })}
+        </div>
+      )}
+      {editors.map((ed, i) => {
+        const exists = avail[i] ?? true;
+        const shortcut = i === 0 ? `${MOD}E` : i === 1 ? `${MOD}⌥E` : null;
+        return (
+          <button
+            key={`${ed.path}-${i}`}
+            type="button"
+            disabled={!exists}
+            onClick={() => onPick(ed)}
+            title={exists ? ed.path : t("send.editorMissing")}
+            className={clsx(
+              "flex w-full items-center justify-between gap-4 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors",
+              exists
+                ? "text-text-primary hover:bg-bg-tertiary"
+                : "cursor-not-allowed text-text-tertiary opacity-50",
+            )}
+          >
+            <span className="truncate">{ed.name}</span>
+            {shortcut && <Kbd>{shortcut}</Kbd>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Right-click context menu with a "Send to ▸" submenu, copy path, and reveal in file manager. */
+export function SendContextMenu({
+  x,
+  y,
+  editors,
+  count,
+  paths,
+  activePath,
+  onPick,
+  onClose,
+}: {
+  x: number;
+  y: number;
+  editors: Editor[];
+  count: number;
+  /** Full paths of all selected photos (for Copy path). */
+  paths: string[];
+  /** Full path of the right-clicked / active photo (for Reveal). */
+  activePath: string | null;
+  onPick: (editor: Editor) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const [subOpen, setSubOpen] = useState(false);
+  const flipLeft = x + 380 > window.innerWidth;
+  const revealLabel = IS_MAC ? t("send.reveal") : t("send.revealExplorer");
+
+  return (
+    <ContextMenu x={x} y={y} onClose={onClose}>
+      <div
+        className="relative"
+        onMouseEnter={() => setSubOpen(true)}
+        onMouseLeave={() => setSubOpen(false)}
+      >
+        <button
+          type="button"
+          onClick={() => setSubOpen((v) => !v)}
+          className={clsx(
+            "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary",
+            subOpen ? "bg-bg-tertiary" : "hover:bg-bg-tertiary",
+          )}
+        >
+          <span className="flex items-center gap-2">
+            <Send size={14} className="text-text-secondary" />
+            <span>{t("send.sendTo")}</span>
+          </span>
+          <ChevronRight size={14} className="text-text-tertiary" />
+        </button>
+        {subOpen && (
+          <div
+            className={clsx(
+              "absolute top-0 z-50",
+              flipLeft ? "right-full pr-1" : "left-full pl-1",
+            )}
+          >
+            <div className="min-w-[200px] rounded-lg border border-border-color bg-bg-secondary p-1 shadow-xl">
+              <EditorMenuList
+                editors={editors}
+                count={count}
+                onPick={(ed) => {
+                  onClose();
+                  onPick(ed);
+                }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+      {paths.length > 0 && (
+        <>
+          <div className="my-1 h-px bg-border-color" />
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard.writeText(paths.join("\n"));
+              onClose();
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+          >
+            <Copy size={14} className="text-text-secondary" />
+            <span>{paths.length > 1 ? t("send.copyPaths", { count: paths.length }) : t("send.copyPath")}</span>
+          </button>
+          {activePath && (
+            <button
+              type="button"
+              onClick={() => {
+                void reveal(activePath);
+                onClose();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+            >
+              <FolderOpen size={14} className="text-text-secondary" />
+              <span>{revealLabel}</span>
+            </button>
+          )}
+        </>
+      )}
+    </ContextMenu>
+  );
+}
