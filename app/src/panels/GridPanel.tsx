@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Flag as FlagIcon, Image, X } from "lucide-react";
 import clsx from "clsx";
-import { Grid } from "../Grid";
+import { Grid, type PickMods } from "../Grid";
 import type { Opened } from "../api";
 import { LABELS, type Label } from "../marks";
 import { Slider, Switch } from "../ui";
@@ -39,7 +39,9 @@ interface Props {
   scrollRef: React.RefObject<HTMLDivElement | null>;
   selected: number | null;
   selectedPos: number;
-  onSelect: (idx: number) => void;
+  selection: ReadonlySet<number>;
+  onPick: (idx: number, mods: PickMods) => void;
+  onContext: (idx: number, x: number, y: number) => void;
   onOpen: (idx: number) => void;
   onColumns: (cols: number) => void;
   marksVersion: number;
@@ -137,7 +139,9 @@ export function GridPanel(p: Props) {
           scrollRef={p.scrollRef}
           selected={p.selected}
           selectedPos={p.selectedPos}
-          onSelect={p.onSelect}
+          selection={p.selection}
+          onPick={p.onPick}
+          onContext={p.onContext}
           onOpen={p.onOpen}
           onColumns={p.onColumns}
           marksVersion={p.marksVersion}
@@ -155,6 +159,7 @@ export function GridPanel(p: Props) {
             ? t("status.position", { pos: p.selectedPos + 1, total: p.items.length })
             : t("status.shown", { shown: p.items.length, total: folder.entries.length })}
         </span>
+        {p.selection.size > 1 && <span className="text-text-primary">{t("status.selectedCount", { count: p.selection.size })}</span>}
         <span>{t("status.rated", { count: p.counts.rated })}</span>
         <span className="text-pick">{t("status.picks", { count: p.counts.picks })}</span>
         <span className="text-reject">{t("status.rejects", { count: p.counts.rejects })}</span>

@@ -71,7 +71,9 @@
     "picks_one": "{{count}} pick",
     "picks_other": "{{count}} picks",
     "rejects_one": "{{count}} reject",
-    "rejects_other": "{{count}} rejects"
+    "rejects_other": "{{count}} rejects",
+    "selectedCount_one": "{{count}} selected",
+    "selectedCount_other": "{{count}} selected"
   },
   "info": {
     "none": "No photo selected",
@@ -125,7 +127,12 @@
     "doubleClick": "Double-click",
     "click": "Click",
     "drag": "Drag",
-    "continueLast": "Open last folder"
+    "continueLast": "Open last folder",
+    "multiSelect": "Multi-select",
+    "selectAll": "Select all",
+    "deselect": "Deselect",
+    "cmdClick": "⌘ click",
+    "shiftClick": "Shift click"
   },
   "recent": {
     "title": "Recent folders",

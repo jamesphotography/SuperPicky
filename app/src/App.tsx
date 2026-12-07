@@ -19,6 +19,8 @@ import { Filmstrip } from "./Filmstrip";
 import { Compare, type Side } from "./Compare";
 import { ShortcutBar } from "./ShortcutBar";
 import { addRecent, useRecent, type Recent } from "./recent";
+import { all, contextPick, EMPTY, extendTo, onlyActive, prune, range, setActive, single, targets, toggle, type Selection } from "./selection";
+import type { PickMods } from "./Grid";
 import { RecentList, Welcome } from "./Welcome";
 
 const IS_MAC = navigator.userAgent.includes("Mac");
@@ -35,7 +37,10 @@ export default function App() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const benchMode = useRef(false);
   const pendingCompare = useRef(false);
-  const [selected, setSelected] = useState<number | null>(null);
+  /** Multi-select; `selected` (the current photo) is its active member. */
+  const [sel, setSel] = useState<Selection>(EMPTY);
+  const selected = sel.active;
+  const setSelected = useCallback((idx: number | null) => setSel(idx === null ? EMPTY : single(idx)), []);
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
   const [panels, setPanels] = useState(true);
   const [view, setView] = useState<"grid" | "loupe" | "compare">("grid");
@@ -45,10 +50,15 @@ export default function App() {
    * and filmstrip work unchanged.
    */
   const [cmp, setCmp] = useState<{ sel: number; cand: number; active: Side } | null>(null);
-  const applyCmp = useCallback((c: { sel: number; cand: number; active: Side }) => {
-    setCmp(c);
-    setSelected(c.active === 0 ? c.sel : c.cand);
-  }, []);
+  const applyCmp = useCallback(
+    (c: { sel: number; cand: number; active: Side }) => {
+      setCmp(c);
+      // Keep the multi-selection: leaving compare returns to it.
+      const idx = c.active === 0 ? c.sel : c.cand;
+      setSel((s) => setActive(s, idx));
+    },
+    [],
+  );
   const [filmstrip, setFilmstrip] = useState(true);
   const [zoom, setZoom] = useState<Zoom>("fit");
   /** Bench: resolves when the loupe shows a given entry. */
@@ -100,7 +110,7 @@ export default function App() {
     } catch (e) {
       setError(String(e));
     }
-  }, []);
+  }, [setSelected]);
 
   const recent = useRecent();
   const openRecent = useCallback(
@@ -242,6 +252,17 @@ export default function App() {
 
   const selectedPos = useMemo(() => (selected === null ? -1 : items.indexOf(selected)), [items, selected]);
 
+  // The filter hid some selected photos: drop them (keeps the object when nothing changed).
+  useEffect(() => setSel((s) => prune(s, items)), [items]);
+
+  /** Grid and filmstrip clicks: ⌘ toggles, Shift selects a range. */
+  const onPick = useCallback(
+    (idx: number, m: PickMods) => setSel((s) => (m.meta ? toggle(s, idx, items) : m.shift ? range(s, idx, items) : single(idx))),
+    [items],
+  );
+  /** Right click: inside the selection keep it, outside select just that photo. The menu comes later. */
+  const onContext = useCallback((idx: number) => setSel((s) => contextPick(s, idx)), []);
+
   /** Next entry from `from` in direction `dir` within the view, skipping `skip`. */
   const step = useCallback(
     (from: number, dir: 1 | -1, skip: number) => {
@@ -263,11 +284,13 @@ export default function App() {
   /** C: the current photo becomes the select, the next one the candidate. */
   const enterCompare = useCallback(() => {
     if (items.length < 2) return;
-    const sel = selected !== null && items.includes(selected) ? selected : items[0];
-    const cand = step(sel, 1, -1) ?? step(sel, -1, -1)!;
-    applyCmp({ sel, cand, active: 0 });
+    const first = selected !== null && items.includes(selected) ? selected : items[0];
+    // Exactly two selected: compare those two.
+    const other = sel.set.size === 2 ? [...sel.set].find((i) => i !== first) : undefined;
+    const cand = other ?? step(first, 1, -1) ?? step(first, -1, -1)!;
+    applyCmp({ sel: first, cand, active: 0 });
     setView("compare");
-  }, [items, selected, step, applyCmp]);
+  }, [items, selected, sel, step, applyCmp]);
 
   /** Filmstrip click in compare: the select activates it, anything else becomes the candidate. */
   const onCompareFilm = useCallback(
@@ -290,6 +313,20 @@ export default function App() {
         e.preventDefault();
         void pick();
         return;
+      }
+      // ⌘A select all, ⌘D keep only the current photo (grid and single view).
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && folder && view !== "compare") {
+        const k = e.key.toLowerCase();
+        if (k === "a" && items.length > 0) {
+          e.preventDefault();
+          setSel((s) => all(s, items));
+          return;
+        }
+        if (k === "d") {
+          e.preventDefault();
+          setSel(onlyActive);
+          return;
+        }
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "Tab") {
@@ -354,7 +391,10 @@ export default function App() {
       const pos = Math.max(0, selectedPos);
       const move = (to: number) => {
         e.preventDefault();
-        setSelected(items[Math.max(0, Math.min(items.length - 1, to))]);
+        const p = Math.max(0, Math.min(items.length - 1, to));
+        // Shift extends the selection from its anchor; a plain move collapses it.
+        if (e.shiftKey && view !== "compare") setSel((s) => extendTo(s, p, items));
+        else setSelected(items[p]);
       };
       switch (e.key) {
         case "ArrowLeft": return move(pos - 1);
@@ -366,15 +406,25 @@ export default function App() {
       }
       if (selected === null) return;
       const k = e.key.toLowerCase();
-      if (k >= "0" && k <= "5") updateMark(selected, { rating: Number(k) });
-      else if (k >= "6" && k <= "9") toggleLabel(selected, LABELS[Number(k) - 6]);
-      else if (k === "p") updateMark(selected, { flag: "pick" });
-      else if (k === "x") updateMark(selected, { flag: "reject" });
-      else if (k === "u") updateMark(selected, { flag: null });
+      // Grid: marks apply to the whole selection. Single / compare: only the
+      // current photo, as in Lightroom, so a batch is never changed unseen.
+      const to = view === "grid" ? targets(sel) : [selected];
+      if (k >= "0" && k <= "5") to.forEach((i) => updateMark(i, { rating: Number(k) }));
+      else if (k >= "6" && k <= "9") {
+        const label = LABELS[Number(k) - 6];
+        if (to.length === 1) toggleLabel(selected, label);
+        else {
+          // Set or clear decided by the current photo, then applied to all.
+          const clear = getMark(selected).label === label;
+          to.forEach((i) => updateMark(i, { label: clear ? null : label }));
+        }
+      } else if (k === "p") to.forEach((i) => updateMark(i, { flag: "pick" }));
+      else if (k === "x") to.forEach((i) => updateMark(i, { flag: "reject" }));
+      else if (k === "u") to.forEach((i) => updateMark(i, { flag: null }));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent]);
 
   const entry = folder && selected !== null ? folder.entries[selected] : null;
 
@@ -519,7 +569,7 @@ export default function App() {
                   items={items}
                   pos={selectedPos}
                   partnerPos={items.indexOf(cmp.active === 0 ? cmp.cand : cmp.sel)}
-                  onSelect={onCompareFilm}
+                  onSelect={(idx) => onCompareFilm(idx)}
                   marksVersion={marksVersion}
                 />
               )}
@@ -545,7 +595,9 @@ export default function App() {
                   entries={folder.entries}
                   items={items}
                   pos={selectedPos}
-                  onSelect={setSelected}
+                  selection={sel.set}
+                  onSelect={onPick}
+                  onContext={onContext}
                   marksVersion={marksVersion}
                 />
               )}
@@ -564,7 +616,9 @@ export default function App() {
               scrollRef={scrollRef}
               selected={selected}
               selectedPos={selectedPos}
-              onSelect={setSelected}
+              selection={sel.set}
+              onPick={onPick}
+              onContext={onContext}
               onOpen={(idx) => {
                 setSelected(idx);
                 setView("loupe");

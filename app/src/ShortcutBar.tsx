@@ -36,6 +36,9 @@ const ITEMS: Record<View, Item[]> = {
   grid: [
     [["←", "→", "↑", "↓"], "move", "items"],
     [["Enter", "@doubleClick"], "loupe", "items"],
+    [["@cmdClick", "@shiftClick"], "multiSelect", "items"],
+    [[`${MOD}A`], "selectAll", "items"],
+    [[`${MOD}D`], "deselect", "items"],
     [["C"], "compare", "compare"],
     ...MARKS,
     [["Tab"], "panels"],

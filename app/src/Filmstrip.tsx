@@ -3,7 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { Flag as FlagIcon, X } from "lucide-react";
 import clsx from "clsx";
 import { setVisible, type Entry } from "./api";
-import { ThumbImage } from "./Grid";
+import { onPickDown, SelectTick, ThumbImage, type PickMods } from "./Grid";
 import { getMark, type Mark } from "./marks";
 
 /**
@@ -25,12 +25,18 @@ interface Props {
   pos: number;
   /** Compare view: the other shown frame, outlined more quietly. */
   partnerPos?: number;
-  onSelect: (idx: number) => void;
+  /** Selected entries besides the current one (single-image view). */
+  selection?: ReadonlySet<number>;
+  onSelect: (idx: number, mods: PickMods) => void;
+  /** Right click at window coordinates. */
+  onContext?: (idx: number, x: number, y: number) => void;
   /** Changes whenever any mark changes, so cells re-render. */
   marksVersion: number;
 }
 
-export function Filmstrip({ generation, entries, items, pos, partnerPos = -1, onSelect }: Props) {
+const NONE: ReadonlySet<number> = new Set();
+
+export function Filmstrip({ generation, entries, items, pos, partnerPos = -1, selection = NONE, onSelect, onContext }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const v = useVirtualizer({
     horizontal: true,
@@ -92,7 +98,9 @@ export function Filmstrip({ generation, entries, items, pos, partnerPos = -1, on
               mark={getMark(idx)}
               selected={c.index === pos}
               partner={c.index === partnerPos}
+              checked={selection.size > 1 && selection.has(idx)}
               onSelect={onSelect}
+              onContext={onContext}
             />
           );
         })}
@@ -109,17 +117,30 @@ interface CellProps {
   mark: Mark;
   selected: boolean;
   partner: boolean;
-  onSelect: (idx: number) => void;
+  checked: boolean;
+  onSelect: (idx: number, mods: PickMods) => void;
+  onContext?: (idx: number, x: number, y: number) => void;
 }
 
-const FilmCell = memo(function FilmCell({ generation, idx, entry, start, mark, selected, partner, onSelect }: CellProps) {
+const FilmCell = memo(function FilmCell({ generation, idx, entry, start, mark, selected, partner, checked, onSelect, onContext }: CellProps) {
   return (
     <div className="film-cell" style={{ width: CELL, transform: `translateX(${start}px)` }} title={entry.rel}>
       <div
-        className={clsx("film-card", selected && "selected", partner && "partner", mark.flag === "reject" && "rejected")}
-        onMouseDown={() => onSelect(idx)}
+        className={clsx(
+          "film-card",
+          selected && "selected",
+          partner && "partner",
+          checked && !selected && "in-selection",
+          mark.flag === "reject" && "rejected",
+        )}
+        onMouseDown={(e) => onPickDown(e, (m) => onSelect(idx, m))}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onContext?.(idx, e.clientX, e.clientY);
+        }}
       >
         <ThumbImage generation={generation} idx={idx} />
+        {checked && <SelectTick small />}
         {(mark.rating > 0 || mark.label) && (
           <div className="film-marks">
             {mark.rating > 0 && <span className="text-star">{"★".repeat(mark.rating)}</span>}

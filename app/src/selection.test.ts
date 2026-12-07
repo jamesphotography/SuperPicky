@@ -1,0 +1,85 @@
+import { expect, test } from "vitest";
+import { all, contextPick, EMPTY, extendTo, isMulti, onlyActive, pickModsOf, prune, range, setActive, single, targets, toggle } from "./selection";
+
+const items = [10, 11, 12, 13, 14];
+
+test("single", () => expect(targets(single(12))).toEqual([12]));
+
+test("toggle adds and removes", () => {
+  const s = toggle(single(10), 12, items);
+  expect(targets(s)).toEqual([10, 12]);
+  expect(s.active).toBe(12);
+  const t = toggle(s, 12, items);
+  expect(targets(t)).toEqual([10]);
+  expect(t.active).toBe(10);
+});
+
+test("range follows item order, keeps anchor", () => {
+  const s = range(single(13), 11, items);
+  expect(targets(s)).toEqual([11, 12, 13]);
+  expect(s.anchor).toBe(13);
+  expect(s.active).toBe(11);
+});
+
+test("range without anchor", () => expect(targets(range(EMPTY, 12, items))).toEqual([12]));
+
+test("extendTo grows and shrinks from the anchor", () => {
+  const s = extendTo(single(11), 3, items);
+  expect(targets(s)).toEqual([11, 12, 13]);
+  expect(targets(extendTo(s, 2, items))).toEqual([11, 12]);
+});
+
+test("all keeps active", () => {
+  const s = all(single(12), items);
+  expect(s.set.size).toBe(5);
+  expect(s.active).toBe(12);
+  expect(all(single(99), items).active).toBe(10);
+});
+
+test("onlyActive", () => expect(targets(onlyActive(all(single(12), items)))).toEqual([12]));
+
+test("prune drops hidden, replaces active", () => {
+  const s = prune(toggle(single(10), 12, items), [11, 12]);
+  expect(targets(s)).toEqual([12]);
+  expect(prune(single(10), [11, 12]).active).toBe(11);
+  expect(prune(single(10), []).active).toBeNull();
+});
+
+test("prune returns the same object when nothing changes", () => {
+  const s = toggle(single(10), 12, items);
+  expect(prune(s, items)).toBe(s);
+});
+
+test("contextPick", () => {
+  const s = toggle(single(10), 12, items);
+  const kept = contextPick(s, 10);
+  expect(targets(kept)).toEqual([10, 12]);
+  expect(kept.active).toBe(10);
+  expect(targets(contextPick(s, 13))).toEqual([13]);
+});
+
+test("isMulti", () => {
+  expect(isMulti(single(1))).toBe(false);
+  expect(isMulti(toggle(single(10), 12, items))).toBe(true);
+});
+
+test("setActive keeps the set when the photo is in it", () => {
+  const s = toggle(single(10), 12, items);
+  const a = setActive(s, 10);
+  expect(targets(a)).toEqual([10, 12]);
+  expect(a.active).toBe(10);
+  expect(targets(setActive(s, 13))).toEqual([13]);
+});
+
+test("toggle never removes the last selected photo", () => {
+  const s = single(10);
+  expect(toggle(s, 10, items)).toBe(s);
+});
+
+test("pickModsOf: Mac ctrl-click is a right click, not a toggle", () => {
+  const ev = (o: Partial<{ metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }>) => ({ metaKey: false, ctrlKey: false, shiftKey: false, ...o });
+  expect(pickModsOf(ev({ ctrlKey: true }), true)).toBeNull();
+  expect(pickModsOf(ev({ metaKey: true }), true)).toEqual({ meta: true, shift: false });
+  expect(pickModsOf(ev({ ctrlKey: true }), false)).toEqual({ meta: true, shift: false });
+  expect(pickModsOf(ev({ metaKey: true }), false)).toEqual({ meta: false, shift: false });
+});

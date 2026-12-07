@@ -65,7 +65,8 @@
     "shown": "显示 {{shown}} / {{total}}",
     "rated_other": "已打星 {{count}}",
     "picks_other": "留用 {{count}}",
-    "rejects_other": "排除 {{count}}"
+    "rejects_other": "排除 {{count}}",
+    "selectedCount_other": "已选 {{count}} 张"
   },
   "info": {
     "none": "未选中照片",
@@ -118,7 +119,12 @@
     "doubleClick": "双击",
     "click": "单击",
     "drag": "拖动",
-    "continueLast": "打开上次的文件夹"
+    "continueLast": "打开上次的文件夹",
+    "multiSelect": "多选",
+    "selectAll": "全选",
+    "deselect": "取消多选",
+    "cmdClick": "⌘ 单击",
+    "shiftClick": "Shift 单击"
   },
   "recent": {
     "title": "最近打开",

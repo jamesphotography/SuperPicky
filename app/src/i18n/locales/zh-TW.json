@@ -65,7 +65,8 @@
     "shown": "顯示 {{shown}} / {{total}}",
     "rated_other": "已評星 {{count}}",
     "picks_other": "留用 {{count}}",
-    "rejects_other": "排除 {{count}}"
+    "rejects_other": "排除 {{count}}",
+    "selectedCount_other": "已選 {{count}} 張"
   },
   "info": {
     "none": "未選取照片",
@@ -118,7 +119,12 @@
     "doubleClick": "按兩下",
     "click": "按一下",
     "drag": "拖移",
-    "continueLast": "開啟上次的資料夾"
+    "continueLast": "開啟上次的資料夾",
+    "multiSelect": "多選",
+    "selectAll": "全選",
+    "deselect": "取消多選",
+    "cmdClick": "⌘ 點按",
+    "shiftClick": "Shift 點按"
   },
   "recent": {
     "title": "最近開啟",

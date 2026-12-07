@@ -1,9 +1,20 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Flag as FlagIcon, X } from "lucide-react";
+import { Check, Flag as FlagIcon, X } from "lucide-react";
 import clsx from "clsx";
 import { Entry, setVisible, thumbUrl } from "./api";
 import { getMark, type Mark } from "./marks";
+import { pickModsOf, type PickMods } from "./selection";
+
+export type { PickMods };
+const IS_MAC = navigator.userAgent.includes("Mac");
+
+/** Calls `fn` for a left-button selecting click. */
+export function onPickDown(e: React.MouseEvent, fn: (mods: PickMods) => void) {
+  if (e.button !== 0) return;
+  const mods = pickModsOf(e, IS_MAC);
+  if (mods) fn(mods);
+}
 
 const OVERSCAN_ROWS = 3;
 const RETRY_MS = 150;
@@ -18,7 +29,11 @@ interface GridProps {
   selected: number | null;
   /** Position of `selected` within `items`, or -1. */
   selectedPos: number;
-  onSelect: (idx: number) => void;
+  /** Every selected entry, including `selected`. */
+  selection: ReadonlySet<number>;
+  onPick: (idx: number, mods: PickMods) => void;
+  /** Right click at window coordinates. */
+  onContext: (idx: number, x: number, y: number) => void;
   /** Double click: open in the single-image view. */
   onOpen: (idx: number) => void;
   /** Reports the column count, for up/down keyboard movement. */
@@ -32,9 +47,9 @@ interface GridProps {
 }
 
 export function Grid(props: GridProps) {
-  const { generation, entries, items, cellSize, scrollRef, selected, selectedPos } = props;
+  const { generation, entries, items, cellSize, scrollRef, selected, selectedPos, selection } = props;
   // `marksVersion` is not read: as a prop it re-renders the grid on mark changes.
-  const { onSelect, onOpen, onColumns, onThumbLoaded, onFirstScreen } = props;
+  const { onPick, onContext, onOpen, onColumns, onThumbLoaded, onFirstScreen } = props;
   const [width, setWidth] = useState(0);
   const [height, setHeight] = useState(0);
 
@@ -125,7 +140,9 @@ export function Grid(props: GridProps) {
               size={cell}
               mark={getMark(idx)}
               selected={idx === selected}
-              onSelect={onSelect}
+              checked={selection.size > 1 && selection.has(idx)}
+              onPick={onPick}
+              onContext={onContext}
               onOpen={onOpen}
               onLoaded={onThumbLoaded}
             />,
@@ -148,7 +165,10 @@ interface ThumbProps {
   size: number;
   mark: Mark;
   selected: boolean;
-  onSelect: (idx: number) => void;
+  /** Part of a multi-selection (shows a tick). */
+  checked: boolean;
+  onPick: (idx: number, mods: PickMods) => void;
+  onContext: (idx: number, x: number, y: number) => void;
   onOpen: (idx: number) => void;
   onLoaded: (idx: number) => void;
 }
@@ -181,20 +201,34 @@ export function ThumbImage({ generation, idx, onLoaded }: { generation: number; 
   );
 }
 
-const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, onSelect, onOpen, onLoaded }: ThumbProps) {
+/** Round tick in the corner of a photo that is part of a multi-selection. */
+export function SelectTick({ small = false }: { small?: boolean }) {
+  return (
+    <span className={clsx("select-tick", small && "small")}>
+      <Check size={small ? 8 : 11} strokeWidth={3.5} />
+    </span>
+  );
+}
+
+const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, checked, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
   const name = entry.rel.slice(entry.rel.lastIndexOf("/") + 1);
   const stem = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : name;
   const badge = [entry.ext, ...entry.sidecars].map((e) => e.toUpperCase()).join("+");
   return (
     <div className="grid-cell" style={{ width: size, height: size }} title={entry.rel}>
       <div
-        className={clsx("grid-card", selected && "selected", mark.flag === "reject" && "rejected")}
-        onMouseDown={() => onSelect(idx)}
-        onDoubleClick={() => onOpen(idx)}
+        className={clsx("grid-card", selected && "selected", checked && !selected && "in-selection", mark.flag === "reject" && "rejected")}
+        onMouseDown={(e) => onPickDown(e, (m) => onPick(idx, m))}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onContext(idx, e.clientX, e.clientY);
+        }}
+        onDoubleClick={(e) => !e.metaKey && !e.ctrlKey && !e.shiftKey && onOpen(idx)}
       >
         <div className="grid-image">
           <ThumbImage generation={generation} idx={idx} onLoaded={onLoaded} />
         </div>
+        {checked && <SelectTick />}
         <div className="grid-caption">
           <span className="stars" aria-label={`${mark.rating} stars`}>
             {"★".repeat(mark.rating)}

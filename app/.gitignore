@@ -8,3 +8,4 @@ dist/
 
 # Tauri-generated capability schemas
 /src-tauri/gen/
+.superpowers/

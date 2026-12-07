@@ -38,6 +38,8 @@
   --color-speed-yellow: #f5c542;
   --color-speed-green: #46a758;
   --color-speed-blue: #3e7bfa;
+  /* Multi-selection tick: fixed blue, the accent is white in these themes. */
+  --color-select: #2f6fed;
 
   --font-sans: var(--font-ui);
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -199,6 +201,33 @@
   background: var(--color-card-active);
   box-shadow: inset 0 0 0 2px var(--color-accent);
 }
+.grid-card.in-selection {
+  background: var(--color-card-active);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+/* Tick on photos in a multi-selection. */
+.select-tick {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--color-select);
+  color: white;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.4);
+  pointer-events: none;
+}
+.select-tick.small {
+  top: 4px;
+  left: 4px;
+  width: 12px;
+  height: 12px;
+}
 .grid-card.rejected .grid-image,
 .grid-card.rejected .name {
   opacity: 0.35;
@@ -300,6 +329,10 @@
 .film-card.selected {
   background: var(--color-card-active);
   box-shadow: inset 0 0 0 2px var(--color-accent);
+}
+.film-card.in-selection {
+  background: var(--color-card-active);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
 }
 .film-card.partner {
   box-shadow: inset 0 0 0 2px var(--color-text-tertiary);
