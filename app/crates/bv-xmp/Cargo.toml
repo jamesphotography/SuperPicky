@@ -1,0 +1,10 @@
+[package]
+name = "bv-xmp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Read and merge culling marks (rating, pick/reject, colour label) in XMP"
+
+[dependencies]
+quick-xml = "0.42"
+thiserror = "2.0.21"

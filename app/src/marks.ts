@@ -1,8 +1,10 @@
 /**
  * Culling marks (rating, flag, colour label) per grid item.
- * In memory only for now: writing XMP comes with M1's metadata step.
+ * Loaded from XMP when a folder opens; every change is written back
+ * (RAW: NAME.xmp sidecar, JPEG: embedded), one write at a time.
  */
 import { useSyncExternalStore } from "react";
+import { loadMarks, saveMark } from "./api";
 
 export type Flag = "pick" | "reject" | null;
 export type Label = "red" | "yellow" | "green" | "blue" | "purple";
@@ -18,6 +20,11 @@ export const NO_MARK: Mark = Object.freeze({ rating: 0, flag: null, label: null 
 
 let marks = new Map<number, Mark>();
 let version = 0;
+let generation = -1;
+/** Items changed since the folder opened: loading must not overwrite them. */
+let touched = new Set<number>();
+let queue: Promise<unknown> = Promise.resolve();
+let onError: (message: string) => void = () => {};
 const listeners = new Set<() => void>();
 const emit = () => {
   version++;
@@ -29,9 +36,14 @@ export function getMark(idx: number): Mark {
 }
 
 export function updateMark(idx: number, patch: Partial<Mark>) {
-  const next = { ...getMark(idx), ...patch };
+  const prev = getMark(idx);
+  const next = { ...prev, ...patch };
+  if (next.rating === prev.rating && next.flag === prev.flag && next.label === prev.label) return;
   marks.set(idx, next);
+  touched.add(idx);
   emit();
+  const gen = generation;
+  queue = queue.then(() => saveMark(gen, idx, next)).catch((e) => onError(String(e)));
 }
 
 /** Lightroom-style toggles: pressing the current value again clears it. */
@@ -39,9 +51,23 @@ export function toggleLabel(idx: number, label: Label) {
   updateMark(idx, { label: getMark(idx).label === label ? null : label });
 }
 
-export function resetMarks() {
+/** Starts a new folder: clears marks, then fills them from XMP. */
+export async function openMarks(gen: number) {
   marks = new Map();
+  touched = new Set();
+  generation = gen;
   emit();
+  const stored = await loadMarks(gen);
+  if (generation !== gen) return;
+  stored.forEach((m, i) => {
+    if (m && !touched.has(i) && (m.rating > 0 || m.flag || m.label)) marks.set(i, m);
+  });
+  emit();
+}
+
+/** Where failed writes are reported. */
+export function setMarksErrorHandler(fn: (message: string) => void) {
+  onError = fn;
 }
 
 /** Re-renders on any mark change; returns a counter to use as a memo key. */

@@ -23,7 +23,8 @@
     "hint": "支持 NEF、CR3、ARW、RAF、ORF、DNG 和 JPEG"
   },
   "error": {
-    "openFailed": "无法打开文件夹：{{detail}}"
+    "openFailed": "无法打开文件夹：{{detail}}",
+    "saveFailed": "保存标记失败：{{detail}}"
   },
   "view": {
     "grid": "网格",
@@ -70,7 +71,7 @@
     "taken": "拍摄时间",
     "size": "尺寸",
     "files": "文件",
-    "notSaved": "星级和标记暂时只保存在内存里，关闭后会丢失；写入 XMP 即将推出。"
+    "savedTo": "星级、旗标和色标会自动写入 XMP：RAW 写到同名 .xmp 附属文件，单独的 JPG 写进文件本身。Lightroom 能读到全部标记，DxO PhotoLab 能读星级和色标。"
   },
   "labels": {
     "red": "红色",

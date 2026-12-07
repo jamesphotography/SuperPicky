@@ -76,6 +76,17 @@
 - 单张 / 对比视图按钮已放上但禁用。
 - 实测：720 项 47 ms 出网格；整个 2026 库合并后 12967 项，列目录 231 ms、首屏 276 ms；两种滚动速度都 60 fps、0 掉帧。
 
+### XMP 读写（M1，2026-12-07）
+- 新 crate `crates/bv-xmp`（quick-xml 0.42）：读取、合并写回、JPEG APP1 内嵌；字段规则见 Design.md §8。
+- `src-tauri/src/marks.rs`：`load_marks`（并行读）/`save_mark`（串行写，临时文件 + rename）。扫描时记录每项的 `.xmp`（任意大小写）。
+- 前端 `marks.ts`：打开文件夹时读入，改动按顺序自动写回；写失败显示在顶部错误条。读入不会覆盖用户在读入完成前做的改动。
+- 验证（全部在 `samples/xmp-test/` 副本上）：
+  - ExifTool 写的 Rating/Label/Pick/Rating=-1、SuperPicky 的中文色标、JPG 内嵌评分都能正确读入；
+  - 写入后 ExifTool 读回正确，SuperPicky 的标题和说明保留，JPG 像素逐字节相同、EXIF 完好；
+  - 2026 全库 12967 项读标记 226 ms（并行前 1448 ms），不影响首屏和 60 fps。
+- **还没在 Lightroom / DxO 里实际打开验证**——需要用户用 `samples/xmp-test/` 里的副本试：Lightroom 需"从文件读取元数据"，DxO 需开"与 XMP 同步元数据"。
+- 已知：保存时会把 SuperPicky 的中文"蓝色"改写成英文"Blue"（用户选定写英文）。
+
 ### 测试素材
 - **用户原片（只读，绝不写入）**：
   - `/Volumes/990PRO4TB/2026/`：188 GB，约 3900 张 NEF、1 万张 JPG、几个 MOV
@@ -115,7 +126,7 @@
 4. **纯 JPG 的 EXIF 方向还没读**（`Format::Jpeg` 的 `orientation` 总是 None），竖拍 JPG 会横着显示。可在 `lib.rs` 里解析 APP1 Exif 复用 tiff walker。
 5. 用户亲手用触控板快速滑动体验（自动测试是主线程设置 scrollTop，比真实滚动更保守）；检查 120 Hz。
 6. **M1 第 0 步：UI 基础 + Lightroom 式布局**——已完成，见下方"Lightroom 式布局"。——接入 Tailwind v4 和设计参数（CSS 变量），搭 Lightroom 式布局骨架（工具栏、网格、胶片条、侧栏），接入 react-i18next（zh-CN / zh-TW / en），HUD 改成开发者模式开关。先做 2–3 版界面草图给用户挑。
-7. 然后做 M1 功能：**XMP 读写**（星级/旗标/色标持久化，先只在副本上测）、单张视图（`preview://`，E 键）、磁盘缓存 + SQLite、CR3/RAF 的 EXIF、收藏夹和存储卡区块。
+7. 然后做 M1 功能：~~XMP 读写~~（已完成，待用户在 Lightroom/DxO 里验证）、单张视图（`preview://`，E 键）、磁盘缓存 + SQLite、CR3/RAF 的 EXIF、收藏夹和存储卡区块。
 
 ## 待定问题
 

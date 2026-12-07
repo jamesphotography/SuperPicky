@@ -39,6 +39,8 @@ pub struct Entry {
 pub struct Listing {
     pub entries: Vec<Entry>,
     pub paths: Vec<PathBuf>,
+    /// Each entry's existing `.xmp` sidecar (same stem, any case).
+    pub xmp: Vec<Option<PathBuf>>,
 }
 
 pub fn is_image_ext(ext: &str) -> bool {
@@ -68,6 +70,7 @@ pub fn list(root: &Path, recursive: bool) -> std::io::Result<Listing> {
     }
     let depth = if recursive { MAX_DEPTH } else { 1 };
     let mut groups: HashMap<String, Vec<Found>> = HashMap::new();
+    let mut xmps: HashMap<String, PathBuf> = HashMap::new();
     for e in WalkDir::new(root).max_depth(depth).follow_links(false) {
         let Ok(e) = e else { continue };
         if !e.file_type().is_file() {
@@ -80,6 +83,11 @@ pub fn list(root: &Path, recursive: bool) -> std::io::Result<Listing> {
         let Some(ext) = e.path().extension().map(|x| x.to_string_lossy().to_ascii_lowercase()) else {
             continue;
         };
+        if ext == "xmp" {
+            let rel = e.path().strip_prefix(root).unwrap_or(e.path()).to_string_lossy().replace('\\', "/");
+            xmps.insert(stem(&rel).to_ascii_lowercase(), e.into_path());
+            continue;
+        }
         if !is_image_ext(&ext) {
             continue;
         }
@@ -112,8 +120,9 @@ pub fn list(root: &Path, recursive: bool) -> std::io::Result<Listing> {
         })
         .collect();
     items.sort_by(|a, b| a.0.rel.cmp(&b.0.rel));
+    let xmp = items.iter().map(|(e, _)| xmps.remove(&stem(&e.rel).to_ascii_lowercase())).collect();
     let (entries, paths) = items.into_iter().unzip();
-    Ok(Listing { entries, paths })
+    Ok(Listing { entries, paths, xmp })
 }
 
 /// `dir/name.ext` → `dir/name` (the directory stays part of the key).
@@ -134,12 +143,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("bv-scan-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("sub")).unwrap();
-        for f in ["A.NEF", "A.JPG", "B.jpg", "C.orf", "C.ori", ".hidden.nef", "._A.NEF", "notes.txt", "sub/A.NEF"] {
+        for f in ["A.NEF", "A.JPG", "A.XMP", "B.jpg", "C.orf", "C.ori", ".hidden.nef", "._A.NEF", "notes.txt", "sub/A.NEF", "lone.xmp"] {
             fs::write(dir.join(f), b"x").unwrap();
         }
         let l = list(&dir, true).unwrap();
         let got: Vec<_> = l.entries.iter().map(|e| (e.rel.as_str(), e.sidecars.clone())).collect();
+        let xmp: Vec<_> = l.xmp.iter().map(|x| x.as_ref().map(|p| p.file_name().unwrap().to_string_lossy().into_owned())).collect();
         fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(xmp, vec![Some("A.XMP".to_string()), None, None, None]);
         assert_eq!(
             got,
             vec![

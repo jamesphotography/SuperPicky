@@ -71,3 +71,13 @@ export const folderRoots = () => invoke<FolderNode[]>("folder_roots");
 export const listFolders = (path: string) => invoke<FolderNode[]>("list_folders", { path });
 export const fileInfo = (generation: number, index: number) =>
   invoke<FileInfo>("file_info", { generation, index });
+
+/** Marks as stored in XMP. */
+export interface StoredMark {
+  rating: number;
+  flag: "pick" | "reject" | null;
+  label: "red" | "yellow" | "green" | "blue" | "purple" | null;
+}
+export const loadMarks = (generation: number) => invoke<(StoredMark | null)[]>("load_marks", { generation });
+export const saveMark = (generation: number, index: number, mark: StoredMark) =>
+  invoke<void>("save_mark", { generation, index, mark });

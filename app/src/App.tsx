@@ -8,7 +8,7 @@ import { Opened, initialFolder, openFolder, report, thumbStats } from "./api";
 import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
 import { updateSettings, useSettings } from "./settings";
-import { getMark, LABELS, resetMarks, toggleLabel, updateMark, useMarksVersion } from "./marks";
+import { getMark, LABELS, openMarks, setMarksErrorHandler, toggleLabel, updateMark, useMarksVersion } from "./marks";
 import { Button, IconButton, Popover, SegmentedControl, Switch } from "./ui";
 import { Workspace } from "./Workspace";
 import { FolderPanel } from "./panels/FolderPanel";
@@ -33,6 +33,7 @@ export default function App() {
   const [panels, setPanels] = useState(true);
   const cols = useRef(1);
   const marksVersion = useMarksVersion();
+  useEffect(() => setMarksErrorHandler((detail) => setError(t("error.saveFailed", { detail }))), [t]);
 
   // First-screen bookkeeping lives in refs: thumbnails load hundreds of times a second.
   const openStart = useRef(0);
@@ -49,9 +50,14 @@ export default function App() {
     firstScreen.current = { count: 0, seen: new Set(), done: false };
     try {
       const opened = await openFolder(path, rec);
-      resetMarks();
       setSelected(opened.entries.length > 0 ? 0 : null);
       setFolder(opened);
+      const marksStart = performance.now();
+      openMarks(opened.generation)
+        .then(() => {
+          if (benchMode.current) void report(`marks ${(performance.now() - marksStart).toFixed(0)} ms`);
+        })
+        .catch((e) => setError(String(e)));
       setTiming({ listMs: opened.listMs });
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {

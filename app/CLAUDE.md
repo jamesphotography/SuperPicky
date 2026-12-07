@@ -12,8 +12,10 @@ Full design: `docs/Design.md` (Chinese). Read it before architectural changes.
   - `source.rs` positioned reads with 128 KB head cache · `jpeg.rs` SOF probe (rejects lossless JPEG)
   - `tiff.rs` NEF/ARW/ORF/DNG (IFD chain, SubIFDs, Nikon & Olympus/OM maker notes)
   - `cr3.rs` Canon ISO-BMFF · `raf.rs` Fujifilm · `thumb.rs` turbojpeg scaled decode → resize → encode
+- `crates/bv-xmp/` — culling marks in XMP: read, merge into an existing packet keeping
+  everything else, JPEG APP1 embed. Test files: `samples/xmp-test/` (copies only).
 - `src-tauri/` — Tauri 2 app crate `birdsville` (workspace member).
-  - `scanner.rs` folder listing (no file opens) · `thumbs.rs` `thumb://` protocol, LIFO worker pool, visible-range cancel, memory LRU
+  - `scanner.rs` folder listing (no file opens) · `marks.rs` XMP load/save · `thumbs.rs` `thumb://` protocol, LIFO worker pool, visible-range cancel, memory LRU
 - `src/` — React 19 + TS front end (Vite, pnpm): `Grid.tsx` TanStack Virtual grid · `perf.ts` fps / scroll test
 - `samples/raw-pixls/` — CC0 RAW samples from raw.pixls.us, gitignored. Re-download if missing.
 

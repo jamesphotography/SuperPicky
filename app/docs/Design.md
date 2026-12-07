@@ -322,10 +322,14 @@ key = hash(绝对路径 + 文件大小 + 修改时间)
 
 ## 8. 元数据与评分
 
-- **写入 XMP sidecar**（`.xmp`），字段与 Lightroom 兼容：
-  - `xmp:Rating`（星级，-1 为拒绝）
-  - `xmp:Label`（颜色标签）
-  - 旗标（选用/拒绝）
+- **写入 XMP**，字段与 Lightroom Classic 13.2+ 兼容（2026-12 定案，实现在 `crates/bv-xmp`）：
+  - `xmp:Rating` 0–5。**不写 -1**：DxO PhotoLab 会把 -1 读成 5 星；读取时 -1 当作排除（Bridge、FastRawViewer 的写法）。
+  - `xmpDM:pick` -1/0/1 加 `xmpDM:good` false/true 表示排除/无/留用。DxO PhotoLab 的旗标只存在它自己的数据库和 .dop 里，不读 XMP。
+  - `xmp:Label` 写英文 Red/Yellow/Green/Blue/Purple（Lightroom 英文色标集、DxO 都认）；读取时也认中文（SuperPicky 写"蓝色"）。认不出的自定义色标名保留不动。
+  - RAW：同名 `NAME.xmp` sidecar；RAW+JPEG 配对只写 RAW 的 sidecar。单独的 JPG：写进文件内的 XMP 段（Lightroom、DxO 对 JPG 不读 sidecar），只替换 XMP 段，图像数据逐字节不变。
+  - 合并而不是覆盖：其他软件写的字段（SuperPicky 的说明、Lightroom 的调整）全部保留。写临时文件再 rename，崩溃不会留下半个文件。
+  - 每次改动自动写入（用户选择）；打开文件夹时并行读取（1.3 万项约 230 ms）。
+  - 以后：DNG/HEIF/TIFF 内嵌、相机机内评分（NEF 内嵌 XMP）、外部修改后重新读取。
 - JPEG/HEIF/DNG 可选择写入文件内嵌 XMP。
 - IPTC 基础字段（说明、作者、版权、地点）支持批量填写。
 - 参考 Photo Mechanic 的"变量替换"：命名与说明模板支持 `{date}`、`{time}`、`{camera}`、`{seq}` 等变量。

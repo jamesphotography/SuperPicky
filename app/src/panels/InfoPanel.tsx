@@ -146,7 +146,7 @@ export function InfoPanel({ generation, idx, entry, mark }: Props) {
           </div>
         ))}
       </dl>
-      <p className="mt-auto text-2xs leading-relaxed text-text-tertiary">{t("info.notSaved")}</p>
+      <p className="mt-auto text-2xs leading-relaxed text-text-tertiary">{t("info.savedTo")}</p>
     </div>
   );
 }

@@ -24,7 +24,8 @@
     "hint": "NEF, CR3, ARW, RAF, ORF, DNG and JPEG"
   },
   "error": {
-    "openFailed": "Couldn't open folder: {{detail}}"
+    "openFailed": "Couldn't open folder: {{detail}}",
+    "saveFailed": "Could not save marks: {{detail}}"
   },
   "view": {
     "grid": "Grid",
@@ -77,7 +78,7 @@
     "taken": "Captured",
     "size": "Size",
     "files": "Files",
-    "notSaved": "Ratings and flags are kept in memory for now and are lost when you quit. Saving to XMP is coming."
+    "savedTo": "Ratings, flags and labels are saved to XMP automatically: a .xmp sidecar for RAW files, inside the file for JPEGs on their own. Lightroom reads all of them; DxO PhotoLab reads ratings and labels."
   },
   "labels": {
     "red": "Red",

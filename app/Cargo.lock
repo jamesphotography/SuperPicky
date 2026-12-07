@@ -167,6 +167,7 @@ name = "birdsville"
 version = "0.1.0"
 dependencies = [
  "bv-preview",
+ "bv-xmp",
  "lru",
  "serde",
  "serde_json",
@@ -264,6 +265,14 @@ dependencies = [
  "thiserror 2.0.21",
  "turbojpeg",
  "walkdir",
+]
+
+[[package]]
+name = "bv-xmp"
+version = "0.1.0"
+dependencies = [
+ "quick-xml",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

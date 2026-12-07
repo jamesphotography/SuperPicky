@@ -1,4 +1,5 @@
 mod folders;
+mod marks;
 mod scanner;
 mod thumbs;
 
@@ -22,15 +23,39 @@ struct Opened {
 
 /// Lists a folder and returns immediately; thumbnails come later via `thumb://`.
 #[tauri::command]
-async fn open_folder(path: String, recursive: bool, thumbs: State<'_, Arc<Thumbs>>) -> Result<Opened, String> {
+async fn open_folder(
+    path: String,
+    recursive: bool,
+    thumbs: State<'_, Arc<Thumbs>>,
+    store: State<'_, Arc<marks::Store>>,
+) -> Result<Opened, String> {
     let t = Instant::now();
     let root = PathBuf::from(&path);
     let listing = tauri::async_runtime::spawn_blocking(move || scanner::list(&root, recursive))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("{path}: {e}"))?;
-    let generation = thumbs.set_folder(listing.paths);
+    let generation = thumbs.set_folder(listing.paths.clone());
+    store.set_folder(generation, listing.paths, listing.xmp);
     Ok(Opened { generation, root: path, entries: listing.entries, list_ms: t.elapsed().as_secs_f64() * 1000.0 })
+}
+
+/// Ratings, flags and labels from each entry's XMP (sidecar or embedded).
+#[tauri::command]
+async fn load_marks(generation: u64, store: State<'_, Arc<marks::Store>>) -> Result<Vec<Option<marks::Mark>>, String> {
+    let store = Arc::clone(&store);
+    tauri::async_runtime::spawn_blocking(move || store.load(generation).ok_or_else(|| "folder changed".to_string()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Writes one entry's marks to its XMP. Called on every change.
+#[tauri::command]
+async fn save_mark(generation: u64, index: u32, mark: marks::Mark, store: State<'_, Arc<marks::Store>>) -> Result<(), String> {
+    let store = Arc::clone(&store);
+    tauri::async_runtime::spawn_blocking(move || store.save(generation, index as usize, &mark))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// The grid reports which item indices are mounted (including overscan).
@@ -170,10 +195,11 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(thumbs)
+        .manage(Arc::new(marks::Store::default()))
         .register_asynchronous_uri_scheme_protocol("thumb", move |_ctx, request, responder| {
             for_protocol.handle(request, responder);
         })
-        .invoke_handler(tauri::generate_handler![open_folder, set_visible, thumb_stats, initial_folder, report, folder_roots, list_folders, file_info])
+        .invoke_handler(tauri::generate_handler![open_folder, set_visible, thumb_stats, initial_folder, report, folder_roots, list_folders, file_info, load_marks, save_mark])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
