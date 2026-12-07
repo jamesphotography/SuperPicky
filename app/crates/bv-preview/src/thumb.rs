@@ -18,14 +18,15 @@ pub enum ThumbError {
 /// stays small; our buffer is bounded by `MAX_DECODE_BYTES`.
 pub const MAX_SOURCE_PIXELS: usize = 200_000_000;
 
-/// Progressive JPEGs make libjpeg-turbo allocate a coefficient buffer for the
-/// whole image (up to ~6 bytes/pixel) before it reads any scan data, so a
-/// few-KB forged file could cost gigabytes. Camera previews are baseline;
-/// progressive files are web exports, so a tighter cap costs little.
-pub const MAX_PROGRESSIVE_PIXELS: usize = 50_000_000;
+/// Progressive and non-interleaved JPEGs make libjpeg-turbo allocate a
+/// coefficient buffer for the whole image (up to ~6 bytes/pixel) before it
+/// reads any scan data, so a few-KB forged file could cost gigabytes. Camera
+/// previews are interleaved baseline; buffered files are rare web exports,
+/// so a tighter cap costs little. See `jpeg::buffers_whole_image`.
+pub const MAX_BUFFERED_PIXELS: usize = 50_000_000;
 
 /// A real JPEG needs at least this many compressed bytes per this many
-/// pixels; anything denser is a forged header (checked for progressive).
+/// pixels; anything denser is a forged header (checked for buffered files).
 const MIN_BYTES_PER_PIXELS: usize = 512;
 
 /// Ceiling on the RGB buffer we allocate for the scaled decode.
@@ -34,9 +35,9 @@ const MAX_DECODE_BYTES: usize = 64 << 20;
 /// libjpeg-turbo's recommended guard against scan-count CPU bombs.
 const SCAN_LIMIT: u32 = 100;
 
-/// Progressive decodes run one at a time, so at most one whole-image
+/// Buffered decodes run one at a time, so at most one whole-image
 /// coefficient buffer (≤ ~300 MB) exists at once across all workers.
-static PROGRESSIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static BUFFERED: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub struct Thumbnail {
     pub jpeg: Vec<u8>,
@@ -76,17 +77,19 @@ pub fn make_thumbnail_oriented(
     let mut dec = Decompressor::new()?;
     let header = dec.read_header(jpeg)?;
     let area = header.width.saturating_mul(header.height);
+    // Don't trust `is_progressive` alone: a non-interleaved baseline file
+    // buffers just the same (libjpeg's rule, mirrored in `jpeg.rs`).
+    let buffered = header.is_progressive || crate::jpeg::buffers_whole_image(jpeg);
     let too_large = header.width == 0
         || header.height == 0
         || area > MAX_SOURCE_PIXELS
-        || (header.is_progressive
-            && (area > MAX_PROGRESSIVE_PIXELS || jpeg.len() < area / MIN_BYTES_PER_PIXELS));
+        || (buffered && (area > MAX_BUFFERED_PIXELS || jpeg.len() < area / MIN_BYTES_PER_PIXELS));
     if too_large {
         return Err(ThumbError::TooLarge(header.width, header.height));
     }
-    let _serial = if header.is_progressive {
+    let _serial = if buffered {
         dec.set_scan_limit(SCAN_LIMIT)?;
-        Some(PROGRESSIVE.lock().unwrap_or_else(|e| e.into_inner()))
+        Some(BUFFERED.lock().unwrap_or_else(|e| e.into_inner()))
     } else {
         None
     };
@@ -212,6 +215,26 @@ mod limit_tests {
     fn rejects_large_progressive() {
         // 64 MP: under the baseline cap, over the progressive one.
         assert_too_large(&forged(0xC2, 8000, 8000), 8000, 8000);
+    }
+
+    #[test]
+    fn rejects_large_non_interleaved_baseline() {
+        // SOF0 with 3 components whose first scan has 1: is_progressive is
+        // false but libjpeg still buffers the whole image.
+        let mut j = vec![0xFF, 0xD8];
+        j.extend([0xFF, 0xDB, 0x00, 0x43, 0x00]);
+        j.extend([1u8; 64]);
+        let [wh, wl] = 8000u16.to_be_bytes();
+        j.extend([0xFF, 0xC0, 0x00, 0x11, 0x08, wh, wl, wh, wl, 0x03]);
+        j.extend([1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0]);
+        for class in [0x00, 0x10] {
+            j.extend([0xFF, 0xC4, 0x00, 0x14, class, 1]);
+            j.extend([0u8; 15]);
+            j.push(0);
+        }
+        j.extend([0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00]);
+        j.extend([0x00, 0xFF, 0xD9]);
+        assert_too_large(&j, 8000, 8000);
     }
 
     #[test]

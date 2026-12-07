@@ -60,3 +60,94 @@ pub fn probe(src: &Source, off: u64, max_len: u64) -> Option<(u32, u32)> {
 fn is_sof(m: u8) -> bool {
     matches!(m, 0xC0..=0xCF) && !matches!(m, 0xC4 | 0xC8 | 0xCC)
 }
+
+/// Will libjpeg buffer the whole image's DCT coefficients before output?
+///
+/// Mirrors libjpeg's own rule (`jdinput.c`: `has_multiple_scans`): it does
+/// for progressive frames and for any frame whose first scan carries fewer
+/// components than the frame (a non-interleaved "baseline" file). Such files
+/// cost memory proportional to the *declared* size before any scan data is
+/// read, so callers must bound them. Unparseable input answers `true`.
+pub fn buffers_whole_image(jpeg: &[u8]) -> bool {
+    let mut components = None;
+    let mut pos = 2;
+    if jpeg.get(..2) != Some(&[0xFF, 0xD8]) {
+        return true;
+    }
+    for _ in 0..256 {
+        let Some(&[ff, marker]) = jpeg.get(pos..pos + 2) else { return true };
+        if ff != 0xFF {
+            return true;
+        }
+        match marker {
+            0xFF => {
+                pos += 1;
+                continue;
+            }
+            0x01 | 0xD0..=0xD7 => {
+                pos += 2;
+                continue;
+            }
+            _ => {}
+        }
+        let Some(&[hi, lo]) = jpeg.get(pos + 2..pos + 4) else { return true };
+        let seg_len = u16::from_be_bytes([hi, lo]) as usize;
+        if seg_len < 2 {
+            return true;
+        }
+        if is_sof(marker) {
+            if matches!(marker, 0xC2 | 0xCA) {
+                return true; // progressive (Huffman or arithmetic)
+            }
+            // SOF payload: P, Y(2), X(2), Nf
+            components = jpeg.get(pos + 9).copied();
+        } else if marker == 0xDA {
+            let scan = jpeg.get(pos + 4).copied();
+            return match (components, scan) {
+                (Some(nf), Some(ns)) => ns < nf,
+                _ => true,
+            };
+        }
+        pos += 2 + seg_len;
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::buffers_whole_image;
+
+    fn jpeg(sof: u8, nf: u8, ns: u8) -> Vec<u8> {
+        let mut j = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0, 0]; // APP0 stub
+        j.extend([0xFF, sof, 0x00, 8 + 3 * nf, 8, 0, 16, 0, 16, nf]);
+        for c in 0..nf {
+            j.extend([c + 1, 0x11, 0]);
+        }
+        j.extend([0xFF, 0xDA, 0x00, 6 + 2 * ns, ns]);
+        for c in 0..ns {
+            j.extend([c + 1, 0]);
+        }
+        j.extend([0, 63, 0, 0xFF, 0xD9]);
+        j
+    }
+
+    #[test]
+    fn interleaved_baseline_streams() {
+        assert!(!buffers_whole_image(&jpeg(0xC0, 3, 3)));
+        assert!(!buffers_whole_image(&jpeg(0xC0, 1, 1)));
+    }
+
+    #[test]
+    fn non_interleaved_or_progressive_buffers() {
+        assert!(buffers_whole_image(&jpeg(0xC0, 3, 1)));
+        assert!(buffers_whole_image(&jpeg(0xC2, 3, 3)));
+        assert!(buffers_whole_image(&jpeg(0xCA, 1, 1)));
+    }
+
+    #[test]
+    fn garbage_is_treated_as_buffered() {
+        assert!(buffers_whole_image(&[]));
+        assert!(buffers_whole_image(&[0xFF, 0xD8, 0xFF]));
+        assert!(buffers_whole_image(&[0xFF, 0xD8, 0x00, 0x00]));
+    }
+}
