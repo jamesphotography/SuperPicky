@@ -1,5 +1,7 @@
 {
-  "app": { "name": "Birdsville" },
+  "app": {
+    "name": "Birdsville"
+  },
   "toolbar": {
     "openFolder": "開啟資料夾",
     "reload": "重新載入",
@@ -20,5 +22,61 @@
     "title": "開啟一個資料夾開始選片",
     "hint": "支援 NEF、CR3、ARW、RAF、ORF、DNG 與 JPEG"
   },
-  "error": { "openFailed": "無法開啟資料夾：{{detail}}" }
+  "error": {
+    "openFailed": "無法開啟資料夾：{{detail}}"
+  },
+  "view": {
+    "grid": "格狀",
+    "loupe": "單張",
+    "compare": "比較"
+  },
+  "folders": {
+    "title": "資料夾"
+  },
+  "grid": {
+    "items_other": "{{count}} 項",
+    "paired": "RAW+JPEG 已合併"
+  },
+  "filter": {
+    "title": "篩選",
+    "rating": "星級",
+    "atLeast_other": "{{count}} 星以上",
+    "picks": "只看留用",
+    "rejects": "只看排除",
+    "unflagged": "只看未標記",
+    "unflaggedShort": "未標記",
+    "clear": "清除",
+    "empty": "沒有符合篩選條件的照片"
+  },
+  "status": {
+    "position": "第 {{pos}} / {{total}} 張",
+    "shown": "顯示 {{shown}} / {{total}}",
+    "rated_other": "已評星 {{count}}",
+    "picks_other": "留用 {{count}}",
+    "rejects_other": "排除 {{count}}"
+  },
+  "info": {
+    "none": "未選取照片",
+    "inFolder": "目前資料夾",
+    "rating": "星級",
+    "stars_other": "{{count}} 星",
+    "pick": "留用",
+    "reject": "排除",
+    "label": "色標",
+    "camera": "相機",
+    "lens": "鏡頭",
+    "focal": "焦距",
+    "exposure": "曝光",
+    "taken": "拍攝時間",
+    "size": "尺寸",
+    "files": "檔案",
+    "notSaved": "星級與標記暫時只存在記憶體中，關閉後會遺失；寫入 XMP 即將推出。"
+  },
+  "labels": {
+    "red": "紅色",
+    "yellow": "黃色",
+    "green": "綠色",
+    "blue": "藍色",
+    "purple": "紫色"
+  }
 }

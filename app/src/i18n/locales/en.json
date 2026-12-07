@@ -1,5 +1,7 @@
 {
-  "app": { "name": "Birdsville" },
+  "app": {
+    "name": "Birdsville"
+  },
   "toolbar": {
     "openFolder": "Open Folder",
     "reload": "Reload",
@@ -21,5 +23,67 @@
     "title": "Open a folder to start culling",
     "hint": "NEF, CR3, ARW, RAF, ORF, DNG and JPEG"
   },
-  "error": { "openFailed": "Couldn't open folder: {{detail}}" }
+  "error": {
+    "openFailed": "Couldn't open folder: {{detail}}"
+  },
+  "view": {
+    "grid": "Grid",
+    "loupe": "Loupe",
+    "compare": "Compare"
+  },
+  "folders": {
+    "title": "Folders"
+  },
+  "grid": {
+    "items_one": "{{count}} item",
+    "items_other": "{{count}} items",
+    "paired": "RAW+JPEG paired"
+  },
+  "filter": {
+    "title": "Filter",
+    "rating": "Rating",
+    "atLeast_one": "{{count}} star and up",
+    "atLeast_other": "{{count}} stars and up",
+    "picks": "Picks only",
+    "rejects": "Rejects only",
+    "unflagged": "Unflagged only",
+    "unflaggedShort": "Unflagged",
+    "clear": "Clear",
+    "empty": "No photos match the filter"
+  },
+  "status": {
+    "position": "{{pos}} of {{total}}",
+    "shown": "Showing {{shown}} of {{total}}",
+    "rated_one": "{{count}} rated",
+    "rated_other": "{{count}} rated",
+    "picks_one": "{{count}} pick",
+    "picks_other": "{{count}} picks",
+    "rejects_one": "{{count}} reject",
+    "rejects_other": "{{count}} rejects"
+  },
+  "info": {
+    "none": "No photo selected",
+    "inFolder": "This folder",
+    "rating": "Rating",
+    "stars_one": "{{count}} star",
+    "stars_other": "{{count}} stars",
+    "pick": "Pick",
+    "reject": "Reject",
+    "label": "Color label",
+    "camera": "Camera",
+    "lens": "Lens",
+    "focal": "Focal length",
+    "exposure": "Exposure",
+    "taken": "Captured",
+    "size": "Size",
+    "files": "Files",
+    "notSaved": "Ratings and flags are kept in memory for now and are lost when you quit. Saving to XMP is coming."
+  },
+  "labels": {
+    "red": "Red",
+    "yellow": "Yellow",
+    "green": "Green",
+    "blue": "Blue",
+    "purple": "Purple"
+  }
 }

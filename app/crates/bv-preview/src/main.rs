@@ -67,6 +67,7 @@ fn list(files: &[PathBuf]) {
             Ok(raw) => {
                 let i = raw.info();
                 println!("  format {:?}, orientation {:?}", i.format, i.orientation);
+                println!("  meta {:?}", i.meta);
                 for img in &i.images {
                     println!(
                         "  {:>5}×{:<5} {:>9} bytes @ {:<10} {}",

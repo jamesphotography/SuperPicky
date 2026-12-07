@@ -1,5 +1,7 @@
 {
-  "app": { "name": "Birdsville" },
+  "app": {
+    "name": "Birdsville"
+  },
   "toolbar": {
     "openFolder": "打开文件夹",
     "reload": "重新载入",
@@ -20,5 +22,61 @@
     "title": "打开一个文件夹开始选片",
     "hint": "支持 NEF、CR3、ARW、RAF、ORF、DNG 和 JPEG"
   },
-  "error": { "openFailed": "无法打开文件夹：{{detail}}" }
+  "error": {
+    "openFailed": "无法打开文件夹：{{detail}}"
+  },
+  "view": {
+    "grid": "网格",
+    "loupe": "单张",
+    "compare": "对比"
+  },
+  "folders": {
+    "title": "文件夹"
+  },
+  "grid": {
+    "items_other": "{{count}} 项",
+    "paired": "RAW+JPEG 已合并"
+  },
+  "filter": {
+    "title": "筛选",
+    "rating": "星级",
+    "atLeast_other": "{{count}} 星及以上",
+    "picks": "只看留用",
+    "rejects": "只看排除",
+    "unflagged": "只看未标记",
+    "unflaggedShort": "未标记",
+    "clear": "清除",
+    "empty": "没有符合筛选条件的照片"
+  },
+  "status": {
+    "position": "第 {{pos}} / {{total}} 张",
+    "shown": "显示 {{shown}} / {{total}}",
+    "rated_other": "已打星 {{count}}",
+    "picks_other": "留用 {{count}}",
+    "rejects_other": "排除 {{count}}"
+  },
+  "info": {
+    "none": "未选中照片",
+    "inFolder": "当前文件夹",
+    "rating": "星级",
+    "stars_other": "{{count}} 星",
+    "pick": "留用",
+    "reject": "排除",
+    "label": "色标",
+    "camera": "相机",
+    "lens": "镜头",
+    "focal": "焦距",
+    "exposure": "曝光",
+    "taken": "拍摄时间",
+    "size": "尺寸",
+    "files": "文件",
+    "notSaved": "星级和标记暂时只保存在内存里，关闭后会丢失；写入 XMP 即将推出。"
+  },
+  "labels": {
+    "red": "红色",
+    "yellow": "黄色",
+    "green": "绿色",
+    "blue": "蓝色",
+    "purple": "紫色"
+  }
 }

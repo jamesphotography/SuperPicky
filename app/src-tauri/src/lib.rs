@@ -1,3 +1,4 @@
+mod folders;
 mod scanner;
 mod thumbs;
 
@@ -36,6 +37,99 @@ async fn open_folder(path: String, recursive: bool, thumbs: State<'_, Arc<Thumbs
 #[tauri::command]
 fn set_visible(generation: u64, first: u32, last: u32, thumbs: State<'_, Arc<Thumbs>>) {
     thumbs.set_wanted(generation, first, last);
+}
+
+#[tauri::command]
+fn folder_roots() -> Vec<folders::FolderNode> {
+    folders::roots()
+}
+
+#[tauri::command]
+async fn list_folders(path: String) -> Result<Vec<folders::FolderNode>, String> {
+    tauri::async_runtime::spawn_blocking(move || folders::children(std::path::Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileInfo {
+    path: String,
+    /// Size of the largest embedded preview (the full sensor size for most
+    /// bodies), not of the RAW data.
+    width: Option<u32>,
+    height: Option<u32>,
+    orientation: Option<u16>,
+    make: Option<String>,
+    model: Option<String>,
+    lens: Option<String>,
+    /// e.g. "1/1000"
+    exposure: Option<String>,
+    f_number: Option<f64>,
+    focal_length: Option<f64>,
+    iso: Option<u32>,
+    /// "YYYY-MM-DD HH:MM:SS"
+    taken: Option<String>,
+}
+
+/// Shooting data for the info panel. Reads only container headers.
+#[tauri::command]
+async fn file_info(generation: u64, index: u32, thumbs: State<'_, Arc<Thumbs>>) -> Result<FileInfo, String> {
+    let path = thumbs.path(generation, index).ok_or("stale")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw = bv_preview::RawFile::open(&path).map_err(|e| e.to_string())?;
+        let info = raw.info();
+        let m = info.meta.clone();
+        let largest = info.largest();
+        let ratio = |r: Option<(u32, u32)>| r.map(|(n, d)| n as f64 / d as f64);
+        Ok(FileInfo {
+            path: path.to_string_lossy().into_owned(),
+            width: largest.map(|i| i.width),
+            height: largest.map(|i| i.height),
+            orientation: info.orientation,
+            make: m.make,
+            model: m.model,
+            lens: m.lens,
+            exposure: m.exposure.map(|(n, d)| format_exposure(n, d)),
+            f_number: ratio(m.f_number),
+            focal_length: ratio(m.focal_length),
+            iso: m.iso,
+            taken: m.taken.map(|t| t.replacen(':', "-", 2)),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 10/10000 → "1/1000"; 13/10 → "1.3"; 30/1 → "30".
+fn format_exposure(n: u32, d: u32) -> String {
+    if n == 0 || d == 0 {
+        return "0".into();
+    }
+    if n < d {
+        let inv = d as f64 / n as f64;
+        if inv >= 3.0 { format!("1/{}", inv.round() as u64) } else { format!("{:.1}", n as f64 / d as f64) }
+    } else {
+        let s = n as f64 / d as f64;
+        if s.fract() == 0.0 { format!("{s}") } else { format!("{s:.1}") }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_exposure;
+
+    #[test]
+    fn exposures() {
+        assert_eq!(format_exposure(10, 10000), "1/1000");
+        assert_eq!(format_exposure(1, 60), "1/60");
+        assert_eq!(format_exposure(10, 3200), "1/320");
+        assert_eq!(format_exposure(1, 2), "0.5");
+        assert_eq!(format_exposure(30, 1), "30");
+        assert_eq!(format_exposure(13, 10), "1.3");
+        assert_eq!(format_exposure(0, 1), "0");
+    }
 }
 
 #[tauri::command]
@@ -79,7 +173,7 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("thumb", move |_ctx, request, responder| {
             for_protocol.handle(request, responder);
         })
-        .invoke_handler(tauri::generate_handler![open_folder, set_visible, thumb_stats, initial_folder, report])
+        .invoke_handler(tauri::generate_handler![open_folder, set_visible, thumb_stats, initial_folder, report, folder_roots, list_folders, file_info])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

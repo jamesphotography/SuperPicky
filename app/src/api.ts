@@ -5,6 +5,31 @@ export interface Entry {
   size: number;
   mtime: number;
   ext: string;
+  /** Extensions paired with this item, e.g. ["jpg"]. */
+  sidecars: string[];
+}
+
+export interface FolderNode {
+  name: string;
+  path: string;
+  hasChildren: boolean;
+  imageCount: number;
+  countCapped: boolean;
+}
+
+export interface FileInfo {
+  path: string;
+  width: number | null;
+  height: number | null;
+  orientation: number | null;
+  make: string | null;
+  model: string | null;
+  lens: string | null;
+  exposure: string | null;
+  fNumber: number | null;
+  focalLength: number | null;
+  iso: number | null;
+  taken: string | null;
 }
 
 export interface Opened {
@@ -41,3 +66,8 @@ export const report = (line: string) => invoke<void>("report", { line });
 /** `thumb://localhost/<generation>-<idx>` (or the Windows http form). */
 export const thumbUrl = (generation: number, idx: number, attempt: number) =>
   convertFileSrc(`${generation}-${idx}`, "thumb") + (attempt ? `?r=${attempt}` : "");
+
+export const folderRoots = () => invoke<FolderNode[]>("folder_roots");
+export const listFolders = (path: string) => invoke<FolderNode[]>("list_folders", { path });
+export const fileInfo = (generation: number, index: number) =>
+  invoke<FileInfo>("file_info", { generation, index });

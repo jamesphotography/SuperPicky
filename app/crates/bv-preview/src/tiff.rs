@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 
 use crate::source::Source;
-use crate::{Candidate, Origin};
+use crate::{Candidate, Meta, Origin};
 
 /// Upper bounds that keep a corrupt or hostile file from looping forever.
 const MAX_IFDS: usize = 64;
@@ -28,6 +28,16 @@ const TAG_NIKON_PREVIEW_IFD: u16 = 0x0011;
 const TAG_OLYMPUS_CAMERA_SETTINGS: u16 = 0x2020;
 const TAG_OLYMPUS_PREVIEW_START: u16 = 0x0101;
 const TAG_OLYMPUS_PREVIEW_LENGTH: u16 = 0x0102;
+const TAG_MAKE: u16 = 0x010F;
+const TAG_MODEL: u16 = 0x0110;
+const TAG_EXPOSURE_TIME: u16 = 0x829A;
+const TAG_F_NUMBER: u16 = 0x829D;
+const TAG_ISO: u16 = 0x8827;
+const TAG_DATE_TIME_ORIGINAL: u16 = 0x9003;
+const TAG_FOCAL_LENGTH: u16 = 0x920A;
+const TAG_LENS_MODEL: u16 = 0xA434;
+/// Longest ASCII value we keep (camera and lens names are far shorter).
+const MAX_ASCII: u32 = 128;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Endian {
@@ -90,6 +100,7 @@ pub struct Walker<'a> {
     src: &'a Source,
     pub candidates: Vec<Candidate>,
     pub orientation: Option<u16>,
+    pub meta: Meta,
     visited: HashSet<u64>,
     main_index: u8,
     sub_index: u8,
@@ -111,6 +122,7 @@ impl<'a> Walker<'a> {
             src,
             candidates: Vec::new(),
             orientation: None,
+            meta: Meta::default(),
             visited: HashSet::new(),
             main_index: 0,
             sub_index: 0,
@@ -118,10 +130,19 @@ impl<'a> Walker<'a> {
     }
 
     pub fn run(&mut self) {
-        let head = self.src.head();
-        let Some(endian) = Endian::from_marker(head) else { return };
-        let space = Space { base: 0, endian };
-        let first = endian.u32(&head[4..]) as u64;
+        self.run_at(0);
+    }
+
+    /// Walks a TIFF structure whose header starts at `base` (0 for a RAW
+    /// file; just past "Exif\0\0" for a JPEG's APP1 segment).
+    pub fn run_at(&mut self, base: u64) {
+        let mut hdr = [0u8; 8];
+        if self.src.read_at(base, &mut hdr).is_err() {
+            return;
+        }
+        let Some(endian) = Endian::from_marker(&hdr) else { return };
+        let space = Space { base, endian };
+        let first = endian.u32(&hdr[4..]) as u64;
         self.walk(space, first, Kind::Main);
     }
 
@@ -196,6 +217,34 @@ impl<'a> Walker<'a> {
         self.values(space, e).first().copied()
     }
 
+    /// An ASCII value, trimmed of NULs and spaces; `None` if empty.
+    fn ascii(&self, space: Space, e: &Entry) -> Option<String> {
+        if e.typ != 2 || e.count == 0 || e.count > MAX_ASCII {
+            return None;
+        }
+        let bytes = if e.count <= 4 {
+            e.raw[..e.count as usize].to_vec()
+        } else {
+            let off = space.base + space.endian.u32(&e.raw) as u64;
+            self.src.read_vec(off, e.count as u64).ok()?
+        };
+        let s = String::from_utf8_lossy(&bytes);
+        let s = s.trim_matches(|c: char| c == '\0' || c.is_whitespace());
+        (!s.is_empty()).then(|| s.to_string())
+    }
+
+    /// The first unsigned RATIONAL as (numerator, denominator).
+    fn rational(&self, space: Space, e: &Entry) -> Option<(u32, u32)> {
+        if e.typ != 5 || e.count == 0 {
+            return None;
+        }
+        let off = space.base + space.endian.u32(&e.raw) as u64;
+        let mut b = [0u8; 8];
+        self.src.read_at(off, &mut b).ok()?;
+        let (n, d) = (space.endian.u32(&b), space.endian.u32(&b[4..]));
+        (d != 0).then_some((n, d))
+    }
+
     fn visit(&mut self, space: Space, kind: Kind, entries: &[Entry]) {
         let origin = match kind {
             Kind::Main => Origin::Ifd(self.main_index),
@@ -251,6 +300,14 @@ impl<'a> Walker<'a> {
                 (Kind::Main, TAG_ORIENTATION) if self.main_index == 0 => {
                     self.orientation = self.first(space, e).map(|v| v as u16);
                 }
+                (Kind::Main, TAG_MAKE) if self.main_index == 0 => self.meta.make = self.ascii(space, e),
+                (Kind::Main, TAG_MODEL) if self.main_index == 0 => self.meta.model = self.ascii(space, e),
+                (Kind::Exif, TAG_EXPOSURE_TIME) => self.meta.exposure = self.rational(space, e),
+                (Kind::Exif, TAG_F_NUMBER) => self.meta.f_number = self.rational(space, e),
+                (Kind::Exif, TAG_FOCAL_LENGTH) => self.meta.focal_length = self.rational(space, e),
+                (Kind::Exif, TAG_ISO) => self.meta.iso = self.first(space, e).map(|v| v as u32),
+                (Kind::Exif, TAG_DATE_TIME_ORIGINAL) => self.meta.taken = self.ascii(space, e),
+                (Kind::Exif, TAG_LENS_MODEL) => self.meta.lens = self.ascii(space, e),
                 (Kind::Main | Kind::Sub, TAG_SUB_IFDS) => {
                     children.extend(self.values(space, e).into_iter().map(|v| (v, Kind::Sub)));
                 }

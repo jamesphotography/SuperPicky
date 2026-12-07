@@ -64,6 +64,18 @@
 - macOS 隐藏原生标题栏（`titleBarStyle: Overlay`），红绿灯嵌在工具栏里，工具栏可拖动窗口。
 - 截图验证：`screencapture -l<窗口号>` 只截本 App 窗口，窗口号用 CGWindowList 查（别截整屏，会拍到用户的其他窗口）。
 
+### Lightroom 式布局（M1 第 0 步，2026-12-07）
+- 用户在草图（https://claude.ai/artifact/LMH2LoB2rFKGEiqYhA72Sc）里选了 A；B（XnView 式）以后作为可切换布局加入。`src/Workspace.tsx` 按"布局 → 面板位置"组织，加 B 时只改这里。
+- 左：`panels/FolderPanel.tsx` 目录树（`folder_roots` / `list_folders`，懒加载，自动展开到当前文件夹，显示每个文件夹的图片数，>5000 显示 5000+）。收藏夹、存储卡区块还没做。
+- 中：`panels/GridPanel.tsx`：标题（项数、RAW+JPEG 已合并、包含子文件夹开关）、筛选（≥N 星、留用/未标记/排除、色标）、正方形格子网格、状态栏（位置、已打星/留用/排除计数、缩略图大小）。
+- 右：`panels/InfoPanel.tsx`：预览、RGB 直方图（前端 canvas 算缩略图）、星级/旗标/色标按钮、EXIF（`file_info`）。
+- 扫描时同名 RAW+JPEG（及 ORF+ORI）合并为一项，RAW 为主文件，`Entry.sidecars` 记配对扩展名。
+- EXIF：`bv-preview` 的 TIFF walker 顺带读 Make/Model/Lens/曝光/光圈/ISO/焦距/拍摄时间（`PreviewInfo.meta`），JPEG 也从 APP1 读取——**JPG 的 EXIF 方向也因此修好了**。CR3、RAF 的 EXIF 还没读（显示 —）。
+- 快捷键（同 Lightroom）：方向键/Home/End 移动，0–5 星，P/X/U 旗标，6–9 红黄绿蓝色标（再按一次清除），Tab 隐藏两侧面板，⌘O 打开文件夹。
+- **星级和标记只存在内存里**（`src/marks.ts`），换文件夹或退出就丢。下一步做 XMP 读写。
+- 单张 / 对比视图按钮已放上但禁用。
+- 实测：720 项 47 ms 出网格；整个 2026 库合并后 12967 项，列目录 231 ms、首屏 276 ms；两种滚动速度都 60 fps、0 掉帧。
+
 ### 测试素材
 - **用户原片（只读，绝不写入）**：
   - `/Volumes/990PRO4TB/2026/`：188 GB，约 3900 张 NEF、1 万张 JPG、几个 MOV
@@ -102,8 +114,8 @@
 3. **竖拍**：找一张 orientation≠1 的 RAW（可让用户拍一张，或从 raw.pixls 下载），验证 `orient()`。
 4. **纯 JPG 的 EXIF 方向还没读**（`Format::Jpeg` 的 `orientation` 总是 None），竖拍 JPG 会横着显示。可在 `lib.rs` 里解析 APP1 Exif 复用 tiff walker。
 5. 用户亲手用触控板快速滑动体验（自动测试是主线程设置 scrollTop，比真实滚动更保守）；检查 120 Hz。
-6. 之后进入 M1。**M1 第 0 步：UI 基础**（进行中：主题变量、字体、按钮等基础组件、i18n、标题栏已完成，见下方"UI 基础"；布局草图待用户挑选）——接入 Tailwind v4 和设计参数（CSS 变量），搭 Lightroom 式布局骨架（工具栏、网格、胶片条、侧栏），接入 react-i18next（zh-CN / zh-TW / en），HUD 改成开发者模式开关。先做 2–3 版界面草图给用户挑。
-7. 然后做 M1 功能：RAW+JPEG 配对、磁盘缓存 + SQLite、单张视图（`preview://`）、打星。
+6. **M1 第 0 步：UI 基础 + Lightroom 式布局**——已完成，见下方"Lightroom 式布局"。——接入 Tailwind v4 和设计参数（CSS 变量），搭 Lightroom 式布局骨架（工具栏、网格、胶片条、侧栏），接入 react-i18next（zh-CN / zh-TW / en），HUD 改成开发者模式开关。先做 2–3 版界面草图给用户挑。
+7. 然后做 M1 功能：**XMP 读写**（星级/旗标/色标持久化，先只在副本上测）、单张视图（`preview://`，E 键）、磁盘缓存 + SQLite、CR3/RAF 的 EXIF、收藏夹和存储卡区块。
 
 ## 待定问题
 

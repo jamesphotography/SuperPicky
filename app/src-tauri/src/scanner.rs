@@ -1,16 +1,19 @@
 //! Folder listing: names, sizes and times only. Never opens a file, so a
 //! folder of thousands of RAWs lists in milliseconds and the grid can render
 //! placeholders before any thumbnail exists (Design.md §6.2).
+//!
+//! Files that share a folder and a stem are one grid item: a RAW with its
+//! camera JPEG (`_Z9W1451.NEF` + `_Z9W1451.JPG`), or an Olympus `.orf` with
+//! its `.ori` (PROGRESS.md decision 5). The RAW is the primary file.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 use walkdir::WalkDir;
 
-/// Extensions we can show, lower case. `ori` is listed so it can be paired
-/// with its `orf` and dropped (PROGRESS.md decision 5).
+/// Extensions we can show, lower case.
 const EXTENSIONS: &[&str] = &[
     "nef", "nrw", "cr3", "cr2", "arw", "raf", "orf", "ori", "dng", "pef", "rw2", "jpg", "jpeg",
 ];
@@ -21,13 +24,16 @@ const MAX_DEPTH: usize = 8;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
-    /// Path relative to the opened folder, `/`-separated.
+    /// Primary file's path relative to the opened folder, `/`-separated.
     pub rel: String,
+    /// Primary file's size in bytes.
     pub size: u64,
     /// Modification time, milliseconds since the Unix epoch (0 if unknown).
     pub mtime: u64,
-    /// Lower-case extension, for the format badge.
+    /// Primary file's lower-case extension, for the format badge.
     pub ext: String,
+    /// Extensions of the files paired with it, e.g. `["jpg"]`.
+    pub sidecars: Vec<String>,
 }
 
 pub struct Listing {
@@ -35,25 +41,46 @@ pub struct Listing {
     pub paths: Vec<PathBuf>,
 }
 
+pub fn is_image_ext(ext: &str) -> bool {
+    EXTENSIONS.contains(&ext)
+}
+
+/// Lower rank = better primary. JPEG and the ORI companion lose to any RAW.
+fn rank(ext: &str) -> u8 {
+    match ext {
+        "jpg" | "jpeg" => 2,
+        "ori" => 3,
+        _ => 0,
+    }
+}
+
+struct Found {
+    rel: String,
+    path: PathBuf,
+    ext: String,
+    size: u64,
+    mtime: u64,
+}
+
 pub fn list(root: &Path, recursive: bool) -> std::io::Result<Listing> {
     if !root.is_dir() {
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "not a folder"));
     }
     let depth = if recursive { MAX_DEPTH } else { 1 };
-    let mut found: Vec<(String, PathBuf, String, u64, u64)> = Vec::new();
+    let mut groups: HashMap<String, Vec<Found>> = HashMap::new();
     for e in WalkDir::new(root).max_depth(depth).follow_links(false) {
         let Ok(e) = e else { continue };
         if !e.file_type().is_file() {
             continue;
         }
         let name = e.file_name().to_string_lossy();
-        if name.starts_with("._") || name.starts_with('.') {
-            continue; // macOS AppleDouble files on exFAT cards, dotfiles
+        if name.starts_with('.') {
+            continue; // dotfiles and macOS AppleDouble `._*` files on exFAT cards
         }
         let Some(ext) = e.path().extension().map(|x| x.to_string_lossy().to_ascii_lowercase()) else {
             continue;
         };
-        if !EXTENSIONS.contains(&ext.as_str()) {
+        if !is_image_ext(&ext) {
             continue;
         }
         let Ok(meta) = e.metadata() else { continue };
@@ -70,27 +97,64 @@ pub fn list(root: &Path, recursive: bool) -> std::io::Result<Listing> {
             .map(|c| c.as_os_str().to_string_lossy())
             .collect::<Vec<_>>()
             .join("/");
-        found.push((rel, e.into_path(), ext, meta.len(), mtime));
+        let key = stem(&rel).to_ascii_lowercase();
+        groups.entry(key).or_default().push(Found { rel, path: e.into_path(), ext, size: meta.len(), mtime });
     }
 
-    // Drop .ori files that have an .orf sibling with the same stem.
-    let orf_stems: HashSet<String> = found
-        .iter()
-        .filter(|f| f.2 == "orf")
-        .map(|f| stem(&f.0).to_ascii_lowercase())
+    let mut items: Vec<(Entry, PathBuf)> = groups
+        .into_values()
+        .map(|mut files| {
+            files.sort_by(|a, b| rank(&a.ext).cmp(&rank(&b.ext)).then(a.ext.cmp(&b.ext)));
+            let mut it = files.into_iter();
+            let p = it.next().expect("group is never empty");
+            let sidecars = it.map(|f| f.ext).collect();
+            (Entry { rel: p.rel, size: p.size, mtime: p.mtime, ext: p.ext, sidecars }, p.path)
+        })
         .collect();
-    found.retain(|f| !(f.2 == "ori" && orf_stems.contains(&stem(&f.0).to_ascii_lowercase())));
-
-    found.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut entries = Vec::with_capacity(found.len());
-    let mut paths = Vec::with_capacity(found.len());
-    for (rel, path, ext, size, mtime) in found {
-        entries.push(Entry { rel, size, mtime, ext });
-        paths.push(path);
-    }
+    items.sort_by(|a, b| a.0.rel.cmp(&b.0.rel));
+    let (entries, paths) = items.into_iter().unzip();
     Ok(Listing { entries, paths })
 }
 
+/// `dir/name.ext` → `dir/name` (the directory stays part of the key).
 fn stem(rel: &str) -> &str {
-    rel.rsplit_once('.').map_or(rel, |(s, _)| s)
+    match rel.rfind('.') {
+        Some(dot) if dot > rel.rfind('/').map_or(0, |s| s + 1) => &rel[..dot],
+        _ => rel,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn pairs_raw_with_jpeg_and_orf_with_ori() {
+        let dir = std::env::temp_dir().join(format!("bv-scan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        for f in ["A.NEF", "A.JPG", "B.jpg", "C.orf", "C.ori", ".hidden.nef", "._A.NEF", "notes.txt", "sub/A.NEF"] {
+            fs::write(dir.join(f), b"x").unwrap();
+        }
+        let l = list(&dir, true).unwrap();
+        let got: Vec<_> = l.entries.iter().map(|e| (e.rel.as_str(), e.sidecars.clone())).collect();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            got,
+            vec![
+                ("A.NEF", vec!["jpg".to_string()]),
+                ("B.jpg", vec![]),
+                ("C.orf", vec!["ori".to_string()]),
+                ("sub/A.NEF", vec![]),
+            ]
+        );
+    }
+
+    #[test]
+    fn stems() {
+        assert_eq!(stem("a/b.c/name.NEF"), "a/b.c/name");
+        assert_eq!(stem("a.b/noext"), "a.b/noext");
+        assert_eq!(stem("x.jpg"), "x");
+    }
 }

@@ -1,27 +1,44 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { Flag as FlagIcon, X } from "lucide-react";
+import clsx from "clsx";
 import { Entry, setVisible, thumbUrl } from "./api";
+import { getMark, type Mark } from "./marks";
 
 const OVERSCAN_ROWS = 3;
 const RETRY_MS = 150;
-const ROW_ASPECT = 0.8;
 
 interface GridProps {
   generation: number;
   entries: Entry[];
+  /** Indices into `entries` to show, in order (the filtered view). */
+  items: number[];
   cellSize: number;
   scrollRef: React.RefObject<HTMLDivElement | null>;
+  selected: number | null;
+  /** Position of `selected` within `items`, or -1. */
+  selectedPos: number;
+  onSelect: (idx: number) => void;
+  /** Reports the column count, for up/down keyboard movement. */
+  onColumns: (cols: number) => void;
+  /** Changes whenever any mark changes, so visible cells re-render. */
+  marksVersion: number;
   /** Called once per index the first time its thumbnail is shown. */
   onThumbLoaded: (idx: number) => void;
   /** Called on first layout of a folder with how many cells fill the viewport. */
   onFirstScreen: (count: number) => void;
 }
 
-export function Grid({ generation, entries, cellSize, scrollRef, onThumbLoaded, onFirstScreen }: GridProps) {
+export function Grid(props: GridProps) {
+  const { generation, entries, items, cellSize, scrollRef, selected, selectedPos } = props;
+  // `marksVersion` is not read: as a prop it re-renders the grid on mark changes.
+  const { onSelect, onColumns, onThumbLoaded, onFirstScreen } = props;
   const [width, setWidth] = useState(0);
   const [height, setHeight] = useState(0);
 
-  useLayoutEffect(() => {
+  // useEffect, not useLayoutEffect: the scroll container belongs to the
+  // parent, whose ref is attached only after this component's layout effects.
+  useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     const ro = new ResizeObserver(() => {
@@ -35,15 +52,17 @@ export function Grid({ generation, entries, cellSize, scrollRef, onThumbLoaded, 
   }, [scrollRef]);
 
   const cols = Math.max(1, Math.floor(width / cellSize));
+  // Square cells (Lightroom Classic): landscape and portrait frames get the
+  // same area, and every frame keeps its place when moving with the arrows.
   const cell = width > 0 ? Math.floor(width / cols) : cellSize;
-  // Cells are a bit wider than tall: most frames are 3:2 landscape, plus a caption.
-  const rowH = Math.round(cell * ROW_ASPECT);
-  const rowCount = Math.ceil(entries.length / cols);
+  const rowCount = Math.ceil(items.length / cols);
+
+  useEffect(() => onColumns(cols), [cols, onColumns]);
 
   const v = useVirtualizer({
     count: rowCount,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowH,
+    estimateSize: () => cell,
     paddingStart: 4,
     paddingEnd: 4,
     overscan: OVERSCAN_ROWS,
@@ -51,7 +70,7 @@ export function Grid({ generation, entries, cellSize, scrollRef, onThumbLoaded, 
 
   useLayoutEffect(() => {
     v.measure();
-  }, [rowH, v]);
+  }, [cell, v]);
 
   // New folder: back to the top, report how many cells make the first screen.
   useLayoutEffect(() => {
@@ -61,19 +80,30 @@ export function Grid({ generation, entries, cellSize, scrollRef, onThumbLoaded, 
   useEffect(() => {
     if (width === 0 || height === 0 || reportedGen.current === generation) return;
     reportedGen.current = generation;
-    onFirstScreen(Math.min(entries.length, Math.ceil(height / rowH) * cols));
-  }, [generation, width, height, rowH, cols, entries.length, onFirstScreen]);
+    onFirstScreen(Math.min(items.length, Math.ceil(height / cell) * cols));
+  }, [generation, width, height, cell, cols, items.length, onFirstScreen]);
+
+  // Keep the selection on screen when it moves by keyboard.
+  useEffect(() => {
+    if (selectedPos >= 0) v.scrollToIndex(Math.floor(selectedPos / cols), { align: "auto" });
+  }, [selectedPos, cols, v]);
 
   const rows = v.getVirtualItems();
   const firstRow = rows.length ? rows[0].index : 0;
   const lastRow = rows.length ? rows[rows.length - 1].index : -1;
-  const firstIdx = firstRow * cols;
-  const lastIdx = Math.min(entries.length - 1, (lastRow + 1) * cols - 1);
+  // Range of *entry* indices mounted. With a filter active the mounted items
+  // are not contiguous, so send the span that covers them.
+  let lo = Infinity;
+  let hi = -1;
+  for (let p = firstRow * cols; p < Math.min(items.length, (lastRow + 1) * cols); p++) {
+    lo = Math.min(lo, items[p]);
+    hi = Math.max(hi, items[p]);
+  }
 
   // Tell the backend what is mounted so it can drop work for cells that left.
   useLayoutEffect(() => {
-    if (lastIdx >= firstIdx) void setVisible(generation, firstIdx, lastIdx);
-  }, [generation, firstIdx, lastIdx]);
+    if (hi >= lo) void setVisible(generation, lo, hi);
+  }, [generation, lo, hi]);
 
   return (
     <div style={{ height: v.getTotalSize(), position: "relative", width: "100%" }}>
@@ -81,18 +111,25 @@ export function Grid({ generation, entries, cellSize, scrollRef, onThumbLoaded, 
         const start = row.index * cols;
         const cells = [];
         for (let c = 0; c < cols; c++) {
-          const idx = start + c;
-          if (idx >= entries.length) break;
+          const p = start + c;
+          if (p >= items.length) break;
+          const idx = items[p];
           cells.push(
-            <Thumb key={idx} generation={generation} idx={idx} entry={entries[idx]} width={cell} height={rowH} onLoaded={onThumbLoaded} />,
+            <Thumb
+              key={idx}
+              generation={generation}
+              idx={idx}
+              entry={entries[idx]}
+              size={cell}
+              mark={getMark(idx)}
+              selected={idx === selected}
+              onSelect={onSelect}
+              onLoaded={onThumbLoaded}
+            />,
           );
         }
         return (
-          <div
-            key={row.key}
-            className="grid-row"
-            style={{ height: rowH, transform: `translateY(${row.start}px)` }}
-          >
+          <div key={row.key} className="grid-row" style={{ height: cell, transform: `translateY(${row.start}px)` }}>
             {cells}
           </div>
         );
@@ -105,21 +142,28 @@ interface ThumbProps {
   generation: number;
   idx: number;
   entry: Entry;
-  width: number;
-  height: number;
+  size: number;
+  mark: Mark;
+  selected: boolean;
+  onSelect: (idx: number) => void;
   onLoaded: (idx: number) => void;
 }
 
-const Thumb = memo(function Thumb({ generation, idx, entry, width, height, onLoaded }: ThumbProps) {
+const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, onSelect, onLoaded }: ThumbProps) {
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const name = entry.rel.slice(entry.rel.lastIndexOf("/") + 1);
+  const stem = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : name;
+  const badge = [entry.ext, ...entry.sidecars].map((e) => e.toUpperCase()).join("+");
   return (
-    <div className="grid-cell" style={{ width, height }} title={entry.rel}>
-      <div className="grid-card">
+    <div className="grid-cell" style={{ width: size, height: size }} title={entry.rel}>
+      <div
+        className={clsx("grid-card", selected && "selected", mark.flag === "reject" && "rejected")}
+        onMouseDown={() => onSelect(idx)}
+      >
         <div className="grid-image">
           <img
             src={thumbUrl(generation, idx, attempt)}
@@ -137,8 +181,15 @@ const Thumb = memo(function Thumb({ generation, idx, entry, width, height, onLoa
           />
         </div>
         <div className="grid-caption">
-          <span className="name">{name}</span>
-          <span className="badge ml-auto">{entry.ext.toUpperCase()}</span>
+          <span className="stars" aria-label={`${mark.rating} stars`}>
+            {"★".repeat(mark.rating)}
+            <span className="off">{"★".repeat(5 - mark.rating)}</span>
+          </span>
+          {mark.label && <span className={`label-dot label-${mark.label}`} />}
+          <span className="name">{stem}</span>
+          <span className="badge">{badge}</span>
+          {mark.flag === "pick" && <FlagIcon size={12} className="shrink-0 fill-pick text-pick" />}
+          {mark.flag === "reject" && <X size={13} strokeWidth={2.5} className="shrink-0 text-reject" />}
         </div>
       </div>
     </div>

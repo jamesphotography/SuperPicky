@@ -61,6 +61,38 @@ fn is_sof(m: u8) -> bool {
     matches!(m, 0xC0..=0xCF) && !matches!(m, 0xC4 | 0xC8 | 0xCC)
 }
 
+/// Offset of the TIFF header inside a JPEG's EXIF APP1 segment, searching
+/// only the markers before the first scan within `head`.
+pub fn exif_tiff_offset(head: &[u8]) -> Option<u64> {
+    if head.get(..2)? != [0xFF, 0xD8] {
+        return None;
+    }
+    let mut pos = 2usize;
+    for _ in 0..64 {
+        let &[ff, marker] = head.get(pos..pos + 2)? else { return None };
+        if ff != 0xFF {
+            return None;
+        }
+        if marker == 0xFF {
+            pos += 1;
+            continue;
+        }
+        if marker == 0xDA || marker == 0xD9 {
+            return None;
+        }
+        let &[hi, lo] = head.get(pos + 2..pos + 4)? else { return None };
+        let seg_len = u16::from_be_bytes([hi, lo]) as usize;
+        if seg_len < 2 {
+            return None;
+        }
+        if marker == 0xE1 && head.get(pos + 4..pos + 10) == Some(b"Exif\0\0") {
+            return Some((pos + 10) as u64);
+        }
+        pos += 2 + seg_len;
+    }
+    None
+}
+
 /// Will libjpeg buffer the whole image's DCT coefficients before output?
 ///
 /// Mirrors libjpeg's own rule (`jdinput.c`: `has_multiple_scans`): it does

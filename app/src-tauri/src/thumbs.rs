@@ -117,6 +117,13 @@ impl Thumbs {
             (generation, first.saturating_sub(span), last.saturating_add(span));
     }
 
+    /// The file behind a grid index, if `generation` is still current.
+    pub fn path(&self, generation: u64, idx: u32) -> Option<PathBuf> {
+        let folder = self.folder.read().unwrap();
+        let f = folder.as_ref().filter(|f| f.generation == generation)?;
+        f.paths.get(idx as usize).cloned()
+    }
+
     pub fn stats(&self) -> Stats {
         let mut s = *self.stats.lock().unwrap();
         s.queued = self.stack.lock().unwrap().len();

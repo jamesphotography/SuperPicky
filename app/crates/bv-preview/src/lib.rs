@@ -103,11 +103,28 @@ impl EmbeddedJpeg {
     }
 }
 
+/// Shooting data from EXIF, for the info panel. Every field is optional:
+/// CR3 and RAF keep EXIF elsewhere and are not read yet.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Meta {
+    pub make: Option<String>,
+    pub model: Option<String>,
+    pub lens: Option<String>,
+    /// Seconds, as (numerator, denominator).
+    pub exposure: Option<(u32, u32)>,
+    pub f_number: Option<(u32, u32)>,
+    pub focal_length: Option<(u32, u32)>,
+    pub iso: Option<u32>,
+    /// EXIF DateTimeOriginal, "YYYY:MM:DD HH:MM:SS".
+    pub taken: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct PreviewInfo {
     pub format: Format,
     /// EXIF orientation (1–8) from the container, when it records one.
     pub orientation: Option<u16>,
+    pub meta: Meta,
     /// Largest first. May be empty: the file has no usable embedded JPEG.
     pub images: Vec<EmbeddedJpeg>,
 }
@@ -153,6 +170,7 @@ impl RawFile {
 fn inspect(src: &Source) -> Result<PreviewInfo> {
     let head = src.head();
     let mut orientation = None;
+    let mut meta = Meta::default();
     let (format, candidates) = if head.starts_with(raf::MAGIC) {
         (Format::Raf, raf::candidates(src))
     } else if cr3::sniff(head) {
@@ -161,8 +179,17 @@ fn inspect(src: &Source) -> Result<PreviewInfo> {
         let mut w = tiff::Walker::new(src);
         w.run();
         orientation = w.orientation;
+        meta = w.meta;
         (Format::Tiff, w.candidates)
     } else if head.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        // The JPEG's own EXIF: orientation and shooting data. Its candidates
+        // (the 160 px EXIF thumbnail) are ignored; the file itself is the image.
+        if let Some(base) = jpeg::exif_tiff_offset(head) {
+            let mut w = tiff::Walker::new(src);
+            w.run_at(base);
+            orientation = w.orientation;
+            meta = w.meta;
+        }
         let whole = Candidate { offset: 0, length: src.len(), origin: Origin::WholeFile };
         (Format::Jpeg, vec![whole])
     } else {
@@ -180,5 +207,5 @@ fn inspect(src: &Source) -> Result<PreviewInfo> {
         }
     }
     images.sort_by_key(|i| std::cmp::Reverse(i.pixels()));
-    Ok(PreviewInfo { format, orientation, images })
+    Ok(PreviewInfo { format, orientation, meta, images })
 }

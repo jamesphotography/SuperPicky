@@ -121,3 +121,14 @@ fn makes_a_400px_thumbnail() {
     assert_eq!((t.width, t.height), (400, 300));
     assert_eq!(&t.jpeg[..2], &[0xFF, 0xD8]);
 }
+
+#[test]
+fn nikon_z9_exif_meta() {
+    let Some(path) = sample("nikon-z9/Nikon_-_NIKON_Z_9_-_14bit_compressed_(Lossless).NEF") else { return };
+    let raw = RawFile::open(&path).unwrap();
+    let m = &raw.info().meta;
+    assert_eq!(m.make.as_deref(), Some("NIKON CORPORATION"));
+    assert_eq!(m.model.as_deref(), Some("NIKON Z 9"));
+    assert!(m.exposure.is_some() && m.f_number.is_some() && m.iso.is_some(), "{m:?}");
+    assert!(m.taken.as_deref().is_some_and(|t| t.len() == 19), "{m:?}");
+}

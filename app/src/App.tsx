@@ -1,15 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { FolderOpen, Image, Images, RotateCw, Settings2 } from "lucide-react";
-import { Grid } from "./Grid";
+import { Columns2, FolderOpen, Images, LayoutGrid, RotateCw, Settings2, Square } from "lucide-react";
+import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
 import { Opened, initialFolder, openFolder, report, thumbStats } from "./api";
 import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
 import { updateSettings, useSettings } from "./settings";
-import { Button, IconButton, Popover, SegmentedControl, Slider, Switch } from "./ui";
-import clsx from "clsx";
+import { getMark, LABELS, resetMarks, toggleLabel, updateMark, useMarksVersion } from "./marks";
+import { Button, IconButton, Popover, SegmentedControl, Switch } from "./ui";
+import { Workspace } from "./Workspace";
+import { FolderPanel } from "./panels/FolderPanel";
+import { GridPanel, NO_FILTER, type Counts, type Filter } from "./panels/GridPanel";
+import { InfoPanel } from "./panels/InfoPanel";
 
 const IS_MAC = navigator.userAgent.includes("Mac");
 
@@ -24,6 +28,11 @@ export default function App() {
   const [bench, setBench] = useState<FrameSummary | "running" | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const benchMode = useRef(false);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [filter, setFilter] = useState<Filter>(NO_FILTER);
+  const [panels, setPanels] = useState(true);
+  const cols = useRef(1);
+  const marksVersion = useMarksVersion();
 
   // First-screen bookkeeping lives in refs: thumbnails load hundreds of times a second.
   const openStart = useRef(0);
@@ -40,6 +49,8 @@ export default function App() {
     firstScreen.current = { count: 0, seen: new Set(), done: false };
     try {
       const opened = await openFolder(path, rec);
+      resetMarks();
+      setSelected(opened.entries.length > 0 ? 0 : null);
       setFolder(opened);
       setTiming({ listMs: opened.listMs });
       requestAnimationFrame(() =>
@@ -107,10 +118,10 @@ export default function App() {
     })();
   }, [folder, timing]);
 
-  const pick = async () => {
+  const pick = useCallback(async () => {
     const dir = await open({ directory: true, multiple: false });
     if (typeof dir === "string") void load(dir, recursive);
-  };
+  }, [load, recursive]);
 
   const runBench = async () => {
     const el = scrollRef.current;
@@ -119,7 +130,89 @@ export default function App() {
     setBench(await autoScroll(el, 3000));
   };
 
-  const folderName = folder ? folder.root.split(/[\\/]/).filter(Boolean).pop() ?? folder.root : "";
+  const onRecursive = (rec: boolean) => {
+    setRecursive(rec);
+    if (folder) void load(folder.root, rec);
+  };
+
+  // The filtered view: indices into folder.entries.
+  const items = useMemo(() => {
+    if (!folder) return [];
+    const all = folder.entries.map((_, i) => i);
+    if (filter === NO_FILTER) return all;
+    return all.filter((i) => {
+      const m = getMark(i);
+      if (m.rating < filter.minRating) return false;
+      if (filter.flag === "pick" && m.flag !== "pick") return false;
+      if (filter.flag === "reject" && m.flag !== "reject") return false;
+      if (filter.flag === "unflagged" && m.flag !== null) return false;
+      if (filter.labels.length > 0 && (!m.label || !filter.labels.includes(m.label))) return false;
+      return true;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- marksVersion invalidates getMark
+  }, [folder, filter, marksVersion]);
+
+  const counts = useMemo<Counts>(() => {
+    const c = { rated: 0, picks: 0, rejects: 0 };
+    if (!folder) return c;
+    for (let i = 0; i < folder.entries.length; i++) {
+      const m = getMark(i);
+      if (m.rating > 0) c.rated++;
+      if (m.flag === "pick") c.picks++;
+      if (m.flag === "reject") c.rejects++;
+    }
+    return c;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- marksVersion invalidates getMark
+  }, [folder, marksVersion]);
+
+  const selectedPos = useMemo(() => (selected === null ? -1 : items.indexOf(selected)), [items, selected]);
+  const onColumns = useCallback((n: number) => {
+    cols.current = n;
+  }, []);
+
+  // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (target.closest("input, textarea, select, [contenteditable]")) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        void pick();
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "Tab") {
+        e.preventDefault();
+        setPanels((v) => !v);
+        return;
+      }
+      if (items.length === 0) return;
+      const pos = Math.max(0, selectedPos);
+      const move = (to: number) => {
+        e.preventDefault();
+        setSelected(items[Math.max(0, Math.min(items.length - 1, to))]);
+      };
+      switch (e.key) {
+        case "ArrowLeft": return move(pos - 1);
+        case "ArrowRight": return move(pos + 1);
+        case "ArrowUp": return move(pos - cols.current);
+        case "ArrowDown": return move(pos + cols.current);
+        case "Home": return move(0);
+        case "End": return move(items.length - 1);
+      }
+      if (selected === null) return;
+      const k = e.key.toLowerCase();
+      if (k >= "0" && k <= "5") updateMark(selected, { rating: Number(k) });
+      else if (k >= "6" && k <= "9") toggleLabel(selected, LABELS[Number(k) - 6]);
+      else if (k === "p") updateMark(selected, { flag: "pick" });
+      else if (k === "x") updateMark(selected, { flag: "reject" });
+      else if (k === "u") updateMark(selected, { flag: null });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [items, selectedPos, selected, pick]);
+
+  const entry = folder && selected !== null ? folder.entries[selected] : null;
 
   return (
     <div className={clsx("flex h-full flex-col gap-1.5 p-1.5", IS_MAC && "pt-1")}>
@@ -128,34 +221,26 @@ export default function App() {
         data-tauri-drag-region
         className={clsx("flex h-11 shrink-0 items-center gap-2 rounded-lg bg-bg-secondary px-2", IS_MAC && "pl-[78px]")}
       >
-        <Button variant="primary" icon={FolderOpen} onClick={pick}>
-          {t("toolbar.openFolder")}
-        </Button>
-        {folder && (
-          <IconButton icon={RotateCw} label={t("toolbar.reload")} onClick={() => void load(folder.root, recursive)} />
-        )}
-        {folder && (
-          <div className="ml-1 flex min-w-0 items-baseline gap-2" title={folder.root}>
-            <span className="truncate text-md font-semibold">{folderName}</span>
-            <span className="tabular shrink-0 text-sm text-text-secondary">
-              {t("toolbar.fileCount", { count: folder.entries.length })}
-            </span>
-          </div>
-        )}
-
-        <div className="ml-auto flex items-center gap-4">
-          <Switch checked={recursive} onChange={setRecursive} label={t("toolbar.subfolders")} />
-          <Slider
-            className="w-36"
-            label={t("toolbar.thumbSize")}
-            min={120}
-            max={480}
-            step={10}
-            value={cellSize}
-            onChange={setCellSize}
-            iconMin={Image}
-            iconMax={Image}
-          />
+        <span data-tauri-drag-region className="px-1 text-md font-semibold">
+          Birdsville
+        </span>
+        <SegmentedControl
+          className="ml-4 w-72"
+          value="grid"
+          onChange={() => {}}
+          options={[
+            { id: "grid", label: `${t("view.grid")} G`, icon: LayoutGrid },
+            { id: "loupe", label: `${t("view.loupe")} E`, icon: Square, disabled: true },
+            { id: "compare", label: `${t("view.compare")} C`, icon: Columns2, disabled: true },
+          ]}
+        />
+        <div data-tauri-drag-region className="ml-auto flex items-center gap-1.5">
+          {folder && (
+            <IconButton icon={RotateCw} label={t("toolbar.reload")} onClick={() => void load(folder.root, recursive)} />
+          )}
+          <Button variant="primary" icon={FolderOpen} onClick={pick} title="⌘O">
+            {t("toolbar.openFolder")}
+          </Button>
           <Popover
             trigger={(isOpen, toggle) => (
               <IconButton icon={Settings2} label={t("toolbar.settings")} active={isOpen} onClick={toggle} />
@@ -180,11 +265,7 @@ export default function App() {
                 />
               </SettingRow>
               <div className="h-px bg-border-color" />
-              <Switch
-                checked={settings.devHud}
-                onChange={(devHud) => updateSettings({ devHud })}
-                label={t("settings.devHud")}
-              />
+              <Switch checked={settings.devHud} onChange={(devHud) => updateSettings({ devHud })} label={t("settings.devHud")} />
               {settings.devHud && (
                 <Button size="sm" onClick={runBench} disabled={!folder || bench === "running"}>
                   {t("settings.scrollTest")}
@@ -201,31 +282,52 @@ export default function App() {
         </div>
       )}
 
-      <main className="relative min-h-0 flex-1 overflow-hidden rounded-lg bg-bg-secondary">
-        <div className="h-full overflow-x-hidden overflow-y-auto [contain:strict]" ref={scrollRef}>
-          {folder && (
-            <Grid
-              generation={folder.generation}
-              entries={folder.entries}
+      <Workspace
+        layout="lightroom"
+        showSides={panels}
+        left={<FolderPanel current={folder?.root ?? null} onOpen={(p) => void load(p, recursive)} />}
+        center={
+          folder ? (
+            <GridPanel
+              folder={folder}
+              items={items}
+              counts={counts}
+              filter={filter}
+              onFilter={setFilter}
+              recursive={recursive}
+              onRecursive={onRecursive}
               cellSize={cellSize}
+              onCellSize={setCellSize}
               scrollRef={scrollRef}
+              selected={selected}
+              selectedPos={selectedPos}
+              onSelect={setSelected}
+              onColumns={onColumns}
+              marksVersion={marksVersion}
               onThumbLoaded={onThumbLoaded}
               onFirstScreen={onFirstScreen}
             />
-          )}
-        </div>
-        {!folder && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center">
-            <Images size={44} strokeWidth={1.25} className="text-text-tertiary" />
-            <div className="text-lg font-semibold">{t("empty.title")}</div>
-            <div className="text-sm text-text-secondary">{t("empty.hint")}</div>
-            <Button variant="primary" icon={FolderOpen} className="mt-2" onClick={pick}>
-              {t("toolbar.openFolder")}
-            </Button>
-          </div>
-        )}
-        {settings.devHud && <DevHud timing={timing} bench={bench} />}
-      </main>
+          ) : (
+            <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
+              <Images size={44} strokeWidth={1.25} className="text-text-tertiary" />
+              <div className="text-lg font-semibold">{t("empty.title")}</div>
+              <div className="text-sm text-text-secondary">{t("empty.hint")}</div>
+              <Button variant="primary" icon={FolderOpen} className="mt-2" onClick={pick}>
+                {t("toolbar.openFolder")}
+              </Button>
+            </div>
+          )
+        }
+        right={
+          <InfoPanel
+            generation={folder?.generation ?? 0}
+            idx={entry ? selected : null}
+            entry={entry}
+            mark={selected !== null ? getMark(selected) : getMark(-1)}
+          />
+        }
+        overlay={settings.devHud ? <DevHud timing={timing} bench={bench} /> : null}
+      />
     </div>
   );
 }
