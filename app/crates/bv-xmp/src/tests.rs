@@ -27,13 +27,31 @@ const SUPERPICKY: &str = "<?xpacket begin='\u{feff}' id='W5M0MpCehiHzreSzNTczkc9
 <?xpacket end='w'?>";
 
 fn upd(rating: u8, pick: i8, label: Option<&str>) -> Update {
-    Update { rating, pick, label: label.map(String::from) }
+    Update { rating, pick, label: label.map(String::from), orientation: None }
+}
+
+#[test]
+fn orientation_round_trips_and_survives_mark_updates() {
+    let xml = new_packet(&Update { rating: 3, pick: 1, label: Some("Blue".into()), orientation: Some(6) });
+    let m = read(&xml);
+    assert_eq!(m.orientation, Some(6));
+    assert_eq!(m.rating, Some(3));
+
+    // Updating rating with orientation: None preserves existing tiff:Orientation.
+    let merged = merge(Some(&xml), &upd(5, 1, Some("Blue"))).unwrap();
+    let m2 = read(&merged);
+    assert_eq!(m2.orientation, Some(6));
+    assert_eq!(m2.rating, Some(5));
+
+    // Updating orientation overwrites tiff:Orientation.
+    let rotated = merge(Some(&merged), &Update { rating: 5, pick: 1, label: Some("Blue".into()), orientation: Some(3) }).unwrap();
+    assert_eq!(read(&rotated).orientation, Some(3));
 }
 
 #[test]
 fn reads_element_form() {
     let m = read(SUPERPICKY);
-    assert_eq!(m, Marks { rating: Some(3), pick: Some(0), label: Some("蓝色".into()) });
+    assert_eq!(m, Marks { rating: Some(3), pick: Some(0), label: Some("蓝色".into()), orientation: None });
     assert_eq!(label_id(m.label.as_deref().unwrap()), Some("blue"));
 }
 
@@ -42,7 +60,7 @@ fn reads_attribute_form_and_lightroom_reject() {
     let xml = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
       <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:xmpDM="http://ns.adobe.com/xmp/1.0/DynamicMedia/"
         xmp:Rating="-1" xmpDM:pick="-1" xmpDM:good="false" xmp:Label="Red"/></rdf:RDF></x:xmpmeta>"#;
-    assert_eq!(read(xml), Marks { rating: Some(-1), pick: Some(-1), label: Some("Red".into()) });
+    assert_eq!(read(xml), Marks { rating: Some(-1), pick: Some(-1), label: Some("Red".into()), orientation: None });
 }
 
 #[test]
@@ -55,7 +73,7 @@ fn prefix_does_not_matter_namespace_does() {
 #[test]
 fn merge_keeps_everything_else() {
     let out = merge(Some(SUPERPICKY), &upd(5, 1, Some("Red"))).unwrap();
-    assert_eq!(read(&out), Marks { rating: Some(5), pick: Some(1), label: Some("Red".into()) });
+    assert_eq!(read(&out), Marks { rating: Some(5), pick: Some(1), label: Some("Red".into()), orientation: None });
     assert!(out.contains("3★ 优选 &amp; 头部清晰&#10;第二行"), "{out}");
     assert!(out.contains("Image::ExifTool 13.55"));
     assert!(out.contains("xmpDM:good=\"true\""));
@@ -70,7 +88,7 @@ fn merge_twice_is_stable() {
     let once = merge(Some(SUPERPICKY), &upd(2, -1, None)).unwrap();
     let twice = merge(Some(&once), &upd(2, -1, None)).unwrap();
     assert_eq!(once, twice);
-    assert_eq!(read(&twice), Marks { rating: Some(2), pick: Some(-1), label: None });
+    assert_eq!(read(&twice), Marks { rating: Some(2), pick: Some(-1), label: None, orientation: None });
 }
 
 #[test]
@@ -88,13 +106,13 @@ fn merge_does_not_shadow_another_binding() {
 fn merge_into_rdf_without_description() {
     let xml = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"></rdf:RDF></x:xmpmeta>"#;
     let out = merge(Some(xml), &upd(1, 0, Some("Green"))).unwrap();
-    assert_eq!(read(&out), Marks { rating: Some(1), pick: Some(0), label: Some("Green".into()) });
+    assert_eq!(read(&out), Marks { rating: Some(1), pick: Some(0), label: Some("Green".into()), orientation: None });
 }
 
 #[test]
 fn new_packet_round_trips_and_escapes() {
     let p = new_packet(&upd(4, -1, Some("a\"<&b")));
-    assert_eq!(read(&p), Marks { rating: Some(4), pick: Some(-1), label: Some("a\"<&b".into()) });
+    assert_eq!(read(&p), Marks { rating: Some(4), pick: Some(-1), label: Some("a\"<&b".into()), orientation: None });
     assert_eq!(merge(None, &upd(4, -1, Some("a\"<&b"))).unwrap(), p);
 }
 

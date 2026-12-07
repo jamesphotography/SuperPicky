@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Flag as FlagIcon, X } from "lucide-react";
+import { Crown, Feather, Flag as FlagIcon, X } from "lucide-react";
 import clsx from "clsx";
-import { fileInfo, thumbUrl, type Entry, type FileInfo } from "../api";
+import { fileInfo, imageVersion, thumbUrl, type Entry, type FileInfo, type SuperPickyRecord } from "../api";
 import { LABELS, toggleLabel, updateMark, type Mark } from "../marks";
 
 interface Props {
@@ -10,13 +10,15 @@ interface Props {
   idx: number | null;
   entry: Entry | null;
   mark: Mark;
+  sp?: SuperPickyRecord | null;
+  rotVersion?: number;
 }
 
 /** Wait this long after the selection settles before reading EXIF. */
 const INFO_DELAY_MS = 60;
 
-export function InfoPanel({ generation, idx, entry, mark }: Props) {
-  const { t } = useTranslation();
+export function InfoPanel({ generation, idx, entry, mark, sp, rotVersion = 0 }: Props) {
+  const { t, i18n } = useTranslation();
   const [info, setInfo] = useState<FileInfo | null>(null);
 
   useEffect(() => {
@@ -64,7 +66,7 @@ export function InfoPanel({ generation, idx, entry, mark }: Props) {
     <div className="flex h-full flex-col gap-3 overflow-y-auto p-3">
       <div className="flex aspect-[3/2] items-center justify-center overflow-hidden rounded-md bg-bg-primary">
         <img
-          key={`${generation}-${idx}`}
+          key={`${generation}-${idx}-${rotVersion}-${imageVersion(generation, idx)}`}
           src={thumbUrl(generation, idx, 0)}
           alt=""
           draggable={false}
@@ -135,6 +137,8 @@ export function InfoPanel({ generation, idx, entry, mark }: Props) {
           />
         ))}
       </div>
+
+      {sp && <SuperPickyCard sp={sp} isEn={i18n.language === "en"} />}
 
       <dl className="grid grid-cols-[64px_1fr] gap-x-2 gap-y-1.5 text-sm">
         {rows.map(([k, v]) => (
@@ -208,4 +212,121 @@ function Histogram({ src }: { src: string }) {
 
   if (!ok) return null;
   return <canvas ref={canvas} width={480} height={112} className="h-14 w-full rounded-md bg-bg-primary" aria-hidden />;
+}
+
+function SuperPickyCard({ sp, isEn }: { sp: SuperPickyRecord; isEn: boolean }) {
+  const { t } = useTranslation();
+  const species = isEn ? sp.speciesEn || sp.speciesCn : sp.speciesCn || sp.speciesEn;
+  const altSpecies = isEn ? sp.altSpeciesEn || sp.altSpeciesCn : sp.altSpeciesCn || sp.altSpeciesEn;
+  const sharp = sp.adjSharpness ?? sp.headSharp;
+  const aesthetic = sp.adjTopiq ?? sp.nimaScore;
+  const focusColor =
+    sp.focusStatus === "BEST"
+      ? "bg-emerald-500/20 text-emerald-300"
+      : sp.focusStatus === "GOOD"
+        ? "bg-sky-500/20 text-sky-300"
+        : sp.focusStatus
+          ? "bg-reject/20 text-reject"
+          : "";
+  const focusLabel =
+    sp.focusStatus === "BEST"
+      ? t("sp.focusBest")
+      : sp.focusStatus === "GOOD"
+        ? t("sp.focusGood")
+        : sp.focusStatus
+          ? t("sp.focusBad")
+          : null;
+
+  const metrics: [string, string][] = [];
+  if (sharp !== null) metrics.push([t("sp.sharpness"), sharp.toFixed(1)]);
+  if (aesthetic !== null) metrics.push([t("sp.aesthetic"), aesthetic.toFixed(2)]);
+  if (sp.rarity !== null) metrics.push([t("sp.rarity"), sp.rarity.toFixed(1)]);
+  if (sp.aestheticIndex !== null) metrics.push([t("sp.beauty"), sp.aestheticIndex.toFixed(1)]);
+  if (sp.burstId !== null) {
+    metrics.push([t("sp.burst"), sp.burstPos !== null ? `#${sp.burstId} · ${sp.burstPos}` : `#${sp.burstId}`]);
+  }
+  if (sp.exposureStatus) metrics.push([t("sp.exposure"), sp.exposureStatus]);
+
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-border-color bg-bg-primary/60 p-2.5 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] font-semibold tracking-wider text-text-tertiary uppercase">SuperPicky</span>
+        {sp.iucn && (
+          <span
+            className={clsx(
+              "rounded px-1.5 py-px text-[10px] font-semibold",
+              ["CR", "EN", "VU"].some((c) => sp.iucn?.startsWith(c))
+                ? "bg-amber-500/20 text-amber-300"
+                : "bg-bg-tertiary text-text-secondary",
+            )}
+          >
+            IUCN {sp.iucn}
+          </span>
+        )}
+      </div>
+
+      {species ? (
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="truncate text-sm font-semibold text-text-primary" title={species}>
+            {species}
+          </span>
+          {sp.speciesConf !== null && (
+            <span className="tabular shrink-0 text-[11px] text-text-tertiary">
+              {Math.round(sp.speciesConf <= 1 ? sp.speciesConf * 100 : sp.speciesConf)}%
+            </span>
+          )}
+        </div>
+      ) : altSpecies ? (
+        <div className="flex items-baseline justify-between gap-2 text-text-secondary">
+          <span className="truncate" title={altSpecies}>
+            {t("sp.candidatePrefix")} {altSpecies}
+          </span>
+          {sp.altConf !== null && (
+            <span className="tabular shrink-0 text-[11px] text-text-tertiary">
+              {Math.round(sp.altConf <= 1 ? sp.altConf * 100 : sp.altConf)}%
+            </span>
+          )}
+        </div>
+      ) : !sp.hasBird ? (
+        <div className="text-text-tertiary">{t("sp.noBird")}</div>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        {sp.picked && (
+          <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-medium text-amber-300">
+            <Crown size={11} />
+            {t("sp.picked")}
+          </span>
+        )}
+        {sp.isFlying && (
+          <span className="inline-flex items-center gap-1 rounded bg-sky-500/20 px-1.5 py-0.5 text-[11px] font-medium text-sky-300">
+            <Feather size={11} />
+            {t("sp.flying")}
+          </span>
+        )}
+        {focusLabel && (
+          <span className={clsx("rounded px-1.5 py-0.5 text-[11px] font-medium", focusColor)}>
+            {focusLabel}
+          </span>
+        )}
+      </div>
+
+      {metrics.length > 0 && (
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+          {metrics.map(([k, v]) => (
+            <div key={k} className="flex items-baseline justify-between gap-1">
+              <dt className="text-text-tertiary">{k}</dt>
+              <dd className="tabular m-0 font-medium text-text-primary">{v}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+
+      {sp.caption && (
+        <p className="m-0 border-t border-border-color pt-1.5 text-[11px] leading-relaxed text-text-secondary whitespace-pre-wrap">
+          {sp.caption}
+        </p>
+      )}
+    </div>
+  );
 }

@@ -1,8 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Check, Flag as FlagIcon, X } from "lucide-react";
+import { Check, Crown, Feather, Flag as FlagIcon, X } from "lucide-react";
 import clsx from "clsx";
-import { Entry, setVisible, thumbUrl } from "./api";
+import { Entry, imageVersion, setVisible, thumbUrl, type SuperPickyRecord } from "./api";
 import { getMark, type Mark } from "./marks";
 import { pickModsOf, type PickMods } from "./selection";
 
@@ -40,6 +40,8 @@ interface GridProps {
   onColumns: (cols: number) => void;
   /** Changes whenever any mark changes, so visible cells re-render. */
   marksVersion: number;
+  /** Optional SuperPicky records aligned to `entries`. */
+  spRecords?: (SuperPickyRecord | null)[] | null;
   /** Called once per index the first time its thumbnail is shown. */
   onThumbLoaded: (idx: number) => void;
   /** Called on first layout of a folder with how many cells fill the viewport. */
@@ -141,6 +143,8 @@ export function Grid(props: GridProps) {
               mark={getMark(idx)}
               selected={idx === selected}
               checked={selection.size > 1 && selection.has(idx)}
+              imgVer={imageVersion(generation, idx)}
+              sp={props.spRecords?.[idx] ?? null}
               onPick={onPick}
               onContext={onContext}
               onOpen={onOpen}
@@ -167,6 +171,8 @@ interface ThumbProps {
   selected: boolean;
   /** Part of a multi-selection (shows a tick). */
   checked: boolean;
+  imgVer: number;
+  sp: SuperPickyRecord | null;
   onPick: (idx: number, mods: PickMods) => void;
   onContext: (idx: number, x: number, y: number) => void;
   onOpen: (idx: number) => void;
@@ -210,7 +216,7 @@ export function SelectTick({ small = false }: { small?: boolean }) {
   );
 }
 
-const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, checked, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
+const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, checked, imgVer: _imgVer, sp, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
   const name = entry.rel.slice(entry.rel.lastIndexOf("/") + 1);
   const stem = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : name;
   const badge = [entry.ext, ...entry.sidecars].map((e) => e.toUpperCase()).join("+");
@@ -229,6 +235,33 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
           <ThumbImage generation={generation} idx={idx} onLoaded={onLoaded} />
         </div>
         {checked && <SelectTick />}
+        {sp && (sp.picked || sp.isFlying || sp.focusStatus) && (
+          <div className="pointer-events-none absolute top-1.5 right-1.5 flex items-center gap-1">
+            {sp.picked && (
+              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-black/65 text-amber-300" title="SuperPicky">
+                <Crown size={10} />
+              </span>
+            )}
+            {sp.isFlying && (
+              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-black/65 text-sky-300" title="Flying">
+                <Feather size={10} />
+              </span>
+            )}
+            {sp.focusStatus && (
+              <span
+                className={clsx(
+                  "h-2 w-2 rounded-full ring-1 ring-black/70",
+                  sp.focusStatus === "BEST"
+                    ? "bg-emerald-400"
+                    : sp.focusStatus === "GOOD"
+                      ? "bg-sky-400"
+                      : "bg-reject",
+                )}
+                title={`Focus: ${sp.focusStatus}`}
+              />
+            )}
+          </div>
+        )}
         <div className="grid-caption">
           <span className="stars" aria-label={`${mark.rating} stars`}>
             {"★".repeat(mark.rating)}

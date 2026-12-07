@@ -1,12 +1,38 @@
 import { useTranslation } from "react-i18next";
-import { Flag as FlagIcon, Image, Inbox, X } from "lucide-react";
+import { Crown, Feather, Flag as FlagIcon, Image, Inbox, Sparkles, X } from "lucide-react";
 import clsx from "clsx";
 import { Grid, type PickMods } from "../Grid";
-import type { Opened } from "../api";
+import type { Opened, SuperPickyFolder } from "../api";
 import { LABELS, type Label } from "../marks";
 import { Slider, Switch } from "../ui";
 
 export type FlagFilter = "all" | "pick" | "unflagged" | "reject";
+export type SpFocusFilter = "all" | "BEST" | "GOOD" | "BAD";
+export type SpFlyingFilter = "all" | "flying" | "perched";
+export type SpBirdFilter = "all" | "bird" | "nobird";
+export type SpSort = "name" | "sharpness" | "aesthetic" | "rarity" | "beauty";
+
+export interface SpFilter {
+  species: string | null;
+  pickedOnly: boolean;
+  flying: SpFlyingFilter;
+  focus: SpFocusFilter;
+  bird: SpBirdFilter;
+  sort: SpSort;
+}
+
+export const NO_SP_FILTER: SpFilter = {
+  species: null,
+  pickedOnly: false,
+  flying: "all",
+  focus: "all",
+  bird: "all",
+  sort: "name",
+};
+
+export function isSpFiltering(s: SpFilter) {
+  return s.species !== null || s.pickedOnly || s.flying !== "all" || s.focus !== "all" || s.bird !== "all";
+}
 
 export interface Filter {
   minRating: number;
@@ -50,6 +76,11 @@ interface Props {
   /** Number of pending staging batches originating from this folder. */
   pendingBatches?: number;
   onOpenBatches?: () => void;
+  /** SuperPicky database results when `.superpicky/report.db` is detected. */
+  sp?: SuperPickyFolder | null;
+  spFilter?: SpFilter;
+  onSpFilter?: (f: SpFilter) => void;
+  spSpecies?: [string, number][];
 }
 
 export function GridPanel(p: Props) {
@@ -143,6 +174,124 @@ export function GridPanel(p: Props) {
         </div>
       </div>
 
+      {p.sp && p.spFilter && p.onSpFilter && (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-border-color bg-bg-primary/40 px-3.5 py-1.5 text-xs text-text-secondary">
+          <span className="inline-flex items-center gap-1 font-semibold text-emerald-400" title={p.sp.dbPath}>
+            <Sparkles size={12} />
+            SuperPicky
+            <span className="tabular font-normal text-text-tertiary">({p.sp.matched})</span>
+          </span>
+
+          {p.spSpecies && p.spSpecies.length > 0 && (
+            <select
+              value={p.spFilter.species ?? ""}
+              onChange={(e) => p.onSpFilter!({ ...p.spFilter!, species: e.target.value || null })}
+              className="h-6 max-w-[180px] rounded bg-bg-secondary px-1.5 text-xs text-text-primary outline-none ring-1 ring-border-color focus:ring-accent"
+            >
+              <option value="">{t("sp.allSpecies")}</option>
+              {p.spSpecies.map(([name, cnt]) => (
+                <option key={name} value={name}>
+                  {name} ({cnt})
+                </option>
+              ))}
+            </select>
+          )}
+
+          <button
+            type="button"
+            aria-pressed={p.spFilter.pickedOnly}
+            onClick={() => p.onSpFilter!({ ...p.spFilter!, pickedOnly: !p.spFilter!.pickedOnly })}
+            className={clsx(
+              "inline-flex h-6 items-center gap-1 rounded px-2 transition-colors",
+              p.spFilter.pickedOnly ? "bg-amber-500/20 text-amber-300" : "bg-bg-secondary text-text-secondary hover:text-text-primary",
+            )}
+          >
+            <Crown size={11} />
+            <span>{t("sp.picked")}</span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={p.spFilter.flying === "flying"}
+            onClick={() =>
+              p.onSpFilter!({
+                ...p.spFilter!,
+                flying: p.spFilter!.flying === "flying" ? "all" : "flying",
+              })
+            }
+            className={clsx(
+              "inline-flex h-6 items-center gap-1 rounded px-2 transition-colors",
+              p.spFilter.flying === "flying" ? "bg-sky-500/20 text-sky-300" : "bg-bg-secondary text-text-secondary hover:text-text-primary",
+            )}
+          >
+            <Feather size={11} />
+            <span>{t("sp.flying")}</span>
+          </button>
+
+          <div className="flex rounded bg-bg-secondary p-0.5">
+            {(["all", "BEST", "GOOD", "BAD"] as SpFocusFilter[]).map((fk) => (
+              <button
+                key={fk}
+                type="button"
+                onClick={() => p.onSpFilter!({ ...p.spFilter!, focus: fk })}
+                className={clsx(
+                  "h-5 rounded-sm px-1.5 text-[11px] transition-colors",
+                  p.spFilter!.focus === fk ? "bg-card-active text-text-primary" : "text-text-tertiary hover:text-text-primary",
+                )}
+              >
+                {fk === "all"
+                  ? t("sp.focusAll")
+                  : fk === "BEST"
+                    ? t("sp.focusBest")
+                    : fk === "GOOD"
+                      ? t("sp.focusGood")
+                      : t("sp.focusBad")}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex rounded bg-bg-secondary p-0.5">
+            {(["all", "bird", "nobird"] as SpBirdFilter[]).map((bk) => (
+              <button
+                key={bk}
+                type="button"
+                onClick={() => p.onSpFilter!({ ...p.spFilter!, bird: bk })}
+                className={clsx(
+                  "h-5 rounded-sm px-1.5 text-[11px] transition-colors",
+                  p.spFilter!.bird === bk ? "bg-card-active text-text-primary" : "text-text-tertiary hover:text-text-primary",
+                )}
+              >
+                {bk === "all" ? t("sp.birdAll") : bk === "bird" ? t("sp.hasBird") : t("sp.noBird")}
+              </button>
+            ))}
+          </div>
+
+          <div className="ml-auto flex items-center gap-2">
+            <select
+              value={p.spFilter.sort}
+              onChange={(e) => p.onSpFilter!({ ...p.spFilter!, sort: e.target.value as SpSort })}
+              aria-label={t("sp.sort")}
+              className="h-6 rounded bg-bg-secondary px-1.5 text-xs text-text-primary outline-none ring-1 ring-border-color focus:ring-accent"
+            >
+              <option value="name">{t("sp.sortName")}</option>
+              <option value="sharpness">{t("sp.sortSharpness")}</option>
+              <option value="aesthetic">{t("sp.sortAesthetic")}</option>
+              <option value="rarity">{t("sp.sortRarity")}</option>
+              <option value="beauty">{t("sp.sortBeauty")}</option>
+            </select>
+            {isSpFiltering(p.spFilter) && (
+              <button
+                type="button"
+                className="text-text-secondary underline-offset-2 hover:underline"
+                onClick={() => p.onSpFilter!({ ...NO_SP_FILTER, sort: p.spFilter!.sort })}
+              >
+                {t("filter.clear")}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto [contain:strict]" ref={p.scrollRef}>
         <Grid
           generation={folder.generation}
@@ -158,6 +307,7 @@ export function GridPanel(p: Props) {
           onOpen={p.onOpen}
           onColumns={p.onColumns}
           marksVersion={p.marksVersion}
+          spRecords={p.sp?.records ?? null}
           onThumbLoaded={p.onThumbLoaded}
           onFirstScreen={p.onFirstScreen}
         />

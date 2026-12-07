@@ -62,6 +62,7 @@ pub struct Stats {
 pub struct Thumbs {
     next_gen: AtomicU64,
     folder: RwLock<Option<Arc<Folder>>>,
+    marks: Arc<crate::marks::Store>,
     /// (generation, first, last) inclusive; requests outside it are cancelled.
     wanted: Mutex<(u64, u32, u32)>,
     stack: Mutex<Vec<Job>>,
@@ -71,16 +72,28 @@ pub struct Thumbs {
 }
 
 impl Thumbs {
-    pub fn new() -> Arc<Self> {
+    pub fn new(marks: Arc<crate::marks::Store>) -> Arc<Self> {
         Arc::new(Self {
             next_gen: AtomicU64::new(1),
             folder: RwLock::new(None),
+            marks,
             wanted: Mutex::new((0, 0, u32::MAX)),
             stack: Mutex::new(Vec::new()),
             ready: Condvar::new(),
             cache: Mutex::new(Cache { lru: LruCache::unbounded(), bytes: 0 }),
             stats: Mutex::new(Stats::default()),
         })
+    }
+
+    pub fn orientation(&self, generation: u64, idx: u32) -> Option<u16> {
+        self.marks.orientation(generation, idx as usize)
+    }
+
+    pub fn invalidate(&self, generation: u64, idx: u32) {
+        let mut c = self.cache.lock().unwrap();
+        if let Some(old) = c.lru.pop(&(generation, idx)) {
+            c.bytes = c.bytes.saturating_sub(old.len());
+        }
     }
 
     pub fn start_workers(self: &Arc<Self>) -> usize {
@@ -193,7 +206,8 @@ impl Thumbs {
         }
 
         let t = Instant::now();
-        match make(&path) {
+        let ori_override = self.marks.orientation(generation, idx as usize);
+        match make(&path, ori_override) {
             Some(bytes) => {
                 let ms = t.elapsed().as_secs_f64() * 1000.0;
                 {
@@ -235,11 +249,11 @@ impl Thumbs {
     }
 }
 
-fn make(path: &Path) -> Option<Vec<u8>> {
+fn make(path: &Path, orientation_override: Option<u16>) -> Option<Vec<u8>> {
     let raw = bv_preview::RawFile::open(path).ok()?;
     let src = raw.info().smallest_at_least(LONG_EDGE)?;
     let bytes = raw.read(src).ok()?;
-    let orientation = raw.info().orientation.unwrap_or(1);
+    let orientation = orientation_override.or(raw.info().orientation).unwrap_or(1);
     let th = bv_preview::thumb::make_thumbnail_oriented(&bytes, LONG_EDGE, QUALITY, orientation).ok()?;
     Some(th.jpeg)
 }

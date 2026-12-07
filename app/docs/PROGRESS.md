@@ -1,7 +1,7 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-07（对焦点显示 + 智能 100% 缩放已完成并提交；下一步：旋转 + 接入 SuperPicky 选鸟结果数据库）
+> 最后更新：2026-12-07（旋转与 SuperPicky 选鸟结果数据库接入已完成并提交）
 
 ---
 
@@ -226,6 +226,15 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
 - 后端 `src-tauri/src/focus.rs`：常驻 `exiftool -stay_open True -@ -` 进程（自动兜底 `/opt/homebrew/bin/exiftool`）+ 512 条 LRU 缓存；移植 6 大品牌算法（Nikon 含 DX 裁切、Sony、Canon、Olympus/OM、Fujifilm 含主体/眼部框、Panasonic），补齐 `Orientation = 3/6/8` 旋转与宽高互换。3 个单元测试（含 5 张真机 RAW 样片）全部通过。
 - 前端：`src/focus.ts`（缓存+预取）、`src/FocusOverlay.tsx`（取景器四角 L 型括号 + 中空微十字 + 暗色外描边，合焦翠绿 / 未合焦琥珀橙虚线 / 眼部亮青 / 主体柔白虚线），接入 `Loupe.tsx` 与 `Compare.tsx`。
 - 交互：`F` 键和工具栏准星按钮开关（记忆在 `settings.showFocusPoint`）；`Z` / `空格` 放大到 100% 时，有对焦点以对焦点为中心、无对焦点以鼠标悬停位置为中心。
+
+### 旋转与 SuperPicky 选鸟结果数据库接入（2026-12-07，已提交，用户试用通过）
+- **非破坏性旋转**：
+  - `crates/bv-xmp` 支持 `tiff:Orientation` 读写（只打星/标记时保留原有方向）；`marks::Store::rotate` 持久化方向，`thumbs.rs` / `previews.rs` / `focus.rs` 同步按新方向渲染与旋转对焦框。
+  - 入口：`⌘[` / `⌘]` 快捷键（网格支持多选）、工具栏按钮、右键菜单；同步更新 `ShortcutBar` 和三份 i18n。
+- **SuperPicky `.superpicky/report.db` 只读接入**：
+  - `src-tauri/src/superpicky.rs`（`rusqlite` bundled SQLite）：严格只读打开，针对无 `-shm` 的 WAL 数据库自动 fallback 到 `file:...?mode=ro&immutable=1`；自动向上探测祖先目录（如鸟种子目录）并在递归浏览父目录（如 `2026/`）时自动合并多个日期子目录的 `report.db`；动态探测表列兼容旧 schema。
+  - 前端：无数据库时零干扰；有数据库时在 `GridPanel` 出现 SuperPicky 筛选与排序条（鸟种、精选、飞版、精焦/合焦/失焦、有鸟/无鸟；按文件名/头部锐度/美学分/罕见度/颜值排序），网格卡片右上角显示精选/飞版/对焦角标，右侧 `InfoPanel` 显示完整 SuperPicky 选鸟详情卡片（含 IUCN、置信度、疑似鸟种、连拍组、选片备注）。
+- 验证：`cargo test`（95+1）、`cargo clippy --all-targets`（0 警告）、`pnpm test`（16/16）、`pnpm tauri build --no-bundle` 全部通过；已在真实目录 `/Volumes/990PRO4TB/2026/2026-10-23/` 实测通过。
 
 ## 下一步
 

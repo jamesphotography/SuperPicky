@@ -6,6 +6,7 @@ mod marks;
 mod previews;
 mod scanner;
 mod staging;
+mod superpicky;
 mod thumbs;
 
 use std::collections::HashSet;
@@ -467,15 +468,50 @@ async fn focus_point(
     let Some(path) = thumbs.path(generation, index) else {
         return Ok(None);
     };
+    let ori_override = thumbs.orientation(generation, index);
     let focus = Arc::clone(&focus);
-    tauri::async_runtime::spawn_blocking(move || focus.detect(&path))
+    tauri::async_runtime::spawn_blocking(move || focus.detect(&path, ori_override))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn rotate_entries(
+    generation: u64,
+    indices: Vec<u32>,
+    delta_cw: i8,
+    store: State<'_, Arc<marks::Store>>,
+    thumbs: State<'_, Arc<Thumbs>>,
+    previews: State<'_, Arc<Previews>>,
+) -> Result<Vec<(u32, u16)>, String> {
+    let store = Arc::clone(&store);
+    let thumbs = Arc::clone(&thumbs);
+    let previews = Arc::clone(&previews);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = Vec::with_capacity(indices.len());
+        for idx in indices {
+            let next_ori = store.rotate(generation, idx as usize, delta_cw)?;
+            thumbs.invalidate(generation, idx);
+            previews.invalidate(generation, idx);
+            out.push((idx, next_ori));
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn load_superpicky(root: String, rels: Vec<String>) -> Result<Option<superpicky::SuperPickyFolder>, String> {
+    tauri::async_runtime::spawn_blocking(move || superpicky::load_for_folder(std::path::Path::new(&root), &rels))
         .await
         .map_err(|e| e.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let thumbs = Thumbs::new();
+    let marks_store = Arc::new(marks::Store::default());
+    let thumbs = Thumbs::new(Arc::clone(&marks_store));
     thumbs.start_workers();
     let for_protocol = Arc::clone(&thumbs);
     let previews = Previews::new(Arc::clone(&thumbs));
@@ -486,7 +522,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(thumbs)
         .manage(previews)
-        .manage(Arc::new(marks::Store::default()))
+        .manage(marks_store)
         .manage(Arc::new(SendState::default()))
         .manage(Arc::new(focus::FocusStore::new()))
         .setup(move |app| {
@@ -526,7 +562,9 @@ pub fn run() {
             batch_write_back,
             batch_discard,
             reveal,
-            focus_point
+            focus_point,
+            rotate_entries,
+            load_superpicky
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

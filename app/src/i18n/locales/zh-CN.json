@@ -141,6 +141,7 @@
     "shiftClick": "Shift 单击",
     "sendTo": "发送到编辑器",
     "focusPoint": "对焦点",
+    "rotate": "旋转",
     "rightClick": "右键",
     "menu": "菜单"
   },
@@ -163,6 +164,35 @@
     "solid": "固态盘",
     "rotational": "机械盘或未知",
     "network": "网络盘"
+  },
+  "rotate": {
+    "ccw": "逆时针旋转 90°",
+    "cw": "顺时针旋转 90°"
+  },
+  "sp": {
+    "allSpecies": "全部鸟种",
+    "picked": "精选",
+    "flying": "飞版",
+    "focusAll": "全部对焦",
+    "focusBest": "精焦",
+    "focusGood": "合焦",
+    "focusBad": "失焦",
+    "birdAll": "全部",
+    "hasBird": "有鸟",
+    "noBird": "无鸟",
+    "sort": "排序",
+    "sortName": "按文件名",
+    "sortSharpness": "按锐度降序",
+    "sortAesthetic": "按美学降序",
+    "sortRarity": "按罕见度降序",
+    "sortBeauty": "按颜值降序",
+    "sharpness": "头部锐度",
+    "aesthetic": "美学分",
+    "rarity": "罕见度",
+    "beauty": "颜值指数",
+    "burst": "连拍组",
+    "exposure": "曝光",
+    "candidatePrefix": "疑似"
   },
   "send": {
     "sendTo": "发送到",

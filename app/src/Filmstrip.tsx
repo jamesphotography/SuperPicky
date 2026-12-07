@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Flag as FlagIcon, X } from "lucide-react";
 import clsx from "clsx";
-import { setVisible, type Entry } from "./api";
+import { imageVersion, setVisible, type Entry } from "./api";
 import { onPickDown, SelectTick, ThumbImage, type PickMods } from "./Grid";
 import { getMark, type Mark } from "./marks";
 
@@ -99,6 +99,7 @@ export function Filmstrip({ generation, entries, items, pos, partnerPos = -1, se
               selected={c.index === pos}
               partner={c.index === partnerPos}
               checked={selection.size > 1 && selection.has(idx)}
+              imgVer={imageVersion(generation, idx)}
               onSelect={onSelect}
               onContext={onContext}
             />
@@ -118,11 +119,12 @@ interface CellProps {
   selected: boolean;
   partner: boolean;
   checked: boolean;
+  imgVer: number;
   onSelect: (idx: number, mods: PickMods) => void;
   onContext?: (idx: number, x: number, y: number) => void;
 }
 
-const FilmCell = memo(function FilmCell({ generation, idx, entry, start, mark, selected, partner, checked, onSelect, onContext }: CellProps) {
+const FilmCell = memo(function FilmCell({ generation, idx, entry, start, mark, selected, partner, checked, imgVer: _imgVer, onSelect, onContext }: CellProps) {
   return (
     <div className="film-cell" style={{ width: CELL, transform: `translateX(${start}px)` }} title={entry.rel}>
       <div

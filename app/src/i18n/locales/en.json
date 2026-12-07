@@ -149,6 +149,7 @@
     "shiftClick": "Shift click",
     "sendTo": "Send to editor",
     "focusPoint": "Focus point",
+    "rotate": "Rotate",
     "rightClick": "Right-click",
     "menu": "Menu"
   },
@@ -171,6 +172,35 @@
     "solid": "SSD",
     "rotational": "Hard disk or unknown",
     "network": "Network drive"
+  },
+  "rotate": {
+    "ccw": "Rotate 90° left",
+    "cw": "Rotate 90° right"
+  },
+  "sp": {
+    "allSpecies": "All species",
+    "picked": "Picked",
+    "flying": "Flying",
+    "focusAll": "All focus",
+    "focusBest": "Sharp",
+    "focusGood": "In focus",
+    "focusBad": "Soft",
+    "birdAll": "All",
+    "hasBird": "Bird",
+    "noBird": "No bird",
+    "sort": "Sort",
+    "sortName": "By filename",
+    "sortSharpness": "Sharpness ↓",
+    "sortAesthetic": "Aesthetic ↓",
+    "sortRarity": "Rarity ↓",
+    "sortBeauty": "Beauty ↓",
+    "sharpness": "Head sharp",
+    "aesthetic": "Aesthetic",
+    "rarity": "Rarity",
+    "beauty": "Beauty",
+    "burst": "Burst",
+    "exposure": "Exposure",
+    "candidatePrefix": "Maybe"
   },
   "send": {
     "sendTo": "Send to",

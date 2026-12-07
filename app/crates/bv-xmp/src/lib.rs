@@ -22,6 +22,7 @@ use quick_xml::XmlVersion;
 pub const NS_RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 pub const NS_XMP: &str = "http://ns.adobe.com/xap/1.0/";
 pub const NS_XMP_DM: &str = "http://ns.adobe.com/xmp/1.0/DynamicMedia/";
+pub const NS_TIFF: &str = "http://ns.adobe.com/tiff/1.0/";
 
 /// Packets larger than this are not parsed (real ones are a few KB).
 pub const MAX_PACKET: usize = 4 << 20;
@@ -48,6 +49,7 @@ pub struct Marks {
     pub rating: Option<i32>,
     pub pick: Option<i32>,
     pub label: Option<String>,
+    pub orientation: Option<u16>,
 }
 
 impl Marks {
@@ -58,17 +60,19 @@ impl Marks {
             rating: self.rating.or(fallback.rating),
             pick: self.pick.or(fallback.pick),
             label: self.label.or(fallback.label),
+            orientation: self.orientation.or(fallback.orientation),
         }
     }
 }
 
 /// What to write. Every field is written (rating 0 and pick 0 included);
-/// `label: None` removes the label.
+/// `label: None` removes the label; `orientation: None` preserves any existing `tiff:Orientation`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Update {
     pub rating: u8,
     pub pick: i8,
     pub label: Option<String>,
+    pub orientation: Option<u16>,
 }
 
 /// Namespaces we care about, resolved once per event so the reader's
@@ -78,6 +82,7 @@ enum Ns {
     Rdf,
     Xmp,
     XmpDm,
+    Tiff,
     Other,
 }
 
@@ -86,6 +91,7 @@ fn classify(ns: &ResolveResult) -> Ns {
         ResolveResult::Bound(Namespace(n)) if *n == NS_RDF => Ns::Rdf,
         ResolveResult::Bound(Namespace(n)) if *n == NS_XMP => Ns::Xmp,
         ResolveResult::Bound(Namespace(n)) if *n == NS_XMP_DM => Ns::XmpDm,
+        ResolveResult::Bound(Namespace(n)) if *n == NS_TIFF => Ns::Tiff,
         _ => Ns::Other,
     }
 }
@@ -96,6 +102,7 @@ enum Prop {
     Label,
     Pick,
     Good,
+    Orientation,
 }
 
 fn prop(ns: Ns, local: &str) -> Option<Prop> {
@@ -104,6 +111,7 @@ fn prop(ns: Ns, local: &str) -> Option<Prop> {
         (Ns::Xmp, "Label") => Some(Prop::Label),
         (Ns::XmpDm, "pick") => Some(Prop::Pick),
         (Ns::XmpDm, "good") => Some(Prop::Good),
+        (Ns::Tiff, "Orientation") => Some(Prop::Orientation),
         _ => None,
     }
 }
@@ -115,6 +123,9 @@ fn set(m: &mut Marks, p: Prop, value: &str) {
         Prop::Pick => m.pick = v.parse::<i32>().ok().map(|p| p.clamp(-1, 1)),
         Prop::Label => m.label = (!v.is_empty()).then(|| v.to_string()),
         Prop::Good => {}
+        Prop::Orientation => {
+            m.orientation = v.parse::<u16>().ok().filter(|&o| (1..=8).contains(&o));
+        }
     }
 }
 
@@ -192,6 +203,9 @@ pub fn new_packet(u: &Update) -> String {
     if let Some(l) = &u.label {
         attrs.push_str(&format!("\n    xmp:Label=\"{}\"", escape_attr(l)));
     }
+    if let Some(o) = u.orientation.filter(|&o| (1..=8).contains(&o)) {
+        attrs.push_str(&format!("\n    xmlns:tiff=\"{NS_TIFF}\"\n    tiff:Orientation=\"{o}\""));
+    }
     format!(
         "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
          <x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Birdsville\">\n \
@@ -237,15 +251,15 @@ pub fn merge(existing: Option<&str>, u: &Update) -> Result<String> {
                 Event::End(_) => skip -= 1,
                 _ => {}
             },
-            Event::Start(e) if prop(ns, e.local_name().as_ref()).is_some() => skip = 1,
-            Event::Empty(e) if prop(ns, e.local_name().as_ref()).is_some() => {}
+            Event::Start(e) if should_drop(prop(ns, e.local_name().as_ref()), u) => skip = 1,
+            Event::Empty(e) if should_drop(prop(ns, e.local_name().as_ref()), u) => {}
             Event::Start(e) if is_rdf && e.local_name().as_ref() == "Description" => {
-                let out = rewrite_description(&r, &e, (!placed).then_some(u), &declared);
+                let out = rewrite_description(&r, &e, (!placed).then_some(u), u.orientation.is_some(), &declared);
                 placed = true;
                 write(&mut w, Event::Start(out))?;
             }
             Event::Empty(e) if is_rdf && e.local_name().as_ref() == "Description" => {
-                let out = rewrite_description(&r, &e, (!placed).then_some(u), &declared);
+                let out = rewrite_description(&r, &e, (!placed).then_some(u), u.orientation.is_some(), &declared);
                 placed = true;
                 write(&mut w, Event::Empty(out))?;
             }
@@ -257,7 +271,7 @@ pub fn merge(existing: Option<&str>, u: &Update) -> Result<String> {
                 // rdf:RDF without any Description: add one.
                 let prefix = e.name().prefix().map_or_else(|| "rdf".to_string(), |p| p.as_ref().to_string());
                 let desc = BytesStart::new(format!("{prefix}:Description")).with_attributes([(format!("{prefix}:about").as_str(), "")]);
-                let desc = rewrite_description(&r, &desc, Some(u), &declared);
+                let desc = rewrite_description(&r, &desc, Some(u), u.orientation.is_some(), &declared);
                 placed = true;
                 write(&mut w, Event::Empty(desc))?;
                 write(&mut w, Event::End(e))?;
@@ -311,20 +325,31 @@ fn choose_prefix(want: &str, uri: &str, declared: &[(String, String)]) -> String
     p
 }
 
+fn should_drop(p: Option<Prop>, u: &Update) -> bool {
+    match p {
+        None => false,
+        Some(Prop::Orientation) => u.orientation.is_some(),
+        Some(_) => true,
+    }
+}
+
 /// Copies a Description's attributes minus our properties; with `u`, adds
 /// ours, declaring the namespaces on this element when it does not already.
 fn rewrite_description(
     r: &NsReader<&[u8]>,
     e: &BytesStart,
     u: Option<&Update>,
+    drop_orientation: bool,
     declared: &[(String, String)],
 ) -> BytesStart<'static> {
     let mut out = BytesStart::new(e.name().as_ref().to_string());
     let mut here: Vec<String> = Vec::new();
     for a in e.attributes().flatten() {
         let (ns, local) = r.resolver().resolve_attribute(a.key);
-        if prop(classify(&ns), local.as_ref()).is_some() {
-            continue;
+        match prop(classify(&ns), local.as_ref()) {
+            Some(Prop::Orientation) if !drop_orientation => {}
+            Some(_) => continue,
+            None => {}
         }
         if let Some(p) = a.key.as_ref().strip_prefix("xmlns:") {
             here.push(p.to_string());
@@ -343,10 +368,14 @@ fn rewrite_description(
     };
     let xmp = ns("xmp", NS_XMP);
     let dm = ns("xmpDM", NS_XMP_DM);
+    let tiff = u.orientation.filter(|&o| (1..=8).contains(&o)).map(|o| (ns("tiff", NS_TIFF), o));
     out.push_attribute((format!("{xmp}:Rating").as_str(), u.rating.min(5).to_string().as_str()));
     out.push_attribute((format!("{dm}:pick").as_str(), u.pick.clamp(-1, 1).to_string().as_str()));
     if u.pick != 0 {
         out.push_attribute((format!("{dm}:good").as_str(), if u.pick > 0 { "true" } else { "false" }));
+    }
+    if let Some((p, o)) = tiff {
+        out.push_attribute((format!("{p}:Orientation").as_str(), o.to_string().as_str()));
     }
     if let Some(l) = &u.label {
         out.push_attribute((format!("{xmp}:Label").as_str(), l.as_str()));

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Columns2, Copy, Crosshair, FolderOpen, History, Inbox, LayoutGrid, RotateCw, Send, Settings2, Square, X } from "lucide-react";
+import { Columns2, Copy, Crosshair, FolderOpen, History, Inbox, LayoutGrid, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Square, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
-import { Opened, initialFolder, openFolder, report, reveal, sendCancel, thumbStats, type Editor } from "./api";
+import { Opened, bumpImageVersions, initialFolder, loadSuperPicky, openFolder, report, reveal, rotateEntries, sendCancel, thumbStats, type Editor, type SuperPickyFolder } from "./api";
 import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
 import { getSettings, updateSettings, useSettings } from "./settings";
@@ -12,7 +12,7 @@ import { getMark, LABELS, openMarks, setMarksErrorHandler, toggleLabel, updateMa
 import { Button, IconButton, Popover, SegmentedControl, Switch } from "./ui";
 import { Workspace } from "./Workspace";
 import { FolderPanel } from "./panels/FolderPanel";
-import { GridPanel, NO_FILTER, type Counts, type Filter } from "./panels/GridPanel";
+import { GridPanel, NO_FILTER, NO_SP_FILTER, isSpFiltering, type Counts, type Filter, type SpFilter } from "./panels/GridPanel";
 import { InfoPanel } from "./panels/InfoPanel";
 import { Loupe, type Zoom } from "./Loupe";
 import { Filmstrip } from "./Filmstrip";
@@ -27,6 +27,7 @@ import { formatBytes, initEditors, sendTo, useBatches, useSendProgress } from ".
 import { EditorMenuList, SendContextMenu } from "./SendMenu";
 import { EditorsSettings } from "./EditorsSettings";
 import { BatchesDialog } from "./Batches";
+import { invalidateFocus } from "./focus";
 
 const IS_MAC = navigator.userAgent.includes("Mac");
 
@@ -47,6 +48,8 @@ export default function App() {
   const selected = sel.active;
   const setSelected = useCallback((idx: number | null) => setSel(idx === null ? EMPTY : single(idx)), []);
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
+  const [sp, setSp] = useState<SuperPickyFolder | null>(null);
+  const [spFilter, setSpFilter] = useState<SpFilter>(NO_SP_FILTER);
   const [panels, setPanels] = useState(true);
   const [view, setView] = useState<"grid" | "loupe" | "compare">("grid");
   /**
@@ -77,6 +80,7 @@ export default function App() {
   }, []);
   const cols = useRef(1);
   const marksVersion = useMarksVersion();
+  const [rotVersion, setRotVersion] = useState(0);
   useEffect(() => setMarksErrorHandler((detail) => setError(t("error.saveFailed", { detail }))), [t]);
   useEffect(() => {
     void initEditors();
@@ -107,7 +111,18 @@ export default function App() {
       setCmp(null);
       setView((v) => (v === "compare" ? "loupe" : v));
       setFolder(opened);
+      setSp(null);
+      setSpFilter(NO_SP_FILTER);
       addRecent(opened.root, rec, opened.kind);
+      const gen = opened.generation;
+      void loadSuperPicky(opened.root, opened.entries.map((e) => e.rel))
+        .then((res) => {
+          setFolder((cur) => {
+            if (cur?.generation === gen) setSp(res);
+            return cur;
+          });
+        })
+        .catch(() => {});
       const marksStart = performance.now();
       openMarks(opened.generation)
         .then(() => {
@@ -234,22 +249,69 @@ export default function App() {
     if (folder) void load(folder.root, rec);
   };
 
-  // The filtered view: indices into folder.entries.
+  const spSpecies = useMemo<[string, number][]>(() => {
+    if (!sp) return [];
+    const isEn = i18n.language === "en";
+    const map = new Map<string, number>();
+    for (const r of sp.records) {
+      if (!r) continue;
+      const name = isEn ? r.speciesEn || r.speciesCn : r.speciesCn || r.speciesEn;
+      if (name) map.set(name, (map.get(name) ?? 0) + 1);
+    }
+    return [...map.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [sp, i18n.language]);
+
+  // The filtered & sorted view: indices into folder.entries.
   const items = useMemo(() => {
     if (!folder) return [];
     const all = folder.entries.map((_, i) => i);
-    if (filter === NO_FILTER) return all;
-    return all.filter((i) => {
-      const m = getMark(i);
-      if (m.rating < filter.minRating) return false;
-      if (filter.flag === "pick" && m.flag !== "pick") return false;
-      if (filter.flag === "reject" && m.flag !== "reject") return false;
-      if (filter.flag === "unflagged" && m.flag !== null) return false;
-      if (filter.labels.length > 0 && (!m.label || !filter.labels.includes(m.label))) return false;
+    const useSp = !!sp && (isSpFiltering(spFilter) || spFilter.sort !== "name");
+    if (filter === NO_FILTER && !useSp) return all;
+    const isEn = i18n.language === "en";
+    const filtered = all.filter((i) => {
+      if (filter !== NO_FILTER) {
+        const m = getMark(i);
+        if (m.rating < filter.minRating) return false;
+        if (filter.flag === "pick" && m.flag !== "pick") return false;
+        if (filter.flag === "reject" && m.flag !== "reject") return false;
+        if (filter.flag === "unflagged" && m.flag !== null) return false;
+        if (filter.labels.length > 0 && (!m.label || !filter.labels.includes(m.label))) return false;
+      }
+      if (sp && isSpFiltering(spFilter)) {
+        const r = sp.records[i];
+        if (!r) return false;
+        if (spFilter.species !== null) {
+          const name = isEn ? r.speciesEn || r.speciesCn : r.speciesCn || r.speciesEn;
+          if (name !== spFilter.species) return false;
+        }
+        if (spFilter.pickedOnly && !r.picked) return false;
+        if (spFilter.flying === "flying" && !r.isFlying) return false;
+        if (spFilter.flying === "perched" && r.isFlying) return false;
+        if (spFilter.focus === "BEST" && r.focusStatus !== "BEST") return false;
+        if (spFilter.focus === "GOOD" && r.focusStatus !== "GOOD") return false;
+        if (spFilter.focus === "BAD" && r.focusStatus !== "BAD" && r.focusStatus !== "WORST") return false;
+        if (spFilter.bird === "bird" && !r.hasBird) return false;
+        if (spFilter.bird === "nobird" && r.hasBird) return false;
+      }
       return true;
     });
+    if (sp && spFilter.sort !== "name") {
+      const score = (idx: number): number => {
+        const r = sp.records[idx];
+        if (!r) return -Infinity;
+        switch (spFilter.sort) {
+          case "sharpness": return r.adjSharpness ?? r.headSharp ?? -Infinity;
+          case "aesthetic": return r.adjTopiq ?? r.nimaScore ?? -Infinity;
+          case "rarity": return r.rarity ?? -Infinity;
+          case "beauty": return r.aestheticIndex ?? -Infinity;
+          default: return 0;
+        }
+      };
+      filtered.sort((a, b) => score(b) - score(a) || a - b);
+    }
+    return filtered;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- marksVersion invalidates getMark
-  }, [folder, filter, marksVersion]);
+  }, [folder, filter, sp, spFilter, marksVersion, i18n.language]);
 
   const counts = useMemo<Counts>(() => {
     const c = { rated: 0, picks: 0, rejects: 0 };
@@ -279,6 +341,23 @@ export default function App() {
     setSel((s) => contextPick(s, idx));
     setCtxMenu({ x, y });
   }, []);
+
+  const handleRotate = useCallback(
+    async (deltaCw: 1 | -1, indicesOverride?: number[]) => {
+      if (!folder) return;
+      const idxs = indicesOverride ?? (view === "grid" ? targets(sel) : selected !== null ? [selected] : []);
+      if (idxs.length === 0) return;
+      try {
+        await rotateEntries(folder.generation, idxs, deltaCw);
+        bumpImageVersions(folder.generation, idxs);
+        invalidateFocus(folder.generation, idxs);
+        setRotVersion((v) => v + 1);
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [folder, view, sel, selected],
+  );
 
   const handleSend = useCallback(
     async (editor: Editor, indicesOverride?: number[]) => {
@@ -364,6 +443,12 @@ export default function App() {
         const eds = getSettings().editors ?? [];
         const ed = eds[e.altKey ? 1 : 0];
         if (ed) void handleSend(ed);
+        return;
+      }
+      // ⌘[ rotate CCW, ⌘] rotate CW.
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && folder && (e.key === "[" || e.key === "]")) {
+        e.preventDefault();
+        void handleRotate(e.key === "]" ? 1 : -1);
         return;
       }
       // ⌘A select all, ⌘D keep only the current photo (grid and single view).
@@ -481,7 +566,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, handleSend]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, handleSend, handleRotate]);
 
   const entry = folder && selected !== null ? folder.entries[selected] : null;
 
@@ -534,6 +619,20 @@ export default function App() {
             />
           )}
           {folder && targets(sel).length > 0 && (
+            <>
+              <IconButton
+                icon={RotateCcw}
+                label={`${t("rotate.ccw")} (${IS_MAC ? "⌘[" : "Ctrl+["})`}
+                onClick={() => void handleRotate(-1)}
+              />
+              <IconButton
+                icon={RotateCw}
+                label={`${t("rotate.cw")} (${IS_MAC ? "⌘]" : "Ctrl+]"})`}
+                onClick={() => void handleRotate(1)}
+              />
+            </>
+          )}
+          {folder && targets(sel).length > 0 && (
             <Popover
               trigger={(isOpen, toggle) => (
                 <IconButton icon={Send} label={t("send.sendTo")} active={isOpen} onClick={toggle} />
@@ -554,7 +653,7 @@ export default function App() {
             </Popover>
           )}
           {folder && (
-            <IconButton icon={RotateCw} label={t("toolbar.reload")} onClick={() => void load(folder.root, recursive)} />
+            <IconButton icon={RefreshCw} label={t("toolbar.reload")} onClick={() => void load(folder.root, recursive)} />
           )}
           {folder && recent.length > 0 && (
             <Popover
@@ -718,9 +817,10 @@ export default function App() {
                   zoom={zoom}
                   onZoom={setZoom}
                   ownsThumbRange={!filmstrip}
-                  marksVersion={marksVersion}
+                  marksVersion={marksVersion + rotVersion}
                   onContext={onContext}
                   showFocusPoint={settings.showFocusPoint}
+                  rotVersion={rotVersion}
                 />
               </div>
               {filmstrip && (
@@ -732,7 +832,7 @@ export default function App() {
                   partnerPos={items.indexOf(cmp.active === 0 ? cmp.cand : cmp.sel)}
                   onSelect={(idx) => onCompareFilm(idx)}
                   onContext={onContext}
-                  marksVersion={marksVersion}
+                  marksVersion={marksVersion + rotVersion}
                 />
               )}
             </div>
@@ -751,6 +851,7 @@ export default function App() {
                   onShown={onLoupeShown}
                   onContext={onContext}
                   showFocusPoint={settings.showFocusPoint}
+                  rotVersion={rotVersion}
                 />
               </div>
               {filmstrip && (
@@ -762,7 +863,7 @@ export default function App() {
                   selection={sel.set}
                   onSelect={onPick}
                   onContext={onContext}
-                  marksVersion={marksVersion}
+                  marksVersion={marksVersion + rotVersion}
                 />
               )}
             </div>
@@ -788,7 +889,7 @@ export default function App() {
                 setView("loupe");
               }}
               onColumns={onColumns}
-              marksVersion={marksVersion}
+              marksVersion={marksVersion + rotVersion}
               onThumbLoaded={onThumbLoaded}
               onFirstScreen={onFirstScreen}
               pendingBatches={
@@ -800,6 +901,10 @@ export default function App() {
                 ).length
               }
               onOpenBatches={() => setBatchesOpen(true)}
+              sp={sp}
+              spFilter={spFilter}
+              onSpFilter={setSpFilter}
+              spSpecies={spSpecies}
             />
           ) : (
             <Welcome recent={recent} onOpen={openRecent} onPick={pick} />
@@ -811,6 +916,8 @@ export default function App() {
             idx={entry ? selected : null}
             entry={entry}
             mark={selected !== null ? getMark(selected) : getMark(-1)}
+            sp={sp && selected !== null ? (sp.records[selected] ?? null) : null}
+            rotVersion={rotVersion}
           />
         }
         overlay={settings.devHud ? <DevHud timing={timing} bench={bench} /> : null}
@@ -839,6 +946,7 @@ export default function App() {
             paths={paths}
             activePath={activePath}
             onPick={(ed) => void handleSend(ed)}
+            onRotate={(d) => void handleRotate(d, idxs)}
             onClose={() => setCtxMenu(null)}
           />
         );

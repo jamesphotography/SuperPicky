@@ -141,9 +141,19 @@ impl Previews {
         if let Some(bytes) = self.cache.lock().unwrap().lru.get(&key).cloned() {
             return Ok(bytes);
         }
-        let bytes = Arc::new(make(&path, size).ok_or(Fail::NoPreview)?);
+        let bytes = Arc::new(make(&path, size, self.thumbs.orientation(generation, idx)).ok_or(Fail::NoPreview)?);
         self.insert(key, Arc::clone(&bytes));
         Ok(bytes)
+    }
+
+    pub fn invalidate(&self, generation: u64, idx: u32) {
+        let mut c = self.cache.lock().unwrap();
+        let keys: Vec<Key> = c.lru.iter().map(|(&k, _)| k).filter(|&(g, i, _)| g == generation && i == idx).collect();
+        for k in keys {
+            if let Some(old) = c.lru.pop(&k) {
+                c.bytes = c.bytes.saturating_sub(old.len());
+            }
+        }
     }
 
     fn insert(&self, key: Key, bytes: Arc<Vec<u8>>) {
@@ -168,10 +178,10 @@ impl Previews {
 /// `size` 0: the largest embedded image at full size. Otherwise scaled so
 /// its long edge is at most `size`. Upright either way: the WebView must not
 /// apply EXIF orientation itself (the front end sets `image-orientation: none`).
-fn make(path: &Path, size: u32) -> Option<Vec<u8>> {
+fn make(path: &Path, size: u32, orientation_override: Option<u16>) -> Option<Vec<u8>> {
     let raw = bv_preview::RawFile::open(path).ok()?;
     let info = raw.info();
-    let orientation = info.orientation.unwrap_or(1);
+    let orientation = orientation_override.or(info.orientation).unwrap_or(1);
     let src = if size == 0 { info.largest()? } else { info.smallest_at_least(size).or_else(|| info.largest())? };
     let bytes = raw.read(src).ok()?;
     let upright = !(2..=8).contains(&orientation);

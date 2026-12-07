@@ -141,6 +141,7 @@
     "shiftClick": "Shift 點按",
     "sendTo": "傳送到編輯器",
     "focusPoint": "對焦點",
+    "rotate": "旋轉",
     "rightClick": "右鍵",
     "menu": "選單"
   },
@@ -163,6 +164,35 @@
     "solid": "固態硬碟",
     "rotational": "傳統硬碟或未知",
     "network": "網路磁碟"
+  },
+  "rotate": {
+    "ccw": "逆時針旋轉 90°",
+    "cw": "順時針旋轉 90°"
+  },
+  "sp": {
+    "allSpecies": "全部鳥種",
+    "picked": "精選",
+    "flying": "飛版",
+    "focusAll": "全部對焦",
+    "focusBest": "精焦",
+    "focusGood": "合焦",
+    "focusBad": "失焦",
+    "birdAll": "全部",
+    "hasBird": "有鳥",
+    "noBird": "無鳥",
+    "sort": "排序",
+    "sortName": "按檔名",
+    "sortSharpness": "按銳度降序",
+    "sortAesthetic": "按美學降序",
+    "sortRarity": "按罕見度降序",
+    "sortBeauty": "按顏值降序",
+    "sharpness": "頭部銳度",
+    "aesthetic": "美學分",
+    "rarity": "罕見度",
+    "beauty": "顏值指數",
+    "burst": "連拍組",
+    "exposure": "曝光",
+    "candidatePrefix": "疑似"
   },
   "send": {
     "sendTo": "傳送到",

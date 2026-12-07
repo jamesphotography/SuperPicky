@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { useTranslation } from "react-i18next";
 import { Flag as FlagIcon, X } from "lucide-react";
 import clsx from "clsx";
-import { fileInfo, previewUrl, setPreviewWanted, setVisible, thumbUrl, type Entry, type FocusInfo } from "./api";
+import { fileInfo, imageVersion, previewUrl, setPreviewWanted, setVisible, thumbUrl, type Entry, type FocusInfo } from "./api";
 import { FocusOverlay } from "./FocusOverlay";
 import { prefetchFocus, useFocusPoint } from "./focus";
 import type { Mark } from "./marks";
@@ -136,7 +136,7 @@ export function Viewer({ generation, idx, z, onScreenLoaded, children, className
     >
       {box.w > 0 && (
         <Frame
-          key={`${generation}-${idx}`}
+          key={`${generation}-${idx}-${imageVersion(generation, idx)}`}
           generation={generation}
           idx={idx}
           size={size}
@@ -192,12 +192,14 @@ interface Props {
   onShown?: (idx: number) => void;
   onContext?: (idx: number, x: number, y: number) => void;
   showFocusPoint: boolean;
+  /** Bumped when an entry is rotated so Frame and focus point reload. */
+  rotVersion?: number;
 }
 
-export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, onContext, showFocusPoint }: Props) {
+export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, onContext, showFocusPoint, rotVersion = 0 }: Props) {
   const { t } = useTranslation();
   const idx = pos >= 0 ? items[pos] : null;
-  const focus = useFocusPoint(generation, idx, showFocusPoint);
+  const focus = useFocusPoint(generation, idx, showFocusPoint, rotVersion);
   const hoverRef = useRef<Center | null>(null);
   const focusRef = useRef<FocusInfo | null>(null);
   focusRef.current = focus;

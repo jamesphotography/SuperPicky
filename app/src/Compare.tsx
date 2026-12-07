@@ -34,13 +34,14 @@ interface Props {
   marksVersion: number;
   onContext?: (idx: number, x: number, y: number) => void;
   showFocusPoint: boolean;
+  rotVersion?: number;
 }
 
-export function Compare({ generation, entries, items, pair, active, onActivate, zoom, onZoom, ownsThumbRange, onContext, showFocusPoint }: Props) {
+export function Compare({ generation, entries, items, pair, active, onActivate, zoom, onZoom, ownsThumbRange, onContext, showFocusPoint, rotVersion = 0 }: Props) {
   const { t } = useTranslation();
   const [a, b] = pair;
-  const focusA = useFocusPoint(generation, a, showFocusPoint);
-  const focusB = useFocusPoint(generation, b, showFocusPoint);
+  const focusA = useFocusPoint(generation, a, showFocusPoint, rotVersion);
+  const focusB = useFocusPoint(generation, b, showFocusPoint, rotVersion);
   const activeFocusRef = useRef<FocusInfo | null>(null);
   activeFocusRef.current = active === 0 ? focusA : focusB;
   const hoverRef = useRef<Center | null>(null);

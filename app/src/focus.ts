@@ -50,8 +50,16 @@ export function prefetchFocus(generation: number, indices: number[]): void {
   }
 }
 
+export function invalidateFocus(generation: number, indices: number[]): void {
+  if (generation !== currentGen) return;
+  for (const idx of indices) {
+    cache.delete(idx);
+    inflight.delete(idx);
+  }
+}
+
 /** Loads the focus point for `(generation, idx)` when `enabled` is true. */
-export function useFocusPoint(generation: number, idx: number | null, enabled: boolean): FocusInfo | null {
+export function useFocusPoint(generation: number, idx: number | null, enabled: boolean, revision = 0): FocusInfo | null {
   const [info, setInfo] = useState<FocusInfo | null>(() =>
     enabled && idx !== null ? (getCachedFocus(generation, idx) ?? null) : null,
   );
@@ -74,7 +82,7 @@ export function useFocusPoint(generation: number, idx: number | null, enabled: b
     return () => {
       live = false;
     };
-  }, [generation, idx, enabled]);
+  }, [generation, idx, enabled, revision]);
 
   return info;
 }

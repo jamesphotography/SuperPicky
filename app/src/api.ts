@@ -73,9 +73,25 @@ export const initialFolder = () =>
 
 export const report = (line: string) => invoke<void>("report", { line });
 
+const imageVersions = new Map<string, number>();
+
+export function bumpImageVersions(generation: number, indices: number[]) {
+  for (const idx of indices) {
+    const k = `${generation}-${idx}`;
+    imageVersions.set(k, (imageVersions.get(k) ?? 0) + 1);
+  }
+}
+
+export function imageVersion(generation: number, idx: number): number {
+  return imageVersions.get(`${generation}-${idx}`) ?? 0;
+}
+
 /** `thumb://localhost/<generation>-<idx>` (or the Windows http form). */
-export const thumbUrl = (generation: number, idx: number, attempt: number) =>
-  convertFileSrc(`${generation}-${idx}`, "thumb") + (attempt ? `?r=${attempt}` : "");
+export const thumbUrl = (generation: number, idx: number, attempt: number) => {
+  const v = imageVersion(generation, idx);
+  const qs = [attempt ? `r=${attempt}` : "", v ? `v=${v}` : ""].filter(Boolean).join("&");
+  return convertFileSrc(`${generation}-${idx}`, "thumb") + (qs ? `?${qs}` : "");
+};
 
 export const folderRoots = (showHidden: boolean) => invoke<FolderNode[]>("folder_roots", { showHidden });
 export const listFolders = (path: string, showHidden: boolean, light: boolean) =>
@@ -109,8 +125,11 @@ export const saveMark = (generation: number, index: number, mark: StoredMark) =>
  * `preview://localhost/<generation>-<idx>-<size>`: single-image view.
  * `size` is the long edge in device pixels; 0 = full size (100%).
  */
-export const previewUrl = (generation: number, idx: number, size: number, attempt = 0) =>
-  convertFileSrc(`${generation}-${idx}-${size}`, "preview") + (attempt ? `?r=${attempt}` : "");
+export const previewUrl = (generation: number, idx: number, size: number, attempt = 0) => {
+  const v = imageVersion(generation, idx);
+  const qs = [attempt ? `r=${attempt}` : "", v ? `v=${v}` : ""].filter(Boolean).join("&");
+  return convertFileSrc(`${generation}-${idx}-${size}`, "preview") + (qs ? `?${qs}` : "");
+};
 
 export const setPreviewWanted = (generation: number, indices: number[]) =>
   invoke<void>("set_preview_wanted", { generation, indices });
@@ -194,3 +213,40 @@ export interface FocusInfo {
 
 export const focusPoint = (generation: number, index: number) =>
   invoke<FocusInfo | null>("focus_point", { generation, index });
+
+export const rotateEntries = (generation: number, indices: number[], deltaCw: 1 | -1) =>
+  invoke<[number, number][]>("rotate_entries", { generation, indices, deltaCw });
+
+export interface SuperPickyRecord {
+  hasBird: boolean;
+  rating: number;
+  picked: boolean;
+  isFlying: boolean;
+  focusStatus: string | null;
+  headSharp: number | null;
+  adjSharpness: number | null;
+  nimaScore: number | null;
+  adjTopiq: number | null;
+  speciesCn: string | null;
+  speciesEn: string | null;
+  speciesConf: number | null;
+  altSpeciesCn: string | null;
+  altSpeciesEn: string | null;
+  altConf: number | null;
+  iucn: string | null;
+  rarity: number | null;
+  aestheticIndex: number | null;
+  exposureStatus: string | null;
+  burstId: number | null;
+  burstPos: number | null;
+  caption: string | null;
+}
+
+export interface SuperPickyFolder {
+  dbPath: string;
+  matched: number;
+  records: (SuperPickyRecord | null)[];
+}
+
+export const loadSuperPicky = (root: string, rels: string[]) =>
+  invoke<SuperPickyFolder | null>("load_superpicky", { root, rels });

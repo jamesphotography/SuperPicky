@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Copy, FolderOpen, Send } from "lucide-react";
+import { ChevronRight, Copy, FolderOpen, RotateCcw, RotateCw, Send } from "lucide-react";
 import clsx from "clsx";
 import { existingDirs, reveal, type Editor } from "./api";
 import { ContextMenu, Kbd } from "./ui";
@@ -90,6 +90,7 @@ export function SendContextMenu({
   paths,
   activePath,
   onPick,
+  onRotate,
   onClose,
 }: {
   x: number;
@@ -101,6 +102,7 @@ export function SendContextMenu({
   /** Full path of the right-clicked / active photo (for Reveal). */
   activePath: string | null;
   onPick: (editor: Editor) => void;
+  onRotate?: (deltaCw: 1 | -1) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -149,6 +151,39 @@ export function SendContextMenu({
           </div>
         )}
       </div>
+      {onRotate && (
+        <>
+          <div className="my-1 h-px bg-border-color" />
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onRotate(-1);
+            }}
+            className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+          >
+            <span className="flex items-center gap-2">
+              <RotateCcw size={14} className="text-text-secondary" />
+              <span>{t("rotate.ccw")}</span>
+            </span>
+            <Kbd>{`${MOD}[`}</Kbd>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onRotate(1);
+            }}
+            className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+          >
+            <span className="flex items-center gap-2">
+              <RotateCw size={14} className="text-text-secondary" />
+              <span>{t("rotate.cw")}</span>
+            </span>
+            <Kbd>{`${MOD}]`}</Kbd>
+          </button>
+        </>
+      )}
       {paths.length > 0 && (
         <>
           <div className="my-1 h-px bg-border-color" />

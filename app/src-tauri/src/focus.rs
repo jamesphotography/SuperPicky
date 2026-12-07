@@ -173,7 +173,7 @@ fn find_exiftool() -> Option<PathBuf> {
     None
 }
 
-type CacheKey = (PathBuf, u64, u64);
+type CacheKey = (PathBuf, u64, u64, Option<u16>);
 
 pub struct FocusStore {
     bin: Option<PathBuf>,
@@ -196,7 +196,7 @@ impl FocusStore {
         }
     }
 
-    pub fn detect(&self, path: &Path) -> Option<FocusInfo> {
+    pub fn detect(&self, path: &Path, orientation_override: Option<u16>) -> Option<FocusInfo> {
         let bin = self.bin.as_ref()?;
         let meta = fs::metadata(path).ok()?;
         let mtime = meta
@@ -204,7 +204,7 @@ impl FocusStore {
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_millis() as u64);
-        let key = (path.to_path_buf(), meta.len(), mtime);
+        let key = (path.to_path_buf(), meta.len(), mtime, orientation_override);
 
         if let Some(hit) = self.cache.lock().unwrap().get(&key) {
             return hit.clone();
@@ -227,7 +227,7 @@ impl FocusStore {
             }
         };
 
-        let info = map.as_ref().and_then(parse_focus);
+        let info = map.as_ref().and_then(|m| parse_focus_with_orientation(m, orientation_override));
         self.cache.lock().unwrap().put(key, info.clone());
         info
     }
@@ -292,9 +292,17 @@ fn make_single(x: f64, y: f64, w: f64, h: f64, orientation: i64, focused: bool) 
     })
 }
 
+#[cfg(test)]
 pub fn parse_focus(map: &serde_json::Map<String, Value>) -> Option<FocusInfo> {
+    parse_focus_with_orientation(map, None)
+}
+
+pub fn parse_focus_with_orientation(
+    map: &serde_json::Map<String, Value>,
+    orientation_override: Option<u16>,
+) -> Option<FocusInfo> {
     let make = val_str(map, "Make")?.to_ascii_uppercase();
-    let orientation = val_i64(map, "Orientation").unwrap_or(1);
+    let orientation = orientation_override.map(i64::from).or_else(|| val_i64(map, "Orientation")).unwrap_or(1);
 
     if make.contains("NIKON") {
         parse_nikon(map, orientation)
@@ -627,7 +635,7 @@ mod tests {
         // Nikon Z9
         let z9 = root.join("nikon-z9/Nikon_-_NIKON_Z_9_-_14bit_compressed_(Lossless).NEF");
         if z9.is_file() {
-            let f = store.detect(&z9).unwrap();
+            let f = store.detect(&z9, None).unwrap();
             assert!(f.focused);
             assert!((f.x - 4905.0 / 8256.0).abs() < 1e-3);
             assert!((f.y - 2461.0 / 5504.0).abs() < 1e-3);
@@ -637,7 +645,7 @@ mod tests {
         // Sony A1
         let a1 = root.join("sony-a1/A1_full_compressed.ARW");
         if a1.is_file() {
-            let f = store.detect(&a1).unwrap();
+            let f = store.detect(&a1, None).unwrap();
             assert!(f.focused);
             assert!((f.x - 0.5).abs() < 1e-3);
             assert!((f.y - 0.5).abs() < 1e-3);
@@ -646,7 +654,7 @@ mod tests {
         // Canon R5
         let r5 = root.join("canon-r5/Canon_EOS_R5_CRAW_ISO_100_nocrop_nodual.CR3");
         if r5.is_file() {
-            let f = store.detect(&r5).unwrap();
+            let f = store.detect(&r5, None).unwrap();
             assert!(f.focused);
             assert!((f.x - (4096.0 + 466.0) / 8192.0).abs() < 1e-3);
             assert!((f.y - (2732.0 - 500.0) / 5464.0).abs() < 1e-3);
@@ -655,7 +663,7 @@ mod tests {
         // Fujifilm X-H2S
         let fuji = root.join("fuji-xh2s/IMG-20221005-0665.raf");
         if fuji.is_file() {
-            let f = store.detect(&fuji).unwrap();
+            let f = store.detect(&fuji, None).unwrap();
             assert!((f.x - 2207.0 / 4416.0).abs() < 1e-3);
             assert!((f.y - 1472.0 / 2944.0).abs() < 1e-3);
         }
@@ -663,7 +671,7 @@ mod tests {
         // OM-1 II (sample has 0 0 0 0 -> None)
         let om = root.join("om-1-ii/20mp-12bit.orf");
         if om.is_file() {
-            assert!(store.detect(&om).is_none());
+            assert!(store.detect(&om, None).is_none());
         }
     }
 }
