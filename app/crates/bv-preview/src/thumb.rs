@@ -1,7 +1,7 @@
 //! Grid thumbnails: DCT-scaled JPEG decode → resize → re-encode.
 
 use fast_image_resize as fr;
-use turbojpeg::{Compressor, Decompressor, Image, PixelFormat, ScalingFactor, Subsamp};
+use turbojpeg::{Compressor, DecompressHeader, Decompressor, Image, PixelFormat, ScalingFactor, Subsamp};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ThumbError {
@@ -74,7 +74,35 @@ pub fn make_thumbnail_oriented(
     quality: i32,
     orientation: u16,
 ) -> Result<Thumbnail, ThumbError> {
+    scaled_oriented(jpeg, target, quality, orientation, MAX_DECODE_BYTES)
+}
+
+/// Ceiling on the RGB buffer for single-image previews: a 1/2-scale decode
+/// of a 100 MP frame, or a full decode of a 45 MP one (8256×5504×3 ≈ 136 MB).
+const MAX_PREVIEW_DECODE_BYTES: usize = 256 << 20;
+
+/// Single-image view: like [`make_thumbnail_oriented`] with a larger decode
+/// budget. `target = u32::MAX` decodes at full size.
+pub fn make_preview_oriented(
+    jpeg: &[u8],
+    target: u32,
+    quality: i32,
+    orientation: u16,
+) -> Result<Thumbnail, ThumbError> {
+    scaled_oriented(jpeg, target, quality, orientation, MAX_PREVIEW_DECODE_BYTES)
+}
+
+/// Applies the same size checks a decode would, without decoding: for
+/// handing a JPEG straight to a WebView. Returns (width, height).
+pub fn check_source(jpeg: &[u8]) -> Result<(u32, u32), ThumbError> {
     let mut dec = Decompressor::new()?;
+    let (h, _) = checked_header(&mut dec, jpeg)?;
+    Ok((h.width as u32, h.height as u32))
+}
+
+/// Reads the header and rejects decompression bombs (see the constants).
+/// Also returns whether libjpeg will buffer the whole image.
+fn checked_header(dec: &mut Decompressor, jpeg: &[u8]) -> Result<(DecompressHeader, bool), ThumbError> {
     let header = dec.read_header(jpeg)?;
     let area = header.width.saturating_mul(header.height);
     // Don't trust `is_progressive` alone: a non-interleaved baseline file
@@ -87,6 +115,18 @@ pub fn make_thumbnail_oriented(
     if too_large {
         return Err(ThumbError::TooLarge(header.width, header.height));
     }
+    Ok((header, buffered))
+}
+
+fn scaled_oriented(
+    jpeg: &[u8],
+    target: u32,
+    quality: i32,
+    orientation: u16,
+    max_decode_bytes: usize,
+) -> Result<Thumbnail, ThumbError> {
+    let mut dec = Decompressor::new()?;
+    let (header, buffered) = checked_header(&mut dec, jpeg)?;
     let _serial = if buffered {
         dec.set_scan_limit(SCAN_LIMIT)?;
         Some(BUFFERED.lock().unwrap_or_else(|e| e.into_inner()))
@@ -97,7 +137,7 @@ pub fn make_thumbnail_oriented(
     dec.set_scaling_factor(scale)?;
     let scaled = header.scaled(scale);
     let (sw, sh) = (scaled.width, scaled.height);
-    let bytes = sw.checked_mul(sh).and_then(|n| n.checked_mul(3)).filter(|&n| n <= MAX_DECODE_BYTES);
+    let bytes = sw.checked_mul(sh).and_then(|n| n.checked_mul(3)).filter(|&n| n <= max_decode_bytes);
     let Some(bytes) = bytes else {
         return Err(ThumbError::TooLarge(header.width, header.height));
     };

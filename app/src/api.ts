@@ -59,7 +59,7 @@ export const setVisible = (generation: number, first: number, last: number) =>
 export const thumbStats = () => invoke<ThumbStats>("thumb_stats");
 
 export const initialFolder = () =>
-  invoke<{ path: string; recursive: boolean; bench: boolean } | null>("initial_folder");
+  invoke<{ path: string; recursive: boolean; bench: boolean; loupe: "fit" | "full" | null } | null>("initial_folder");
 
 export const report = (line: string) => invoke<void>("report", { line });
 
@@ -81,3 +81,13 @@ export interface StoredMark {
 export const loadMarks = (generation: number) => invoke<(StoredMark | null)[]>("load_marks", { generation });
 export const saveMark = (generation: number, index: number, mark: StoredMark) =>
   invoke<void>("save_mark", { generation, index, mark });
+
+/**
+ * `preview://localhost/<generation>-<idx>-<size>`: single-image view.
+ * `size` is the long edge in device pixels; 0 = full size (100%).
+ */
+export const previewUrl = (generation: number, idx: number, size: number, attempt = 0) =>
+  convertFileSrc(`${generation}-${idx}-${size}`, "preview") + (attempt ? `?r=${attempt}` : "");
+
+export const setPreviewWanted = (generation: number, indices: number[]) =>
+  invoke<void>("set_preview_wanted", { generation, indices });

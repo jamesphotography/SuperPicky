@@ -26,6 +26,9 @@
     "openFailed": "無法開啟資料夾：{{detail}}",
     "saveFailed": "儲存標記失敗：{{detail}}"
   },
+  "loupe": {
+    "fit": "符合視窗"
+  },
   "view": {
     "grid": "格狀",
     "loupe": "單張",

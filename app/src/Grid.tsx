@@ -19,6 +19,8 @@ interface GridProps {
   /** Position of `selected` within `items`, or -1. */
   selectedPos: number;
   onSelect: (idx: number) => void;
+  /** Double click: open in the single-image view. */
+  onOpen: (idx: number) => void;
   /** Reports the column count, for up/down keyboard movement. */
   onColumns: (cols: number) => void;
   /** Changes whenever any mark changes, so visible cells re-render. */
@@ -32,7 +34,7 @@ interface GridProps {
 export function Grid(props: GridProps) {
   const { generation, entries, items, cellSize, scrollRef, selected, selectedPos } = props;
   // `marksVersion` is not read: as a prop it re-renders the grid on mark changes.
-  const { onSelect, onColumns, onThumbLoaded, onFirstScreen } = props;
+  const { onSelect, onOpen, onColumns, onThumbLoaded, onFirstScreen } = props;
   const [width, setWidth] = useState(0);
   const [height, setHeight] = useState(0);
 
@@ -124,6 +126,7 @@ export function Grid(props: GridProps) {
               mark={getMark(idx)}
               selected={idx === selected}
               onSelect={onSelect}
+              onOpen={onOpen}
               onLoaded={onThumbLoaded}
             />,
           );
@@ -146,10 +149,11 @@ interface ThumbProps {
   mark: Mark;
   selected: boolean;
   onSelect: (idx: number) => void;
+  onOpen: (idx: number) => void;
   onLoaded: (idx: number) => void;
 }
 
-const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, onSelect, onLoaded }: ThumbProps) {
+const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, onSelect, onOpen, onLoaded }: ThumbProps) {
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const timer = useRef<number | undefined>(undefined);
@@ -163,6 +167,7 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
       <div
         className={clsx("grid-card", selected && "selected", mark.flag === "reject" && "rejected")}
         onMouseDown={() => onSelect(idx)}
+        onDoubleClick={() => onOpen(idx)}
       >
         <div className="grid-image">
           <img

@@ -40,6 +40,7 @@ interface Props {
   selected: number | null;
   selectedPos: number;
   onSelect: (idx: number) => void;
+  onOpen: (idx: number) => void;
   onColumns: (cols: number) => void;
   marksVersion: number;
   onThumbLoaded: (idx: number) => void;
@@ -135,6 +136,7 @@ export function GridPanel(p: Props) {
           selected={p.selected}
           selectedPos={p.selectedPos}
           onSelect={p.onSelect}
+          onOpen={p.onOpen}
           onColumns={p.onColumns}
           marksVersion={p.marksVersion}
           onThumbLoaded={p.onThumbLoaded}

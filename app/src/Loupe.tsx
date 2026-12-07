@@ -1,0 +1,332 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Flag as FlagIcon, X } from "lucide-react";
+import clsx from "clsx";
+import { fileInfo, previewUrl, setPreviewWanted, setVisible, thumbUrl, type Entry } from "./api";
+import type { Mark } from "./marks";
+
+/**
+ * Single-image view (Lightroom's Loupe, E).
+ *
+ * Three layers stacked in one box: the grid thumbnail (usually cached, shows
+ * at once), a screen-sized preview, and — at 100% — the full-size embedded
+ * JPEG. Each covers the one below once it has loaded.
+ *
+ * Fit: click zooms to 100% keeping the clicked point under the cursor.
+ * 100%: drag pans, a click without dragging goes back to fit. Z or Space
+ * toggles around the current centre. Zoom and the centre (as a fraction of
+ * the image) carry over when flipping, so a burst can be checked at 100%.
+ */
+
+export type Zoom = "fit" | "full";
+
+/** Neighbours to prefetch, nearest first; forward is the usual direction. */
+const PREFETCH = [1, -1, 2, -2];
+const RETRY_MS = 150;
+const DRAG_THRESHOLD = 3;
+const ANIM_MS = 160;
+
+interface Props {
+  generation: number;
+  entries: Entry[];
+  /** Entry indices in view order (the filtered list). */
+  items: number[];
+  pos: number;
+  mark: Mark;
+  zoom: Zoom;
+  onZoom: (z: Zoom) => void;
+  /** The screen preview of `idx` is on screen (bench timing). */
+  onShown?: (idx: number) => void;
+}
+
+interface Center {
+  x: number;
+  y: number;
+}
+
+export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, onShown }: Props) {
+  const { t } = useTranslation();
+  const ref = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  const [center, setCenter] = useState<Center>({ x: 0.5, y: 0.5 });
+  const [animate, setAnimate] = useState(false);
+  const dpr = window.devicePixelRatio || 1;
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    setBox({ w: el.clientWidth, h: el.clientHeight });
+    return () => ro.disconnect();
+  }, []);
+
+  // Screen previews come in 512 px steps so a small window resize reuses them.
+  const size = Math.min(16384, Math.max(1024, Math.ceil((Math.max(box.w, box.h) * dpr) / 512) * 512));
+  const idx = pos >= 0 ? items[pos] : null;
+
+  // Tell both pools what we want, then warm the neighbours.
+  const prefetched = useRef<HTMLImageElement[]>([]);
+  useEffect(() => {
+    if (idx === null) return;
+    const near = PREFETCH.map((d) => items[pos + d]).filter((i): i is number => i !== undefined);
+    const all = [idx, ...near];
+    void setPreviewWanted(generation, all);
+    void setVisible(generation, Math.min(...all), Math.max(...all));
+  }, [generation, items, pos, idx]);
+
+  const onScreenLoaded = useCallback(
+    (shown: number) => {
+      onShown?.(shown);
+      if (shown !== idx) return;
+      // Prefetch after the current image, so it never competes with it.
+      prefetched.current = PREFETCH.map((d) => items[pos + d])
+        .filter((i): i is number => i !== undefined)
+        .flatMap((i, n) => {
+          const urls = [previewUrl(generation, i, size)];
+          if (zoom === "full" && n === 0) urls.push(previewUrl(generation, i, 0));
+          return urls;
+        })
+        .map((url) => {
+          const img = new Image();
+          img.decoding = "async";
+          img.src = url;
+          return img;
+        });
+    },
+    [generation, items, pos, idx, size, zoom, onShown],
+  );
+
+  const changeZoom = useCallback(
+    (z: Zoom, c?: Center) => {
+      setAnimate(true);
+      window.setTimeout(() => setAnimate(false), ANIM_MS + 40);
+      if (c) setCenter(c);
+      onZoom(z);
+    },
+    [onZoom],
+  );
+
+  // Z / Space toggle around the current centre.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
+      if (e.key === "z" || e.key === "Z" || e.key === " ") {
+        e.preventDefault();
+        changeZoom(zoom === "fit" ? "full" : "fit");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [zoom, changeZoom]);
+
+  if (idx === null) {
+    return <div className="flex h-full items-center justify-center text-sm text-text-tertiary">{t("info.none")}</div>;
+  }
+  const entry = entries[idx];
+  const name = entry.rel.slice(entry.rel.lastIndexOf("/") + 1);
+
+  return (
+    <div ref={ref} className="relative h-full w-full overflow-hidden bg-bg-primary select-none">
+      {box.w > 0 && (
+        <Frame
+          key={`${generation}-${idx}`}
+          generation={generation}
+          idx={idx}
+          size={size}
+          box={box}
+          dpr={dpr}
+          zoom={zoom}
+          center={center}
+          animate={animate}
+          onCenter={setCenter}
+          onZoom={changeZoom}
+          onScreenLoaded={onScreenLoaded}
+        />
+      )}
+      <div className="tabular pointer-events-none absolute bottom-2.5 left-2.5 flex items-center gap-2 rounded-md bg-black/55 px-2.5 py-1 text-xs text-white/90">
+        <span>{name}</span>
+        <span className="text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>
+        <span className="text-white/50">{zoom === "fit" ? t("loupe.fit") : "100%"}</span>
+        {mark.rating > 0 && <span className="text-star">{"★".repeat(mark.rating)}</span>}
+        {mark.label && <span className={`label-dot label-${mark.label}`} />}
+        {mark.flag === "pick" && <FlagIcon size={12} className="fill-pick text-pick" />}
+        {mark.flag === "reject" && <X size={13} strokeWidth={2.5} className="text-reject" />}
+      </div>
+    </div>
+  );
+}
+
+interface FrameProps {
+  generation: number;
+  idx: number;
+  size: number;
+  box: { w: number; h: number };
+  dpr: number;
+  zoom: Zoom;
+  center: Center;
+  animate: boolean;
+  onCenter: (c: Center) => void;
+  onZoom: (z: Zoom, c?: Center) => void;
+  onScreenLoaded: (idx: number) => void;
+}
+
+/** One image; remounted per entry so load state never leaks between frames. */
+function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCenter, onZoom, onScreenLoaded }: FrameProps) {
+  /** Full-resolution size (upright), from the file header. */
+  const [full, setFull] = useState<{ w: number; h: number } | null>(null);
+  /** Upright size of whatever layer loaded first, until `full` is known. */
+  const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
+  const [screenOk, setScreenOk] = useState(false);
+  const [fullOk, setFullOk] = useState(false);
+  const [attempt, setAttempt] = useState({ screen: 0, full: 0 });
+  const timers = useRef<number[]>([]);
+  useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), []);
+
+  useEffect(() => {
+    let live = true;
+    void fileInfo(generation, idx)
+      .then((i) => {
+        if (!live || !i.width || !i.height) return;
+        const swap = (i.orientation ?? 1) >= 5;
+        setFull(swap ? { w: i.height, h: i.width } : { w: i.width, h: i.height });
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [generation, idx]);
+
+  const retry = (layer: "screen" | "full") => {
+    timers.current.push(window.setTimeout(() => setAttempt((a) => ({ ...a, [layer]: a[layer] + 1 })), RETRY_MS));
+  };
+  const noteNatural = (img: HTMLImageElement) => {
+    if (!natural && img.naturalWidth > 0) setNatural({ w: img.naturalWidth, h: img.naturalHeight });
+  };
+
+  // When the full image arrives its own size wins (Fujifilm/OM previews are
+  // smaller than the sensor, and that is what 100% shows for now).
+  const dims = full ?? natural;
+  const drag = useRef<{ x: number; y: number; c: Center; moved: boolean; id: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+
+  if (!dims) {
+    // Nothing known yet: load the thumbnail invisibly to learn the aspect.
+    return (
+      <img
+        src={thumbUrl(generation, idx, 0)}
+        alt=""
+        className="invisible absolute"
+        onLoad={(e) => noteNatural(e.currentTarget)}
+      />
+    );
+  }
+
+  const { w: W, h: H } = dims;
+  const fitScale = Math.min(box.w / W, box.h / H);
+  const fullScale = 1 / dpr;
+  const s = zoom === "full" ? fullScale : fitScale;
+  const clampAxis = (c: number, view: number, size: number) => {
+    const half = view / (2 * size * s);
+    return half >= 0.5 ? 0.5 : Math.min(1 - half, Math.max(half, c));
+  };
+  const cx = zoom === "full" ? clampAxis(center.x, box.w, W) : 0.5;
+  const cy = zoom === "full" ? clampAxis(center.y, box.h, H) : 0.5;
+  const left = box.w / 2 - cx * W * s;
+  const top = box.h / 2 - cy * H * s;
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { x: e.clientX, y: e.clientY, c: { x: cx, y: cy }, moved: false, id: e.pointerId };
+  };
+  const onPointerMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    const dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    if (!d.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+    if (zoom !== "full") return;
+    if (!d.moved) {
+      d.moved = true;
+      setDragging(true);
+    }
+    onCenter({ x: clampAxis(d.c.x - dx / (W * s), box.w, W), y: clampAxis(d.c.y - dy / (H * s), box.h, H) });
+  };
+  const onPointerUp = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    drag.current = null;
+    setDragging(false);
+    if (d.moved) return;
+    if (zoom === "full") {
+      onZoom("fit");
+      return;
+    }
+    // Keep the clicked image point under the cursor at 100%.
+    const r = e.currentTarget.getBoundingClientRect();
+    const px = e.clientX - r.left;
+    const py = e.clientY - r.top;
+    const nx = Math.min(1, Math.max(0, (px - left) / (W * s)));
+    const ny = Math.min(1, Math.max(0, (py - top) / (H * s)));
+    onZoom("full", { x: nx + (box.w / 2 - px) / (W * fullScale), y: ny + (box.h / 2 - py) / (H * fullScale) });
+  };
+
+  const layer = "absolute inset-0 h-full w-full [image-orientation:none]";
+  return (
+    <div
+      className={clsx("absolute inset-0", zoom === "fit" ? "cursor-zoom-in" : dragging ? "cursor-grabbing" : "cursor-grab")}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={() => {
+        drag.current = null;
+        setDragging(false);
+      }}
+    >
+      <div
+        className="absolute"
+        style={{
+          left,
+          top,
+          width: W * s,
+          height: H * s,
+          transition: animate ? `all ${ANIM_MS}ms ease-out` : undefined,
+        }}
+      >
+        <img src={thumbUrl(generation, idx, 0)} alt="" draggable={false} className={layer} onLoad={(e) => noteNatural(e.currentTarget)} />
+        <img
+          src={previewUrl(generation, idx, size, attempt.screen)}
+          alt=""
+          draggable={false}
+          decoding="async"
+          className={clsx(layer, !screenOk && "opacity-0")}
+          onLoad={(e) => {
+            noteNatural(e.currentTarget);
+            setScreenOk(true);
+            onScreenLoaded(idx);
+          }}
+          onError={() => retry("screen")}
+        />
+        {zoom === "full" && (
+          <img
+            src={previewUrl(generation, idx, 0, attempt.full)}
+            alt=""
+            draggable={false}
+            decoding="async"
+            className={clsx(layer, !fullOk && "opacity-0")}
+            onLoad={(e) => {
+              const img = e.currentTarget;
+              if (img.naturalWidth > 0 && (!full || full.w !== img.naturalWidth)) {
+                setFull({ w: img.naturalWidth, h: img.naturalHeight });
+              }
+              setFullOk(true);
+            }}
+            onError={() => retry("full")}
+          />
+        )}
+      </div>
+    </div>
+  );
+}

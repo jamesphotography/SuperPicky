@@ -1,5 +1,6 @@
 mod folders;
 mod marks;
+mod previews;
 mod scanner;
 mod thumbs;
 
@@ -10,6 +11,7 @@ use std::time::Instant;
 use serde::Serialize;
 use tauri::State;
 
+use previews::Previews;
 use thumbs::{Stats, Thumbs};
 
 #[derive(Serialize)]
@@ -62,6 +64,12 @@ async fn save_mark(generation: u64, index: u32, mark: marks::Mark, store: State<
 #[tauri::command]
 fn set_visible(generation: u64, first: u32, last: u32, thumbs: State<'_, Arc<Thumbs>>) {
     thumbs.set_wanted(generation, first, last);
+}
+
+/// The loupe reports the entry it shows plus the neighbours it prefetches.
+#[tauri::command]
+fn set_preview_wanted(generation: u64, indices: Vec<u32>, previews: State<'_, Arc<Previews>>) {
+    previews.set_wanted(generation, indices);
 }
 
 #[tauri::command]
@@ -168,6 +176,8 @@ struct Initial {
     recursive: bool,
     /// `BV_BENCH=1`: run the scroll test once the first screen is filled.
     bench: bool,
+    /// `BV_LOUPE=fit|full`: start in the single-image view (for screenshots).
+    loupe: Option<String>,
 }
 
 /// Folder to open at launch, from `BV_OPEN` (+ `BV_RECURSIVE=1`), for
@@ -177,7 +187,8 @@ fn initial_folder() -> Option<Initial> {
     let path = std::env::var("BV_OPEN").ok().filter(|s| !s.is_empty())?;
     let recursive = std::env::var("BV_RECURSIVE").is_ok_and(|v| v == "1");
     let bench = std::env::var("BV_BENCH").is_ok_and(|v| v == "1");
-    Some(Initial { path, recursive, bench })
+    let loupe = std::env::var("BV_LOUPE").ok().filter(|v| v == "fit" || v == "full");
+    Some(Initial { path, recursive, bench, loupe })
 }
 
 /// Prints a benchmark line from the front end to the terminal.
@@ -191,15 +202,21 @@ pub fn run() {
     let thumbs = Thumbs::new();
     thumbs.start_workers();
     let for_protocol = Arc::clone(&thumbs);
+    let previews = Previews::new(Arc::clone(&thumbs));
+    let previews_protocol = Arc::clone(&previews);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(thumbs)
+        .manage(previews)
         .manage(Arc::new(marks::Store::default()))
         .register_asynchronous_uri_scheme_protocol("thumb", move |_ctx, request, responder| {
             for_protocol.handle(request, responder);
         })
-        .invoke_handler(tauri::generate_handler![open_folder, set_visible, thumb_stats, initial_folder, report, folder_roots, list_folders, file_info, load_marks, save_mark])
+        .register_asynchronous_uri_scheme_protocol("preview", move |_ctx, request, responder| {
+            previews_protocol.handle(request, responder);
+        })
+        .invoke_handler(tauri::generate_handler![open_folder, set_visible, thumb_stats, initial_folder, report, folder_roots, list_folders, file_info, load_marks, save_mark, set_preview_wanted])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

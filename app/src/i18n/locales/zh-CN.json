@@ -26,6 +26,9 @@
     "openFailed": "无法打开文件夹：{{detail}}",
     "saveFailed": "保存标记失败：{{detail}}"
   },
+  "loupe": {
+    "fit": "适合窗口"
+  },
   "view": {
     "grid": "网格",
     "loupe": "单张",

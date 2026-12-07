@@ -27,6 +27,9 @@
     "openFailed": "Couldn't open folder: {{detail}}",
     "saveFailed": "Could not save marks: {{detail}}"
   },
+  "loupe": {
+    "fit": "Fit"
+  },
   "view": {
     "grid": "Grid",
     "loupe": "Loupe",

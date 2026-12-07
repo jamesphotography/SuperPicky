@@ -14,6 +14,7 @@ import { Workspace } from "./Workspace";
 import { FolderPanel } from "./panels/FolderPanel";
 import { GridPanel, NO_FILTER, type Counts, type Filter } from "./panels/GridPanel";
 import { InfoPanel } from "./panels/InfoPanel";
+import { Loupe, type Zoom } from "./Loupe";
 
 const IS_MAC = navigator.userAgent.includes("Mac");
 
@@ -31,6 +32,17 @@ export default function App() {
   const [selected, setSelected] = useState<number | null>(null);
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
   const [panels, setPanels] = useState(true);
+  const [view, setView] = useState<"grid" | "loupe">("grid");
+  const [zoom, setZoom] = useState<Zoom>("fit");
+  /** Bench: resolves when the loupe shows a given entry. */
+  const shownWaiter = useRef<{ idx: number; resolve: () => void } | null>(null);
+  const onLoupeShown = useCallback((idx: number) => {
+    const w = shownWaiter.current;
+    if (w && w.idx === idx) {
+      shownWaiter.current = null;
+      w.resolve();
+    }
+  }, []);
   const cols = useRef(1);
   const marksVersion = useMarksVersion();
   useEffect(() => setMarksErrorHandler((detail) => setError(t("error.saveFailed", { detail }))), [t]);
@@ -91,6 +103,10 @@ export default function App() {
       if (init) {
         benchMode.current = init.bench;
         setRecursive(init.recursive);
+        if (init.loupe) {
+          setView("loupe");
+          setZoom(init.loupe);
+        }
         void load(init.path, init.recursive);
       }
     });
@@ -119,6 +135,29 @@ export default function App() {
             `thumbs ${s.generated} (${(s.genMsTotal / Math.max(1, s.generated)).toFixed(1)} ms avg), ` +
             `cancelled ${s.cancelled}, failed ${s.failed}, hits ${s.cacheHits}, ${s.cacheMb.toFixed(0)} MB`,
         );
+      }
+      // Single-image view: flip through 30 frames, first as fast as each
+      // one appears (no prefetch benefit), then at a culling pace.
+      const list = folder.entries.map((_, i) => i).slice(0, 61);
+      const show = (idx: number) =>
+        new Promise<void>((resolve) => {
+          shownWaiter.current = { idx, resolve };
+          setSelected(idx);
+        });
+      setView("loupe");
+      await show(list[0]);
+      for (const [label, pause] of [["rapid", 0], ["paced 300 ms", 300]] as const) {
+        const ms: number[] = [];
+        const from = label === "rapid" ? 1 : 31;
+        for (let k = from; k < Math.min(list.length, from + 30); k++) {
+          if (pause) await new Promise((r) => setTimeout(r, pause));
+          const t0 = performance.now();
+          await show(list[k]);
+          ms.push(performance.now() - t0);
+        }
+        ms.sort((a, b) => a - b);
+        const q = (f: number) => ms[Math.min(ms.length - 1, Math.floor(f * ms.length))]?.toFixed(0);
+        await report(`loupe ${label}: ${ms.length} frames, p50 ${q(0.5)} / p95 ${q(0.95)} / max ${q(1)} ms`);
       }
       await report("bench done");
     })();
@@ -193,6 +232,18 @@ export default function App() {
         return;
       }
       if (items.length === 0) return;
+      const key = e.key.toLowerCase();
+      if (key === "g" || (key === "escape" && view === "loupe")) {
+        e.preventDefault();
+        setView("grid");
+        return;
+      }
+      if (key === "e" || (key === "enter" && view === "grid")) {
+        e.preventDefault();
+        if (selected === null) setSelected(items[0]);
+        setView("loupe");
+        return;
+      }
       const pos = Math.max(0, selectedPos);
       const move = (to: number) => {
         e.preventDefault();
@@ -201,8 +252,8 @@ export default function App() {
       switch (e.key) {
         case "ArrowLeft": return move(pos - 1);
         case "ArrowRight": return move(pos + 1);
-        case "ArrowUp": return move(pos - cols.current);
-        case "ArrowDown": return move(pos + cols.current);
+        case "ArrowUp": return view === "grid" ? move(pos - cols.current) : undefined;
+        case "ArrowDown": return view === "grid" ? move(pos + cols.current) : undefined;
         case "Home": return move(0);
         case "End": return move(items.length - 1);
       }
@@ -216,7 +267,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, pick]);
+  }, [items, selectedPos, selected, pick, view]);
 
   const entry = folder && selected !== null ? folder.entries[selected] : null;
 
@@ -232,11 +283,15 @@ export default function App() {
         </span>
         <SegmentedControl
           className="ml-4 w-72"
-          value="grid"
-          onChange={() => {}}
+          value={view}
+          onChange={(v) => {
+            if (v === "compare" || !folder) return;
+            if (v === "loupe" && selected === null && items.length > 0) setSelected(items[0]);
+            setView(v);
+          }}
           options={[
             { id: "grid", label: `${t("view.grid")} G`, icon: LayoutGrid },
-            { id: "loupe", label: `${t("view.loupe")} E`, icon: Square, disabled: true },
+            { id: "loupe", label: `${t("view.loupe")} E`, icon: Square, disabled: !folder },
             { id: "compare", label: `${t("view.compare")} C`, icon: Columns2, disabled: true },
           ]}
         />
@@ -293,7 +348,18 @@ export default function App() {
         showSides={panels}
         left={<FolderPanel current={folder?.root ?? null} onOpen={(p) => void load(p, recursive)} />}
         center={
-          folder ? (
+          folder && view === "loupe" ? (
+            <Loupe
+              generation={folder.generation}
+              entries={folder.entries}
+              items={items}
+              pos={selectedPos}
+              mark={selected !== null ? getMark(selected) : getMark(-1)}
+              zoom={zoom}
+              onZoom={setZoom}
+              onShown={onLoupeShown}
+            />
+          ) : folder ? (
             <GridPanel
               folder={folder}
               items={items}
@@ -308,6 +374,10 @@ export default function App() {
               selected={selected}
               selectedPos={selectedPos}
               onSelect={setSelected}
+              onOpen={(idx) => {
+                setSelected(idx);
+                setView("loupe");
+              }}
               onColumns={onColumns}
               marksVersion={marksVersion}
               onThumbLoaded={onThumbLoaded}
