@@ -1,11 +1,13 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-07
+> 最后更新：2026-12-07（XMP 读写完成并经用户在 Lightroom/DxO 验证）
 
 ---
 
-## 当前状态：M0 技术验证进行中（第 2 步完成，第 3 步待开始）
+## 当前状态：M1 进行中（Lightroom 式布局、XMP 读写已完成；下一步：单张视图）
+
+M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下方"以后再做"。
 
 | 步骤 | 内容 | 状态 |
 |---|---|---|
@@ -84,10 +86,10 @@
   - ExifTool 写的 Rating/Label/Pick/Rating=-1、SuperPicky 的中文色标、JPG 内嵌评分都能正确读入；
   - 写入后 ExifTool 读回正确，SuperPicky 的标题和说明保留，JPG 像素逐字节相同、EXIF 完好；
   - 2026 全库 12967 项读标记 226 ms（并行前 1448 ms），不影响首屏和 60 fps。
-- **还没在 Lightroom / DxO 里实际打开验证**——需要用户用 `samples/xmp-test/` 里的副本试：Lightroom 需"从文件读取元数据"，DxO 需开"与 XMP 同步元数据"。
+- 用户已在 Lightroom / DxO 中用 `samples/xmp-test/` 副本验证（Lightroom 需"从文件读取元数据"，DxO 需"从图像读取"或开同步）。
 - 已知：保存时会把 SuperPicky 的中文"蓝色"改写成英文"Blue"（用户选定写英文）。
 - 用户实测（2026-12-07）：Lightroom 读到星级、红/蓝色标、留用；DxO PhotoLab 10 在"从图像读取"后读到星级和红/黄/绿/蓝色标，读不到留用（DxO 不从 XMP 读旗标，预期内）。
-- 修复：Lightroom 不认 `xmp:Rating -1`，而 Birdsville 把它读成排除，用户再按 X 时被当成"没变化"跳过写入。现在每次按键都写，把旧写法改成 `xmpDM:pick -1`。待用户复测。
+- 修复：Lightroom 不认 `xmp:Rating -1`，而 Birdsville 把它读成排除，用户再按 X 时被当成"没变化"跳过写入。现在每次按键都写，把旧写法改成 `xmpDM:pick -1`。**用户复测：Lightroom 的排除已正常。**
 - DxO 开同步时会用自己的格式（XMP Core 5.5.0，元素形式）重写 sidecar，Birdsville 能正常读；两边都会写同一个文件，以最后写入的为准。
 
 ### 测试素材
@@ -117,19 +119,28 @@
 7. **界面与多语言**（详见 Design.md §2.3）：首发支持简体、繁体、英文；外观借鉴 RapidRAW，可直接复用其代码（注明来源），布局和快捷键沿用 Lightroom 习惯。M1 第 0 步先搭主题参数、布局骨架和 i18n 框架，再做功能。
 8. **开源**：AGPL-3.0-or-later，GitHub 公开仓库 `jamesphotography/birdsville`。git 作者用 GitHub noreply 邮箱（已写入本仓库的 git config）。
 9. 缩略图解码前检查 JPEG 头尺寸（防止恶意文件把内存撑爆）：baseline 上限 2 亿像素；渐进式和非交错式（第一段扫描分量少于图像分量，libjpeg 同样整图缓冲，判断见 `jpeg::buffers_whole_image`）上限 5000 万像素，并要求每 512 像素至少 1 字节数据、扫描次数 ≤ 100，且全局一次只解一张；缩放后的 RGB 缓冲区 ≤ 64 MB。
+10. **XMP 互通以 Lightroom Classic 为准**（2026-12-07 定案，字段见 Design.md §8）：Lightroom 星级、色标、留用、排除全通；DxO PhotoLab 只通星级和色标，旗标不管（DxO 不从 XMP 读）。**Bridge 不专门适配**：它只认 `Rating=-1` 为排除、不读 `xmpDM:pick`、默认色标名不同；为了不让 DxO 把 -1 读成 5 星，不写 -1。以后有需要再加"兼容 Bridge"设置。
+11. 单独的 JPG 把标记写进文件内（用户选择），RAW 写 sidecar；色标写英文；每次改动自动写入。
 
 ---
 
-## 下一步：M0 第 3 步 · 压力测试收尾
+## 下一步：M1 · 单张视图（Loupe，E 键）
 
-第 2 步已经用 1.4 万个文件测过滚动，剩下的是第 2 步没覆盖到的情况：
-1. **冷缓存 / 慢存储**：从 CFexpress 卡或 USB 读卡器打开（或请用户执行 `sudo purge` 清系统缓存后再测），看首屏时间和取消机制是否真起作用。
-2. **混合格式**：把 raw.pixls 样片（CR3/ARW/RAF/ORF/DNG）和 NEF 混在一个**副本**文件夹里测；确认 `-Fill.dng` 显示 "no preview"。
-3. **竖拍**：找一张 orientation≠1 的 RAW（可让用户拍一张，或从 raw.pixls 下载），验证 `orient()`。
-4. **纯 JPG 的 EXIF 方向还没读**（`Format::Jpeg` 的 `orientation` 总是 None），竖拍 JPG 会横着显示。可在 `lib.rs` 里解析 APP1 Exif 复用 tiff walker。
-5. 用户亲手用触控板快速滑动体验（自动测试是主线程设置 scrollTop，比真实滚动更保守）；检查 120 Hz。
-6. **M1 第 0 步：UI 基础 + Lightroom 式布局**——已完成，见下方"Lightroom 式布局"。——接入 Tailwind v4 和设计参数（CSS 变量），搭 Lightroom 式布局骨架（工具栏、网格、胶片条、侧栏），接入 react-i18next（zh-CN / zh-TW / en），HUD 改成开发者模式开关。先做 2–3 版界面草图给用户挑。
-7. 然后做 M1 功能：~~XMP 读写~~（已完成，待用户在 Lightroom/DxO 里验证）、单张视图（`preview://`，E 键）、磁盘缓存 + SQLite、CR3/RAF 的 EXIF、收藏夹和存储卡区块。
+用户已同意，新会话直接开始。设想（动手前可再确认细节）：
+1. **`preview://` 协议**：返回 RAW 内嵌的最大 JPEG（Z8/Z9 约 8256×5504），按需缩放到屏幕尺寸（决定 3：全尺寸解码约 73 ms，只在 100% 放大时用）。沿用 `thumb://` 的 generation、取消和失败返回 SVG 的做法；JPEG 炸弹防护同 `thumb.rs`。
+2. **视图切换**：G 网格 / E 单张；工具栏里已放好的 SegmentedControl 启用"单张"。双击格子进入单张。
+3. **单张内操作**：←/→ 翻页，预取前后各 1–2 张；Z 或空格在适合窗口与 100% 之间切换，100% 时可拖动、以点击位置为中心放大；0–5 / P / X / U / 6–9 照常（共用 `App.tsx` 的键盘处理和 `marks.ts`）。
+4. 底部胶片条（Lightroom 式）可以作为第二步。
+5. 验证：翻页延迟（BV_BENCH 加单张翻页计时）、100% 放大清晰度；截图只截 Birdsville 窗口。
+
+## 以后再做
+
+- M1：磁盘缓存 + SQLite、CR3/RAF 的 EXIF、目录树里的收藏夹和存储卡区块、对比视图（C）、XnView 式布局、外部软件修改 XMP 后自动重读、相机机内评分（NEF 内嵌 XMP 的 Rating）。
+- M0 第 3 步剩余压力测试：
+  1. 冷缓存 / 慢存储（读卡器，或请用户 `sudo purge` 后测）。
+  2. 混合格式：raw.pixls 样片和 NEF 混在**副本**文件夹里；确认 `-Fill.dng` 显示 "no preview"。
+  3. 竖拍：找 orientation≠1 的 RAW 验证 `orient()`。
+  4. 用户亲手用触控板快速滑动；检查 120 Hz。
 
 ## 待定问题
 
