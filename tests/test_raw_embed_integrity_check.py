@@ -152,18 +152,90 @@ class TestFingerprintComparison(unittest.TestCase):
 
         self.assertIsNotNone(compare_raw_fingerprints(fp, fp))
 
-    def test_sony_fixed_offsets_and_dimensions_must_not_change(self):
-        """索尼隐藏数据偏移、图像宽高任一变化都拒绝（沿用原设计的保守处理）。"""
+    def test_image_size_change_is_rejected(self):
+        """图像宽高变化 → 拒绝。"""
         path, tags = self._file("a.arw", b"H" * 100)
-        tags["SR2SubIFDOffset"] = 5000
         before = raw_layout_fingerprint(path, tags)
 
-        moved = dict(tags, SR2SubIFDOffset=5004)
-        self.assertEqual(compare_raw_fingerprints(before, raw_layout_fingerprint(path, moved)),
-                         "fixed offsets moved")
         resized = dict(tags, ImageWidth=5999)
         self.assertEqual(compare_raw_fingerprints(before, raw_layout_fingerprint(path, resized)),
                          "image size changed")
+
+    # ---- 索尼 ARW（#172 yblpoi 报告：写本体 100% 回退边车）-------------------
+    # exiftool 改写 ARW 时 SR2SubIFD 会被解密、重写、再用原密钥加密，偏移与长度都变；
+    # 只有解码后的内容不变。旧判据要求 SR2SubIFDOffset 不变，于是 ARW 永远回退。
+    # Sony ARW (#172): exiftool decrypts, rewrites and re-encrypts SR2SubIFD, so
+    # its offset and length change and only the decoded values stay equal.
+
+    _SR2 = {"BlackLevel": "512 512 512 512", "WB_RGGBLevels": "2430 1024 1024 1667",
+            "WhiteLevel": "16383 16383 16383"}
+
+    def test_sony_sr2_moved_but_same_content_is_safe(self):
+        """**#172 核心**：SR2SubIFD 偏移挪了、解码内容一致 → 安全，写进本体。"""
+        path, tags = self._file("a.arw", b"H" * 100)
+        before = raw_layout_fingerprint(path, dict(tags, SR2SubIFDOffset=65866), dict(self._SR2))
+        after = raw_layout_fingerprint(path, dict(tags, SR2SubIFDOffset=80348), dict(self._SR2))
+
+        self.assertIsNone(compare_raw_fingerprints(before, after))
+
+    def test_sony_sr2_content_changed_is_rejected(self):
+        """SR2 里的黑电平/白平衡等解码值变了 → 拒绝（相机校准数据被改坏）。"""
+        path, tags = self._file("a.arw", b"H" * 100)
+        before = raw_layout_fingerprint(path, dict(tags, SR2SubIFDOffset=5000), dict(self._SR2))
+        broken = dict(self._SR2, BlackLevel="0 0 0 0")
+        after = raw_layout_fingerprint(path, dict(tags, SR2SubIFDOffset=5000), broken)
+
+        self.assertEqual(compare_raw_fingerprints(before, after), "SR2 data changed")
+
+    def test_sony_sr2_unreadable_is_not_safe(self):
+        """文件有 SR2 但解码值读不到（None / 空）→ 无法确认，回退。"""
+        path, tags = self._file("a.arw", b"H" * 100)
+        before = raw_layout_fingerprint(path, dict(tags, SR2SubIFDOffset=5000), dict(self._SR2))
+        for unreadable in (None, {}):
+            after = raw_layout_fingerprint(path, dict(tags, SR2SubIFDOffset=5004), unreadable)
+            self.assertEqual(compare_raw_fingerprints(before, after), "SR2 data unreadable")
+
+    def test_sony_sr2_disappearing_is_rejected(self):
+        """写入后 SR2 整个不见了 → 拒绝。"""
+        path, tags = self._file("a.arw", b"H" * 100)
+        before = raw_layout_fingerprint(path, dict(tags, SR2SubIFDOffset=5000), dict(self._SR2))
+        after = raw_layout_fingerprint(path, dict(tags), None)
+
+        self.assertEqual(compare_raw_fingerprints(before, after), "SR2 data differ")
+
+    def test_sony_hidden_data_is_verified_by_bytes(self):
+        """
+        HiddenData 被 exiftool 原样拷到文件末尾：位置挪了、字节不变 → 安全；字节变了 → 拒绝。
+        exiftool copies HiddenData verbatim to the end: moved + same bytes is safe.
+        """
+        hidden = b"\x55\x26\x11\x05\x00" + b"S" * 300
+        path_a, tags_a = self._file("a.arw", b"H" * 100)
+        with open(path_a, "ab") as handle:
+            at_a = handle.tell()
+            handle.write(hidden)
+        path_b, tags_b = self._file("b.arw", b"H" * 700)
+        with open(path_b, "ab") as handle:
+            at_b = handle.tell()
+            handle.write(hidden)
+        tags_a.update(HiddenDataOffset=at_a, HiddenDataLength=len(hidden))
+        tags_b.update(HiddenDataOffset=at_b, HiddenDataLength=len(hidden))
+        before = raw_layout_fingerprint(path_a, tags_a)
+
+        self.assertIn("HiddenDataOffset", before["blocks"])
+        self.assertIsNone(compare_raw_fingerprints(before, raw_layout_fingerprint(path_b, tags_b)))
+
+        with open(path_b, "r+b") as handle:
+            handle.seek(at_b + 10)
+            handle.write(b"X")
+        self.assertEqual(compare_raw_fingerprints(before, raw_layout_fingerprint(path_b, tags_b)),
+                         "HiddenDataOffset content changed")
+
+    def test_sony_hidden_data_without_length_is_not_safe(self):
+        """只有 HiddenDataOffset、没有长度 → 无法校验其内容，回退（不能静默跳过）。"""
+        path, tags = self._file("a.arw", b"H" * 100)
+        fp = raw_layout_fingerprint(path, dict(tags, HiddenDataOffset=50))
+
+        self.assertEqual(compare_raw_fingerprints(fp, fp), "HiddenDataOffset unreadable")
 
     def test_unreadable_layout_is_not_safe(self):
         """读不到布局（exiftool 超时/失败）→ 回退。"""
@@ -242,6 +314,49 @@ class TestAutoWritePath(unittest.TestCase):
         self.assertEqual(manager.drain_raw_embed_fallbacks(), [])
         self.assertEqual([n for n in os.listdir(self.dir) if n != "DSC_0001.NEF"], [],
                          "临时副本没有清理")
+
+    def _sony_manager(self, sr2_after: dict):
+        """
+        索尼替身：布局里带 SR2SubIFDOffset（随元数据后挪而变），SR2 解码值原文件固定、
+        副本返回 sr2_after。用来模拟 exiftool 重写并重新加密 SR2SubIFD。
+        Sony stand-in: SR2SubIFDOffset moves with the metadata; the copy's
+        decoded SR2 values are sr2_after.
+        """
+        manager = self._manager()
+        plain_layout = manager._read_raw_layout_tags
+        sr2_before = {"BlackLevel": "512 512 512 512", "WhiteLevel": "16383"}
+
+        def sony_layout(path):
+            tags = plain_layout(path)
+            tags["SR2SubIFDOffset"] = tags["StripOffsets"] - 20
+            return tags
+
+        manager._read_raw_layout_tags = sony_layout
+        manager._read_raw_sr2_tags = (
+            lambda path: dict(sr2_before) if path == self.nef else dict(sr2_after))
+        return manager, sr2_before
+
+    def test_sony_arw_with_moved_sr2_is_written_in_place(self):
+        """**#172**：ARW 的 SR2 偏移挪了但解码值一致 → 写进本体，不再 100% 回退边车。"""
+        manager, sr2 = self._sony_manager({"BlackLevel": "512 512 512 512", "WhiteLevel": "16383"})
+
+        self.assertTrue(manager._write_metadata_arw(self._item()))
+
+        with open(self.nef, "rb") as handle:
+            self.assertTrue(handle.read().startswith(b"META"))
+        self.assertFalse(os.path.exists(self.sidecar))
+        self.assertEqual(manager.drain_raw_embed_fallbacks(), [])
+
+    def test_sony_arw_with_changed_sr2_falls_back(self):
+        """SR2 解码值被改了 → 原文件不动，回退边车并记录原因。"""
+        manager, _ = self._sony_manager({"BlackLevel": "0 0 0 0", "WhiteLevel": "16383"})
+
+        self.assertTrue(manager._write_metadata_arw(self._item()))
+
+        with open(self.nef, "rb") as handle:
+            self.assertEqual(handle.read(), self.data, "原文件被改动了")
+        self.assertEqual(self.sidecar_writes, [self.nef])
+        self.assertIn("SR2 data changed", manager.drain_raw_embed_fallbacks()[0][1])
 
     def test_damaged_copy_falls_back_and_is_recorded(self):
         """副本 RAW 数据被改坏 → 原文件保持原样，写边车，并记录原因供日志汇总。"""
