@@ -1,18 +1,18 @@
 {
-  "version": "13.55",
+  "version": "13.66",
   "source": "https://exiftool.org/",
   "release_type": "production",
-  "synced_at": "2026-05-10T10:07:12+00:00",
+  "synced_at": "2026-12-07T13:59:09+00:00",
   "assets": [
     {
       "name": "perl_distribution",
-      "url": "https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.55.tar.gz/download",
-      "sha256": "5f4c81d34ad406538c2871ad72dbfceb5d9b412b2f16cbbeb4d712d270846667"
+      "url": "https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.66.tar.gz/download",
+      "sha256": "be9c8de50a16c122b19737d3793db9c4b8846aaaa6443f75ad358e3b405e3acc"
     },
     {
       "name": "windows_64_executable",
-      "url": "https://sourceforge.net/projects/exiftool/files/exiftool-13.55_64.zip/download",
-      "sha256": "9fadaf5221dcb07a5d018e21c8529e257917d2fad1fdfc8e64855c4fb73293df"
+      "url": "https://sourceforge.net/projects/exiftool/files/exiftool-13.66_64.zip/download",
+      "sha256": "b9c8cefa6884698f645bca9f676596c9f06840b25261f43f32dd2b823856788c"
     }
   ]
 }
