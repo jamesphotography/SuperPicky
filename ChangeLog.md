@@ -1,3 +1,36 @@
+# SuperPicky 4.6.5 RC10
+
+**What's new since RC9:**
+
+- **"Write inside RAW" now works for Sony ARW.** With this option on, every ARW quietly fell back to an
+  .xmp sidecar, yet still paid for the attempt (about 1 second per photo on Windows, spent while the
+  last ratings are being written). The safety check expected two Sony-specific data locations to stay
+  put, but ExifTool always moves them when it rewrites the file. The check now compares their contents
+  instead, which is what actually must not change. Tested on a Sony A1 file: the image data, white
+  balance and black levels read back identical. Thanks @yblpoi for the measurements. (#172)
+- **ExifTool updated to 13.66** (from 13.55). Includes ExifTool's own fix for ARW files it has written
+  not opening correctly in Sony Imaging Edge, and a fix for a possible hang of the background ExifTool
+  process.
+- **Console text no longer turns centered** after culling a folder and then switching to another one. (#175)
+- This test build has no CUDA 13 installer; RTX 50 users can use the CPU or CUDA 11.8 build.
+
+---
+
+# SuperPicky 4.6.5 RC10（中文）
+
+**相比 RC9 的变化：**
+
+- **索尼 ARW 现在可以「写入 RAW 本体」了。** 以前打开这个选项后，ARW 每一张都会悄悄改写成 .xmp 边车文件，
+  却仍然要白白付出尝试的时间（Windows 上每张约 1 秒，集中在选片最后写星级的阶段）。原因是安全校验要求两处
+  索尼专有数据的位置写入前后不变，而 ExifTool 改写文件时一定会挪动它们。现在改为比对这两处的内容——这才是
+  真正不能变的东西。用 Sony A1 实拍文件验证：写入后图像数据、白平衡、黑电平完全一致。感谢 @yblpoi 的实测。（#172）
+- **ExifTool 升级到 13.66**（原 13.55），包含 ExifTool 官方修复的「写过的 ARW 在 Sony Imaging Edge 中
+  打开不正常」问题，以及后台 ExifTool 进程可能卡住的问题。
+- **选完一个目录再换到另一个目录后，控制台文字不再变成居中。**（#175）
+- 本测试版不提供 CUDA 13 安装包，RTX 50 显卡请用 CPU 版或 CUDA 11.8 版。
+
+---
+
 # SuperPicky 4.6.5 RC9
 
 **What's new since RC8:**
