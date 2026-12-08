@@ -117,7 +117,17 @@ def replace_keyword_in_list(
 #   - CR3 没有那些偏移标签，只剩 FileSize 文本，文件大小跨过 MB 取整边界的少数
 #     照片被判「结构变了」→ 同一批里只有部分照片冒出 .xmp（#165 现象）。
 # 改为校验真正不能变的东西：每个数据块（RAW 图像数据、内嵌预览、缩略图、CR3 的
-# mdat）的长度与字节内容；图像宽高；以及索尼 ARW 没有长度可配对的两个偏移量。
+# mdat、索尼 HiddenData）的长度与字节内容；图像宽高；索尼 SR2 的解码内容。
+#
+# 索尼 ARW（#172，yblpoi 报告并实测 97/97 回退）：#165 曾要求 HiddenDataOffset /
+# SR2SubIFDOffset 写入前后不变，但 exiftool 的写法决定了它们必然会动——
+#   - HiddenData 被原样拷贝到新文件末尾（WriteExif.pl「write Sony HiddenData」），
+#     位置变、字节不变，且有 HiddenDataLength 可配对 → 按数据块比字节；
+#   - SR2SubIFD 被解密、重写目录、再用原密钥加密（WriteExif.pl「recrypt SR2」），
+#     偏移与长度都变，只有解码后的值（黑电平、白平衡、校正参数）不变 → 比解码值。
+# 于是 ARW 永远回退边车，还白付每张约 1 秒的复制+写入开销。Sony A1 实测：写入后
+# SR2 解码 23 项全等、LibRaw 解出的原始像素一致。另：exiftool 13.61 才修好「写过的
+# ARW 在 Sony Imaging Edge 中不兼容」，本校验放开 ARW 以随包 13.66 为前提。
 #
 # The auto path copies the RAW, writes the copy, verifies it and only then
 # atomically replaces the original. The old check demanded identical block
@@ -126,29 +136,39 @@ def replace_keyword_in_list(
 # formats always fell back to a sidecar; CR3 has no such offsets, leaving only
 # the rounded size, so photos whose size crossed an MB boundary fell back at
 # random (#165). We now verify what must not change: the length and bytes of
-# every data block, the image dimensions, and the two Sony offsets that have
-# no length to pair with.
+# every data block (Sony HiddenData included), the image dimensions, and the
+# decoded Sony SR2 values. Sony ARW (#172): #165 still required the HiddenData
+# and SR2SubIFD offsets to stay put, but exiftool copies HiddenData verbatim to
+# the end of the file and decrypts / rewrites / re-encrypts SR2SubIFD, so both
+# always move and every ARW fell back. Relies on the bundled exiftool >= 13.61
+# (Sony Imaging Edge compatibility fix for written ARW files).
 # ---------------------------------------------------------------------------
 
 # 成对的（偏移量, 长度）标签：按偏移+长度读出字节做哈希。CR3 的 mdat 用
-# MediaDataOffset/MediaDataSize。
+# MediaDataOffset/MediaDataSize；索尼隐藏数据用 HiddenDataOffset/HiddenDataLength。
 # (offset, length) tag pairs whose bytes are hashed; CR3's mdat uses
-# MediaDataOffset/MediaDataSize.
+# MediaDataOffset/MediaDataSize, Sony hidden data HiddenDataOffset/Length.
 RAW_DATA_BLOCK_TAGS: Tuple[Tuple[str, str], ...] = (
     ('StripOffsets', 'StripByteCounts'),
     ('PreviewImageStart', 'PreviewImageLength'),
     ('JpgFromRawStart', 'JpgFromRawLength'),
     ('ThumbnailOffset', 'ThumbnailLength'),
     ('MediaDataOffset', 'MediaDataSize'),
+    ('HiddenDataOffset', 'HiddenDataLength'),
 )
-# 没有长度可配对、必须保持原值的偏移量（索尼 ARW 的加密/隐藏数据，沿用原设计的保守处理）。
-# Offsets without a length to pair with that must stay put (Sony ARW hidden /
-# SR2 data — kept as conservative as the original design).
-RAW_FIXED_OFFSET_TAGS: Tuple[str, ...] = ('HiddenDataOffset', 'SR2SubIFDOffset')
+# 出现了偏移却读不到长度时必须按「无法校验」处理的数据块（不能静默跳过）。
+# 只对 HiddenData 这样做：其他块在某些格式里本就可能缺长度，收紧会造成新的回退。
+# Blocks whose offset without a length means "cannot verify" rather than
+# "skip"; limited to HiddenData so other formats see no new fallbacks.
+RAW_STRICT_BLOCK_TAGS: Tuple[str, ...] = ('HiddenDataOffset',)
+# 文件含索尼 SR2 加密区的标志；它的内容由 SR2SubIFD 解码值校验，偏移本身不比。
+# Marks a file carrying a Sony SR2 block; its decoded values are compared, not
+# the offset itself.
+RAW_SR2_MARKER_TAG = 'SR2SubIFDOffset'
 RAW_DIMENSION_TAGS: Tuple[str, ...] = ('ImageWidth', 'ImageHeight')
 RAW_LAYOUT_TAGS: Tuple[str, ...] = tuple(
     [t for pair in RAW_DATA_BLOCK_TAGS for t in pair]
-    + list(RAW_FIXED_OFFSET_TAGS) + list(RAW_DIMENSION_TAGS)
+    + [RAW_SR2_MARKER_TAG] + list(RAW_DIMENSION_TAGS)
 )
 
 
@@ -210,27 +230,42 @@ def _hash_byte_ranges(file_path: str, ranges: List[Tuple[int, int]]) -> Optional
         return None
 
 
-def raw_layout_fingerprint(file_path: str, tags: Dict[str, Any]) -> Dict[str, Any]:
+def raw_layout_fingerprint(file_path: str, tags: Dict[str, Any],
+                           sr2_tags: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """
     由 exiftool 读出的布局标签，计算一份与「数据块位置」无关的 RAW 指纹。
 
     参数:
     file_path (str): RAW 文件路径（读取数据块字节用）
     tags (Dict[str, Any]): ``exiftool -n -json`` 读出的 RAW_LAYOUT_TAGS
+    sr2_tags (Optional[Dict[str, Any]]): 索尼 SR2SubIFD 的解码值（标签名 → 值）；
+        文件不含 SR2 时忽略；含 SR2 却传 None / 空时，比较按「读不到」回退
 
     返回:
     Dict[str, Any]: {'blocks': {偏移标签: (长度元组, 摘要或 None)},
-                     'fixed': {标签: 值}, 'dims': {标签: 值}}。
+                     'sr2_present': bool, 'sr2': {标签: 值} 或 None,
+                     'dims': {标签: 值}}。
                      某块区间越界/读不全时摘要为 None，比较时按「无法确认」处理。
 
     Build a position-independent fingerprint of a RAW: each data block's
-    lengths and byte digest (None when unreadable), the fixed Sony offsets and
-    the image dimensions.
+    lengths and byte digest (None when unreadable), whether a Sony SR2 block
+    exists plus its decoded values, and the image dimensions.
+
+    Parameters:
+    file_path (str): RAW path, used to read the data-block bytes.
+    tags (Dict[str, Any]): RAW_LAYOUT_TAGS as read with ``exiftool -n -json``.
+    sr2_tags (Optional[Dict[str, Any]]): Decoded Sony SR2SubIFD values; ignored
+        when the file has no SR2 block, treated as unreadable when missing.
     """
     blocks: Dict[str, Tuple[Tuple[int, ...], Optional[str]]] = {}
     for off_tag, len_tag in RAW_DATA_BLOCK_TAGS:
         offsets = _as_int_list(tags.get(off_tag))
         lengths = _as_int_list(tags.get(len_tag))
+        if offsets and not lengths and off_tag in RAW_STRICT_BLOCK_TAGS:
+            # 有数据块却量不出长度：无法校验，按「读不到」处理而不是跳过
+            # A block we cannot size cannot be verified: unreadable, not skipped
+            blocks[off_tag] = ((), None)
+            continue
         if not offsets or not lengths:
             continue
         if len(offsets) != len(lengths):
@@ -238,9 +273,11 @@ def raw_layout_fingerprint(file_path: str, tags: Dict[str, Any]) -> Dict[str, An
             continue
         digest = _hash_byte_ranges(file_path, list(zip(offsets, lengths)))
         blocks[off_tag] = (tuple(lengths), digest)
+    sr2_present = tags.get(RAW_SR2_MARKER_TAG) is not None
     return {
         'blocks': blocks,
-        'fixed': {t: tags.get(t) for t in RAW_FIXED_OFFSET_TAGS if tags.get(t) is not None},
+        'sr2_present': sr2_present,
+        'sr2': dict(sr2_tags) if (sr2_present and sr2_tags) else None,
         'dims': {t: tags.get(t) for t in RAW_DIMENSION_TAGS if tags.get(t) is not None},
     }
 
@@ -277,8 +314,16 @@ def compare_raw_fingerprints(before: Optional[Dict[str, Any]],
             return f"{tag} unreadable"
         if b_len != a_len or b_digest != a_digest:
             return f"{tag} content changed"
-    if (before.get('fixed') or {}) != (after.get('fixed') or {}):
-        return "fixed offsets moved"
+    # 索尼 SR2：只比解码值，偏移/长度被 exiftool 重写加密时必然变化（#172）
+    # Sony SR2: compare decoded values only; exiftool re-encrypts it, so its
+    # offset and length always change (#172)
+    if before.get('sr2_present') or after.get('sr2_present'):
+        if bool(before.get('sr2_present')) != bool(after.get('sr2_present')):
+            return "SR2 data differ"
+        if not before.get('sr2') or not after.get('sr2'):
+            return "SR2 data unreadable"
+        if before['sr2'] != after['sr2']:
+            return "SR2 data changed"
     if (before.get('dims') or {}) != (after.get('dims') or {}):
         return "image size changed"
     return None
@@ -1060,7 +1105,11 @@ class ExifToolManager:
         tags = self._read_raw_layout_tags(file_path)
         if tags is None:
             return None
-        return raw_layout_fingerprint(file_path, tags)
+        # 只有索尼 SR2 文件才多读一次（其他格式不增加开销）；读不到时传 None，比较时回退
+        # Only Sony SR2 files pay for the extra read; None makes the comparison fall back
+        sr2 = (self._read_raw_sr2_tags(file_path)
+               if tags.get(RAW_SR2_MARKER_TAG) is not None else None)
+        return raw_layout_fingerprint(file_path, tags, sr2)
 
     def _record_raw_embed_fallback(self, file_path: str, reason: str) -> None:
         """
@@ -1298,36 +1347,88 @@ class ExifToolManager:
         tags = list(RAW_LAYOUT_TAGS)
         args = ['-json', '-n'] + [f'-{t}' for t in tags] + [file_path]
         try:
-            output_bytes = self._send_command(args, timeout=10)
-            if not output_bytes.strip():
+            info = self._query_first_json(args)
+            if info is None:
                 return None
-            
-            import json
-            # 解码并提取 JSON 内容 (去掉 {ready})
-            decoded = None
-            for encoding in ['utf-8', 'gbk', 'gb2312', 'latin-1']:
-                try:
-                    raw_decoded = output_bytes.decode(encoding)
-                    # 提取 JSON 数组部分 [...]
-                    import re
-                    match = re.search(r'\[.*\]', raw_decoded, re.DOTALL)
-                    if match:
-                        decoded = match.group(0)
-                        break
-                except UnicodeDecodeError:
-                    continue
-            
-            if decoded is None:
-                return None
-                
-            data = json.loads(decoded)
-            if not data:
-                return None
-            info = data[0]
             return {t: info.get(t) for t in tags}
         except Exception as e:
             print(f"⚠️ [ExifTool] RAW layout read failed: {e}")
             return None
+
+    def _read_raw_sr2_tags(self, file_path: str) -> Optional[Dict[str, Any]]:
+        """
+        读取索尼 SR2SubIFD 解码后的值（黑电平、白平衡、校正参数等），供写本体前后比对（#172）。
+
+        exiftool 读取时自动解密 SR2；写入时会重写并用原密钥重新加密，所以加密字节与偏移
+        都会变，只有这些解码值必须保持不变。名字含 Offset 的标签（若有）不参与比较。
+
+        参数:
+        file_path (str): ARW 文件路径
+
+        返回:
+        Optional[Dict[str, Any]]: 标签名（去掉 ``SR2SubIFD:`` 前缀）→ 数值；读不到时 None
+
+        Read the decoded Sony SR2SubIFD values (black level, white balance,
+        correction parameters) for the before/after comparison (#172). exiftool
+        decrypts SR2 on read and re-encrypts it on write, so only these decoded
+        values must stay equal. Tags named *Offset* (if any) are skipped.
+
+        Parameters:
+        file_path (str): The ARW path.
+
+        Return:
+        Optional[Dict[str, Any]]: Tag (without ``SR2SubIFD:``) to value, or None.
+        """
+        args = ['-json', '-n', '-G1', '-SR2SubIFD:all', file_path]
+        try:
+            info = self._query_first_json(args)
+        except Exception as e:
+            print(f"⚠️ [ExifTool] Sony SR2 read failed: {e}")
+            return None
+        if info is None:
+            return None
+        prefix = 'SR2SubIFD:'
+        values = {k[len(prefix):]: v for k, v in info.items()
+                  if k.startswith(prefix) and 'Offset' not in k}
+        return values or None
+
+    def _query_first_json(self, args: List[str]) -> Optional[Dict[str, Any]]:
+        """
+        经 read 常驻进程执行一条 ``-json`` 查询，返回第一个文件的结果字典。
+
+        参数:
+        args (List[str]): exiftool 参数（须含 ``-json`` 与文件路径）
+
+        返回:
+        Optional[Dict[str, Any]]: 第一个文件的标签字典；无输出或解析不到 JSON 时 None
+
+        异常:
+        exiftool 通信失败或 JSON 解析失败时抛出，由调用方记录组件名后处理。
+
+        Run one ``-json`` query through the resident read process and return
+        the first file's dict; None when there is no output or no JSON. Raises
+        on process or JSON errors so the caller can log its own component name.
+        """
+        import json
+        import re
+        output_bytes = self._send_command(args, timeout=10)
+        if not output_bytes.strip():
+            return None
+        # 解码并提取 JSON 数组部分 [...]（去掉 {ready}）
+        # Decode and keep only the JSON array (drop the {ready} marker)
+        decoded = None
+        for encoding in ['utf-8', 'gbk', 'gb2312', 'latin-1']:
+            try:
+                match = re.search(r'\[.*\]', output_bytes.decode(encoding), re.DOTALL)
+            except UnicodeDecodeError:
+                continue
+            if match:
+                decoded = match.group(0)
+                break
+        if decoded is None:
+            return None
+        data = json.loads(decoded)
+        return data[0] if data else None
 
     @staticmethod
     def _is_sidecar_raw(file_path: str) -> bool:

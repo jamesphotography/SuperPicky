@@ -33,9 +33,10 @@ from PySide6.QtCore import (
     Qt, Signal, QObject, Slot, QTimer, QPropertyAnimation, QEasingCurve, QMimeData,
     QThread, QStandardPaths, QSize, QRect, QEvent,
 )
-from PySide6.QtGui import QFont, QPixmap, QIcon, QAction, QTextCursor, QColor, QDragEnterEvent, QDropEvent, QKeySequence
+from PySide6.QtGui import QFont, QPixmap, QIcon, QAction, QColor, QDragEnterEvent, QDropEvent, QKeySequence
 
 from ui.geometry_utils import clamp_rect_to_available
+from ui.log_console import append_console_html
 
 from tools.i18n import get_i18n, set_primary_language
 from advanced_config import get_advanced_config
@@ -5414,13 +5415,12 @@ class SuperPickyMainWindow(QMainWindow):
 
         print(message)
 
-        cursor = self.log_text.textCursor()
-        cursor.movePosition(QTextCursor.MoveOperation.End)
-        cursor.insertHtml(
-            self._log_line_html(message, tag, datetime.now().strftime("%H:%M:%S"))
+        # 统一入口：不继承上一段（如完成报告收尾线）的居中格式（issue #175）
+        # Shared entry: never inherit a centered last block (issue #175).
+        append_console_html(
+            self.log_text,
+            self._log_line_html(message, tag, datetime.now().strftime("%H:%M:%S")),
         )
-        self.log_text.setTextCursor(cursor)
-        self.log_text.ensureCursorVisible()
 
     def _restore_console_from_log(self, directory: str) -> bool:
         """
@@ -5487,11 +5487,7 @@ class SuperPickyMainWindow(QMainWindow):
             self._log_line_html(self.i18n.t("logs.replay_footer", total=result.total), "muted", "")
         )
 
-        cursor = self.log_text.textCursor()
-        cursor.movePosition(QTextCursor.MoveOperation.End)
-        cursor.insertHtml("".join(fragments))
-        self.log_text.setTextCursor(cursor)
-        self.log_text.ensureCursorVisible()
+        append_console_html(self.log_text, "".join(fragments))
         return True
 
     def _replay_summary_line(self, log_path: str) -> str:
@@ -5732,12 +5728,11 @@ class SuperPickyMainWindow(QMainWindow):
 
         center_bottom = f'<div align="left" style="color:{accent}">{esc(t("help.ready"))}</div>'
 
-        cursor = self.log_text.textCursor()
-        cursor.movePosition(QTextCursor.MoveOperation.End)
-        cursor.insertHtml(center_top + '<div>&nbsp;</div>' + left_block
-                          + '<div>&nbsp;</div>' + center_bottom + '<br>')
-        self.log_text.setTextCursor(cursor)
-        self.log_text.ensureCursorVisible()
+        append_console_html(
+            self.log_text,
+            center_top + '<div>&nbsp;</div>' + left_block
+            + '<div>&nbsp;</div>' + center_bottom + '<br>',
+        )
 
     def _show_statistics_report(self, stats):
         """统计报告(HTML 渲染:评级用星/冠 SVG、飞版/精焦用对应 SVG、鸟种红色)"""
@@ -5850,11 +5845,7 @@ class SuperPickyMainWindow(QMainWindow):
         body = '<div align="left">' + '<br>'.join(rows) + '</div>'
         tail = f'<div align="center" style="color:{sec}">{line}</div>'
 
-        cursor = self.log_text.textCursor()
-        cursor.movePosition(QTextCursor.MoveOperation.End)
-        cursor.insertHtml(head + '<div>&nbsp;</div>' + body + tail + '<br>')
-        self.log_text.setTextCursor(cursor)
-        self.log_text.ensureCursorVisible()
+        append_console_html(self.log_text, head + '<div>&nbsp;</div>' + body + tail + '<br>')
 
     def _show_lightroom_guide(self):
         """显示 Lightroom 指南"""
