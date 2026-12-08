@@ -1,15 +1,19 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { open as pickDirDialog } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  CheckCircle2,
   ChevronRight,
   Clapperboard,
   Copy,
   Download,
   FileText,
   Folder,
+  FolderInput,
   FolderOpen,
   FolderPlus,
   HardDrive,
@@ -29,17 +33,30 @@ import {
   drivesStartup,
   existingDirs,
   folderAffectedBatches,
+  folderCopyAndVerify,
   folderCreate,
   folderDeletePermanently,
   folderFileCount,
+  folderMoveCancel,
+  folderMovePreflight,
+  folderMoveSameVolume,
+  folderRemoveVerifiedSources,
   folderRename,
   folderRoots,
   folderTrash,
   listFolders,
   reveal,
+  type CardInfo,
+  type ConflictPolicy,
+  type FolderConflictStrategy,
+  type FolderCopyVerifyReport,
   type FolderKind,
+  type FolderMovePreflight,
+  type FolderMoveProgress,
   type FolderNode,
+  type VerifiedEntry,
 } from "../api";
+import { formatBytes } from "../ingest";
 import { driveRootOf, formatSpeed, initDrives, isSlow, LIST_SLOW_MBPS, registerRoots, tier, useDrive, within } from "../drives";
 import {
   addFavorite,
@@ -47,12 +64,21 @@ import {
   moveFavorite,
   removeFavorite,
   renameFavoritePrefix,
+  replacePathPrefix,
   useFavorites,
 } from "../favorites";
 import { flushMarks } from "../marks";
 import { renameRecentPrefix } from "../recent";
+import { removeRecursivePrefix, renameRecursivePrefix } from "../recursivePrefs";
+import {
+  isFolderCompleted,
+  removeCompletedPrefix,
+  renameCompletedPrefix,
+  toggleFolderCompleted,
+  useCompletedFolders,
+} from "../completedFolders";
 import { resolveStagingDir } from "../sendto";
-import { Button, ContextMenu } from "../ui";
+import { Button, ContextMenu, ErrorBanner } from "../ui";
 import { DialogShell } from "../FileOpsDialogs";
 import { useAgo } from "../Welcome";
 
@@ -78,6 +104,7 @@ const DRIVE_KINDS: ReadonlySet<FolderKind> = new Set(["system", "volume", "netwo
 const isDrive = (n: FolderNode) => !!n.kind && DRIVE_KINDS.has(n.kind);
 
 export const DRAG_MIME = "application/x-birdsville-indices";
+export const FOLDER_DRAG_MIME = "application/x-birdsville-folder";
 
 interface Props {
   /** Show hidden folders (setting). */
@@ -88,6 +115,10 @@ interface Props {
   current: string | null;
   /** Bumped after photo move/copy/delete so expanded folders refresh counts. */
   treeVersion?: number;
+  /** Detected camera/drone storage cards. */
+  cards?: CardInfo[];
+  onIngestCard?: (path: string) => void;
+  onEjectCard?: (path: string) => void;
   onOpen: (path: string) => void;
   onFolderRenamed?: (oldPath: string, newPath: string) => void;
   onFolderDeleted?: (deletedPath: string) => void;
@@ -98,13 +129,31 @@ type FolderDialog =
   | { kind: "new"; parent: string }
   | { kind: "rename"; path: string; currentName: string; batches: string[] }
   | { kind: "trash"; path: string; name: string; batches: string[] }
-  | { kind: "permDelete"; path: string; name: string; fileCount: number; error: string };
+  | {
+      kind: "permDelete";
+      path: string;
+      name: string;
+      fileCount: number;
+      error: string;
+      movedTo?: string;
+      destParent?: string;
+      verified?: VerifiedEntry[];
+      skippedFiles?: number;
+    }
+  | { kind: "moveConfirm"; preflight: FolderMovePreflight; destParent: string; batches: string[]; strategy: FolderConflictStrategy; filePolicy: ConflictPolicy }
+  | { kind: "moveProgress"; src: string; dest: string; destParent: string; progress: FolderMoveProgress | null; cancelling: boolean }
+  | { kind: "moveVerifyDelete"; report: FolderCopyVerifyReport; destParent: string }
+  | { kind: "moveMergePartial"; src: string; dest: string; movedFiles: number; skippedFiles: number }
+  | { kind: "moveError"; message: string };
 
 export function FolderPanel({
   showHidden,
   driveSpeed,
   current,
   treeVersion = 0,
+  cards = [],
+  onIngestCard,
+  onEjectCard,
   onOpen,
   onFolderRenamed,
   onFolderDeleted,
@@ -114,7 +163,9 @@ export function FolderPanel({
   const [roots, setRoots] = useState<FolderNode[]>([]);
   const [children, setChildren] = useState<Map<string, FolderNode[]>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [onlyUnfinished, setOnlyUnfinished] = useState(false);
   const favorites = useFavorites();
+  const completedFolders = useCompletedFolders();
   const [favAvail, setFavAvail] = useState<boolean[]>([]);
   const [ctx, setCtx] = useState<{
     x: number;
@@ -129,11 +180,29 @@ export function FolderPanel({
   const [inputVal, setInputVal] = useState("");
   const [opErr, setOpErr] = useState<string | null>(null);
   const [dragTarget, setDragTarget] = useState<{ path: string; copy: boolean } | null>(null);
+  const [draggingFolder, setDraggingFolder] = useState<string | null>(null);
 
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
   const rootsRef = useRef(roots);
   rootsRef.current = roots;
+  const draggingFolderRef = useRef<string | null>(null);
+  const hoverExpandTimer = useRef<{ path: string; id: number } | null>(null);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    void listen<FolderMoveProgress>("folder-move-progress", (ev) => {
+      setDialog((prev) =>
+        prev?.kind === "moveProgress" ? { ...prev, progress: ev.payload } : prev,
+      );
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+      if (hoverExpandTimer.current) window.clearTimeout(hoverExpandTimer.current.id);
+    };
+  }, []);
 
   const load = useCallback(
     async (path: string) => {
@@ -259,6 +328,14 @@ export function FolderPanel({
     return idx <= 0 ? "/" : trimmed.slice(0, idx);
   };
 
+  const baseNameOf = (p: string) => {
+    const trimmed = p.replace(/[\\/]+$/, "");
+    const idx = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+    return idx < 0 ? trimmed : trimmed.slice(idx + 1);
+  };
+
+  const normPath = (p: string) => p.replace(/[\\/]+$/, "") || "/";
+
   const openNewFolder = (parent: string) => {
     setOpErr(null);
     setInputVal("");
@@ -280,6 +357,61 @@ export function FolderPanel({
     setDialog({ kind: "trash", path, name, batches });
   };
 
+  const openMoveFolder = useCallback(async (src: string, destParent: string) => {
+    setOpErr(null);
+    try {
+      const [preflight, ws] = await Promise.all([
+        folderMovePreflight(src, destParent),
+        resolveStagingDir().catch(() => ""),
+      ]);
+      const batches = ws ? await folderAffectedBatches(ws, src).catch(() => []) : [];
+      const strategy: FolderConflictStrategy = !preflight.targetExists
+        ? "error"
+        : preflight.targetIsDir
+          ? "merge"
+          : "rename";
+      setDialog({ kind: "moveConfirm", preflight, destParent, batches, strategy, filePolicy: "rename" });
+    } catch (e) {
+      setDialog({ kind: "moveError", message: String(e) });
+    }
+  }, []);
+
+  const pickDestAndMove = async (src: string) => {
+    const picked = await pickDirDialog({
+      directory: true,
+      multiple: false,
+      defaultPath: parentDirOf(src),
+    });
+    if (typeof picked === "string" && picked) {
+      void openMoveFolder(src, picked);
+    }
+  };
+
+  const finalizeFolderMoved = useCallback(
+    async (oldPath: string, newPath: string, destParent: string) => {
+      renameFavoritePrefix(oldPath, newPath);
+      renameRecentPrefix(oldPath, newPath);
+      renameRecursivePrefix(oldPath, newPath);
+      renameCompletedPrefix(oldPath, newPath);
+      setExpanded((prev) => {
+        const next = new Set<string>();
+        for (const p of prev) {
+          const replaced = replacePathPrefix(p, oldPath, newPath);
+          next.add(replaced ?? p);
+        }
+        next.add(destParent);
+        return next;
+      });
+      const oldParent = parentDirOf(oldPath);
+      await Promise.all([
+        load(oldParent),
+        normPath(oldParent) === normPath(destParent) ? Promise.resolve() : load(destParent),
+      ]);
+      onFolderRenamed?.(oldPath, newPath);
+    },
+    [load, onFolderRenamed],
+  );
+
   const submitDialog = async () => {
     if (!dialog) return;
     setOpErr(null);
@@ -294,6 +426,8 @@ export function FolderPanel({
         const newPath = await folderRename(dialog.path, inputVal);
         renameFavoritePrefix(dialog.path, newPath);
         renameRecentPrefix(dialog.path, newPath);
+        renameRecursivePrefix(dialog.path, newPath);
+        renameCompletedPrefix(dialog.path, newPath);
         await load(parentDirOf(dialog.path));
         onFolderRenamed?.(dialog.path, newPath);
         setDialog(null);
@@ -302,6 +436,8 @@ export function FolderPanel({
         try {
           await folderTrash(dialog.path);
           removeFavorite(dialog.path);
+          removeRecursivePrefix(dialog.path);
+          removeCompletedPrefix(dialog.path);
           await load(parentDirOf(dialog.path));
           onFolderDeleted?.(dialog.path);
           setDialog(null);
@@ -312,31 +448,255 @@ export function FolderPanel({
         }
       } else if (dialog.kind === "permDelete") {
         await flushMarks();
-        await folderDeletePermanently(dialog.path);
-        removeFavorite(dialog.path);
-        await load(parentDirOf(dialog.path));
-        onFolderDeleted?.(dialog.path);
-        setDialog(null);
+        if (dialog.verified) {
+          const res = await folderRemoveVerifiedSources(dialog.path, dialog.verified, true);
+          if (res.sourceRemoved && dialog.movedTo && dialog.destParent) {
+            await finalizeFolderMoved(dialog.path, dialog.movedTo, dialog.destParent);
+            setDialog(null);
+          } else {
+            const oldParent = parentDirOf(dialog.path);
+            if (dialog.destParent) {
+              setExpanded((s) => new Set(s).add(dialog.destParent!));
+            }
+            await Promise.all([
+              load(oldParent),
+              dialog.destParent && normPath(oldParent) !== normPath(dialog.destParent)
+                ? load(dialog.destParent)
+                : Promise.resolve(),
+            ]);
+            setDialog({
+              kind: "moveMergePartial",
+              src: dialog.path,
+              dest: dialog.movedTo ?? dialog.path,
+              movedFiles: res.removed,
+              skippedFiles: (dialog.skippedFiles ?? 0) + res.changed,
+            });
+          }
+        } else {
+          await folderDeletePermanently(dialog.path);
+          if (dialog.movedTo && dialog.destParent) {
+            await finalizeFolderMoved(dialog.path, dialog.movedTo, dialog.destParent);
+          } else {
+            removeFavorite(dialog.path);
+            removeRecursivePrefix(dialog.path);
+            removeCompletedPrefix(dialog.path);
+            await load(parentDirOf(dialog.path));
+            onFolderDeleted?.(dialog.path);
+          }
+          setDialog(null);
+        }
+      } else if (dialog.kind === "moveConfirm") {
+        const { preflight, destParent, strategy, filePolicy } = dialog;
+        await flushMarks();
+        if (preflight.sameVolume) {
+          const res = await folderMoveSameVolume(preflight.src, destParent, strategy, filePolicy);
+          if (res.sourceRemoved) {
+            await finalizeFolderMoved(preflight.src, res.dest, destParent);
+            setDialog(null);
+          } else {
+            const oldParent = parentDirOf(preflight.src);
+            setExpanded((s) => new Set(s).add(destParent));
+            await Promise.all([
+              load(oldParent),
+              normPath(oldParent) === normPath(destParent) ? Promise.resolve() : load(destParent),
+            ]);
+            setDialog({
+              kind: "moveMergePartial",
+              src: preflight.src,
+              dest: res.dest,
+              movedFiles: res.movedFiles,
+              skippedFiles: res.skippedFiles,
+            });
+          }
+        } else {
+          // Cross-volume step 1: copy & verify every file before asking to delete source.
+          const plannedDest =
+            strategy === "rename" && preflight.suggestedRenameDest
+              ? preflight.suggestedRenameDest
+              : preflight.dest;
+          setDialog({
+            kind: "moveProgress",
+            src: preflight.src,
+            dest: plannedDest,
+            destParent,
+            progress: null,
+            cancelling: false,
+          });
+          try {
+            const report = await folderCopyAndVerify(preflight.src, destParent, strategy, filePolicy);
+            setExpanded((s) => new Set(s).add(destParent));
+            await load(destParent);
+            setDialog({ kind: "moveVerifyDelete", report, destParent });
+          } catch (err) {
+            setDialog({ kind: "moveError", message: String(err) });
+          }
+        }
+      } else if (dialog.kind === "moveVerifyDelete") {
+        // Cross-volume step 2: user explicitly confirmed deleting the original source folder.
+        const { report, destParent } = dialog;
+        await flushMarks();
+        let useVerifiedOnly = report.skippedFiles > 0;
+        if (!useVerifiedOnly) {
+          const currentCount = await folderFileCount(report.src).catch(() => -1);
+          if (currentCount !== report.verifiedFiles) {
+            useVerifiedOnly = true;
+          }
+        }
+        if (useVerifiedOnly) {
+          try {
+            const res = await folderRemoveVerifiedSources(report.src, report.verified, false);
+            if (res.sourceRemoved) {
+              await finalizeFolderMoved(report.src, report.dest, destParent);
+              setDialog(null);
+            } else {
+              const oldParent = parentDirOf(report.src);
+              setExpanded((s) => new Set(s).add(destParent));
+              await Promise.all([
+                load(oldParent),
+                normPath(oldParent) === normPath(destParent) ? Promise.resolve() : load(destParent),
+              ]);
+              setDialog({
+                kind: "moveMergePartial",
+                src: report.src,
+                dest: report.dest,
+                movedFiles: res.removed,
+                skippedFiles: report.skippedFiles + res.changed,
+              });
+            }
+          } catch (err) {
+            setDialog({
+              kind: "permDelete",
+              path: report.src,
+              name: baseNameOf(report.src),
+              fileCount: report.verified.length,
+              error: String(err),
+              movedTo: report.dest,
+              destParent,
+              verified: report.verified,
+              skippedFiles: report.skippedFiles,
+            });
+          }
+        } else {
+          try {
+            await folderTrash(report.src);
+            await finalizeFolderMoved(report.src, report.dest, destParent);
+            setDialog(null);
+          } catch (err) {
+            setDialog({
+              kind: "permDelete",
+              path: report.src,
+              name: baseNameOf(report.src),
+              fileCount: report.verified.length,
+              error: String(err),
+              movedTo: report.dest,
+              destParent,
+              verified: report.verified,
+              skippedFiles: report.skippedFiles,
+            });
+          }
+        }
       }
     } catch (e) {
       setOpErr(String(e));
     }
   };
 
-  const handleDragOver = useCallback((e: React.DragEvent, path: string) => {
-    if (!onDropPhotos || !e.dataTransfer.types.includes(DRAG_MIME)) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = e.altKey ? "copy" : "move";
-    setDragTarget((prev) => (prev?.path === path && prev.copy === e.altKey ? prev : { path, copy: e.altKey }));
-  }, [onDropPhotos]);
-
-  const handleDragLeave = useCallback((path: string) => {
-    setDragTarget((prev) => (prev?.path === path ? null : prev));
+  const clearHoverExpand = useCallback(() => {
+    if (hoverExpandTimer.current) {
+      window.clearTimeout(hoverExpandTimer.current.id);
+      hoverExpandTimer.current = null;
+    }
   }, []);
+
+  const scheduleHoverExpand = useCallback(
+    (node: FolderNode) => {
+      if (!node.hasChildren || expandedRef.current.has(node.path)) {
+        clearHoverExpand();
+        return;
+      }
+      if (hoverExpandTimer.current?.path === node.path) return;
+      clearHoverExpand();
+      const id = window.setTimeout(() => {
+        hoverExpandTimer.current = null;
+        if (!expandedRef.current.has(node.path)) {
+          toggle(node);
+        }
+      }, 650);
+      hoverExpandTimer.current = { path: node.path, id };
+    },
+    [clearHoverExpand, toggle],
+  );
+
+  const canDropFolderOn = useCallback((src: string, dest: string) => {
+    const ns = normPath(src);
+    const nd = normPath(dest);
+    if (ns === nd) return false;
+    if (within(nd, ns)) return false;
+    if (normPath(parentDirOf(ns)) === nd) return false;
+    return true;
+  }, []);
+
+  const handleFolderDragStart = useCallback((e: React.DragEvent, path: string) => {
+    e.dataTransfer.setData(FOLDER_DRAG_MIME, path);
+    e.dataTransfer.effectAllowed = "move";
+    draggingFolderRef.current = path;
+    setDraggingFolder(path);
+  }, []);
+
+  const handleFolderDragEnd = useCallback(() => {
+    draggingFolderRef.current = null;
+    setDraggingFolder(null);
+    setDragTarget(null);
+    clearHoverExpand();
+  }, [clearHoverExpand]);
+
+  const handleDragOver = useCallback(
+    (e: React.DragEvent, path: string, node?: FolderNode) => {
+      const types = e.dataTransfer.types;
+      if (types.includes(FOLDER_DRAG_MIME)) {
+        const src = draggingFolderRef.current;
+        if (src && !canDropFolderOn(src, path)) {
+          setDragTarget((prev) => (prev?.path === path ? null : prev));
+          clearHoverExpand();
+          return;
+        }
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        setDragTarget((prev) => (prev?.path === path && !prev.copy ? prev : { path, copy: false }));
+        if (node) scheduleHoverExpand(node);
+        return;
+      }
+      if (!onDropPhotos || !types.includes(DRAG_MIME)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = e.altKey ? "copy" : "move";
+      setDragTarget((prev) => (prev?.path === path && prev.copy === e.altKey ? prev : { path, copy: e.altKey }));
+      if (node) scheduleHoverExpand(node);
+    },
+    [onDropPhotos, canDropFolderOn, clearHoverExpand, scheduleHoverExpand],
+  );
+
+  const handleDragLeave = useCallback(
+    (path: string) => {
+      setDragTarget((prev) => (prev?.path === path ? null : prev));
+      if (hoverExpandTimer.current?.path === path) clearHoverExpand();
+    },
+    [clearHoverExpand],
+  );
 
   const handleDrop = useCallback(
     (e: React.DragEvent, path: string) => {
       setDragTarget(null);
+      clearHoverExpand();
+      const folderSrc = e.dataTransfer.getData(FOLDER_DRAG_MIME) || draggingFolderRef.current;
+      if (folderSrc && e.dataTransfer.types.includes(FOLDER_DRAG_MIME)) {
+        e.preventDefault();
+        draggingFolderRef.current = null;
+        setDraggingFolder(null);
+        if (canDropFolderOn(folderSrc, path)) {
+          void openMoveFolder(folderSrc, path);
+        }
+        return;
+      }
       if (!onDropPhotos) return;
       const raw = e.dataTransfer.getData(DRAG_MIME);
       if (!raw) return;
@@ -350,7 +710,7 @@ export function FolderPanel({
         // Ignore malformed drag payload.
       }
     },
-    [onDropPhotos],
+    [onDropPhotos, canDropFolderOn, clearHoverExpand, openMoveFolder],
   );
 
   // One folder can appear twice (Pictures under the system disk and under the
@@ -358,6 +718,9 @@ export function FolderPanel({
   const rows: { key: string; node: FolderNode; depth: number }[] = [];
   const walk = (nodes: FolderNode[], depth: number, parent: string) => {
     for (const node of nodes) {
+      if (onlyUnfinished && depth > 0 && completedFolders.has(normPath(node.path))) {
+        continue;
+      }
       const key = `${parent}\u0000${node.path}`;
       rows.push({ key, node, depth });
       if (expanded.has(node.path) && depth < 64) walk(children.get(node.path) ?? [], depth + 1, key);
@@ -365,15 +728,20 @@ export function FolderPanel({
   };
   walk(roots, 0, "");
 
+  const visibleFavorites = onlyUnfinished
+    ? favorites.filter((fav) => !completedFolders.has(normPath(fav.path)))
+    : favorites;
+
   return (
     <div className="flex h-full flex-col">
-      {favorites.length > 0 && (
+      {visibleFavorites.length > 0 && (
         <div className="shrink-0 border-b border-border-color pb-1.5">
           <div className="px-3 pt-2.5 pb-1 text-xs font-semibold tracking-wide text-text-tertiary">
             {t("favorites.title")}
           </div>
           <div className="flex flex-col gap-0.5 px-1.5">
             {favorites.map((fav, i) => {
+              if (onlyUnfinished && completedFolders.has(normPath(fav.path))) return null;
               const ok = favAvail[i] ?? true;
               const dropping = dragTarget?.path === fav.path;
               return (
@@ -397,11 +765,13 @@ export function FolderPanel({
                 >
                   <Star size={13} className="shrink-0 fill-amber-400 text-amber-400" />
                   <span className="min-w-0 flex-1 truncate">{fav.name}</span>
-                  {dropping && (
+                  {dropping ? (
                     <span className="shrink-0 text-[10px] font-medium text-select">
                       {dragTarget.copy ? t("fileops.dropCopy") : t("fileops.dropMove")}
                     </span>
-                  )}
+                  ) : completedFolders.has(normPath(fav.path)) ? (
+                    <CheckCircle2 size={13} className="shrink-0 text-emerald-400" aria-label={t("folders.doneBadge")} />
+                  ) : null}
                 </div>
               );
             })}
@@ -409,29 +779,104 @@ export function FolderPanel({
         </div>
       )}
 
-      <div className="px-3 pt-3 pb-1.5 text-xs font-semibold tracking-wide text-text-tertiary">{t("folders.title")}</div>
+      {cards.length > 0 && (
+        <div className="shrink-0 border-b border-border-color pb-2">
+          <div className="px-3 pt-3 pb-1 text-xs font-semibold tracking-wide text-text-tertiary">
+            {t("ingest.cardsTitle")}
+          </div>
+          <div className="flex flex-col gap-1 px-1.5">
+            {cards.map((card) => {
+              const used = Math.max(0, card.totalBytes - card.freeBytes);
+              const cap =
+                card.totalBytes > 0
+                  ? `${formatBytes(used)} / ${formatBytes(card.totalBytes)}`
+                  : card.markers.join(" · ");
+              return (
+                <div
+                  key={card.path}
+                  title={card.path}
+                  className="flex flex-col gap-1 rounded-md bg-surface/60 px-2 py-1.5 text-sm"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <HardDrive size={13} className="shrink-0 text-select" />
+                    <span className="min-w-0 flex-1 truncate font-medium text-text-primary">{card.name}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-1 text-[11px] text-text-tertiary">
+                    <span className="truncate">{cap}</span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {onIngestCard && (
+                        <button
+                          type="button"
+                          onClick={() => onIngestCard(card.path)}
+                          className="rounded bg-select/20 px-1.5 py-0.5 text-[11px] font-medium text-select hover:bg-select/30"
+                        >
+                          {t("ingest.importBtn")}
+                        </button>
+                      )}
+                      {onEjectCard && (
+                        <button
+                          type="button"
+                          onClick={() => onEjectCard(card.path)}
+                          className="rounded px-1.5 py-0.5 text-[11px] text-text-secondary hover:bg-card-active hover:text-text-primary"
+                        >
+                          {t("ingest.ejectBtn")}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-1.5">
+        <span className="text-xs font-semibold tracking-wide text-text-tertiary">{t("folders.title")}</span>
+        <button
+          type="button"
+          aria-pressed={onlyUnfinished}
+          onClick={() => setOnlyUnfinished((v) => !v)}
+          className={clsx(
+            "rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors",
+            onlyUnfinished
+              ? "bg-select/20 text-select hover:bg-select/30"
+              : "text-text-tertiary hover:bg-surface hover:text-text-primary",
+          )}
+        >
+          {t("folders.onlyUnfinished")}
+        </button>
+      </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2" role="tree" aria-label={t("folders.title")}>
-        {rows.map(({ key, node, depth }) => (
-          <FolderRow
-            key={key}
-            node={node}
-            depth={depth}
-            open={expanded.has(node.path)}
-            active={node.path === current}
-            noKids={children.get(node.path)?.length === 0}
-            speed={driveSpeed && depth === 0 && isDrive(node)}
-            dropHint={dragTarget?.path === node.path ? (dragTarget.copy ? "copy" : "move") : null}
-            onToggle={toggle}
-            onOpen={onOpen}
-            onContext={(x, y) => {
-              const name = node.kind && TRANSLATED.has(node.kind) ? t(`folders.${node.kind}`) : node.name;
-              setCtx({ x, y, path: node.path, name, isRoot: depth === 0 || isDrive(node) });
-            }}
-            onDragOver={(e) => handleDragOver(e, node.path)}
-            onDragLeave={() => handleDragLeave(node.path)}
-            onDrop={(e) => handleDrop(e, node.path)}
-          />
-        ))}
+        {rows.map(({ key, node, depth }) => {
+          const movable = depth > 0 && !node.kind;
+          return (
+            <FolderRow
+              key={key}
+              node={node}
+              depth={depth}
+              open={expanded.has(node.path)}
+              active={node.path === current}
+              noKids={children.get(node.path)?.length === 0}
+              speed={driveSpeed && depth === 0 && isDrive(node)}
+              movable={movable}
+              dragging={draggingFolder === node.path}
+              completed={completedFolders.has(normPath(node.path))}
+              dropHint={dragTarget?.path === node.path ? (dragTarget.copy ? "copy" : "move") : null}
+              onToggle={toggle}
+              onOpen={onOpen}
+              onContext={(x, y) => {
+                const name = node.kind && TRANSLATED.has(node.kind) ? t(`folders.${node.kind}`) : node.name;
+                setCtx({ x, y, path: node.path, name, isRoot: depth === 0 || isDrive(node) || !!node.kind });
+              }}
+              onDragStart={movable ? (e) => handleFolderDragStart(e, node.path) : undefined}
+              onDragEnd={movable ? handleFolderDragEnd : undefined}
+              onDragOver={(e) => handleDragOver(e, node.path, node)}
+              onDragLeave={() => handleDragLeave(node.path)}
+              onDrop={(e) => handleDrop(e, node.path)}
+            />
+          );
+        })}
       </div>
 
       {ctx && (
@@ -464,6 +909,14 @@ export function FolderPanel({
                   setCtx(null);
                 }}
               />
+              <MenuBtn
+                icon={CheckCircle2}
+                label={isFolderCompleted(ctx.path) ? t("folders.unmarkDone") : t("folders.markDone")}
+                onClick={() => {
+                  toggleFolderCompleted(ctx.path);
+                  setCtx(null);
+                }}
+              />
               <div className="my-1 h-px bg-border-color" />
             </>
           ) : (
@@ -488,6 +941,23 @@ export function FolderPanel({
               />
               {!ctx.isRoot && (
                 <>
+                  <MenuBtn
+                    icon={CheckCircle2}
+                    label={isFolderCompleted(ctx.path) ? t("folders.unmarkDone") : t("folders.markDone")}
+                    onClick={() => {
+                      toggleFolderCompleted(ctx.path);
+                      setCtx(null);
+                    }}
+                  />
+                  <MenuBtn
+                    icon={FolderInput}
+                    label={t("fileops.moveFolder")}
+                    onClick={() => {
+                      const { path } = ctx;
+                      setCtx(null);
+                      void pickDestAndMove(path);
+                    }}
+                  />
                   <MenuBtn
                     icon={Pencil}
                     label={t("fileops.renameFolder")}
@@ -539,13 +1009,32 @@ export function FolderPanel({
                 ? t("fileops.renameFolder")
                 : dialog.kind === "trash"
                   ? t("fileops.trashFolderTitle")
-                  : t("fileops.permTitle")
+                  : dialog.kind === "moveConfirm"
+                    ? dialog.preflight.sameVolume
+                      ? t("fileops.moveFolderTitle")
+                      : t("fileops.moveFolderCrossTitle")
+                    : dialog.kind === "moveProgress"
+                      ? t("fileops.moveFolderCrossTitle")
+                      : dialog.kind === "moveVerifyDelete"
+                        ? t("fileops.moveFolderVerifyTitle")
+                        : dialog.kind === "moveMergePartial"
+                          ? t("fileops.moveMergePartialTitle")
+                          : dialog.kind === "moveError"
+                            ? t("fileops.moveFolderFailedTitle")
+                            : t("fileops.permTitle")
           }
-          onClose={() => setDialog(null)}
-          widthClass="max-w-md"
+          onClose={() => {
+            if (dialog.kind === "moveProgress") return;
+            setDialog(null);
+          }}
+          widthClass={
+            dialog.kind === "moveConfirm" || dialog.kind === "moveProgress" || dialog.kind === "moveVerifyDelete"
+              ? "max-w-lg"
+              : "max-w-md"
+          }
         >
           <div className="flex flex-col gap-3 text-sm">
-            {(dialog.kind === "rename" || dialog.kind === "trash") && dialog.batches.length > 0 && (
+            {(dialog.kind === "rename" || dialog.kind === "trash" || dialog.kind === "moveConfirm") && dialog.batches.length > 0 && (
               <div className="flex items-start gap-2 rounded-md bg-amber-500/15 p-2.5 text-xs text-amber-300">
                 <AlertTriangle size={14} className="mt-0.5 shrink-0" />
                 <span>{t("fileops.affectedBatchesWarn", { count: dialog.batches.length, names: dialog.batches.join(", ") })}</span>
@@ -571,31 +1060,310 @@ export function FolderPanel({
               <p className="m-0 text-text-secondary">{t("fileops.trashFolderBody", { name: dialog.name })}</p>
             )}
 
-            {dialog.kind === "permDelete" && (
-              <div className="flex items-start gap-2 rounded-md bg-reject/15 p-3 text-reject">
-                <AlertTriangle size={16} className="mt-0.5 shrink-0" />
-                <div className="flex flex-col gap-1">
-                  <span className="font-semibold">
-                    {t("fileops.permFolderWarn", { name: dialog.name, count: dialog.fileCount })}
-                  </span>
-                  <span className="text-xs opacity-80">{dialog.error}</span>
+            {dialog.kind === "moveConfirm" && (
+              <div className="flex flex-col gap-2.5">
+                <div className="flex flex-col gap-1.5 rounded-md border border-border-color bg-bg-primary/60 p-2.5 text-xs">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-text-tertiary">{t("fileops.moveFrom")}</span>
+                    <span className="break-all font-mono text-text-primary">{dialog.preflight.src}</span>
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-text-tertiary">{t("fileops.moveTo")}</span>
+                    <span className="break-all font-mono text-text-primary">
+                      {dialog.strategy === "rename" && dialog.preflight.suggestedRenameDest
+                        ? dialog.preflight.suggestedRenameDest
+                        : dialog.preflight.dest}
+                    </span>
+                  </div>
+                </div>
+                <p className="m-0 text-xs text-text-secondary">
+                  {t("fileops.moveFolderStats", {
+                    files: dialog.preflight.fileCount.toLocaleString(),
+                    dirs: dialog.preflight.dirCount.toLocaleString(),
+                    size: formatBytes(dialog.preflight.totalBytes),
+                  })}
+                </p>
+
+                {dialog.preflight.targetExists && (
+                  <div className="flex flex-col gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 p-2.5 text-xs">
+                    <div className="flex items-start gap-2 font-medium text-amber-300">
+                      <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                      <span>
+                        {dialog.preflight.targetIsDir
+                          ? t("fileops.conflictExistsDir", { count: dialog.preflight.targetFileCount.toLocaleString() })
+                          : t("fileops.conflictExistsFile")}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5 pl-1 text-text-primary">
+                      {dialog.preflight.targetIsDir && (
+                        <label className="flex cursor-pointer items-start gap-2">
+                          <input
+                            type="radio"
+                            name="folder-conflict"
+                            className="mt-0.5"
+                            checked={dialog.strategy === "merge"}
+                            onChange={() =>
+                              setDialog((prev) =>
+                                prev?.kind === "moveConfirm" ? { ...prev, strategy: "merge" } : prev,
+                              )
+                            }
+                          />
+                          <span className="flex flex-col gap-0.5">
+                            <span className="font-medium">{t("fileops.conflictMerge")}</span>
+                            <span className="text-[11px] text-text-secondary">{t("fileops.conflictMergeDesc")}</span>
+                          </span>
+                        </label>
+                      )}
+
+                      {dialog.strategy === "merge" && dialog.preflight.targetIsDir && (
+                        <div className="ml-5 flex flex-col gap-1 rounded border border-border-color bg-bg-primary/70 p-2 text-[11px] text-text-secondary">
+                          <span className="font-medium text-text-primary">{t("fileops.conflictMergeFilePolicy")}</span>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5">
+                            <input
+                              type="radio"
+                              name="merge-file-policy"
+                              checked={dialog.filePolicy === "rename"}
+                              onChange={() =>
+                                setDialog((prev) =>
+                                  prev?.kind === "moveConfirm" ? { ...prev, filePolicy: "rename" } : prev,
+                                )
+                              }
+                            />
+                            <span>{t("fileops.conflictMergeRenameFiles")}</span>
+                          </label>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5">
+                            <input
+                              type="radio"
+                              name="merge-file-policy"
+                              checked={dialog.filePolicy === "skip"}
+                              onChange={() =>
+                                setDialog((prev) =>
+                                  prev?.kind === "moveConfirm" ? { ...prev, filePolicy: "skip" } : prev,
+                                )
+                              }
+                            />
+                            <span>{t("fileops.conflictMergeSkipFiles")}</span>
+                          </label>
+                        </div>
+                      )}
+
+                      {dialog.preflight.suggestedRenameDest && (
+                        <label className="flex cursor-pointer items-start gap-2">
+                          <input
+                            type="radio"
+                            name="folder-conflict"
+                            className="mt-0.5"
+                            checked={dialog.strategy === "rename"}
+                            onChange={() =>
+                              setDialog((prev) =>
+                                prev?.kind === "moveConfirm" ? { ...prev, strategy: "rename" } : prev,
+                              )
+                            }
+                          />
+                          <span className="flex flex-col gap-0.5">
+                            <span className="font-medium">
+                              {t("fileops.conflictRenameFolder", {
+                                name: baseNameOf(dialog.preflight.suggestedRenameDest),
+                              })}
+                            </span>
+                            <span className="text-[11px] text-text-secondary">
+                              {t("fileops.conflictRenameFolderDesc")}
+                            </span>
+                          </span>
+                        </label>
+                      )}
+
+                      <label className="flex cursor-pointer items-start gap-2">
+                        <input
+                          type="radio"
+                          name="folder-conflict"
+                          className="mt-0.5"
+                          checked={dialog.strategy === "replace"}
+                          onChange={() =>
+                            setDialog((prev) =>
+                              prev?.kind === "moveConfirm" ? { ...prev, strategy: "replace" } : prev,
+                            )
+                          }
+                        />
+                        <span className="flex flex-col gap-0.5">
+                          <span className="font-medium text-red-400">{t("fileops.conflictReplace")}</span>
+                          <span className="text-[11px] text-text-secondary">
+                            {t("fileops.conflictReplaceDesc")}
+                          </span>
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                )}
+
+                {dialog.preflight.sameVolume ? (
+                  <p className="m-0 text-xs leading-relaxed text-text-tertiary">{t("fileops.moveFolderSameNote")}</p>
+                ) : (
+                  <div className="flex items-start gap-2 rounded-md bg-select/15 p-2.5 text-xs text-text-primary">
+                    <AlertTriangle size={14} className="mt-0.5 shrink-0 text-select" />
+                    <span className="leading-relaxed">{t("fileops.moveFolderCrossNote")}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {dialog.kind === "moveProgress" && (() => {
+              const p = dialog.progress;
+              const pct = p
+                ? p.bytesTotal > 0
+                  ? Math.min(100, Math.round((p.bytesDone / p.bytesTotal) * 100))
+                  : p.filesTotal > 0
+                    ? Math.min(100, Math.round((p.filesDone / p.filesTotal) * 100))
+                    : 100
+                : 0;
+              return (
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between text-xs text-text-secondary">
+                    <span>
+                      {p?.phase === "verifying" ? t("ingest.phaseVerifying") : t("ingest.phaseCopying")}
+                      {p ? ` · ${p.filesDone} / ${p.filesTotal}` : "…"}
+                    </span>
+                    <span className="tabular">
+                      {p ? `${formatBytes(p.bytesDone)} / ${formatBytes(p.bytesTotal)} (${pct}%)` : "0%"}
+                    </span>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-bg-primary">
+                    <div
+                      className="h-full rounded-full bg-select transition-all duration-150"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  {p?.currentFile && (
+                    <div className="truncate font-mono text-[11px] text-text-tertiary" title={p.currentFile}>
+                      {p.currentFile}
+                    </div>
+                  )}
+                  <p className="m-0 text-xs text-text-tertiary">{t("fileops.moveProgressSafeNote")}</p>
+                </div>
+              );
+            })()}
+
+            {dialog.kind === "moveVerifyDelete" && (
+              <div className="flex flex-col gap-2.5">
+                <div className="flex items-start gap-2 rounded-md bg-emerald-500/15 p-2.5 text-xs text-emerald-300">
+                  <CheckCircle2 size={15} className="mt-0.5 shrink-0" />
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-semibold">{t("fileops.moveVerifiedTitle")}</span>
+                    <span>
+                      {t("fileops.moveVerifiedBody", {
+                        files: dialog.report.verifiedFiles.toLocaleString(),
+                        dirs: dialog.report.verifiedDirs.toLocaleString(),
+                        size: formatBytes(dialog.report.totalBytes),
+                      })}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1.5 rounded-md border border-border-color bg-bg-primary/60 p-2.5 text-xs">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-text-tertiary">{t("fileops.moveNewCopy")}</span>
+                    <span className="break-all font-mono text-text-primary">{dialog.report.dest}</span>
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-text-tertiary">{t("fileops.moveOldSource")}</span>
+                    <span className="break-all font-mono text-text-primary">{dialog.report.src}</span>
+                  </div>
+                </div>
+                {dialog.report.skippedFiles > 0 && (
+                  <div className="flex items-start gap-2 rounded-md bg-amber-500/15 p-2.5 text-xs text-amber-300">
+                    <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                    <span>
+                      {t("fileops.moveVerifiedSkippedWarn", { count: dialog.report.skippedFiles.toLocaleString() })}
+                    </span>
+                  </div>
+                )}
+                <p className="m-0 text-xs leading-relaxed text-text-secondary">
+                  {t("fileops.moveDeleteSourceAsk")}
+                </p>
+              </div>
+            )}
+
+            {dialog.kind === "moveMergePartial" && (
+              <div className="flex flex-col gap-2 text-xs text-text-secondary">
+                <p className="m-0 text-text-primary">
+                  {t("fileops.moveMergePartialBody", {
+                    moved: dialog.movedFiles.toLocaleString(),
+                    skipped: dialog.skippedFiles.toLocaleString(),
+                  })}
+                </p>
+                <div className="flex flex-col gap-1 rounded-md border border-border-color bg-bg-primary/60 p-2">
+                  <span className="text-text-tertiary">{t("fileops.moveOldSource")}</span>
+                  <span className="break-all font-mono text-text-primary">{dialog.src}</span>
                 </div>
               </div>
             )}
 
-            {opErr && <div className="rounded-md bg-reject/15 p-2 text-xs text-reject">{opErr}</div>}
+            {dialog.kind === "moveError" && <ErrorBanner message={dialog.message} />}
+
+            {dialog.kind === "permDelete" && (() => {
+              const warnText = dialog.verified
+                ? t("fileops.permVerifiedWarn", {
+                    verified: dialog.verified.length,
+                    skipped: dialog.skippedFiles ?? 0,
+                  })
+                : t("fileops.permFolderWarn", { name: dialog.name, count: dialog.fileCount });
+              return (
+                <ErrorBanner copyText={`${warnText}\n${dialog.error}`}>
+                  <div className="flex flex-col gap-1">
+                    <span className="font-semibold">{warnText}</span>
+                    <span className="text-xs opacity-80">{dialog.error}</span>
+                  </div>
+                </ErrorBanner>
+              );
+            })()}
+
+            {opErr && <ErrorBanner compact message={opErr} />}
 
             <div className="flex justify-end gap-2 pt-1">
-              <Button variant="ghost" onClick={() => setDialog(null)}>
-                {t("batches.cancel")}
-              </Button>
-              <Button
-                variant="primary"
-                disabled={(dialog.kind === "new" || dialog.kind === "rename") && !inputVal.trim()}
-                onClick={() => void submitDialog()}
-              >
-                {dialog.kind === "permDelete" ? t("fileops.confirmPermDelete") : t("fileops.confirm")}
-              </Button>
+              {dialog.kind === "moveProgress" ? (
+                <Button
+                  variant="ghost"
+                  disabled={dialog.cancelling}
+                  onClick={() => {
+                    setDialog((prev) => (prev?.kind === "moveProgress" ? { ...prev, cancelling: true } : prev));
+                    void folderMoveCancel();
+                  }}
+                >
+                  {t("batches.cancel")}
+                </Button>
+              ) : dialog.kind === "moveError" || dialog.kind === "moveMergePartial" ? (
+                <Button variant="primary" onClick={() => setDialog(null)}>
+                  {t("batches.close")}
+                </Button>
+              ) : dialog.kind === "moveVerifyDelete" ? (
+                <>
+                  <Button variant="secondary" onClick={() => setDialog(null)}>
+                    {t("fileops.moveKeepSource")}
+                  </Button>
+                  <Button variant="primary" icon={Trash2} onClick={() => void submitDialog()}>
+                    {t("fileops.moveDeleteSource")}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button variant="ghost" onClick={() => setDialog(null)}>
+                    {t("batches.cancel")}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    disabled={(dialog.kind === "new" || dialog.kind === "rename") && !inputVal.trim()}
+                    onClick={() => void submitDialog()}
+                  >
+                    {dialog.kind === "permDelete"
+                      ? t("fileops.confirmPermDelete")
+                      : dialog.kind === "moveConfirm"
+                        ? dialog.preflight.sameVolume
+                          ? t("fileops.confirmMove")
+                          : t("fileops.startCopyVerify")
+                        : t("fileops.confirm")}
+                  </Button>
+                </>
+              )}
             </div>
           </div>
         </DialogShell>
@@ -638,10 +1406,15 @@ interface RowProps {
   active: boolean;
   noKids: boolean;
   speed: boolean;
+  movable: boolean;
+  dragging: boolean;
+  completed: boolean;
   dropHint: "move" | "copy" | null;
   onToggle: (n: FolderNode) => void;
   onOpen: (path: string) => void;
   onContext: (x: number, y: number) => void;
+  onDragStart?: (e: React.DragEvent) => void;
+  onDragEnd?: () => void;
   onDragOver: (e: React.DragEvent) => void;
   onDragLeave: () => void;
   onDrop: (e: React.DragEvent) => void;
@@ -654,10 +1427,15 @@ const FolderRow = memo(function FolderRow({
   active,
   noKids,
   speed,
+  movable,
+  dragging,
+  completed,
   dropHint,
   onToggle,
   onOpen,
   onContext,
+  onDragStart,
+  onDragEnd,
   onDragOver,
   onDragLeave,
   onDrop,
@@ -672,10 +1450,12 @@ const FolderRow = memo(function FolderRow({
       role="treeitem"
       aria-expanded={hasKids ? open : undefined}
       aria-selected={active}
+      draggable={movable}
       className={clsx(
         "flex h-7 items-center gap-1.5 rounded-md pr-2 text-sm transition-colors",
         active ? "bg-card-active font-medium text-text-primary" : "text-text-secondary hover:bg-surface hover:text-text-primary",
         dropHint && "ring-2 ring-select bg-select/15 text-text-primary",
+        dragging && "opacity-45",
       )}
       style={{ paddingLeft: 4 + depth * 14 }}
       title={node.path}
@@ -685,6 +1465,8 @@ const FolderRow = memo(function FolderRow({
         e.preventDefault();
         onContext(e.clientX, e.clientY);
       }}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
@@ -702,13 +1484,22 @@ const FolderRow = memo(function FolderRow({
         <ChevronRight size={13} className={clsx("transition-transform duration-150", open && "rotate-90")} />
       </button>
       <Icon size={15} strokeWidth={1.75} className="shrink-0" />
-      <span className="min-w-0 flex-1 truncate">{name}</span>
+      <span className={clsx("min-w-0 flex-1 truncate", completed && !active && "text-text-tertiary")}>
+        {name}
+      </span>
       {dropHint ? (
         <span className="shrink-0 text-[10px] font-medium text-select">
           {dropHint === "copy" ? t("fileops.dropCopy") : t("fileops.dropMove")}
         </span>
       ) : (
         <>
+          {completed && (
+            <CheckCircle2
+              size={13}
+              className="shrink-0 text-emerald-400"
+              aria-label={t("folders.doneBadge")}
+            />
+          )}
           <span className="tabular shrink-0 text-xs text-text-tertiary">{count}</span>
           {speed && <DriveBadge root={node.path} />}
         </>

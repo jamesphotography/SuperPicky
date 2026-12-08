@@ -41,10 +41,13 @@
   },
   "error": {
     "openFailed": "无法打开文件夹：{{detail}}",
-    "saveFailed": "保存标记失败：{{detail}}"
+    "saveFailed": "保存标记失败：{{detail}}",
+    "copy": "复制",
+    "copied": "已复制"
   },
   "loupe": {
-    "fit": "适合窗口"
+    "fit": "适合窗口",
+    "loadingHd": "正在解码高清原图…"
   },
   "view": {
     "grid": "网格",
@@ -57,7 +60,12 @@
     "movies": "影片",
     "documents": "文稿",
     "desktop": "桌面",
-    "downloads": "下载"
+    "downloads": "下载",
+    "doneBadge": "已完成",
+    "markDone": "标记为已完成",
+    "markDoneShort": "标记完成",
+    "unmarkDone": "取消已完成标记",
+    "onlyUnfinished": "只看未完成"
   },
   "grid": {
     "items_other": "{{count}} 项",
@@ -97,6 +105,9 @@
     "taken": "拍摄时间",
     "size": "尺寸",
     "files": "文件",
+    "gps": "位置",
+    "openInMaps": "在系统地图中打开",
+    "copyGps": "复制坐标",
     "savedTo": "星级、旗标和色标会自动写入 XMP：RAW 写到同名 .xmp 附属文件，单独的 JPG 写进文件本身。Lightroom 能读到全部标记，DxO PhotoLab 能读星级和色标。"
   },
   "labels": {
@@ -176,7 +187,8 @@
   },
   "menu": {
     "file": "文件",
-    "openFolder": "打开文件夹…"
+    "openFolder": "打开文件夹…",
+    "ingest": "从存储卡导入…"
   },
   "fileops": {
     "moveTo": "移动到…",
@@ -199,6 +211,7 @@
     "permPhotosWarn_other": "以下 {{count}} 个文件无法移入废纸篓（例如位于网络盘），是否永久删除？此操作无法恢复。",
     "permPartialNote_other": "注意：这批中已有 {{count}} 个文件进入了废纸篓，下方仅列出仍留在原处的文件。",
     "permFolderWarn": "文件夹「{{name}}」无法移入废纸篓，永久删除将移除其中的 {{count}} 个文件且无法恢复。",
+    "permVerifiedWarn": "无法移入废纸篓。永久删除将移除 {{verified}} 个已校验复制到目标的源文件；{{skipped}} 个被跳过的文件会保留在源文件夹。",
     "confirmPermDelete": "永久删除（无法恢复）",
     "newSubfolder": "新建子文件夹…",
     "renameFolder": "重命名文件夹…",
@@ -211,7 +224,41 @@
     "trashedNotice_other": "已将 {{count}} 项移入废纸篓",
     "permDeletedNotice_other": "已永久删除 {{count}} 个文件",
     "dropMove": "移动",
-    "dropCopy": "复制"
+    "dropCopy": "复制",
+    "moveFolder": "移动到…",
+    "moveFolderTitle": "确认移动文件夹？",
+    "moveFolderCrossTitle": "跨磁盘移动文件夹",
+    "moveFolderVerifyTitle": "校验通过 — 是否删除源文件夹？",
+    "moveFolderFailedTitle": "无法移动文件夹",
+    "moveFrom": "源文件夹",
+    "moveTo": "目标位置",
+    "moveNewCopy": "已校验的新副本",
+    "moveOldSource": "原源文件夹",
+    "moveFolderStats": "共 {{files}} 个文件、{{dirs}} 个子文件夹（{{size}}）",
+    "moveFolderSameNote": "源与目标位于同一磁盘，将瞬间移动整个文件夹（保留全部 RAW、配对文件及 .xmp / .dop）。",
+    "moveFolderCrossNote": "源与目标位于不同磁盘。点击后将先完整复制并逐文件校验两边内容完全一致，校验通过后再弹出第二次确认，由你决定是否删除源文件夹。",
+    "moveProgressSafeNote": "正在安全复制与校验，源文件夹目前保持完整未改动。取消后会自动清理未完成的副本。",
+    "moveVerifiedTitle": "已验证两边完全一致",
+    "moveVerifiedBody": "目录结构及全部 {{files}} 个文件、{{dirs}} 个子文件夹（{{size}}）逐文件哈希校验均 100% 匹配。",
+    "moveDeleteSourceAsk": "新位置副本已完整保存。现在是否将原源文件夹移入废纸篓？你也可以选择保留源文件夹。",
+    "moveKeepSource": "保留源文件夹",
+    "moveDeleteSource": "删除源文件夹（移入废纸篓）",
+    "confirmMove": "确认移动",
+    "startCopyVerify": "开始复制并校验",
+    "conflictExistsDir": "目标位置已存在同名文件夹（内含 {{count}} 个文件），请选择处理方式：",
+    "conflictExistsFile": "目标位置已存在同名文件，请选择处理方式：",
+    "conflictMerge": "合并文件夹",
+    "conflictMergeDesc": "将源目录内容并入目标同名文件夹，保留目标中已有内容。",
+    "conflictMergeFilePolicy": "目录内遇到同名文件时：",
+    "conflictMergeRenameFiles": "自动重命名保留两份（如 DSC_001-2.NEF，同组配对 / XMP / DOP 同步改名）",
+    "conflictMergeSkipFiles": "跳过目标中已存在的同名文件（保留目标原文件，源文件留在原处）",
+    "conflictRenameFolder": "重命名为「{{name}}」",
+    "conflictRenameFolderDesc": "使用新名称独立移入，两个文件夹都完整保留。",
+    "conflictReplace": "替换 / 覆盖",
+    "conflictReplaceDesc": "先将目标已有项目移入系统废纸篓，再移入源文件夹（跨盘时会先复制校验成功后再移入废纸篓）。",
+    "moveVerifiedSkippedWarn": "注意：有 {{count}} 个同名文件因跳过未复制（目标保留了原文件）。如果此时删除源文件夹，这 {{count}} 个被跳过的源文件也会一并进入废纸篓。",
+    "moveMergePartialTitle": "合并完成（部分同名文件已保留）",
+    "moveMergePartialBody": "已将 {{moved}} 个文件合并到目标文件夹；另有 {{skipped}} 个同名文件已跳过，仍保留在原源文件夹中。"
   },
   "sp": {
     "allSpecies": "全部鸟种",
@@ -288,5 +335,54 @@
     "discardBody": "将直接删除本地副本，不影响原文件夹中的照片。",
     "discardOutputsWarn_other": "有 {{count}} 个修好的文件将被删除，无法恢复。",
     "confirmDiscard": "确认放弃"
+  },
+  "ingest": {
+    "title": "从存储卡导入",
+    "toolbarBtn": "从存储卡导入",
+    "cardsTitle": "存储卡",
+    "importBtn": "导入",
+    "ejectBtn": "弹出",
+    "sources": "导入来源",
+    "refreshCards": "刷新存储卡",
+    "addFolder": "添加文件夹…",
+    "noSources": "未检测到相机存储卡。请插入存储卡后点击刷新，或手动添加源文件夹。",
+    "summary": "文件分类摘要",
+    "scanning": "正在扫描…",
+    "catRaw": "RAW 照片",
+    "catStandaloneJpeg": "独立 JPG / HEIF",
+    "catVideo": "视频",
+    "pairedNotice": "跳过了 {{count}} 个与 RAW 配对的 JPG（{{size}}）",
+    "includePaired": "一并导入",
+    "includeVideoMeta": "一并导入 {{count}} 个视频附属文件（.SRT / .XML，{{size}}）",
+    "ignoredSummary": "已自动忽略 {{count}} 个辅助 / 代理文件（如 .LRF / .THM / ._*）",
+    "destRoot": "主目标目录",
+    "backupRoot": "第二备份目录",
+    "pickPlaceholder": "尚未选择目录…",
+    "browse": "浏览…",
+    "dateLayout": "日期子目录",
+    "layoutFlat": "不建子目录",
+    "dualBackup": "开启双备份（读一次卡同时写入两份）",
+    "skipExisting": "跳过目标中已存在的相同文件（按文件名、大小与修改时间判断）",
+    "verifyVideos": "导入后读回校验视频内容（照片默认校验；勾选视频会多花时间）",
+    "phaseCopying": "正在复制",
+    "phaseVerifying": "正在校验",
+    "safeToFormat": "已校验，可以格式化存储卡",
+    "cancelled": "导入已取消，未完成的临时文件已清理",
+    "completed": "导入完成",
+    "completedWithErrors": "导入完成，但有 {{count}} 个文件失败",
+    "reportCounts": "已导入 {{imported}} 项 · 跳过已存在 {{skipped}} 项 · 已校验 {{verified}} 个文件",
+    "errBusy": "已有导入任务正在进行中",
+    "errNeedBackup": "开启双备份时请选择第二备份目录",
+    "errNoSpace": "{{role}}磁盘空间不足：需要 {{need}}，当前可用 {{avail}}",
+    "rolePrimary": "主目标",
+    "roleBackup": "第二备份",
+    "ejectCard": "安全弹出存储卡",
+    "ejectDone": "存储卡已安全弹出，现在可以拔出。",
+    "ejectFailed": "弹出失败：{{detail}}",
+    "openDest": "打开目标文件夹",
+    "start": "开始导入（{{count}} 项）",
+    "retry": "重试失败项",
+    "cancel": "取消",
+    "close": "关闭"
   }
 }

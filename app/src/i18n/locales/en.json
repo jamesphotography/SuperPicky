@@ -42,10 +42,13 @@
   },
   "error": {
     "openFailed": "Couldn't open folder: {{detail}}",
-    "saveFailed": "Could not save marks: {{detail}}"
+    "saveFailed": "Could not save marks: {{detail}}",
+    "copy": "Copy",
+    "copied": "Copied"
   },
   "loupe": {
-    "fit": "Fit"
+    "fit": "Fit",
+    "loadingHd": "Decoding full-res RAW…"
   },
   "view": {
     "grid": "Grid",
@@ -58,7 +61,12 @@
     "movies": "Movies",
     "documents": "Documents",
     "desktop": "Desktop",
-    "downloads": "Downloads"
+    "downloads": "Downloads",
+    "doneBadge": "Done",
+    "markDone": "Mark folder as Done",
+    "markDoneShort": "Mark Done",
+    "unmarkDone": "Unmark Done",
+    "onlyUnfinished": "Unfinished only"
   },
   "grid": {
     "items_one": "{{count}} item",
@@ -105,6 +113,9 @@
     "taken": "Captured",
     "size": "Size",
     "files": "Files",
+    "gps": "Location",
+    "openInMaps": "Open in Maps",
+    "copyGps": "Copy coordinates",
     "savedTo": "Ratings, flags and labels are saved to XMP automatically: a .xmp sidecar for RAW files, inside the file for JPEGs on their own. Lightroom reads all of them; DxO PhotoLab reads ratings and labels."
   },
   "labels": {
@@ -184,7 +195,8 @@
   },
   "menu": {
     "file": "File",
-    "openFolder": "Open Folder…"
+    "openFolder": "Open Folder…",
+    "ingest": "Import from Card…"
   },
   "fileops": {
     "moveTo": "Move to…",
@@ -212,6 +224,7 @@
     "permPartialNote_one": "Note: 1 file in this group was already moved to Trash; only remaining files are listed below.",
     "permPartialNote_other": "Note: {{count}} files in this group were already moved to Trash; only remaining files are listed below.",
     "permFolderWarn": "Folder \"{{name}}\" could not be moved to Trash. Permanently deleting it will remove {{count}} files and cannot be undone.",
+    "permVerifiedWarn": "Could not move to Trash. Permanently deleting will remove {{verified}} verified source file(s) already copied to the destination; {{skipped}} skipped file(s) will remain in the source folder.",
     "confirmPermDelete": "Delete Permanently",
     "newSubfolder": "New Subfolder…",
     "renameFolder": "Rename Folder…",
@@ -229,7 +242,41 @@
     "permDeletedNotice_one": "Permanently deleted 1 file",
     "permDeletedNotice_other": "Permanently deleted {{count}} files",
     "dropMove": "Move",
-    "dropCopy": "Copy"
+    "dropCopy": "Copy",
+    "moveFolder": "Move to…",
+    "moveFolderTitle": "Move folder?",
+    "moveFolderCrossTitle": "Move folder across drives",
+    "moveFolderVerifyTitle": "Verified — Delete original folder?",
+    "moveFolderFailedTitle": "Cannot move folder",
+    "moveFrom": "Source folder",
+    "moveTo": "Destination",
+    "moveNewCopy": "Verified copy",
+    "moveOldSource": "Original source folder",
+    "moveFolderStats": "{{files}} files, {{dirs}} subfolders ({{size}})",
+    "moveFolderSameNote": "Source and destination are on the same volume. The folder will be moved instantly with all RAW, paired files, and .xmp / .dop sidecars.",
+    "moveFolderCrossNote": "Source and destination are on different volumes. All files will be copied and hash-verified first; after verification succeeds, a second confirmation will ask whether to delete the source folder.",
+    "moveProgressSafeNote": "Copying and verifying safely — the source folder has not been modified. Cancelling cleans up any partial copy.",
+    "moveVerifiedTitle": "Verified: source and destination match",
+    "moveVerifiedBody": "Directory structure and all {{files}} files across {{dirs}} subfolders ({{size}}) passed per-file hash verification.",
+    "moveDeleteSourceAsk": "The copy at the destination is complete and verified. Move the original source folder to Trash, or keep both copies?",
+    "moveKeepSource": "Keep Source Folder",
+    "moveDeleteSource": "Move Source to Trash",
+    "confirmMove": "Move Folder",
+    "startCopyVerify": "Copy & Verify",
+    "conflictExistsDir": "A folder with the same name already exists at the destination ({{count}} files). Choose how to proceed:",
+    "conflictExistsFile": "A file with the same name already exists at the destination. Choose how to proceed:",
+    "conflictMerge": "Merge folders",
+    "conflictMergeDesc": "Combine contents into the existing destination folder while keeping existing files.",
+    "conflictMergeFilePolicy": "When a file with the same name exists inside:",
+    "conflictMergeRenameFiles": "Auto-rename to keep both (e.g. DSC_001-2.NEF; paired files / XMP / DOP stay aligned)",
+    "conflictMergeSkipFiles": "Skip existing files (keep destination file; leave source file untouched)",
+    "conflictRenameFolder": "Rename moved folder to \"{{name}}\"",
+    "conflictRenameFolderDesc": "Move under a new name so both folders remain separate and intact.",
+    "conflictReplace": "Replace existing",
+    "conflictReplaceDesc": "Move the existing destination item to Trash first, then move this folder in (across drives, copy & verify happens before trashing).",
+    "moveVerifiedSkippedWarn": "Note: {{count}} colliding file(s) were skipped (destination originals kept). Moving the source folder to Trash will also trash those skipped source files.",
+    "moveMergePartialTitle": "Merge complete (skipped files kept)",
+    "moveMergePartialBody": "Merged {{moved}} file(s) into the destination folder. {{skipped}} colliding file(s) were skipped and remain in the source folder."
   },
   "sp": {
     "allSpecies": "All species",
@@ -313,5 +360,54 @@
     "discardOutputsWarn_one": "1 edited file will be permanently deleted.",
     "discardOutputsWarn_other": "{{count}} edited files will be permanently deleted.",
     "confirmDiscard": "Discard"
+  },
+  "ingest": {
+    "title": "Import from Memory Card",
+    "toolbarBtn": "Import from Card",
+    "cardsTitle": "Memory Cards",
+    "importBtn": "Import",
+    "ejectBtn": "Eject",
+    "sources": "Sources",
+    "refreshCards": "Refresh Cards",
+    "addFolder": "Add Folder…",
+    "noSources": "No camera cards detected. Insert a card and refresh, or add a source folder manually.",
+    "summary": "File Classification",
+    "scanning": "Scanning…",
+    "catRaw": "RAW Photos",
+    "catStandaloneJpeg": "Standalone JPG / HEIF",
+    "catVideo": "Video",
+    "pairedNotice": "Skipped {{count}} JPG(s) paired with RAW ({{size}})",
+    "includePaired": "Include paired JPGs",
+    "includeVideoMeta": "Also import {{count}} video metadata file(s) (.SRT / .XML, {{size}})",
+    "ignoredSummary": "Automatically ignored {{count}} helper/proxy file(s) (e.g. .LRF / .THM / ._*)",
+    "destRoot": "Destination",
+    "backupRoot": "Backup Folder",
+    "pickPlaceholder": "Choose a folder…",
+    "browse": "Browse…",
+    "dateLayout": "Date Folders",
+    "layoutFlat": "No subfolders",
+    "dualBackup": "Dual backup (single card read, write to two destinations)",
+    "skipExisting": "Skip files already at destination (matching name, size and modified time)",
+    "verifyVideos": "Verify video contents after copy (photos are verified by default; videos take extra time)",
+    "phaseCopying": "Copying",
+    "phaseVerifying": "Verifying",
+    "safeToFormat": "Verified — safe to format memory card",
+    "cancelled": "Import cancelled; partial temp files cleaned up",
+    "completed": "Import complete",
+    "completedWithErrors": "Import finished with {{count}} error(s)",
+    "reportCounts": "Imported {{imported}} · Skipped existing {{skipped}} · Verified {{verified}} file(s)",
+    "errBusy": "Another import is already in progress",
+    "errNeedBackup": "Choose a backup folder when dual backup is enabled",
+    "errNoSpace": "Not enough free space on {{role}} drive: need {{need}}, available {{avail}}",
+    "rolePrimary": "destination",
+    "roleBackup": "backup",
+    "ejectCard": "Safely Eject Card",
+    "ejectDone": "Card ejected safely.",
+    "ejectFailed": "Eject failed: {{detail}}",
+    "openDest": "Open Destination",
+    "start": "Import ({{count}})",
+    "retry": "Retry Failed",
+    "cancel": "Cancel",
+    "close": "Close"
   }
 }

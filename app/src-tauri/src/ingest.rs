@@ -1,0 +1,1558 @@
+//! Camera/drone memory card ingest: detection, 6-category classification,
+//! dual-card/destination RAW+JPEG pairing, date-template planning with dedupe
+//! & `-2` collision suffixes, single-read dual-backup copy with `xxh3`
+//! read-back verification, mtime preservation, and safe eject.
+//!
+//! Pure filesystem logic with no Tauri dependency, unit-tested against temp dirs.
+
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Instant, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use walkdir::WalkDir;
+
+use crate::folders::{self, Kind};
+use crate::staging;
+
+const MAX_WALK_DEPTH: usize = 8;
+const MAX_IGNORED_SAMPLES: usize = 200;
+
+const RAW_EXTS: &[&str] = &[
+    "nef", "nrw", "cr3", "cr2", "arw", "raf", "orf", "dng", "pef", "rw2",
+];
+const JPEG_EXTS: &[&str] = &["jpg", "jpeg"];
+const HEIF_EXTS: &[&str] = &["hif", "heif"];
+const VIDEO_EXTS: &[&str] = &["mov", "mp4", "m4v", "mts", "nev", "insv"];
+const IGNORED_DIRS: &[&str] = &["misc", "avf_info", "system volume information"];
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CardInfo {
+    pub name: String,
+    pub path: String,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+    /// Detected markers, e.g. `["DCIM"]` or `["DCIM", "M4ROOT"]`.
+    pub markers: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum DateLayout {
+    /// `<root>/<YYYY>/<YYYY-MM-DD>`
+    YearDay,
+    /// `<root>/<YYYY-MM-DD>`
+    Day,
+    /// `<root>`
+    Flat,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum FileCategory {
+    Raw,
+    StandaloneJpeg,
+    PairedJpeg,
+    Video,
+    MetaSidecar,
+    Ignored,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ScannedFile {
+    pub path: PathBuf,
+    pub file_name: String,
+    pub size: u64,
+    pub mtime_ms: u64,
+    /// `YYYY-MM-DD` from EXIF DateTimeOriginal when available, else local mtime date.
+    pub date: String,
+    pub category: FileCategory,
+    /// Companion files that always travel with this primary (e.g. `.ori`, `.xmp`, `.dop`).
+    pub companions: Vec<PathBuf>,
+    /// Optional video metadata sidecars (e.g. DJI `.srt`, Sony `M01.xml`).
+    pub video_meta: Vec<PathBuf>,
+}
+
+#[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CategorySummary {
+    pub count: usize,
+    pub bytes: u64,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanResult {
+    pub raw: CategorySummary,
+    pub standalone_jpeg: CategorySummary,
+    pub paired_jpeg: CategorySummary,
+    pub video: CategorySummary,
+    pub video_meta: CategorySummary,
+    pub ignored_count: usize,
+    /// Up to 200 sample ignored file names/rel paths for the collapsible detail list.
+    pub ignored_samples: Vec<String>,
+    pub files: Vec<ScannedFile>,
+}
+
+/// Checks standard camera/drone card marker directories under `root`.
+pub fn is_camera_card(root: &Path) -> Vec<String> {
+    let mut markers = Vec::new();
+    if root.join("DCIM").is_dir() {
+        markers.push("DCIM".to_string());
+    }
+    if root.join("PRIVATE").join("M4ROOT").is_dir() {
+        markers.push("M4ROOT".to_string());
+    }
+    if root.join("PRIVATE").join("AVCHD").is_dir() {
+        markers.push("AVCHD".to_string());
+    }
+    markers
+}
+
+#[cfg(target_os = "macos")]
+fn volume_space(path: &Path) -> (u64, u64) {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let Ok(c) = CString::new(path.as_os_str().as_bytes()) else {
+        return (0, 0);
+    };
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::statvfs(c.as_ptr(), &mut stat) };
+    if rc != 0 {
+        return (0, 0);
+    }
+    let frsize = stat.f_frsize as u64;
+    let total = u64::from(stat.f_blocks).saturating_mul(frsize);
+    let free = u64::from(stat.f_bavail).saturating_mul(frsize);
+    (total, free)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn volume_space(_path: &Path) -> (u64, u64) {
+    (0, 0)
+}
+
+/// Lists mounted removable/external volumes that look like camera or drone cards.
+pub fn detect_cards() -> Vec<CardInfo> {
+    let mut out = Vec::new();
+    for node in folders::roots(false) {
+        if node.kind != Some(Kind::Volume) {
+            continue;
+        }
+        let path = Path::new(&node.path);
+        let markers = is_camera_card(path);
+        if markers.is_empty() {
+            continue;
+        }
+        let (total_bytes, free_bytes) = volume_space(path);
+        out.push(CardInfo {
+            name: node.name,
+            path: node.path,
+            total_bytes,
+            free_bytes,
+            markers,
+        });
+    }
+    out
+}
+
+/// Computes the target directory for a file with `date` (`YYYY-MM-DD`).
+pub fn target_dir_for(root: &Path, date: &str, layout: DateLayout, is_video: bool) -> PathBuf {
+    let base = match layout {
+        DateLayout::YearDay => {
+            let year = date.get(0..4).unwrap_or("0000");
+            root.join(year).join(date)
+        }
+        DateLayout::Day => root.join(date),
+        DateLayout::Flat => root.to_path_buf(),
+    };
+    if is_video { base.join("Video") } else { base }
+}
+
+fn is_raw_ext(ext: &str) -> bool {
+    RAW_EXTS.contains(&ext)
+}
+
+fn mtime_ms(meta: &fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn parse_exif_date(taken: &str) -> Option<String> {
+    let bytes = taken.as_bytes();
+    if bytes.len() < 10 {
+        return None;
+    }
+    let sep_ok = (bytes[4] == b':' || bytes[4] == b'-') && (bytes[7] == b':' || bytes[7] == b'-');
+    let digits_ok = bytes[0..4].iter().all(u8::is_ascii_digit)
+        && bytes[5..7].iter().all(u8::is_ascii_digit)
+        && bytes[8..10].iter().all(u8::is_ascii_digit);
+    if !sep_ok || !digits_ok {
+        return None;
+    }
+    let y = &taken[0..4];
+    let m = &taken[5..7];
+    let d = &taken[8..10];
+    if y == "0000" || m == "00" || d == "00" {
+        return None;
+    }
+    Some(format!("{y}-{m}-{d}"))
+}
+
+#[cfg(unix)]
+fn date_from_unix_secs(secs: i64) -> String {
+    let t = secs as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let res = unsafe { libc::localtime_r(&t, &mut tm) };
+    if res.is_null() {
+        return "1970-01-01".to_string();
+    }
+    format!(
+        "{:04}-{:02}-{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday
+    )
+}
+
+#[cfg(not(unix))]
+fn date_from_unix_secs(secs: i64) -> String {
+    let z = secs.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn extract_date(path: &Path, ext: &str, mtime_ms: u64) -> String {
+    if (is_raw_ext(ext) || JPEG_EXTS.contains(&ext))
+        && let Ok(raw) = bv_preview::RawFile::open(path)
+            && let Some(taken) = raw.info().meta.taken.as_deref()
+                && let Some(d) = parse_exif_date(taken) {
+                    return d;
+                }
+    date_from_unix_secs((mtime_ms / 1000) as i64)
+}
+
+fn push_ignored(res: &mut ScanResult, label: String) {
+    res.ignored_count += 1;
+    if res.ignored_samples.len() < MAX_IGNORED_SAMPLES {
+        res.ignored_samples.push(label);
+    }
+}
+
+fn file_size(path: &Path) -> u64 {
+    fs::metadata(path).map_or(0, |m| m.len())
+}
+
+enum CandidateKind {
+    Raw,
+    Jpeg,
+    Heif,
+    Video,
+}
+
+struct Candidate {
+    path: PathBuf,
+    dir: PathBuf,
+    file_name: String,
+    stem_lower: String,
+    ext: String,
+    size: u64,
+    mtime_ms: u64,
+    date: String,
+    kind: CandidateKind,
+}
+
+/// Scans one or more source roots (cards or folders) and classifies all files
+/// into 6 categories, pairing companion JPEGs across all sources and an optional
+/// destination directory.
+pub fn scan_sources(
+    sources: &[PathBuf],
+    dest_root: Option<&Path>,
+    date_layout: DateLayout,
+) -> ScanResult {
+    let mut res = ScanResult::default();
+    let mut candidates: Vec<Candidate> = Vec::new();
+    let mut oris: HashMap<(PathBuf, String), PathBuf> = HashMap::new();
+    let mut video_metas: HashMap<(PathBuf, String), Vec<PathBuf>> = HashMap::new();
+
+    for src in sources {
+        if !src.is_dir() {
+            continue;
+        }
+        let mut it = WalkDir::new(src)
+            .max_depth(MAX_WALK_DEPTH)
+            .follow_links(false)
+            .into_iter();
+        while let Some(entry) = it.next() {
+            let Ok(entry) = entry else { continue };
+            if entry.depth() == 0 {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy();
+            let name_lower = name.to_ascii_lowercase();
+
+            if entry.file_type().is_dir() {
+                if name.starts_with('.') || IGNORED_DIRS.contains(&name_lower.as_str()) {
+                    let rel = entry
+                        .path()
+                        .strip_prefix(src)
+                        .unwrap_or(entry.path())
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    push_ignored(&mut res, format!("{rel}/"));
+                    it.skip_current_dir();
+                }
+                continue;
+            }
+            if !entry.file_type().is_file() {
+                continue;
+            }
+
+            let rel = entry
+                .path()
+                .strip_prefix(src)
+                .unwrap_or(entry.path())
+                .to_string_lossy()
+                .replace('\\', "/");
+
+            if name.starts_with('.') {
+                push_ignored(&mut res, rel);
+                continue;
+            }
+
+            let path = entry.path().to_path_buf();
+            let dir = path.parent().unwrap_or(src).to_path_buf();
+            let ext = path
+                .extension()
+                .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+
+            // Sidecars `.xmp` and `.dop` are collected via `staging::sidecars_of` for each primary.
+            if ext == "xmp" || ext == "dop" {
+                continue;
+            }
+
+            let stem_lower = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+
+            if ext == "ori" {
+                oris.insert((dir, stem_lower), path);
+                continue;
+            }
+
+            if ext == "srt" {
+                video_metas.entry((dir, stem_lower)).or_default().push(path);
+                continue;
+            }
+
+            if ext == "xml" {
+                if let Some(clip_stem) = stem_lower.strip_suffix("m01")
+                    && !clip_stem.is_empty() {
+                        video_metas
+                            .entry((dir, clip_stem.to_string()))
+                            .or_default()
+                            .push(path);
+                        continue;
+                    }
+                push_ignored(&mut res, rel);
+                continue;
+            }
+
+            let kind = if is_raw_ext(&ext) {
+                CandidateKind::Raw
+            } else if JPEG_EXTS.contains(&ext.as_str()) {
+                CandidateKind::Jpeg
+            } else if HEIF_EXTS.contains(&ext.as_str()) {
+                CandidateKind::Heif
+            } else if VIDEO_EXTS.contains(&ext.as_str()) {
+                CandidateKind::Video
+            } else {
+                push_ignored(&mut res, rel);
+                continue;
+            };
+
+            let Ok(meta) = entry.metadata() else { continue };
+            let size = meta.len();
+            let mt = mtime_ms(&meta);
+            let date = extract_date(&path, &ext, mt);
+
+            candidates.push(Candidate {
+                path,
+                dir,
+                file_name: name.into_owned(),
+                stem_lower,
+                ext,
+                size,
+                mtime_ms: mt,
+                date,
+                kind,
+            });
+        }
+    }
+
+    // Collect RAW (date, stem_lower) across all sources.
+    let mut raw_keys: HashSet<(String, String)> = HashSet::new();
+    for c in &candidates {
+        if matches!(c.kind, CandidateKind::Raw) {
+            raw_keys.insert((c.date.clone(), c.stem_lower.clone()));
+        }
+    }
+
+    // Also check destination date directories for existing RAWs when pairing JPEGs.
+    if let Some(dest) = dest_root {
+        let jpeg_dates: HashSet<String> = candidates
+            .iter()
+            .filter(|c| matches!(c.kind, CandidateKind::Jpeg))
+            .map(|c| c.date.clone())
+            .collect();
+        for date in jpeg_dates {
+            let dir = target_dir_for(dest, &date, date_layout, false);
+            if let Ok(rd) = fs::read_dir(&dir) {
+                for entry in rd.flatten() {
+                    if !entry.file_type().is_ok_and(|t| t.is_file()) {
+                        continue;
+                    }
+                    let p = entry.path();
+                    let ext = p
+                        .extension()
+                        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                        .unwrap_or_default();
+                    if is_raw_ext(&ext)
+                        && let Some(stem) = p.file_stem() {
+                            raw_keys.insert((
+                                date.clone(),
+                                stem.to_string_lossy().to_ascii_lowercase(),
+                            ));
+                        }
+                }
+            }
+        }
+    }
+
+    // Attach companions & video_meta and classify every candidate.
+    for c in candidates {
+        let mut companions = staging::sidecars_of(&c.path);
+        if c.ext == "orf"
+            && let Some(ori) = oris.remove(&(c.dir.clone(), c.stem_lower.clone())) {
+                companions.push(ori);
+            }
+        companions.sort();
+
+        let vmeta = if matches!(c.kind, CandidateKind::Video) {
+            let mut v = video_metas
+                .remove(&(c.dir.clone(), c.stem_lower.clone()))
+                .unwrap_or_default();
+            v.sort();
+            v
+        } else {
+            Vec::new()
+        };
+
+        let comp_bytes: u64 = companions.iter().map(|p| file_size(p)).sum();
+        let total_primary = c.size.saturating_add(comp_bytes);
+
+        let category = match c.kind {
+            CandidateKind::Raw => {
+                res.raw.count += 1;
+                res.raw.bytes = res.raw.bytes.saturating_add(total_primary);
+                FileCategory::Raw
+            }
+            CandidateKind::Heif => {
+                res.standalone_jpeg.count += 1;
+                res.standalone_jpeg.bytes = res.standalone_jpeg.bytes.saturating_add(total_primary);
+                FileCategory::StandaloneJpeg
+            }
+            CandidateKind::Jpeg => {
+                if raw_keys.contains(&(c.date.clone(), c.stem_lower.clone())) {
+                    res.paired_jpeg.count += 1;
+                    res.paired_jpeg.bytes = res.paired_jpeg.bytes.saturating_add(total_primary);
+                    FileCategory::PairedJpeg
+                } else {
+                    res.standalone_jpeg.count += 1;
+                    res.standalone_jpeg.bytes =
+                        res.standalone_jpeg.bytes.saturating_add(total_primary);
+                    FileCategory::StandaloneJpeg
+                }
+            }
+            CandidateKind::Video => {
+                res.video.count += 1;
+                res.video.bytes = res.video.bytes.saturating_add(total_primary);
+                for vm in &vmeta {
+                    res.video_meta.count += 1;
+                    res.video_meta.bytes = res.video_meta.bytes.saturating_add(file_size(vm));
+                }
+                FileCategory::Video
+            }
+        };
+
+        res.files.push(ScannedFile {
+            path: c.path,
+            file_name: c.file_name,
+            size: c.size,
+            mtime_ms: c.mtime_ms,
+            date: c.date,
+            category,
+            companions,
+            video_meta: vmeta,
+        });
+    }
+
+    // Any orphan `.ori` without an `.orf` is still a valid RAW file.
+    for (_, ori_path) in oris {
+        let Ok(meta) = fs::metadata(&ori_path) else { continue };
+        let size = meta.len();
+        let mt = mtime_ms(&meta);
+        let date = extract_date(&ori_path, "ori", mt);
+        let companions = staging::sidecars_of(&ori_path);
+        let comp_bytes: u64 = companions.iter().map(|p| file_size(p)).sum();
+        res.raw.count += 1;
+        res.raw.bytes = res.raw.bytes.saturating_add(size.saturating_add(comp_bytes));
+        let file_name = ori_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        res.files.push(ScannedFile {
+            path: ori_path,
+            file_name,
+            size,
+            mtime_ms: mt,
+            date,
+            category: FileCategory::Raw,
+            companions,
+            video_meta: Vec::new(),
+        });
+    }
+
+    // Orphan `.srt` / `M01.xml` with no matching video are counted as ignored.
+    for (_, paths) in video_metas {
+        for p in paths {
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            push_ignored(&mut res, name);
+        }
+    }
+
+    res.files
+        .sort_by(|a, b| a.date.cmp(&b.date).then(a.file_name.cmp(&b.file_name)).then(a.path.cmp(&b.path)));
+    res
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct IngestOptions {
+    pub dest_root: PathBuf,
+    pub backup_root: Option<PathBuf>,
+    pub date_layout: DateLayout,
+    pub include_raw: bool,
+    pub include_standalone_jpeg: bool,
+    pub include_paired_jpeg: bool,
+    pub include_video: bool,
+    pub include_video_meta: bool,
+    pub skip_existing: bool,
+    pub verify_photos: bool,
+    pub verify_videos: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct PlannedUnit {
+    pub is_video: bool,
+    /// `(src, primary_dst, optional_backup_dst)` for primary + all companions/video_meta.
+    pub files: Vec<(PathBuf, PathBuf, Option<PathBuf>)>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct IngestPlan {
+    pub units: Vec<PlannedUnit>,
+    pub skipped_existing: usize,
+    pub total_bytes: u64,
+}
+
+fn is_same_file(src_size: u64, src_mtime_ms: u64, dst: &Path) -> bool {
+    let Ok(meta) = fs::metadata(dst) else { return false };
+    meta.is_file()
+        && meta.len() == src_size
+        && mtime_ms(&meta).abs_diff(src_mtime_ms) <= 2_000
+}
+
+fn suffixed_name(primary_name: &str, file_name: &str, suffix: Option<u32>) -> String {
+    let Some(k) = suffix else {
+        return file_name.to_string();
+    };
+    let p_stem = Path::new(primary_name)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| primary_name.to_string());
+    let p_ext = Path::new(primary_name)
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned());
+
+    // Primary itself
+    if file_name.eq_ignore_ascii_case(primary_name) {
+        return match p_ext {
+            Some(e) => format!("{p_stem}-{k}.{e}"),
+            None => format!("{p_stem}-{k}"),
+        };
+    }
+
+    // DxO `.dop`: `<primary_name>.dop` -> `<p_stem>-<k>.<p_ext>.dop`
+    if file_name.len() > primary_name.len()
+        && file_name[..primary_name.len()].eq_ignore_ascii_case(primary_name)
+    {
+        let tail = &file_name[primary_name.len()..];
+        let new_primary = match p_ext {
+            Some(e) => format!("{p_stem}-{k}.{e}"),
+            None => format!("{p_stem}-{k}"),
+        };
+        return format!("{new_primary}{tail}");
+    }
+
+    // Sony `M01.xml` or any `<p_stem><tail>` (e.g. `.xmp`, `.ori`, `.srt`, `M01.XML`)
+    if file_name.len() >= p_stem.len()
+        && file_name[..p_stem.len()].eq_ignore_ascii_case(&p_stem)
+    {
+        let tail = &file_name[p_stem.len()..];
+        return format!("{p_stem}-{k}{tail}");
+    }
+
+    // Fallback: insert `-k` before extension
+    match (
+        Path::new(file_name).file_stem().map(|s| s.to_string_lossy()),
+        Path::new(file_name).extension().map(|e| e.to_string_lossy()),
+    ) {
+        (Some(s), Some(e)) => format!("{s}-{k}.{e}"),
+        _ => format!("{file_name}-{k}"),
+    }
+}
+
+/// Plans all copy units for `scan` according to `opts`, applying date-template
+/// routing, `<date>/Video/` splitting, size+mtime (±2s) deduplication, and
+/// `-2` collision suffixes across both primary and backup destinations.
+pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
+    let mut plan = IngestPlan::default();
+    let mut reserved_primary: HashMap<PathBuf, (u64, u64)> = HashMap::new();
+    let mut reserved_all: HashSet<PathBuf> = HashSet::new();
+
+    for f in &scan.files {
+        let include = match f.category {
+            FileCategory::Raw => opts.include_raw,
+            FileCategory::StandaloneJpeg => opts.include_standalone_jpeg,
+            FileCategory::PairedJpeg => opts.include_paired_jpeg,
+            FileCategory::Video => opts.include_video,
+            FileCategory::MetaSidecar | FileCategory::Ignored => false,
+        };
+        if !include {
+            continue;
+        }
+
+        let is_video = f.category == FileCategory::Video;
+        let primary_dir = target_dir_for(&opts.dest_root, &f.date, opts.date_layout, is_video);
+        let backup_dir = opts
+            .backup_root
+            .as_ref()
+            .map(|b| target_dir_for(b, &f.date, opts.date_layout, is_video));
+
+        let base_dst = primary_dir.join(&f.file_name);
+
+        // Dedupe against existing destination file or identical file from another card (backup slot).
+        if opts.skip_existing {
+            if is_same_file(f.size, f.mtime_ms, &base_dst) {
+                plan.skipped_existing += 1;
+                continue;
+            }
+            if let Some(&(prev_size, prev_mtime)) = reserved_primary.get(&base_dst)
+                && prev_size == f.size && prev_mtime.abs_diff(f.mtime_ms) <= 2_000 {
+                    plan.skipped_existing += 1;
+                    continue;
+                }
+        }
+
+        // Gather all source files in this unit: primary + companions + optional video_meta.
+        let mut src_list: Vec<(&Path, String, u64)> = Vec::new();
+        src_list.push((f.path.as_path(), f.file_name.clone(), f.size));
+        for comp in &f.companions {
+            if let Some(name) = comp.file_name() {
+                src_list.push((comp.as_path(), name.to_string_lossy().into_owned(), file_size(comp)));
+            }
+        }
+        if is_video && opts.include_video_meta {
+            for vm in &f.video_meta {
+                if let Some(name) = vm.file_name() {
+                    src_list.push((vm.as_path(), name.to_string_lossy().into_owned(), file_size(vm)));
+                }
+            }
+        }
+
+        // Choose None (original name) or smallest k >= 2 such that no file in the unit collides.
+        let mut chosen: Option<u32> = None;
+        let collides = |suffix: Option<u32>, reserved: &HashSet<PathBuf>| -> bool {
+            src_list.iter().any(|(_, fname, _)| {
+                let target_name = suffixed_name(&f.file_name, fname, suffix);
+                let p_dst = primary_dir.join(&target_name);
+                if p_dst.exists() || reserved.contains(&p_dst) {
+                    return true;
+                }
+                if let Some(ref b_dir) = backup_dir {
+                    let b_dst = b_dir.join(&target_name);
+                    if b_dst.exists() || reserved.contains(&b_dst) {
+                        return true;
+                    }
+                }
+                false
+            })
+        };
+
+        if collides(None, &reserved_all) {
+            let mut k = 2u32;
+            while collides(Some(k), &reserved_all) && k < 10_000 {
+                k += 1;
+            }
+            chosen = Some(k);
+        }
+
+        let mut unit_files = Vec::with_capacity(src_list.len());
+        let mut unit_bytes = 0u64;
+        for (idx, (src, fname, sz)) in src_list.into_iter().enumerate() {
+            let target_name = suffixed_name(&f.file_name, &fname, chosen);
+            let p_dst = primary_dir.join(&target_name);
+            let b_dst = backup_dir.as_ref().map(|b| b.join(&target_name));
+            if idx == 0 {
+                reserved_primary.insert(p_dst.clone(), (f.size, f.mtime_ms));
+            }
+            reserved_all.insert(p_dst.clone());
+            if let Some(ref bd) = b_dst {
+                reserved_all.insert(bd.clone());
+            }
+            unit_bytes = unit_bytes.saturating_add(sz);
+            unit_files.push((src.to_path_buf(), p_dst, b_dst));
+        }
+
+        plan.total_bytes = plan.total_bytes.saturating_add(unit_bytes);
+        plan.units.push(PlannedUnit {
+            is_video,
+            files: unit_files,
+        });
+    }
+
+    plan
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct IngestProgress {
+    pub files_done: usize,
+    pub files_total: usize,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub current_file: String,
+    pub phase: String, // "copying" | "verifying"
+    pub mbps: f64,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct IngestReport {
+    pub imported: usize,
+    pub skipped_existing: usize,
+    pub verified_files: usize,
+    pub failed: Vec<(String, String)>,
+    pub cancelled: bool,
+    pub verified_safe_to_format: bool,
+    pub dest_root: String,
+}
+
+const COPY_BUF_LEN: usize = 1 << 20; // 1 MiB
+const SPACE_HEADROOM: u64 = 256 << 20; // 256 MiB
+static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Checks that primary (and optional backup) destination volumes have enough
+/// free space for `plan.total_bytes + 256 MiB`.
+pub fn check_space(plan: &IngestPlan, opts: &IngestOptions) -> Result<(), String> {
+    let need = plan.total_bytes.saturating_add(SPACE_HEADROOM);
+    if let Ok(avail) = staging::free_bytes(&opts.dest_root)
+        && avail < need {
+            return Err(format!("noSpace:primary:{need}:{avail}"));
+        }
+    if let Some(ref backup) = opts.backup_root
+        && let Ok(avail) = staging::free_bytes(backup)
+            && avail < need {
+                return Err(format!("noSpace:backup:{need}:{avail}"));
+            }
+    Ok(())
+}
+
+fn temp_sibling_for(dst: &Path) -> io::Result<PathBuf> {
+    let parent = dst
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "destination has no parent"))?;
+    fs::create_dir_all(parent)?;
+    let name = dst
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    Ok(parent.join(format!(".bv-tmp-{name}-{}-{seq}", std::process::id())))
+}
+
+/// Reads `src` once in 1 MiB chunks, writing simultaneously to `primary_dst`
+/// and optional `backup_dst` via `.bv-tmp-*` siblings while computing a
+/// streaming `xxh3` hash. Flushes, `sync_all`s, restores `mtime`, checks byte
+/// count, and atomically renames into place.
+fn copy_single_read_dual_write(
+    src: &Path,
+    primary_dst: &Path,
+    backup_dst: Option<&Path>,
+    cancel: &AtomicBool,
+    on_chunk: &mut dyn FnMut(u64),
+) -> io::Result<u64> {
+    let src_meta = fs::metadata(src)?;
+    let expected_size = src_meta.len();
+    let src_mtime = src_meta.modified().ok();
+
+    let primary_tmp = temp_sibling_for(primary_dst)?;
+    let backup_tmp = match backup_dst {
+        Some(bd) => Some(temp_sibling_for(bd)?),
+        None => None,
+    };
+
+    let res = (|| -> io::Result<u64> {
+        let mut reader = File::open(src)?;
+        let mut primary_file = File::create(&primary_tmp)?;
+        let mut backup_file = match backup_tmp.as_ref() {
+            Some(bt) => Some(File::create(bt)?),
+            None => None,
+        };
+
+        let mut buf = vec![0u8; COPY_BUF_LEN];
+        let mut hasher = xxhash_rust::xxh3::Xxh3::new();
+        let mut written = 0u64;
+
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+            }
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            let chunk = &buf[..n];
+            hasher.update(chunk);
+            primary_file.write_all(chunk)?;
+            if let Some(bf) = backup_file.as_mut() {
+                bf.write_all(chunk)?;
+            }
+            written = written.saturating_add(n as u64);
+            on_chunk(n as u64);
+        }
+
+        if written != expected_size {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                format!("short copy: expected {expected_size} bytes, wrote {written}"),
+            ));
+        }
+
+        primary_file.flush()?;
+        primary_file.sync_all()?;
+        if let Some(mt) = src_mtime {
+            let _ = primary_file.set_modified(mt);
+        }
+        drop(primary_file);
+
+        if let Some(mut bf) = backup_file {
+            bf.flush()?;
+            bf.sync_all()?;
+            if let Some(mt) = src_mtime {
+                let _ = bf.set_modified(mt);
+            }
+            drop(bf);
+        }
+
+        if primary_dst.exists() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("destination already exists: {}", primary_dst.display()),
+            ));
+        }
+        fs::rename(&primary_tmp, primary_dst)?;
+        if let (Some(bt), Some(bd)) = (backup_tmp.as_ref(), backup_dst) {
+            if bd.exists() {
+                let _ = fs::remove_file(primary_dst);
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("backup destination already exists: {}", bd.display()),
+                ));
+            }
+            if let Err(e) = fs::rename(bt, bd) {
+                let _ = fs::remove_file(primary_dst);
+                return Err(e);
+            }
+        }
+        Ok(hasher.digest())
+    })();
+
+    if res.is_err() {
+        let _ = fs::remove_file(&primary_tmp);
+        if let Some(ref bt) = backup_tmp {
+            let _ = fs::remove_file(bt);
+        }
+    }
+    res
+}
+
+/// Reads back `path` and verifies its streaming `xxh3` 64-bit digest equals `expected_hash`.
+pub fn verify_file_xxh3(path: &Path, expected_hash: u64, cancel: &AtomicBool) -> io::Result<()> {
+    let mut reader = crate::uncached::open_uncached(path)?;
+    let mut buf = vec![0u8; COPY_BUF_LEN];
+    let mut hasher = xxhash_rust::xxh3::Xxh3::new();
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+        }
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let got = hasher.digest();
+    if got != expected_hash {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("xxh3 mismatch: expected {expected_hash:#018x}, got {got:#018x}"),
+        ));
+    }
+    Ok(())
+}
+
+/// Executes `plan`, emitting progress updates and returning an `IngestReport`.
+pub fn run_ingest(
+    plan: &IngestPlan,
+    opts: &IngestOptions,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(IngestProgress),
+) -> IngestReport {
+    let files_total: usize = plan.units.iter().map(|u| u.files.len()).sum();
+    let bytes_total = plan.total_bytes;
+    let started = Instant::now();
+
+    let mut report = IngestReport {
+        skipped_existing: plan.skipped_existing,
+        dest_root: opts.dest_root.to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+
+    let mut files_done = 0usize;
+    let mut bytes_done = 0u64;
+    let mut all_required_verified = true;
+
+    let calc_mbps = |done: u64| -> f64 {
+        let secs = started.elapsed().as_secs_f64();
+        if secs > 0.001 {
+            (done as f64 / (1024.0 * 1024.0)) / secs
+        } else {
+            0.0
+        }
+    };
+
+    'units: for unit in &plan.units {
+        if cancel.load(Ordering::Relaxed) {
+            report.cancelled = true;
+            break;
+        }
+        let should_verify =
+            (!unit.is_video && opts.verify_photos) || (unit.is_video && opts.verify_videos);
+        let mut unit_ok = true;
+
+        for (src, primary_dst, backup_dst) in &unit.files {
+            if cancel.load(Ordering::Relaxed) {
+                report.cancelled = true;
+                break 'units;
+            }
+            let current_file = src
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+
+            progress(IngestProgress {
+                files_done,
+                files_total,
+                bytes_done,
+                bytes_total,
+                current_file: current_file.clone(),
+                phase: "copying".to_string(),
+                mbps: calc_mbps(bytes_done),
+            });
+
+            let copy_res = copy_single_read_dual_write(
+                src,
+                primary_dst,
+                backup_dst.as_deref(),
+                cancel,
+                &mut |delta| {
+                    bytes_done = bytes_done.saturating_add(delta);
+                    progress(IngestProgress {
+                        files_done,
+                        files_total,
+                        bytes_done,
+                        bytes_total,
+                        current_file: current_file.clone(),
+                        phase: "copying".to_string(),
+                        mbps: calc_mbps(bytes_done),
+                    });
+                },
+            );
+
+            let src_hash = match copy_res {
+                Ok(h) => h,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+                    report.cancelled = true;
+                    break 'units;
+                }
+                Err(e) => {
+                    report.failed.push((current_file, e.to_string()));
+                    unit_ok = false;
+                    continue;
+                }
+            };
+
+            if should_verify {
+                progress(IngestProgress {
+                    files_done,
+                    files_total,
+                    bytes_done,
+                    bytes_total,
+                    current_file: current_file.clone(),
+                    phase: "verifying".to_string(),
+                    mbps: calc_mbps(bytes_done),
+                });
+
+                let mut verify_res = verify_file_xxh3(primary_dst, src_hash, cancel);
+                if verify_res.is_ok()
+                    && let Some(bd) = backup_dst {
+                        verify_res = verify_file_xxh3(bd, src_hash, cancel);
+                    }
+
+                match verify_res {
+                    Ok(()) => {
+                        report.verified_files += 1;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+                        report.cancelled = true;
+                        break 'units;
+                    }
+                    Err(e) => {
+                        let _ = fs::remove_file(primary_dst);
+                        if let Some(bd) = backup_dst {
+                            let _ = fs::remove_file(bd);
+                        }
+                        all_required_verified = false;
+                        report.failed.push((current_file, e.to_string()));
+                        unit_ok = false;
+                        continue;
+                    }
+                }
+            }
+
+            files_done += 1;
+        }
+
+        if unit_ok {
+            report.imported += 1;
+        }
+    }
+
+    report.verified_safe_to_format = !report.cancelled
+        && report.failed.is_empty()
+        && all_required_verified
+        && (report.imported == 0 || report.verified_files > 0);
+    report
+}
+
+/// Safely ejects a mounted card volume (macOS: `diskutil eject`).
+pub fn eject_card(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("diskutil")
+            .arg("eject")
+            .arg(path)
+            .output()
+            .map_err(|e| format!("failed to run diskutil: {e}"))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let msg = if !stderr.is_empty() { stderr } else { stdout };
+            Err(if msg.is_empty() { "diskutil eject failed".to_string() } else { msg })
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Err("eject is not supported on this platform".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bv-ingest-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn is_camera_card_detects_dcim_and_m4root() {
+        let dir = tmp("card-detect");
+        assert!(is_camera_card(&dir).is_empty());
+
+        fs::create_dir_all(dir.join("DCIM")).unwrap();
+        assert_eq!(is_camera_card(&dir), vec!["DCIM"]);
+
+        fs::create_dir_all(dir.join("PRIVATE/M4ROOT")).unwrap();
+        assert_eq!(is_camera_card(&dir), vec!["DCIM", "M4ROOT"]);
+
+        fs::create_dir_all(dir.join("PRIVATE/AVCHD")).unwrap();
+        assert_eq!(is_camera_card(&dir), vec!["DCIM", "M4ROOT", "AVCHD"]);
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn scan_classifies_six_categories_and_ignores_junk() {
+        let dir = tmp("six-cats");
+        let dcim = dir.join("DCIM/100NIKON");
+        fs::create_dir_all(&dcim).unwrap();
+        fs::create_dir_all(dir.join("MISC")).unwrap();
+        fs::write(dir.join("MISC/AUTPRINT.MRK"), b"mrk").unwrap();
+
+        // RAW + paired JPG + XMP + DOP
+        fs::write(dcim.join("DSC_0001.NEF"), b"nef-data").unwrap();
+        fs::write(dcim.join("DSC_0001.JPG"), b"paired-jpg").unwrap();
+        fs::write(dcim.join("DSC_0001.xmp"), b"xmp").unwrap();
+        fs::write(dcim.join("DSC_0001.NEF.dop"), b"dop").unwrap();
+
+        // ORF + ORI
+        fs::write(dcim.join("P1000001.ORF"), b"orf-data").unwrap();
+        fs::write(dcim.join("P1000001.ORI"), b"ori-data").unwrap();
+
+        // Standalone JPG & HEIF
+        fs::write(dcim.join("ALONE.JPG"), b"alone-jpg").unwrap();
+        fs::write(dcim.join("SHOT.HIF"), b"heif-data").unwrap();
+
+        // Drone video + SRT + LRF + Sony video + M01.XML
+        fs::write(dcim.join("DJI_0001.MP4"), b"video-data").unwrap();
+        fs::write(dcim.join("DJI_0001.SRT"), b"srt-sub").unwrap();
+        fs::write(dcim.join("DJI_0001.LRF"), b"lrf-proxy").unwrap();
+        fs::write(dcim.join("C0001.MP4"), b"sony-vid").unwrap();
+        fs::write(dcim.join("C0001M01.XML"), b"sony-meta").unwrap();
+
+        // Junk files
+        fs::write(dcim.join("DSC_0001.THM"), b"thm").unwrap();
+        fs::write(dcim.join("NIKON.CTG"), b"ctg").unwrap();
+        fs::write(dcim.join("._DSC_0001.NEF"), b"appledouble").unwrap();
+
+        let res = scan_sources(std::slice::from_ref(&dir), None, DateLayout::YearDay);
+        fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(res.raw.count, 2, "NEF + ORF");
+        assert_eq!(res.standalone_jpeg.count, 2, "ALONE.JPG + SHOT.HIF");
+        assert_eq!(res.paired_jpeg.count, 1, "DSC_0001.JPG");
+        assert_eq!(res.video.count, 2, "DJI_0001.MP4 + C0001.MP4");
+        assert_eq!(res.video_meta.count, 2, "DJI_0001.SRT + C0001M01.XML");
+        assert!(res.ignored_count >= 5, "MISC + LRF + THM + CTG + ._*");
+
+        let nef = res.files.iter().find(|f| f.file_name == "DSC_0001.NEF").unwrap();
+        assert_eq!(nef.category, FileCategory::Raw);
+        assert_eq!(nef.companions.len(), 2, "xmp + dop");
+
+        let orf = res.files.iter().find(|f| f.file_name == "P1000001.ORF").unwrap();
+        assert_eq!(orf.companions.len(), 1, "ori");
+
+        let dji = res.files.iter().find(|f| f.file_name == "DJI_0001.MP4").unwrap();
+        assert_eq!(dji.video_meta.len(), 1, "srt");
+
+        let sony = res.files.iter().find(|f| f.file_name == "C0001.MP4").unwrap();
+        assert_eq!(sony.video_meta.len(), 1, "M01.XML");
+    }
+
+    #[test]
+    fn scan_pairs_jpg_across_dual_cards_and_dest() {
+        let dir = tmp("dual-pair");
+        let card1 = dir.join("card1/DCIM/100NIKON");
+        let card2 = dir.join("card2/DCIM/100NIKON");
+        let dest = dir.join("dest");
+        fs::create_dir_all(&card1).unwrap();
+        fs::create_dir_all(&card2).unwrap();
+
+        // Card 1 has RAW, Card 2 has matching JPG (same mtime/date)
+        fs::write(card1.join("DSC_001.NEF"), b"raw1").unwrap();
+        fs::write(card2.join("DSC_001.JPG"), b"jpg1").unwrap();
+
+        // Card 2 has JPG whose RAW already exists in dest/<date>/
+        fs::write(card2.join("DSC_002.JPG"), b"jpg2").unwrap();
+        // Card 2 also has a truly standalone JPG
+        fs::write(card2.join("DSC_003.JPG"), b"jpg3").unwrap();
+
+        // Determine today's date string from card2/DSC_002.JPG by scanning once without dest
+        let probe = scan_sources(&[dir.join("card2")], None, DateLayout::Day);
+        let date = probe.files[0].date.clone();
+        let dest_day = dest.join(&date);
+        fs::create_dir_all(&dest_day).unwrap();
+        fs::write(dest_day.join("DSC_002.NEF"), b"existing-raw2").unwrap();
+
+        let res = scan_sources(&[dir.join("card1"), dir.join("card2")], Some(&dest), DateLayout::Day);
+        fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(res.raw.count, 1);
+        assert_eq!(res.paired_jpeg.count, 2, "DSC_001.JPG (card1) + DSC_002.JPG (dest)");
+        assert_eq!(res.standalone_jpeg.count, 1, "DSC_003.JPG");
+    }
+
+    #[test]
+    fn target_dir_respects_layout_and_video_split() {
+        let root = Path::new("/tmp/photos");
+        assert_eq!(
+            target_dir_for(root, "2026-12-08", DateLayout::YearDay, false),
+            PathBuf::from("/tmp/photos/2026/2026-12-08")
+        );
+        assert_eq!(
+            target_dir_for(root, "2026-12-08", DateLayout::YearDay, true),
+            PathBuf::from("/tmp/photos/2026/2026-12-08/Video")
+        );
+        assert_eq!(
+            target_dir_for(root, "2026-12-08", DateLayout::Day, false),
+            PathBuf::from("/tmp/photos/2026-12-08")
+        );
+        assert_eq!(
+            target_dir_for(root, "2026-12-08", DateLayout::Day, true),
+            PathBuf::from("/tmp/photos/2026-12-08/Video")
+        );
+        assert_eq!(
+            target_dir_for(root, "2026-12-08", DateLayout::Flat, false),
+            PathBuf::from("/tmp/photos")
+        );
+        assert_eq!(
+            target_dir_for(root, "2026-12-08", DateLayout::Flat, true),
+            PathBuf::from("/tmp/photos/Video")
+        );
+    }
+
+    #[test]
+    fn plan_dedupes_identical_and_renames_collision() {
+        let dir = tmp("plan-dedupe");
+        let card1 = dir.join("card1/DCIM/100NIKON");
+        let card2 = dir.join("card2/DCIM/100NIKON");
+        let dest = dir.join("dest");
+        fs::create_dir_all(&card1).unwrap();
+        fs::create_dir_all(&card2).unwrap();
+
+        // Identical file already in dest -> skip
+        let src_dup = card1.join("DSC_0001.NEF");
+        fs::write(&src_dup, b"same-content").unwrap();
+        // Different-size collision with dest -> -2 (including .xmp)
+        let src_col = card1.join("DSC_0002.NEF");
+        fs::write(&src_col, b"new-longer-content").unwrap();
+        fs::write(card1.join("DSC_0002.xmp"), b"xmp-new").unwrap();
+        // Same-batch collision across two cards (different sizes) -> second gets -2
+        fs::write(card1.join("DSC_0003.NEF"), b"body-a").unwrap();
+        fs::write(card2.join("DSC_0003.NEF"), b"body-b-longer").unwrap();
+
+        let probe = scan_sources(&[dir.join("card1")], None, DateLayout::Day);
+        let date = probe.files[0].date.clone();
+        let dest_day = dest.join(&date);
+        fs::create_dir_all(&dest_day).unwrap();
+
+        // Copy DSC_0001.NEF with identical content & mtime
+        fs::write(dest_day.join("DSC_0001.NEF"), b"same-content").unwrap();
+        let mtime = fs::metadata(&src_dup).unwrap().modified().unwrap();
+        fs::File::options().write(true).open(dest_day.join("DSC_0001.NEF")).unwrap().set_modified(mtime).unwrap();
+        // Existing DSC_0002.NEF with different size
+        fs::write(dest_day.join("DSC_0002.NEF"), b"old").unwrap();
+
+        let scan = scan_sources(&[dir.join("card1"), dir.join("card2")], Some(&dest), DateLayout::Day);
+        let opts = IngestOptions {
+            dest_root: dest.clone(),
+            backup_root: None,
+            date_layout: DateLayout::Day,
+            include_raw: true,
+            include_standalone_jpeg: true,
+            include_paired_jpeg: false,
+            include_video: true,
+            include_video_meta: false,
+            skip_existing: true,
+            verify_photos: true,
+            verify_videos: false,
+        };
+        let plan = plan_ingest(&scan, &opts);
+        fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(plan.skipped_existing, 1, "DSC_0001.NEF skipped");
+        assert_eq!(plan.units.len(), 3, "DSC_0002-2 + card1 DSC_0003 + card2 DSC_0003-2");
+
+        let dsts: Vec<String> = plan
+            .units
+            .iter()
+            .flat_map(|u| u.files.iter().map(|(_, d, _)| d.file_name().unwrap().to_string_lossy().into_owned()))
+            .collect();
+        assert!(dsts.contains(&"DSC_0002-2.NEF".to_string()), "got {dsts:?}");
+        assert!(dsts.contains(&"DSC_0002-2.xmp".to_string()), "got {dsts:?}");
+        assert!(dsts.contains(&"DSC_0003.NEF".to_string()), "got {dsts:?}");
+        assert!(dsts.contains(&"DSC_0003-2.NEF".to_string()), "got {dsts:?}");
+    }
+
+    #[test]
+    fn ingest_dual_backup_verifies_xxh3_and_preserves_mtime() {
+        let dir = tmp("dual-backup");
+        let card = dir.join("card/DCIM/100NIKON");
+        let main_dest = dir.join("main");
+        let backup_dest = dir.join("backup");
+        fs::create_dir_all(&card).unwrap();
+        fs::create_dir_all(&main_dest).unwrap();
+        fs::create_dir_all(&backup_dest).unwrap();
+
+        let src = card.join("DSC_0100.NEF");
+        let payload = vec![0xABu8; 256 * 1024];
+        fs::write(&src, &payload).unwrap();
+        // Set a distinct historical mtime (2025-06-15 12:00:00 UTC)
+        let past = UNIX_EPOCH + std::time::Duration::from_secs(1_749_988_800);
+        File::options().write(true).open(&src).unwrap().set_modified(past).unwrap();
+
+        let scan = scan_sources(&[dir.join("card")], None, DateLayout::Day);
+        let opts = IngestOptions {
+            dest_root: main_dest.clone(),
+            backup_root: Some(backup_dest.clone()),
+            date_layout: DateLayout::Day,
+            include_raw: true,
+            include_standalone_jpeg: true,
+            include_paired_jpeg: false,
+            include_video: true,
+            include_video_meta: false,
+            skip_existing: true,
+            verify_photos: true,
+            verify_videos: false,
+        };
+        let plan = plan_ingest(&scan, &opts);
+        let cancel = AtomicBool::new(false);
+        let mut phases = Vec::new();
+        let report = run_ingest(&plan, &opts, &cancel, &mut |p| phases.push(p.phase));
+
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.verified_files, 1);
+        assert!(report.failed.is_empty(), "failed: {:?}", report.failed);
+        assert!(!report.cancelled);
+        assert!(report.verified_safe_to_format);
+
+        let date = &scan.files[0].date;
+        let main_file = main_dest.join(date).join("DSC_0100.NEF");
+        let back_file = backup_dest.join(date).join("DSC_0100.NEF");
+        assert_eq!(fs::read(&main_file).unwrap(), payload);
+        assert_eq!(fs::read(&back_file).unwrap(), payload);
+
+        let main_mt = mtime_ms(&fs::metadata(&main_file).unwrap());
+        let back_mt = mtime_ms(&fs::metadata(&back_file).unwrap());
+        let expected_mt = 1_749_988_800_000u64;
+        assert!(main_mt.abs_diff(expected_mt) <= 2_000, "main mtime {main_mt} != {expected_mt}");
+        assert!(back_mt.abs_diff(expected_mt) <= 2_000, "backup mtime {back_mt} != {expected_mt}");
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn verify_detects_corrupted_target() {
+        let dir = tmp("corrupt");
+        let p = dir.join("shot.nef");
+        let data = b"hello birdsville xxh3 check";
+        fs::write(&p, data).unwrap();
+        let hash = xxhash_rust::xxh3::xxh3_64(data);
+        let cancel = AtomicBool::new(false);
+        assert!(verify_file_xxh3(&p, hash, &cancel).is_ok());
+
+        // Flip 1 byte
+        let mut bad = data.to_vec();
+        bad[5] ^= 0xFF;
+        fs::write(&p, &bad).unwrap();
+        assert!(verify_file_xxh3(&p, hash, &cancel).is_err());
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn video_verify_respects_flag_and_cancel_cleans_tmp() {
+        let dir = tmp("video-cancel");
+        let card = dir.join("card/DCIM/100DJI");
+        let dest1 = dir.join("dest1");
+        let dest2 = dir.join("dest2");
+        let dest3 = dir.join("dest3");
+        fs::create_dir_all(&card).unwrap();
+        fs::write(card.join("DJI_0001.MP4"), vec![0x55u8; 64 * 1024]).unwrap();
+
+        let scan = scan_sources(&[dir.join("card")], None, DateLayout::Day);
+        let mk_opts = |dest: PathBuf, verify_videos: bool| IngestOptions {
+            dest_root: dest,
+            backup_root: None,
+            date_layout: DateLayout::Day,
+            include_raw: true,
+            include_standalone_jpeg: true,
+            include_paired_jpeg: false,
+            include_video: true,
+            include_video_meta: false,
+            skip_existing: true,
+            verify_photos: true,
+            verify_videos,
+        };
+
+        // 1. verify_videos = false -> video not verified
+        let opts1 = mk_opts(dest1.clone(), false);
+        let plan1 = plan_ingest(&scan, &opts1);
+        let r1 = run_ingest(&plan1, &opts1, &AtomicBool::new(false), &mut |_| {});
+        assert_eq!(r1.imported, 1);
+        assert_eq!(r1.verified_files, 0);
+
+        // 2. verify_videos = true -> video verified
+        let opts2 = mk_opts(dest2.clone(), true);
+        let plan2 = plan_ingest(&scan, &opts2);
+        let r2 = run_ingest(&plan2, &opts2, &AtomicBool::new(false), &mut |_| {});
+        assert_eq!(r2.imported, 1);
+        assert_eq!(r2.verified_files, 1);
+        assert!(r2.verified_safe_to_format);
+
+        // 3. cancelled before start -> no .bv-tmp-* left behind, verified_safe_to_format == false
+        let opts3 = mk_opts(dest3.clone(), true);
+        let plan3 = plan_ingest(&scan, &opts3);
+        let cancel = AtomicBool::new(true);
+        let r3 = run_ingest(&plan3, &opts3, &cancel, &mut |_| {});
+        assert!(r3.cancelled);
+        assert!(!r3.verified_safe_to_format);
+        let has_tmp = WalkDir::new(&dest3)
+            .into_iter()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with(".bv-tmp-"));
+        assert!(!has_tmp, "no leftover .bv-tmp-* after cancel");
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn e2e_dual_card_drone_dedupe_and_collision() {
+        let dir = tmp("e2e-task7");
+        let card1 = dir.join("card1/DCIM/100NIKON");
+        let card2 = dir.join("card2/DCIM/100NIKON");
+        let dest_main = dir.join("dest-main");
+        let dest_backup = dir.join("dest-backup");
+        fs::create_dir_all(&card1).unwrap();
+        fs::create_dir_all(&card2).unwrap();
+        fs::create_dir_all(&dest_main).unwrap();
+        fs::create_dir_all(&dest_backup).unwrap();
+
+        // Card 1: 3 NEF + 1 standalone JPG + 1 xmp + 1 THM + 1 ._*
+        fs::write(card1.join("DSC_0001.NEF"), b"nef-1-data").unwrap();
+        fs::write(card1.join("DSC_0002.NEF"), b"nef-2-data").unwrap();
+        fs::write(card1.join("DSC_0003.NEF"), b"nef-3-data").unwrap();
+        fs::write(card1.join("ALONE.JPG"), b"alone-jpg").unwrap();
+        fs::write(card1.join("DSC_0001.xmp"), b"<xmp/>").unwrap();
+        fs::write(card1.join("DSC_0001.THM"), b"thm").unwrap();
+        fs::write(card1.join("._DSC_0001.NEF"), b"appledouble").unwrap();
+
+        // Card 2: 2 paired JPG matching card1 + DJI video + LRF + SRT
+        fs::write(card2.join("DSC_0001.JPG"), b"paired-1").unwrap();
+        fs::write(card2.join("DSC_0002.JPG"), b"paired-2").unwrap();
+        fs::write(card2.join("DJI_001.MP4"), b"drone-video-payload").unwrap();
+        fs::write(card2.join("DJI_001.LRF"), b"drone-proxy").unwrap();
+        fs::write(card2.join("DJI_001.SRT"), b"drone-srt").unwrap();
+
+        let srcs = vec![dir.join("card1"), dir.join("card2")];
+        let opts = IngestOptions {
+            dest_root: dest_main.clone(),
+            backup_root: Some(dest_backup.clone()),
+            date_layout: DateLayout::YearDay,
+            include_raw: true,
+            include_standalone_jpeg: true,
+            include_paired_jpeg: false,
+            include_video: true,
+            include_video_meta: false,
+            skip_existing: true,
+            verify_photos: true,
+            verify_videos: false,
+        };
+
+        // 1. Scan classification check
+        let scan1 = scan_sources(&srcs, Some(&dest_main), opts.date_layout);
+        assert_eq!(scan1.raw.count, 3);
+        assert_eq!(scan1.standalone_jpeg.count, 1);
+        assert_eq!(scan1.paired_jpeg.count, 2);
+        assert_eq!(scan1.video.count, 1);
+        assert_eq!(scan1.video_meta.count, 1);
+        assert_eq!(scan1.ignored_count, 3, "LRF + THM + ._*");
+
+        // 2. First ingest with dual backup
+        let plan1 = plan_ingest(&scan1, &opts);
+        let r1 = run_ingest(&plan1, &opts, &AtomicBool::new(false), &mut |_| {});
+        assert_eq!(r1.imported, 5, "3 NEF + 1 standalone JPG + 1 MP4");
+        assert_eq!(r1.skipped_existing, 0);
+        assert!(r1.failed.is_empty());
+        assert!(r1.verified_safe_to_format);
+
+        let date = &scan1.files[0].date;
+        let year = &date[0..4];
+        for root in [&dest_main, &dest_backup] {
+            let photo_dir = root.join(year).join(date);
+            let video_dir = photo_dir.join("Video");
+            assert!(photo_dir.join("DSC_0001.NEF").is_file());
+            assert!(photo_dir.join("DSC_0001.xmp").is_file());
+            assert!(photo_dir.join("ALONE.JPG").is_file());
+            assert!(!photo_dir.join("DSC_0001.JPG").exists(), "paired JPG skipped");
+            assert!(!photo_dir.join("DSC_0001.THM").exists(), "THM ignored");
+            assert!(video_dir.join("DJI_001.MP4").is_file());
+            assert!(!video_dir.join("DJI_001.LRF").exists(), "LRF ignored");
+            assert!(!video_dir.join("DJI_001.SRT").exists(), "SRT skipped by default");
+        }
+
+        // 3. Re-ingest immediately -> dedupe skips all 5
+        let scan2 = scan_sources(&srcs, Some(&dest_main), opts.date_layout);
+        let plan2 = plan_ingest(&scan2, &opts);
+        let r2 = run_ingest(&plan2, &opts, &AtomicBool::new(false), &mut |_| {});
+        assert_eq!(r2.imported, 0);
+        assert_eq!(r2.skipped_existing, 5);
+        assert!(r2.verified_safe_to_format);
+
+        // 4. Modify size of DSC_0003.NEF on card1 -> collision gets -2, never overwrites
+        fs::write(card1.join("DSC_0003.NEF"), b"nef-3-counter-reset-new-shot").unwrap();
+        let scan3 = scan_sources(&srcs, Some(&dest_main), opts.date_layout);
+        let plan3 = plan_ingest(&scan3, &opts);
+        let r3 = run_ingest(&plan3, &opts, &AtomicBool::new(false), &mut |_| {});
+        assert_eq!(r3.imported, 1);
+        assert_eq!(r3.skipped_existing, 4);
+        let photo_dir = dest_main.join(year).join(date);
+        assert_eq!(fs::read(photo_dir.join("DSC_0003.NEF")).unwrap(), b"nef-3-data");
+        assert_eq!(
+            fs::read(photo_dir.join("DSC_0003-2.NEF")).unwrap(),
+            b"nef-3-counter-reset-new-shot"
+        );
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

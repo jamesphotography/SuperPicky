@@ -11,7 +11,7 @@
 //! is answered with 503 and dropped.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 
 use lru::LruCache;
@@ -24,15 +24,31 @@ const WORKERS: usize = 3;
 const CACHE_BYTES: usize = 384 << 20;
 const QUALITY: i32 = 90;
 const MAX_SIZE: u32 = 16384;
+/// When zooming to full size (size == 0) on a RAW file whose largest embedded JPEG
+/// is smaller than this long edge (e.g. DJI drone DNGs with 960×720 previews),
+/// decode full-resolution sensor data via `rawler` on demand.
+const HD_RAW_FALLBACK_LONG_EDGE: u32 = 2560;
 
 const NO_PREVIEW_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><rect width="600" height="400" fill="#2a2a2a"/><text x="300" y="210" fill="#888" font-family="sans-serif" font-size="28" text-anchor="middle">no preview</text></svg>"##;
 
 /// (generation, index, size); size 0 = full.
 type Key = (u64, u32, u32);
 
+struct RawJob {
+    key: Key,
+    path: PathBuf,
+    orientation: Option<u16>,
+}
+
 enum Fail {
     NoPreview,
     Status(StatusCode),
+}
+
+enum FastResult {
+    Ready(Vec<u8>),
+    NeedsRawDecode { orientation: Option<u16> },
+    Fail(Fail),
 }
 
 struct Cache {
@@ -42,11 +58,16 @@ struct Cache {
 
 pub struct Previews {
     thumbs: Arc<Thumbs>,
-    /// (generation, entry indices) the loupe currently wants.
+    /// (generation, entry indices) the loupe currently wants, ordered by priority
+    /// (currently displayed photo(s) first, then prefetch neighbours).
     wanted: Mutex<(u64, Vec<u32>)>,
-    /// Jobs waiting for a worker, most recent last.
+    /// Fast embedded-JPEG jobs waiting for a worker.
     stack: Mutex<Vec<Key>>,
     ready: Condvar,
+    /// Slow full-sensor `rawler` jobs waiting for the single dedicated RAW decoder thread.
+    /// Kept separate from `stack` so fast embedded-JPEG previews never stall behind `rawler`.
+    raw_stack: Mutex<Vec<RawJob>>,
+    raw_ready: Condvar,
     /// Responders per key, for queued and running jobs.
     pending: Mutex<HashMap<Key, Vec<UriSchemeResponder>>>,
     cache: Mutex<Cache>,
@@ -59,6 +80,8 @@ impl Previews {
             wanted: Mutex::new((0, Vec::new())),
             stack: Mutex::new(Vec::new()),
             ready: Condvar::new(),
+            raw_stack: Mutex::new(Vec::new()),
+            raw_ready: Condvar::new(),
             pending: Mutex::new(HashMap::new()),
             cache: Mutex::new(Cache { lru: LruCache::unbounded(), bytes: 0 }),
         });
@@ -69,11 +92,37 @@ impl Previews {
                 .spawn(move || w.worker())
                 .expect("spawn preview worker");
         }
+        {
+            let w = Arc::clone(&me);
+            std::thread::Builder::new()
+                .name("preview-raw".into())
+                .spawn(move || w.raw_worker())
+                .expect("spawn preview raw worker");
+        }
         me
     }
 
     pub fn set_wanted(&self, generation: u64, indices: Vec<u32>) {
         *self.wanted.lock().unwrap() = (generation, indices);
+        // Immediately drop queued (not yet running) raw-decode jobs that are no longer wanted.
+        let dropped: Vec<Key> = {
+            let mut raw = self.raw_stack.lock().unwrap();
+            let mut removed = Vec::new();
+            let mut i = 0;
+            while i < raw.len() {
+                let k = raw[i].key;
+                if !self.is_wanted(k.0, k.1) {
+                    raw.swap_remove(i);
+                    removed.push(k);
+                } else {
+                    i += 1;
+                }
+            }
+            removed
+        };
+        for k in dropped {
+            self.respond(k, Err(Fail::Status(StatusCode::SERVICE_UNAVAILABLE)));
+        }
         // Drop cached previews of older folders.
         let mut c = self.cache.lock().unwrap();
         let stale: Vec<Key> = c.lru.iter().filter(|(k, _)| k.0 != generation).map(|(k, _)| *k).collect();
@@ -106,43 +155,179 @@ impl Previews {
         self.ready.notify_one();
     }
 
+    fn respond(&self, key: Key, reply: Result<Arc<Vec<u8>>, Fail>) {
+        let waiting = self.pending.lock().unwrap().remove(&key).unwrap_or_default();
+        for r in waiting {
+            r.respond(match &reply {
+                Ok(bytes) => jpeg(bytes.as_ref().clone()),
+                Err(Fail::NoPreview) => no_preview(),
+                Err(Fail::Status(code)) => status(*code),
+            });
+        }
+    }
+
+    /// Lower rank = higher priority: current photo (`wanted[0]`) always jumps ahead of neighbours.
+    fn priority_of(&self, key: Key) -> usize {
+        let (wgen, wanted) = &*self.wanted.lock().unwrap();
+        if *wgen != key.0 {
+            return usize::MAX - 1;
+        }
+        wanted.iter().position(|&idx| idx == key.1).unwrap_or(usize::MAX)
+    }
+
+    fn pop_best_key(&self, stack: &mut Vec<Key>) -> Option<Key> {
+        if stack.is_empty() {
+            return None;
+        }
+        // Scan from the back so ties preserve LIFO order (most recent first).
+        let mut best_pos = stack.len() - 1;
+        let mut best_prio = self.priority_of(stack[best_pos]);
+        if best_prio > 0 {
+            for i in (0..best_pos).rev() {
+                let p = self.priority_of(stack[i]);
+                if p < best_prio {
+                    best_prio = p;
+                    best_pos = i;
+                    if best_prio == 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        Some(stack.remove(best_pos))
+    }
+
+    fn pop_best_raw(&self, stack: &mut Vec<RawJob>) -> Option<RawJob> {
+        if stack.is_empty() {
+            return None;
+        }
+        let mut best_pos = stack.len() - 1;
+        let mut best_prio = self.priority_of(stack[best_pos].key);
+        if best_prio > 0 {
+            for i in (0..best_pos).rev() {
+                let p = self.priority_of(stack[i].key);
+                if p < best_prio {
+                    best_prio = p;
+                    best_pos = i;
+                    if best_prio == 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        Some(stack.remove(best_pos))
+    }
+
     fn worker(&self) {
         loop {
             let key = {
                 let mut stack = self.stack.lock().unwrap();
                 loop {
-                    if let Some(k) = stack.pop() {
+                    if let Some(k) = self.pop_best_key(&mut stack) {
                         break k;
                     }
                     stack = self.ready.wait(stack).unwrap();
                 }
             };
-            let reply = self.run(key);
-            let waiting = self.pending.lock().unwrap().remove(&key).unwrap_or_default();
-            for r in waiting {
-                r.respond(match &reply {
-                    Ok(bytes) => jpeg(bytes.as_ref().clone()),
-                    Err(Fail::NoPreview) => no_preview(),
-                    Err(Fail::Status(code)) => status(*code),
-                });
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run_fast(key)));
+            match outcome {
+                Ok(Some(reply)) => self.respond(key, reply),
+                Ok(None) => {
+                    // Handed off to the dedicated single `raw_worker` thread; `pending` stays intact.
+                }
+                Err(_) => self.respond(key, Err(Fail::NoPreview)),
             }
         }
     }
 
-    fn run(&self, key: Key) -> Result<Arc<Vec<u8>>, Fail> {
+    fn raw_worker(&self) {
+        loop {
+            let job = {
+                let mut stack = self.raw_stack.lock().unwrap();
+                loop {
+                    if let Some(j) = self.pop_best_raw(&mut stack) {
+                        break j;
+                    }
+                    stack = self.raw_ready.wait(stack).unwrap();
+                }
+            };
+            let key = job.key;
+            let reply = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run_raw(job))) {
+                Ok(r) => r,
+                Err(_) => Err(Fail::NoPreview),
+            };
+            self.respond(key, reply);
+        }
+    }
+
+    fn is_wanted(&self, generation: u64, idx: u32) -> bool {
+        let (wgen, wanted) = &*self.wanted.lock().unwrap();
+        *wgen != generation || wanted.contains(&idx)
+    }
+
+    /// Returns `Some(reply)` when finished on the fast worker, or `None` when handed off to `raw_worker`.
+    fn run_fast(&self, key: Key) -> Option<Result<Arc<Vec<u8>>, Fail>> {
         let (generation, idx, size) = key;
-        let path = self.thumbs.path(generation, idx).ok_or(Fail::Status(StatusCode::GONE))?;
-        {
-            let (wgen, wanted) = &*self.wanted.lock().unwrap();
-            if *wgen == generation && !wanted.contains(&idx) {
-                return Err(Fail::Status(StatusCode::SERVICE_UNAVAILABLE));
-            }
+        let Some(path) = self.thumbs.path(generation, idx) else {
+            return Some(Err(Fail::Status(StatusCode::GONE)));
+        };
+        if !self.is_wanted(generation, idx) {
+            return Some(Err(Fail::Status(StatusCode::SERVICE_UNAVAILABLE)));
         }
         if let Some(bytes) = self.cache.lock().unwrap().lru.get(&key).cloned() {
+            return Some(Ok(bytes));
+        }
+        match make_fast(&path, size, self.thumbs.orientation(generation, idx)) {
+            FastResult::Ready(bytes) => {
+                let bytes = Arc::new(bytes);
+                self.insert(key, Arc::clone(&bytes));
+                Some(Ok(bytes))
+            }
+            FastResult::NeedsRawDecode { orientation } => {
+                self.raw_stack.lock().unwrap().push(RawJob { key, path, orientation });
+                self.raw_ready.notify_one();
+                None
+            }
+            FastResult::Fail(f) => Some(Err(f)),
+        }
+    }
+
+    fn run_raw(&self, job: RawJob) -> Result<Arc<Vec<u8>>, Fail> {
+        let (generation, idx, size) = job.key;
+        if !self.is_wanted(generation, idx) {
+            return Err(Fail::Status(StatusCode::SERVICE_UNAVAILABLE));
+        }
+        if let Some(bytes) = self.cache.lock().unwrap().lru.get(&job.key).cloned() {
             return Ok(bytes);
         }
-        let bytes = Arc::new(make(&path, size, self.thumbs.orientation(generation, idx)).ok_or(Fail::NoPreview)?);
-        self.insert(key, Arc::clone(&bytes));
+        // If full-res (`size == 0`) is already cached, resize from it instead of running `rawler` twice.
+        if size > 0
+            && let Some(full) = self.cache.lock().unwrap().lru.get(&(generation, idx, 0)).cloned()
+        {
+            let scaled = bv_preview::thumb::make_preview_oriented(&full, size, QUALITY, 1)
+                .map(|t| t.jpeg)
+                .map_err(|_| Fail::NoPreview)?;
+            let bytes = Arc::new(scaled);
+            self.insert(job.key, Arc::clone(&bytes));
+            return Ok(bytes);
+        }
+        let bytes = match bv_preview::raw_decode::decode_raw_to_jpeg(&job.path, QUALITY, job.orientation) {
+            Ok(decoded) => {
+                if size == 0 {
+                    decoded
+                } else {
+                    bv_preview::thumb::make_preview_oriented(&decoded, size, QUALITY, 1)
+                        .map(|t| t.jpeg)
+                        .map_err(|_| Fail::NoPreview)?
+                }
+            }
+            Err(_) => {
+                // Fall back to whatever small embedded JPEG the file carries (if any).
+                make_embedded(&job.path, size, job.orientation).ok_or(Fail::NoPreview)?
+            }
+        };
+        let bytes = Arc::new(bytes);
+        self.insert(job.key, Arc::clone(&bytes));
         Ok(bytes)
     }
 
@@ -175,14 +360,54 @@ impl Previews {
     }
 }
 
-/// `size` 0: the largest embedded image at full size. Otherwise scaled so
-/// its long edge is at most `size`. Upright either way: the WebView must not
-/// apply EXIF orientation itself (the front end sets `image-orientation: none`).
-fn make(path: &Path, size: u32, orientation_override: Option<u16>) -> Option<Vec<u8>> {
-    let raw = bv_preview::RawFile::open(path).ok()?;
+fn is_jpeg_ext(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"))
+}
+
+/// Fast path: serves embedded JPEGs immediately or requests handoff to the dedicated `rawler` thread.
+fn make_fast(path: &Path, size: u32, orientation_override: Option<u16>) -> FastResult {
+    let raw = match bv_preview::RawFile::open(path) {
+        Ok(r) => r,
+        Err(_) => {
+            if is_jpeg_ext(path) {
+                return FastResult::Fail(Fail::NoPreview);
+            }
+            return FastResult::NeedsRawDecode { orientation: orientation_override };
+        }
+    };
+
     let info = raw.info();
+    let is_raw = info.format != bv_preview::Format::Jpeg;
     let orientation = orientation_override.or(info.orientation).unwrap_or(1);
-    let src = if size == 0 { info.largest()? } else { info.smallest_at_least(size).or_else(|| info.largest())? };
+    let largest = info.largest();
+
+    // On-demand full-resolution RAW decode when zooming into a RAW with no/small embedded preview.
+    if is_raw && ((size == 0 && largest.is_none_or(|j| j.long_edge() < HD_RAW_FALLBACK_LONG_EDGE)) || largest.is_none()) {
+        return FastResult::NeedsRawDecode { orientation: orientation_override.or(info.orientation) };
+    }
+
+    match extract_embedded(&raw, size, orientation) {
+        Some(bytes) => FastResult::Ready(bytes),
+        None => FastResult::Fail(Fail::NoPreview),
+    }
+}
+
+fn make_embedded(path: &Path, size: u32, orientation_override: Option<u16>) -> Option<Vec<u8>> {
+    let raw = bv_preview::RawFile::open(path).ok()?;
+    let orientation = orientation_override.or(raw.info().orientation).unwrap_or(1);
+    extract_embedded(&raw, size, orientation)
+}
+
+fn extract_embedded(raw: &bv_preview::RawFile, size: u32, orientation: u16) -> Option<Vec<u8>> {
+    let info = raw.info();
+    let largest = info.largest();
+    let src = if size == 0 {
+        largest?
+    } else {
+        info.smallest_at_least(size).or(largest)?
+    };
     let bytes = raw.read(src).ok()?;
     let upright = !(2..=8).contains(&orientation);
     let fits = size == 0 || src.width.max(src.height) <= size;
@@ -193,7 +418,9 @@ fn make(path: &Path, size: u32, orientation_override: Option<u16>) -> Option<Vec
         return Some(bytes);
     }
     let target = if size == 0 { u32::MAX } else { size };
-    bv_preview::thumb::make_preview_oriented(&bytes, target, QUALITY, orientation).ok().map(|t| t.jpeg)
+    bv_preview::thumb::make_preview_oriented(&bytes, target, QUALITY, orientation)
+        .ok()
+        .map(|t| t.jpeg)
 }
 
 /// `/<generation>-<index>-<size>` → key.

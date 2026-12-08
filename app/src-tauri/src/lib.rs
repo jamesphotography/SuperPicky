@@ -3,12 +3,14 @@ mod editors;
 mod fileops;
 mod focus;
 mod folders;
+mod ingest;
 mod marks;
 mod previews;
 mod scanner;
 mod staging;
 mod superpicky;
 mod thumbs;
+mod uncached;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -148,6 +150,9 @@ struct FileInfo {
     iso: Option<u32>,
     /// "YYYY-MM-DD HH:MM:SS"
     taken: Option<String>,
+    gps_lat: Option<f64>,
+    gps_lon: Option<f64>,
+    gps_alt: Option<f64>,
 }
 
 /// Shooting data for the info panel. Reads only container headers.
@@ -173,6 +178,9 @@ async fn file_info(generation: u64, index: u32, thumbs: State<'_, Arc<Thumbs>>) 
             focal_length: ratio(m.focal_length),
             iso: m.iso,
             taken: m.taken.map(|t| t.replacen(':', "-", 2)),
+            gps_lat: m.gps_lat,
+            gps_lon: m.gps_lon,
+            gps_alt: m.gps_alt,
         })
     })
     .await
@@ -460,6 +468,47 @@ async fn reveal(path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+#[tauri::command]
+async fn open_in_maps(lat: f64, lon: f64, label: Option<String>) -> Result<(), String> {
+    if !lat.is_finite() || !lon.is_finite() || lat.abs() > 90.0 || lon.abs() > 180.0 {
+        return Err("invalid GPS coordinates".into());
+    }
+    let q = percent_encode(label.as_deref().unwrap_or("Photo"));
+    tauri::async_runtime::spawn_blocking(move || -> std::io::Result<()> {
+        #[cfg(target_os = "macos")]
+        {
+            let url = format!("maps://?ll={lat:.6},{lon:.6}&q={q}");
+            std::process::Command::new("open").arg(url).spawn()?;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let url = format!("bingmaps:?collection=point.{lat:.6}_{lon:.6}_{q}");
+            std::process::Command::new("cmd").args(["/C", "start", "", &url]).spawn()?;
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let url = format!("https://www.openstreetmap.org/?mlat={lat:.6}&mlon={lon:.6}#map=15/{lat:.6}/{lon:.6}");
+            std::process::Command::new("xdg-open").arg(url).spawn()?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn focus_point(
     generation: u64,
@@ -513,9 +562,36 @@ async fn load_superpicky(root: String, rels: Vec<String>) -> Result<Option<super
 struct FileMenuState {
     file_submenu: Submenu<Wry>,
     open_item: MenuItem<Wry>,
+    ingest_item: MenuItem<Wry>,
     move_item: MenuItem<Wry>,
     copy_item: MenuItem<Wry>,
     trash_item: MenuItem<Wry>,
+}
+
+#[derive(Default)]
+struct IngestState {
+    busy: AtomicBool,
+    cancel: AtomicBool,
+}
+
+struct IngestGuard(Arc<IngestState>);
+impl Drop for IngestGuard {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Default)]
+struct FolderMoveState {
+    busy: AtomicBool,
+    cancel: AtomicBool,
+}
+
+struct FolderMoveGuard(Arc<FolderMoveState>);
+impl Drop for FolderMoveGuard {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::Release);
+    }
 }
 
 #[tauri::command]
@@ -529,6 +605,7 @@ fn set_file_menu_enabled(has_selection: bool, menu: State<'_, FileMenuState>) {
 fn set_file_menu_labels(
     file: String,
     open_folder: String,
+    ingest: String,
     move_to: String,
     copy_to: String,
     move_to_trash: String,
@@ -536,6 +613,7 @@ fn set_file_menu_labels(
 ) {
     let _ = menu.file_submenu.set_text(&file);
     let _ = menu.open_item.set_text(&open_folder);
+    let _ = menu.ingest_item.set_text(&ingest);
     let _ = menu.move_item.set_text(&move_to);
     let _ = menu.copy_item.set_text(&copy_to);
     let _ = menu.trash_item.set_text(&move_to_trash);
@@ -587,6 +665,95 @@ async fn folder_affected_batches(workspace: String, path: String) -> Result<Vec<
         fileops::affected_batches(std::path::Path::new(&workspace), std::path::Path::new(&path))
     })
     .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn folder_move_preflight(src: String, dest_parent: String) -> Result<fileops::FolderMovePreflight, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fileops::preflight_folder_move(std::path::Path::new(&src), std::path::Path::new(&dest_parent))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn folder_move_same_volume(
+    src: String,
+    dest_parent: String,
+    strategy: fileops::FolderConflictStrategy,
+    file_policy: fileops::ConflictPolicy,
+    state: State<'_, Arc<FolderMoveState>>,
+) -> Result<fileops::FolderMoveResult, String> {
+    if state.busy.swap(true, Ordering::AcqRel) {
+        return Err("another folder move is already in progress".into());
+    }
+    let guard = FolderMoveGuard(Arc::clone(&state));
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        fileops::move_folder_same_volume(
+            std::path::Path::new(&src),
+            std::path::Path::new(&dest_parent),
+            strategy,
+            file_policy,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn folder_copy_and_verify(
+    src: String,
+    dest_parent: String,
+    strategy: fileops::FolderConflictStrategy,
+    file_policy: fileops::ConflictPolicy,
+    app: AppHandle,
+    state: State<'_, Arc<FolderMoveState>>,
+) -> Result<fileops::FolderCopyVerifyReport, String> {
+    if state.busy.swap(true, Ordering::AcqRel) {
+        return Err("another folder move is already in progress".into());
+    }
+    state.cancel.store(false, Ordering::Release);
+    let guard = FolderMoveGuard(Arc::clone(&state));
+    let state_bg = Arc::clone(&state);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        fileops::copy_and_verify_folder(
+            std::path::Path::new(&src),
+            std::path::Path::new(&dest_parent),
+            strategy,
+            file_policy,
+            &state_bg.cancel,
+            &mut |p| {
+                let _ = app.emit("folder-move-progress", p);
+            },
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn folder_move_cancel(state: State<'_, Arc<FolderMoveState>>) {
+    state.cancel.store(true, Ordering::Release);
+}
+
+#[tauri::command]
+async fn folder_remove_verified_sources(
+    src: String,
+    verified: Vec<fileops::VerifiedEntry>,
+    permanent: bool,
+) -> Result<fileops::RemoveVerifiedResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fileops::remove_verified_sources(std::path::Path::new(&src), &verified, permanent)
+    })
+    .await
+    .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())
 }
 
@@ -660,6 +827,79 @@ async fn paths_delete_permanently(paths: Vec<String>) -> Result<fileops::OpRepor
     .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn ingest_cards() -> Result<Vec<ingest::CardInfo>, String> {
+    tauri::async_runtime::spawn_blocking(ingest::detect_cards)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ingest_scan(
+    sources: Vec<String>,
+    dest_root: Option<String>,
+    date_layout: ingest::DateLayout,
+) -> Result<ingest::ScanResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let srcs: Vec<PathBuf> = sources.into_iter().map(PathBuf::from).collect();
+        let dest = dest_root.filter(|s| !s.is_empty()).map(PathBuf::from);
+        ingest::scan_sources(&srcs, dest.as_deref(), date_layout)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ingest_start(
+    sources: Vec<String>,
+    options: ingest::IngestOptions,
+    state: State<'_, Arc<IngestState>>,
+    app: AppHandle,
+) -> Result<ingest::IngestReport, String> {
+    if state.busy.swap(true, Ordering::AcqRel) {
+        return Err("busy".to_string());
+    }
+    state.cancel.store(false, Ordering::Relaxed);
+    let state = Arc::clone(&state);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = IngestGuard(Arc::clone(&state));
+        let srcs: Vec<PathBuf> = sources.into_iter().map(PathBuf::from).collect();
+        let scan = ingest::scan_sources(&srcs, Some(&options.dest_root), options.date_layout);
+        let plan = ingest::plan_ingest(&scan, &options);
+        ingest::check_space(&plan, &options)?;
+
+        let mut last_emit = Instant::now() - Duration::from_secs(1);
+        let mut last_phase = String::new();
+        let report = ingest::run_ingest(&plan, &options, &state.cancel, &mut |prog| {
+            let now = Instant::now();
+            if prog.phase != last_phase
+                || now.duration_since(last_emit) >= Duration::from_millis(100)
+                || prog.files_done == prog.files_total
+            {
+                last_phase = prog.phase.clone();
+                last_emit = now;
+                let _ = app.emit("ingest-progress", &prog);
+            }
+        });
+        Ok(report)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn ingest_cancel(state: State<'_, Arc<IngestState>>) {
+    state.cancel.store(true, Ordering::Relaxed);
+}
+
+#[tauri::command]
+async fn ingest_eject(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || ingest::eject_card(std::path::Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let marks_store = Arc::new(marks::Store::default());
@@ -676,6 +916,8 @@ pub fn run() {
         .manage(previews)
         .manage(marks_store)
         .manage(Arc::new(SendState::default()))
+        .manage(Arc::new(IngestState::default()))
+        .manage(Arc::new(FolderMoveState::default()))
         .manage(Arc::new(focus::FocusStore::new()))
         .setup(move |app| {
             use tauri::Manager;
@@ -683,6 +925,8 @@ pub fn run() {
 
             let open_item = MenuItemBuilder::with_id("open-folder", "Open Folder…")
                 .accelerator("CmdOrCtrl+O")
+                .build(app)?;
+            let ingest_item = MenuItemBuilder::with_id("ingest", "Import from Card…")
                 .build(app)?;
             let move_item = MenuItemBuilder::with_id("move-photos", "Move to…")
                 .enabled(false)
@@ -696,6 +940,7 @@ pub fn run() {
 
             let file_menu = SubmenuBuilder::new(app, "File")
                 .item(&open_item)
+                .item(&ingest_item)
                 .separator()
                 .item(&move_item)
                 .item(&copy_item)
@@ -741,10 +986,17 @@ pub fn run() {
                 .item(&window_menu)
                 .build()?;
             app.set_menu(menu)?;
-            app.manage(FileMenuState { file_submenu: file_menu, open_item, move_item, copy_item, trash_item });
+            app.manage(FileMenuState {
+                file_submenu: file_menu,
+                open_item,
+                ingest_item,
+                move_item,
+                copy_item,
+                trash_item,
+            });
             app.on_menu_event(|handle, ev| {
                 let id = ev.id().as_ref();
-                if matches!(id, "open-folder" | "move-photos" | "copy-photos" | "trash-photos") {
+                if matches!(id, "open-folder" | "ingest" | "move-photos" | "copy-photos" | "trash-photos") {
                     let _ = handle.emit("menu-action", id);
                 }
             });
@@ -782,6 +1034,7 @@ pub fn run() {
             batch_write_back,
             batch_discard,
             reveal,
+            open_in_maps,
             focus_point,
             rotate_entries,
             load_superpicky,
@@ -793,10 +1046,20 @@ pub fn run() {
             folder_file_count,
             folder_delete_permanently,
             folder_affected_batches,
+            folder_move_preflight,
+            folder_move_same_volume,
+            folder_copy_and_verify,
+            folder_move_cancel,
+            folder_remove_verified_sources,
             photos_move,
             photos_copy,
             photos_trash,
-            paths_delete_permanently
+            paths_delete_permanently,
+            ingest_cards,
+            ingest_scan,
+            ingest_start,
+            ingest_cancel,
+            ingest_eject
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

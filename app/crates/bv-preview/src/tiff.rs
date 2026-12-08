@@ -23,6 +23,14 @@ const TAG_SUB_IFDS: u16 = 0x014A;
 const TAG_JPEG_OFFSET: u16 = 0x0201;
 const TAG_JPEG_LENGTH: u16 = 0x0202;
 const TAG_EXIF_IFD: u16 = 0x8769;
+const TAG_GPS_IFD: u16 = 0x8825;
+const TAG_GPS_LAT_REF: u16 = 0x0001;
+const TAG_GPS_LAT: u16 = 0x0002;
+const TAG_GPS_LON_REF: u16 = 0x0003;
+const TAG_GPS_LON: u16 = 0x0004;
+const TAG_GPS_ALT_REF: u16 = 0x0005;
+const TAG_GPS_ALT: u16 = 0x0006;
+const TAG_GPS_STATUS: u16 = 0x0009;
 const TAG_MAKER_NOTE: u16 = 0x927C;
 const TAG_NIKON_PREVIEW_IFD: u16 = 0x0011;
 const TAG_OLYMPUS_CAMERA_SETTINGS: u16 = 0x2020;
@@ -82,6 +90,7 @@ enum Kind {
     Main,
     Sub,
     Exif,
+    Gps,
     NikonMaker,
     NikonPreview,
     OlympusMaker,
@@ -245,11 +254,84 @@ impl<'a> Walker<'a> {
         (d != 0).then_some((n, d))
     }
 
+    /// Reads 3 unsigned RATIONALs (degrees, minutes, seconds) and converts to decimal degrees.
+    fn gps_dms(&self, space: Space, e: &Entry) -> Option<f64> {
+        if e.typ != 5 || e.count < 3 {
+            return None;
+        }
+        let off = space.base + space.endian.u32(&e.raw) as u64;
+        let mut b = [0u8; 24];
+        self.src.read_at(off, &mut b).ok()?;
+        let mut vals = [0.0f64; 3];
+        for i in 0..3 {
+            let n = space.endian.u32(&b[i * 8..]);
+            let d = space.endian.u32(&b[i * 8 + 4..]);
+            if d == 0 {
+                return None;
+            }
+            vals[i] = n as f64 / d as f64;
+        }
+        let deg = vals[0] + vals[1] / 60.0 + vals[2] / 3600.0;
+        deg.is_finite().then_some(deg)
+    }
+
+    fn visit_gps(&mut self, space: Space, entries: &[Entry]) {
+        let mut lat_ref: Option<String> = None;
+        let mut lat: Option<f64> = None;
+        let mut lon_ref: Option<String> = None;
+        let mut lon: Option<f64> = None;
+        let mut alt_ref: u8 = 0;
+        let mut alt: Option<f64> = None;
+        let mut status: Option<String> = None;
+
+        for e in entries {
+            match e.tag {
+                TAG_GPS_LAT_REF => lat_ref = self.ascii(space, e),
+                TAG_GPS_LAT => lat = self.gps_dms(space, e),
+                TAG_GPS_LON_REF => lon_ref = self.ascii(space, e),
+                TAG_GPS_LON => lon = self.gps_dms(space, e),
+                TAG_GPS_ALT_REF if e.typ == 1 && e.count >= 1 => alt_ref = e.raw[0],
+                TAG_GPS_ALT => {
+                    alt = self.rational(space, e).map(|(n, d)| n as f64 / d as f64);
+                }
+                TAG_GPS_STATUS => status = self.ascii(space, e),
+                _ => {}
+            }
+        }
+
+        if let (Some(la), Some(lo)) = (lat, lon) {
+            let signed_lat = if lat_ref.as_deref().is_some_and(|r| r.eq_ignore_ascii_case("S")) {
+                -la
+            } else {
+                la
+            };
+            let signed_lon = if lon_ref.as_deref().is_some_and(|r| r.eq_ignore_ascii_case("W")) {
+                -lo
+            } else {
+                lo
+            };
+            if gps_valid(signed_lat, signed_lon, status.as_deref()) {
+                self.meta.gps_lat = Some(signed_lat);
+                self.meta.gps_lon = Some(signed_lon);
+                if let Some(a) = alt
+                    && a.is_finite()
+                {
+                    self.meta.gps_alt = Some(if alt_ref == 1 { -a } else { a });
+                }
+            }
+        }
+    }
+
     fn visit(&mut self, space: Space, kind: Kind, entries: &[Entry]) {
+        if kind == Kind::Gps {
+            self.visit_gps(space, entries);
+            return;
+        }
+
         let origin = match kind {
             Kind::Main => Origin::Ifd(self.main_index),
             Kind::Sub => Origin::SubIfd(self.sub_index),
-            Kind::Exif => Origin::ExifIfd,
+            Kind::Exif | Kind::Gps => Origin::ExifIfd,
             Kind::NikonPreview | Kind::NikonMaker => Origin::NikonPreviewIfd,
             Kind::OlympusMaker | Kind::OlympusCameraSettings => Origin::OlympusCameraSettings,
         };
@@ -316,6 +398,11 @@ impl<'a> Walker<'a> {
                         children.push((v, Kind::Exif));
                     }
                 }
+                (Kind::Main, TAG_GPS_IFD) => {
+                    if let Some(v) = self.first(space, e) {
+                        children.push((v, Kind::Gps));
+                    }
+                }
                 (Kind::Exif, TAG_MAKER_NOTE) => {
                     maker_note = Some(space.base + space.endian.u32(&e.raw) as u64);
                 }
@@ -369,5 +456,28 @@ impl<'a> Walker<'a> {
         if length > 0 && offset < self.src.len() {
             self.candidates.push(Candidate { offset, length, origin });
         }
+    }
+}
+
+fn gps_valid(lat: f64, lon: f64, status: Option<&str>) -> bool {
+    if status.is_some_and(|s| s.eq_ignore_ascii_case("V")) {
+        return false;
+    }
+    if !lat.is_finite() || !lon.is_finite() || lat.abs() > 90.0 || lon.abs() > 180.0 {
+        return false;
+    }
+    !(lat.abs() < 1e-6 && lon.abs() < 1e-6)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gps_valid;
+
+    #[test]
+    fn rejects_null_island_and_void_status() {
+        assert!(!gps_valid(0.0, 0.0, None));
+        assert!(gps_valid(-27.47, 153.02, None));
+        assert!(!gps_valid(-27.47, 153.02, Some("V")));
+        assert!(gps_valid(-27.47, 153.02, Some("A")));
     }
 }

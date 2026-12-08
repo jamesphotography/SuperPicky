@@ -1,7 +1,7 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-08（M2-A 目录与文件管理已提交；下一步 M2-B 导卡）
+> 最后更新：2026-12-08（M2-B + 6 项增强功能的 Claude 审核修复任务 1–11 已全部完成，待用户手动试用确认后 commit）
 
 ---
 
@@ -250,12 +250,33 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
 - 复核修正：筛选态刷新后按 `items` 位置精准恢复选中（并退出对比视图）；子文件夹重命名/删除与复制到当前目录内均自动刷新；原生顶部「文件」菜单文字随语言切换同步更新；文件操作期间暂停打标记与旋转按键；`resolve_bundles` 发现过期 `generation` 时返回 `"folder changed"` 错误。
 - 待用户真机验证：`samples/fileops-test/` 副本测试拖拽、移动/复制/废纸篓与顶部「文件」菜单，以及在 NAS 上用空测试文件验证「无法恢复」二次确认框。
 
+### M2-B 相机存储卡导入（2026-12-08 完成，未提交，待用户试用与 Claude 审核）
+- 设计：`docs/superpowers/specs/2026-12-07-ingest-and-file-mgmt-design.md`（§3）；计划：`docs/superpowers/plans/2026-12-08-ingest.md`。
+- 后端：
+  - `src-tauri/src/scanner.rs`：`EXTENSIONS` 与 `rank` 补齐 `hif`/`heif`（含 `recognises_heif` 测试），导进来的 HEIF 在网格中可见。
+  - `src-tauri/src/ingest.rs`（9 个单元测试全通过）：
+    - `is_camera_card` / `detect_cards`：自动探测外接卷上的 `DCIM`、`PRIVATE/M4ROOT`、`PRIVATE/AVCHD` 并读取容量。
+    - `scan_sources`：6 类精准分类（RAW 含 `.ori` 跟随 `.orf`、独立 JPG/HEIF、配对伴随 JPG、视频、可选 `.srt`/Sony `M01.xml`、始终跳过 `.lrf`/`.thm`/`.ctg`/`.mrk`/`._*`/`MISC/`/`AVF_INFO/` 等）；跨双卡槽与目标日期目录联合配对伴随 JPG；复用 `staging::sidecars_of` 携带 `.xmp`/`.dop`；优先读 EXIF `DateTimeOriginal` 定日期，回退本地 `mtime`。
+    - `target_dir_for` / `plan_ingest`：支持 `YYYY/YYYY-MM-DD`、`YYYY-MM-DD`、扁平三种日期模板；视频自动分流 `<日期>/Video/`；按文件名 + 大小 + `mtime`（±2s）去重（含双卡槽备份卡去重）；撞名自动加 `-2`（整组伴随文件同步改名，绝不覆盖/跳过）。
+    - `check_space` / `run_ingest` / `verify_file_xxh3` / `eject_card`：引入 `xxhash-rust`（`xxh3`）；1 MiB 分块读一次卡同时写主/备盘 `.bv-tmp-*` 并流式算哈希，`flush` + `sync_all` + `set_modified` 保留 mtime + 核对字节数 + `rename`；照片默认读回校验、视频按 `verifyVideos` 可选校验；全部通过报告 `verifiedSafeToFormat`；取消立即清理 `.bv-tmp-*`；macOS `diskutil eject` 安全弹出。
+  - `src-tauri/src/lib.rs`：注册 `IngestState` 互斥、`ingest_cards` / `ingest_scan` / `ingest_start`（节流发射 `ingest-progress`） / `ingest_cancel` / `ingest_eject` 5 个命令，顶部「文件」菜单增加「从存储卡导入…」（无快捷键，随语言同步）。
+- 前端：
+  - `src/ingest.ts`（`ingest.test.ts` 验证默认偏好与持久化）、`src/IngestDialog.tsx`（多卡/手动目录来源、6 类摘要、伴随 JPG 明确提示「跳过了 N 个与 RAW 配对的 JPG」、已忽略文件折叠详情、日期结构/双备份/视频校验选项、实时进度与「已校验，可以格式化存储卡」报告横幅、一键打开目标或安全弹出）。
+  - `FolderPanel.tsx` 在收藏夹与文件夹间新增「存储卡」区块（无卡时隐藏，窗口聚焦自动刷新）；`App.tsx` 工具栏新增导入图标按钮与菜单接线，弹窗期间暂停全局快捷键；补齐简/繁/英三份 i18n。
+  - 统一全应用可复制报错组件 `src/ui/ErrorBanner.tsx`（开启 `select-text` + 一键「复制」按钮及剪贴板回退），统一替换 `App.tsx`、`Batches.tsx`、`IngestDialog.tsx`、`FolderPanel.tsx`、`FileOpsDialogs.tsx` 中的全部报错提示。
+  - `src-tauri/src/folders.rs`：macOS 挂载卷过滤掉 `.dmg` 磁盘映像（`diskutil info -plist` 检测 `BusProtocol == "Disk Image"`），左侧目录树与存储卡检测不再把挂载的 DMG 当成硬盘显示。
+  - **品牌图标**：以用户实拍的澳洲紫冠细尾鹩莺（Purple-crowned Fairywren）为原型制作极简几何镜头环图标（变体 3B 白底作为系统应用图标，按 macOS HIG 圆角矩形规范生成全套 `src-tauri/icons/` `.icns`/`.ico`/`.png`；同时保留浅色 [logo-light.svg](assets/logo-light.svg) 与深色 [logo-dark.svg](assets/logo-dark.svg) 两套矢量源文件在 `assets/`）。
+- **GitHub Actions CI & 打包发布流程**：
+  - `bv-preview` / `birdsville` 新增可选 `vendor-turbojpeg` feature（`turbojpeg/cmake`），配合 `TURBOJPEG_SOURCE=vendor` + `TURBOJPEG_STATIC=1` 静态链接 `libjpeg-turbo`，确保发布的 macOS `.dmg`/`.app` 与 Windows `.msi`/`.exe` 不依赖外部 Homebrew `.dylib` 或系统库；本地开发默认仍走 `pkg-config` 保持编译速度。
+  - `.github/workflows/ci.yml`：push/PR 自动跑前端 `pnpm test` + `pnpm build`，并在 `macos-15` 与 `windows-latest` 跑 Rust 测试与 `clippy -D warnings`。
+  - `.github/workflows/release.yml`：对齐 SuperPicky 发布习惯——推 `v*.*.*` 标签自动为 macOS（`macos-15` ARM64）与 Windows（`windows-latest` x64）构建安装包并创建 Draft Release（含 `-rc`/`-RC` 自动标 Prerelease）；支持手动 `workflow_dispatch` 按 `all`/`mac`/`windows` 单平台试打包；macOS 签名/公证 Secrets 直接兼容 SuperPicky 命名（`MACOS_CERTIFICATE`、`MACOS_CERTIFICATE_PWD`、`APPLE_ID`、`APPLE_APP_PASSWORD`、`MACOS_TEAM_ID`，未配时自动未签名构建）。
+- 验证：`cargo test`（113+1）、`cargo clippy --all-targets`（0 警告）、`pnpm test`（22/22）、`pnpm tauri build --no-bundle` 全部通过；已在 `samples/ingest-test/` 建立双卡槽+无人机模拟副本。真实存储卡插卡自动识别、实测速度与安全弹出待用户手头有卡时再测。
+- 审核修复：任务 1–11 已完成（未做任务：无；详见 `docs/superpowers/plans/2026-12-08-review-fixes.md` 与 `docs/REVIEW-2026-12-08.md` 末尾状态表）。
+
 ## 下一步
 
-**下一步：M2-B 相机存储卡导入（Ingest）**（待 M2-A 复核通过并提交后开始）：
-- 设计稿：`docs/superpowers/specs/2026-12-07-ingest-and-file-mgmt-design.md`（§3 已定稿：6 类文件精准分类、伴随 JPG 默认跳过并提示、`.LRF` 始终跳过、`.SRT` 默认不导、视频分流 `<日期>/Video/`、读一次卡双备份 + `xxh3` + `sync_all` + 照片默认读回校验、视频可选校验、双卡槽配对与 `-2` 撞名序号、`scanner.rs` 补 `hif`/`heif`）。
-- 下一步动作：先写 `docs/superpowers/plans/2026-12-07-ingest.md` 交 Claude 审核，通过后实施。
-- 后续（M2-C）：网格显示视频占位图标 + 双击系统播放器打开、XnView 式可切换布局。
+- **当前**：未提交，已整理完整变更审核清单 [docs/REVIEW-2026-12-08.md](REVIEW-2026-12-08.md)，待交 Claude 彻底审核（含 M2-B 存储卡导入、`ErrorBanner`、文件夹树拖拽移动与跨盘双确认/冲突策略、按目录递归记忆、目录已完成标记与只看未完成过滤、缩放修复与 `⌘+`/`⌘-`、`rawler` 按需高清 RAW 解码、EXIF GPS 与系统地图调用）。
+- **后续（M2-C）**：网格显示视频占位图标 + 双击系统播放器打开、XnView 式可切换布局。
 
 原定的缩略图磁盘缓存：目标主要是 NAS：再次打开同一文件夹直接出图，单张视图翻页省掉每张约 500 ms 的解析（顺带缓存内嵌预览的位置和 EXIF）。设计见 Design.md §5；实测缩略图平均 22 KB/张。开工前先和用户确认：只缓存浏览过的文件夹，还是也支持对指定目录在后台预热。
 

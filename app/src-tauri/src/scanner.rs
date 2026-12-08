@@ -16,6 +16,7 @@ use walkdir::WalkDir;
 /// Extensions we can show, lower case.
 const EXTENSIONS: &[&str] = &[
     "nef", "nrw", "cr3", "cr2", "arw", "raf", "orf", "ori", "dng", "pef", "rw2", "jpg", "jpeg",
+    "hif", "heif",
 ];
 
 /// Deeper trees than this are almost certainly not a photo folder.
@@ -49,11 +50,12 @@ pub fn is_image_ext(ext: &str) -> bool {
     EXTENSIONS.contains(&ext)
 }
 
-/// Lower rank = better primary. JPEG and the ORI companion lose to any RAW.
+/// Lower rank = better primary. JPEG loses to RAW, ORI loses to JPEG, HEIF loses to all (no decoder yet).
 fn rank(ext: &str) -> u8 {
     match ext {
         "jpg" | "jpeg" => 2,
         "ori" => 3,
+        "hif" | "heif" => 4,
         _ => 0,
     }
 }
@@ -127,13 +129,17 @@ pub fn list(root: &Path, recursive: bool, show_hidden: bool) -> std::io::Result<
 
     let mut items: Vec<(Entry, PathBuf)> = groups
         .into_values()
-        .map(|mut files| {
+        .filter_map(|mut files| {
             files.sort_by(|a, b| rank(&a.ext).cmp(&rank(&b.ext)).then(a.ext.cmp(&b.ext)));
             let mut it = files.into_iter();
             let p = it.next().expect("group is never empty");
+            // HEIF decode not supported yet; listed only as RAW companions.
+            if matches!(p.ext.as_str(), "hif" | "heif") {
+                return None;
+            }
             let sidecars = it.map(|f| f.ext).collect();
             let has_dop = dops.contains(&p.rel.to_ascii_lowercase());
-            (Entry { rel: p.rel, size: p.size, mtime: p.mtime, ext: p.ext, sidecars, has_dop }, p.path)
+            Some((Entry { rel: p.rel, size: p.size, mtime: p.mtime, ext: p.ext, sidecars, has_dop }, p.path))
         })
         .collect();
     items.sort_by(|a, b| a.0.rel.cmp(&b.0.rel));
@@ -202,5 +208,26 @@ mod tests {
         assert_eq!(stem("a/b.c/name.NEF"), "a/b.c/name");
         assert_eq!(stem("a.b/noext"), "a.b/noext");
         assert_eq!(stem("x.jpg"), "x");
+    }
+
+    #[test]
+    fn recognises_heif() {
+        assert!(is_image_ext("hif"));
+        assert!(is_image_ext("heif"));
+        let dir = std::env::temp_dir().join(format!("bv-scan-heif-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("A.HIF"), b"x").unwrap();
+        fs::write(dir.join("B.NEF"), b"x").unwrap();
+        fs::write(dir.join("B.HIF"), b"x").unwrap();
+        fs::write(dir.join("C.JPG"), b"x").unwrap();
+        fs::write(dir.join("C.HIF"), b"x").unwrap();
+        let l = list(&dir, false, false).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(l.entries.len(), 2);
+        assert_eq!(l.entries[0].rel, "B.NEF");
+        assert_eq!(l.entries[0].sidecars, vec!["hif".to_string()]);
+        assert_eq!(l.entries[1].rel, "C.JPG");
+        assert_eq!(l.entries[1].sidecars, vec!["hif".to_string()]);
     }
 }

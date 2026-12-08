@@ -1,8 +1,9 @@
 import { useTranslation } from "react-i18next";
-import { Crown, Feather, Flag as FlagIcon, Image, Inbox, Sparkles, X } from "lucide-react";
+import { CheckCircle2, Crown, Feather, Flag as FlagIcon, Image, Inbox, Sparkles, X } from "lucide-react";
 import clsx from "clsx";
 import { Grid, type PickMods } from "../Grid";
 import type { Opened, SuperPickyFolder } from "../api";
+import { toggleFolderCompleted, useCompletedFolders } from "../completedFolders";
 import { LABELS, type Label } from "../marks";
 import { Slider, Switch } from "../ui";
 
@@ -86,6 +87,9 @@ interface Props {
 export function GridPanel(p: Props) {
   const { t } = useTranslation();
   const { folder, filter, onFilter } = p;
+  const completedFolders = useCompletedFolders();
+  const normRoot = folder.root.replace(/[\\/]+$/, "") || (folder.root.includes("\\") ? "\\" : "/");
+  const isCompleted = completedFolders.has(normRoot);
   const folderName = folder.kind
     ? t(`folders.${folder.kind}`)
     : (folder.root.split(/[\\/]/).filter(Boolean).pop() ?? folder.root);
@@ -127,6 +131,21 @@ export function GridPanel(p: Props) {
           </button>
         ) : null}
         <Switch checked={p.recursive} onChange={p.onRecursive} label={t("toolbar.subfolders")} />
+        <button
+          type="button"
+          aria-pressed={isCompleted}
+          title={isCompleted ? t("folders.unmarkDone") : t("folders.markDone")}
+          onClick={() => toggleFolderCompleted(folder.root)}
+          className={clsx(
+            "flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors",
+            isCompleted
+              ? "bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30"
+              : "border border-border-color text-text-secondary hover:bg-surface hover:text-text-primary",
+          )}
+        >
+          <CheckCircle2 size={12} className={isCompleted ? "text-emerald-400" : "text-text-tertiary"} />
+          <span>{isCompleted ? t("folders.doneBadge") : t("folders.markDoneShort")}</span>
+        </button>
 
         <div className="ml-auto flex items-center gap-3 text-xs text-text-secondary">
           <span>{t("filter.title")}</span>

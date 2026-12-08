@@ -17,6 +17,7 @@
 mod cr3;
 mod jpeg;
 mod raf;
+pub mod raw_decode;
 mod source;
 mod tiff;
 pub mod thumb;
@@ -105,7 +106,7 @@ impl EmbeddedJpeg {
 
 /// Shooting data from EXIF, for the info panel. Every field is optional:
 /// CR3 and RAF keep EXIF elsewhere and are not read yet.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Meta {
     pub make: Option<String>,
     pub model: Option<String>,
@@ -117,6 +118,12 @@ pub struct Meta {
     pub iso: Option<u32>,
     /// EXIF DateTimeOriginal, "YYYY:MM:DD HH:MM:SS".
     pub taken: Option<String>,
+    /// Signed decimal latitude (WGS-84; negative = South).
+    pub gps_lat: Option<f64>,
+    /// Signed decimal longitude (WGS-84; negative = West).
+    pub gps_lon: Option<f64>,
+    /// Altitude in meters (negative = below sea level).
+    pub gps_alt: Option<f64>,
 }
 
 #[derive(Debug, Clone)]

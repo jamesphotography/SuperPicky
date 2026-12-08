@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Crown, Feather, Flag as FlagIcon, X } from "lucide-react";
+import { Check, Copy, Crown, Feather, Flag as FlagIcon, MapPin, X } from "lucide-react";
 import clsx from "clsx";
-import { fileInfo, imageVersion, thumbUrl, type Entry, type FileInfo, type SuperPickyRecord } from "../api";
+import { fileInfo, imageVersion, openInMaps, thumbUrl, type Entry, type FileInfo, type SuperPickyRecord } from "../api";
 import { LABELS, toggleLabel, updateMark, type Mark } from "../marks";
 
 interface Props {
@@ -20,6 +20,7 @@ const INFO_DELAY_MS = 60;
 export function InfoPanel({ generation, idx, entry, mark, sp, rotVersion = 0 }: Props) {
   const { t, i18n } = useTranslation();
   const [info, setInfo] = useState<FileInfo | null>(null);
+  const [gpsCopied, setGpsCopied] = useState(false);
 
   useEffect(() => {
     setInfo(null);
@@ -61,6 +62,21 @@ export function InfoPanel({ generation, idx, entry, mark, sp, rotVersion = 0 }: 
     [t("info.size"), info?.width ? `${info.width} × ${info.height}` : null],
     [t("info.files"), files],
   ];
+
+  const hasGps = info?.gpsLat != null && info?.gpsLon != null;
+  const gpsDisplay = hasGps
+    ? `${Math.abs(info.gpsLat!).toFixed(4)}° ${info.gpsLat! >= 0 ? "N" : "S"}, ${Math.abs(info.gpsLon!).toFixed(4)}° ${info.gpsLon! >= 0 ? "E" : "W"}`
+    : null;
+  const gpsAltText = info?.gpsAlt != null ? `${Math.round(info.gpsAlt)} m` : null;
+  const gpsCopyText = hasGps ? `${info.gpsLat!.toFixed(6)}, ${info.gpsLon!.toFixed(6)}` : "";
+
+  const copyGps = () => {
+    if (!gpsCopyText) return;
+    void navigator.clipboard.writeText(gpsCopyText).then(() => {
+      setGpsCopied(true);
+      window.setTimeout(() => setGpsCopied(false), 1500);
+    });
+  };
 
   return (
     <div className="flex h-full flex-col gap-3 overflow-y-auto p-3">
@@ -149,6 +165,33 @@ export function InfoPanel({ generation, idx, entry, mark, sp, rotVersion = 0 }: 
             </dd>
           </div>
         ))}
+        {hasGps && gpsDisplay && (
+          <div className="contents">
+            <dt className="text-text-tertiary">{t("info.gps")}</dt>
+            <dd className="m-0 flex min-w-0 items-center gap-1">
+              <button
+                type="button"
+                title={t("info.openInMaps")}
+                onClick={() => void openInMaps(info!.gpsLat!, info!.gpsLon!, name)}
+                className="flex min-w-0 flex-1 items-center gap-1 truncate text-left text-select hover:underline"
+              >
+                <MapPin size={12} className="shrink-0" />
+                <span className="truncate tabular">
+                  {gpsDisplay}
+                  {gpsAltText ? ` · ${gpsAltText}` : ""}
+                </span>
+              </button>
+              <button
+                type="button"
+                title={gpsCopied ? t("send.copied") : t("info.copyGps")}
+                onClick={copyGps}
+                className="shrink-0 rounded p-0.5 text-text-tertiary hover:bg-surface hover:text-text-primary"
+              >
+                {gpsCopied ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+              </button>
+            </dd>
+          </div>
+        )}
       </dl>
       <p className="mt-auto text-2xs leading-relaxed text-text-tertiary">{t("info.savedTo")}</p>
     </div>

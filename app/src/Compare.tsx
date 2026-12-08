@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import clsx from "clsx";
 import { previewUrl, setPreviewWanted, setVisible, type Entry, type FocusInfo } from "./api";
-import { MarkBadges, Viewer, fileName, useZoom, warm, type Center, type Zoom } from "./Loupe";
+import { MarkBadges, Viewer, ZoomControls, fileName, useZoom, warm, type Center, type Zoom } from "./Loupe";
 import { prefetchFocus, useFocusPoint } from "./focus";
 import { getMark } from "./marks";
 
@@ -68,11 +68,9 @@ export function Compare({ generation, entries, items, pair, active, onActivate, 
   const onScreenLoaded = useCallback(
     (shown: number, size: number) => {
       if (shown !== b) return;
-      prefetched.current = warm(
-        neighbours().flatMap((i) => (zoom === "full" ? [previewUrl(generation, i, size), previewUrl(generation, i, 0)] : [previewUrl(generation, i, size)])),
-      );
+      prefetched.current = warm(neighbours().map((i) => previewUrl(generation, i, size)));
     },
-    [generation, b, zoom, neighbours],
+    [generation, b, neighbours],
   );
 
   const pane = (side: Side) => {
@@ -93,6 +91,7 @@ export function Compare({ generation, entries, items, pair, active, onActivate, 
           onHoverImage={(c) => {
             hoverRef.current = c;
           }}
+          reportRatio={side === active}
         >
           <span className={side === active ? "font-semibold text-white" : "text-white/60"}>
             {side === 0 ? t("compare.select") : t("compare.candidate")}
@@ -104,7 +103,14 @@ export function Compare({ generation, entries, items, pair, active, onActivate, 
             </span>
           )}
           {pos >= 0 && <span className="text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>}
-          <span className="text-white/50">{zoom === "fit" ? t("loupe.fit") : "100%"}</span>
+          <ZoomControls
+            z={z}
+            smartCenter={() => {
+              const f = activeFocusRef.current;
+              if (f) return { x: f.x, y: f.y };
+              return hoverRef.current ?? { x: 0.5, y: 0.5 };
+            }}
+          />
           <MarkBadges mark={getMark(idx)} />
         </Viewer>
         {/* Above the image: an inset ring on the pane would be painted under it. */}

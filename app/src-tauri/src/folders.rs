@@ -250,8 +250,9 @@ mod mac {
     use super::Kind;
 
     /// `Some` if `path` is itself a mount point Finder would show (not
-    /// `nobrowse`, which covers Recovery and Time Machine volumes). Leftover
-    /// plain folders in /Volumes are not mount points and are skipped.
+    /// `nobrowse`, which covers Recovery and Time Machine volumes, and not
+    /// mounted `.dmg` disk images). Leftover plain folders in /Volumes are
+    /// not mount points and are skipped.
     pub fn browsable_mount(path: &Path) -> Option<Kind> {
         let c = CString::new(path.as_os_str().as_bytes()).ok()?;
         let mut st: libc::statfs = unsafe { std::mem::zeroed() };
@@ -265,7 +266,42 @@ mod mac {
             return None;
         }
         let fstype = unsafe { CStr::from_ptr(st.f_fstypename.as_ptr()) }.to_string_lossy();
-        Some(if matches!(fstype.as_ref(), "smbfs" | "afpfs" | "nfs" | "webdav") { Kind::Network } else { Kind::Volume })
+        if matches!(fstype.as_ref(), "smbfs" | "afpfs" | "nfs" | "webdav") {
+            return Some(Kind::Network);
+        }
+        if is_disk_image(path) {
+            return None;
+        }
+        Some(Kind::Volume)
+    }
+
+    fn is_disk_image(path: &Path) -> bool {
+        let Ok(out) = std::process::Command::new("diskutil")
+            .args(["info", "-plist"])
+            .arg(path)
+            .output()
+        else {
+            return false;
+        };
+        if !out.status.success() {
+            return false;
+        }
+        is_disk_image_plist(&String::from_utf8_lossy(&out.stdout))
+    }
+
+    pub fn is_disk_image_plist(plist: &str) -> bool {
+        let Some(idx) = plist.find("<key>BusProtocol</key>") else {
+            return false;
+        };
+        let rest = &plist[idx + "<key>BusProtocol</key>".len()..];
+        let Some(open) = rest.find("<string>") else {
+            return false;
+        };
+        let after = &rest[open + "<string>".len()..];
+        let Some(close) = after.find("</string>") else {
+            return false;
+        };
+        after[..close].trim().eq_ignore_ascii_case("Disk Image")
     }
 }
 
@@ -337,5 +373,15 @@ mod tests {
         assert!(n.counted);
         assert_eq!(n.image_count, 2);
         assert!(n.has_children);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn skips_dmg_disk_images() {
+        let dmg_plist = "<dict><key>BusProtocol</key>\n\t<string>Disk Image</string></dict>";
+        let usb_plist = "<dict><key>BusProtocol</key>\n\t<string>USB</string></dict>";
+        assert!(mac::is_disk_image_plist(dmg_plist));
+        assert!(!mac::is_disk_image_plist(usb_plist));
+        assert!(!mac::is_disk_image_plist("<dict></dict>"));
     }
 }

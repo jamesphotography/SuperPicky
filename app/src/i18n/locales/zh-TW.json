@@ -41,10 +41,13 @@
   },
   "error": {
     "openFailed": "無法開啟資料夾：{{detail}}",
-    "saveFailed": "儲存標記失敗：{{detail}}"
+    "saveFailed": "儲存標記失敗：{{detail}}",
+    "copy": "複製",
+    "copied": "已複製"
   },
   "loupe": {
-    "fit": "符合視窗"
+    "fit": "符合視窗",
+    "loadingHd": "正在解碼高畫質原圖…"
   },
   "view": {
     "grid": "格狀",
@@ -57,7 +60,12 @@
     "movies": "影片",
     "documents": "文件",
     "desktop": "桌面",
-    "downloads": "下載"
+    "downloads": "下載",
+    "doneBadge": "已完成",
+    "markDone": "標記為已完成",
+    "markDoneShort": "標記完成",
+    "unmarkDone": "取消已完成標記",
+    "onlyUnfinished": "只看未完成"
   },
   "grid": {
     "items_other": "{{count}} 項",
@@ -97,6 +105,9 @@
     "taken": "拍攝時間",
     "size": "尺寸",
     "files": "檔案",
+    "gps": "位置",
+    "openInMaps": "在系統地圖中開啟",
+    "copyGps": "複製座標",
     "savedTo": "星級、旗標與色標會自動寫入 XMP：RAW 寫到同名 .xmp 附屬檔，單獨的 JPG 寫進檔案本身。Lightroom 能讀到全部標記，DxO PhotoLab 能讀星級與色標。"
   },
   "labels": {
@@ -176,7 +187,8 @@
   },
   "menu": {
     "file": "檔案",
-    "openFolder": "開啟資料夾…"
+    "openFolder": "開啟資料夾…",
+    "ingest": "從記憶卡匯入…"
   },
   "fileops": {
     "moveTo": "移動到…",
@@ -199,6 +211,7 @@
     "permPhotosWarn_other": "以下 {{count}} 個檔案無法移至垃圾桶（例如位於網路磁碟），是否永久刪除？此操作無法復原。",
     "permPartialNote_other": "注意：這批中已有 {{count}} 個檔案進入垃圾桶，下方僅列出仍留在原處的檔案。",
     "permFolderWarn": "資料夾「{{name}}」無法移至垃圾桶，永久刪除將移除其中的 {{count}} 個檔案且無法復原。",
+    "permVerifiedWarn": "無法移至垃圾桶。永久刪除將移除 {{verified}} 個已校驗複製到目標的來源檔案；{{skipped}} 個被跳過的檔案會保留在來源資料夾。",
     "confirmPermDelete": "永久刪除（無法復原）",
     "newSubfolder": "新增子資料夾…",
     "renameFolder": "重新命名資料夾…",
@@ -211,7 +224,41 @@
     "trashedNotice_other": "已將 {{count}} 項丟到垃圾桶",
     "permDeletedNotice_other": "已永久刪除 {{count}} 個檔案",
     "dropMove": "移動",
-    "dropCopy": "複製"
+    "dropCopy": "複製",
+    "moveFolder": "移動到…",
+    "moveFolderTitle": "確認移動資料夾？",
+    "moveFolderCrossTitle": "跨磁碟移動資料夾",
+    "moveFolderVerifyTitle": "校驗通過 — 是否刪除來源資料夾？",
+    "moveFolderFailedTitle": "無法移動資料夾",
+    "moveFrom": "來源資料夾",
+    "moveTo": "目標位置",
+    "moveNewCopy": "已校驗的新副本",
+    "moveOldSource": "原來源資料夾",
+    "moveFolderStats": "共 {{files}} 個檔案、{{dirs}} 個子資料夾（{{size}}）",
+    "moveFolderSameNote": "來源與目標位於同一磁碟，將瞬間移動整個資料夾（保留全部 RAW、配對檔案及 .xmp / .dop）。",
+    "moveFolderCrossNote": "來源與目標位於不同磁碟。點選後將先完整複製並逐檔校驗兩邊內容完全一致，校驗通過後再彈出第二次確認，由你決定是否刪除來源資料夾。",
+    "moveProgressSafeNote": "正在安全複製與校驗，來源資料夾目前保持完整未更動。取消後會自動清理未完成的副本。",
+    "moveVerifiedTitle": "已驗證兩邊完全一致",
+    "moveVerifiedBody": "目錄結構及全部 {{files}} 個檔案、{{dirs}} 個子資料夾（{{size}}）逐檔雜湊校驗均 100% 相符。",
+    "moveDeleteSourceAsk": "新位置副本已完整儲存。現在是否將原來源資料夾移至垃圾桶？你也可以選擇保留來源資料夾。",
+    "moveKeepSource": "保留來源資料夾",
+    "moveDeleteSource": "刪除來源資料夾（移至垃圾桶）",
+    "confirmMove": "確認移動",
+    "startCopyVerify": "開始複製並校驗",
+    "conflictExistsDir": "目標位置已存在同名資料夾（內含 {{count}} 個檔案），請選擇處理方式：",
+    "conflictExistsFile": "目標位置已存在同名檔案，請選擇處理方式：",
+    "conflictMerge": "合併資料夾",
+    "conflictMergeDesc": "將來源目錄內容併入目標同名資料夾，保留目標中已有內容。",
+    "conflictMergeFilePolicy": "目錄內遇到同名檔案時：",
+    "conflictMergeRenameFiles": "自動重新命名保留兩份（如 DSC_001-2.NEF，同組配對 / XMP / DOP 同步改名）",
+    "conflictMergeSkipFiles": "跳過目標中已存在的同名檔案（保留目標原檔案，來源檔案留在原處）",
+    "conflictRenameFolder": "重新命名為「{{name}}」",
+    "conflictRenameFolderDesc": "使用新名稱獨立移入，兩個資料夾都完整保留。",
+    "conflictReplace": "取代 / 覆蓋",
+    "conflictReplaceDesc": "先將目標已有項目移至系統垃圾桶，再移入來源資料夾（跨磁碟時會先複製校驗成功後再移至垃圾桶）。",
+    "moveVerifiedSkippedWarn": "注意：有 {{count}} 個同名檔案因跳過未複製（目標保留了原檔案）。如果此時刪除來源資料夾，這 {{count}} 個被跳過的來源檔案也會一併移至垃圾桶。",
+    "moveMergePartialTitle": "合併完成（部分同名檔案已保留）",
+    "moveMergePartialBody": "已將 {{moved}} 個檔案合併至目標資料夾；另有 {{skipped}} 個同名檔案已跳過，仍保留在原來源資料夾中。"
   },
   "sp": {
     "allSpecies": "全部鳥種",
@@ -288,5 +335,54 @@
     "discardBody": "將直接刪除本機副本，不影響原資料夾中的相片。",
     "discardOutputsWarn_other": "有 {{count}} 個修好的檔案將被刪除，無法復原。",
     "confirmDiscard": "確認放棄"
+  },
+  "ingest": {
+    "title": "從記憶卡匯入",
+    "toolbarBtn": "從記憶卡匯入",
+    "cardsTitle": "記憶卡",
+    "importBtn": "匯入",
+    "ejectBtn": "退出",
+    "sources": "匯入來源",
+    "refreshCards": "重新偵測記憶卡",
+    "addFolder": "新增資料夾…",
+    "noSources": "未偵測到相機記憶卡。請插入記憶卡後點選重新偵測，或手動新增來源資料夾。",
+    "summary": "檔案分類摘要",
+    "scanning": "正在掃描…",
+    "catRaw": "RAW 相片",
+    "catStandaloneJpeg": "獨立 JPG / HEIF",
+    "catVideo": "影片",
+    "pairedNotice": "跳過了 {{count}} 個與 RAW 配對的 JPG（{{size}}）",
+    "includePaired": "一併匯入",
+    "includeVideoMeta": "一併匯入 {{count}} 個影片附屬檔案（.SRT / .XML，{{size}}）",
+    "ignoredSummary": "已自動忽略 {{count}} 個輔助 / 代理檔案（如 .LRF / .THM / ._*）",
+    "destRoot": "主目標目錄",
+    "backupRoot": "第二備份目錄",
+    "pickPlaceholder": "尚未選擇目錄…",
+    "browse": "瀏覽…",
+    "dateLayout": "日期子目錄",
+    "layoutFlat": "不建子目錄",
+    "dualBackup": "開啟雙備份（讀一次卡同時寫入兩份）",
+    "skipExisting": "跳過目標中已存在的相同檔案（依檔名、大小與修改時間判斷）",
+    "verifyVideos": "匯入後讀回校驗影片內容（相片預設校驗；勾選影片會多花時間）",
+    "phaseCopying": "正在複製",
+    "phaseVerifying": "正在校驗",
+    "safeToFormat": "已校驗，可以格式化記憶卡",
+    "cancelled": "匯入已取消，未完成的暫存檔已清理",
+    "completed": "匯入完成",
+    "completedWithErrors": "匯入完成，但有 {{count}} 個檔案失敗",
+    "reportCounts": "已匯入 {{imported}} 項 · 跳過已存在 {{skipped}} 項 · 已校驗 {{verified}} 個檔案",
+    "errBusy": "已有匯入任務正在進行中",
+    "errNeedBackup": "開啟雙備份時請選擇第二備份目錄",
+    "errNoSpace": "{{role}}磁碟空間不足：需要 {{need}}，目前可用 {{avail}}",
+    "rolePrimary": "主目標",
+    "roleBackup": "第二備份",
+    "ejectCard": "安全退出記憶卡",
+    "ejectDone": "記憶卡已安全退出，現在可以拔出。",
+    "ejectFailed": "退出失敗：{{detail}}",
+    "openDest": "開啟目標資料夾",
+    "start": "開始匯入（{{count}} 項）",
+    "retry": "重試失敗項",
+    "cancel": "取消",
+    "close": "關閉"
   }
 }

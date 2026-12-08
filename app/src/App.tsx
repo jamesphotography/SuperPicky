@@ -2,12 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Columns2, Copy, Crosshair, FolderOpen, History, Inbox, LayoutGrid, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Square, X } from "lucide-react";
+import { Columns2, Copy, Crosshair, Download, FolderOpen, History, Inbox, LayoutGrid, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Square, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
 import {
   Opened,
   bumpImageVersions,
+  ingestEject,
   initialFolder,
   loadSuperPicky,
   openFolder,
@@ -31,7 +32,7 @@ import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
 import { getSettings, updateSettings, useSettings } from "./settings";
 import { flushMarks, getMark, LABELS, openMarks, setMarksErrorHandler, toggleLabel, updateMark, useMarksVersion } from "./marks";
-import { Button, IconButton, Popover, SegmentedControl, Switch } from "./ui";
+import { Button, ErrorBanner, IconButton, Popover, SegmentedControl, Switch } from "./ui";
 import { Workspace } from "./Workspace";
 import { FolderPanel } from "./panels/FolderPanel";
 import { GridPanel, NO_FILTER, NO_SP_FILTER, isSpFiltering, type Counts, type Filter, type SpFilter } from "./panels/GridPanel";
@@ -41,6 +42,9 @@ import { Filmstrip } from "./Filmstrip";
 import { Compare, type Side } from "./Compare";
 import { ShortcutBar } from "./ShortcutBar";
 import { addRecent, useRecent, type Recent } from "./recent";
+import { getSavedRecursive, resolveRecursiveFor, setSavedRecursive } from "./recursivePrefs";
+import { useCards } from "./ingest";
+import { IngestDialog } from "./IngestDialog";
 import { all, contextPick, EMPTY, extendTo, onlyActive, prune, range, restorePos, setActive, single, targets, toggle, type Selection } from "./selection";
 import type { PickMods } from "./Grid";
 import { RecentList, Welcome } from "./Welcome";
@@ -196,11 +200,21 @@ export default function App() {
     [setSelected],
   );
 
+  const openAt = useCallback(
+    (path: string) => {
+      const rec = resolveRecursiveFor(path);
+      setRecursive(rec);
+      void load(path, rec);
+    },
+    [load],
+  );
+
   const recent = useRecent();
   const openRecent = useCallback(
     (r: Recent) => {
-      setRecursive(r.recursive);
-      void load(r.path, r.recursive);
+      const rec = getSavedRecursive(r.path) ?? r.recursive;
+      setRecursive(rec);
+      void load(r.path, rec);
     },
     [load],
   );
@@ -289,8 +303,8 @@ export default function App() {
 
   const pick = useCallback(async () => {
     const dir = await open({ directory: true, multiple: false });
-    if (typeof dir === "string") void load(dir, recursive);
-  }, [load, recursive]);
+    if (typeof dir === "string") openAt(dir);
+  }, [openAt]);
 
   const runBench = async () => {
     const el = scrollRef.current;
@@ -301,7 +315,10 @@ export default function App() {
 
   const onRecursive = (rec: boolean) => {
     setRecursive(rec);
-    if (folder) void load(folder.root, rec);
+    if (folder) {
+      setSavedRecursive(folder.root, rec);
+      void load(folder.root, rec);
+    }
   };
 
   const spSpecies = useMemo<[string, number][]>(() => {
@@ -537,6 +554,7 @@ export default function App() {
     void setFileMenuLabels({
       file: t("menu.file"),
       openFolder: t("menu.openFolder"),
+      ingest: t("menu.ingest"),
       moveTo: t("fileops.moveTo"),
       copyTo: t("fileops.copyTo"),
       moveToTrash: t("fileops.moveToTrash"),
@@ -549,15 +567,19 @@ export default function App() {
     void setFileMenuEnabled(hasSelection).catch(() => {});
   }, [hasSelection]);
 
-  // Handle macOS File menu actions (Open Folder ⌘O, Move, Copy, Trash).
+  // Handle macOS File menu actions (Open Folder ⌘O, Import, Move, Copy, Trash).
+  const { cards, refresh: refreshCards } = useCards();
+  const [ingestSources, setIngestSources] = useState<string[] | null>(null);
   const menuHandlersRef = useRef({
     open: () => void pick(),
+    ingest: () => setIngestSources([]),
     move: () => {},
     copy: () => {},
     trash: () => {},
   });
   menuHandlersRef.current = {
     open: () => void pick(),
+    ingest: () => setIngestSources([]),
     move: () => {
       const idxs = targets(sel);
       if (folder && idxs.length > 0) setFileOpDialog({ kind: "move", indices: idxs });
@@ -575,6 +597,7 @@ export default function App() {
     let unlisten: (() => void) | null = null;
     void listen<string>("menu-action", ({ payload }) => {
       if (payload === "open-folder") menuHandlersRef.current.open();
+      else if (payload === "ingest") menuHandlersRef.current.ingest();
       else if (payload === "move-photos") menuHandlersRef.current.move();
       else if (payload === "copy-photos") menuHandlersRef.current.copy();
       else if (payload === "trash-photos") menuHandlersRef.current.trash();
@@ -657,6 +680,7 @@ export default function App() {
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (ingestSources !== null) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       // ⌘E first editor, ⌘⌥E second editor. (⌘O is handled via the native File menu.)
@@ -788,7 +812,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, handleSend, handleRotate]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, handleSend, handleRotate, ingestSources]);
 
   const entry = folder && selected !== null ? folder.entries[selected] : null;
 
@@ -898,6 +922,12 @@ export default function App() {
               )}
             </Popover>
           )}
+          <IconButton
+            icon={Download}
+            label={t("ingest.toolbarBtn")}
+            active={ingestSources !== null}
+            onClick={() => setIngestSources([])}
+          />
           <Button variant="primary" icon={FolderOpen} onClick={pick} title="⌘O">
             {t("toolbar.openFolder")}
           </Button>
@@ -963,16 +993,19 @@ export default function App() {
       </header>
 
       {error && (
-        <div className="shrink-0 rounded-md bg-reject/15 px-3 py-1.5 text-sm text-reject">
-          {t("error.openFailed", { detail: error })}
-        </div>
+        <ErrorBanner
+          className="shrink-0"
+          message={t("error.openFailed", { detail: error })}
+          onDismiss={() => setError(null)}
+        />
       )}
 
       {sendError && (
-        <div className="flex shrink-0 items-center justify-between gap-2 rounded-md bg-reject/15 px-3 py-1.5 text-sm text-reject">
-          <span>{sendError}</span>
-          <IconButton icon={X} label={t("send.dismiss")} size="sm" onClick={() => setSendError(null)} />
-        </div>
+        <ErrorBanner
+          className="shrink-0"
+          message={sendError}
+          onDismiss={() => setSendError(null)}
+        />
       )}
 
       {sendProgress && (
@@ -1037,7 +1070,14 @@ export default function App() {
             driveSpeed={settings.driveSpeed}
             current={folder?.root ?? null}
             treeVersion={treeVersion}
-            onOpen={(p) => void load(p, recursive)}
+            cards={cards}
+            onIngestCard={(p) => setIngestSources([p])}
+            onEjectCard={(p) => {
+              void ingestEject(p)
+                .then(refreshCards)
+                .catch((e) => setSendError(String(e)));
+            }}
+            onOpen={openAt}
             onFolderRenamed={(oldPath, newPath) => {
               if (!folder) return;
               const updated = replacePathPrefix(folder.root, oldPath, newPath);
@@ -1242,6 +1282,18 @@ export default function App() {
           failures={fileOpDialog.failures}
           onConfirm={(paths) => void runPermDeletePaths(paths)}
           onClose={() => setFileOpDialog(null)}
+        />
+      )}
+      {ingestSources !== null && (
+        <IngestDialog
+          initialSources={ingestSources}
+          cards={cards}
+          onRefreshCards={refreshCards}
+          onOpenFolder={(dest) => {
+            setTreeVersion((v) => v + 1);
+            void load(dest, true);
+          }}
+          onClose={() => setIngestSources(null)}
         />
       )}
       {batchesOpen && (

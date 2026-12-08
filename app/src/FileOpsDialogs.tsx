@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, FolderOpen, Star, Trash2, X } from "lucide-react";
+import { FolderOpen, Star, Trash2, X } from "lucide-react";
 import clsx from "clsx";
 import type { ConflictPolicy, PartialTrashFailure } from "./api";
 import { useFavorites } from "./favorites";
 import { useRecent } from "./recent";
-import { Button, IconButton } from "./ui";
+import { Button, ErrorBanner, IconButton } from "./ui";
 
 export function MoveCopyDialog({
   mode,
@@ -189,16 +189,17 @@ export function PermanentDeletePhotosDialog({
   return (
     <DialogShell title={t("fileops.permTitle")} onClose={onClose} widthClass="max-w-lg">
       <div className="flex flex-col gap-3 text-sm">
-        <div className="flex items-start gap-2 rounded-md bg-reject/15 p-3 text-reject">
-          <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+        <ErrorBanner
+          copyText={failures.map((f) => `${f.label}: ${f.error}`).join("\n")}
+        >
           <div className="flex flex-col gap-1">
             <span className="font-semibold">{t("fileops.permPhotosWarn", { count: remaining.length })}</span>
             {partialCount > 0 && (
               <span className="text-xs">{t("fileops.permPartialNote", { count: partialCount })}</span>
             )}
           </div>
-        </div>
-        <ul className="m-0 max-h-44 list-disc space-y-1 overflow-y-auto rounded-md border border-border-color bg-bg-primary/60 py-2 pr-3 pl-6 font-mono text-xs text-text-secondary">
+        </ErrorBanner>
+        <ul className="m-0 max-h-44 select-text cursor-text list-disc space-y-1 overflow-y-auto rounded-md border border-border-color bg-bg-primary/60 py-2 pr-3 pl-6 font-mono text-xs text-text-secondary">
           {failures.map((f) => (
             <li key={f.label}>
               <div className="text-text-primary">{f.label}</div>

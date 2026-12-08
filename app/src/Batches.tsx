@@ -13,7 +13,7 @@ import {
   type WriteReport,
 } from "./api";
 import { formatBytes, refreshBatches } from "./sendto";
-import { Button, IconButton } from "./ui";
+import { Button, ErrorBanner, IconButton } from "./ui";
 
 function formatTime(ms: number): string {
   if (!ms) return "—";
@@ -229,58 +229,60 @@ function WriteBackView({
     <ModalShell title={`${t("batches.confirmTitle")} — ${batch.name}`} onClose={onBack} widthClass="max-w-3xl">
       <div className="flex flex-col gap-3">
         {sourceMissing && (
-          <div className="flex items-center justify-between gap-3 rounded-md bg-reject/15 p-3 text-sm text-reject">
-            <span className="min-w-0 flex-1 break-all">
-              {t("batches.sourceMissing", { path: effectiveSource })}
-            </span>
-            <Button size="sm" variant="secondary" icon={FolderOpen} onClick={() => void chooseSource()}>
-              {t("batches.chooseSource")}
-            </Button>
-          </div>
+          <ErrorBanner
+            message={t("batches.sourceMissing", { path: effectiveSource })}
+            actions={
+              <Button size="sm" variant="secondary" icon={FolderOpen} onClick={() => void chooseSource()}>
+                {t("batches.chooseSource")}
+              </Button>
+            }
+          />
         )}
 
-        {planError && (
-          <div className="rounded-md bg-reject/15 p-3 text-sm text-reject">{planError}</div>
-        )}
+        {planError && <ErrorBanner message={planError} />}
 
-        {report && (
-          <div
-            className={clsx(
-              "flex flex-col gap-1.5 rounded-md p-3 text-sm",
-              report.failed.length > 0 ? "bg-reject/15 text-reject" : "bg-pick/15 text-pick",
-            )}
-          >
-            {report.removed ? (
-              <div className="flex items-center gap-1.5 font-medium">
-                <Check size={15} />
-                <span>{t("batches.reportDone", { count: report.written.length })}</span>
+        {report &&
+          (report.failed.length > 0 ? (
+            <ErrorBanner
+              copyText={[
+                t("batches.reportPartial", {
+                  written: report.written.length,
+                  failed: report.failed.length,
+                }),
+                ...report.failed.map(([rel, err]) => `${rel}: ${err}`),
+              ].join("\n")}
+            >
+              <div className="font-medium">
+                {t("batches.reportPartial", {
+                  written: report.written.length,
+                  failed: report.failed.length,
+                })}
               </div>
-            ) : (
-              <>
-                {report.failed.length > 0 && (
-                  <div className="font-medium">
-                    {t("batches.reportPartial", {
-                      written: report.written.length,
-                      failed: report.failed.length,
-                    })}
-                  </div>
-                )}
-                {report.skippedConflicts.length > 0 && (
+              {report.skippedConflicts.length > 0 && (
+                <div>{t("batches.reportSkipped", { count: report.skippedConflicts.length })}</div>
+              )}
+              <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs">
+                {report.failed.map(([rel, err]) => (
+                  <li key={rel}>
+                    <span className="font-mono">{rel}</span>: {err}
+                  </li>
+                ))}
+              </ul>
+            </ErrorBanner>
+          ) : (
+            <div className="flex flex-col gap-1.5 rounded-md bg-pick/15 p-3 text-sm text-pick">
+              {report.removed ? (
+                <div className="flex items-center gap-1.5 font-medium">
+                  <Check size={15} />
+                  <span>{t("batches.reportDone", { count: report.written.length })}</span>
+                </div>
+              ) : (
+                report.skippedConflicts.length > 0 && (
                   <div>{t("batches.reportSkipped", { count: report.skippedConflicts.length })}</div>
-                )}
-                {report.failed.length > 0 && (
-                  <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs">
-                    {report.failed.map(([rel, err]) => (
-                      <li key={rel}>
-                        <span className="font-mono">{rel}</span>: {err}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
-            )}
-          </div>
-        )}
+                )
+              )}
+            </div>
+          ))}
 
         {!report?.removed && items && items.length === 0 && (
           <div className="rounded-md bg-bg-primary/60 px-4 py-6 text-center text-sm text-text-secondary">
@@ -382,7 +384,7 @@ function DiscardConfirm({
             <span>{t("batches.discardOutputsWarn", { count: batch.outputs })}</span>
           </div>
         )}
-        {err && <div className="rounded-md bg-reject/15 p-2 text-xs text-reject">{err}</div>}
+        {err && <ErrorBanner compact message={err} />}
         <div className="flex justify-end gap-2 pt-1">
           <Button variant="ghost" onClick={onCancel} disabled={busy}>
             {t("batches.cancel")}

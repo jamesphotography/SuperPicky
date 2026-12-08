@@ -38,6 +38,9 @@ export interface FileInfo {
   focalLength: number | null;
   iso: number | null;
   taken: string | null;
+  gpsLat: number | null;
+  gpsLon: number | null;
+  gpsAlt: number | null;
 }
 
 export interface Opened {
@@ -194,6 +197,8 @@ export const batchWriteBack = (batch: string, sourceRoot: string | null | undefi
   invoke<WriteReport>("batch_write_back", { batch, sourceRoot: sourceRoot ?? null, overwrite });
 export const batchDiscard = (batch: string) => invoke<void>("batch_discard", { batch });
 export const reveal = (path: string) => invoke<void>("reveal", { path });
+export const openInMaps = (lat: number, lon: number, label?: string) =>
+  invoke<void>("open_in_maps", { lat, lon, label: label ?? null });
 
 export interface FocusBox {
   x: number;
@@ -276,6 +281,7 @@ export const setFileMenuEnabled = (hasSelection: boolean) =>
 export const setFileMenuLabels = (labels: {
   file: string;
   openFolder: string;
+  ingest: string;
   moveTo: string;
   copyTo: string;
   moveToTrash: string;
@@ -288,8 +294,81 @@ export const folderTrash = (path: string) => invoke<void>("folder_trash", { path
 export const folderFileCount = (path: string) => invoke<number>("folder_file_count", { path });
 export const folderDeletePermanently = (path: string) =>
   invoke<void>("folder_delete_permanently", { path });
+export type FolderConflictStrategy = "error" | "rename" | "merge" | "replace";
+
+export interface FolderMovePreflight {
+  src: string;
+  dest: string;
+  sameVolume: boolean;
+  fileCount: number;
+  dirCount: number;
+  totalBytes: number;
+  targetExists: boolean;
+  targetIsDir: boolean;
+  targetFileCount: number;
+  suggestedRenameDest: string | null;
+}
+
+export interface FolderMoveResult {
+  dest: string;
+  movedFiles: number;
+  skippedFiles: number;
+  sourceRemoved: boolean;
+}
+
+export interface FolderMoveProgress {
+  phase: "copying" | "verifying";
+  filesDone: number;
+  filesTotal: number;
+  bytesDone: number;
+  bytesTotal: number;
+  currentFile: string;
+}
+
+export interface VerifiedEntry {
+  srcRel: string;
+  len: number;
+  mtimeMs: number | null;
+}
+
+export interface FolderCopyVerifyReport {
+  src: string;
+  dest: string;
+  verifiedFiles: number;
+  skippedFiles: number;
+  verifiedDirs: number;
+  totalBytes: number;
+  verified: VerifiedEntry[];
+}
+
+export interface RemoveVerifiedResult {
+  removed: number;
+  changed: number;
+  sourceRemoved: boolean;
+}
+
 export const folderAffectedBatches = (workspace: string, path: string) =>
   invoke<string[]>("folder_affected_batches", { workspace, path });
+export const folderMovePreflight = (src: string, destParent: string) =>
+  invoke<FolderMovePreflight>("folder_move_preflight", { src, destParent });
+export const folderMoveSameVolume = (
+  src: string,
+  destParent: string,
+  strategy: FolderConflictStrategy,
+  filePolicy: ConflictPolicy,
+) => invoke<FolderMoveResult>("folder_move_same_volume", { src, destParent, strategy, filePolicy });
+export const folderCopyAndVerify = (
+  src: string,
+  destParent: string,
+  strategy: FolderConflictStrategy,
+  filePolicy: ConflictPolicy,
+) => invoke<FolderCopyVerifyReport>("folder_copy_and_verify", { src, destParent, strategy, filePolicy });
+export const folderMoveCancel = () => invoke<void>("folder_move_cancel");
+export const folderRemoveVerifiedSources = (
+  src: string,
+  verified: VerifiedEntry[],
+  permanent: boolean,
+) => invoke<RemoveVerifiedResult>("folder_remove_verified_sources", { src, verified, permanent });
 export const photosMove = (
   generation: number,
   items: [number, string[]][],
@@ -306,3 +385,73 @@ export const photosTrash = (generation: number, items: [number, string[]][]) =>
   invoke<TrashReport>("photos_trash", { generation, items });
 export const pathsDeletePermanently = (paths: string[]) =>
   invoke<OpReport>("paths_delete_permanently", { paths });
+
+export type DateLayout = "yearDay" | "day" | "flat";
+
+export interface CardInfo {
+  name: string;
+  path: string;
+  totalBytes: number;
+  freeBytes: number;
+  markers: string[];
+}
+
+export interface CategorySummary {
+  count: number;
+  bytes: number;
+}
+
+export interface ScanResult {
+  raw: CategorySummary;
+  standaloneJpeg: CategorySummary;
+  pairedJpeg: CategorySummary;
+  video: CategorySummary;
+  videoMeta: CategorySummary;
+  ignoredCount: number;
+  ignoredSamples: string[];
+}
+
+export interface IngestOptions {
+  destRoot: string;
+  backupRoot: string | null;
+  dateLayout: DateLayout;
+  includeRaw: boolean;
+  includeStandaloneJpeg: boolean;
+  includePairedJpeg: boolean;
+  includeVideo: boolean;
+  includeVideoMeta: boolean;
+  skipExisting: boolean;
+  verifyPhotos: boolean;
+  verifyVideos: boolean;
+}
+
+export interface IngestProgress {
+  filesDone: number;
+  filesTotal: number;
+  bytesDone: number;
+  bytesTotal: number;
+  currentFile: string;
+  phase: "copying" | "verifying";
+  mbps: number;
+}
+
+export interface IngestReport {
+  imported: number;
+  skippedExisting: number;
+  verifiedFiles: number;
+  failed: [string, string][];
+  cancelled: boolean;
+  verifiedSafeToFormat: boolean;
+  destRoot: string;
+}
+
+export const ingestCards = () => invoke<CardInfo[]>("ingest_cards");
+export const ingestScan = (
+  sources: string[],
+  destRoot: string | null,
+  dateLayout: DateLayout,
+) => invoke<ScanResult>("ingest_scan", { sources, destRoot, dateLayout });
+export const ingestStart = (sources: string[], options: IngestOptions) =>
+  invoke<IngestReport>("ingest_start", { sources, options });
+export const ingestCancel = () => invoke<void>("ingest_cancel");
+export const ingestEject = (path: string) => invoke<void>("ingest_eject", { path });

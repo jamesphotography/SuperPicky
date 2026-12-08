@@ -7,7 +7,14 @@ license.workspace = true
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
 fast_image_resize = "6.2.0"
+rawler = "0.8"
 rayon = "1.12.0"
 thiserror = "2.0.21"
 turbojpeg = { version = "1.5.1", default-features = false, features = ["pkg-config"] }
 walkdir = "2.5.1"
+
+[features]
+default = []
+# Build libjpeg-turbo from vendored C source and link statically (used in CI/release
+# so distributed macOS .app/.dmg and Windows installers need no external libturbojpeg).
+vendor-turbojpeg = ["turbojpeg/cmake"]

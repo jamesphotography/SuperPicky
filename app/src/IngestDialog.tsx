@@ -1,0 +1,669 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { open } from "@tauri-apps/plugin-dialog";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  FolderOpen,
+  FolderPlus,
+  HardDrive,
+  RefreshCw,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+import clsx from "clsx";
+import {
+  ingestCancel,
+  ingestEject,
+  ingestScan,
+  ingestStart,
+  type CardInfo,
+  type DateLayout,
+  type IngestReport,
+  type ScanResult,
+} from "./api";
+import { DialogShell } from "./FileOpsDialogs";
+import { formatBytes, updateIngestPrefs, useIngestPrefs, useIngestProgress } from "./ingest";
+import { Button, ErrorBanner, SegmentedControl } from "./ui";
+
+interface Props {
+  initialSources: string[];
+  cards: CardInfo[];
+  onRefreshCards: () => void;
+  onOpenFolder: (dest: string) => void;
+  onClose: () => void;
+}
+
+export function IngestDialog({
+  initialSources,
+  cards,
+  onRefreshCards,
+  onOpenFolder,
+  onClose,
+}: Props) {
+  const { t } = useTranslation();
+  const prefs = useIngestPrefs();
+  const [progress, clearProgress] = useIngestProgress();
+
+  const cardPaths = useMemo(() => new Set(cards.map((c) => c.path)), [cards]);
+
+  const [selectedCards, setSelectedCards] = useState<string[]>(() => {
+    if (initialSources.length > 0) {
+      return initialSources.filter((s) => cardPaths.has(s));
+    }
+    return cards.map((c) => c.path);
+  });
+  const [extraDirs, setExtraDirs] = useState<string[]>(() =>
+    initialSources.filter((s) => !cardPaths.has(s)),
+  );
+
+  const [includeRaw, setIncludeRaw] = useState(true);
+  const [includeStandaloneJpeg, setIncludeStandaloneJpeg] = useState(true);
+  const [includeVideo, setIncludeVideo] = useState(true);
+  const [showIgnored, setShowIgnored] = useState(false);
+
+  const [scanning, setScanning] = useState(false);
+  const [scan, setScan] = useState<ScanResult | null>(null);
+  const [running, setRunning] = useState(false);
+  const [report, setReport] = useState<IngestReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [ejectMsg, setEjectMsg] = useState<string | null>(null);
+
+  const sources = useMemo(
+    () => Array.from(new Set([...selectedCards, ...extraDirs])),
+    [selectedCards, extraDirs],
+  );
+
+  const scanSeq = useRef(0);
+  const rescan = useCallback(() => {
+    if (sources.length === 0) {
+      setScan(null);
+      setScanning(false);
+      return;
+    }
+    const seq = ++scanSeq.current;
+    setScanning(true);
+    setError(null);
+    void ingestScan(sources, prefs.destRoot || null, prefs.dateLayout)
+      .then((res) => {
+        if (scanSeq.current === seq) {
+          setScan(res);
+          setScanning(false);
+        }
+      })
+      .catch((e) => {
+        if (scanSeq.current === seq) {
+          setError(String(e));
+          setScanning(false);
+        }
+      });
+  }, [sources, prefs.destRoot, prefs.dateLayout]);
+
+  useEffect(() => {
+    if (!running) rescan();
+  }, [rescan, running]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !running) {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [running, onClose]);
+
+  const toggleCard = (path: string) => {
+    setReport(null);
+    setSelectedCards((prev) =>
+      prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path],
+    );
+  };
+
+  const addSourceFolder = async () => {
+    const picked = await open({ directory: true, multiple: true, title: t("ingest.addFolder") });
+    if (!picked) return;
+    const list = Array.isArray(picked) ? picked : [picked];
+    setReport(null);
+    setExtraDirs((prev) => Array.from(new Set([...prev, ...list])));
+  };
+
+  const removeExtraDir = (path: string) => {
+    setReport(null);
+    setExtraDirs((prev) => prev.filter((p) => p !== path));
+  };
+
+  const pickDest = async (kind: "primary" | "backup") => {
+    const picked = await open({
+      directory: true,
+      multiple: false,
+      title: kind === "primary" ? t("ingest.destRoot") : t("ingest.backupRoot"),
+      defaultPath: (kind === "primary" ? prefs.destRoot : prefs.backupRoot) || undefined,
+    });
+    if (typeof picked === "string") {
+      if (kind === "primary") updateIngestPrefs({ destRoot: picked });
+      else updateIngestPrefs({ backupRoot: picked });
+    }
+  };
+
+  const formatErr = (raw: string): string => {
+    if (raw === "busy") return t("ingest.errBusy");
+    if (raw.startsWith("noSpace:")) {
+      const [, role, need, avail] = raw.split(":");
+      return t("ingest.errNoSpace", {
+        role: role === "backup" ? t("ingest.roleBackup") : t("ingest.rolePrimary"),
+        need: formatBytes(Number(need) || 0),
+        avail: formatBytes(Number(avail) || 0),
+      });
+    }
+    return raw;
+  };
+
+  const start = async () => {
+    if (sources.length === 0 || !prefs.destRoot) return;
+    if (prefs.backupEnabled && !prefs.backupRoot) {
+      setError(t("ingest.errNeedBackup"));
+      return;
+    }
+    setRunning(true);
+    setReport(null);
+    setError(null);
+    setEjectMsg(null);
+    clearProgress();
+    try {
+      const rep = await ingestStart(sources, {
+        destRoot: prefs.destRoot,
+        backupRoot: prefs.backupEnabled && prefs.backupRoot ? prefs.backupRoot : null,
+        dateLayout: prefs.dateLayout,
+        includeRaw,
+        includeStandaloneJpeg,
+        includePairedJpeg: prefs.includePairedJpeg,
+        includeVideo,
+        includeVideoMeta: prefs.includeVideoMeta,
+        skipExisting: prefs.skipExisting,
+        verifyPhotos: true,
+        verifyVideos: prefs.verifyVideos,
+      });
+      setReport(rep);
+    } catch (e) {
+      setError(formatErr(String(e)));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const ejectSelectedCards = async () => {
+    const targets = selectedCards.filter((p) => cardPaths.has(p));
+    if (targets.length === 0) return;
+    const errs: string[] = [];
+    for (const p of targets) {
+      try {
+        await ingestEject(p);
+      } catch (e) {
+        errs.push(`${p}: ${String(e)}`);
+      }
+    }
+    onRefreshCards();
+    if (errs.length > 0) {
+      setEjectMsg(t("ingest.ejectFailed", { detail: errs.join("; ") }));
+    } else {
+      setEjectMsg(t("ingest.ejectDone"));
+      setSelectedCards([]);
+    }
+  };
+
+  const totalSelectedCount = scan
+    ? (includeRaw ? scan.raw.count : 0) +
+      (includeStandaloneJpeg ? scan.standaloneJpeg.count : 0) +
+      (prefs.includePairedJpeg ? scan.pairedJpeg.count : 0) +
+      (includeVideo ? scan.video.count : 0)
+    : 0;
+
+  const canStart =
+    !running &&
+    !scanning &&
+    sources.length > 0 &&
+    !!prefs.destRoot &&
+    totalSelectedCount > 0 &&
+    (!prefs.backupEnabled || !!prefs.backupRoot);
+
+  const pct =
+    progress && progress.bytesTotal > 0
+      ? Math.min(100, Math.round((progress.bytesDone / progress.bytesTotal) * 100))
+      : 0;
+
+  return (
+    <DialogShell
+      title={t("ingest.title")}
+      onClose={() => !running && onClose()}
+      widthClass="max-w-3xl"
+    >
+      <div className="flex max-h-[78vh] flex-col gap-3.5 overflow-y-auto pr-0.5 text-sm">
+        {/* 1. Sources */}
+        <section className="flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold tracking-wide text-text-tertiary">
+              {t("ingest.sources")}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <Button size="sm" icon={RefreshCw} onClick={onRefreshCards} disabled={running}>
+                {t("ingest.refreshCards")}
+              </Button>
+              <Button size="sm" icon={FolderPlus} onClick={() => void addSourceFolder()} disabled={running}>
+                {t("ingest.addFolder")}
+              </Button>
+            </div>
+          </div>
+
+          {cards.length === 0 && extraDirs.length === 0 ? (
+            <div className="rounded-md border border-dashed border-border-color px-3 py-3 text-xs text-text-tertiary">
+              {t("ingest.noSources")}
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {cards.map((c) => {
+                const checked = selectedCards.includes(c.path);
+                return (
+                  <label
+                    key={c.path}
+                    className={clsx(
+                      "flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors",
+                      checked
+                        ? "border-select bg-select/15 text-text-primary"
+                        : "border-border-color bg-bg-secondary text-text-secondary hover:text-text-primary",
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={running}
+                      onChange={() => toggleCard(c.path)}
+                    />
+                    <HardDrive size={13} className="text-select" />
+                    <span className="font-medium">{c.name}</span>
+                    {c.totalBytes > 0 && (
+                      <span className="text-text-tertiary">
+                        ({formatBytes(Math.max(0, c.totalBytes - c.freeBytes))} / {formatBytes(c.totalBytes)})
+                      </span>
+                    )}
+                  </label>
+                );
+              })}
+              {extraDirs.map((dir) => (
+                <div
+                  key={dir}
+                  title={dir}
+                  className="flex items-center gap-1.5 rounded-md border border-select/60 bg-select/10 px-2.5 py-1.5 text-xs text-text-primary"
+                >
+                  <FolderOpen size={13} className="shrink-0 text-select" />
+                  <span className="max-w-[260px] truncate">{dir}</span>
+                  {!running && (
+                    <button
+                      type="button"
+                      onClick={() => removeExtraDir(dir)}
+                      className="text-text-tertiary hover:text-text-primary"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* 2. Classification Summary */}
+        <section className="flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold tracking-wide text-text-tertiary">
+              {t("ingest.summary")}
+            </span>
+            {scanning && (
+              <span className="text-xs text-text-tertiary">{t("ingest.scanning")}</span>
+            )}
+          </div>
+
+          {scan && (
+            <>
+              <div className="grid grid-cols-3 gap-2">
+                <CatCard
+                  checked={includeRaw}
+                  disabled={running}
+                  onChange={setIncludeRaw}
+                  title={t("ingest.catRaw")}
+                  count={scan.raw.count}
+                  bytes={scan.raw.bytes}
+                />
+                <CatCard
+                  checked={includeStandaloneJpeg}
+                  disabled={running}
+                  onChange={setIncludeStandaloneJpeg}
+                  title={t("ingest.catStandaloneJpeg")}
+                  count={scan.standaloneJpeg.count}
+                  bytes={scan.standaloneJpeg.bytes}
+                />
+                <CatCard
+                  checked={includeVideo}
+                  disabled={running}
+                  onChange={setIncludeVideo}
+                  title={t("ingest.catVideo")}
+                  badge="→ Video/"
+                  count={scan.video.count}
+                  bytes={scan.video.bytes}
+                />
+              </div>
+
+              {scan.pairedJpeg.count > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  <span>
+                    {t("ingest.pairedNotice", {
+                      count: scan.pairedJpeg.count,
+                      size: formatBytes(scan.pairedJpeg.bytes),
+                    })}
+                  </span>
+                  <label className="flex cursor-pointer items-center gap-1.5 font-medium text-text-primary">
+                    <input
+                      type="checkbox"
+                      checked={prefs.includePairedJpeg}
+                      disabled={running}
+                      onChange={(e) => updateIngestPrefs({ includePairedJpeg: e.target.checked })}
+                    />
+                    {t("ingest.includePaired")}
+                  </label>
+                </div>
+              )}
+
+              {scan.videoMeta.count > 0 && (
+                <label className="flex cursor-pointer items-center gap-2 rounded-md bg-bg-secondary px-3 py-1.5 text-xs text-text-secondary">
+                  <input
+                    type="checkbox"
+                    checked={prefs.includeVideoMeta}
+                    disabled={running || !includeVideo}
+                    onChange={(e) => updateIngestPrefs({ includeVideoMeta: e.target.checked })}
+                  />
+                  <span>
+                    {t("ingest.includeVideoMeta", {
+                      count: scan.videoMeta.count,
+                      size: formatBytes(scan.videoMeta.bytes),
+                    })}
+                  </span>
+                </label>
+              )}
+
+              {scan.ignoredCount > 0 && (
+                <div className="rounded-md bg-bg-secondary/70 px-3 py-1.5 text-xs text-text-tertiary">
+                  <button
+                    type="button"
+                    onClick={() => setShowIgnored((v) => !v)}
+                    className="flex w-full items-center gap-1.5 text-left hover:text-text-secondary"
+                  >
+                    {showIgnored ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                    <span>{t("ingest.ignoredSummary", { count: scan.ignoredCount })}</span>
+                  </button>
+                  {showIgnored && (
+                    <div className="mt-1.5 max-h-28 overflow-y-auto rounded bg-bg-primary/60 p-2 font-mono text-[11px] text-text-tertiary">
+                      {scan.ignoredSamples.map((s, idx) => (
+                        <div key={`${s}-${idx}`} className="truncate">
+                          {s}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </section>
+
+        {/* 3. Destination & Options */}
+        <section className="flex flex-col gap-2.5 border-t border-border-color pt-3">
+          <div className="flex items-center gap-2">
+            <span className="w-24 shrink-0 text-xs text-text-secondary">{t("ingest.destRoot")}</span>
+            <div className="min-w-0 flex-1 truncate rounded-md border border-border-color bg-bg-primary px-2.5 py-1.5 text-xs text-text-primary">
+              {prefs.destRoot || <span className="text-text-tertiary">{t("ingest.pickPlaceholder")}</span>}
+            </div>
+            <Button size="sm" onClick={() => void pickDest("primary")} disabled={running}>
+              {t("ingest.browse")}
+            </Button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="w-24 shrink-0 text-xs text-text-secondary">{t("ingest.dateLayout")}</span>
+            <SegmentedControl
+              options={[
+                { id: "yearDay" as DateLayout, label: "YYYY/YYYY-MM-DD" },
+                { id: "day" as DateLayout, label: "YYYY-MM-DD" },
+                { id: "flat" as DateLayout, label: t("ingest.layoutFlat") },
+              ]}
+              value={prefs.dateLayout}
+              onChange={(dateLayout) => !running && updateIngestPrefs({ dateLayout })}
+            />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-text-primary">
+              <input
+                type="checkbox"
+                checked={prefs.backupEnabled}
+                disabled={running}
+                onChange={(e) => updateIngestPrefs({ backupEnabled: e.target.checked })}
+              />
+              <span>{t("ingest.dualBackup")}</span>
+            </label>
+            {prefs.backupEnabled && (
+              <div className="flex items-center gap-2 pl-5">
+                <span className="w-20 shrink-0 text-xs text-text-secondary">{t("ingest.backupRoot")}</span>
+                <div className="min-w-0 flex-1 truncate rounded-md border border-border-color bg-bg-primary px-2.5 py-1.5 text-xs text-text-primary">
+                  {prefs.backupRoot || <span className="text-text-tertiary">{t("ingest.pickPlaceholder")}</span>}
+                </div>
+                <Button size="sm" onClick={() => void pickDest("backup")} disabled={running}>
+                  {t("ingest.browse")}
+                </Button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-1.5 pt-1 text-xs">
+            <label className="flex cursor-pointer items-center gap-2 text-text-secondary">
+              <input
+                type="checkbox"
+                checked={prefs.skipExisting}
+                disabled={running}
+                onChange={(e) => updateIngestPrefs({ skipExisting: e.target.checked })}
+              />
+              <span>{t("ingest.skipExisting")}</span>
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 text-text-secondary">
+              <input
+                type="checkbox"
+                checked={prefs.verifyVideos}
+                disabled={running}
+                onChange={(e) => updateIngestPrefs({ verifyVideos: e.target.checked })}
+              />
+              <span>{t("ingest.verifyVideos")}</span>
+            </label>
+          </div>
+        </section>
+
+        {/* 4. Progress / Error / Report */}
+        {running && progress && (
+          <div className="flex flex-col gap-1.5 rounded-md border border-border-color bg-bg-secondary p-3 text-xs">
+            <div className="flex items-center justify-between text-text-primary">
+              <span className="truncate font-medium">
+                {progress.phase === "verifying" ? t("ingest.phaseVerifying") : t("ingest.phaseCopying")}:{" "}
+                {progress.currentFile}
+              </span>
+              <span className="shrink-0 tabular-nums text-text-secondary">
+                {progress.filesDone}/{progress.filesTotal} · {progress.mbps.toFixed(1)} MB/s
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-bg-tertiary">
+              <div
+                className="h-full bg-select transition-[width] duration-100"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <div className="flex justify-between tabular-nums text-text-tertiary">
+              <span>
+                {formatBytes(progress.bytesDone)} / {formatBytes(progress.bytesTotal)}
+              </span>
+              <span>{pct}%</span>
+            </div>
+          </div>
+        )}
+
+        {error && <ErrorBanner compact message={error} onDismiss={() => setError(null)} />}
+
+        {report && (
+          <div className="flex flex-col gap-2 rounded-md border border-border-color bg-bg-secondary p-3 text-xs">
+            {report.verifiedSafeToFormat ? (
+              <div className="flex items-center gap-2 font-medium text-emerald-400">
+                <ShieldCheck size={16} className="shrink-0" />
+                <span>{t("ingest.safeToFormat")}</span>
+              </div>
+            ) : report.cancelled ? (
+              <div className="flex items-center gap-2 font-medium text-amber-300">
+                <AlertTriangle size={16} className="shrink-0" />
+                <span>{t("ingest.cancelled")}</span>
+              </div>
+            ) : report.failed.length > 0 ? (
+              <div className="flex items-center gap-2 font-medium text-reject">
+                <AlertTriangle size={16} className="shrink-0" />
+                <span>{t("ingest.completedWithErrors", { count: report.failed.length })}</span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 font-medium text-text-primary">
+                <CheckCircle2 size={16} className="shrink-0 text-emerald-400" />
+                <span>{t("ingest.completed")}</span>
+              </div>
+            )}
+
+            <div className="text-text-secondary">
+              {t("ingest.reportCounts", {
+                imported: report.imported,
+                skipped: report.skippedExisting,
+                verified: report.verifiedFiles,
+              })}
+            </div>
+
+            {report.failed.length > 0 && (
+              <ErrorBanner
+                compact
+                copyText={report.failed.map(([name, reason]) => `${name}: ${reason}`).join("\n")}
+              >
+                <div className="max-h-24 overflow-y-auto font-mono text-[11px]">
+                  {report.failed.map(([name, reason], i) => (
+                    <div key={`${name}-${i}`}>
+                      {name}: {reason}
+                    </div>
+                  ))}
+                </div>
+              </ErrorBanner>
+            )}
+
+            {ejectMsg && <div className="text-text-secondary">{ejectMsg}</div>}
+          </div>
+        )}
+
+        {/* Footer actions */}
+        <div className="flex items-center justify-end gap-2 border-t border-border-color pt-3">
+          {running ? (
+            <Button variant="secondary" onClick={() => void ingestCancel()}>
+              {t("ingest.cancel")}
+            </Button>
+          ) : report ? (
+            <>
+              {report.failed.length > 0 && (
+                <Button variant="secondary" onClick={() => void start()}>
+                  {t("ingest.retry")}
+                </Button>
+              )}
+              {selectedCards.some((p) => cardPaths.has(p)) && (
+                <Button variant="secondary" onClick={() => void ejectSelectedCards()}>
+                  {t("ingest.ejectCard")}
+                </Button>
+              )}
+              <Button
+                variant="primary"
+                icon={FolderOpen}
+                onClick={() => {
+                  onOpenFolder(report.destRoot);
+                  onClose();
+                }}
+              >
+                {t("ingest.openDest")}
+              </Button>
+              <Button variant="secondary" onClick={onClose}>
+                {t("ingest.close")}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="secondary" onClick={onClose}>
+                {t("ingest.cancel")}
+              </Button>
+              <Button variant="primary" icon={Download} disabled={!canStart} onClick={() => void start()}>
+                {t("ingest.start", { count: totalSelectedCount })}
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+    </DialogShell>
+  );
+}
+
+function CatCard({
+  checked,
+  disabled,
+  onChange,
+  title,
+  badge,
+  count,
+  bytes,
+}: {
+  checked: boolean;
+  disabled: boolean;
+  onChange: (v: boolean) => void;
+  title: string;
+  badge?: string;
+  count: number;
+  bytes: number;
+}) {
+  return (
+    <label
+      className={clsx(
+        "flex cursor-pointer flex-col gap-1 rounded-md border p-2.5 transition-colors",
+        checked && count > 0
+          ? "border-select/70 bg-select/10 text-text-primary"
+          : "border-border-color bg-bg-secondary text-text-secondary",
+        count === 0 && "opacity-60",
+      )}
+    >
+      <div className="flex items-center justify-between gap-1">
+        <div className="flex items-center gap-1.5 text-xs font-medium">
+          <input
+            type="checkbox"
+            checked={checked}
+            disabled={disabled}
+            onChange={(e) => onChange(e.target.checked)}
+          />
+          <span>{title}</span>
+        </div>
+        {badge && (
+          <span className="rounded bg-bg-tertiary px-1.5 py-0.5 text-[10px] text-text-tertiary">
+            {badge}
+          </span>
+        )}
+      </div>
+      <div className="flex items-baseline justify-between pl-5 text-xs tabular-nums">
+        <span className="font-semibold text-text-primary">{count}</span>
+        <span className="text-text-tertiary">{formatBytes(bytes)}</span>
+      </div>
+    </label>
+  );
+}

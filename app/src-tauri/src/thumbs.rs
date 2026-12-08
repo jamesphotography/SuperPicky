@@ -175,11 +175,19 @@ impl Thumbs {
                     stack = self.ready.wait(stack).unwrap();
                 }
             };
-            self.run(job);
+            let Job { key, responder } = job;
+            let resp = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run(key))) {
+                Ok(r) => r,
+                Err(_) => {
+                    self.stats.lock().unwrap().failed += 1;
+                    no_preview()
+                }
+            };
+            responder.respond(resp);
         }
     }
 
-    fn run(&self, Job { key, responder }: Job) {
+    fn run(&self, key: Key) -> Response<Vec<u8>> {
         let (generation, idx) = key;
         let path = {
             let folder = self.folder.read().unwrap();
@@ -189,20 +197,17 @@ impl Thumbs {
             }
         };
         let Some(path) = path else {
-            responder.respond(status(StatusCode::GONE));
-            return;
+            return status(StatusCode::GONE);
         };
         let (wgen, first, last) = *self.wanted.lock().unwrap();
         if wgen != generation || idx < first || idx > last {
             self.stats.lock().unwrap().cancelled += 1;
-            responder.respond(status(StatusCode::SERVICE_UNAVAILABLE));
-            return;
+            return status(StatusCode::SERVICE_UNAVAILABLE);
         }
         // Another worker may have finished the same key meanwhile (a retry
         // racing the original request).
         if let Some(bytes) = self.cache.lock().unwrap().lru.get(&key).cloned() {
-            responder.respond(jpeg(bytes.as_ref().clone()));
-            return;
+            return jpeg(bytes.as_ref().clone());
         }
 
         let t = Instant::now();
@@ -216,16 +221,11 @@ impl Thumbs {
                     s.gen_ms_total += ms;
                 }
                 self.insert(key, bytes.clone());
-                responder.respond(jpeg(bytes));
+                jpeg(bytes)
             }
             None => {
                 self.stats.lock().unwrap().failed += 1;
-                let resp = Response::builder()
-                    .header(header::CONTENT_TYPE, "image/svg+xml")
-                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-                    .body(NO_PREVIEW_SVG.as_bytes().to_vec())
-                    .unwrap();
-                responder.respond(resp);
+                no_preview()
             }
         }
     }
@@ -247,6 +247,14 @@ impl Thumbs {
             }
         }
     }
+}
+
+fn no_preview() -> Response<Vec<u8>> {
+    Response::builder()
+        .header(header::CONTENT_TYPE, "image/svg+xml")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .body(NO_PREVIEW_SVG.as_bytes().to_vec())
+        .unwrap()
 }
 
 fn make(path: &Path, orientation_override: Option<u16>) -> Option<Vec<u8>> {

@@ -23,6 +23,11 @@ walkdir = "2.5.1"
 lru = "0.16"
 rusqlite = { version = "0.32", features = ["bundled"] }
 trash = "5"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+
+[features]
+default = []
+vendor-turbojpeg = ["bv-preview/vendor-turbojpeg"]

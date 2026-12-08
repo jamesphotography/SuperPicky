@@ -158,18 +158,6 @@ pub fn candidates(start: &Path, max_dirs: usize, want: usize, avoid: &HashSet<Pa
     found
 }
 
-/// Opens a file for reading, bypassing the OS page cache where possible.
-fn open_uncached(path: &Path) -> io::Result<File> {
-    let f = File::open(path)?;
-    #[cfg(target_os = "macos")]
-    {
-        use std::os::fd::AsRawFd;
-        // SAFETY: valid fd; F_NOCACHE only changes caching for this descriptor.
-        unsafe { libc::fcntl(f.as_raw_fd(), libc::F_NOCACHE, 1) };
-    }
-    Ok(f)
-}
-
 fn read_at(f: &File, buf: &mut [u8], off: u64) -> io::Result<usize> {
     #[cfg(unix)]
     {
@@ -199,7 +187,7 @@ pub fn measure(files: &[PathBuf], budget: &Budget, seed: u64) -> io::Result<Samp
             break;
         }
         let t = Instant::now();
-        let Ok(f) = open_uncached(path) else { continue };
+        let Ok(f) = crate::uncached::open_uncached(path) else { continue };
         let Ok(len) = f.metadata().map(|m| m.len()) else { continue };
         if len == 0 {
             continue;

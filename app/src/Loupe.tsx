@@ -21,7 +21,21 @@ import type { Mark } from "./marks";
  * the image) carry over when flipping, so a burst can be checked at 100%.
  */
 
-export type Zoom = "fit" | "full";
+export type Zoom = "fit" | "full" | number;
+
+/** Explicit zoom steps (relative to 1:1 physical pixels): 25% .. 300%. */
+export const ZOOM_STEPS = [0.25, 0.5, 1, 1.5, 2, 3] as const;
+
+export function stepZoom(currentRatio: number, dir: 1 | -1): number {
+  const eps = 0.01;
+  if (dir > 0) {
+    return ZOOM_STEPS.find((s) => s > currentRatio + eps) ?? ZOOM_STEPS[ZOOM_STEPS.length - 1];
+  }
+  for (let i = ZOOM_STEPS.length - 1; i >= 0; i--) {
+    if (ZOOM_STEPS[i] < currentRatio - eps) return ZOOM_STEPS[i];
+  }
+  return ZOOM_STEPS[0];
+}
 
 export interface Center {
   x: number;
@@ -59,6 +73,13 @@ export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void, smartCenter?: () 
   const [animate, setAnimate] = useState(false);
   const smartRef = useRef(smartCenter);
   smartRef.current = smartCenter;
+  /** Latest effective ratio (relative to 1:1 physical pixels), reported by active Viewer. */
+  const ratioRef = useRef<number>(1);
+  const [effectiveRatio, setEffectiveRatio] = useState<number>(1);
+  const reportRatio = useCallback((r: number) => {
+    ratioRef.current = r;
+    setEffectiveRatio((prev) => (Math.abs(prev - r) < 0.005 ? prev : r));
+  }, []);
 
   const changeZoom = useCallback(
     (z: Zoom, c?: Center) => {
@@ -71,8 +92,34 @@ export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void, smartCenter?: () 
   );
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && !e.altKey) {
+        if (e.key === "=" || e.key === "+") {
+          e.preventDefault();
+          const target = stepZoom(ratioRef.current, 1);
+          changeZoom(target, zoom === "fit" ? (smartRef.current?.() ?? { x: 0.5, y: 0.5 }) : undefined);
+          return;
+        }
+        if (e.key === "-" || e.key === "_") {
+          e.preventDefault();
+          const target = stepZoom(ratioRef.current, -1);
+          changeZoom(target, zoom === "fit" ? (smartRef.current?.() ?? { x: 0.5, y: 0.5 }) : undefined);
+          return;
+        }
+        if (e.key === "0") {
+          e.preventDefault();
+          changeZoom("fit");
+          return;
+        }
+        if (e.key === "1") {
+          e.preventDefault();
+          changeZoom(1, zoom === "fit" ? (smartRef.current?.() ?? { x: 0.5, y: 0.5 }) : undefined);
+          return;
+        }
+        return;
+      }
+      if (e.altKey) return;
       if (e.key === "z" || e.key === "Z" || e.key === " ") {
         e.preventDefault();
         if (zoom === "fit") {
@@ -85,7 +132,7 @@ export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void, smartCenter?: () 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [zoom, changeZoom]);
-  return { zoom, center, setCenter, animate, changeZoom };
+  return { zoom, center, setCenter, animate, changeZoom, effectiveRatio, reportRatio };
 }
 
 export type ZoomState = ReturnType<typeof useZoom>;
@@ -96,6 +143,8 @@ interface ViewerProps {
   z: ZoomState;
   /** Called with the preview size used, so the caller can prefetch at it. */
   onScreenLoaded?: (idx: number, size: number) => void;
+  /** Called once the full-res (`size = 0`) layer finishes loading, for lazy full-res prefetch. */
+  onFullLoaded?: (idx: number) => void;
   /** Overlay (name, marks), bottom left. */
   children?: ReactNode;
   className?: string;
@@ -104,10 +153,12 @@ interface ViewerProps {
   focus?: FocusInfo | null;
   /** Reports the cursor's normalized image coordinates while hovering (for smart Z/Space zoom). */
   onHoverImage?: (c: Center | null) => void;
+  /** Whether this Viewer reports its effective zoom ratio to `z` (default true). */
+  reportRatio?: boolean;
 }
 
 /** One zoomable image filling its box. */
-export function Viewer({ generation, idx, z, onScreenLoaded, children, className, onContext, focus, onHoverImage }: ViewerProps) {
+export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, children, className, onContext, focus, onHoverImage, reportRatio = true }: ViewerProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const dpr = window.devicePixelRatio || 1;
@@ -148,8 +199,10 @@ export function Viewer({ generation, idx, z, onScreenLoaded, children, className
           onCenter={z.setCenter}
           onZoom={z.changeZoom}
           onScreenLoaded={loaded}
+          onFullLoaded={onFullLoaded}
           focus={focus}
           onHoverImage={onHoverImage}
+          onRatio={reportRatio ? z.reportRatio : undefined}
         />
       )}
       {children && (
@@ -170,6 +223,46 @@ export function MarkBadges({ mark }: { mark: Mark }) {
       {mark.flag === "pick" && <FlagIcon size={12} className="fill-pick text-pick" />}
       {mark.flag === "reject" && <X size={13} strokeWidth={2.5} className="text-reject" />}
     </>
+  );
+}
+
+/** Quick Fit / 50% / 1:1 zoom switcher + live % badge for the viewer overlay. */
+export function ZoomControls({ z, smartCenter }: { z: ZoomState; smartCenter?: () => Center | null }) {
+  const { t } = useTranslation();
+  const pick = (target: Zoom) => {
+    if (target === "fit") {
+      z.changeZoom("fit");
+    } else {
+      z.changeZoom(target, z.zoom === "fit" ? (smartCenter?.() ?? { x: 0.5, y: 0.5 }) : undefined);
+    }
+  };
+  const pct = Math.round(z.effectiveRatio * 100);
+  const isFit = z.zoom === "fit";
+  const is50 = z.zoom === 0.5;
+  const is100 = z.zoom === 1 || (z.zoom === "full" && Math.abs(z.effectiveRatio - 1) < 0.02);
+  const showCustomPct = !isFit && !is50 && !is100;
+  const btnCls = (active: boolean) =>
+    clsx(
+      "rounded px-1.5 py-0.5 text-[11px] leading-none transition-colors",
+      active ? "bg-white/25 font-semibold text-white" : "text-white/60 hover:bg-white/10 hover:text-white",
+    );
+  return (
+    <span
+      className="pointer-events-auto inline-flex items-center gap-0.5 rounded bg-white/10 p-0.5"
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button type="button" className={btnCls(isFit)} onClick={() => pick("fit")}>
+        {t("loupe.fit")}
+      </button>
+      <button type="button" className={btnCls(is50)} onClick={() => pick(0.5)}>
+        50%
+      </button>
+      <button type="button" className={btnCls(is100)} onClick={() => pick(1)}>
+        1:1
+      </button>
+      {showCustomPct && <span className="px-1 text-[11px] font-semibold text-white">{pct}%</span>}
+    </span>
   );
 }
 
@@ -212,6 +305,13 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
   // Tell the preview pool what we want (the filmstrip keeps the thumbnail
   // pool's range, neighbours included), then warm the neighbours.
   const prefetched = useRef<HTMLImageElement[]>([]);
+  const prefetchedFull = useRef<HTMLImageElement[]>([]);
+  const prevPosRef = useRef<number>(pos);
+  const dirRef = useRef<1 | -1>(1);
+  if (pos !== prevPosRef.current) {
+    dirRef.current = pos < prevPosRef.current ? -1 : 1;
+    prevPosRef.current = pos;
+  }
   useEffect(() => {
     if (idx === null) return;
     const near = PREFETCH.map((d) => items[pos + d]).filter((i): i is number => i !== undefined);
@@ -225,18 +325,25 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
     (shown: number, size: number) => {
       onShown?.(shown);
       if (shown !== idx) return;
-      // Prefetch after the current image, so it never competes with it.
+      // Prefetch screen previews of neighbours after the current image is on screen.
       prefetched.current = warm(
         PREFETCH.map((d) => items[pos + d])
           .filter((i): i is number => i !== undefined)
-          .flatMap((i, n) => {
-            const urls = [previewUrl(generation, i, size)];
-            if (zoom === "full" && n === 0) urls.push(previewUrl(generation, i, 0));
-            return urls;
-          }),
+          .map((i) => previewUrl(generation, i, size)),
       );
     },
-    [generation, items, pos, idx, zoom, onShown],
+    [generation, items, pos, idx, onShown],
+  );
+
+  const onFullLoaded = useCallback(
+    (shown: number) => {
+      if (shown !== idx || zoom === "fit") return;
+      // Only warm the next photo's full-res layer (in the current navigation direction)
+      // AFTER the current photo's full-res is displayed.
+      const next = items[pos + dirRef.current];
+      prefetchedFull.current = next !== undefined ? warm([previewUrl(generation, next, 0)]) : [];
+    },
+    [generation, items, pos, idx, zoom],
   );
 
   if (idx === null) {
@@ -248,6 +355,7 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
       idx={idx}
       z={z}
       onScreenLoaded={onScreenLoaded}
+      onFullLoaded={onFullLoaded}
       onContext={onContext}
       focus={showFocusPoint ? focus : null}
       onHoverImage={(c) => {
@@ -261,7 +369,14 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
         </span>
       )}
       <span className="text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>
-      <span className="text-white/50">{zoom === "fit" ? t("loupe.fit") : "100%"}</span>
+      <ZoomControls
+        z={z}
+        smartCenter={() => {
+          const f = focusRef.current;
+          if (f) return { x: f.x, y: f.y };
+          return hoverRef.current ?? { x: 0.5, y: 0.5 };
+        }}
+      />
       <MarkBadges mark={mark} />
     </Viewer>
   );
@@ -279,21 +394,34 @@ interface FrameProps {
   onCenter: (c: Center) => void;
   onZoom: (z: Zoom, c?: Center) => void;
   onScreenLoaded: (idx: number) => void;
+  onFullLoaded?: (idx: number) => void;
   focus?: FocusInfo | null;
   onHoverImage?: (c: Center | null) => void;
+  onRatio?: (r: number) => void;
 }
 
 /** One image; remounted per entry so load state never leaks between frames. */
-function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCenter, onZoom, onScreenLoaded, focus, onHoverImage }: FrameProps) {
+function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCenter, onZoom, onScreenLoaded, onFullLoaded, focus, onHoverImage, onRatio }: FrameProps) {
+  const { t } = useTranslation();
   /** Full-resolution size (upright), from the file header. */
   const [full, setFull] = useState<{ w: number; h: number } | null>(null);
   /** Upright size of whatever layer loaded first, until `full` is known. */
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
   const [screenOk, setScreenOk] = useState(false);
   const [fullOk, setFullOk] = useState(false);
+  const [showHdHint, setShowHdHint] = useState(false);
   const [attempt, setAttempt] = useState({ screen: 0, full: 0 });
   const timers = useRef<number[]>([]);
   useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), []);
+
+  useEffect(() => {
+    if (zoom === "fit" || fullOk) {
+      setShowHdHint(false);
+      return;
+    }
+    const id = window.setTimeout(() => setShowHdHint(true), 250);
+    return () => window.clearTimeout(id);
+  }, [zoom, fullOk]);
 
   useEffect(() => {
     let live = true;
@@ -322,6 +450,18 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
   const drag = useRef<{ x: number; y: number; c: Center; moved: boolean; id: number } | null>(null);
   const [dragging, setDragging] = useState(false);
 
+  const oneToOneScale = 1 / dpr;
+  const computedRatio = (() => {
+    if (!dims) return null;
+    const fitScale = Math.min(box.w / dims.w, box.h / dims.h);
+    const smartFullScale = Math.max(oneToOneScale, fitScale * 2);
+    const s = zoom === "fit" ? fitScale : zoom === "full" ? smartFullScale : zoom * oneToOneScale;
+    return s / oneToOneScale;
+  })();
+  useEffect(() => {
+    if (computedRatio !== null) onRatio?.(computedRatio);
+  }, [onRatio, computedRatio]);
+
   if (!dims) {
     // Nothing known yet: load the thumbnail invisibly to learn the aspect.
     return (
@@ -336,14 +476,17 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
 
   const { w: W, h: H } = dims;
   const fitScale = Math.min(box.w / W, box.h / H);
-  const fullScale = 1 / dpr;
-  const s = zoom === "full" ? fullScale : fitScale;
+  // Never shrink when pressing Z on small images / small drone DNG embedded previews.
+  const smartFullScale = Math.max(oneToOneScale, fitScale * 2);
+  const s = zoom === "fit" ? fitScale : zoom === "full" ? smartFullScale : zoom * oneToOneScale;
+  const zoomed = zoom !== "fit";
+  const canPan = W * s > box.w + 1 || H * s > box.h + 1;
   const clampAxis = (c: number, view: number, size: number) => {
     const half = view / (2 * size * s);
     return half >= 0.5 ? 0.5 : Math.min(1 - half, Math.max(half, c));
   };
-  const cx = zoom === "full" ? clampAxis(center.x, box.w, W) : 0.5;
-  const cy = zoom === "full" ? clampAxis(center.y, box.h, H) : 0.5;
+  const cx = zoomed ? clampAxis(center.x, box.w, W) : 0.5;
+  const cy = zoomed ? clampAxis(center.y, box.h, H) : 0.5;
   const left = box.w / 2 - cx * W * s;
   const top = box.h / 2 - cy * H * s;
 
@@ -364,7 +507,7 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
     const dx = e.clientX - d.x;
     const dy = e.clientY - d.y;
     if (!d.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
-    if (zoom !== "full") return;
+    if (!canPan) return;
     if (!d.moved) {
       d.moved = true;
       setDragging(true);
@@ -377,23 +520,23 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
     drag.current = null;
     setDragging(false);
     if (d.moved) return;
-    if (zoom === "full") {
+    if (zoomed) {
       onZoom("fit");
       return;
     }
-    // Keep the clicked image point under the cursor at 100%.
+    // Keep the clicked image point under the cursor when zooming in.
     const r = e.currentTarget.getBoundingClientRect();
     const px = e.clientX - r.left;
     const py = e.clientY - r.top;
     const nx = Math.min(1, Math.max(0, (px - left) / (W * s)));
     const ny = Math.min(1, Math.max(0, (py - top) / (H * s)));
-    onZoom("full", { x: nx + (box.w / 2 - px) / (W * fullScale), y: ny + (box.h / 2 - py) / (H * fullScale) });
+    onZoom("full", { x: nx + (box.w / 2 - px) / (W * smartFullScale), y: ny + (box.h / 2 - py) / (H * smartFullScale) });
   };
 
   const layer = "absolute inset-0 h-full w-full [image-orientation:none]";
   return (
     <div
-      className={clsx("absolute inset-0", zoom === "fit" ? "cursor-zoom-in" : dragging ? "cursor-grabbing" : "cursor-grab")}
+      className={clsx("absolute inset-0", !zoomed ? "cursor-zoom-in" : !canPan ? "cursor-zoom-out" : dragging ? "cursor-grabbing" : "cursor-grab")}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -427,7 +570,7 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
           }}
           onError={() => retry("screen")}
         />
-        {zoom === "full" && (
+        {zoomed && (
           <img
             src={previewUrl(generation, idx, 0, attempt.full)}
             alt=""
@@ -440,12 +583,19 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
                 setFull({ w: img.naturalWidth, h: img.naturalHeight });
               }
               setFullOk(true);
+              onFullLoaded?.(idx);
             }}
             onError={() => retry("full")}
           />
         )}
         {focus && <FocusOverlay info={focus} width={W * s} height={H * s} />}
       </div>
+      {showHdHint && (
+        <div className="pointer-events-none absolute top-2.5 right-2.5 flex items-center gap-1.5 rounded-md bg-black/65 px-2.5 py-1 text-xs text-white/90">
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-select" />
+          <span>{t("loupe.loadingHd")}</span>
+        </div>
+      )}
     </div>
   );
 }
