@@ -9,6 +9,7 @@ mod previews;
 mod scanner;
 mod staging;
 mod superpicky;
+mod superpicky_run;
 mod thumbs;
 mod uncached;
 
@@ -900,6 +901,99 @@ async fn ingest_eject(path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+fn superpicky_default_config() -> superpicky_run::SuperPickyConfig {
+    superpicky_run::default_config()
+}
+
+#[tauri::command]
+async fn superpicky_probe(
+    config: Option<superpicky_run::SuperPickyConfig>,
+) -> Result<superpicky_run::ProbeStatus, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    tauri::async_runtime::spawn_blocking(move || superpicky_run::probe_status(&cfg))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn superpicky_open_download() -> Result<(), String> {
+    const URL: &str = "https://superpicky.app/";
+    tauri::async_runtime::spawn_blocking(move || -> std::io::Result<()> {
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open").arg(URL).spawn()?;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            std::process::Command::new("cmd").args(["/C", "start", "", URL]).spawn()?;
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::process::Command::new("xdg-open").arg(URL).spawn()?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn superpicky_has_checkpoint(dir: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        superpicky_run::has_resume_checkpoint(std::path::Path::new(&dir))
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn superpicky_folder_status(dir: String) -> Result<superpicky_run::FolderSpStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        superpicky_run::folder_status(std::path::Path::new(&dir))
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn superpicky_reset(
+    dir: String,
+    config: Option<superpicky_run::SuperPickyConfig>,
+    runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>,
+) -> Result<(), String> {
+    let cfg = superpicky_run::resolve_config(config);
+    let runner = Arc::clone(&runner);
+    tauri::async_runtime::spawn_blocking(move || runner.reset(&cfg, std::path::Path::new(&dir)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn superpicky_start(
+    dir: String,
+    options: superpicky_run::RunOptions,
+    config: Option<superpicky_run::SuperPickyConfig>,
+    app: AppHandle,
+    runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>,
+) -> Result<superpicky_run::RunOutcome, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    let runner = Arc::clone(&runner);
+    tauri::async_runtime::spawn_blocking(move || {
+        runner.run(&cfg, std::path::Path::new(&dir), &options, |ev| {
+            let _ = app.emit("superpicky-progress", ev);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn superpicky_cancel(runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>) -> bool {
+    runner.cancel()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let marks_store = Arc::new(marks::Store::default());
@@ -909,6 +1003,8 @@ pub fn run() {
     let previews = Previews::new(Arc::clone(&thumbs));
     let previews_protocol = Arc::clone(&previews);
     let thumbs_for_drives = Arc::clone(&thumbs);
+    let sp_runner = Arc::new(superpicky_run::SuperPickyRunner::new());
+    let sp_runner_exit = Arc::clone(&sp_runner);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -919,6 +1015,7 @@ pub fn run() {
         .manage(Arc::new(IngestState::default()))
         .manage(Arc::new(FolderMoveState::default()))
         .manage(Arc::new(focus::FocusStore::new()))
+        .manage(sp_runner)
         .setup(move |app| {
             use tauri::Manager;
             app.manage(drives::Drives::new(app.handle().clone(), thumbs_for_drives));
@@ -1059,8 +1156,21 @@ pub fn run() {
             ingest_scan,
             ingest_start,
             ingest_cancel,
-            ingest_eject
+            ingest_eject,
+            superpicky_default_config,
+            superpicky_probe,
+            superpicky_open_download,
+            superpicky_has_checkpoint,
+            superpicky_folder_status,
+            superpicky_reset,
+            superpicky_start,
+            superpicky_cancel
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(move |_app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                sp_runner_exit.cancel_on_exit();
+            }
+        });
 }

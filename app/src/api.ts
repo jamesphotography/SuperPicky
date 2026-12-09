@@ -23,6 +23,8 @@ export interface FolderNode {
   countCapped: boolean;
   /** False when listed light (slow drive): count unknown, hasChildren a guess. */
   counted: boolean;
+  /** True when `.superpicky/report.db` exists directly inside this folder. */
+  hasSuperpicky: boolean;
 }
 
 export interface FileInfo {
@@ -455,3 +457,72 @@ export const ingestStart = (sources: string[], options: IngestOptions) =>
   invoke<IngestReport>("ingest_start", { sources, options });
 export const ingestCancel = () => invoke<void>("ingest_cancel");
 export const ingestEject = (path: string) => invoke<void>("ingest_eject", { path });
+
+export interface SuperPickyConfig {
+  program: string;
+  prefixArgs: string[];
+}
+
+export type SuperPickyProbeStatus =
+  | {
+      status: "ready";
+      version: string;
+      api: number;
+      capabilities: string[];
+      program: string;
+      prefixArgs: string[];
+    }
+  | { status: "notInstalled"; path: string }
+  | { status: "needsUpgrade"; path: string; detail: string };
+
+export interface SuperPickyRunOptions {
+  organize: boolean;
+  autoIdentify: boolean;
+  flight: boolean | null;
+  resume: boolean;
+  resetFirst?: boolean;
+}
+
+export interface SuperPickyFolderStatus {
+  hasReportDb: boolean;
+  hasCheckpoint: boolean;
+}
+
+export interface SuperPickyRunSummary {
+  total?: number | null;
+  picked?: number | null;
+  rejected?: number | null;
+  failed?: number | null;
+}
+
+export type SuperPickyEvent =
+  | { event: "start"; api: number; version: string; dir: string; total: number }
+  | { event: "progress"; done: number; total: number; current: string; stage?: string | null }
+  | { event: "warning"; message: string; file?: string | null }
+  | { event: "error"; message: string; fatal: boolean; file?: string | null }
+  | { event: "done"; status: "ok" | "paused" | "failed" | string; reportDb?: string | null; summary?: SuperPickyRunSummary | null };
+
+export interface SuperPickyRunOutcome {
+  status: "ok" | "paused" | "failed" | string;
+  reportDb: string | null;
+  summary: SuperPickyRunSummary | null;
+  stderrTail: string;
+  forceKilled: boolean;
+}
+
+export const superpickyDefaultConfig = () => invoke<SuperPickyConfig>("superpicky_default_config");
+export const superpickyProbe = (config?: SuperPickyConfig | null) =>
+  invoke<SuperPickyProbeStatus>("superpicky_probe", { config: config ?? null });
+export const superpickyOpenDownload = () => invoke<void>("superpicky_open_download");
+export const superpickyHasCheckpoint = (dir: string) =>
+  invoke<boolean>("superpicky_has_checkpoint", { dir });
+export const superpickyFolderStatus = (dir: string) =>
+  invoke<SuperPickyFolderStatus>("superpicky_folder_status", { dir });
+export const superpickyReset = (dir: string, config?: SuperPickyConfig | null) =>
+  invoke<void>("superpicky_reset", { dir, config: config ?? null });
+export const superpickyStart = (
+  dir: string,
+  options: SuperPickyRunOptions,
+  config?: SuperPickyConfig | null,
+) => invoke<SuperPickyRunOutcome>("superpicky_start", { dir, options, config: config ?? null });
+export const superpickyCancel = () => invoke<boolean>("superpicky_cancel");

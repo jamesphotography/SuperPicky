@@ -1,0 +1,1013 @@
+//! Subprocess runner for SuperPicky CLI (`--cli process --jsonl`).
+//!
+//! Spawns SuperPicky without a shell, streams JSON Lines events from stdout
+//! (with 64 KiB line cap and 100 ms progress throttling), retains the last 200
+//! lines of stderr for error reporting, and supports cooperative cancellation
+//! over stdin (`cancel\n` + EOF) with a 15-second force-kill fallback.
+
+use std::collections::VecDeque;
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+const MAX_LINE_BYTES: usize = 64 * 1024;
+const STDERR_TAIL_LINES: usize = 200;
+const PROGRESS_THROTTLE: Duration = Duration::from_millis(100);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+const CANCEL_KILL_TIMEOUT: Duration = Duration::from_secs(15);
+const EXIT_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SuperPickyConfig {
+    pub program: String,
+    #[serde(default)]
+    pub prefix_args: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeResult {
+    pub version: String,
+    pub api: u32,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    pub program: String,
+    pub prefix_args: Vec<String>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum ProbeStatus {
+    Ready {
+        version: String,
+        api: u32,
+        capabilities: Vec<String>,
+        program: String,
+        prefix_args: Vec<String>,
+    },
+    NotInstalled {
+        path: String,
+    },
+    NeedsUpgrade {
+        path: String,
+        detail: String,
+    },
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RunOptions {
+    /// Default false (`--no-organize`): keep photos in place.
+    #[serde(default)]
+    pub organize: bool,
+    /// Pass `-i` (auto bird species identification).
+    #[serde(default)]
+    pub auto_identify: bool,
+    /// `Some(true)` -> `--flight`, `Some(false)` -> `--no-flight`, `None` -> use SuperPicky's saved setting.
+    #[serde(default)]
+    pub flight: Option<bool>,
+    /// Pass `--resume` to continue from an existing checkpoint.
+    #[serde(default)]
+    pub resume: bool,
+    /// Run `reset <dir> --yes` before `process` to clear previous SuperPicky results and re-cull.
+    #[serde(default)]
+    pub reset_first: bool,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderSpStatus {
+    pub has_report_db: bool,
+    pub has_checkpoint: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RunSummary {
+    pub total: Option<usize>,
+    pub picked: Option<usize>,
+    pub rejected: Option<usize>,
+    pub failed: Option<usize>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "event", rename_all = "camelCase")]
+pub enum Event {
+    Start {
+        api: u32,
+        version: String,
+        dir: String,
+        total: usize,
+    },
+    Progress {
+        done: usize,
+        total: usize,
+        #[serde(default)]
+        current: String,
+        #[serde(default)]
+        stage: Option<String>,
+    },
+    Warning {
+        message: String,
+        #[serde(default)]
+        file: Option<String>,
+    },
+    Error {
+        message: String,
+        #[serde(default)]
+        fatal: bool,
+        #[serde(default)]
+        file: Option<String>,
+    },
+    Done {
+        status: String,
+        #[serde(default, alias = "report_db")]
+        report_db: Option<String>,
+        #[serde(default)]
+        summary: Option<RunSummary>,
+    },
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RunOutcome {
+    pub status: String,
+    pub report_db: Option<String>,
+    pub summary: Option<RunSummary>,
+    pub stderr_tail: String,
+    pub force_killed: bool,
+}
+
+/// Resolves the platform-default SuperPicky executable and prefix arguments.
+pub fn default_config() -> SuperPickyConfig {
+    #[cfg(target_os = "macos")]
+    {
+        SuperPickyConfig {
+            program: "/Applications/SuperPicky.app/Contents/MacOS/SuperPicky".into(),
+            prefix_args: vec!["--cli".into()],
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut program = r"C:\Program Files\SuperPicky\SuperPicky.exe".to_string();
+        if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+            let user_install = PathBuf::from(local_app)
+                .join("Programs")
+                .join("SuperPicky")
+                .join("SuperPicky.exe");
+            if user_install.is_file() || !Path::new(&program).is_file() {
+                program = user_install.to_string_lossy().into_owned();
+            }
+        }
+        SuperPickyConfig {
+            program,
+            prefix_args: vec!["--cli".into()],
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        SuperPickyConfig {
+            program: "superpicky".into(),
+            prefix_args: vec!["--cli".into()],
+        }
+    }
+}
+
+/// Normalizes a user-provided config (falling back to platform defaults when blank,
+/// and resolving macOS `.app` bundle selections to `Contents/MacOS/SuperPicky`).
+pub fn resolve_config(cfg: Option<SuperPickyConfig>) -> SuperPickyConfig {
+    let mut cfg = match cfg {
+        Some(c) if !c.program.trim().is_empty() => c,
+        _ => return default_config(),
+    };
+    cfg.program = cfg.program.trim().to_string();
+    #[cfg(target_os = "macos")]
+    {
+        let p = Path::new(&cfg.program);
+        if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app")) && p.is_dir() {
+            let bin = p.join("Contents/MacOS/SuperPicky");
+            if bin.is_file() {
+                cfg.program = bin.to_string_lossy().into_owned();
+            }
+            if cfg.prefix_args.is_empty() {
+                cfg.prefix_args = vec!["--cli".into()];
+            }
+        }
+    }
+    cfg
+}
+
+/// Checks whether `dir/.superpicky/resume_state.json` contains a resumable checkpoint
+/// (`version == 1`, `status == "running"`, non-empty `pending_prefixes`).
+pub fn has_resume_checkpoint(dir: &Path) -> bool {
+    let path = dir.join(".superpicky").join("resume_state.json");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    let ver_ok = val.get("version").and_then(|v| v.as_u64()) == Some(1);
+    let status_ok = val.get("status").and_then(|v| v.as_str()) == Some("running");
+    let pending_ok = val
+        .get("pending_prefixes")
+        .and_then(|v| v.as_array())
+        .is_some_and(|a| !a.is_empty());
+    ver_ok && status_ok && pending_ok
+}
+
+/// Inspects whether `dir` already has SuperPicky output (`report.db`) and/or a resumable checkpoint.
+pub fn folder_status(dir: &Path) -> FolderSpStatus {
+    FolderSpStatus {
+        has_report_db: dir.join(".superpicky").join("report.db").is_file(),
+        has_checkpoint: has_resume_checkpoint(dir),
+    }
+}
+
+/// Pure JSONL event parser. Unknown events, invalid JSON, or missing required fields return `None`.
+pub fn parse_event(line: &str) -> Option<Event> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || !trimmed.starts_with('{') {
+        return None;
+    }
+    serde_json::from_str::<Event>(trimmed).ok()
+}
+
+/// Reads one `\n`-terminated line up to `max_bytes`. Returns `(line, truncated, reached_eof)`.
+fn read_line_capped<R: BufRead>(reader: &mut R, max_bytes: usize) -> io::Result<(String, bool, bool)> {
+    let mut buf = Vec::new();
+    let mut truncated = false;
+    loop {
+        let avail = reader.fill_buf()?;
+        if avail.is_empty() {
+            let s = String::from_utf8_lossy(&buf).into_owned();
+            return Ok((s, truncated, true));
+        }
+        if let Some(pos) = avail.iter().position(|&b| b == b'\n') {
+            let take = &avail[..pos];
+            if buf.len() < max_bytes {
+                let rem = max_bytes - buf.len();
+                if take.len() > rem {
+                    buf.extend_from_slice(&take[..rem]);
+                    truncated = true;
+                } else {
+                    buf.extend_from_slice(take);
+                }
+            } else {
+                truncated = true;
+            }
+            reader.consume(pos + 1);
+            if buf.last() == Some(&b'\r') {
+                buf.pop();
+            }
+            let s = String::from_utf8_lossy(&buf).into_owned();
+            return Ok((s, truncated, false));
+        } else {
+            let n = avail.len();
+            if buf.len() < max_bytes {
+                let rem = max_bytes - buf.len();
+                if n > rem {
+                    buf.extend_from_slice(&avail[..rem]);
+                    truncated = true;
+                } else {
+                    buf.extend_from_slice(avail);
+                }
+            } else {
+                truncated = true;
+            }
+            reader.consume(n);
+        }
+    }
+}
+
+/// Classifies SuperPicky availability into `Ready`, `NotInstalled`, or `NeedsUpgrade`.
+pub fn probe_status(cfg: &SuperPickyConfig) -> ProbeStatus {
+    let prog = cfg.program.trim();
+    if prog.is_empty() || (prog.contains(std::path::MAIN_SEPARATOR) && !Path::new(prog).is_file()) {
+        return ProbeStatus::NotInstalled {
+            path: prog.to_string(),
+        };
+    }
+    match probe(cfg) {
+        Ok(r) => ProbeStatus::Ready {
+            version: r.version,
+            api: r.api,
+            capabilities: r.capabilities,
+            program: r.program,
+            prefix_args: r.prefix_args,
+        },
+        Err(detail) => {
+            if detail.contains("No such file") || detail.contains("cannot find the file") || detail.contains("not found") {
+                ProbeStatus::NotInstalled {
+                    path: prog.to_string(),
+                }
+            } else {
+                ProbeStatus::NeedsUpgrade {
+                    path: prog.to_string(),
+                    detail,
+                }
+            }
+        }
+    }
+}
+
+/// Probes SuperPicky via `version --json` with a 10-second timeout.
+pub fn probe(cfg: &SuperPickyConfig) -> Result<ProbeResult, String> {
+    if cfg.program.trim().is_empty() {
+        return Err("SuperPicky executable path is not configured".into());
+    }
+    if cfg.program.contains(std::path::MAIN_SEPARATOR) && !Path::new(&cfg.program).is_file() {
+        return Err(format!("SuperPicky executable not found: {}", cfg.program));
+    }
+
+    let mut cmd = Command::new(&cfg.program);
+    cmd.args(&cfg.prefix_args)
+        .arg("version")
+        .arg("--json")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("failed to start SuperPicky ({}): {e}", cfg.program))?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let out_handle = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(mut o) = stdout {
+            let _ = io::Read::read_to_string(&mut o, &mut s);
+        }
+        s
+    });
+    let err_handle = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(mut e) = stderr {
+            let _ = io::Read::read_to_string(&mut e, &mut s);
+        }
+        s
+    });
+
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if start.elapsed() >= PROBE_TIMEOUT {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("SuperPicky version check timed out (10s)".into());
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => return Err(format!("failed waiting for SuperPicky: {e}")),
+        }
+    };
+
+    let out_str = out_handle.join().unwrap_or_default();
+    let err_str = err_handle.join().unwrap_or_default();
+
+    if !status.success() {
+        let detail = err_str.trim();
+        return Err(if detail.is_empty() {
+            format!("SuperPicky exited with status {status}; please upgrade SuperPicky")
+        } else {
+            format!("SuperPicky version check failed ({status}): {detail}")
+        });
+    }
+
+    #[derive(Deserialize)]
+    struct WireVersion {
+        version: String,
+        api: u32,
+        #[serde(default)]
+        capabilities: Vec<String>,
+    }
+
+    let parsed = out_str
+        .lines()
+        .find_map(|line| serde_json::from_str::<WireVersion>(line.trim()).ok())
+        .ok_or_else(|| "SuperPicky does not support --cli version --json; please upgrade SuperPicky".to_string())?;
+
+    if parsed.api < 1 {
+        return Err(format!(
+            "SuperPicky CLI API version {} is too old; please upgrade SuperPicky",
+            parsed.api
+        ));
+    }
+
+    Ok(ProbeResult {
+        version: parsed.version,
+        api: parsed.api,
+        capabilities: parsed.capabilities,
+        program: cfg.program.clone(),
+        prefix_args: cfg.prefix_args.clone(),
+    })
+}
+
+struct ActiveHandle {
+    stdin: Option<ChildStdin>,
+    child: Arc<Mutex<Option<Child>>>,
+    finished: Arc<(Mutex<bool>, Condvar)>,
+    force_killed: Arc<AtomicBool>,
+}
+
+/// Manages the single active SuperPicky CLI process.
+#[derive(Default)]
+pub struct SuperPickyRunner {
+    busy: AtomicBool,
+    active: Mutex<Option<ActiveHandle>>,
+}
+
+struct BusyGuard<'a>(&'a SuperPickyRunner);
+
+impl Drop for BusyGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.0.active.lock() {
+            *guard = None;
+        }
+        self.0.busy.store(false, Ordering::Release);
+    }
+}
+
+impl SuperPickyRunner {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn run_reset_inner(cfg: &SuperPickyConfig, dir: &Path) -> Result<(), String> {
+        if !dir.is_dir() {
+            return Err(format!("folder does not exist: {}", dir.display()));
+        }
+        if cfg.program.trim().is_empty() {
+            return Err("SuperPicky executable path is not configured".into());
+        }
+        let mut cmd = Command::new(&cfg.program);
+        cmd.args(&cfg.prefix_args)
+            .arg("reset")
+            .arg(dir)
+            .arg("--yes")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let out = cmd
+            .output()
+            .map_err(|e| format!("failed to launch SuperPicky reset ({}): {e}", cfg.program))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let detail = if !err.is_empty() { err } else { stdout };
+            return Err(if detail.is_empty() {
+                format!("SuperPicky reset failed ({})", out.status)
+            } else {
+                format!("SuperPicky reset failed ({}): {detail}", out.status)
+            });
+        }
+        Ok(())
+    }
+
+    /// Runs `SuperPicky reset <dir> --yes` synchronously, sharing the single-run mutex.
+    pub fn reset(&self, cfg: &SuperPickyConfig, dir: &Path) -> Result<(), String> {
+        if self.busy.swap(true, Ordering::AcqRel) {
+            return Err("SuperPicky is already running".into());
+        }
+        let _guard = BusyGuard(self);
+        Self::run_reset_inner(cfg, dir)
+    }
+
+    /// Runs `SuperPicky process <dir> --jsonl ...` synchronously on the calling thread,
+    /// streaming parsed events to `on_event`. Enforces single active run.
+    pub fn run(
+        &self,
+        cfg: &SuperPickyConfig,
+        dir: &Path,
+        opts: &RunOptions,
+        mut on_event: impl FnMut(&Event),
+    ) -> Result<RunOutcome, String> {
+        if self.busy.swap(true, Ordering::AcqRel) {
+            return Err("SuperPicky is already running".into());
+        }
+        let _guard = BusyGuard(self);
+
+        if !dir.is_dir() {
+            return Err(format!("folder does not exist: {}", dir.display()));
+        }
+        if cfg.program.trim().is_empty() {
+            return Err("SuperPicky executable path is not configured".into());
+        }
+
+        if opts.reset_first {
+            on_event(&Event::Progress {
+                done: 0,
+                total: 0,
+                current: String::new(),
+                stage: Some("reset".into()),
+            });
+            Self::run_reset_inner(cfg, dir)?;
+        }
+
+        let mut cmd = Command::new(&cfg.program);
+        cmd.args(&cfg.prefix_args)
+            .arg("process")
+            .arg(dir)
+            .arg("--jsonl");
+
+        if !opts.organize {
+            cmd.arg("--no-organize");
+        }
+        if opts.auto_identify {
+            cmd.arg("-i");
+        }
+        match opts.flight {
+            Some(true) => {
+                cmd.arg("--flight");
+            }
+            Some(false) => {
+                cmd.arg("--no-flight");
+            }
+            None => {}
+        }
+        if opts.resume && !opts.reset_first {
+            cmd.arg("--resume");
+        }
+
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("failed to launch SuperPicky ({}): {e}", cfg.program))?;
+
+        let stdin = child.stdin.take();
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "failed to capture SuperPicky stdout".to_string())?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| "failed to capture SuperPicky stderr".to_string())?;
+
+        let child_arc = Arc::new(Mutex::new(Some(child)));
+        let finished = Arc::new((Mutex::new(false), Condvar::new()));
+        let force_killed = Arc::new(AtomicBool::new(false));
+
+        {
+            let mut active = self.active.lock().unwrap();
+            *active = Some(ActiveHandle {
+                stdin,
+                child: Arc::clone(&child_arc),
+                finished: Arc::clone(&finished),
+                force_killed: Arc::clone(&force_killed),
+            });
+        }
+
+        // Reader thread for stderr: retain only the last 200 lines.
+        let stderr_handle = std::thread::Builder::new()
+            .name("superpicky-stderr".into())
+            .spawn(move || {
+                let mut reader = BufReader::new(stderr);
+                let mut ring: VecDeque<String> = VecDeque::with_capacity(STDERR_TAIL_LINES);
+                while let Ok((line, _, eof)) = read_line_capped(&mut reader, MAX_LINE_BYTES) {
+                    if !line.is_empty() || !eof {
+                        if ring.len() == STDERR_TAIL_LINES {
+                            ring.pop_front();
+                        }
+                        ring.push_back(line);
+                    }
+                    if eof {
+                        break;
+                    }
+                }
+                ring.into_iter().collect::<Vec<_>>().join("\n")
+            })
+            .map_err(|e| format!("spawn stderr reader: {e}"))?;
+
+        // Read stdout on this thread so `on_event` doesn't need `Send`.
+        let mut out_reader = BufReader::new(stdout);
+        let mut last_progress = Instant::now() - PROGRESS_THROTTLE;
+        let mut done_event: Option<(String, Option<String>, Option<RunSummary>)> = None;
+
+        while let Ok((line, truncated, eof)) = read_line_capped(&mut out_reader, MAX_LINE_BYTES) {
+            if truncated {
+                let warn = Event::Warning {
+                    message: "SuperPicky output line exceeded 64 KiB and was discarded".into(),
+                    file: None,
+                };
+                on_event(&warn);
+            } else if let Some(ev) = parse_event(&line) {
+                match &ev {
+                    Event::Progress { done, total, .. } => {
+                        let is_final = *total > 0 && done >= total;
+                        if is_final || last_progress.elapsed() >= PROGRESS_THROTTLE {
+                            last_progress = Instant::now();
+                            on_event(&ev);
+                        }
+                    }
+                    Event::Done {
+                        status,
+                        report_db,
+                        summary,
+                    } => {
+                        done_event = Some((status.clone(), report_db.clone(), summary.clone()));
+                        on_event(&ev);
+                    }
+                    _ => on_event(&ev),
+                }
+            }
+            if eof {
+                break;
+            }
+        }
+
+        // Wait for child to terminate (polling while releasing the lock so cancel() can kill if needed).
+        let exit_status = loop {
+            let maybe = {
+                let mut guard = child_arc.lock().unwrap();
+                match guard.as_mut() {
+                    Some(c) => c.try_wait().ok().flatten(),
+                    None => break None,
+                }
+            };
+            if let Some(st) = maybe {
+                break Some(st);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+
+        // Notify any cancel / exit waiter that the process has exited.
+        {
+            let (lock, cv) = &*finished;
+            *lock.lock().unwrap() = true;
+            cv.notify_all();
+        }
+
+        let stderr_tail = stderr_handle.join().unwrap_or_default();
+        let was_force_killed = force_killed.load(Ordering::Acquire);
+
+        let outcome = if was_force_killed {
+            let ev = Event::Done {
+                status: "failed".into(),
+                report_db: None,
+                summary: None,
+            };
+            if done_event.is_none() {
+                on_event(&ev);
+            }
+            RunOutcome {
+                status: "failed".into(),
+                report_db: None,
+                summary: None,
+                stderr_tail: if stderr_tail.is_empty() {
+                    "SuperPicky did not exit within 15 seconds after cancel and was force-killed".into()
+                } else {
+                    format!(
+                        "{stderr_tail}\nSuperPicky did not exit within 15 seconds after cancel and was force-killed"
+                    )
+                },
+                force_killed: true,
+            }
+        } else if let Some((status, report_db, summary)) = done_event {
+            RunOutcome {
+                status,
+                report_db,
+                summary,
+                stderr_tail,
+                force_killed: false,
+            }
+        } else {
+            let code_note = match exit_status {
+                Some(st) => format!("SuperPicky exited ({st}) without sending a done event"),
+                None => "SuperPicky exited without sending a done event".into(),
+            };
+            let ev = Event::Done {
+                status: "failed".into(),
+                report_db: None,
+                summary: None,
+            };
+            on_event(&ev);
+            RunOutcome {
+                status: "failed".into(),
+                report_db: None,
+                summary: None,
+                stderr_tail: if stderr_tail.is_empty() {
+                    code_note
+                } else {
+                    format!("{stderr_tail}\n{code_note}")
+                },
+                force_killed: false,
+            }
+        };
+
+        Ok(outcome)
+    }
+
+    /// Sends `cancel\n` + closes stdin; spawns a 15-second watchdog to force-kill if still alive.
+    pub fn cancel(&self) -> bool {
+        let (stdin_opt, child_arc, finished, force_killed) = {
+            let mut active = self.active.lock().unwrap();
+            let Some(h) = active.as_mut() else {
+                return false;
+            };
+            (
+                h.stdin.take(),
+                Arc::clone(&h.child),
+                Arc::clone(&h.finished),
+                Arc::clone(&h.force_killed),
+            )
+        };
+
+        if let Some(mut stdin) = stdin_opt {
+            let _ = stdin.write_all(b"cancel\n");
+            let _ = stdin.flush();
+            drop(stdin);
+        }
+
+        std::thread::Builder::new()
+            .name("superpicky-cancel-watchdog".into())
+            .spawn(move || {
+                let (lock, cv) = &*finished;
+                let done = lock.lock().unwrap();
+                let (done, _) = cv
+                    .wait_timeout_while(done, CANCEL_KILL_TIMEOUT, |d| !*d)
+                    .unwrap();
+                if !*done {
+                    force_killed.store(true, Ordering::Release);
+                    if let Ok(mut guard) = child_arc.lock()
+                        && let Some(c) = guard.as_mut()
+                    {
+                        let _ = c.kill();
+                    }
+                }
+            })
+            .ok();
+
+        true
+    }
+
+    /// Called on app exit: requests cancellation if running and waits up to 3 seconds.
+    pub fn cancel_on_exit(&self) {
+        let finished = {
+            let active = self.active.lock().unwrap();
+            active.as_ref().map(|h| Arc::clone(&h.finished))
+        };
+        let Some(finished) = finished else {
+            return;
+        };
+        self.cancel();
+        let (lock, cv) = &*finished;
+        let done = lock.lock().unwrap();
+        let _ = cv.wait_timeout_while(done, EXIT_WAIT_TIMEOUT, |d| !*d);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn tmp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bv-sp-run-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn parse_event_handles_valid_unknown_malformed_and_missing_fields() {
+        assert_eq!(
+            parse_event(r#"{"event":"start","api":1,"version":"4.6.5","dir":"/tmp/a","total":42}"#),
+            Some(Event::Start {
+                api: 1,
+                version: "4.6.5".into(),
+                dir: "/tmp/a".into(),
+                total: 42,
+            })
+        );
+        assert_eq!(
+            parse_event(r#"{"event":"progress","done":5,"total":42,"current":"A.NEF","stage":"detect"}"#),
+            Some(Event::Progress {
+                done: 5,
+                total: 42,
+                current: "A.NEF".into(),
+                stage: Some("detect".into()),
+            })
+        );
+        assert_eq!(
+            parse_event(r#"{"event":"warning","message":"slow","file":"A.NEF"}"#),
+            Some(Event::Warning {
+                message: "slow".into(),
+                file: Some("A.NEF".into()),
+            })
+        );
+        assert_eq!(
+            parse_event(r#"{"event":"error","message":"bad","fatal":true}"#),
+            Some(Event::Error {
+                message: "bad".into(),
+                fatal: true,
+                file: None,
+            })
+        );
+        assert_eq!(
+            parse_event(
+                r#"{"event":"done","status":"ok","report_db":"/tmp/a/.superpicky/report.db","summary":{"total":42,"picked":10,"rejected":30,"failed":2}}"#
+            ),
+            Some(Event::Done {
+                status: "ok".into(),
+                report_db: Some("/tmp/a/.superpicky/report.db".into()),
+                summary: Some(RunSummary {
+                    total: Some(42),
+                    picked: Some(10),
+                    rejected: Some(30),
+                    failed: Some(2),
+                }),
+            })
+        );
+        // Unknown event, non-JSON, missing required fields -> None
+        assert_eq!(parse_event(r#"{"event":"future_unknown","x":1}"#), None);
+        assert_eq!(parse_event("plain text log line"), None);
+        assert_eq!(parse_event(r#"{"event":"start","api":1}"#), None);
+        assert_eq!(parse_event(""), None);
+    }
+
+    #[test]
+    fn read_line_capped_truncates_overlong_lines() {
+        let mut payload = vec![b'a'; MAX_LINE_BYTES + 128];
+        payload.push(b'\n');
+        payload.extend_from_slice(b"next\n");
+        let mut cursor = io::Cursor::new(payload);
+        let (line1, trunc1, eof1) = read_line_capped(&mut cursor, MAX_LINE_BYTES).unwrap();
+        assert!(trunc1);
+        assert!(!eof1);
+        assert_eq!(line1.len(), MAX_LINE_BYTES);
+        let (line2, trunc2, eof2) = read_line_capped(&mut cursor, MAX_LINE_BYTES).unwrap();
+        assert!(!trunc2);
+        assert!(!eof2);
+        assert_eq!(line2, "next");
+    }
+
+    #[test]
+    fn has_resume_checkpoint_validates_schema() {
+        let dir = tmp("checkpoint");
+        assert!(!has_resume_checkpoint(&dir));
+
+        let sp = dir.join(".superpicky");
+        fs::create_dir_all(&sp).unwrap();
+        let cp = sp.join("resume_state.json");
+
+        fs::write(&cp, r#"{"version":1,"status":"completed","pending_prefixes":["A"]}"#).unwrap();
+        assert!(!has_resume_checkpoint(&dir));
+
+        fs::write(&cp, r#"{"version":1,"status":"running","pending_prefixes":[]}"#).unwrap();
+        assert!(!has_resume_checkpoint(&dir));
+
+        fs::write(&cp, r#"{"version":1,"status":"running","pending_prefixes":["A","B"]}"#).unwrap();
+        assert!(has_resume_checkpoint(&dir));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join(name);
+        fs::write(&p, body).unwrap();
+        let mut perms = fs::metadata(&p).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&p, perms).unwrap();
+        p
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runner_streams_events_cancels_and_detects_missing_done() {
+        let dir = tmp("integration");
+        let target = dir.join("photos");
+        fs::create_dir_all(&target).unwrap();
+
+        // 1. Happy path + probe
+        let ok_script = write_script(
+            &dir,
+            "fake_ok.sh",
+            r#"#!/bin/sh
+if [ "$1" = "version" ]; then
+  echo '{"version":"4.6.5","api":1,"capabilities":["process","resume"]}'
+  exit 0
+fi
+echo '{"event":"start","api":1,"version":"4.6.5","dir":"'"$2"'","total":2}'
+echo '{"event":"progress","done":1,"total":2,"current":"A.NEF","stage":"detect"}'
+echo '{"event":"progress","done":2,"total":2,"current":"B.NEF","stage":"write"}'
+echo '{"event":"done","status":"ok","report_db":"'"$2"'/.superpicky/report.db","summary":{"total":2,"picked":1,"rejected":1,"failed":0}}'
+exit 0
+"#,
+        );
+        let cfg = SuperPickyConfig {
+            program: ok_script.to_string_lossy().into_owned(),
+            prefix_args: vec![],
+        };
+        let probed = probe(&cfg).unwrap();
+        assert_eq!(probed.version, "4.6.5");
+        assert_eq!(probed.api, 1);
+
+        let runner = SuperPickyRunner::new();
+        let mut events = Vec::new();
+        let outcome = runner
+            .run(&cfg, &target, &RunOptions::default(), |ev| events.push(ev.clone()))
+            .unwrap();
+        assert_eq!(outcome.status, "ok");
+        assert_eq!(outcome.summary.as_ref().and_then(|s| s.picked), Some(1));
+        assert!(matches!(events.first(), Some(Event::Start { total: 2, .. })));
+        assert!(matches!(events.last(), Some(Event::Done { status, .. }) if status == "ok"));
+
+        // 2. Cooperative cancel via stdin
+        let cancel_script = write_script(
+            &dir,
+            "fake_cancel.sh",
+            r#"#!/bin/sh
+echo '{"event":"start","api":1,"version":"4.6.5","dir":"'"$2"'","total":10}'
+read line
+if [ "$line" = "cancel" ]; then
+  echo '{"event":"done","status":"paused"}'
+  exit 130
+fi
+exit 1
+"#,
+        );
+        let cancel_cfg = SuperPickyConfig {
+            program: cancel_script.to_string_lossy().into_owned(),
+            prefix_args: vec![],
+        };
+        let runner_arc = Arc::new(SuperPickyRunner::new());
+        let r2 = Arc::clone(&runner_arc);
+        let t2 = target.clone();
+        let handle = std::thread::spawn(move || {
+            let mut evs = Vec::new();
+            let res = r2.run(&cancel_cfg, &t2, &RunOptions::default(), |ev| {
+                evs.push(ev.clone());
+                if matches!(ev, Event::Start { .. }) {
+                    r2.cancel();
+                }
+            });
+            (res, evs)
+        });
+        let (res, evs) = handle.join().unwrap();
+        let outcome = res.unwrap();
+        assert_eq!(outcome.status, "paused");
+        assert!(!outcome.force_killed);
+        assert!(matches!(evs.last(), Some(Event::Done { status, .. }) if status == "paused"));
+
+        // 3. Missing done event -> failed with stderr tail
+        let nodone_script = write_script(
+            &dir,
+            "fake_nodone.sh",
+            r#"#!/bin/sh
+echo "crash detail on stderr" >&2
+exit 0
+"#,
+        );
+        let nodone_cfg = SuperPickyConfig {
+            program: nodone_script.to_string_lossy().into_owned(),
+            prefix_args: vec![],
+        };
+        let mut evs3 = Vec::new();
+        let out3 = runner
+            .run(&nodone_cfg, &target, &RunOptions::default(), |ev| evs3.push(ev.clone()))
+            .unwrap();
+        assert_eq!(out3.status, "failed");
+        assert!(out3.stderr_tail.contains("crash detail on stderr"));
+        assert!(matches!(evs3.last(), Some(Event::Done { status, .. }) if status == "failed"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

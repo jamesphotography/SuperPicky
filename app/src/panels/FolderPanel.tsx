@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Bird,
   CheckCircle2,
   ChevronRight,
   Clapperboard,
@@ -22,6 +23,7 @@ import {
   Monitor,
   Pencil,
   Server,
+  Sparkles,
   Star,
   Trash2,
   type LucideIcon,
@@ -123,6 +125,7 @@ interface Props {
   onFolderRenamed?: (oldPath: string, newPath: string) => void;
   onFolderDeleted?: (deletedPath: string) => void;
   onDropPhotos?: (indices: number[], dest: string, mode: "move" | "copy") => void;
+  onRunSuperPicky?: (path: string) => void;
 }
 
 type FolderDialog =
@@ -158,6 +161,7 @@ export function FolderPanel({
   onFolderRenamed,
   onFolderDeleted,
   onDropPhotos,
+  onRunSuperPicky,
 }: Props) {
   const { t } = useTranslation();
   const [roots, setRoots] = useState<FolderNode[]>([]);
@@ -989,6 +993,17 @@ export function FolderPanel({
               setCtx(null);
             }}
           />
+          {onRunSuperPicky && (
+            <MenuBtn
+              icon={Sparkles}
+              label={t("spRun.folderMenu")}
+              onClick={() => {
+                const target = ctx.path;
+                setCtx(null);
+                onRunSuperPicky(target);
+              }}
+            />
+          )}
           <MenuBtn
             icon={FolderOpen}
             label={IS_MAC ? t("send.reveal") : t("send.revealExplorer")}
@@ -1493,6 +1508,11 @@ const FolderRow = memo(function FolderRow({
         </span>
       ) : (
         <>
+          {node.hasSuperpicky && (
+            <span title={t("spRun.folderProcessedBadge")} className="inline-flex shrink-0 items-center">
+              <Bird size={13} className="text-emerald-400" aria-label={t("spRun.folderProcessedBadge")} />
+            </span>
+          )}
           {completed && (
             <CheckCircle2
               size={13}

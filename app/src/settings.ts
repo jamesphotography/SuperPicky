@@ -20,6 +20,12 @@ export interface Settings {
   /** null = defaultStagingDir() (~/Pictures/Birdsville). */
   stagingDir: string | null;
   stagingMode: StagingMode;
+  /** Custom SuperPicky executable path; null = platform default. */
+  superpickyProgram: string | null;
+  /** Optional prefix arguments before subcommand (default ["--cli"]; dev mode e.g. ["/path/superpicky_cli.py"]). */
+  superpickyPrefixArgs: string[] | null;
+  /** Remember last auto-identify (-i) toggle in the SuperPicky launch dialog. */
+  superpickyAutoIdentify: boolean;
 }
 
 const KEY = "bv.settings";
@@ -33,6 +39,9 @@ const DEFAULTS: Settings = {
   editors: null,
   stagingDir: null,
   stagingMode: "auto",
+  superpickyProgram: null,
+  superpickyPrefixArgs: null,
+  superpickyAutoIdentify: false,
 };
 
 function load(): Settings {

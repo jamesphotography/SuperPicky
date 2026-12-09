@@ -8,12 +8,17 @@ interface Props {
   children: ReactNode | ((close: () => void) => ReactNode);
   align?: "left" | "right";
   className?: string;
+  /** Incrementing this number programmatically opens the popover. */
+  openSignal?: number;
 }
 
 /** Minimal click-to-open panel that closes on outside click or Escape. */
-export function Popover({ trigger, children, align = "right", className }: Props) {
+export function Popover({ trigger, children, align = "right", className, openSignal = 0 }: Props) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (openSignal > 0) setOpen(true);
+  }, [openSignal]);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {

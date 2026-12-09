@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, FolderOpen, Plus, Trash2 } from "lucide-react";
-import { editorName, existingDirs, type Editor } from "./api";
+import { ArrowDown, ArrowUp, CheckCircle2, FolderOpen, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { editorName, existingDirs, superpickyDefaultConfig, superpickyProbe, type Editor, type SuperPickyProbeStatus } from "./api";
 import { refreshBatches, resolveStagingDir } from "./sendto";
 import { updateSettings, useSettings, type StagingMode } from "./settings";
+import { getSuperPickyConfig } from "./superpickyRunner";
 import { Button, IconButton, SegmentedControl } from "./ui";
 
 export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) {
@@ -13,6 +14,46 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
   const editors = settings.editors ?? [];
   const [avail, setAvail] = useState<boolean[]>([]);
   const [resolvedDir, setResolvedDir] = useState<string>(settings.stagingDir ?? "");
+  const [spDefaultProg, setSpDefaultProg] = useState<string>("");
+  const [spProbe, setSpProbe] = useState<SuperPickyProbeStatus | null>(null);
+  const [spProbeErr, setSpProbeErr] = useState<string | null>(null);
+  const [spTesting, setSpTesting] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    void superpickyDefaultConfig()
+      .then((c) => live && setSpDefaultProg(c.program))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const pickSuperPicky = async () => {
+    const picked = await open({
+      multiple: false,
+      defaultPath: settings.superpickyProgram || "/Applications",
+    });
+    if (typeof picked === "string" && picked) {
+      updateSettings({ superpickyProgram: picked });
+      setSpProbe(null);
+      setSpProbeErr(null);
+    }
+  };
+
+  const testSuperPicky = async () => {
+    setSpTesting(true);
+    setSpProbeErr(null);
+    try {
+      const res = await superpickyProbe(getSuperPickyConfig(settings));
+      setSpProbe(res);
+    } catch (e) {
+      setSpProbe(null);
+      setSpProbeErr(String(e));
+    } finally {
+      setSpTesting(false);
+    }
+  };
 
   const pathsKey = editors.map((e) => e.path).join("\0");
   useEffect(() => {
@@ -177,6 +218,69 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
             { id: "never", label: t("settings.stagingNever") },
           ]}
         />
+      </div>
+
+      <div className="mt-1 flex flex-col gap-1.5 border-t border-border-color pt-3">
+        <div className="flex items-center justify-between">
+          <span className="flex items-center gap-1 text-xs font-medium text-text-secondary">
+            <Sparkles size={12} className="text-select" />
+            {t("settings.superpicky")}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={RefreshCw}
+            disabled={spTesting}
+            onClick={() => void testSuperPicky()}
+          >
+            {spTesting ? t("spRun.probing") : t("settings.superpickyTest")}
+          </Button>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            value={settings.superpickyProgram ?? ""}
+            placeholder={spDefaultProg || "/Applications/SuperPicky.app/Contents/MacOS/SuperPicky"}
+            onChange={(e) => {
+              const v = e.target.value;
+              updateSettings({ superpickyProgram: v.trim() ? v : null });
+              setSpProbe(null);
+              setSpProbeErr(null);
+            }}
+            className="min-w-0 flex-1 rounded bg-bg-primary/60 px-2 py-1 text-xs text-text-primary outline-none focus:ring-1 focus:ring-accent"
+          />
+          <Button size="sm" variant="secondary" icon={FolderOpen} onClick={() => void pickSuperPicky()}>
+            {t("settings.change")}
+          </Button>
+        </div>
+        <input
+          type="text"
+          value={settings.superpickyPrefixArgs ? settings.superpickyPrefixArgs.join(" ") : ""}
+          placeholder="--cli"
+          onChange={(e) => {
+            const raw = e.target.value.trim();
+            updateSettings({ superpickyPrefixArgs: raw ? raw.split(/\s+/) : null });
+            setSpProbe(null);
+            setSpProbeErr(null);
+          }}
+          className="rounded bg-bg-primary/60 px-2 py-1 font-mono text-[11px] text-text-secondary outline-none focus:ring-1 focus:ring-accent"
+          title={t("settings.superpickyArgsHint")}
+        />
+        {spProbe?.status === "ready" && (
+          <span className="flex items-center gap-1 text-[11px] text-emerald-300">
+            <CheckCircle2 size={12} />
+            SuperPicky {spProbe.version} (API v{spProbe.api})
+          </span>
+        )}
+        {spProbe?.status === "notInstalled" && (
+          <span className="break-all text-[11px] text-reject">{t("spRun.notInstalledTitle")}</span>
+        )}
+        {spProbe?.status === "needsUpgrade" && (
+          <span className="break-all text-[11px] text-amber-300">{t("spRun.needsUpgradeTitle")}</span>
+        )}
+        {spProbeErr && (
+          <span className="break-all text-[11px] text-reject">{spProbeErr}</span>
+        )}
       </div>
     </div>
   );

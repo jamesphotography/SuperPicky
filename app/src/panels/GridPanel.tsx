@@ -82,6 +82,10 @@ interface Props {
   spFilter?: SpFilter;
   onSpFilter?: (f: SpFilter) => void;
   spSpecies?: [string, number][];
+  /** Launch or restore the SuperPicky runner for the current folder. */
+  onRunSuperPicky?: () => void;
+  spRunning?: boolean;
+  spProgressPct?: number;
 }
 
 export function GridPanel(p: Props) {
@@ -146,6 +150,25 @@ export function GridPanel(p: Props) {
           <CheckCircle2 size={12} className={isCompleted ? "text-emerald-400" : "text-text-tertiary"} />
           <span>{isCompleted ? t("folders.doneBadge") : t("folders.markDoneShort")}</span>
         </button>
+        {p.onRunSuperPicky && (
+          <button
+            type="button"
+            onClick={p.onRunSuperPicky}
+            className={clsx(
+              "flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors",
+              p.spRunning
+                ? "bg-select/25 text-white hover:bg-select/35"
+                : "border border-border-color text-text-secondary hover:bg-surface hover:text-text-primary",
+            )}
+          >
+            <Sparkles size={12} className={p.spRunning ? "animate-pulse text-select" : "text-select"} />
+            <span>
+              {p.spRunning && p.spProgressPct !== undefined
+                ? `${t("spRun.gridBtn")} ${p.spProgressPct}%`
+                : t("spRun.gridBtn")}
+            </span>
+          </button>
+        )}
 
         <div className="ml-auto flex items-center gap-3 text-xs text-text-secondary">
           <span>{t("filter.title")}</span>

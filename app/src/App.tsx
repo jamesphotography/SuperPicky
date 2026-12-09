@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Columns2, Copy, Crosshair, Download, FolderOpen, History, Inbox, LayoutGrid, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Square, X } from "lucide-react";
+import { Columns2, Copy, Crosshair, Download, FolderOpen, History, Inbox, LayoutGrid, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Sparkles, Square, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
 import {
@@ -22,11 +22,16 @@ import {
   sendCancel,
   setFileMenuEnabled,
   setFileMenuLabels,
+  superpickyCancel,
+  superpickyReset,
+  superpickyStart,
   thumbStats,
   type ConflictPolicy,
   type Editor,
   type PartialTrashFailure,
+  type SuperPickyEvent,
   type SuperPickyFolder,
+  type SuperPickyRunOptions,
 } from "./api";
 import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
@@ -56,6 +61,8 @@ import { BatchesDialog } from "./Batches";
 import { MoveCopyDialog, PermanentDeletePhotosDialog, TrashPhotosConfirm } from "./FileOpsDialogs";
 import { replacePathPrefix } from "./favorites";
 import { invalidateFocus } from "./focus";
+import { SuperPickyDialog, applySuperPickyEvent, type SuperPickyRunState } from "./SuperPickyDialog";
+import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
 
 const IS_MAC = navigator.userAgent.includes("Mac");
 
@@ -116,6 +123,15 @@ export default function App() {
   const sendProgress = useSendProgress();
   const { batches } = useBatches();
   const [batchesOpen, setBatchesOpen] = useState(false);
+  const [settingsOpenSignal, setSettingsOpenSignal] = useState(0);
+  const [spDialogDir, setSpDialogDir] = useState<string | null>(null);
+  const [spRun, setSpRun] = useState<SuperPickyRunState | null>(null);
+  const spRunRef = useRef<SuperPickyRunState | null>(null);
+  spRunRef.current = spRun;
+  const folderRef = useRef<Opened | null>(null);
+  folderRef.current = folder;
+  const recursiveRef = useRef(recursive);
+  recursiveRef.current = recursive;
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const [sendBanner, setSendBanner] = useState<{ batchPath: string; editor: string; copied?: boolean } | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -428,9 +444,139 @@ export default function App() {
     setCtxMenu({ x, y });
   }, []);
 
+  const spMarksLocked = isPathUnderRunningSuperPicky(folder?.root ?? null, spRun?.running ? spRun.dir : null);
+  const notifySpMarksLocked = useCallback(() => {
+    setFileOpNotice(t("spRun.marksLocked"));
+  }, [t]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    void listen<SuperPickyEvent>("superpicky-progress", ({ payload }) => {
+      setSpRun((prev) => (prev && prev.running ? applySuperPickyEvent(prev, payload) : prev));
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
+  const openSuperPickyFor = useCallback((dir: string) => {
+    if (spRunRef.current?.running) {
+      setSpRun((prev) => (prev ? { ...prev, minimized: false, dialogOpen: true } : prev));
+      setSpDialogDir(spRunRef.current.dir);
+      return;
+    }
+    setSpRun(null);
+    setSpDialogDir(dir);
+  }, []);
+
+  const handleStartSuperPicky = useCallback(
+    async (dir: string, options: SuperPickyRunOptions) => {
+      await flushMarks();
+      setSpRun({
+        dir,
+        running: true,
+        minimized: false,
+        dialogOpen: true,
+        cancelling: false,
+        organized: options.organize,
+        done: 0,
+        total: 0,
+        current: "",
+        stage: "scan",
+        warnings: 0,
+        outcome: null,
+        launchError: null,
+      });
+      try {
+        const outcome = await superpickyStart(dir, options, getSuperPickyConfig(getSettings()));
+        setSpRun((prev) =>
+          prev
+            ? {
+                ...prev,
+                running: false,
+                cancelling: false,
+                minimized: false,
+                dialogOpen: true,
+                outcome,
+              }
+            : prev,
+        );
+        setTreeVersion((v) => v + 1);
+        // Auto-refresh if the user is currently viewing this folder (or a subfolder of it).
+        const cur = folderRef.current;
+        if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
+          const nextRec = options.organize ? true : recursiveRef.current;
+          if (options.organize && !recursiveRef.current) {
+            setRecursive(true);
+            setSavedRecursive(cur.root, true);
+          }
+          void load(cur.root, nextRec, { refresh: true });
+        }
+      } catch (e) {
+        setSpRun((prev) =>
+          prev
+            ? {
+                ...prev,
+                running: false,
+                cancelling: false,
+                launchError: String(e),
+              }
+            : prev,
+        );
+      }
+    },
+    [load],
+  );
+
+  const handleResetSuperPicky = useCallback(
+    async (dir: string) => {
+      await flushMarks();
+      await superpickyReset(dir, getSuperPickyConfig(getSettings()));
+      setTreeVersion((v) => v + 1);
+      const cur = folderRef.current;
+      if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
+        void load(cur.root, recursiveRef.current, { refresh: true });
+      }
+    },
+    [load],
+  );
+
+  const handleCancelSuperPicky = useCallback(() => {
+    setSpRun((prev) => (prev ? { ...prev, cancelling: true } : prev));
+    void superpickyCancel();
+  }, []);
+
+  const handleViewSuperPickyResults = useCallback(
+    (dir: string, organized: boolean) => {
+      setSpDialogDir(null);
+      setSpRun(null);
+      const cur = folderRef.current;
+      if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
+        const nextRec = organized ? true : recursiveRef.current;
+        if (organized && !recursiveRef.current) {
+          setRecursive(true);
+          setSavedRecursive(cur.root, true);
+        }
+        void load(cur.root, nextRec, { refresh: true });
+      } else if (organized) {
+        setSavedRecursive(dir, true);
+        void load(dir, true);
+      } else {
+        openAt(dir);
+      }
+    },
+    [load, openAt],
+  );
+
   const handleRotate = useCallback(
     async (deltaCw: 1 | -1, indicesOverride?: number[]) => {
       if (!folder) return;
+      if (spMarksLocked) {
+        notifySpMarksLocked();
+        return;
+      }
       const idxs = indicesOverride ?? (view === "grid" ? targets(sel) : selected !== null ? [selected] : []);
       if (idxs.length === 0) return;
       try {
@@ -442,7 +588,7 @@ export default function App() {
         setError(String(e));
       }
     },
-    [folder, view, sel, selected],
+    [folder, view, sel, selected, spMarksLocked, notifySpMarksLocked],
   );
 
   const bundleArgs = useCallback(
@@ -680,7 +826,7 @@ export default function App() {
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (ingestSources !== null) return;
+      if (ingestSources !== null || (spDialogDir !== null && !spRun?.minimized)) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       // ⌘E first editor, ⌘⌥E second editor. (⌘O is handled via the native File menu.)
@@ -794,6 +940,12 @@ export default function App() {
       }
       if (selected === null || fileOpBusy.current) return;
       const k = e.key.toLowerCase();
+      const isMarkKey = (k >= "0" && k <= "9") || k === "p" || k === "x" || k === "u";
+      if (isMarkKey && spMarksLocked) {
+        e.preventDefault();
+        notifySpMarksLocked();
+        return;
+      }
       // Grid: marks apply to the whole selection. Single / compare: only the
       // current photo, as in Lightroom, so a batch is never changed unseen.
       const to = view === "grid" ? targets(sel) : [selected];
@@ -812,7 +964,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, handleSend, handleRotate, ingestSources]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, handleSend, handleRotate, ingestSources, spDialogDir, spRun?.minimized, spMarksLocked, notifySpMarksLocked]);
 
   const entry = folder && selected !== null ? folder.entries[selected] : null;
 
@@ -842,6 +994,22 @@ export default function App() {
           ]}
         />
         <div data-tauri-drag-region className="ml-auto flex items-center gap-1.5">
+          {spRun && spRun.running && spRun.minimized && (
+            <button
+              type="button"
+              onClick={() => {
+                setSpRun((prev) => (prev ? { ...prev, minimized: false, dialogOpen: true } : prev));
+                setSpDialogDir(spRun.dir);
+              }}
+              className="flex h-8 items-center gap-1.5 rounded-md bg-select/25 px-2.5 text-xs font-medium text-white transition-colors hover:bg-select/35"
+              title={spRun.dir}
+            >
+              <Sparkles size={14} className="animate-pulse text-select" />
+              <span className="tabular">
+                SuperPicky {spRun.total > 0 ? `${Math.min(100, Math.round((spRun.done / spRun.total) * 100))}%` : "…"}
+              </span>
+            </button>
+          )}
           {batches.length > 0 && (
             <button
               type="button"
@@ -932,6 +1100,7 @@ export default function App() {
             {t("toolbar.openFolder")}
           </Button>
           <Popover
+            openSignal={settingsOpenSignal}
             trigger={(isOpen, toggle) => (
               <IconButton icon={Settings2} label={t("toolbar.settings")} active={isOpen} onClick={toggle} />
             )}
@@ -1099,6 +1268,7 @@ export default function App() {
               }
             }}
             onDropPhotos={(indices, dest, mode) => void runMoveOrCopy(mode, indices, dest, "rename")}
+            onRunSuperPicky={openSuperPickyFor}
           />
         }
         center={
@@ -1203,6 +1373,11 @@ export default function App() {
               spFilter={spFilter}
               onSpFilter={setSpFilter}
               spSpecies={spSpecies}
+              onRunSuperPicky={() => openSuperPickyFor(folder.root)}
+              spRunning={Boolean(spRun?.running && isPathUnderRunningSuperPicky(folder.root, spRun.dir))}
+              spProgressPct={
+                spRun && spRun.total > 0 ? Math.min(100, Math.round((spRun.done / spRun.total) * 100)) : undefined
+              }
             />
           ) : (
             <Welcome recent={recent} onOpen={openRecent} onPick={pick} />
@@ -1216,6 +1391,8 @@ export default function App() {
             mark={selected !== null ? getMark(selected) : getMark(-1)}
             sp={sp && selected !== null ? (sp.records[selected] ?? null) : null}
             rotVersion={rotVersion}
+            marksLocked={spMarksLocked}
+            onMarksLocked={notifySpMarksLocked}
           />
         }
         overlay={settings.devHud ? <DevHud timing={timing} bench={bench} /> : null}
@@ -1305,6 +1482,26 @@ export default function App() {
               void load(folder.root, recursive);
             }
           }}
+        />
+      )}
+      {spDialogDir && (!spRun || !spRun.minimized) && (
+        <SuperPickyDialog
+          dir={spDialogDir}
+          knownPhotoCount={folder && folder.root === spDialogDir ? folder.entries.length : null}
+          runState={spRun}
+          onStart={(dir, opts) => void handleStartSuperPicky(dir, opts)}
+          onReset={handleResetSuperPicky}
+          onCancel={handleCancelSuperPicky}
+          onMinimize={() => setSpRun((prev) => (prev ? { ...prev, minimized: true, dialogOpen: false } : prev))}
+          onClose={() => {
+            setSpDialogDir(null);
+            if (!spRun?.running) setSpRun(null);
+          }}
+          onOpenSettings={() => {
+            setSpDialogDir(null);
+            setSettingsOpenSignal((n) => n + 1);
+          }}
+          onViewResults={handleViewSuperPickyResults}
         />
       )}
     </div>

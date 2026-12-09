@@ -50,6 +50,8 @@ pub struct FolderNode {
     /// False when the folder was not read (slow drives): `image_count` is
     /// unknown and `has_children` is just a guess.
     pub counted: bool,
+    /// True when `.superpicky/report.db` exists directly inside this folder.
+    pub has_superpicky: bool,
 }
 
 /// Dot names, plus whatever the OS marks hidden (macOS `chflags hidden`,
@@ -205,6 +207,7 @@ fn light_node(path: &Path, kind: Option<Kind>) -> FolderNode {
         image_count: 0,
         count_capped: false,
         counted: false,
+        has_superpicky: false,
     }
 }
 
@@ -214,15 +217,20 @@ fn node(path: &Path, kind: Option<Kind>, show_hidden: bool) -> FolderNode {
     let mut image_count = 0u32;
     let mut seen = 0u32;
     let mut count_capped = false;
+    let mut has_superpicky = false;
     if let Ok(rd) = std::fs::read_dir(path) {
         for e in rd.flatten() {
+            let fname = e.file_name();
+            let fname = fname.to_string_lossy();
+            if fname == ".superpicky" {
+                has_superpicky = e.path().join("report.db").is_file();
+                continue;
+            }
             seen += 1;
             if seen > MAX_COUNT {
                 count_capped = true;
                 break;
             }
-            let fname = e.file_name();
-            let fname = fname.to_string_lossy();
             if fname.starts_with('.') {
                 continue; // dotfiles and `._*` AppleDouble files: never images
             }
@@ -238,7 +246,7 @@ fn node(path: &Path, kind: Option<Kind>, show_hidden: bool) -> FolderNode {
             }
         }
     }
-    FolderNode { name, path: path.to_string_lossy().into_owned(), kind, has_children, image_count, count_capped, counted: true }
+    FolderNode { name, path: path.to_string_lossy().into_owned(), kind, has_children, image_count, count_capped, counted: true, has_superpicky }
 }
 
 #[cfg(target_os = "macos")]

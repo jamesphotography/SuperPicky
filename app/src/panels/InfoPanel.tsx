@@ -12,12 +12,14 @@ interface Props {
   mark: Mark;
   sp?: SuperPickyRecord | null;
   rotVersion?: number;
+  marksLocked?: boolean;
+  onMarksLocked?: () => void;
 }
 
 /** Wait this long after the selection settles before reading EXIF. */
 const INFO_DELAY_MS = 60;
 
-export function InfoPanel({ generation, idx, entry, mark, sp, rotVersion = 0 }: Props) {
+export function InfoPanel({ generation, idx, entry, mark, sp, rotVersion = 0, marksLocked = false, onMarksLocked }: Props) {
   const { t, i18n } = useTranslation();
   const [info, setInfo] = useState<FileInfo | null>(null);
   const [gpsCopied, setGpsCopied] = useState(false);
@@ -108,7 +110,13 @@ export function InfoPanel({ generation, idx, entry, mark, sp, rotVersion = 0 }: 
               type="button"
               aria-label={t("info.stars", { count: n })}
               className={clsx("px-0.5 text-lg leading-none", n <= mark.rating ? "text-star" : "text-text-tertiary/40 hover:text-text-tertiary")}
-              onClick={() => updateMark(idx, { rating: mark.rating === n ? 0 : n })}
+              onClick={() => {
+                if (marksLocked) {
+                  onMarksLocked?.();
+                  return;
+                }
+                updateMark(idx, { rating: mark.rating === n ? 0 : n });
+              }}
             >
               ★
             </button>
@@ -120,7 +128,13 @@ export function InfoPanel({ generation, idx, entry, mark, sp, rotVersion = 0 }: 
             title={`${t("info.pick")} (P)`}
             aria-pressed={mark.flag === "pick"}
             className={clsx("flex h-7 items-center gap-1 rounded-md px-2 text-sm", mark.flag === "pick" ? "bg-pick/15 text-pick" : "text-text-secondary hover:bg-card-active")}
-            onClick={() => updateMark(idx, { flag: mark.flag === "pick" ? null : "pick" })}
+            onClick={() => {
+              if (marksLocked) {
+                onMarksLocked?.();
+                return;
+              }
+              updateMark(idx, { flag: mark.flag === "pick" ? null : "pick" });
+            }}
           >
             <FlagIcon size={13} className={mark.flag === "pick" ? "fill-pick" : undefined} />
             {t("info.pick")}
@@ -130,7 +144,13 @@ export function InfoPanel({ generation, idx, entry, mark, sp, rotVersion = 0 }: 
             title={`${t("info.reject")} (X)`}
             aria-pressed={mark.flag === "reject"}
             className={clsx("flex h-7 items-center gap-1 rounded-md px-2 text-sm", mark.flag === "reject" ? "bg-reject/15 text-reject" : "text-text-secondary hover:bg-card-active")}
-            onClick={() => updateMark(idx, { flag: mark.flag === "reject" ? null : "reject" })}
+            onClick={() => {
+              if (marksLocked) {
+                onMarksLocked?.();
+                return;
+              }
+              updateMark(idx, { flag: mark.flag === "reject" ? null : "reject" });
+            }}
           >
             <X size={14} />
             {t("info.reject")}
@@ -149,7 +169,13 @@ export function InfoPanel({ generation, idx, entry, mark, sp, rotVersion = 0 }: 
               `label-${l} h-4 flex-1 rounded-sm transition-opacity`,
               mark.label === l ? "opacity-100 ring-2 ring-accent ring-offset-2 ring-offset-bg-secondary" : "opacity-35 hover:opacity-70",
             )}
-            onClick={() => toggleLabel(idx, l)}
+            onClick={() => {
+              if (marksLocked) {
+                onMarksLocked?.();
+                return;
+              }
+              toggleLabel(idx, l);
+            }}
           />
         ))}
       </div>
