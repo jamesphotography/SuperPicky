@@ -131,6 +131,7 @@ pub fn has_control_points(pto: &str) -> bool {
     pto.lines().any(|l| l.starts_with("c "))
 }
 
+#[cfg(test)] // only the pto tests read poses back
 pub fn image_poses(pto: &str) -> Vec<Option<Pose>> {
     let mut result = Vec::new();
     for line in pto.lines() {

@@ -1064,6 +1064,56 @@ async fn pano_probe(user_dir: Option<String>) -> Result<pano::toolchain::ProbeSt
 }
 
 #[tauri::command]
+fn pano_default_options(preset: pano::pipeline::Preset) -> pano::pipeline::Options {
+    preset.default_options()
+}
+
+#[tauri::command]
+async fn pano_run(
+    generation: u64,
+    indices: Vec<u32>,
+    options: pano::pipeline::Options,
+    preview: bool,
+    app: AppHandle,
+    thumbs: State<'_, Arc<Thumbs>>,
+    runner: State<'_, Arc<pano::runner::PanoRunner>>,
+) -> Result<pano::runner::RunOutcome, String> {
+    let paths: Vec<std::path::PathBuf> = indices
+        .iter()
+        .map(|&i| thumbs.path(generation, i).ok_or_else(|| "pano.error.stale".to_string()))
+        .collect::<Result<_, _>>()?;
+    pano::runner::validate_selection(&paths)?;
+    let frames: Vec<pano::pipeline::Frame> = paths
+        .into_iter()
+        .zip(indices.iter())
+        .map(|(path, &i)| {
+            let orientation = thumbs
+                .orientation(generation, i)
+                .or_else(|| bv_preview::RawFile::open(&path).ok().and_then(|r| r.info().orientation))
+                .unwrap_or(1);
+            pano::pipeline::Frame { path, orientation }
+        })
+        .collect();
+    let runner = Arc::clone(&runner);
+    tauri::async_runtime::spawn_blocking(move || {
+        runner.run_job(|cancel| {
+            let tc = pano::toolchain::locate(None).map_err(|_| "pano.error.toolchain".to_string())?;
+            let mode = if preview { pano::pipeline::Mode::Preview } else { pano::pipeline::Mode::Final };
+            pano::pipeline::run(&tc, &frames, &options, mode, cancel, &mut |p| {
+                let _ = app.emit("pano-progress", p);
+            })
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn pano_cancel(runner: State<'_, Arc<pano::runner::PanoRunner>>) -> bool {
+    runner.cancel()
+}
+
+#[tauri::command]
 async fn aesthetics_probe(
     dir: String,
     recursive: bool,
@@ -1124,10 +1174,14 @@ pub fn run() {
     let sp_runner_exit = Arc::clone(&sp_runner);
     let ae_runner = Arc::new(aesthetics_run::AestheticsRunner::new());
     let ae_runner_exit = Arc::clone(&ae_runner);
+    let pano_runner = Arc::new(pano::runner::PanoRunner::new());
+    let pano_runner_exit = Arc::clone(&pano_runner);
+    let pano_protocol = Arc::clone(&pano_runner);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(thumbs)
+        .manage(pano_runner)
         .manage(previews)
         .manage(marks_store)
         .manage(Arc::new(SendState::default()))
@@ -1225,6 +1279,9 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("preview", move |_ctx, request, responder| {
             previews_protocol.handle(request, responder);
         })
+        .register_asynchronous_uri_scheme_protocol("pano", move |_ctx, request, responder| {
+            responder.respond(pano_protocol.handle(request));
+        })
         .invoke_handler(tauri::generate_handler![
             open_folder,
             set_visible,
@@ -1291,6 +1348,9 @@ pub fn run() {
             superpicky_cancel,
             aesthetics_probe,
             pano_probe,
+            pano_default_options,
+            pano_run,
+            pano_cancel,
             aesthetics_start,
             aesthetics_cancel,
             aesthetics_unload_model
@@ -1301,6 +1361,7 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Exit) {
                 sp_runner_exit.cancel_on_exit();
                 ae_runner_exit.cancel_on_exit();
+                pano_runner_exit.cancel_on_exit();
             }
         });
 }

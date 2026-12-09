@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export interface Entry {
   rel: string;
@@ -630,3 +631,36 @@ export interface PanoProbeStatus {
   celeste: boolean;
 }
 export const panoProbe = (userDir?: string | null) => invoke<PanoProbeStatus>("pano_probe", { userDir: userDir ?? null });
+
+export type PanoPreset = "landscapeOrDrone" | "djiSphere360" | "djiTinyPlanet" | "milkyWayAstro" | "architecture";
+export type PanoProjection = "auto" | "equirectangular" | "cylindrical" | "rectilinear" | "stereographic";
+export type PanoResolution = "fast4K" | "balanced8K" | "full";
+export type PanoFormat = "dng" | "tiff";
+export interface PanoOptions {
+  preset: PanoPreset;
+  projection: PanoProjection;
+  resolution: PanoResolution;
+  multiRow: boolean;
+  fullScale: boolean;
+  ignoreClouds: boolean;
+  photometric: boolean;
+  straighten: boolean;
+  autoCrop: boolean;
+  format: PanoFormat;
+}
+export interface PanoProgress {
+  stage: string;
+  fraction: number;
+  detail: string | null;
+}
+export type PanoLayout = "horizontal" | "vertical" | "multiRow" | "sphere360";
+export type PanoRunOutcome =
+  | { kind: "preview"; url: string; layout: PanoLayout; crop: [number, number, number, number] }
+  | { kind: "saved"; path: string };
+
+export const panoDefaultOptions = (preset: PanoPreset) => invoke<PanoOptions>("pano_default_options", { preset });
+export const panoRun = (generation: number, indices: number[], options: PanoOptions, preview: boolean) =>
+  invoke<PanoRunOutcome>("pano_run", { generation, indices, options, preview });
+export const panoCancel = () => invoke<boolean>("pano_cancel");
+export const onPanoProgress = (cb: (p: PanoProgress) => void): Promise<UnlistenFn> =>
+  listen<PanoProgress>("pano-progress", ({ payload }) => cb(payload));

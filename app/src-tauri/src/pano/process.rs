@@ -41,7 +41,7 @@ pub fn is_frame_outside_output(stderr_tail: &str) -> bool {
         || stderr_tail.contains("does not contain an image with number")
 }
 
-#[allow(dead_code)] // plain variant; the pipeline passes an environment
+#[cfg(test)] // the pipeline always passes an environment
 pub fn run_tool(
     tool: &Path,
     args: &[OsString],

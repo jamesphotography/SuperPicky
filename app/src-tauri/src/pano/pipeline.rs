@@ -3,9 +3,6 @@
 //! non-goals dropped (see docs/superpowers/specs/2026-12-09-panorama-stitch-design.md).
 //! No Tauri dependency: progress is a callback, cancel an atomic flag.
 
-// until Tauri wiring (Task 8)
-#![allow(dead_code)]
-
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
