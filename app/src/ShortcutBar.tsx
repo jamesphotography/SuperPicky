@@ -9,7 +9,7 @@ import { Kbd } from "./ui";
  * that do not fit are cut off at the right. Can be turned off in settings.
  */
 
-export type View = "empty" | "grid" | "loupe" | "compare";
+export type View = "stats" | "empty" | "grid" | "loupe" | "compare";
 
 const MOD = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl+";
 
@@ -28,6 +28,7 @@ const MARKS: Item[] = [
 ];
 
 const ITEMS: Record<View, Item[]> = {
+  stats: [[["Esc"], "backToBrowser"]],
   empty: [
     [[`${MOD}O`], "openFolder"],
     [["Enter"], "continueLast", "recent"],

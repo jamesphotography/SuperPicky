@@ -1375,6 +1375,7 @@ pub fn run() {
             stats::commands::stats_remove_root,
             stats::commands::stats_scan,
             stats::commands::stats_scan_cancel,
+            stats::commands::stats_scan_status,
             stats::commands::stats_overview,
             stats::commands::stats_life_list,
             stats::commands::stats_years,

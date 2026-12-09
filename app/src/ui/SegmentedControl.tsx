@@ -20,18 +20,19 @@ interface Props<T extends string> {
 }
 
 export function SegmentedControl<T extends string>({ options, value, onChange, iconOnly, className }: Props<T>) {
-  const index = Math.max(0, options.findIndex((o) => o.id === value));
+  const found = options.findIndex((o) => o.id === value);
+  const index = Math.max(0, found);
   const n = options.length;
   return (
     <div role="radiogroup" className={clsx("relative flex rounded-md bg-bg-primary p-0.5", className)}>
-      <div
+      {found >= 0 && <div
         aria-hidden
         className="absolute top-0.5 bottom-0.5 rounded-[6px] bg-card-active shadow-sm transition-transform duration-200 ease-out"
         style={{ left: 2, width: `calc((100% - 4px) / ${n})`, transform: `translateX(${index * 100}%)` }}
-      />
+      />}
       {options.map((o) => {
         const Icon = o.icon;
-        const selected = o.id === value;
+        const selected = found >= 0 && o.id === value;
         return (
           <button
             key={o.id}

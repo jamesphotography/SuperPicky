@@ -16,6 +16,7 @@ import {
   statsRemoveRoot,
   statsRoots,
   statsScan,
+  statsScanStatus,
   statsScanCancel,
   type Overview,
   type RootInfo,
@@ -65,7 +66,16 @@ export function StatsPage({ onClose }: Props) {
   useEffect(() => {
     live.current = true;
     void refresh();
-    const un = listen<ScanProgress>("stats-scan-progress", (e) => setProgress(e.payload));
+    const un = listen<ScanProgress>("stats-scan-progress", (e) => {
+      if (e.payload.phase === "done") {
+        setScanning(false);
+        setProgress(null);
+      } else {
+        setScanning(true);
+        setProgress(e.payload);
+      }
+    });
+    void statsScanStatus().then((on) => live.current && setScanning(on)).catch(() => {});
     return () => {
       live.current = false;
       void un.then((f) => f());

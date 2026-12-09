@@ -129,6 +129,8 @@ export default function App() {
   const [home, setHome] = useState(false);
   /** Bird statistics page shown in the main area; opening any folder leaves it. */
   const [statsOpen, setStatsOpen] = useState(false);
+  const statsOpenRef = useRef(false);
+  statsOpenRef.current = statsOpen;
   /**
    * Compare view: select (left), candidate (right) and the active side.
    * `selected` always mirrors the active one, so the info panel, marks keys
@@ -1036,6 +1038,7 @@ export default function App() {
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     void listen<string>("menu-action", ({ payload }) => {
+      if (statsOpenRef.current && payload !== "open-folder" && payload !== "ingest") return;
       if (payload === "open-folder") menuHandlersRef.current.open();
       else if (payload === "ingest") menuHandlersRef.current.ingest();
       else if (payload === "move-photos") menuHandlersRef.current.move();
@@ -1169,7 +1172,13 @@ export default function App() {
       if (ingestSources !== null || panoDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
-      if (statsOpen) return;
+      if (statsOpen) {
+        if (e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          e.preventDefault();
+          setStatsOpen(false);
+        }
+        return;
+      }
       // Home page over an open folder: Enter continues with the first recent folder, Esc goes back.
       if (home && folder) {
         if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -1357,7 +1366,7 @@ export default function App() {
         <IconButton icon={Bird} label={t("toolbar.stats")} active={statsOpen} onClick={() => setStatsOpen((v) => !v)} />
         <SegmentedControl
           className="ml-4 w-72"
-          value={view}
+          value={statsOpen ? ("" as typeof view) : view}
           onChange={(v) => {
             if (!folder) return;
             setHome(false);
@@ -1632,7 +1641,7 @@ export default function App() {
 
       <Workspace
         layout="lightroom"
-        showSides={panels}
+        showSides={panels && !statsOpen}
         left={
           <FolderPanel
             showHidden={settings.showHidden}
@@ -1819,7 +1828,7 @@ export default function App() {
       />
       {settings.shortcutBar && (
         <ShortcutBar
-          view={!folder || home || statsOpen ? "empty" : view === "compare" && !cmp ? "loupe" : view}
+          view={statsOpen ? "stats" : !folder || home ? "empty" : view === "compare" && !cmp ? "loupe" : view}
           canCompare={photoItemsCount >= 2}
           hasItems={items.length > 0}
           hasRecent={recent.length > 0}

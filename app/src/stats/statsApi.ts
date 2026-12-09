@@ -158,6 +158,8 @@ export const statsAddRoot = (path: string) => invoke<void>("stats_add_root", { p
 export const statsRemoveRoot = (path: string) => invoke<void>("stats_remove_root", { path });
 /** Rejects with "busy" when a scan is already running. */
 export const statsScan = () => invoke<ScanReport>("stats_scan");
+/** True while a scan is running (it survives the page being closed). */
+export const statsScanStatus = () => invoke<boolean>("stats_scan_status");
 export const statsScanCancel = () => invoke<void>("stats_scan_cancel");
 
 export const statsOverview = (todayYear: number) => invoke<Overview>("stats_overview", { todayYear });

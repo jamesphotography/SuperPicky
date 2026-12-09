@@ -143,6 +143,7 @@
     "candidate": "候選"
   },
   "keys": {
+    "backToBrowser": "返回",
     "move": "移動",
     "loupe": "單張",
     "compare": "比較",
@@ -556,7 +557,6 @@
   },
   "stats": {
     "title": "鸟类统计",
-    "open": "鸟类统计",
     "close": "关闭",
     "loading": "加载中…",
     "roots": "图库根目录",

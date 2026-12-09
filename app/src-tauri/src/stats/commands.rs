@@ -105,9 +105,9 @@ pub fn validate_root(path: &str) -> Result<PathBuf, String> {
 }
 
 /// Roots whose `last_scan_at` should be set: those that were online, and only
-/// when the scan ran to completion (a cancelled scan proves nothing).
-pub fn roots_to_stamp(roots: &[PathBuf], report: &ScanReport, cancelled: bool) -> Vec<PathBuf> {
-    if cancelled {
+/// when the scan ran to completion (a cancelled or truncated scan proves nothing).
+pub fn roots_to_stamp(roots: &[PathBuf], report: &ScanReport, incomplete: bool) -> Vec<PathBuf> {
+    if incomplete {
         return Vec::new();
     }
     roots
@@ -197,7 +197,7 @@ pub async fn stats_scan(app: AppHandle, state: State<'_, StatsState>) -> Result<
             }
         };
         let report = scan::scan(&engine.catalog, &engine.geo, &roots, &cancel, &mut on_progress);
-        let stamp = roots_to_stamp(&roots, &report, cancel.load(Ordering::SeqCst));
+        let stamp = roots_to_stamp(&roots, &report, cancel.load(Ordering::SeqCst) || report.truncated);
         let conn = engine.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
         for r in stamp {
             let _ = conn.execute(
@@ -209,6 +209,11 @@ pub async fn stats_scan(app: AppHandle, state: State<'_, StatsState>) -> Result<
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn stats_scan_status(state: State<'_, StatsState>) -> bool {
+    state.scanning.load(Ordering::SeqCst)
 }
 
 #[tauri::command]
@@ -403,5 +408,8 @@ mod tests {
         let report = ScanReport { offline_roots: vec!["/b".into()], ..Default::default() };
         assert_eq!(roots_to_stamp(&roots, &report, false), vec![PathBuf::from("/a")]);
         assert!(roots_to_stamp(&roots, &report, true).is_empty());
+        // truncated scans are passed as incomplete by stats_scan
+        let truncated = ScanReport { truncated: true, ..Default::default() };
+        assert!(roots_to_stamp(&roots, &report, truncated.truncated).is_empty());
     }
 }

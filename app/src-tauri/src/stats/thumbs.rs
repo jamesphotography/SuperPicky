@@ -71,7 +71,9 @@ pub struct BirdThumbs {
 impl BirdThumbs {
     pub fn new(cache_dir: PathBuf, cat: Arc<Catalog>) -> Arc<BirdThumbs> {
         let me = Self::build(cache_dir, cat, CACHE_CAP);
-        warm_volumes(&me.catalog);
+        // statfs / diskutil can stall on a stale mount: never block startup on it.
+        let warm = Arc::clone(&me);
+        let _ = std::thread::Builder::new().name("birdthumb-warm".into()).spawn(move || warm_volumes(&warm.catalog));
         for i in 0..WORKERS {
             let w = Arc::clone(&me);
             match std::thread::Builder::new().name(format!("birdthumb-{i}")).spawn(move || w.worker()) {
