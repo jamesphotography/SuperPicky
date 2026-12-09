@@ -4,6 +4,7 @@
 //! URL: `birdthumb://localhost/<photo_id>-<s|m>` (`s` = 320 px, cached; `m` = 800 px, not cached).
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use rusqlite::params;
@@ -42,8 +43,6 @@ pub fn parse_url(path: &str) -> Option<(i64, Size)> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Code {
     NotFound,
-    /// Dropped from the queue: the wall no longer shows this photo.
-    Cancelled,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -66,6 +65,7 @@ pub struct BirdThumbs {
     wanted: Mutex<Option<std::collections::HashSet<i64>>>,
     stack: Mutex<Vec<Job>>,
     ready: Condvar,
+    workers: AtomicUsize,
 }
 
 impl BirdThumbs {
@@ -74,9 +74,12 @@ impl BirdThumbs {
         warm_volumes(&me.catalog);
         for i in 0..WORKERS {
             let w = Arc::clone(&me);
-            let _ = std::thread::Builder::new()
-                .name(format!("birdthumb-{i}"))
-                .spawn(move || w.worker());
+            match std::thread::Builder::new().name(format!("birdthumb-{i}")).spawn(move || w.worker()) {
+                Ok(_) => {
+                    me.workers.fetch_add(1, Ordering::Relaxed);
+                }
+                Err(e) => eprintln!("birdthumb: cannot start worker {i}: {e}"),
+            }
         }
         me
     }
@@ -90,12 +93,16 @@ impl BirdThumbs {
             wanted: Mutex::new(None),
             stack: Mutex::new(Vec::new()),
             ready: Condvar::new(),
+            workers: AtomicUsize::new(0),
         })
     }
 
     /// Protocol entry point; never blocks.
     pub fn handle(&self, req: Request<Vec<u8>>, responder: UriSchemeResponder) {
         match parse_url(req.uri().path()) {
+            Some(_) if self.workers.load(Ordering::Relaxed) == 0 => {
+                responder.respond(status(StatusCode::SERVICE_UNAVAILABLE))
+            }
             Some((id, size)) => {
                 self.stack.lock().unwrap_or_else(|e| e.into_inner()).push(Job { id, size, responder });
                 self.ready.notify_one();
@@ -105,6 +112,7 @@ impl BirdThumbs {
     }
 
     /// Queued requests for photos outside this set are answered 204 and dropped.
+    /// An empty set means nothing is wanted: callers must send the visible set.
     pub fn set_wanted(&self, photo_ids: Vec<i64>) {
         *self.wanted.lock().unwrap_or_else(|e| e.into_inner()) = Some(photo_ids.into_iter().collect());
         let dropped: Vec<Job> = {
@@ -133,23 +141,45 @@ impl BirdThumbs {
         p.is_file().then_some(p)
     }
 
-    /// Removes every cached thumbnail; returns the bytes freed.
+    /// Removes every cached thumbnail; returns the bytes freed. The catalog
+    /// lock is held only to read and delete rows, never while deleting files.
     pub fn clear_cache(&self) -> std::io::Result<u64> {
         let mut freed = 0;
-        let conn = self.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let keys: Vec<(String, i64)> = {
-            let mut st = conn.prepare("SELECT photo_key, bytes FROM thumb_cache").map_err(io_err)?;
-            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(io_err)?.flatten().collect()
-        };
-        for (key, bytes) in keys {
-            match std::fs::remove_file(self.cache_path(&key)) {
-                Ok(()) => freed += bytes.max(0) as u64,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
+        loop {
+            let batch = self.lru_batch(1000, None).map_err(io_err)?;
+            if batch.is_empty() {
+                return Ok(freed);
             }
-            conn.execute("DELETE FROM thumb_cache WHERE photo_key = ?1", [&key]).map_err(io_err)?;
+            for (key, bytes) in &batch {
+                match std::fs::remove_file(self.cache_path(key)) {
+                    Ok(()) => freed += (*bytes).max(0) as u64,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            self.drop_rows(&batch).map_err(io_err)?;
         }
-        Ok(freed)
+    }
+
+    /// Up to `n` oldest rows (all rows when `after` is None, else rows strictly
+    /// after that (last_used, key) position).
+    fn lru_batch(&self, n: i64, after: Option<(String, String)>) -> rusqlite::Result<Vec<(String, i64)>> {
+        let conn = self.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let (lu, k) = after.unwrap_or_default();
+        let mut st = conn.prepare(
+            "SELECT photo_key, bytes FROM thumb_cache WHERE (last_used, photo_key) > (?1, ?2)
+             ORDER BY last_used ASC, photo_key ASC LIMIT ?3",
+        )?;
+        st.query_map(params![lu, k, n], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+    }
+
+    fn drop_rows(&self, rows: &[(String, i64)]) -> rusqlite::Result<()> {
+        let mut conn = self.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn.transaction()?;
+        for (k, _) in rows {
+            tx.execute("DELETE FROM thumb_cache WHERE photo_key = ?1", [k])?;
+        }
+        tx.commit()
     }
 
     fn cache_path(&self, photo_key: &str) -> PathBuf {
@@ -182,18 +212,21 @@ impl BirdThumbs {
 
     fn read_cached(&self, key: &str) -> Option<Vec<u8>> {
         let path = self.cache_path(key);
-        match std::fs::read(&path) {
-            Ok(bytes) if !bytes.is_empty() => {
-                let conn = self.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let bytes = std::fs::read(&path).ok().filter(|b| !b.is_empty());
+        let conn = self.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
+        match bytes {
+            Some(bytes) => {
+                // Upsert: a file without a row becomes tracked (and evictable).
                 let _ = conn.execute(
-                    "UPDATE thumb_cache SET last_used = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE photo_key = ?1",
-                    [key],
+                    "INSERT INTO thumb_cache(photo_key, bytes, last_used)
+                     VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+                     ON CONFLICT(photo_key) DO UPDATE SET last_used = excluded.last_used",
+                    params![key, bytes.len() as i64],
                 );
                 Some(bytes)
             }
-            _ => {
+            None => {
                 // File gone (or empty): forget the row so totals stay honest.
-                let conn = self.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
                 let _ = conn.execute("DELETE FROM thumb_cache WHERE photo_key = ?1", [key]);
                 None
             }
@@ -232,34 +265,52 @@ impl BirdThumbs {
     }
 
     /// Over the cap → delete least-recently-used entries down to 90% of it.
+    /// Files are deleted with the catalog lock released.
     fn evict(&self) {
-        let conn = self.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let total: i64 = conn
-            .query_row("SELECT COALESCE(SUM(bytes),0) FROM thumb_cache", [], |r| r.get(0))
-            .unwrap_or(0);
+        let total: i64 = {
+            let conn = self.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
+            conn.query_row("SELECT COALESCE(SUM(bytes),0) FROM thumb_cache", [], |r| r.get(0)).unwrap_or(0)
+        };
         let mut total = total.max(0) as u64;
         if total <= self.cap {
             return;
         }
         let target = self.cap / 10 * 9;
-        let rows: Vec<(String, i64)> = match conn
-            .prepare("SELECT photo_key, bytes FROM thumb_cache ORDER BY last_used ASC, photo_key ASC")
-        {
-            Ok(mut st) => match st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))) {
-                Ok(it) => it.flatten().collect(),
-                Err(_) => return,
-            },
-            Err(_) => return,
-        };
-        for (key, bytes) in rows {
-            if total <= target {
+        let mut victims: Vec<(String, i64)> = Vec::new();
+        let mut after: Option<(String, String)> = None;
+        'collect: while total > target {
+            let conn_batch = {
+                let conn = self.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
+                let (lu, k) = after.clone().unwrap_or_default();
+                let Ok(mut st) = conn.prepare(
+                    "SELECT photo_key, bytes, last_used FROM thumb_cache WHERE (last_used, photo_key) > (?1, ?2)
+                     ORDER BY last_used ASC, photo_key ASC LIMIT 500",
+                ) else {
+                    break;
+                };
+                let Ok(it) = st.query_map(params![lu, k], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
+                }) else {
+                    break;
+                };
+                it.flatten().collect::<Vec<_>>()
+            };
+            if conn_batch.is_empty() {
                 break;
             }
-            let _ = std::fs::remove_file(self.cache_path(&key));
-            if conn.execute("DELETE FROM thumb_cache WHERE photo_key = ?1", [&key]).is_ok() {
+            for (key, bytes, lu) in conn_batch {
+                if total <= target {
+                    break 'collect;
+                }
                 total = total.saturating_sub(bytes.max(0) as u64);
+                after = Some((lu, key.clone()));
+                victims.push((key, bytes));
             }
         }
+        for (key, _) in &victims {
+            let _ = std::fs::remove_file(self.cache_path(key));
+        }
+        let _ = self.drop_rows(&victims);
     }
 
     fn worker(&self) {
@@ -278,8 +329,7 @@ impl BirdThumbs {
             } else {
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.serve(job.id, job.size))) {
                     Ok(Ok(s)) => jpeg(s.jpeg, s.cached && job.size == Size::S),
-                    Ok(Err(Code::Cancelled)) => status(StatusCode::NO_CONTENT),
-                    Ok(Err(Code::NotFound)) | Err(_) => status(StatusCode::NOT_FOUND),
+                    Ok(Err(_)) | Err(_) => status(StatusCode::NOT_FOUND),
                 }
             };
             job.responder.respond(resp);
