@@ -30,6 +30,8 @@ interface Props {
   /** Open a photo in the browser: its folder and file name. */
   onOpenPhoto: (folder: string, fileName: string) => void;
   onClose: () => void;
+  /** Tells the app whether the pending queue is showing (the shortcut bar follows). */
+  onPendingTab?: (on: boolean) => void;
 }
 
 function baseName(path: string) {
@@ -41,7 +43,7 @@ function hasNotice(r: ScanReport | null): r is ScanReport {
 }
 
 /** The bird statistics page: library roots, scanning and the tabs. */
-export function StatsPage({ onClose }: Props) {
+export function StatsPage({ onClose, onPendingTab }: Props) {
   const { t, i18n } = useTranslation();
   const [tab, setTab] = useState<Tab>("overview");
   const [roots, setRoots] = useState<RootInfo[]>([]);
@@ -52,12 +54,20 @@ export function StatsPage({ onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const live = useRef(true);
 
+  useEffect(() => {
+    onPendingTab?.(tab === "pending");
+    return () => onPendingTab?.(false);
+  }, [tab, onPendingTab]);
+
   const refresh = useCallback(async () => {
     try {
       const [r, o] = await Promise.all([statsRoots(), statsOverview(new Date().getFullYear())]);
       if (!live.current) return;
       setRoots(r);
       setOverview(o);
+      // A stale "scanning" flag must clear once the scan is over.
+      const on = await statsScanStatus();
+      if (live.current) setScanning(on);
     } catch (e) {
       if (live.current) setError(String(e));
     }
@@ -223,7 +233,7 @@ export function StatsPage({ onClose }: Props) {
 
       <div className="min-h-0 flex-1">
         {tab === "overview" && <OverviewTab overview={overview} />}
-        {tab === "pending" && <PendingTab />}
+        {tab === "pending" && <PendingTab onChanged={() => void refresh()} />}
         {tab === "life" && <LifeTab />}
         {tab === "time" && <TimeTab />}
         {tab === "region" && <RegionTab />}

@@ -1,0 +1,549 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Check, ChevronDown, ChevronRight, Pencil, RotateCcw, Ban, ImageOff } from "lucide-react";
+import clsx from "clsx";
+import { Button, ErrorBanner, SegmentedControl } from "../ui";
+import type { Language } from "../i18n";
+import * as Sel from "../selection";
+import { SpeciesPicker } from "./SpeciesPicker";
+import {
+  confFilterMatches,
+  groupLabel,
+  groupKind,
+  nextIndex,
+  removeGroup,
+  removePhotos,
+  type ConfFilter,
+} from "./confirmQueue";
+import {
+  birdThumbUrl,
+  formatShotDate,
+  statsChanged,
+  statsDecideGroup,
+  statsDecidePhotos,
+  statsExcluded,
+  statsGroupPhotos,
+  statsPending,
+  statsThumbsWanted,
+  type Decision,
+  type PendingGroup,
+  type PhotoBrief,
+} from "./statsApi";
+
+type QueueView = "pending" | "changed" | "excluded";
+type PickTarget = { kind: "group"; group: PendingGroup } | { kind: "photos"; ids: number[] };
+
+const IS_MAC = navigator.userAgent.includes("Mac");
+const GROUP_PAGE = 50;
+const PHOTO_PAGE = 200;
+
+function Thumb({ id, className }: { id: number; className?: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <div className={clsx("flex items-center justify-center bg-surface text-text-tertiary", className)}>
+        <ImageOff size={16} />
+      </div>
+    );
+  }
+  return (
+    <img
+      src={birdThumbUrl(id, "s")}
+      loading="lazy"
+      draggable={false}
+      alt=""
+      onError={() => setFailed(true)}
+      className={clsx("bg-surface object-cover", className)}
+    />
+  );
+}
+
+interface Props {
+  /** Called after every successful decision so the page can refresh its counts. */
+  onChanged: () => void;
+}
+
+/** The 待确认 queue: confirm, reassign or exclude SuperPicky's species suggestions. */
+export function ConfirmQueue({ onChanged }: Props) {
+  const { t, i18n } = useTranslation();
+  const lang = i18n.language as Language;
+  const [view, setView] = useState<QueueView>("pending");
+  const [filter, setFilter] = useState<ConfFilter>("all");
+  const [groups, setGroups] = useState<PendingGroup[] | null>(null);
+  const [changed, setChanged] = useState<PhotoBrief[]>([]);
+  const [excluded, setExcluded] = useState<PhotoBrief[]>([]);
+  const [limit, setLimit] = useState(GROUP_PAGE);
+  const [photoLimit, setPhotoLimit] = useState(PHOTO_PAGE);
+  const [cur, setCur] = useState(0);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [photos, setPhotos] = useState<PhotoBrief[] | null>(null);
+  const [sel, setSel] = useState<Sel.Selection>(Sel.EMPTY);
+  const [picker, setPicker] = useState<PickTarget | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const live = useRef(true);
+  const groupsSeq = useRef(0);
+  const rowRefs = useRef(new Map<string, HTMLElement>());
+
+  const loadGroups = useCallback(async () => {
+    const mine = ++groupsSeq.current;
+    try {
+      const r = await statsPending();
+      if (live.current && mine === groupsSeq.current) setGroups(r);
+    } catch (e) {
+      if (live.current) setError(String(e));
+    }
+  }, []);
+
+  const loadLists = useCallback(async () => {
+    try {
+      const [c, x] = await Promise.all([statsChanged(), statsExcluded()]);
+      if (!live.current) return;
+      setChanged(c);
+      setExcluded(x);
+    } catch (e) {
+      if (live.current) setError(String(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    live.current = true;
+    void loadGroups();
+    void loadLists();
+    return () => {
+      live.current = false;
+    };
+  }, [loadGroups, loadLists]);
+
+  const visible = (groups ?? []).filter((g) => confFilterMatches(g.avgConf, filter));
+  const shown = visible.slice(0, limit);
+  const shownPhotos = photos ? photos.slice(0, photoLimit) : [];
+  const curGroup = shown[cur] ?? null;
+
+  const collapse = useCallback(() => {
+    setExpandedId(null);
+    setPhotos(null);
+    setSel(Sel.EMPTY);
+    setPhotoLimit(PHOTO_PAGE);
+  }, []);
+
+  // Tell the thumbnail workers what is on screen (never an empty list).
+  const wantedKey =
+    view === "pending"
+      ? [...shown.flatMap((g) => g.samplePhotoIds), ...shownPhotos.map((p) => p.photoId)].join(",")
+      : (view === "changed" ? changed : excluded)
+          .slice(0, photoLimit)
+          .map((p) => p.photoId)
+          .join(",");
+  useEffect(() => {
+    if (!wantedKey) return;
+    void statsThumbsWanted(wantedKey.split(",").map(Number)).catch(() => {});
+  }, [wantedKey]);
+
+  const afterDecision = useCallback(() => {
+    onChanged();
+    void loadLists();
+  }, [onChanged, loadLists]);
+
+  const decideGroup = async (g: PendingGroup, d: Decision) => {
+    const at = (groups ?? []).findIndex((x) => x.groupId === g.groupId);
+    const visAt = shown.findIndex((x) => x.groupId === g.groupId);
+    setGroups((p) => (p ? removeGroup(p, g.groupId) : p));
+    if (expandedId === g.groupId) collapse();
+    if (visAt >= 0) setCur(nextIndex(shown.length - 1, visAt));
+    try {
+      await statsDecideGroup(g.groupId, d);
+      afterDecision();
+    } catch (e) {
+      setGroups((p) => {
+        if (!p || p.some((x) => x.groupId === g.groupId)) return p;
+        const next = [...p];
+        next.splice(Math.min(Math.max(at, 0), next.length), 0, g);
+        return next;
+      });
+      setError(String(e));
+    }
+  };
+
+  const decidePhotos = async (ids: number[], d: Decision) => {
+    if (ids.length === 0 || !photos) return;
+    const snapshot = photos;
+    const gone = new Set(ids);
+    setPhotos(removePhotos(snapshot, gone));
+    setSel(Sel.EMPTY);
+    try {
+      await statsDecidePhotos(ids, d);
+      afterDecision();
+      await loadGroups();
+    } catch (e) {
+      setPhotos(snapshot);
+      setError(String(e));
+    }
+  };
+
+  // The group vanished (all photos decided or changed elsewhere): fold the expansion.
+  useEffect(() => {
+    if (groups && expandedId && !groups.some((g) => g.groupId === expandedId)) collapse();
+  }, [groups, expandedId, collapse]);
+
+  useEffect(() => {
+    if (cur >= shown.length && shown.length > 0) setCur(shown.length - 1);
+  }, [cur, shown.length]);
+
+  const expand = async (g: PendingGroup) => {
+    setExpandedId(g.groupId);
+    setPhotos(null);
+    setSel(Sel.EMPTY);
+    setPhotoLimit(PHOTO_PAGE);
+    try {
+      const r = await statsGroupPhotos(g.groupId);
+      if (live.current) setPhotos((cur0) => (cur0 === null ? r : cur0));
+    } catch (e) {
+      if (live.current) {
+        setError(String(e));
+        collapse();
+      }
+    }
+  };
+
+  const toggleExpand = (g: PendingGroup) => (expandedId === g.groupId ? collapse() : void expand(g));
+
+  const restore = async (p: PhotoBrief, from: QueueView) => {
+    const setList = from === "changed" ? setChanged : setExcluded;
+    setList((l) => removePhotos(l, new Set([p.photoId])));
+    try {
+      await statsDecidePhotos([p.photoId], { kind: "reset" });
+      afterDecision();
+      void loadGroups();
+    } catch (e) {
+      setList((l) => (l.some((x) => x.photoId === p.photoId) ? l : [p, ...l]));
+      setError(String(e));
+    }
+  };
+
+  const onPick = (classId: number) => {
+    const target = picker;
+    setPicker(null);
+    if (!target) return;
+    const d: Decision = { kind: "reassign", classId };
+    if (target.kind === "group") void decideGroup(target.group, d);
+    else void decidePhotos(target.ids, d);
+  };
+
+  // Keyboard: only while nothing text-like has focus; the picker owns its own keys.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const swallow = () => {
+        e.preventDefault();
+        e.stopPropagation();
+      };
+      if (picker) {
+        if (e.key === "Escape") {
+          swallow();
+          setPicker(null);
+        }
+        return;
+      }
+      if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
+      if (view !== "pending") return;
+      const g = curGroup;
+      const key = e.key.toLowerCase();
+      if (e.key === "Escape") {
+        if (expandedId) {
+          swallow();
+          collapse();
+        }
+        return;
+      }
+      const move = (to: number) => {
+        swallow();
+        const n = Math.max(0, Math.min(shown.length - 1, to));
+        setCur(n);
+        rowRefs.current.get(shown[n]?.groupId)?.scrollIntoView({ block: "nearest" });
+      };
+      if (e.key === "ArrowDown") move(cur + 1);
+      else if (e.key === "ArrowUp") move(cur - 1);
+      else if (!g) return;
+      else if (e.key === "Enter") {
+        swallow();
+        (document.activeElement as HTMLElement | null)?.blur();
+        if (groupKind(g) === "normal") void decideGroup(g, { kind: "accept" });
+        else setPicker({ kind: "group", group: g });
+      } else if (key === "x") {
+        swallow();
+        void decideGroup(g, { kind: "exclude" });
+      } else if (key === "r") {
+        swallow();
+        setPicker({ kind: "group", group: g });
+      } else if (e.key === " ") {
+        swallow();
+        (document.activeElement as HTMLElement | null)?.blur();
+        toggleExpand(g);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  });
+
+  const clickPhoto = (e: React.MouseEvent, id: number) => {
+    const mods = Sel.pickModsOf(e, IS_MAC);
+    if (!mods || !photos) return;
+    const items = photos.map((p) => p.photoId);
+    setSel((s) => (mods.shift ? Sel.range(s, id, items) : mods.meta ? Sel.toggle(s, id, items) : Sel.single(id)));
+  };
+
+  const counts = { pending: groups?.reduce((n, g) => n + g.count, 0) ?? 0 };
+  const viewOptions = [
+    { id: "pending" as const, label: t("stats.queue.views.pending") },
+    { id: "changed" as const, label: `${t("stats.queue.views.changed")} (${changed.length})` },
+    { id: "excluded" as const, label: `${t("stats.queue.views.excluded")} (${excluded.length})` },
+  ];
+  const filterOptions: { id: ConfFilter; label: string }[] = [
+    { id: "all", label: t("stats.queue.filter.all") },
+    { id: "lt90", label: "< 0.9" },
+    { id: "lt80", label: "< 0.8" },
+    { id: "lt60", label: "< 0.6" },
+  ];
+
+  const selIds = [...sel.set];
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <SegmentedControl className="w-full max-w-md" value={view} onChange={setView} options={viewOptions} />
+        {view === "pending" && (
+          <>
+            <SegmentedControl
+              className="w-64"
+              value={filter}
+              onChange={(f) => {
+                setFilter(f);
+                setCur(0);
+                collapse();
+              }}
+              options={filterOptions}
+            />
+            <span className="text-sm text-text-secondary">
+              {t("stats.queue.summary", { groups: visible.length, photos: counts.pending })}
+            </span>
+          </>
+        )}
+      </div>
+
+      {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+
+      {view === "pending" && (
+        <>
+          {groups === null && <p className="text-sm text-text-secondary">{t("stats.loading")}</p>}
+          {groups !== null && visible.length === 0 && (
+            <p className="text-sm text-text-secondary">{t("stats.queue.empty")}</p>
+          )}
+          <ul className="flex flex-col gap-2">
+            {shown.map((g, i) => {
+              const label = groupLabel(g, lang);
+              const isCur = i === cur;
+              const open = g.groupId === expandedId;
+              const low = g.avgConf !== null && g.avgConf < 0.8;
+              return (
+                <li
+                  key={g.groupId}
+                  ref={(el) => {
+                    if (el) rowRefs.current.set(g.groupId, el);
+                    else rowRefs.current.delete(g.groupId);
+                  }}
+                  onMouseDown={() => setCur(i)}
+                  className={clsx(
+                    "flex flex-col gap-2 rounded-lg bg-bg-secondary p-3",
+                    isCur && "ring-1 ring-accent",
+                  )}
+                >
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <button
+                      type="button"
+                      onClick={() => toggleExpand(g)}
+                      className="flex items-center gap-1 text-text-secondary hover:text-text-primary"
+                      aria-label={open ? t("stats.queue.collapse") : t("stats.queue.expand")}
+                      title={open ? t("stats.queue.collapse") : t("stats.queue.expand")}
+                    >
+                      {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                    </button>
+                    <span className="text-xs text-text-secondary" title={g.folder}>
+                      {g.folderRel || g.folder}
+                    </span>
+                    <span className="text-base font-medium">
+                      {label.kind === "unknown"
+                        ? t("stats.queue.unknown")
+                        : label.kind === "unmatched"
+                          ? t("stats.queue.unmatched", { name: label.name })
+                          : label.name}
+                    </span>
+                    {label.sub && <span className="text-sm text-text-secondary">{label.sub}</span>}
+                    <span className="text-sm tabular-nums">{t("stats.queue.photoCount", { count: g.count })}</span>
+                    {g.avgConf !== null && (
+                      <span className={clsx("text-sm tabular-nums", low ? "text-star" : "text-text-secondary")}>
+                        {t("stats.queue.avgConf", { value: g.avgConf.toFixed(2) })}
+                      </span>
+                    )}
+                    {g.altSpeciesEn && (
+                      <span className="text-sm text-text-secondary">{t("stats.queue.alt", { name: g.altSpeciesEn })}</span>
+                    )}
+                  </div>
+                  <div className="flex gap-1.5 overflow-hidden">
+                    {g.samplePhotoIds.slice(0, 6).map((id) => (
+                      <Thumb key={id} id={id} className="h-20 w-30 shrink-0 rounded-sm" />
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {groupKind(g) === "normal" && (
+                      <Button size="sm" variant="primary" icon={Check} onClick={() => void decideGroup(g, { kind: "accept" })}>
+                        {t("stats.queue.confirmGroup")}
+                      </Button>
+                    )}
+                    <Button size="sm" icon={Pencil} onClick={() => setPicker({ kind: "group", group: g })}>
+                      {t("stats.queue.reassign")}
+                    </Button>
+                    <Button size="sm" icon={Ban} onClick={() => void decideGroup(g, { kind: "exclude" })}>
+                      {t("stats.queue.exclude")}
+                    </Button>
+                  </div>
+                  {open && (
+                    <div className="flex flex-col gap-2 border-t border-border-color pt-2">
+                      {photos === null ? (
+                        <p className="text-sm text-text-secondary">{t("stats.loading")}</p>
+                      ) : (
+                        <>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm text-text-secondary">
+                              {t("stats.queue.selected", { count: selIds.length })}
+                            </span>
+                            {groupKind(g) === "normal" && (
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                icon={Check}
+                                disabled={selIds.length === 0}
+                                onClick={() => void decidePhotos(selIds, { kind: "accept" })}
+                              >
+                                {t("stats.queue.confirmSelected")}
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              icon={Pencil}
+                              disabled={selIds.length === 0}
+                              onClick={() => setPicker({ kind: "photos", ids: selIds })}
+                            >
+                              {t("stats.queue.reassignSelected")}
+                            </Button>
+                            <Button
+                              size="sm"
+                              icon={Ban}
+                              disabled={selIds.length === 0}
+                              onClick={() => void decidePhotos(selIds, { kind: "exclude" })}
+                            >
+                              {t("stats.queue.excludeSelected")}
+                            </Button>
+                          </div>
+                          <div className="grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-1.5">
+                            {shownPhotos.map((p) => (
+                              <button
+                                key={p.photoId}
+                                type="button"
+                                onClick={(e) => clickPhoto(e, p.photoId)}
+                                className={clsx(
+                                  "relative overflow-hidden rounded-sm text-left",
+                                  sel.set.has(p.photoId) && "ring-2 ring-select",
+                                  !p.present && "opacity-50",
+                                )}
+                                title={p.stem}
+                              >
+                                <Thumb id={p.photoId} className="aspect-3/2 w-full" />
+                                <span className="absolute inset-x-0 bottom-0 flex justify-between bg-black/55 px-1 text-2xs text-white">
+                                  <span className="truncate">{p.stem}</span>
+                                  {p.spConf !== null && <span className="tabular-nums">{p.spConf.toFixed(2)}</span>}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                          {photos.length > photoLimit && (
+                            <Button size="sm" className="self-start" onClick={() => setPhotoLimit((n) => n + PHOTO_PAGE)}>
+                              {t("stats.queue.showMore")}
+                            </Button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {visible.length > limit && (
+            <Button className="self-start" onClick={() => setLimit((n) => n + GROUP_PAGE)}>
+              {t("stats.queue.showMore")}
+            </Button>
+          )}
+        </>
+      )}
+
+      {view !== "pending" && (
+        <PhotoList
+          rows={(view === "changed" ? changed : excluded).slice(0, photoLimit)}
+          total={(view === "changed" ? changed : excluded).length}
+          kind={view}
+          onRestore={(p) => void restore(p, view)}
+          onMore={() => setPhotoLimit((n) => n + PHOTO_PAGE)}
+        />
+      )}
+
+      <SpeciesPicker open={picker !== null} onPick={onPick} onClose={() => setPicker(null)} />
+    </div>
+  );
+}
+
+function PhotoList({
+  rows,
+  total,
+  kind,
+  onRestore,
+  onMore,
+}: {
+  rows: PhotoBrief[];
+  total: number;
+  kind: "changed" | "excluded";
+  onRestore: (p: PhotoBrief) => void;
+  onMore: () => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const lang = i18n.language as Language;
+  if (total === 0) {
+    return <p className="text-sm text-text-secondary">{t(kind === "changed" ? "stats.queue.emptyChanged" : "stats.queue.emptyExcluded")}</p>;
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      {kind === "changed" && <p className="text-sm text-text-secondary">{t("stats.queue.changedHint")}</p>}
+      <ul className="flex flex-col gap-1">
+        {rows.map((p) => (
+          <li key={p.photoId} className="flex items-center gap-3 rounded-lg bg-bg-secondary p-2">
+            <Thumb id={p.photoId} className="h-12 w-18 shrink-0 rounded-sm" />
+            <span className="w-40 truncate text-sm" title={p.stem}>
+              {p.stem}
+            </span>
+            <span className="w-24 text-sm tabular-nums text-text-secondary">{formatShotDate(p.shotAt, lang)}</span>
+            <span className="min-w-0 flex-1 truncate text-sm text-text-secondary">
+              {p.spSpeciesEn ? t("stats.queue.spNow", { name: p.spSpeciesEn }) : ""}
+            </span>
+            <Button size="sm" icon={RotateCcw} onClick={() => onRestore(p)}>
+              {t("stats.queue.restore")}
+            </Button>
+          </li>
+        ))}
+      </ul>
+      {total > rows.length && (
+        <Button size="sm" className="self-start" onClick={onMore}>
+          {t("stats.queue.showMore")}
+        </Button>
+      )}
+    </div>
+  );
+}

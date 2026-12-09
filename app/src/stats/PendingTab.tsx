@@ -1,7 +1,5 @@
-import { useTranslation } from "react-i18next";
+import { ConfirmQueue } from "./PendingQueue";
 
-/** Placeholder; Task 10 fills it in. */
-export function PendingTab() {
-  const { t } = useTranslation();
-  return <p className="text-sm text-text-secondary">{t("stats.soon", { tab: t("stats.tabs.pending") })}</p>;
+export function PendingTab({ onChanged }: { onChanged: () => void }) {
+  return <ConfirmQueue onChanged={onChanged} />;
 }

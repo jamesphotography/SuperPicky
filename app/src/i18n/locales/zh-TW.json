@@ -144,6 +144,12 @@
   },
   "keys": {
     "backToBrowser": "返回",
+    "queueMove": "切换组",
+    "queueConfirm": "确认整组",
+    "queueReassign": "改为…",
+    "queueExclude": "排除",
+    "queueExpand": "展开/收起",
+    "queueBack": "收起/返回",
     "move": "移動",
     "loupe": "單張",
     "compare": "比較",
@@ -594,6 +600,41 @@
       "countries": "国家/地区",
       "thisYear": "今年鸟种",
       "pending": "待确认"
+    },
+    "queue": {
+      "views": {
+        "pending": "待确认",
+        "changed": "SP 有变化",
+        "excluded": "已排除"
+      },
+      "filter": {
+        "all": "全部"
+      },
+      "summary": "{{groups}} 组 · {{photos}} 张",
+      "empty": "没有待确认的照片。",
+      "emptyChanged": "没有 SP 有变化的照片。",
+      "emptyExcluded": "没有已排除的照片。",
+      "changedHint": "这些照片已确认，但 SuperPicky 现在给出了不同的鸟种；统计仍按你确认的鸟种。",
+      "unknown": "未识别",
+      "unmatched": "未匹配：{{name}}",
+      "photoCount_other": "{{count}} 张",
+      "avgConf": "置信度 {{value}}",
+      "alt": "备选：{{name}}",
+      "confirmGroup": "确认整组",
+      "reassign": "改为…",
+      "exclude": "排除",
+      "expand": "展开",
+      "collapse": "收起",
+      "selected_other": "已选 {{count}} 张",
+      "confirmSelected": "确认所选",
+      "reassignSelected": "所选改为…",
+      "excludeSelected": "排除所选",
+      "showMore": "显示更多",
+      "restore": "恢复待确认",
+      "spNow": "SP 现为：{{name}}",
+      "pickTitle": "选择鸟种",
+      "searchPlaceholder": "搜索鸟种（中文、英文、拼音、学名）",
+      "noResults": "没有匹配的鸟种"
     }
   }
 }
