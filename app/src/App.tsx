@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Columns2, Copy, Crosshair, Download, FolderOpen, History, Inbox, LayoutGrid, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Sparkles, Square, X } from "lucide-react";
+import { Columns2, Copy, Crosshair, Download, FolderOpen, History, House, Inbox, LayoutGrid, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Sparkles, Square, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
 import {
@@ -124,6 +124,8 @@ export default function App() {
   const [aeFilter, setAeFilter] = useState<AestheticsFilter>(NO_AE_FILTER);
   const [panels, setPanels] = useState(true);
   const [view, setView] = useState<"grid" | "loupe" | "compare">("grid");
+  /** Home page shown over an open folder (header Home button); opening any folder leaves it. */
+  const [home, setHome] = useState(false);
   /**
    * Compare view: select (left), candidate (right) and the active side.
    * `selected` always mirrors the active one, so the info panel, marks keys
@@ -238,6 +240,7 @@ export default function App() {
       firstScreen.current = { count: 0, seen: new Set(), done: false };
       try {
         const opened = await openFolder(path, rec, getSettings().showHidden);
+        setHome(false);
         setCmp(null);
         setView((v) => (v === "compare" ? "loupe" : v));
         if (opts?.refresh) {
@@ -316,11 +319,16 @@ export default function App() {
   const recent = useRecent();
   const openRecent = useCallback(
     (r: Recent) => {
+      // Back from the home page to the folder that is still open: keep position and selection.
+      if (home && folder && r.path === folder.root) {
+        setHome(false);
+        return;
+      }
       const rec = getSavedRecursive(r.path) ?? r.recursive;
       setRecursive(rec);
       void load(r.path, rec);
     },
-    [load],
+    [load, home, folder],
   );
 
   const onFirstScreen = useCallback((count: number) => {
@@ -1148,6 +1156,18 @@ export default function App() {
       if (ingestSources !== null || panoDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
+      // Home page over an open folder: Enter continues with the first recent folder, Esc goes back.
+      if (home && folder) {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        if (e.key === "Enter" && recent.length > 0) {
+          e.preventDefault();
+          openRecent(recent[0]);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          setHome(false);
+        }
+        return;
+      }
       // ⌘E first editor, ⌘⌥E second editor. (⌘O is handled via the native File menu.)
       if ((e.metaKey || e.ctrlKey) && folder && e.key.toLowerCase() === "e") {
         e.preventDefault();
@@ -1296,7 +1316,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, spDialogDir, spRun?.minimized, spMarksLocked, notifySpMarksLocked]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, spDialogDir, spRun?.minimized, spMarksLocked, notifySpMarksLocked, home]);
 
   const entry = folder && selected !== null ? folder.entries[selected] : null;
   const sendableCount = folder ? filterSendableIndices(targets(sel), folder.entries).length : 0;
@@ -1311,11 +1331,13 @@ export default function App() {
         <span data-tauri-drag-region className="px-1 text-md font-semibold">
           Birdsville
         </span>
+        <IconButton icon={House} label={t("toolbar.home")} active={home || !folder} onClick={() => setHome(true)} />
         <SegmentedControl
           className="ml-4 w-72"
           value={view}
           onChange={(v) => {
             if (!folder) return;
+            setHome(false);
             if (v === "compare") return enterCompare();
             if (v === "loupe" && selected === null && items.length > 0) setSelected(items[0]);
             setView(v);
@@ -1627,7 +1649,7 @@ export default function App() {
           />
         }
         center={
-          folder && view === "compare" && cmp ? (
+          !home && folder && view === "compare" && cmp ? (
             <div className="flex h-full flex-col">
               <div className="min-h-0 flex-1">
                 <Compare
@@ -1691,7 +1713,7 @@ export default function App() {
                 />
               )}
             </div>
-          ) : folder ? (
+          ) : folder && !home ? (
             <GridPanel
               folder={folder}
               items={items}
@@ -1771,7 +1793,7 @@ export default function App() {
       />
       {settings.shortcutBar && (
         <ShortcutBar
-          view={!folder ? "empty" : view === "compare" && !cmp ? "loupe" : view}
+          view={!folder || home ? "empty" : view === "compare" && !cmp ? "loupe" : view}
           canCompare={photoItemsCount >= 2}
           hasItems={items.length > 0}
           hasRecent={recent.length > 0}

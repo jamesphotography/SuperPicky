@@ -3,6 +3,7 @@
     "name": "Birdsville"
   },
   "toolbar": {
+    "home": "Home",
     "openFolder": "Open Folder",
     "reload": "Reload",
     "subfolders": "Include subfolders",

@@ -3,6 +3,7 @@
     "name": "Birdsville"
   },
   "toolbar": {
+    "home": "主頁",
     "openFolder": "開啟資料夾",
     "reload": "重新載入",
     "subfolders": "包含子資料夾",
