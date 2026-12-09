@@ -198,7 +198,7 @@ fn build_header(width: u32, height: u32, meta: &DngMeta) -> io::Result<(Vec<u8>,
         [a, b].iter().filter_map(|s| s.as_deref()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
     };
     let joined = join(&meta.make, &meta.model);
-    let unique_model = if joined.is_empty() { "PhotoPicky Linear DNG".to_string() } else { joined };
+    let unique_model = if joined.is_empty() { "Birdsville Linear DNG".to_string() } else { joined };
 
     let color_matrix: [(i32, i32); 9] = [
         (32405, 10000), (-15371, 10000), (-4985, 10000),
