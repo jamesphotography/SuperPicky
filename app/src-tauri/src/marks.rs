@@ -14,6 +14,8 @@ use std::fs::{self, File};
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::SystemTime;
 
 use bv_xmp::{Marks, Update};
 use serde::{Deserialize, Serialize};
@@ -31,12 +33,51 @@ pub struct Mark {
     pub label: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    mtime: Option<SystemTime>,
+    len: u64,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = fs::metadata(path).ok()?;
+    Some(FileStamp { mtime: meta.modified().ok(), len: meta.len() })
+}
+
+fn find_sidecar(primary: &Path, known: Option<&Path>) -> Option<(PathBuf, FileStamp)> {
+    if let Some(p) = known
+        && let Some(st) = file_stamp(p)
+    {
+        return Some((p.to_path_buf(), st));
+    }
+    for ext in ["xmp", "XMP"] {
+        let cand = primary.with_extension(ext);
+        if let Some(st) = file_stamp(&cand) {
+            return Some((cand, st));
+        }
+    }
+    None
+}
+
+fn empty_mark() -> Mark {
+    Mark { rating: 0, flag: None, label: None }
+}
+
+struct RefreshGuard<'a>(&'a AtomicBool);
+impl Drop for RefreshGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// The current folder's sidecar paths, by entry index.
 #[derive(Default)]
 pub struct Store {
     folder: Mutex<Option<Folder>>,
     /// One write at a time: a read-merge-write must not interleave.
     write: Mutex<()>,
+    /// Prevents overlapping background refresh scans.
+    refreshing: AtomicBool,
 }
 
 struct Folder {
@@ -44,6 +85,9 @@ struct Folder {
     paths: Vec<PathBuf>,
     xmp: Vec<Option<PathBuf>>,
     orientations: Vec<Option<u16>>,
+    stamps: Vec<Option<FileStamp>>,
+    written: Vec<bool>,
+    loaded: bool,
 }
 
 fn is_jpeg(p: &Path) -> bool {
@@ -52,8 +96,19 @@ fn is_jpeg(p: &Path) -> bool {
 
 impl Store {
     pub fn set_folder(&self, generation: u64, paths: Vec<PathBuf>, xmp: Vec<Option<PathBuf>>) {
-        let orientations = vec![None; paths.len()];
-        *self.folder.lock().unwrap() = Some(Folder { generation, paths, xmp, orientations });
+        let len = paths.len();
+        let orientations = vec![None; len];
+        let stamps = vec![None; len];
+        let written = vec![false; len];
+        *self.folder.lock().unwrap() = Some(Folder {
+            generation,
+            paths,
+            xmp,
+            orientations,
+            stamps,
+            written,
+            loaded: false,
+        });
     }
 
     pub fn xmp_path(&self, generation: u64, idx: usize) -> Option<PathBuf> {
@@ -82,15 +137,27 @@ impl Store {
         let chunk = paths.len().div_ceil(threads).max(64);
         let mut out = vec![None; paths.len()];
         let mut oris = vec![None; paths.len()];
+        let mut stamps = vec![None; paths.len()];
         std::thread::scope(|sc| {
-            for (((ps, xs), slots), oslots) in paths
+            for ((((ps, xs), slots), oslots), sslots) in paths
                 .chunks(chunk)
                 .zip(xmp.chunks(chunk))
                 .zip(out.chunks_mut(chunk))
                 .zip(oris.chunks_mut(chunk))
+                .zip(stamps.chunks_mut(chunk))
             {
                 sc.spawn(move || {
-                    for (((p, x), slot), oslot) in ps.iter().zip(xs).zip(slots).zip(oslots) {
+                    for ((((p, x), slot), oslot), sslot) in
+                        ps.iter().zip(xs).zip(slots).zip(oslots).zip(sslots)
+                    {
+                        if crate::scanner::is_video_path(p) {
+                            continue;
+                        }
+                        *sslot = if is_jpeg(p) {
+                            file_stamp(p)
+                        } else {
+                            x.as_deref().and_then(file_stamp)
+                        };
                         if let Some(m) = read_marks(p, x.as_deref()) {
                             *oslot = m.orientation;
                             *slot = Some(to_mark(&m));
@@ -106,8 +173,104 @@ impl Store {
                     *dst = src;
                 }
             }
+            for ((dst, was_written), src) in f.stamps.iter_mut().zip(f.written.iter()).zip(stamps) {
+                if !*was_written {
+                    *dst = src;
+                }
+            }
+            f.loaded = true;
         }
         Some(out)
+    }
+
+    /// Stats each entry's XMP source (sidecar for RAW, file itself for standalone JPEG)
+    /// and re-reads only entries whose mtime or size changed since last load/write.
+    pub fn refresh_changed(&self, generation: u64) -> Vec<(u32, Mark)> {
+        if self.refreshing.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            return Vec::new();
+        }
+        let _guard = RefreshGuard(&self.refreshing);
+
+        // Wait for any in-flight write to complete before snapshotting stamps.
+        let (paths, xmp, old_stamps) = {
+            let _w = self.write.lock().unwrap();
+            let f = self.folder.lock().unwrap();
+            let Some(f) = f.as_ref().filter(|f| f.generation == generation && f.loaded) else {
+                return Vec::new();
+            };
+            (f.paths.clone(), f.xmp.clone(), f.stamps.clone())
+        };
+
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
+        let chunk = paths.len().div_ceil(threads).max(64);
+        type ChangeItem = (usize, Mark, Option<PathBuf>, Option<FileStamp>, Option<FileStamp>, Option<u16>);
+        let mut per_chunk: Vec<Vec<ChangeItem>> = vec![Vec::new(); paths.len().div_ceil(chunk)];
+
+        std::thread::scope(|sc| {
+            for (chunk_idx, (((ps, xs), old_ss), out)) in paths
+                .chunks(chunk)
+                .zip(xmp.chunks(chunk))
+                .zip(old_stamps.chunks(chunk))
+                .zip(per_chunk.iter_mut())
+                .enumerate()
+            {
+                let base = chunk_idx * chunk;
+                sc.spawn(move || {
+                    for (offset, ((p, known_xmp), &old_stamp)) in
+                        ps.iter().zip(xs).zip(old_ss).enumerate()
+                    {
+                        if crate::scanner::is_video_path(p) {
+                            continue;
+                        }
+                        let (cur_xmp, cur_stamp) = if is_jpeg(p) {
+                            (known_xmp.clone(), file_stamp(p))
+                        } else {
+                            match find_sidecar(p, known_xmp.as_deref()) {
+                                Some((found, st)) => (Some(found), Some(st)),
+                                None => (None, None),
+                            }
+                        };
+                        if cur_stamp == old_stamp {
+                            continue;
+                        }
+                        let (mark, ori) = if cur_stamp.is_none() {
+                            (empty_mark(), None)
+                        } else {
+                            match read_marks(p, cur_xmp.as_deref()) {
+                                Some(m) => (to_mark(&m), m.orientation),
+                                None => (empty_mark(), None),
+                            }
+                        };
+                        out.push((base + offset, mark, cur_xmp, old_stamp, cur_stamp, ori));
+                    }
+                });
+            }
+        });
+
+        let mut changed = Vec::new();
+        let _w = self.write.lock().unwrap();
+        let mut f = self.folder.lock().unwrap();
+        if let Some(f) = f.as_mut().filter(|f| f.generation == generation) {
+            for chunk_items in per_chunk {
+                for (idx, mark, cur_xmp, old_stamp, cur_stamp, ori) in chunk_items {
+                    // Skip if Birdsville wrote to this entry while we were scanning.
+                    if f.stamps.get(idx).copied().flatten() != old_stamp {
+                        continue;
+                    }
+                    if let Some(slot) = f.xmp.get_mut(idx) {
+                        *slot = cur_xmp;
+                    }
+                    if let Some(slot) = f.stamps.get_mut(idx) {
+                        *slot = cur_stamp;
+                    }
+                    if let Some(slot) = f.orientations.get_mut(idx) {
+                        *slot = ori;
+                    }
+                    changed.push((idx as u32, mark));
+                }
+            }
+        }
+        changed
     }
 
     /// Rotates one entry by `delta_cw` (+1 = 90° CW, -1 = 90° CCW), persisting `tiff:Orientation` in XMP.
@@ -121,6 +284,9 @@ impl Store {
                 f.orientations.get(index).copied().flatten(),
             )
         };
+        if crate::scanner::is_video_path(&path) {
+            return Ok(1);
+        }
         let _w = self.write.lock().unwrap();
         let existing_marks = read_marks(&path, xmp.as_deref()).unwrap_or_default();
         let base_ori = cur_override
@@ -133,25 +299,38 @@ impl Store {
         let mark = to_mark(&existing_marks);
         if is_jpeg(&path) {
             save_embedded_with_orientation(&path, &mark, Some(next_ori)).map_err(err)?;
-        } else {
-            let sidecar = xmp.unwrap_or_else(|| path.with_extension("xmp"));
-            save_sidecar_with_orientation(&sidecar, &mark, Some(next_ori)).map_err(err)?;
+            let new_stamp = file_stamp(&path);
             let mut f = self.folder.lock().unwrap();
             if let Some(f) = f.as_mut().filter(|f| f.generation == generation) {
-                if let Some(slot) = f.xmp.get_mut(index) {
-                    *slot = Some(sidecar);
-                }
                 if let Some(oslot) = f.orientations.get_mut(index) {
                     *oslot = Some(next_ori);
+                }
+                if let Some(sslot) = f.stamps.get_mut(index) {
+                    *sslot = new_stamp;
+                }
+                if let Some(wslot) = f.written.get_mut(index) {
+                    *wslot = true;
                 }
             }
             return Ok(next_ori);
         }
+        let sidecar = xmp.unwrap_or_else(|| path.with_extension("xmp"));
+        save_sidecar_with_orientation(&sidecar, &mark, Some(next_ori)).map_err(err)?;
+        let new_stamp = file_stamp(&sidecar);
         let mut f = self.folder.lock().unwrap();
-        if let Some(f) = f.as_mut().filter(|f| f.generation == generation)
-            && let Some(oslot) = f.orientations.get_mut(index)
-        {
-            *oslot = Some(next_ori);
+        if let Some(f) = f.as_mut().filter(|f| f.generation == generation) {
+            if let Some(slot) = f.xmp.get_mut(index) {
+                *slot = Some(sidecar);
+            }
+            if let Some(oslot) = f.orientations.get_mut(index) {
+                *oslot = Some(next_ori);
+            }
+            if let Some(sslot) = f.stamps.get_mut(index) {
+                *sslot = new_stamp;
+            }
+            if let Some(wslot) = f.written.get_mut(index) {
+                *wslot = true;
+            }
         }
         Ok(next_ori)
     }
@@ -162,18 +341,39 @@ impl Store {
             let f = f.as_ref().filter(|f| f.generation == generation).ok_or("folder changed")?;
             (f.paths.get(index).cloned().ok_or("bad index")?, f.xmp.get(index).cloned().flatten())
         };
+        if crate::scanner::is_video_path(&path) {
+            return Ok(());
+        }
         let _w = self.write.lock().unwrap();
         let err = |e: std::io::Error| format!("{}: {e}", path.display());
         if is_jpeg(&path) {
-            return save_embedded(&path, mark).map_err(err);
+            save_embedded(&path, mark).map_err(err)?;
+            let new_stamp = file_stamp(&path);
+            let mut f = self.folder.lock().unwrap();
+            if let Some(f) = f.as_mut().filter(|f| f.generation == generation) {
+                if let Some(sslot) = f.stamps.get_mut(index) {
+                    *sslot = new_stamp;
+                }
+                if let Some(wslot) = f.written.get_mut(index) {
+                    *wslot = true;
+                }
+            }
+            return Ok(());
         }
         let sidecar = xmp.unwrap_or_else(|| path.with_extension("xmp"));
         save_sidecar(&sidecar, mark).map_err(err)?;
+        let new_stamp = file_stamp(&sidecar);
         let mut f = self.folder.lock().unwrap();
-        if let Some(f) = f.as_mut().filter(|f| f.generation == generation)
-            && let Some(slot) = f.xmp.get_mut(index)
-        {
-            *slot = Some(sidecar);
+        if let Some(f) = f.as_mut().filter(|f| f.generation == generation) {
+            if let Some(slot) = f.xmp.get_mut(index) {
+                *slot = Some(sidecar);
+            }
+            if let Some(sslot) = f.stamps.get_mut(index) {
+                *sslot = new_stamp;
+            }
+            if let Some(wslot) = f.written.get_mut(index) {
+                *wslot = true;
+            }
         }
         Ok(())
     }
@@ -396,5 +596,81 @@ mod tests {
             vec![Some(mark(5, Some("pick"), Some("blue"))), Some(mark(3, Some("reject"), Some("purple")))]
         );
         eprintln!("outputs in {}", dir.display());
+    }
+
+    #[test]
+    fn refresh_detects_external_change() {
+        let dir = std::env::temp_dir().join(format!("bv-marks-ext-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let nef = dir.join("a.NEF");
+        let xmp = dir.join("a.xmp");
+        fs::write(&nef, b"raw").unwrap();
+        let initial = bv_xmp::merge(None, &Update { rating: 2, pick: 0, label: None, orientation: None }).unwrap();
+        fs::write(&xmp, &initial).unwrap();
+
+        let s = Store::default();
+        s.set_folder(1, vec![nef.clone()], vec![Some(xmp.clone())]);
+        assert_eq!(s.load(1).unwrap(), vec![Some(mark(2, None, None))]);
+        assert!(s.refresh_changed(1).is_empty());
+
+        // Simulate external Lightroom edit: rating=4, pick=1, mtime +2s.
+        let updated = bv_xmp::merge(Some(&initial), &Update { rating: 4, pick: 1, label: None, orientation: None }).unwrap();
+        fs::write(&xmp, &updated).unwrap();
+        let future = SystemTime::now() + std::time::Duration::from_secs(2);
+        File::options().write(true).open(&xmp).unwrap().set_modified(future).unwrap();
+
+        let changed = s.refresh_changed(1);
+        assert_eq!(changed, vec![(0, mark(4, Some("pick"), None))]);
+        // Second refresh without further external edits returns empty.
+        assert!(s.refresh_changed(1).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refresh_ignores_own_write() {
+        let dir = std::env::temp_dir().join(format!("bv-marks-own-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let nef = dir.join("a.NEF");
+        let jpg = dir.join("b.JPG");
+        fs::write(&nef, b"raw").unwrap();
+        fs::write(&jpg, [0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xDA, 0, 2, 1, 2, 0xFF, 0xD9]).unwrap();
+
+        let s = Store::default();
+        s.set_folder(2, vec![nef.clone(), jpg.clone()], vec![None, None]);
+        assert_eq!(s.load(2).unwrap(), vec![None, None]);
+
+        s.save(2, 0, &mark(3, Some("pick"), None)).unwrap();
+        s.save(2, 1, &mark(5, None, Some("red"))).unwrap();
+        assert!(s.refresh_changed(2).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refresh_handles_new_and_deleted_sidecar() {
+        let dir = std::env::temp_dir().join(format!("bv-marks-newdel-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let nef = dir.join("a.NEF");
+        let xmp = dir.join("a.xmp");
+        fs::write(&nef, b"raw").unwrap();
+
+        let s = Store::default();
+        s.set_folder(3, vec![nef.clone()], vec![None]);
+        assert_eq!(s.load(3).unwrap(), vec![None]);
+        assert!(s.refresh_changed(3).is_empty());
+
+        // External app creates a brand-new sidecar.
+        let xml = bv_xmp::merge(None, &Update { rating: 5, pick: 1, label: Some("Green".into()), orientation: None }).unwrap();
+        fs::write(&xmp, &xml).unwrap();
+        assert_eq!(s.refresh_changed(3), vec![(0, mark(5, Some("pick"), Some("green")))]);
+        assert!(s.refresh_changed(3).is_empty());
+
+        // External app deletes the sidecar.
+        fs::remove_file(&xmp).unwrap();
+        assert_eq!(s.refresh_changed(3), vec![(0, mark(0, None, None))]);
+        assert!(s.refresh_changed(3).is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

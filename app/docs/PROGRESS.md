@@ -1,7 +1,7 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-08（M2-B + 6 项增强功能的 Claude 审核修复任务 1–11 已全部完成，待用户手动试用确认后 commit）
+> 最后更新：2026-12-09（批次 1 SuperPicky 接入 `5caf8a1`；批次 2 按拍摄时间排序 + 外部 XMP 自动重读、批次 3 视频进网格、Q-ReAlign 美学打分、旋转竖拍单张视图修复已一并提交）
 
 ---
 
@@ -275,7 +275,10 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
 
 ## 下一步
 
-- **当前**：M2-B 与审核修复已提交（`20a8665`）。开发顺序见 [docs/superpowers/plans/2026-12-09-roadmap.md](superpowers/plans/2026-12-09-roadmap.md)：① SuperPicky 接入（最优先，SuperPicky 仓库加 `--cli` + `--jsonl`，Birdsville 加运行器）→ ② 按时间排序 + 外部 XMP 重读 → ③ 视频进网格 → ④ 导卡重命名模板 → ⑤ CR3/RAF EXIF → ⑥ 磁盘缓存。
+- **当前**：批次 1–3 与 Q-ReAlign 美学打分（设计见 `docs/superpowers/specs/2026-12-09-qrealign-aesthetics-design.md`）均已提交。
+- 修复（2026-12-09）：XMP 旋转成竖拍后单张视图默认仍按横图布局——`file_info` 现在优先返回 XMP 的 `tiff:Orientation`；`preview://` 的 "no preview" 占位响应加 `Cache-Control: no-store`，NAS 偶发读失败不再被 WebView 按 URL 缓存成永久无预览（`Z8A_9642.NEF` 案例；偶发失败的根因未定位，若再出现考虑给 NAS 读取加重试）。
+- **待讨论**：接片（全景拼接）插件——直接调用 Hugin 命令行工具链（不经 PhotoPicky），参考 PhotoPicky 已有界面。
+- **按路线图后续顺序**（见 [docs/superpowers/plans/2026-12-09-roadmap.md](superpowers/plans/2026-12-09-roadmap.md)）：④ 导卡重命名模板 + 预设元数据（开工前由 Claude 另写方案）→ ⑤ CR3/RAF EXIF（`2026-12-09-m2c.md` 任务 4）→ ⑥ 缩略图磁盘缓存 + SQLite。
 - **后续（M2-C）**：网格显示视频占位图标 + 双击系统播放器打开、XnView 式可切换布局。
 
 原定的缩略图磁盘缓存：目标主要是 NAS：再次打开同一文件夹直接出图，单张视图翻页省掉每张约 500 ms 的解析（顺带缓存内嵌预览的位置和 EXIF）。设计见 Design.md §5；实测缩略图平均 22 KB/张。开工前先和用户确认：只缓存浏览过的文件夹，还是也支持对指定目录在后台预热。
@@ -290,7 +293,8 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
 ## 以后再做
 
 - 单张视图：放大倍率选择（1:2、2:1 等）、滚轮缩放、富士/奥巴 100% 用 LibRaw 解码（决定 4）。
-- M1：磁盘缓存 + SQLite、CR3/RAF 的 EXIF、目录树里的收藏夹和存储卡区块、对比视图（C）、XnView 式布局、外部软件修改 XMP 后自动重读、相机机内评分（NEF 内嵌 XMP 的 Rating）。
+- M1：磁盘缓存 + SQLite、CR3/RAF 的 EXIF、目录树里的收藏夹和存储卡区块、对比视图（C）、XnView 式布局、相机机内评分（NEF 内嵌 XMP 的 Rating）。
+- 按拍摄时间排序的已知偏差：当前用 `Entry.mtime` 实现零额外 IO 排序，若原片曾被外部软件改写导致 mtime 变化，排序会随之变化（改 XMP 不影响）；后续磁盘缓存建立后可按 EXIF `DateTimeOriginal` 精排。
 - M0 第 3 步剩余压力测试：
   1. 冷缓存 / 慢存储（读卡器，或请用户 `sudo purge` 后测）。
   2. 混合格式：raw.pixls 样片和 NEF 混在**副本**文件夹里；确认 `-Fill.dng` 显示 "no preview"。

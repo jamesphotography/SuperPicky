@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Flag as FlagIcon, X } from "lucide-react";
+import { ExternalLink, Flag as FlagIcon, X } from "lucide-react";
 import clsx from "clsx";
 import { fileInfo, imageVersion, previewUrl, setPreviewWanted, setVisible, thumbUrl, type Entry, type FocusInfo } from "./api";
 import { FocusOverlay } from "./FocusOverlay";
@@ -287,12 +287,15 @@ interface Props {
   showFocusPoint: boolean;
   /** Bumped when an entry is rotated so Frame and focus point reload. */
   rotVersion?: number;
+  /** Opens a video entry with the OS default player. */
+  onOpenVideo?: (idx: number) => void;
 }
 
-export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, onContext, showFocusPoint, rotVersion = 0 }: Props) {
+export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, onContext, showFocusPoint, rotVersion = 0, onOpenVideo }: Props) {
   const { t } = useTranslation();
   const idx = pos >= 0 ? items[pos] : null;
-  const focus = useFocusPoint(generation, idx, showFocusPoint, rotVersion);
+  const isVideo = idx !== null && !!entries[idx]?.isVideo;
+  const focus = useFocusPoint(generation, isVideo ? null : idx, showFocusPoint && !isVideo, rotVersion);
   const hoverRef = useRef<Center | null>(null);
   const focusRef = useRef<FocusInfo | null>(null);
   focusRef.current = focus;
@@ -316,10 +319,11 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
     if (idx === null) return;
     const near = PREFETCH.map((d) => items[pos + d]).filter((i): i is number => i !== undefined);
     const all = [idx, ...near];
-    void setPreviewWanted(generation, all);
+    const photoWanted = all.filter((i) => !entries[i]?.isVideo);
+    if (photoWanted.length > 0) void setPreviewWanted(generation, photoWanted);
     if (ownsThumbRange) void setVisible(generation, Math.min(...all), Math.max(...all));
-    if (showFocusPoint) prefetchFocus(generation, near.slice(0, 2));
-  }, [generation, items, pos, idx, ownsThumbRange, showFocusPoint]);
+    if (showFocusPoint) prefetchFocus(generation, near.filter((i) => !entries[i]?.isVideo).slice(0, 2));
+  }, [generation, entries, items, pos, idx, ownsThumbRange, showFocusPoint]);
 
   const onScreenLoaded = useCallback(
     (shown: number, size: number) => {
@@ -328,11 +332,11 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
       // Prefetch screen previews of neighbours after the current image is on screen.
       prefetched.current = warm(
         PREFETCH.map((d) => items[pos + d])
-          .filter((i): i is number => i !== undefined)
+          .filter((i): i is number => i !== undefined && !entries[i]?.isVideo)
           .map((i) => previewUrl(generation, i, size)),
       );
     },
-    [generation, items, pos, idx, onShown],
+    [generation, entries, items, pos, idx, onShown],
   );
 
   const onFullLoaded = useCallback(
@@ -341,13 +345,52 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
       // Only warm the next photo's full-res layer (in the current navigation direction)
       // AFTER the current photo's full-res is displayed.
       const next = items[pos + dirRef.current];
-      prefetchedFull.current = next !== undefined ? warm([previewUrl(generation, next, 0)]) : [];
+      prefetchedFull.current = next !== undefined && !entries[next]?.isVideo ? warm([previewUrl(generation, next, 0)]) : [];
     },
-    [generation, items, pos, idx, zoom],
+    [generation, entries, items, pos, idx, zoom],
   );
 
   if (idx === null) {
     return <div className="flex h-full items-center justify-center text-sm text-text-tertiary">{t("info.none")}</div>;
+  }
+  if (isVideo) {
+    return (
+      <div
+        className="relative flex h-full w-full flex-col items-center justify-center gap-4 bg-bg-primary select-none"
+        onContextMenu={
+          onContext
+            ? (e) => {
+                e.preventDefault();
+                onContext(idx, e.clientX, e.clientY);
+              }
+            : undefined
+        }
+      >
+        <img
+          src={thumbUrl(generation, idx, 0)}
+          alt=""
+          draggable={false}
+          className="max-h-[45%] max-w-[60%] rounded-lg shadow-lg"
+        />
+        <div className="flex flex-col items-center gap-2">
+          <span className="text-sm font-medium text-text-primary">{fileName(entries[idx])}</span>
+          {onOpenVideo && (
+            <button
+              type="button"
+              onClick={() => onOpenVideo(idx)}
+              className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-bg-primary transition-opacity hover:opacity-90"
+            >
+              <ExternalLink size={13} />
+              <span>{t("video.openExternal")}</span>
+            </button>
+          )}
+        </div>
+        <div className="tabular pointer-events-none absolute bottom-2.5 left-2.5 flex items-center gap-2 rounded-md bg-black/55 px-2.5 py-1 text-xs text-white/90">
+          <span>{fileName(entries[idx])}</span>
+          <span className="text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>
+        </div>
+      </div>
+    );
   }
   return (
     <Viewer

@@ -52,6 +52,8 @@ pub struct FolderNode {
     pub counted: bool,
     /// True when `.superpicky/report.db` exists directly inside this folder.
     pub has_superpicky: bool,
+    /// `"done"` / `"partial"` when `.birdsville/aesthetics.db` exists directly inside this folder.
+    pub aesthetics_status: Option<String>,
 }
 
 /// Dot names, plus whatever the OS marks hidden (macOS `chflags hidden`,
@@ -208,6 +210,7 @@ fn light_node(path: &Path, kind: Option<Kind>) -> FolderNode {
         count_capped: false,
         counted: false,
         has_superpicky: false,
+        aesthetics_status: None,
     }
 }
 
@@ -218,12 +221,20 @@ fn node(path: &Path, kind: Option<Kind>, show_hidden: bool) -> FolderNode {
     let mut seen = 0u32;
     let mut count_capped = false;
     let mut has_superpicky = false;
+    let mut aesthetics_status = None;
     if let Ok(rd) = std::fs::read_dir(path) {
         for e in rd.flatten() {
             let fname = e.file_name();
             let fname = fname.to_string_lossy();
             if fname == ".superpicky" {
                 has_superpicky = e.path().join("report.db").is_file();
+                continue;
+            }
+            if fname == ".birdsville" {
+                let db = e.path().join("aesthetics.db");
+                if db.is_file() {
+                    aesthetics_status = crate::aesthetics::read_badge_status(&db);
+                }
                 continue;
             }
             seen += 1;
@@ -246,7 +257,7 @@ fn node(path: &Path, kind: Option<Kind>, show_hidden: bool) -> FolderNode {
             }
         }
     }
-    FolderNode { name, path: path.to_string_lossy().into_owned(), kind, has_children, image_count, count_capped, counted: true, has_superpicky }
+    FolderNode { name, path: path.to_string_lossy().into_owned(), kind, has_children, image_count, count_capped, counted: true, has_superpicky, aesthetics_status }
 }
 
 #[cfg(target_os = "macos")]

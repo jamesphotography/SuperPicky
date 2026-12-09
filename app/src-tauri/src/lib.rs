@@ -1,3 +1,5 @@
+mod aesthetics;
+mod aesthetics_run;
 mod drives;
 mod editors;
 mod fileops;
@@ -74,6 +76,18 @@ async fn save_mark(generation: u64, index: u32, mark: marks::Mark, store: State<
     tauri::async_runtime::spawn_blocking(move || store.save(generation, index as usize, &mark))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Re-reads XMP for entries whose sidecar (or standalone JPEG) changed on disk.
+#[tauri::command]
+async fn marks_refresh_changed(
+    generation: u64,
+    store: State<'_, Arc<marks::Store>>,
+) -> Result<Vec<(u32, marks::Mark)>, String> {
+    let store = Arc::clone(&store);
+    tauri::async_runtime::spawn_blocking(move || store.refresh_changed(generation))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// The grid reports which item indices are mounted (including overscan).
@@ -160,6 +174,28 @@ struct FileInfo {
 #[tauri::command]
 async fn file_info(generation: u64, index: u32, thumbs: State<'_, Arc<Thumbs>>) -> Result<FileInfo, String> {
     let path = thumbs.path(generation, index).ok_or("stale")?;
+    if scanner::is_video_path(&path) {
+        return Ok(FileInfo {
+            path: path.to_string_lossy().into_owned(),
+            width: None,
+            height: None,
+            orientation: None,
+            make: None,
+            model: None,
+            lens: None,
+            exposure: None,
+            f_number: None,
+            focal_length: None,
+            iso: None,
+            taken: None,
+            gps_lat: None,
+            gps_lon: None,
+            gps_alt: None,
+        });
+    }
+    // A non-destructive XMP rotation overrides the camera's orientation, so the
+    // loupe lays out a rotated-to-portrait photo as portrait from the start.
+    let xmp_orientation = thumbs.orientation(generation, index);
     tauri::async_runtime::spawn_blocking(move || {
         let raw = bv_preview::RawFile::open(&path).map_err(|e| e.to_string())?;
         let info = raw.info();
@@ -170,7 +206,7 @@ async fn file_info(generation: u64, index: u32, thumbs: State<'_, Arc<Thumbs>>) 
             path: path.to_string_lossy().into_owned(),
             width: largest.map(|i| i.width),
             height: largest.map(|i| i.height),
-            orientation: info.orientation,
+            orientation: xmp_orientation.or(info.orientation),
             make: m.make,
             model: m.model,
             lens: m.lens,
@@ -469,6 +505,14 @@ async fn reveal(path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn open_default(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || editors::open_default(std::path::Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
 fn percent_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -556,6 +600,20 @@ async fn rotate_entries(
 #[tauri::command]
 async fn load_superpicky(root: String, rels: Vec<String>) -> Result<Option<superpicky::SuperPickyFolder>, String> {
     tauri::async_runtime::spawn_blocking(move || superpicky::load_for_folder(std::path::Path::new(&root), &rels))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn load_aesthetics(root: String, rels: Vec<String>) -> Result<Option<aesthetics::AestheticsFolder>, String> {
+    tauri::async_runtime::spawn_blocking(move || aesthetics::load_for_folder(std::path::Path::new(&root), &rels))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn aesthetics_folder_status(dir: String) -> Result<aesthetics::FolderAestheticsStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || aesthetics::folder_status(std::path::Path::new(&dir)))
         .await
         .map_err(|e| e.to_string())
 }
@@ -994,6 +1052,54 @@ fn superpicky_cancel(runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>) -
     runner.cancel()
 }
 
+#[tauri::command]
+async fn aesthetics_probe(
+    dir: String,
+    recursive: bool,
+    config: Option<aesthetics_run::AestheticsConfig>,
+) -> Result<aesthetics_run::AestheticsProbeResult, String> {
+    let cfg = aesthetics_run::resolve_config(config);
+    tauri::async_runtime::spawn_blocking(move || {
+        aesthetics_run::probe(&cfg, std::path::Path::new(&dir), recursive)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn aesthetics_start(
+    dir: String,
+    options: aesthetics_run::AestheticsRunOptions,
+    config: Option<aesthetics_run::AestheticsConfig>,
+    app: AppHandle,
+    runner: State<'_, Arc<aesthetics_run::AestheticsRunner>>,
+) -> Result<aesthetics_run::AestheticsRunOutcome, String> {
+    let cfg = aesthetics_run::resolve_config(config);
+    let runner = Arc::clone(&runner);
+    tauri::async_runtime::spawn_blocking(move || {
+        runner.run(&cfg, std::path::Path::new(&dir), &options, |ev| {
+            let _ = app.emit("aesthetics-progress", ev);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn aesthetics_cancel(runner: State<'_, Arc<aesthetics_run::AestheticsRunner>>) -> bool {
+    runner.cancel()
+}
+
+#[tauri::command]
+async fn aesthetics_unload_model(
+    config: Option<aesthetics_run::AestheticsConfig>,
+) -> Result<(), String> {
+    let cfg = aesthetics_run::resolve_config(config);
+    tauri::async_runtime::spawn_blocking(move || aesthetics_run::unload_configured_model(&cfg))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let marks_store = Arc::new(marks::Store::default());
@@ -1005,6 +1111,8 @@ pub fn run() {
     let thumbs_for_drives = Arc::clone(&thumbs);
     let sp_runner = Arc::new(superpicky_run::SuperPickyRunner::new());
     let sp_runner_exit = Arc::clone(&sp_runner);
+    let ae_runner = Arc::new(aesthetics_run::AestheticsRunner::new());
+    let ae_runner_exit = Arc::clone(&ae_runner);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -1016,6 +1124,7 @@ pub fn run() {
         .manage(Arc::new(FolderMoveState::default()))
         .manage(Arc::new(focus::FocusStore::new()))
         .manage(sp_runner)
+        .manage(ae_runner)
         .setup(move |app| {
             use tauri::Manager;
             app.manage(drives::Drives::new(app.handle().clone(), thumbs_for_drives));
@@ -1116,6 +1225,7 @@ pub fn run() {
             file_info,
             load_marks,
             save_mark,
+            marks_refresh_changed,
             set_preview_wanted,
             existing_dirs,
             drives_startup,
@@ -1131,10 +1241,13 @@ pub fn run() {
             batch_write_back,
             batch_discard,
             reveal,
+            open_default,
             open_in_maps,
             focus_point,
             rotate_entries,
             load_superpicky,
+            load_aesthetics,
+            aesthetics_folder_status,
             set_file_menu_enabled,
             set_file_menu_labels,
             folder_create,
@@ -1164,13 +1277,18 @@ pub fn run() {
             superpicky_folder_status,
             superpicky_reset,
             superpicky_start,
-            superpicky_cancel
+            superpicky_cancel,
+            aesthetics_probe,
+            aesthetics_start,
+            aesthetics_cancel,
+            aesthetics_unload_model
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(move |_app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 sp_runner_exit.cancel_on_exit();
+                ae_runner_exit.cancel_on_exit();
             }
         });
 }

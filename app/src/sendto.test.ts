@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { registerRoots } from "./drives";
-import { batchLabel, needsStaging } from "./sendto";
+import { batchLabel, filterSendableIndices, needsStaging } from "./sendto";
 import type { FolderNode } from "./api";
 
 const node = (path: string, kind: FolderNode["kind"]): FolderNode => ({
@@ -12,6 +12,7 @@ const node = (path: string, kind: FolderNode["kind"]): FolderNode => ({
   countCapped: false,
   counted: true,
   hasSuperpicky: false,
+  aestheticsStatus: null,
 });
 
 test("batchLabel formats date, time and folder name", () => {
@@ -32,4 +33,10 @@ test("needsStaging respects auto, always, never and unmeasured drives", () => {
 
   // auto: mixed batch with any slow/network photo -> whole batch staged
   expect(needsStaging(["/Users/me/Photos/a.nef", "/Volumes/NAS/2026/b.nef"], "auto")).toBe(true);
+});
+
+test("filterSendableIndices excludes videos", () => {
+  const entries = [{ isVideo: false }, { isVideo: true }, { isVideo: false }];
+  expect(filterSendableIndices([0, 1, 2], entries)).toEqual([0, 2]);
+  expect(filterSendableIndices([1], entries)).toEqual([]);
 });

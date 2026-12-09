@@ -20,6 +20,7 @@ const mkRoot = (path: string, kind: FolderNode["kind"]): FolderNode => ({
   countCapped: false,
   counted: true,
   hasSuperpicky: false,
+  aestheticsStatus: null,
 });
 
 const ROOTS: FolderNode[] = [

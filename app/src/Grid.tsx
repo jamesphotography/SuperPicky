@@ -1,8 +1,9 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Check, Crown, Feather, Flag as FlagIcon, X } from "lucide-react";
+import { Check, Crown, Feather, Film, Flag as FlagIcon, X } from "lucide-react";
 import clsx from "clsx";
-import { Entry, imageVersion, setVisible, thumbUrl, type SuperPickyRecord } from "./api";
+import { Entry, imageVersion, setVisible, thumbUrl, type AestheticsRecord, type SuperPickyRecord } from "./api";
 import { getMark, type Mark } from "./marks";
 import { pickModsOf, type PickMods } from "./selection";
 import { DRAG_MIME } from "./panels/FolderPanel";
@@ -43,6 +44,8 @@ interface GridProps {
   marksVersion: number;
   /** Optional SuperPicky records aligned to `entries`. */
   spRecords?: (SuperPickyRecord | null)[] | null;
+  /** Optional Q-ReAlign aesthetics records aligned to `entries`. */
+  aestheticsRecords?: (AestheticsRecord | null)[] | null;
   /** Called once per index the first time its thumbnail is shown. */
   onThumbLoaded: (idx: number) => void;
   /** Called on first layout of a folder with how many cells fill the viewport. */
@@ -146,6 +149,7 @@ export function Grid(props: GridProps) {
               checked={selection.size > 1 && selection.has(idx)}
               imgVer={imageVersion(generation, idx)}
               sp={props.spRecords?.[idx] ?? null}
+              ae={props.aestheticsRecords?.[idx] ?? null}
               dragIndices={selection.has(idx) ? [...selection].sort((a, b) => a - b) : [idx]}
               onPick={onPick}
               onContext={onContext}
@@ -175,6 +179,7 @@ interface ThumbProps {
   checked: boolean;
   imgVer: number;
   sp: SuperPickyRecord | null;
+  ae: AestheticsRecord | null;
   dragIndices: number[];
   onPick: (idx: number, mods: PickMods) => void;
   onContext: (idx: number, x: number, y: number) => void;
@@ -219,10 +224,13 @@ export function SelectTick({ small = false }: { small?: boolean }) {
   );
 }
 
-const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, checked, imgVer: _imgVer, sp, dragIndices, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
+const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, checked, imgVer: _imgVer, sp, ae, dragIndices, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
+  const { t } = useTranslation();
   const name = entry.rel.slice(entry.rel.lastIndexOf("/") + 1);
   const stem = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : name;
   const badge = [entry.ext, ...entry.sidecars].map((e) => e.toUpperCase()).join("+");
+  const iaa100 = ae ? Math.round(ae.iaaScore * 100) : null;
+  const iqa100 = ae ? Math.round(ae.iqaScore * 100) : null;
   return (
     <div className="grid-cell" style={{ width: size, height: size }} title={entry.rel}>
       <div
@@ -244,6 +252,17 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
           <ThumbImage generation={generation} idx={idx} onLoaded={onLoaded} />
         </div>
         {checked && <SelectTick />}
+        {entry.isVideo && (
+          <span
+            className={clsx(
+              "pointer-events-none absolute top-1.5 flex h-5 w-5 items-center justify-center rounded bg-black/65 text-white/90",
+              checked ? "left-7" : "left-1.5",
+            )}
+            aria-label="Video"
+          >
+            <Film size={11} />
+          </span>
+        )}
         {sp && (sp.picked || sp.isFlying || sp.focusStatus) && (
           <div className="pointer-events-none absolute top-1.5 right-1.5 flex items-center gap-1">
             {sp.picked && (
@@ -271,12 +290,28 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
             )}
           </div>
         )}
+        {ae && iaa100 !== null && iqa100 !== null && (
+          <div
+            className="pointer-events-none absolute right-1.5 bottom-[26px] flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white/90"
+            title={`${t("aesthetics.iaaLabel")}: ${(ae.iaaScore * 100).toFixed(1)} · ${t("aesthetics.iqaLabel")}: ${(ae.iqaScore * 100).toFixed(1)}`}
+          >
+            <span className={iaa100 >= 75 ? "font-semibold text-amber-300" : undefined}>
+              {t("aesthetics.gridIaaShort")} {iaa100}
+            </span>
+            <span className="text-white/40">·</span>
+            <span>
+              {t("aesthetics.gridIqaShort")} {iqa100}
+            </span>
+          </div>
+        )}
         <div className="grid-caption">
-          <span className="stars" aria-label={`${mark.rating} stars`}>
-            {"★".repeat(mark.rating)}
-            <span className="off">{"★".repeat(5 - mark.rating)}</span>
-          </span>
-          {mark.label && <span className={`label-dot label-${mark.label}`} />}
+          {!entry.isVideo && (
+            <span className="stars" aria-label={`${mark.rating} stars`}>
+              {"★".repeat(mark.rating)}
+              <span className="off">{"★".repeat(5 - mark.rating)}</span>
+            </span>
+          )}
+          {!entry.isVideo && mark.label && <span className={`label-dot label-${mark.label}`} />}
           <span className="name">{stem}</span>
           {entry.hasDop && (
             <span
@@ -287,8 +322,8 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
             </span>
           )}
           <span className="badge">{badge}</span>
-          {mark.flag === "pick" && <FlagIcon size={12} className="shrink-0 fill-pick text-pick" />}
-          {mark.flag === "reject" && <X size={13} strokeWidth={2.5} className="shrink-0 text-reject" />}
+          {!entry.isVideo && mark.flag === "pick" && <FlagIcon size={12} className="shrink-0 fill-pick text-pick" />}
+          {!entry.isVideo && mark.flag === "reject" && <X size={13} strokeWidth={2.5} className="shrink-0 text-reject" />}
         </div>
       </div>
     </div>

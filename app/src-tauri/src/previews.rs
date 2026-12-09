@@ -42,11 +42,13 @@ struct RawJob {
 
 enum Fail {
     NoPreview,
+    VideoSvg(Vec<u8>),
     Status(StatusCode),
 }
 
 enum FastResult {
     Ready(Vec<u8>),
+    VideoSvg(Vec<u8>),
     NeedsRawDecode { orientation: Option<u16> },
     Fail(Fail),
 }
@@ -161,6 +163,7 @@ impl Previews {
             r.respond(match &reply {
                 Ok(bytes) => jpeg(bytes.as_ref().clone()),
                 Err(Fail::NoPreview) => no_preview(),
+                Err(Fail::VideoSvg(bytes)) => svg(bytes.clone()),
                 Err(Fail::Status(code)) => status(*code),
             });
         }
@@ -283,6 +286,7 @@ impl Previews {
                 self.insert(key, Arc::clone(&bytes));
                 Some(Ok(bytes))
             }
+            FastResult::VideoSvg(bytes) => Some(Err(Fail::VideoSvg(bytes))),
             FastResult::NeedsRawDecode { orientation } => {
                 self.raw_stack.lock().unwrap().push(RawJob { key, path, orientation });
                 self.raw_ready.notify_one();
@@ -368,6 +372,9 @@ fn is_jpeg_ext(path: &Path) -> bool {
 
 /// Fast path: serves embedded JPEGs immediately or requests handoff to the dedicated `rawler` thread.
 fn make_fast(path: &Path, size: u32, orientation_override: Option<u16>) -> FastResult {
+    if crate::scanner::is_video_path(path) {
+        return FastResult::VideoSvg(crate::thumbs::video_placeholder_svg(path));
+    }
     let raw = match bv_preview::RawFile::open(path) {
         Ok(r) => r,
         Err(_) => {
@@ -440,10 +447,21 @@ fn jpeg(bytes: Vec<u8>) -> Response<Vec<u8>> {
         .unwrap()
 }
 
+fn svg(bytes: Vec<u8>) -> Response<Vec<u8>> {
+    Response::builder()
+        .header(header::CONTENT_TYPE, "image/svg+xml")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .body(bytes)
+        .unwrap()
+}
+
 /// A real image, so the front end can tell it apart from a cancel (which errors).
+/// `no-store`: a failure (e.g. a NAS read hiccup) must not stick to the URL in
+/// the WebView cache; coming back to the photo asks again.
 fn no_preview() -> Response<Vec<u8>> {
     Response::builder()
         .header(header::CONTENT_TYPE, "image/svg+xml")
+        .header(header::CACHE_CONTROL, "no-store")
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
         .body(NO_PREVIEW_SVG.as_bytes().to_vec())
         .unwrap()
@@ -460,7 +478,7 @@ fn status(code: StatusCode) -> Response<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_key;
+    use super::*;
 
     #[test]
     fn keys() {
@@ -469,5 +487,25 @@ mod tests {
         assert_eq!(parse_key("/3-17"), None);
         assert_eq!(parse_key("/3-17-99999"), None);
         assert_eq!(parse_key("/3-17-x"), None);
+    }
+
+    #[test]
+    fn video_never_enters_raw_decode() {
+        let dir = std::env::temp_dir().join(format!("bv-preview-vid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake_mov = dir.join("clip.MOV");
+        std::fs::write(&fake_mov, b"not a real video or raw").unwrap();
+        let res = make_fast(&fake_mov, 0, None);
+        let _ = std::fs::remove_dir_all(&dir);
+        match res {
+            FastResult::VideoSvg(bytes) => {
+                let text = String::from_utf8(bytes).unwrap();
+                assert!(text.contains("<svg") && text.contains("MOV"));
+            }
+            FastResult::NeedsRawDecode { .. } => panic!("video must never enter rawler"),
+            FastResult::Ready(_) => panic!("video should not decode as JPEG"),
+            FastResult::Fail(_) => panic!("video should return video SVG"),
+        }
     }
 }

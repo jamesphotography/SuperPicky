@@ -212,8 +212,8 @@ impl Thumbs {
 
         let t = Instant::now();
         let ori_override = self.marks.orientation(generation, idx as usize);
-        match make(&path, ori_override) {
-            Some(bytes) => {
+        match make_item(&path, ori_override) {
+            MakeItem::Jpeg(bytes) => {
                 let ms = t.elapsed().as_secs_f64() * 1000.0;
                 {
                     let mut s = self.stats.lock().unwrap();
@@ -223,7 +223,8 @@ impl Thumbs {
                 self.insert(key, bytes.clone());
                 jpeg(bytes)
             }
-            None => {
+            MakeItem::Svg(bytes) => svg(bytes),
+            MakeItem::NoPreview => {
                 self.stats.lock().unwrap().failed += 1;
                 no_preview()
             }
@@ -249,12 +250,54 @@ impl Thumbs {
     }
 }
 
-fn no_preview() -> Response<Vec<u8>> {
+fn svg(bytes: Vec<u8>) -> Response<Vec<u8>> {
     Response::builder()
         .header(header::CONTENT_TYPE, "image/svg+xml")
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-        .body(NO_PREVIEW_SVG.as_bytes().to_vec())
+        .body(bytes)
         .unwrap()
+}
+
+fn no_preview() -> Response<Vec<u8>> {
+    svg(NO_PREVIEW_SVG.as_bytes().to_vec())
+}
+
+/// Generates a dark-grey SVG placeholder with a play triangle and upper-case extension
+/// (e.g. `MOV`, `MP4`) without opening the video file.
+pub fn video_placeholder_svg(path: &Path) -> Vec<u8> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| {
+            e.chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .take(8)
+                .collect::<String>()
+                .to_ascii_uppercase()
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "VIDEO".to_string());
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200" viewBox="0 0 300 200"><rect width="300" height="200" fill="#1e2024"/><circle cx="150" cy="88" r="30" fill="#ffffff" fill-opacity="0.12" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2"/><polygon points="141,74 141,102 166,88" fill="#e5e7eb"/><text x="150" y="148" fill="#9ca3af" font-family="sans-serif" font-size="16" font-weight="600" letter-spacing="1.5" text-anchor="middle">{ext}</text></svg>"##
+    )
+    .into_bytes()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum MakeItem {
+    Jpeg(Vec<u8>),
+    Svg(Vec<u8>),
+    NoPreview,
+}
+
+fn make_item(path: &Path, orientation_override: Option<u16>) -> MakeItem {
+    if crate::scanner::is_video_path(path) {
+        return MakeItem::Svg(video_placeholder_svg(path));
+    }
+    match make(path, orientation_override) {
+        Some(bytes) => MakeItem::Jpeg(bytes),
+        None => MakeItem::NoPreview,
+    }
 }
 
 fn make(path: &Path, orientation_override: Option<u16>) -> Option<Vec<u8>> {
@@ -291,7 +334,7 @@ fn status(code: StatusCode) -> Response<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_key;
+    use super::*;
 
     #[test]
     fn keys() {
@@ -300,5 +343,25 @@ mod tests {
         assert_eq!(parse_key("/3"), None);
         assert_eq!(parse_key("/a-1"), None);
         assert_eq!(parse_key("/1-99999999999"), None);
+    }
+
+    #[test]
+    fn video_short_circuits_without_opening_file() {
+        let dir = std::env::temp_dir().join(format!("bv-thumb-vid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Even a real JPEG/NEF or garbage renamed to .mp4 must return the video SVG without decoding.
+        let fake_mp4 = dir.join("clip.mp4");
+        std::fs::write(&fake_mp4, [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F']).unwrap();
+        let res = make_item(&fake_mp4, None);
+        let _ = std::fs::remove_dir_all(&dir);
+        match res {
+            MakeItem::Svg(bytes) => {
+                let text = String::from_utf8(bytes).unwrap();
+                assert!(text.contains("<svg") && text.contains("MP4"));
+                assert!(!text.contains("no preview"));
+            }
+            other => panic!("expected video SVG placeholder, got {other:?}"),
+        }
     }
 }

@@ -84,6 +84,38 @@ pub fn reveal(_path: &Path) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "reveal is only implemented on macOS and Windows"))
 }
 
+/// Opens `path` with the OS default application (e.g. QuickTime / default video player).
+/// Always passes `path` via `Command::arg`, never via shell string interpolation.
+#[cfg(target_os = "macos")]
+pub fn open_default(path: &Path) -> io::Result<()> {
+    let status = Command::new("open").arg(path).status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("open exited with status {status}")))
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn open_default(path: &Path) -> io::Result<()> {
+    let status = Command::new("cmd").args(["/C", "start", ""]).arg(path).status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("start exited with status {status}")))
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub fn open_default(path: &Path) -> io::Result<()> {
+    let status = Command::new("xdg-open").arg(path).status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("xdg-open exited with status {status}")))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

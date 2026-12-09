@@ -53,6 +53,9 @@
     "fit": "Fit",
     "loadingHd": "Decoding full-res RAW…"
   },
+  "video": {
+    "openExternal": "Open in system player"
+  },
   "view": {
     "grid": "Grid",
     "loupe": "Loupe",
@@ -86,7 +89,17 @@
     "unflagged": "Unflagged only",
     "unflaggedShort": "Unflagged",
     "clear": "Clear",
-    "empty": "No photos match the filter"
+    "empty": "No photos match the filter",
+    "media": {
+      "all": "All",
+      "photos": "Photos",
+      "videos": "Videos"
+    }
+  },
+  "sort": {
+    "label": "Sort by",
+    "name": "Filename",
+    "time": "Capture time"
   },
   "status": {
     "position": "{{pos}} of {{total}}",
@@ -99,6 +112,10 @@
     "rejects_other": "{{count}} rejects",
     "selectedCount_one": "{{count}} selected",
     "selectedCount_other": "{{count}} selected"
+  },
+  "marks": {
+    "reloaded_one": "Reloaded 1 mark from disk",
+    "reloaded_other": "Reloaded {{count}} marks from disk"
   },
   "info": {
     "none": "No photo selected",
@@ -293,7 +310,7 @@
     "hasBird": "Bird",
     "noBird": "No bird",
     "sort": "Sort",
-    "sortName": "By filename",
+    "sortName": "Default sort",
     "sortSharpness": "Sharpness ↓",
     "sortAesthetic": "Aesthetic ↓",
     "sortRarity": "Rarity ↓",
@@ -477,5 +494,69 @@
     "retry": "Retry Failed",
     "cancel": "Cancel",
     "close": "Close"
+  },
+  "aesthetics": {
+    "gridBtn": "Aesthetics",
+    "folderMenu": "Run Aesthetics Scoring…",
+    "badgeDone": "Aesthetics scoring complete",
+    "badgePartial": "Partially scored (can resume)",
+    "gridIaaShort": "A",
+    "gridIqaShort": "Q",
+    "cardTitle": "Aesthetics (Q-ReAlign)",
+    "iaaLabel": "Aesthetics",
+    "iqaLabel": "Quality",
+    "levels": ["Excellent", "Good", "Fair", "Poor", "Bad"],
+    "sortLabel": "Aesthetics sort",
+    "sortNone": "Default order",
+    "sortIaa": "Aesthetics ↓",
+    "sortIqa": "Quality ↓",
+    "filterAll": "All aesthetics",
+    "filterGe65": "Aesthetics ≥ 65",
+    "filterGe70": "Aesthetics ≥ 70",
+    "filterGe75": "Aesthetics ≥ 75",
+    "filterGe80": "Aesthetics ≥ 80",
+    "filterUnscored": "Unscored only",
+    "dialogTitle": "Q-ReAlign Aesthetics & Quality Scoring",
+    "runningTitle": "Scoring Aesthetics…",
+    "doneTitle": "Aesthetics Scoring Complete",
+    "partialTitle": "Aesthetics Scoring Partially Complete",
+    "cancelledTitle": "Aesthetics Scoring Cancelled",
+    "failedTitle": "Aesthetics Scoring Failed",
+    "folder": "Target folder",
+    "probing": "Checking oMLX & cache…",
+    "omlxOffline": "Cannot reach oMLX server. Make sure local oMLX is running.",
+    "modelMissing": "Model {{model}} was not found in oMLX. Check Settings.",
+    "countsSummary": "{{pending}} to score · {{cached}} cached ({{total}} total across {{folders}} folder(s))",
+    "etaEstimate": "Estimated time: ~{{time}}",
+    "largeBatchWarn": "More than 200 photos queued. You can cancel anytime; completed photos stay saved.",
+    "optRecursive": "Include subfolders (up to 8 levels, saved per folder)",
+    "optForce": "Force re-score all (ignore cached scores)",
+    "otherModelsWarn": "These models are currently using memory and must be unloaded before loading {{target}}:",
+    "confirmUnloadOther": "Unload resident models before starting",
+    "rememberAutoUnload": "Auto-unload resident models next time",
+    "start": "Start Scoring",
+    "alreadyDoneHint": "All photos in this scope are already scored.",
+    "dbOnlyNote": "Scores are stored only in .birdsville/aesthetics.db (photos and XMP stay untouched). Model unloads automatically when done.",
+    "minimize": "Minimize",
+    "cancel": "Cancel",
+    "cancelling": "Cancelling & unloading…",
+    "close": "Close",
+    "retry": "Retry Check",
+    "summary": "Scored {{scored}} · Cached {{skipped}} · Failed {{failed}}",
+    "unloadedOk": "Model unloaded and memory freed.",
+    "stage": {
+      "unloading_other": "Unloading resident model…",
+      "loading_model": "Loading scoring model…",
+      "scoring": "Scoring photos…",
+      "unloading_model": "Unloading model to free memory…"
+    },
+    "marksLocked": "Aesthetics scoring is running; wait until it finishes before modifying files.",
+    "settingsTitle": "Aesthetics (oMLX / Q-ReAlign)",
+    "settingsUrl": "oMLX Base URL",
+    "settingsModel": "Model ID",
+    "settingsAutoUnload": "Auto-unload other loaded models before scoring",
+    "unloadNow": "Unload Model Now",
+    "unloadingNow": "Unloading…",
+    "unloadNowOk": "Unload request sent to oMLX."
   }
 }

@@ -52,6 +52,9 @@
     "fit": "符合視窗",
     "loadingHd": "正在解碼高畫質原圖…"
   },
+  "video": {
+    "openExternal": "用系統播放器開啟"
+  },
   "view": {
     "grid": "格狀",
     "loupe": "單張",
@@ -83,7 +86,17 @@
     "unflagged": "只看未標記",
     "unflaggedShort": "未標記",
     "clear": "清除",
-    "empty": "沒有符合篩選條件的照片"
+    "empty": "沒有符合篩選條件的照片",
+    "media": {
+      "all": "全部",
+      "photos": "僅相片",
+      "videos": "僅影片"
+    }
+  },
+  "sort": {
+    "label": "排序方式",
+    "name": "按檔名",
+    "time": "按拍攝時間"
   },
   "status": {
     "position": "第 {{pos}} / {{total}} 張",
@@ -92,6 +105,9 @@
     "picks_other": "留用 {{count}}",
     "rejects_other": "排除 {{count}}",
     "selectedCount_other": "已選 {{count}} 張"
+  },
+  "marks": {
+    "reloaded_other": "已從磁碟重新載入 {{count}} 個標記"
   },
   "info": {
     "none": "未選取照片",
@@ -275,7 +291,7 @@
     "hasBird": "有鳥",
     "noBird": "無鳥",
     "sort": "排序",
-    "sortName": "按檔名",
+    "sortName": "預設排序",
     "sortSharpness": "按銳度降序",
     "sortAesthetic": "按美學降序",
     "sortRarity": "按罕見度降序",

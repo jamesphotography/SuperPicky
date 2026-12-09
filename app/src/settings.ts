@@ -26,6 +26,12 @@ export interface Settings {
   superpickyPrefixArgs: string[] | null;
   /** Remember last auto-identify (-i) toggle in the SuperPicky launch dialog. */
   superpickyAutoIdentify: boolean;
+  /** Local oMLX HTTP base URL for Q-ReAlign aesthetics scoring. */
+  omlxBaseUrl: string;
+  /** Target oMLX model ID for Q-ReAlign aesthetics scoring. */
+  aestheticsModelId: string;
+  /** Automatically unload other resident oMLX models before loading Q-ReAlign. */
+  aestheticsAutoUnloadOther: boolean;
 }
 
 const KEY = "bv.settings";
@@ -42,6 +48,9 @@ const DEFAULTS: Settings = {
   superpickyProgram: null,
   superpickyPrefixArgs: null,
   superpickyAutoIdentify: false,
+  omlxBaseUrl: "http://127.0.0.1:18432",
+  aestheticsModelId: "Q-ReAlign-Pro-9B-bf16",
+  aestheticsAutoUnloadOther: false,
 };
 
 function load(): Settings {

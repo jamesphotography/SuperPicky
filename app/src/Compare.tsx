@@ -51,11 +51,11 @@ export function Compare({ generation, entries, items, pair, active, onActivate, 
     return hoverRef.current ?? { x: 0.5, y: 0.5 };
   });
 
-  // The candidate is what moves: prefetch around it.
+  // The candidate is what moves: prefetch around it (skipping videos).
   const neighbours = useCallback(() => {
     const p = items.indexOf(b);
-    return [items[p + 1], items[p - 1]].filter((i): i is number => i !== undefined && i !== a);
-  }, [items, a, b]);
+    return [items[p + 1], items[p - 1]].filter((i): i is number => i !== undefined && i !== a && !entries[i]?.isVideo);
+  }, [items, entries, a, b]);
 
   useEffect(() => {
     const all = [a, b, ...neighbours()];

@@ -2,9 +2,11 @@ import { useTranslation } from "react-i18next";
 import { CheckCircle2, Crown, Feather, Flag as FlagIcon, Image, Inbox, Sparkles, X } from "lucide-react";
 import clsx from "clsx";
 import { Grid, type PickMods } from "../Grid";
-import type { Opened, SuperPickyFolder } from "../api";
+import type { AestheticsFolder, Opened, SuperPickyFolder } from "../api";
 import { toggleFolderCompleted, useCompletedFolders } from "../completedFolders";
 import { LABELS, type Label } from "../marks";
+import type { MediaFilter } from "../mediaFilter";
+import type { SortOrder } from "../sortOrder";
 import { Slider, Switch } from "../ui";
 
 export type FlagFilter = "all" | "pick" | "unflagged" | "reject";
@@ -35,16 +37,35 @@ export function isSpFiltering(s: SpFilter) {
   return s.species !== null || s.pickedOnly || s.flying !== "all" || s.focus !== "all" || s.bird !== "all";
 }
 
+export type AeSort = "none" | "iaa" | "iqa";
+
+export interface AestheticsFilter {
+  minIaa: number | null;
+  unscoredOnly: boolean;
+  sort: AeSort;
+}
+
+export const NO_AE_FILTER: AestheticsFilter = {
+  minIaa: null,
+  unscoredOnly: false,
+  sort: "none",
+};
+
+export function isAeFiltering(f: AestheticsFilter) {
+  return f.minIaa !== null || f.unscoredOnly;
+}
+
 export interface Filter {
   minRating: number;
   flag: FlagFilter;
   labels: Label[];
+  media: MediaFilter;
 }
 
-export const NO_FILTER: Filter = { minRating: 0, flag: "all", labels: [] };
+export const NO_FILTER: Filter = { minRating: 0, flag: "all", labels: [], media: "all" };
 
 export function isFiltering(f: Filter) {
-  return f.minRating > 0 || f.flag !== "all" || f.labels.length > 0;
+  return f.minRating > 0 || f.flag !== "all" || f.labels.length > 0 || f.media !== "all";
 }
 
 export interface Counts {
@@ -59,6 +80,8 @@ interface Props {
   counts: Counts;
   filter: Filter;
   onFilter: (f: Filter) => void;
+  sortOrder: SortOrder;
+  onSortOrder: (o: SortOrder) => void;
   recursive: boolean;
   onRecursive: (v: boolean) => void;
   cellSize: number;
@@ -86,6 +109,15 @@ interface Props {
   onRunSuperPicky?: () => void;
   spRunning?: boolean;
   spProgressPct?: number;
+  /** Q-ReAlign aesthetics results when `.birdsville/aesthetics.db` is detected. */
+  aesthetics?: AestheticsFolder | null;
+  aeFilter?: AestheticsFilter;
+  onAeFilter?: (f: AestheticsFilter) => void;
+  onRunAesthetics?: () => void;
+  aeRunning?: boolean;
+  aeProgressPct?: number;
+  /** Transient status-bar notice (e.g. externally reloaded XMP marks). */
+  statusNotice?: string | null;
 }
 
 export function GridPanel(p: Props) {
@@ -169,9 +201,44 @@ export function GridPanel(p: Props) {
             </span>
           </button>
         )}
+        {p.onRunAesthetics && (
+          <button
+            type="button"
+            onClick={p.onRunAesthetics}
+            className={clsx(
+              "flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors",
+              p.aeRunning
+                ? "bg-amber-500/25 text-amber-100 hover:bg-amber-500/35"
+                : "border border-border-color text-text-secondary hover:bg-surface hover:text-text-primary",
+            )}
+          >
+            <Sparkles size={12} className={p.aeRunning ? "animate-pulse text-amber-400" : "text-amber-400"} />
+            <span>
+              {p.aeRunning && p.aeProgressPct !== undefined
+                ? `${t("aesthetics.gridBtn")} ${p.aeProgressPct}%`
+                : t("aesthetics.gridBtn")}
+            </span>
+          </button>
+        )}
 
         <div className="ml-auto flex items-center gap-3 text-xs text-text-secondary">
           <span>{t("filter.title")}</span>
+          <div className="flex rounded-md bg-bg-primary p-0.5" role="group" aria-label={t("filter.media.all")}>
+            {(["all", "photos", "videos"] as MediaFilter[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                aria-pressed={filter.media === m}
+                onClick={() => onFilter({ ...filter, media: m })}
+                className={clsx(
+                  "flex h-6 items-center rounded-sm px-2 text-xs transition-colors",
+                  filter.media === m ? "bg-card-active text-text-primary" : "text-text-secondary hover:text-text-primary",
+                )}
+              >
+                {t(`filter.media.${m}`)}
+              </button>
+            ))}
+          </div>
           <div className="flex items-center" role="group" aria-label={t("filter.rating")}>
             {[1, 2, 3, 4, 5].map((n) => (
               <button
@@ -213,6 +280,19 @@ export function GridPanel(p: Props) {
               {t("filter.clear")}
             </button>
           )}
+          <select
+            value={p.sortOrder}
+            onChange={(e) => p.onSortOrder(e.target.value as SortOrder)}
+            aria-label={t("sort.label")}
+            title={t("sort.label")}
+            className={clsx(
+              "h-6 rounded bg-bg-primary px-1.5 text-xs text-text-primary outline-none ring-1 ring-border-color focus:ring-accent",
+              p.sp && p.spFilter && p.spFilter.sort !== "name" && "opacity-60",
+            )}
+          >
+            <option value="name">{t("sort.name")}</option>
+            <option value="time">{t("sort.time")}</option>
+          </select>
         </div>
       </div>
 
@@ -334,6 +414,72 @@ export function GridPanel(p: Props) {
         </div>
       )}
 
+      {p.aesthetics && p.aeFilter && p.onAeFilter && (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-border-color bg-bg-primary/40 px-3.5 py-1.5 text-xs text-text-secondary">
+          <span className="inline-flex items-center gap-1 font-semibold text-amber-400" title={p.aesthetics.dbPath}>
+            <Sparkles size={12} />
+            Q-ReAlign
+            <span className="tabular font-normal text-text-tertiary">({p.aesthetics.matched})</span>
+          </span>
+
+          <div className="flex rounded bg-bg-secondary p-0.5">
+            {[
+              { key: "all", label: t("aesthetics.filterAll"), min: null, unscored: false },
+              { key: "65", label: t("aesthetics.filterGe65"), min: 65, unscored: false },
+              { key: "70", label: t("aesthetics.filterGe70"), min: 70, unscored: false },
+              { key: "75", label: t("aesthetics.filterGe75"), min: 75, unscored: false },
+              { key: "80", label: t("aesthetics.filterGe80"), min: 80, unscored: false },
+              { key: "unscored", label: t("aesthetics.filterUnscored"), min: null, unscored: true },
+            ].map((opt) => {
+              const active =
+                p.aeFilter!.unscoredOnly === opt.unscored &&
+                p.aeFilter!.minIaa === opt.min;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() =>
+                    p.onAeFilter!({
+                      ...p.aeFilter!,
+                      minIaa: opt.min,
+                      unscoredOnly: opt.unscored,
+                    })
+                  }
+                  className={clsx(
+                    "h-5 rounded-sm px-1.5 text-[11px] transition-colors",
+                    active ? "bg-card-active text-text-primary" : "text-text-tertiary hover:text-text-primary",
+                  )}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="ml-auto flex items-center gap-2">
+            <select
+              value={p.aeFilter.sort}
+              onChange={(e) => p.onAeFilter!({ ...p.aeFilter!, sort: e.target.value as AeSort })}
+              aria-label={t("aesthetics.sortLabel")}
+              className="h-6 rounded bg-bg-secondary px-1.5 text-xs text-text-primary outline-none ring-1 ring-border-color focus:ring-accent"
+            >
+              <option value="none">{t("aesthetics.sortNone")}</option>
+              <option value="iaa">{t("aesthetics.sortIaa")}</option>
+              <option value="iqa">{t("aesthetics.sortIqa")}</option>
+            </select>
+            {isAeFiltering(p.aeFilter) && (
+              <button
+                type="button"
+                className="text-text-secondary underline-offset-2 hover:underline"
+                onClick={() => p.onAeFilter!({ ...NO_AE_FILTER, sort: p.aeFilter!.sort })}
+              >
+                {t("filter.clear")}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto [contain:strict]" ref={p.scrollRef}>
         <Grid
           generation={folder.generation}
@@ -350,6 +496,7 @@ export function GridPanel(p: Props) {
           onColumns={p.onColumns}
           marksVersion={p.marksVersion}
           spRecords={p.sp?.records ?? null}
+          aestheticsRecords={p.aesthetics?.records ?? null}
           onThumbLoaded={p.onThumbLoaded}
           onFirstScreen={p.onFirstScreen}
         />
@@ -368,6 +515,7 @@ export function GridPanel(p: Props) {
         <span>{t("status.rated", { count: p.counts.rated })}</span>
         <span className="text-pick">{t("status.picks", { count: p.counts.picks })}</span>
         <span className="text-reject">{t("status.rejects", { count: p.counts.rejects })}</span>
+        {p.statusNotice && <span className="text-emerald-400">{p.statusNotice}</span>}
         <Slider
           className="ml-auto w-32"
           label={t("toolbar.thumbSize")}

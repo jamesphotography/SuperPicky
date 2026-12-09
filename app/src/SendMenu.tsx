@@ -87,6 +87,7 @@ export function SendContextMenu({
   y,
   editors,
   count,
+  canSend = true,
   paths,
   activePath,
   onPick,
@@ -100,6 +101,8 @@ export function SendContextMenu({
   y: number;
   editors: Editor[];
   count: number;
+  /** False when the selection contains only videos (nothing sendable to photo editors). */
+  canSend?: boolean;
   /** Full paths of all selected photos (for Copy path). */
   paths: string[];
   /** Full path of the right-clicked / active photo (for Reveal). */
@@ -120,15 +123,20 @@ export function SendContextMenu({
     <ContextMenu x={x} y={y} onClose={onClose}>
       <div
         className="relative"
-        onMouseEnter={() => setSubOpen(true)}
+        onMouseEnter={() => canSend && setSubOpen(true)}
         onMouseLeave={() => setSubOpen(false)}
       >
         <button
           type="button"
-          onClick={() => setSubOpen((v) => !v)}
+          disabled={!canSend}
+          onClick={() => canSend && setSubOpen((v) => !v)}
           className={clsx(
-            "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary",
-            subOpen ? "bg-bg-tertiary" : "hover:bg-bg-tertiary",
+            "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm",
+            !canSend
+              ? "cursor-not-allowed text-text-tertiary opacity-50"
+              : subOpen
+                ? "bg-bg-tertiary text-text-primary"
+                : "text-text-primary hover:bg-bg-tertiary",
           )}
         >
           <span className="flex items-center gap-2">
@@ -137,7 +145,7 @@ export function SendContextMenu({
           </span>
           <ChevronRight size={14} className="text-text-tertiary" />
         </button>
-        {subOpen && (
+        {canSend && subOpen && (
           <div
             className={clsx(
               "absolute top-0 z-50",

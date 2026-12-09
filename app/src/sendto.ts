@@ -127,6 +127,17 @@ function joinPath(root: string, rel: string): string {
   return `${base}${sep}${rel}`;
 }
 
+/** Filters out videos so "Send to Editor" only sends still photos. */
+export function filterSendableIndices(
+  indices: readonly number[],
+  entries: readonly Pick<Entry, "isVideo">[],
+): number[] {
+  return indices.filter((i) => {
+    const e = entries[i];
+    return !!e && !e.isVideo;
+  });
+}
+
 /** Sends selected photos to `editor`. Returns the staging batch path if staged, or `null` if opened directly. */
 export async function sendTo(
   editor: Editor,
@@ -135,9 +146,10 @@ export async function sendTo(
   root: string,
   entries: Entry[],
 ): Promise<string | null> {
-  if (indices.length === 0) return null;
+  const sendable = filterSendableIndices(indices, entries);
+  if (sendable.length === 0) return null;
   ensureProgressListener();
-  const paths = indices.map((i) => entries[i]).filter(Boolean).map((e) => joinPath(root, e.rel));
+  const paths = sendable.map((i) => entries[i]).filter(Boolean).map((e) => joinPath(root, e.rel));
   const staged = needsStaging(paths, getSettings().stagingMode);
   const workspace = staged ? await resolveStagingDir() : "";
   const label = staged ? batchLabel(new Date(), root) : "";
@@ -146,7 +158,7 @@ export async function sendTo(
   try {
     const batchPath = await sendToEditor({
       generation,
-      indices,
+      indices: sendable,
       root,
       app: editor.path,
       editor: editor.name,

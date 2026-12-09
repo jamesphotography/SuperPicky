@@ -7,10 +7,14 @@ import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
 import {
   Opened,
+  aestheticsCancel,
+  aestheticsStart,
   bumpImageVersions,
   ingestEject,
   initialFolder,
+  loadAesthetics,
   loadSuperPicky,
+  openDefault,
   openFolder,
   pathsDeletePermanently,
   photosCopy,
@@ -26,6 +30,9 @@ import {
   superpickyReset,
   superpickyStart,
   thumbStats,
+  type AestheticsEvent,
+  type AestheticsFolder,
+  type AestheticsRunOptions,
   type ConflictPolicy,
   type Editor,
   type PartialTrashFailure,
@@ -36,11 +43,23 @@ import {
 import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
 import { getSettings, updateSettings, useSettings } from "./settings";
-import { flushMarks, getMark, LABELS, openMarks, setMarksErrorHandler, toggleLabel, updateMark, useMarksVersion } from "./marks";
+import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, setMarksErrorHandler, toggleLabel, updateMark, useMarksVersion } from "./marks";
 import { Button, ErrorBanner, IconButton, Popover, SegmentedControl, Switch } from "./ui";
 import { Workspace } from "./Workspace";
 import { FolderPanel } from "./panels/FolderPanel";
-import { GridPanel, NO_FILTER, NO_SP_FILTER, isSpFiltering, type Counts, type Filter, type SpFilter } from "./panels/GridPanel";
+import {
+  GridPanel,
+  NO_AE_FILTER,
+  NO_FILTER,
+  NO_SP_FILTER,
+  isAeFiltering,
+  isFiltering,
+  isSpFiltering,
+  type AestheticsFilter,
+  type Counts,
+  type Filter,
+  type SpFilter,
+} from "./panels/GridPanel";
 import { InfoPanel } from "./panels/InfoPanel";
 import { Loupe, type Zoom } from "./Loupe";
 import { Filmstrip } from "./Filmstrip";
@@ -54,7 +73,7 @@ import { all, contextPick, EMPTY, extendTo, onlyActive, prune, range, restorePos
 import type { PickMods } from "./Grid";
 import { RecentList, Welcome } from "./Welcome";
 import { within } from "./drives";
-import { formatBytes, initEditors, sendTo, useBatches, useSendProgress } from "./sendto";
+import { formatBytes, filterSendableIndices, initEditors, sendTo, useBatches, useSendProgress } from "./sendto";
 import { EditorMenuList, SendContextMenu } from "./SendMenu";
 import { EditorsSettings } from "./EditorsSettings";
 import { BatchesDialog } from "./Batches";
@@ -62,7 +81,10 @@ import { MoveCopyDialog, PermanentDeletePhotosDialog, TrashPhotosConfirm } from 
 import { replacePathPrefix } from "./favorites";
 import { invalidateFocus } from "./focus";
 import { SuperPickyDialog, applySuperPickyEvent, type SuperPickyRunState } from "./SuperPickyDialog";
+import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "./AestheticsDialog";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
+import { compareEntryIndices, loadSortOrder, saveSortOrder, type SortOrder } from "./sortOrder";
+import { matchesMedia } from "./mediaFilter";
 
 const IS_MAC = navigator.userAgent.includes("Mac");
 
@@ -83,8 +105,15 @@ export default function App() {
   const selected = sel.active;
   const setSelected = useCallback((idx: number | null) => setSel(idx === null ? EMPTY : single(idx)), []);
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
+  const [sortOrder, setSortOrderState] = useState<SortOrder>(() => loadSortOrder());
+  const setSortOrder = useCallback((order: SortOrder) => {
+    setSortOrderState(order);
+    saveSortOrder(order);
+  }, []);
   const [sp, setSp] = useState<SuperPickyFolder | null>(null);
   const [spFilter, setSpFilter] = useState<SpFilter>(NO_SP_FILTER);
+  const [aesthetics, setAesthetics] = useState<AestheticsFolder | null>(null);
+  const [aeFilter, setAeFilter] = useState<AestheticsFilter>(NO_AE_FILTER);
   const [panels, setPanels] = useState(true);
   const [view, setView] = useState<"grid" | "loupe" | "compare">("grid");
   /**
@@ -118,6 +147,33 @@ export default function App() {
   const [rotVersion, setRotVersion] = useState(0);
   useEffect(() => setMarksErrorHandler((detail) => setError(t("error.saveFailed", { detail }))), [t]);
   useEffect(() => {
+    const onFocus = () => {
+      const cur = folderRef.current;
+      if (!cur) return;
+      if (isPathUnderRunningSuperPicky(cur.root, spRunRef.current?.running ? spRunRef.current.dir : null)) return;
+      const now = Date.now();
+      if (now - lastMarksRefreshRef.current < 2000) return;
+      lastMarksRefreshRef.current = now;
+      void refreshChangedMarks(cur.generation)
+        .then((count) => {
+          if (count <= 0) return;
+          setMarksNotice(t("marks.reloaded", { count }));
+          if (marksNoticeTimerRef.current !== null) window.clearTimeout(marksNoticeTimerRef.current);
+          marksNoticeTimerRef.current = window.setTimeout(() => {
+            setMarksNotice(null);
+            marksNoticeTimerRef.current = null;
+          }, 4000);
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      if (marksNoticeTimerRef.current !== null) window.clearTimeout(marksNoticeTimerRef.current);
+    };
+  }, [t]);
+
+  useEffect(() => {
     void initEditors();
   }, []);
   const sendProgress = useSendProgress();
@@ -128,6 +184,10 @@ export default function App() {
   const [spRun, setSpRun] = useState<SuperPickyRunState | null>(null);
   const spRunRef = useRef<SuperPickyRunState | null>(null);
   spRunRef.current = spRun;
+  const [aeDialogDir, setAeDialogDir] = useState<string | null>(null);
+  const [aeRun, setAeRun] = useState<AestheticsRunState | null>(null);
+  const aeRunRef = useRef<AestheticsRunState | null>(null);
+  aeRunRef.current = aeRun;
   const folderRef = useRef<Opened | null>(null);
   folderRef.current = folder;
   const recursiveRef = useRef(recursive);
@@ -143,11 +203,16 @@ export default function App() {
     | null
   >(null);
   const [fileOpNotice, setFileOpNotice] = useState<string | null>(null);
+  const [marksNotice, setMarksNotice] = useState<string | null>(null);
+  const lastMarksRefreshRef = useRef(0);
+  const marksNoticeTimerRef = useRef<number | null>(null);
   const fileOpBusy = useRef(false);
   const pendingRestore = useRef<{ gen: number; pos: number } | null>(null);
   const [marksReadyGen, setMarksReadyGen] = useState(0);
   /** Generation whose SuperPicky lookup finished (found, absent or failed). */
   const [spReadyGen, setSpReadyGen] = useState(0);
+  /** Generation whose Q-ReAlign aesthetics lookup finished. */
+  const [aeReadyGen, setAeReadyGen] = useState(0);
 
   // First-screen bookkeeping lives in refs: thumbnails load hundreds of times a second.
   const openStart = useRef(0);
@@ -181,9 +246,15 @@ export default function App() {
         }
         setFolder(opened);
         setSp(null);
-        if (!opts?.refresh) setSpFilter(NO_SP_FILTER);
+        setAesthetics(null);
+        if (!opts?.refresh) {
+          setSpFilter(NO_SP_FILTER);
+          setAeFilter(NO_AE_FILTER);
+          setMarksNotice(null);
+        }
         const gen = opened.generation;
-        void loadSuperPicky(opened.root, opened.entries.map((e) => e.rel))
+        const rels = opened.entries.map((e) => e.rel);
+        void loadSuperPicky(opened.root, rels)
           .then((res) => {
             setFolder((cur) => {
               if (cur?.generation === gen) setSp(res);
@@ -192,6 +263,15 @@ export default function App() {
           })
           .catch(() => {})
           .finally(() => setSpReadyGen(gen));
+        void loadAesthetics(opened.root, rels)
+          .then((res) => {
+            setFolder((cur) => {
+              if (cur?.generation === gen) setAesthetics(res);
+              return cur;
+            });
+          })
+          .catch(() => {})
+          .finally(() => setAeReadyGen(gen));
         const marksStart = performance.now();
         openMarks(opened.generation)
           .then(() => {
@@ -353,19 +433,24 @@ export default function App() {
   const items = useMemo(() => {
     if (!folder) return [];
     const all = folder.entries.map((_, i) => i);
+    const hasFilter = isFiltering(filter);
     const useSp = !!sp && (isSpFiltering(spFilter) || spFilter.sort !== "name");
-    if (filter === NO_FILTER && !useSp) return all;
+    const useAe = !!aesthetics && (isAeFiltering(aeFilter) || aeFilter.sort !== "none");
+    if (!hasFilter && !useSp && !useAe && sortOrder === "name") return all;
     const isEn = i18n.language === "en";
     const filtered = all.filter((i) => {
-      if (filter !== NO_FILTER) {
+      const e = folder.entries[i];
+      if (!matchesMedia(e, filter.media)) return false;
+      if (filter.minRating > 0 || filter.flag !== "all" || filter.labels.length > 0) {
         const m = getMark(i);
         if (m.rating < filter.minRating) return false;
         if (filter.flag === "pick" && m.flag !== "pick") return false;
         if (filter.flag === "reject" && m.flag !== "reject") return false;
-        if (filter.flag === "unflagged" && m.flag !== null) return false;
+        if (filter.flag === "unflagged" && (e.isVideo || m.flag !== null)) return false;
         if (filter.labels.length > 0 && (!m.label || !filter.labels.includes(m.label))) return false;
       }
       if (sp && isSpFiltering(spFilter)) {
+        if (e.isVideo) return false;
         const r = sp.records[i];
         if (!r) return false;
         if (spFilter.species !== null) {
@@ -381,10 +466,20 @@ export default function App() {
         if (spFilter.bird === "bird" && !r.hasBird) return false;
         if (spFilter.bird === "nobird" && r.hasBird) return false;
       }
+      if (aesthetics && isAeFiltering(aeFilter)) {
+        if (e.isVideo) return false;
+        const ar = aesthetics.records[i];
+        if (aeFilter.unscoredOnly) {
+          if (ar) return false;
+        } else if (aeFilter.minIaa !== null) {
+          if (!ar || Math.round(ar.iaaScore * 100) < aeFilter.minIaa) return false;
+        }
+      }
       return true;
     });
     if (sp && spFilter.sort !== "name") {
       const score = (idx: number): number => {
+        if (folder.entries[idx]?.isVideo) return -Infinity;
         const r = sp.records[idx];
         if (!r) return -Infinity;
         switch (spFilter.sort) {
@@ -395,11 +490,21 @@ export default function App() {
           default: return 0;
         }
       };
-      filtered.sort((a, b) => score(b) - score(a) || a - b);
+      filtered.sort((a, b) => score(b) - score(a) || compareEntryIndices(folder.entries, a, b, sortOrder));
+    } else if (aesthetics && aeFilter.sort !== "none") {
+      const score = (idx: number): number => {
+        if (folder.entries[idx]?.isVideo) return -Infinity;
+        const ar = aesthetics.records[idx];
+        if (!ar) return -Infinity;
+        return aeFilter.sort === "iaa" ? ar.iaaScore : ar.iqaScore;
+      };
+      filtered.sort((a, b) => score(b) - score(a) || compareEntryIndices(folder.entries, a, b, sortOrder));
+    } else if (sortOrder !== "name") {
+      filtered.sort((a, b) => compareEntryIndices(folder.entries, a, b, sortOrder));
     }
     return filtered;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- marksVersion invalidates getMark
-  }, [folder, filter, sp, spFilter, marksVersion, i18n.language]);
+  }, [folder, filter, sortOrder, sp, spFilter, aesthetics, aeFilter, marksVersion, i18n.language]);
 
   const counts = useMemo<Counts>(() => {
     const c = { rated: 0, picks: 0, rejects: 0 };
@@ -420,12 +525,13 @@ export default function App() {
   useEffect(() => {
     const req = pendingRestore.current;
     if (!req || !folder || folder.generation !== req.gen || marksReadyGen !== req.gen) return;
-    // A SuperPicky filter shapes `items` too: wait for its results.
+    // A SuperPicky or Aesthetics filter shapes `items` too: wait for its results.
     if (isSpFiltering(spFilter) && spReadyGen !== req.gen) return;
+    if (isAeFiltering(aeFilter) && aeReadyGen !== req.gen) return;
     pendingRestore.current = null;
     setSel(restorePos(items, req.pos));
     fileOpBusy.current = false;
-  }, [folder, items, marksReadyGen, spReadyGen, spFilter]);
+  }, [folder, items, marksReadyGen, spReadyGen, spFilter, aeReadyGen, aeFilter]);
 
   // The filter hid some selected photos: drop them (keeps the object when nothing changed).
   useEffect(() => {
@@ -459,6 +565,127 @@ export default function App() {
     return () => {
       unlisten?.();
     };
+  }, []);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    void listen<AestheticsEvent>("aesthetics-progress", ({ payload }) => {
+      setAeRun((prev) => (prev && prev.running ? applyAestheticsEvent(prev, payload) : prev));
+      if (payload.event === "item_done") {
+        const cur = folderRef.current;
+        const runDir = aeRunRef.current?.dir;
+        if (cur && runDir && isPathUnderRunningSuperPicky(cur.root, runDir)) {
+          const normRun = runDir.replace(/\\/g, "/").replace(/\/+$/, "");
+          const normRoot = cur.root.replace(/\\/g, "/").replace(/\/+$/, "");
+          const absItem = `${normRun}/${payload.rel.replace(/\\/g, "/")}`;
+          const targetRel = absItem.startsWith(`${normRoot}/`) ? absItem.slice(normRoot.length + 1) : payload.rel;
+          const idx = cur.entries.findIndex((e) => e.rel === targetRel);
+          if (idx >= 0) {
+            setAesthetics((prev) => {
+              const base: AestheticsFolder = prev ?? {
+                dbPath: `${normRoot}/.birdsville/aesthetics.db`,
+                status: "partial",
+                matched: 0,
+                records: new Array(cur.entries.length).fill(null),
+              };
+              const records = [...base.records];
+              const wasNull = records[idx] === null;
+              records[idx] = payload.record;
+              return {
+                ...base,
+                matched: base.matched + (wasNull ? 1 : 0),
+                records,
+              };
+            });
+          }
+        }
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
+  const openAestheticsFor = useCallback((dir: string) => {
+    if (aeRunRef.current?.running) {
+      setAeRun((prev) => (prev ? { ...prev, minimized: false, dialogOpen: true } : prev));
+      setAeDialogDir(aeRunRef.current.dir);
+      return;
+    }
+    setAeRun(null);
+    setAeDialogDir(dir);
+  }, []);
+
+  const handleStartAesthetics = useCallback(
+    async (dir: string, options: AestheticsRunOptions) => {
+      const s = getSettings();
+      setAeRun({
+        dir,
+        running: true,
+        minimized: false,
+        dialogOpen: true,
+        cancelling: false,
+        done: 0,
+        total: 0,
+        skipped: 0,
+        failed: 0,
+        current: "",
+        etaSeconds: 0,
+        stage: "loading_model",
+        outcome: null,
+        launchError: null,
+      });
+      try {
+        const outcome = await aestheticsStart(dir, options, {
+          baseUrl: s.omlxBaseUrl,
+          modelId: s.aestheticsModelId,
+        });
+        setAeRun((prev) =>
+          prev
+            ? {
+                ...prev,
+                running: false,
+                cancelling: false,
+                minimized: false,
+                dialogOpen: true,
+                outcome,
+              }
+            : prev,
+        );
+        setTreeVersion((v) => v + 1);
+        const cur = folderRef.current;
+        if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
+          const gen = cur.generation;
+          void loadAesthetics(cur.root, cur.entries.map((e) => e.rel))
+            .then((res) => {
+              setFolder((now) => {
+                if (now?.generation === gen) setAesthetics(res);
+                return now;
+              });
+            })
+            .catch(() => {});
+        }
+      } catch (e) {
+        setAeRun((prev) =>
+          prev
+            ? {
+                ...prev,
+                running: false,
+                cancelling: false,
+                launchError: String(e),
+              }
+            : prev,
+        );
+      }
+    },
+    [],
+  );
+
+  const handleCancelAesthetics = useCallback(() => {
+    setAeRun((prev) => (prev ? { ...prev, cancelling: true } : prev));
+    void aestheticsCancel();
   }, []);
 
   const openSuperPickyFor = useCallback((dir: string) => {
@@ -570,6 +797,17 @@ export default function App() {
     [load, openAt],
   );
 
+  const openVideoExternal = useCallback(
+    (idx: number) => {
+      if (!folder || !folder.entries[idx]) return;
+      const sep = folder.root.includes("\\") ? "\\" : "/";
+      const base = folder.root.endsWith("/") || folder.root.endsWith("\\") ? folder.root.slice(0, -1) : folder.root;
+      const fullPath = `${base}${sep}${folder.entries[idx].rel}`;
+      void openDefault(fullPath).catch((e) => setError(String(e)));
+    },
+    [folder],
+  );
+
   const handleRotate = useCallback(
     async (deltaCw: 1 | -1, indicesOverride?: number[]) => {
       if (!folder) return;
@@ -577,7 +815,8 @@ export default function App() {
         notifySpMarksLocked();
         return;
       }
-      const idxs = indicesOverride ?? (view === "grid" ? targets(sel) : selected !== null ? [selected] : []);
+      const rawIdxs = indicesOverride ?? (view === "grid" ? targets(sel) : selected !== null ? [selected] : []);
+      const idxs = rawIdxs.filter((i) => !folder.entries[i]?.isVideo);
       if (idxs.length === 0) return;
       try {
         await rotateEntries(folder.generation, idxs, deltaCw);
@@ -604,6 +843,10 @@ export default function App() {
   const runMoveOrCopy = useCallback(
     async (mode: "move" | "copy", indices: number[], dest: string, policy: ConflictPolicy) => {
       if (!folder || indices.length === 0) return;
+      if (mode === "move" && aeRunRef.current?.running && isPathUnderRunningSuperPicky(folder.root, aeRunRef.current.dir)) {
+        setFileOpNotice(t("aesthetics.marksLocked"));
+        return;
+      }
       setFileOpDialog(null);
       setFileOpNotice(null);
       const keepPos = Math.max(0, selectedPos);
@@ -642,6 +885,10 @@ export default function App() {
   const runTrashPhotos = useCallback(
     async (indices: number[]) => {
       if (!folder || indices.length === 0) return;
+      if (aeRunRef.current?.running && isPathUnderRunningSuperPicky(folder.root, aeRunRef.current.dir)) {
+        setFileOpNotice(t("aesthetics.marksLocked"));
+        return;
+      }
       setFileOpDialog(null);
       setFileOpNotice(null);
       const keepPos = Math.max(0, selectedPos);
@@ -670,6 +917,10 @@ export default function App() {
   const runPermDeletePaths = useCallback(
     async (paths: string[]) => {
       if (!folder || paths.length === 0) return;
+      if (aeRunRef.current?.running && isPathUnderRunningSuperPicky(folder.root, aeRunRef.current.dir)) {
+        setFileOpNotice(t("aesthetics.marksLocked"));
+        return;
+      }
       setFileOpDialog(null);
       const keepPos = Math.max(0, selectedPos);
       fileOpBusy.current = true;
@@ -782,42 +1033,56 @@ export default function App() {
     [folder, sel, t],
   );
 
-  /** Next entry from `from` in direction `dir` within the view, skipping `skip`. */
+  /** Next non-video entry from `from` in direction `dir` within the view, skipping `skip`. */
   const step = useCallback(
     (from: number, dir: 1 | -1, skip: number) => {
       let p = items.indexOf(from) + dir;
-      if (items[p] === skip) p += dir;
-      return items[p] as number | undefined;
+      while (p >= 0 && p < items.length) {
+        const cand = items[p];
+        if (cand !== skip && !folder?.entries[cand]?.isVideo) return cand;
+        p += dir;
+      }
+      return undefined;
     },
-    [items],
+    [items, folder],
+  );
+
+  const photoItemsCount = useMemo(
+    () => (folder ? items.filter((i) => !folder.entries[i]?.isVideo).length : 0),
+    [folder, items],
   );
 
   // BV_COMPARE=1: enter compare once the folder is listed.
   useEffect(() => {
-    if (pendingCompare.current && items.length >= 2) {
+    if (pendingCompare.current && photoItemsCount >= 2) {
       pendingCompare.current = false;
       enterCompare();
     }
   });
 
-  /** C: the current photo becomes the select, the next one the candidate. */
+  /** C: the current photo becomes the select, the next photo the candidate (videos ignored). */
   const enterCompare = useCallback(() => {
-    if (items.length < 2) return;
-    const first = selected !== null && items.includes(selected) ? selected : items[0];
-    // Exactly two selected: compare those two.
-    const other = sel.set.size === 2 ? [...sel.set].find((i) => i !== first) : undefined;
-    const cand = other ?? step(first, 1, -1) ?? step(first, -1, -1)!;
+    if (!folder) return;
+    const photos = items.filter((i) => !folder.entries[i]?.isVideo);
+    if (photos.length < 2) return;
+    const selectedIsPhoto = selected !== null && items.includes(selected) && !folder.entries[selected]?.isVideo;
+    const first = selectedIsPhoto ? selected : photos[0];
+    // Exactly two selected photos: compare those two.
+    const selectedPhotos = [...sel.set].filter((i) => items.includes(i) && !folder.entries[i]?.isVideo);
+    const other = sel.set.size === 2 && selectedPhotos.length === 2 ? selectedPhotos.find((i) => i !== first) : undefined;
+    const cand = other ?? step(first, 1, -1) ?? step(first, -1, -1);
+    if (cand === undefined) return;
     applyCmp({ sel: first, cand, active: 0 });
     setView("compare");
-  }, [items, selected, sel, step, applyCmp]);
+  }, [folder, items, selected, sel, step, applyCmp]);
 
-  /** Filmstrip click in compare: the select activates it, anything else becomes the candidate. */
+  /** Filmstrip click in compare: the select activates it, any other photo becomes the candidate. */
   const onCompareFilm = useCallback(
     (idx: number) => {
-      if (!cmp) return;
+      if (!cmp || folder?.entries[idx]?.isVideo) return;
       applyCmp(idx === cmp.sel ? { ...cmp, active: 0 } : { ...cmp, cand: idx, active: 1 });
     },
-    [cmp, applyCmp],
+    [cmp, folder, applyCmp],
   );
   const onColumns = useCallback((n: number) => {
     cols.current = n;
@@ -893,7 +1158,18 @@ export default function App() {
         updateSettings({ showFocusPoint: !getSettings().showFocusPoint });
         return;
       }
-      if (key === "e" || (key === "enter" && view === "grid")) {
+      if (key === "enter" && view === "grid") {
+        e.preventDefault();
+        const idx = selected ?? items[0];
+        if (idx !== undefined && folder.entries[idx]?.isVideo) {
+          openVideoExternal(idx);
+          return;
+        }
+        if (selected === null) setSelected(items[0]);
+        setView("loupe");
+        return;
+      }
+      if (key === "e") {
         e.preventDefault();
         if (selected === null) setSelected(items[0]);
         setView("loupe");
@@ -908,8 +1184,8 @@ export default function App() {
         switch (e.key) {
           case "ArrowRight": return to(step(cand, 1, sel));
           case "ArrowLeft": return to(step(cand, -1, sel));
-          case "Home": return to(items.find((i) => i !== sel));
-          case "End": return to([...items].reverse().find((i) => i !== sel));
+          case "Home": return to(items.find((i) => i !== sel && !folder.entries[i]?.isVideo));
+          case "End": return to([...items].reverse().find((i) => i !== sel && !folder.entries[i]?.isVideo));
           case "ArrowUp": {
             // Make select: the candidate wins, the next frame is the new candidate.
             e.preventDefault();
@@ -946,16 +1222,18 @@ export default function App() {
         notifySpMarksLocked();
         return;
       }
-      // Grid: marks apply to the whole selection. Single / compare: only the
-      // current photo, as in Lightroom, so a batch is never changed unseen.
-      const to = view === "grid" ? targets(sel) : [selected];
+      // Grid: marks apply to the whole selection (excluding videos). Single / compare:
+      // only the current photo, as in Lightroom, so a batch is never changed unseen.
+      const to = (view === "grid" ? targets(sel) : [selected]).filter((i) => !folder.entries[i]?.isVideo);
+      if (to.length === 0) return;
       if (k >= "0" && k <= "5") to.forEach((i) => updateMark(i, { rating: Number(k) }));
       else if (k >= "6" && k <= "9") {
         const label = LABELS[Number(k) - 6];
-        if (to.length === 1) toggleLabel(selected, label);
+        if (to.length === 1) toggleLabel(to[0], label);
         else {
-          // Set or clear decided by the current photo, then applied to all.
-          const clear = getMark(selected).label === label;
+          // Set or clear decided by the current photo (or first photo in selection), then applied to all.
+          const refIdx = folder.entries[selected]?.isVideo ? to[0] : selected;
+          const clear = getMark(refIdx).label === label;
           to.forEach((i) => updateMark(i, { label: clear ? null : label }));
         }
       } else if (k === "p") to.forEach((i) => updateMark(i, { flag: "pick" }));
@@ -964,9 +1242,10 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, handleSend, handleRotate, ingestSources, spDialogDir, spRun?.minimized, spMarksLocked, notifySpMarksLocked]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, spDialogDir, spRun?.minimized, spMarksLocked, notifySpMarksLocked]);
 
   const entry = folder && selected !== null ? folder.entries[selected] : null;
+  const sendableCount = folder ? filterSendableIndices(targets(sel), folder.entries).length : 0;
 
   return (
     <div className={clsx("flex h-full flex-col gap-1.5 p-1.5", IS_MAC && "pt-1")}>
@@ -990,7 +1269,7 @@ export default function App() {
           options={[
             { id: "grid", label: `${t("view.grid")} G`, icon: LayoutGrid },
             { id: "loupe", label: `${t("view.loupe")} E`, icon: Square, disabled: !folder },
-            { id: "compare", label: `${t("view.compare")} C`, icon: Columns2, disabled: !folder || items.length < 2 },
+            { id: "compare", label: `${t("view.compare")} C`, icon: Columns2, disabled: !folder || photoItemsCount < 2 },
           ]}
         />
         <div data-tauri-drag-region className="ml-auto flex items-center gap-1.5">
@@ -1032,7 +1311,7 @@ export default function App() {
               onClick={() => updateSettings({ showFocusPoint: !settings.showFocusPoint })}
             />
           )}
-          {folder && targets(sel).length > 0 && (
+          {folder && sendableCount > 0 && (
             <>
               <IconButton
                 icon={RotateCcw}
@@ -1049,14 +1328,20 @@ export default function App() {
           {folder && targets(sel).length > 0 && (
             <Popover
               trigger={(isOpen, toggle) => (
-                <IconButton icon={Send} label={t("send.sendTo")} active={isOpen} onClick={toggle} />
+                <IconButton
+                  icon={Send}
+                  label={t("send.sendTo")}
+                  active={isOpen}
+                  disabled={sendableCount === 0}
+                  onClick={toggle}
+                />
               )}
             >
               {(close) => (
                 <div className="w-56">
                   <EditorMenuList
                     editors={settings.editors ?? []}
-                    count={targets(sel).length}
+                    count={sendableCount}
                     onPick={(ed) => {
                       close();
                       void handleSend(ed);
@@ -1206,6 +1491,13 @@ export default function App() {
         </div>
       )}
 
+      {marksNotice && view !== "grid" && (
+        <div className="flex shrink-0 items-center justify-between gap-2 rounded-md bg-bg-secondary px-3 py-1.5 text-xs text-emerald-300">
+          <span>{marksNotice}</span>
+          <IconButton icon={X} label={t("send.dismiss")} size="sm" onClick={() => setMarksNotice(null)} />
+        </div>
+      )}
+
       {sendBanner && (
         <div className="flex shrink-0 items-center gap-2 rounded-md bg-bg-secondary px-3 py-1.5 text-xs text-text-primary">
           <span className="shrink-0 font-medium">{t("send.stagedDone", { editor: sendBanner.editor })}</span>
@@ -1269,6 +1561,7 @@ export default function App() {
             }}
             onDropPhotos={(indices, dest, mode) => void runMoveOrCopy(mode, indices, dest, "rename")}
             onRunSuperPicky={openSuperPickyFor}
+            onRunAesthetics={openAestheticsFor}
           />
         }
         center={
@@ -1320,6 +1613,7 @@ export default function App() {
                   onContext={onContext}
                   showFocusPoint={settings.showFocusPoint}
                   rotVersion={rotVersion}
+                  onOpenVideo={openVideoExternal}
                 />
               </div>
               {filmstrip && (
@@ -1342,6 +1636,8 @@ export default function App() {
               counts={counts}
               filter={filter}
               onFilter={setFilter}
+              sortOrder={sortOrder}
+              onSortOrder={setSortOrder}
               recursive={recursive}
               onRecursive={onRecursive}
               cellSize={cellSize}
@@ -1353,11 +1649,16 @@ export default function App() {
               onPick={onPick}
               onContext={onContext}
               onOpen={(idx) => {
+                if (folder.entries[idx]?.isVideo) {
+                  openVideoExternal(idx);
+                  return;
+                }
                 setSelected(idx);
                 setView("loupe");
               }}
               onColumns={onColumns}
               marksVersion={marksVersion + rotVersion}
+              statusNotice={marksNotice}
               onThumbLoaded={onThumbLoaded}
               onFirstScreen={onFirstScreen}
               pendingBatches={
@@ -1378,6 +1679,14 @@ export default function App() {
               spProgressPct={
                 spRun && spRun.total > 0 ? Math.min(100, Math.round((spRun.done / spRun.total) * 100)) : undefined
               }
+              aesthetics={aesthetics}
+              aeFilter={aeFilter}
+              onAeFilter={setAeFilter}
+              onRunAesthetics={() => openAestheticsFor(folder.root)}
+              aeRunning={Boolean(aeRun?.running && isPathUnderRunningSuperPicky(folder.root, aeRun.dir))}
+              aeProgressPct={
+                aeRun && aeRun.total > 0 ? Math.min(100, Math.round((aeRun.done / aeRun.total) * 100)) : undefined
+              }
             />
           ) : (
             <Welcome recent={recent} onOpen={openRecent} onPick={pick} />
@@ -1390,6 +1699,7 @@ export default function App() {
             entry={entry}
             mark={selected !== null ? getMark(selected) : getMark(-1)}
             sp={sp && selected !== null ? (sp.records[selected] ?? null) : null}
+            aesthetics={aesthetics && selected !== null ? (aesthetics.records[selected] ?? null) : null}
             rotVersion={rotVersion}
             marksLocked={spMarksLocked}
             onMarksLocked={notifySpMarksLocked}
@@ -1400,7 +1710,7 @@ export default function App() {
       {settings.shortcutBar && (
         <ShortcutBar
           view={!folder ? "empty" : view === "compare" && !cmp ? "loupe" : view}
-          canCompare={items.length >= 2}
+          canCompare={photoItemsCount >= 2}
           hasItems={items.length > 0}
           hasRecent={recent.length > 0}
         />
@@ -1410,6 +1720,7 @@ export default function App() {
         const base = folder.root.endsWith("/") || folder.root.endsWith("\\") ? folder.root.slice(0, -1) : folder.root;
         const fullOf = (idx: number) => `${base}${sep}${folder.entries[idx].rel}`;
         const idxs = targets(sel);
+        const sendable = filterSendableIndices(idxs, folder.entries);
         const paths = idxs.filter((i) => folder.entries[i]).map(fullOf);
         const activePath = selected !== null && folder.entries[selected] ? fullOf(selected) : paths[0] ?? null;
         return (
@@ -1417,11 +1728,12 @@ export default function App() {
             x={ctxMenu.x}
             y={ctxMenu.y}
             editors={settings.editors ?? []}
-            count={idxs.length}
+            count={sendable.length}
+            canSend={sendable.length > 0}
             paths={paths}
             activePath={activePath}
             onPick={(ed) => void handleSend(ed)}
-            onRotate={(d) => void handleRotate(d, idxs)}
+            onRotate={sendable.length > 0 ? (d) => void handleRotate(d, sendable) : undefined}
             onMove={() => setFileOpDialog({ kind: "move", indices: idxs })}
             onCopy={() => setFileOpDialog({ kind: "copy", indices: idxs })}
             onTrash={() => setFileOpDialog({ kind: "trash", indices: idxs })}
@@ -1502,6 +1814,20 @@ export default function App() {
             setSettingsOpenSignal((n) => n + 1);
           }}
           onViewResults={handleViewSuperPickyResults}
+        />
+      )}
+      {aeDialogDir && (!aeRun || !aeRun.minimized) && (
+        <AestheticsDialog
+          dir={aeDialogDir}
+          defaultRecursive={folder?.root === aeDialogDir ? recursive : false}
+          runState={aeRun}
+          onStart={(dir, opts) => void handleStartAesthetics(dir, opts)}
+          onCancel={handleCancelAesthetics}
+          onMinimize={() => setAeRun((prev) => (prev ? { ...prev, minimized: true, dialogOpen: false } : prev))}
+          onClose={() => {
+            setAeDialogDir(null);
+            if (!aeRun?.running) setAeRun(null);
+          }}
         />
       )}
     </div>

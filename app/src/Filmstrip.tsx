@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Flag as FlagIcon, X } from "lucide-react";
+import { Film, Flag as FlagIcon, X } from "lucide-react";
 import clsx from "clsx";
 import { imageVersion, setVisible, type Entry } from "./api";
 import { onPickDown, SelectTick, ThumbImage, type PickMods } from "./Grid";
@@ -143,14 +143,25 @@ const FilmCell = memo(function FilmCell({ generation, idx, entry, start, mark, s
       >
         <ThumbImage generation={generation} idx={idx} />
         {checked && <SelectTick small />}
-        {(mark.rating > 0 || mark.label) && (
+        {entry.isVideo && (
+          <span
+            className={clsx(
+              "pointer-events-none absolute top-1 flex h-4 w-4 items-center justify-center rounded bg-black/65 text-white/90",
+              checked ? "left-5" : "left-1",
+            )}
+            aria-label="Video"
+          >
+            <Film size={9} />
+          </span>
+        )}
+        {!entry.isVideo && (mark.rating > 0 || mark.label) && (
           <div className="film-marks">
             {mark.rating > 0 && <span className="text-star">{"★".repeat(mark.rating)}</span>}
             {mark.label && <span className={`label-dot label-${mark.label}`} />}
           </div>
         )}
-        {mark.flag === "pick" && <FlagIcon size={11} className="film-flag fill-pick text-pick" />}
-        {mark.flag === "reject" && <X size={12} strokeWidth={2.5} className="film-flag text-reject" />}
+        {!entry.isVideo && mark.flag === "pick" && <FlagIcon size={11} className="film-flag fill-pick text-pick" />}
+        {!entry.isVideo && mark.flag === "reject" && <X size={12} strokeWidth={2.5} className="film-flag text-reject" />}
         {entry.hasDop && (
           <span
             className="pointer-events-none absolute right-1 bottom-1 rounded bg-sky-600/85 px-1 text-[9px] font-semibold leading-tight text-white"

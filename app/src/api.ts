@@ -9,6 +9,8 @@ export interface Entry {
   sidecars: string[];
   /** True when a DxO `.dop` sidecar exists alongside the primary file. */
   hasDop: boolean;
+  /** True for video files (placeholder thumbnail; opened in system player). */
+  isVideo: boolean;
 }
 
 export type FolderKind = "system" | "volume" | "network" | "home" | "pictures" | "movies" | "documents" | "desktop" | "downloads";
@@ -25,6 +27,8 @@ export interface FolderNode {
   counted: boolean;
   /** True when `.superpicky/report.db` exists directly inside this folder. */
   hasSuperpicky: boolean;
+  /** `"done"` / `"partial"` when `.birdsville/aesthetics.db` exists directly inside this folder. */
+  aestheticsStatus: "done" | "partial" | null;
 }
 
 export interface FileInfo {
@@ -125,6 +129,8 @@ export interface StoredMark {
 export const loadMarks = (generation: number) => invoke<(StoredMark | null)[]>("load_marks", { generation });
 export const saveMark = (generation: number, index: number, mark: StoredMark) =>
   invoke<void>("save_mark", { generation, index, mark });
+export const marksRefreshChanged = (generation: number) =>
+  invoke<[number, StoredMark][]>("marks_refresh_changed", { generation });
 
 /**
  * `preview://localhost/<generation>-<idx>-<size>`: single-image view.
@@ -199,6 +205,7 @@ export const batchWriteBack = (batch: string, sourceRoot: string | null | undefi
   invoke<WriteReport>("batch_write_back", { batch, sourceRoot: sourceRoot ?? null, overwrite });
 export const batchDiscard = (batch: string) => invoke<void>("batch_discard", { batch });
 export const reveal = (path: string) => invoke<void>("reveal", { path });
+export const openDefault = (path: string) => invoke<void>("open_default", { path });
 export const openInMaps = (lat: number, lon: number, label?: string) =>
   invoke<void>("open_in_maps", { lat, lon, label: label ?? null });
 
@@ -526,3 +533,89 @@ export const superpickyStart = (
   config?: SuperPickyConfig | null,
 ) => invoke<SuperPickyRunOutcome>("superpicky_start", { dir, options, config: config ?? null });
 export const superpickyCancel = () => invoke<boolean>("superpicky_cancel");
+
+export interface AestheticsRecord {
+  iaaScore: number;
+  iqaScore: number;
+  iaaProbs: [number, number, number, number, number];
+  iqaProbs: [number, number, number, number, number];
+  modelId: string;
+  promptVer: number;
+  scoredAt: number;
+}
+
+export interface AestheticsFolder {
+  dbPath: string;
+  status: "done" | "partial" | null;
+  matched: number;
+  records: (AestheticsRecord | null)[];
+}
+
+export interface FolderAestheticsStatus {
+  hasDb: boolean;
+  status: "done" | "partial" | null;
+  scoredCount: number;
+  totalCount: number;
+  modelId: string | null;
+}
+
+export interface AestheticsConfig {
+  baseUrl: string;
+  modelId: string;
+}
+
+export interface AestheticsRunOptions {
+  recursive: boolean;
+  force: boolean;
+  unloadOtherModels: boolean;
+}
+
+export interface LoadedModelInfo {
+  id: string;
+  memoryGb: number;
+}
+
+export interface AestheticsProbeResult {
+  ok: boolean;
+  error: string | null;
+  modelAvailable: boolean;
+  modelLoaded: boolean;
+  otherLoadedModels: LoadedModelInfo[];
+  folderCount: number;
+  totalImages: number;
+  alreadyScored: number;
+  pendingCount: number;
+  estimatedSeconds: number;
+}
+
+export type AestheticsEvent =
+  | { event: "start"; total: number; skipped: number; folders: number }
+  | { event: "stage"; stage: string; message: string }
+  | { event: "item_done"; rel: string; record: AestheticsRecord }
+  | { event: "progress"; done: number; total: number; skipped: number; failed: number; current_file: string; eta_seconds: number }
+  | { event: "error"; file: string; message: string }
+  | { event: "done"; status: string; scored: number; skipped: number; failed: number; unloaded: boolean; error: string | null };
+
+export interface AestheticsRunOutcome {
+  status: string;
+  scored: number;
+  skipped: number;
+  failed: number;
+  unloaded: boolean;
+  error: string | null;
+}
+
+export const loadAesthetics = (root: string, rels: string[]) =>
+  invoke<AestheticsFolder | null>("load_aesthetics", { root, rels });
+export const aestheticsFolderStatus = (dir: string) =>
+  invoke<FolderAestheticsStatus>("aesthetics_folder_status", { dir });
+export const aestheticsProbe = (dir: string, recursive: boolean, config?: AestheticsConfig | null) =>
+  invoke<AestheticsProbeResult>("aesthetics_probe", { dir, recursive, config: config ?? null });
+export const aestheticsStart = (
+  dir: string,
+  options: AestheticsRunOptions,
+  config?: AestheticsConfig | null,
+) => invoke<AestheticsRunOutcome>("aesthetics_start", { dir, options, config: config ?? null });
+export const aestheticsCancel = () => invoke<boolean>("aesthetics_cancel");
+export const aestheticsUnloadModel = (config?: AestheticsConfig | null) =>
+  invoke<void>("aesthetics_unload_model", { config: config ?? null });

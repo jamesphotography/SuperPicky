@@ -4,7 +4,7 @@
  * (RAW: NAME.xmp sidecar, JPEG: embedded), one write at a time.
  */
 import { useSyncExternalStore } from "react";
-import { loadMarks, saveMark } from "./api";
+import { loadMarks, marksRefreshChanged, saveMark } from "./api";
 
 export type Flag = "pick" | "reject" | null;
 export type Label = "red" | "yellow" | "green" | "blue" | "purple";
@@ -69,6 +69,26 @@ export async function openMarks(gen: number) {
 /** Waits until all queued XMP writes have finished before any move/copy/delete/rename. */
 export function flushMarks(): Promise<void> {
   return queue.then(() => undefined);
+}
+
+/**
+ * Flushes pending Birdsville writes, then stats & re-reads any XMP files changed
+ * externally on disk (e.g. by Lightroom or SuperPicky). Returns count of updated entries.
+ */
+export async function refreshChangedMarks(gen: number): Promise<number> {
+  await flushMarks();
+  if (generation !== gen) return 0;
+  const changed = await marksRefreshChanged(gen);
+  if (generation !== gen || changed.length === 0) return 0;
+  for (const [idx, m] of changed) {
+    if (m.rating > 0 || m.flag || m.label) {
+      marks.set(idx, m);
+    } else {
+      marks.delete(idx);
+    }
+  }
+  emit();
+  return changed.length;
 }
 
 /** Where failed writes are reported. */

@@ -19,6 +19,12 @@ const EXTENSIONS: &[&str] = &[
     "hif", "heif",
 ];
 
+/// Video extensions listed in the grid, lower case. Shared with `ingest.rs`.
+pub const VIDEO_EXTENSIONS: &[&str] = &["mov", "mp4", "m4v", "mts", "nev", "insv"];
+
+/// Same-stem video companion extensions (attached as `sidecars` only when a matching video exists).
+const VIDEO_COMPANION_EXTENSIONS: &[&str] = &["lrf", "srt", "xml", "thm"];
+
 /// Deeper trees than this are almost certainly not a photo folder.
 const MAX_DEPTH: usize = 8;
 
@@ -33,10 +39,12 @@ pub struct Entry {
     pub mtime: u64,
     /// Primary file's lower-case extension, for the format badge.
     pub ext: String,
-    /// Extensions of the files paired with it, e.g. `["jpg"]`.
+    /// Extensions of the files paired with it, e.g. `["jpg"]` or `["lrf", "srt"]`.
     pub sidecars: Vec<String>,
     /// True when a DxO `.dop` sidecar (`<filename>.dop`, any case) exists alongside the primary file.
     pub has_dop: bool,
+    /// True for video files (shown with a video placeholder; opened with the system default player).
+    pub is_video: bool,
 }
 
 pub struct Listing {
@@ -48,6 +56,16 @@ pub struct Listing {
 
 pub fn is_image_ext(ext: &str) -> bool {
     EXTENSIONS.contains(&ext)
+}
+
+pub fn is_video_ext(ext: &str) -> bool {
+    VIDEO_EXTENSIONS.contains(&ext)
+}
+
+pub fn is_video_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| VIDEO_EXTENSIONS.iter().any(|v| e.eq_ignore_ascii_case(v)))
 }
 
 /// Lower rank = better primary. JPEG loses to RAW, ORI loses to JPEG, HEIF loses to all (no decoder yet).
@@ -75,7 +93,9 @@ pub fn list(root: &Path, recursive: bool, show_hidden: bool) -> std::io::Result<
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "not a folder"));
     }
     let depth = if recursive { MAX_DEPTH } else { 1 };
-    let mut groups: HashMap<String, Vec<Found>> = HashMap::new();
+    let mut photo_groups: HashMap<String, Vec<Found>> = HashMap::new();
+    let mut video_groups: HashMap<String, Vec<Found>> = HashMap::new();
+    let mut video_companions: HashMap<String, Vec<String>> = HashMap::new();
     let mut xmps: HashMap<String, PathBuf> = HashMap::new();
     let mut dops: HashSet<String> = HashSet::new();
     let walk = WalkDir::new(root).max_depth(depth).follow_links(false).into_iter().filter_entry(|e| {
@@ -106,7 +126,21 @@ pub fn list(root: &Path, recursive: bool, show_hidden: bool) -> std::io::Result<
             dops.insert(stem(&rel).to_ascii_lowercase());
             continue;
         }
-        if !is_image_ext(&ext) {
+        if VIDEO_COMPANION_EXTENSIONS.contains(&ext.as_str()) {
+            let rel = e
+                .path()
+                .strip_prefix(root)
+                .unwrap_or(e.path())
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            video_companions.entry(stem(&rel).to_ascii_lowercase()).or_default().push(ext);
+            continue;
+        }
+        let is_img = is_image_ext(&ext);
+        let is_vid = !is_img && is_video_ext(&ext);
+        if !is_img && !is_vid {
             continue;
         }
         let Ok(meta) = e.metadata() else { continue };
@@ -124,10 +158,15 @@ pub fn list(root: &Path, recursive: bool, show_hidden: bool) -> std::io::Result<
             .collect::<Vec<_>>()
             .join("/");
         let key = stem(&rel).to_ascii_lowercase();
-        groups.entry(key).or_default().push(Found { rel, path: e.into_path(), ext, size: meta.len(), mtime });
+        let found = Found { rel, path: e.into_path(), ext, size: meta.len(), mtime };
+        if is_vid {
+            video_groups.entry(key).or_default().push(found);
+        } else {
+            photo_groups.entry(key).or_default().push(found);
+        }
     }
 
-    let mut items: Vec<(Entry, PathBuf)> = groups
+    let mut items: Vec<(Entry, PathBuf)> = photo_groups
         .into_values()
         .filter_map(|mut files| {
             files.sort_by(|a, b| rank(&a.ext).cmp(&rank(&b.ext)).then(a.ext.cmp(&b.ext)));
@@ -139,11 +178,59 @@ pub fn list(root: &Path, recursive: bool, show_hidden: bool) -> std::io::Result<
             }
             let sidecars = it.map(|f| f.ext).collect();
             let has_dop = dops.contains(&p.rel.to_ascii_lowercase());
-            Some((Entry { rel: p.rel, size: p.size, mtime: p.mtime, ext: p.ext, sidecars, has_dop }, p.path))
+            Some((
+                Entry {
+                    rel: p.rel,
+                    size: p.size,
+                    mtime: p.mtime,
+                    ext: p.ext,
+                    sidecars,
+                    has_dop,
+                    is_video: false,
+                },
+                p.path,
+            ))
         })
         .collect();
+
+    for (key, mut vids) in video_groups {
+        vids.sort_by(|a, b| a.ext.cmp(&b.ext).then(a.rel.cmp(&b.rel)));
+        let mut companions = video_companions.remove(&key).unwrap_or_default();
+        companions.sort();
+        companions.dedup();
+        let mut it = vids.into_iter();
+        let p = it.next().expect("video group is never empty");
+        let mut sidecars = companions;
+        for extra in it {
+            if !sidecars.contains(&extra.ext) {
+                sidecars.push(extra.ext);
+            }
+        }
+        items.push((
+            Entry {
+                rel: p.rel,
+                size: p.size,
+                mtime: p.mtime,
+                ext: p.ext,
+                sidecars,
+                has_dop: false,
+                is_video: true,
+            },
+            p.path,
+        ));
+    }
+
     items.sort_by(|a, b| a.0.rel.cmp(&b.0.rel));
-    let xmp = items.iter().map(|(e, _)| xmps.remove(&stem(&e.rel).to_ascii_lowercase())).collect();
+    let xmp = items
+        .iter()
+        .map(|(e, _)| {
+            if e.is_video {
+                None
+            } else {
+                xmps.remove(&stem(&e.rel).to_ascii_lowercase())
+            }
+        })
+        .collect();
     let (entries, paths) = items.into_iter().unzip();
     Ok(Listing { entries, paths, xmp })
 }
@@ -229,5 +316,66 @@ mod tests {
         assert_eq!(l.entries[0].sidecars, vec!["hif".to_string()]);
         assert_eq!(l.entries[1].rel, "C.JPG");
         assert_eq!(l.entries[1].sidecars, vec!["hif".to_string()]);
+    }
+
+    #[test]
+    fn lists_videos_with_companions() {
+        let dir = std::env::temp_dir().join(format!("bv-scan-vid-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for f in ["C0001.MP4", "C0001.XML", "DJI_0001.MP4", "DJI_0001.LRF", "DJI_0001.SRT"] {
+            fs::write(dir.join(f), b"x").unwrap();
+        }
+        let l = list(&dir, false, false).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        let got: Vec<_> = l
+            .entries
+            .iter()
+            .map(|e| (e.rel.as_str(), e.is_video, e.sidecars.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("C0001.MP4", true, vec!["xml".to_string()]),
+                ("DJI_0001.MP4", true, vec!["lrf".to_string(), "srt".to_string()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn video_and_photo_same_stem_not_paired() {
+        let dir = std::env::temp_dir().join(format!("bv-scan-same-stem-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for f in ["DSC_0001.NEF", "DSC_0001.MOV"] {
+            fs::write(dir.join(f), b"x").unwrap();
+        }
+        let l = list(&dir, false, false).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        let got: Vec<_> = l
+            .entries
+            .iter()
+            .map(|e| (e.rel.as_str(), e.is_video, e.sidecars.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("DSC_0001.MOV", true, vec![]),
+                ("DSC_0001.NEF", false, vec![]),
+            ]
+        );
+    }
+
+    #[test]
+    fn orphan_video_companion_not_listed() {
+        let dir = std::env::temp_dir().join(format!("bv-scan-orphan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for f in ["X.LRF", "Y.SRT", "Z.THM", "W.XML"] {
+            fs::write(dir.join(f), b"x").unwrap();
+        }
+        let l = list(&dir, false, false).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(l.entries.is_empty());
     }
 }

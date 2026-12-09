@@ -126,6 +126,7 @@ interface Props {
   onFolderDeleted?: (deletedPath: string) => void;
   onDropPhotos?: (indices: number[], dest: string, mode: "move" | "copy") => void;
   onRunSuperPicky?: (path: string) => void;
+  onRunAesthetics?: (path: string) => void;
 }
 
 type FolderDialog =
@@ -162,6 +163,7 @@ export function FolderPanel({
   onFolderDeleted,
   onDropPhotos,
   onRunSuperPicky,
+  onRunAesthetics,
 }: Props) {
   const { t } = useTranslation();
   const [roots, setRoots] = useState<FolderNode[]>([]);
@@ -1004,6 +1006,17 @@ export function FolderPanel({
               }}
             />
           )}
+          {onRunAesthetics && (
+            <MenuBtn
+              icon={Sparkles}
+              label={t("aesthetics.folderMenu")}
+              onClick={() => {
+                const target = ctx.path;
+                setCtx(null);
+                onRunAesthetics(target);
+              }}
+            />
+          )}
           <MenuBtn
             icon={FolderOpen}
             label={IS_MAC ? t("send.reveal") : t("send.revealExplorer")}
@@ -1511,6 +1524,18 @@ const FolderRow = memo(function FolderRow({
           {node.hasSuperpicky && (
             <span title={t("spRun.folderProcessedBadge")} className="inline-flex shrink-0 items-center">
               <Bird size={13} className="text-emerald-400" aria-label={t("spRun.folderProcessedBadge")} />
+            </span>
+          )}
+          {node.aestheticsStatus && (
+            <span
+              title={node.aestheticsStatus === "done" ? t("aesthetics.badgeDone") : t("aesthetics.badgePartial")}
+              className="inline-flex shrink-0 items-center"
+            >
+              <Sparkles
+                size={13}
+                className={node.aestheticsStatus === "done" ? "text-amber-400" : "text-amber-400/50"}
+                aria-label={node.aestheticsStatus === "done" ? t("aesthetics.badgeDone") : t("aesthetics.badgePartial")}
+              />
             </span>
           )}
           {completed && (

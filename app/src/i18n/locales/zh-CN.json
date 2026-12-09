@@ -52,6 +52,9 @@
     "fit": "适合窗口",
     "loadingHd": "正在解码高清原图…"
   },
+  "video": {
+    "openExternal": "用系统播放器打开"
+  },
   "view": {
     "grid": "网格",
     "loupe": "单张",
@@ -83,7 +86,17 @@
     "unflagged": "只看未标记",
     "unflaggedShort": "未标记",
     "clear": "清除",
-    "empty": "没有符合筛选条件的照片"
+    "empty": "没有符合筛选条件的照片",
+    "media": {
+      "all": "全部",
+      "photos": "仅照片",
+      "videos": "仅视频"
+    }
+  },
+  "sort": {
+    "label": "排序方式",
+    "name": "按文件名",
+    "time": "按拍摄时间"
   },
   "status": {
     "position": "第 {{pos}} / {{total}} 张",
@@ -92,6 +105,9 @@
     "picks_other": "留用 {{count}}",
     "rejects_other": "排除 {{count}}",
     "selectedCount_other": "已选 {{count}} 张"
+  },
+  "marks": {
+    "reloaded_other": "已从磁盘重新载入 {{count}} 个标记"
   },
   "info": {
     "none": "未选中照片",
@@ -275,7 +291,7 @@
     "hasBird": "有鸟",
     "noBird": "无鸟",
     "sort": "排序",
-    "sortName": "按文件名",
+    "sortName": "默认排序",
     "sortSharpness": "按锐度降序",
     "sortAesthetic": "按美学降序",
     "sortRarity": "按罕见度降序",
@@ -452,5 +468,69 @@
     "retry": "重试失败项",
     "cancel": "取消",
     "close": "关闭"
+  },
+  "aesthetics": {
+    "gridBtn": "美学打分",
+    "folderMenu": "运行美学打分…",
+    "badgeDone": "已完成美学打分",
+    "badgePartial": "部分已美学打分（可继续补跑）",
+    "gridIaaShort": "美",
+    "gridIqaShort": "质",
+    "cardTitle": "美学评分 (Q-ReAlign)",
+    "iaaLabel": "美感",
+    "iqaLabel": "画质",
+    "levels": ["极佳", "良好", "一般", "较差", "很差"],
+    "sortLabel": "美学排序",
+    "sortNone": "默认顺序",
+    "sortIaa": "美感分 ↓",
+    "sortIqa": "画质分 ↓",
+    "filterAll": "全部美学",
+    "filterGe65": "美感 ≥ 65",
+    "filterGe70": "美感 ≥ 70",
+    "filterGe75": "美感 ≥ 75",
+    "filterGe80": "美感 ≥ 80",
+    "filterUnscored": "仅未打分",
+    "dialogTitle": "Q-ReAlign 美学与画质打分",
+    "runningTitle": "正在美学打分…",
+    "doneTitle": "美学打分完成",
+    "partialTitle": "美学打分部分完成",
+    "cancelledTitle": "已取消美学打分",
+    "failedTitle": "美学打分失败",
+    "folder": "目标目录",
+    "probing": "正在检查 oMLX 与缓存…",
+    "omlxOffline": "无法连接 oMLX 服务，请确认本地 oMLX 已启动。",
+    "modelMissing": "oMLX 中未找到模型 {{model}}，请在设置中核对模型名。",
+    "countsSummary": "待评分 {{pending}} 张 · 已缓存 {{cached}} 张（共 {{total}} 张，{{folders}} 个目录）",
+    "etaEstimate": "预计耗时约 {{time}}",
+    "largeBatchWarn": "待评分照片超过 200 张，耗时较长，可随时点击取消，已跑完的结果会保留。",
+    "optRecursive": "包含子目录（最多 8 层，按各自目录保存）",
+    "optForce": "强制全部重跑（忽略已缓存记录）",
+    "otherModelsWarn": "检测到以下模型正在占用内存，需先卸载后才能加载 {{target}}：",
+    "confirmUnloadOther": "先卸载占用内存的模型再开始",
+    "rememberAutoUnload": "以后自动卸载占用模型（不再提示）",
+    "start": "开始打分",
+    "alreadyDoneHint": "当前范围已全部打分完毕，无需重跑。",
+    "dbOnlyNote": "评分仅写入目录内 .birdsville/aesthetics.db，不修改原图和 XMP；结束后自动卸载模型释放内存。",
+    "minimize": "最小化",
+    "cancel": "取消",
+    "cancelling": "正在取消并卸载模型…",
+    "close": "关闭",
+    "retry": "重新检查",
+    "summary": "新评分 {{scored}} 张 · 跳过缓存 {{skipped}} 张 · 失败 {{failed}} 张",
+    "unloadedOk": "已自动卸载模型并释放内存。",
+    "stage": {
+      "unloading_other": "正在卸载占用模型…",
+      "loading_model": "正在加载打分模型…",
+      "scoring": "正在逐张打分…",
+      "unloading_model": "正在自动卸载模型释放内存…"
+    },
+    "marksLocked": "正在运行美学打分，请完成后再修改文件。",
+    "settingsTitle": "美学打分 (oMLX / Q-ReAlign)",
+    "settingsUrl": "oMLX 服务地址",
+    "settingsModel": "模型 ID",
+    "settingsAutoUnload": "打分前自动卸载其他占用模型",
+    "unloadNow": "立即卸载模型",
+    "unloadingNow": "卸载中…",
+    "unloadNowOk": "已向 oMLX 发送卸载请求。"
   }
 }

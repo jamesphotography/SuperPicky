@@ -26,7 +26,6 @@ const RAW_EXTS: &[&str] = &[
 ];
 const JPEG_EXTS: &[&str] = &["jpg", "jpeg"];
 const HEIF_EXTS: &[&str] = &["hif", "heif"];
-const VIDEO_EXTS: &[&str] = &["mov", "mp4", "m4v", "mts", "nev", "insv"];
 const IGNORED_DIRS: &[&str] = &["misc", "avf_info", "system volume information"];
 
 #[derive(Serialize, Clone, Debug)]
@@ -382,7 +381,7 @@ pub fn scan_sources(
                 CandidateKind::Jpeg
             } else if HEIF_EXTS.contains(&ext.as_str()) {
                 CandidateKind::Heif
-            } else if VIDEO_EXTS.contains(&ext.as_str()) {
+            } else if crate::scanner::VIDEO_EXTENSIONS.contains(&ext.as_str()) {
                 CandidateKind::Video
             } else {
                 push_ignored(&mut res, rel);

@@ -2,11 +2,19 @@ import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, CheckCircle2, FolderOpen, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
-import { editorName, existingDirs, superpickyDefaultConfig, superpickyProbe, type Editor, type SuperPickyProbeStatus } from "./api";
+import {
+  aestheticsUnloadModel,
+  editorName,
+  existingDirs,
+  superpickyDefaultConfig,
+  superpickyProbe,
+  type Editor,
+  type SuperPickyProbeStatus,
+} from "./api";
 import { refreshBatches, resolveStagingDir } from "./sendto";
 import { updateSettings, useSettings, type StagingMode } from "./settings";
 import { getSuperPickyConfig } from "./superpickyRunner";
-import { Button, IconButton, SegmentedControl } from "./ui";
+import { Button, IconButton, SegmentedControl, Switch } from "./ui";
 
 export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) {
   const { t } = useTranslation();
@@ -18,6 +26,8 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
   const [spProbe, setSpProbe] = useState<SuperPickyProbeStatus | null>(null);
   const [spProbeErr, setSpProbeErr] = useState<string | null>(null);
   const [spTesting, setSpTesting] = useState(false);
+  const [aeUnloading, setAeUnloading] = useState(false);
+  const [aeUnloadMsg, setAeUnloadMsg] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -281,6 +291,57 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
         {spProbeErr && (
           <span className="break-all text-[11px] text-reject">{spProbeErr}</span>
         )}
+      </div>
+
+      <div className="mt-1 flex flex-col gap-1.5 border-t border-border-color pt-3">
+        <div className="flex items-center justify-between">
+          <span className="flex items-center gap-1 text-xs font-medium text-text-secondary">
+            <Sparkles size={12} className="text-amber-400" />
+            {t("aesthetics.settingsTitle")}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={aeUnloading}
+            onClick={() => {
+              setAeUnloading(true);
+              setAeUnloadMsg(null);
+              void aestheticsUnloadModel({
+                baseUrl: settings.omlxBaseUrl,
+                modelId: settings.aestheticsModelId,
+              })
+                .then(() => setAeUnloadMsg(t("aesthetics.unloadNowOk")))
+                .catch((e) => setAeUnloadMsg(String(e)))
+                .finally(() => setAeUnloading(false));
+            }}
+          >
+            {aeUnloading ? t("aesthetics.unloadingNow") : t("aesthetics.unloadNow")}
+          </Button>
+        </div>
+        <label className="flex flex-col gap-0.5 text-[11px] text-text-tertiary">
+          <span>{t("aesthetics.settingsUrl")}</span>
+          <input
+            type="text"
+            value={settings.omlxBaseUrl}
+            onChange={(e) => updateSettings({ omlxBaseUrl: e.target.value })}
+            className="rounded bg-bg-primary/60 px-2 py-1 font-mono text-xs text-text-primary outline-none focus:ring-1 focus:ring-accent"
+          />
+        </label>
+        <label className="flex flex-col gap-0.5 text-[11px] text-text-tertiary">
+          <span>{t("aesthetics.settingsModel")}</span>
+          <input
+            type="text"
+            value={settings.aestheticsModelId}
+            onChange={(e) => updateSettings({ aestheticsModelId: e.target.value })}
+            className="rounded bg-bg-primary/60 px-2 py-1 font-mono text-xs text-text-primary outline-none focus:ring-1 focus:ring-accent"
+          />
+        </label>
+        <Switch
+          checked={settings.aestheticsAutoUnloadOther}
+          onChange={(v) => updateSettings({ aestheticsAutoUnloadOther: v })}
+          label={t("aesthetics.settingsAutoUnload")}
+        />
+        {aeUnloadMsg && <span className="break-all text-[11px] text-text-secondary">{aeUnloadMsg}</span>}
       </div>
     </div>
   );

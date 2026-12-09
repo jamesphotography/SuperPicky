@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Copy, Crown, Feather, Flag as FlagIcon, MapPin, X } from "lucide-react";
+import { Check, Copy, Crown, Feather, Flag as FlagIcon, MapPin, Sparkles, X } from "lucide-react";
 import clsx from "clsx";
-import { fileInfo, imageVersion, openInMaps, thumbUrl, type Entry, type FileInfo, type SuperPickyRecord } from "../api";
+import { fileInfo, imageVersion, openInMaps, thumbUrl, type AestheticsRecord, type Entry, type FileInfo, type SuperPickyRecord } from "../api";
 import { LABELS, toggleLabel, updateMark, type Mark } from "../marks";
 
 interface Props {
@@ -11,6 +11,7 @@ interface Props {
   entry: Entry | null;
   mark: Mark;
   sp?: SuperPickyRecord | null;
+  aesthetics?: AestheticsRecord | null;
   rotVersion?: number;
   marksLocked?: boolean;
   onMarksLocked?: () => void;
@@ -19,7 +20,7 @@ interface Props {
 /** Wait this long after the selection settles before reading EXIF. */
 const INFO_DELAY_MS = 60;
 
-export function InfoPanel({ generation, idx, entry, mark, sp, rotVersion = 0, marksLocked = false, onMarksLocked }: Props) {
+export function InfoPanel({ generation, idx, entry, mark, sp, aesthetics, rotVersion = 0, marksLocked = false, onMarksLocked }: Props) {
   const { t, i18n } = useTranslation();
   const [info, setInfo] = useState<FileInfo | null>(null);
   const [gpsCopied, setGpsCopied] = useState(false);
@@ -91,7 +92,7 @@ export function InfoPanel({ generation, idx, entry, mark, sp, rotVersion = 0, ma
           className="max-h-full max-w-full object-contain"
         />
       </div>
-      <Histogram src={thumbUrl(generation, idx, 0)} />
+      {!entry.isVideo && <Histogram src={thumbUrl(generation, idx, 0)} />}
 
       <div className="min-w-0">
         <div className="truncate text-md font-semibold" title={entry.rel}>
@@ -102,85 +103,90 @@ export function InfoPanel({ generation, idx, entry, mark, sp, rotVersion = 0, ma
         </div>
       </div>
 
-      <div className="flex items-center gap-2">
-        <div className="flex" role="radiogroup" aria-label={t("info.rating")}>
-          {[1, 2, 3, 4, 5].map((n) => (
-            <button
-              key={n}
-              type="button"
-              aria-label={t("info.stars", { count: n })}
-              className={clsx("px-0.5 text-lg leading-none", n <= mark.rating ? "text-star" : "text-text-tertiary/40 hover:text-text-tertiary")}
-              onClick={() => {
-                if (marksLocked) {
-                  onMarksLocked?.();
-                  return;
-                }
-                updateMark(idx, { rating: mark.rating === n ? 0 : n });
-              }}
-            >
-              ★
-            </button>
-          ))}
-        </div>
-        <div className="ml-auto flex gap-1">
-          <button
-            type="button"
-            title={`${t("info.pick")} (P)`}
-            aria-pressed={mark.flag === "pick"}
-            className={clsx("flex h-7 items-center gap-1 rounded-md px-2 text-sm", mark.flag === "pick" ? "bg-pick/15 text-pick" : "text-text-secondary hover:bg-card-active")}
-            onClick={() => {
-              if (marksLocked) {
-                onMarksLocked?.();
-                return;
-              }
-              updateMark(idx, { flag: mark.flag === "pick" ? null : "pick" });
-            }}
-          >
-            <FlagIcon size={13} className={mark.flag === "pick" ? "fill-pick" : undefined} />
-            {t("info.pick")}
-          </button>
-          <button
-            type="button"
-            title={`${t("info.reject")} (X)`}
-            aria-pressed={mark.flag === "reject"}
-            className={clsx("flex h-7 items-center gap-1 rounded-md px-2 text-sm", mark.flag === "reject" ? "bg-reject/15 text-reject" : "text-text-secondary hover:bg-card-active")}
-            onClick={() => {
-              if (marksLocked) {
-                onMarksLocked?.();
-                return;
-              }
-              updateMark(idx, { flag: mark.flag === "reject" ? null : "reject" });
-            }}
-          >
-            <X size={14} />
-            {t("info.reject")}
-          </button>
-        </div>
-      </div>
+      {!entry.isVideo && (
+        <>
+          <div className="flex items-center gap-2">
+            <div className="flex" role="radiogroup" aria-label={t("info.rating")}>
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  aria-label={t("info.stars", { count: n })}
+                  className={clsx("px-0.5 text-lg leading-none", n <= mark.rating ? "text-star" : "text-text-tertiary/40 hover:text-text-tertiary")}
+                  onClick={() => {
+                    if (marksLocked) {
+                      onMarksLocked?.();
+                      return;
+                    }
+                    updateMark(idx, { rating: mark.rating === n ? 0 : n });
+                  }}
+                >
+                  ★
+                </button>
+              ))}
+            </div>
+            <div className="ml-auto flex gap-1">
+              <button
+                type="button"
+                title={`${t("info.pick")} (P)`}
+                aria-pressed={mark.flag === "pick"}
+                className={clsx("flex h-7 items-center gap-1 rounded-md px-2 text-sm", mark.flag === "pick" ? "bg-pick/15 text-pick" : "text-text-secondary hover:bg-card-active")}
+                onClick={() => {
+                  if (marksLocked) {
+                    onMarksLocked?.();
+                    return;
+                  }
+                  updateMark(idx, { flag: mark.flag === "pick" ? null : "pick" });
+                }}
+              >
+                <FlagIcon size={13} className={mark.flag === "pick" ? "fill-pick" : undefined} />
+                {t("info.pick")}
+              </button>
+              <button
+                type="button"
+                title={`${t("info.reject")} (X)`}
+                aria-pressed={mark.flag === "reject"}
+                className={clsx("flex h-7 items-center gap-1 rounded-md px-2 text-sm", mark.flag === "reject" ? "bg-reject/15 text-reject" : "text-text-secondary hover:bg-card-active")}
+                onClick={() => {
+                  if (marksLocked) {
+                    onMarksLocked?.();
+                    return;
+                  }
+                  updateMark(idx, { flag: mark.flag === "reject" ? null : "reject" });
+                }}
+              >
+                <X size={14} />
+                {t("info.reject")}
+              </button>
+            </div>
+          </div>
 
-      <div className="flex gap-1.5" role="group" aria-label={t("info.label")}>
-        {LABELS.map((l, i) => (
-          <button
-            key={l}
-            type="button"
-            title={`${t(`labels.${l}`)}${i < 4 ? ` (${i + 6})` : ""}`}
-            aria-pressed={mark.label === l}
-            className={clsx(
-              `label-${l} h-4 flex-1 rounded-sm transition-opacity`,
-              mark.label === l ? "opacity-100 ring-2 ring-accent ring-offset-2 ring-offset-bg-secondary" : "opacity-35 hover:opacity-70",
-            )}
-            onClick={() => {
-              if (marksLocked) {
-                onMarksLocked?.();
-                return;
-              }
-              toggleLabel(idx, l);
-            }}
-          />
-        ))}
-      </div>
+          <div className="flex gap-1.5" role="group" aria-label={t("info.label")}>
+            {LABELS.map((l, i) => (
+              <button
+                key={l}
+                type="button"
+                title={`${t(`labels.${l}`)}${i < 4 ? ` (${i + 6})` : ""}`}
+                aria-pressed={mark.label === l}
+                className={clsx(
+                  `label-${l} h-4 flex-1 rounded-sm transition-opacity`,
+                  mark.label === l ? "opacity-100 ring-2 ring-accent ring-offset-2 ring-offset-bg-secondary" : "opacity-35 hover:opacity-70",
+                )}
+                onClick={() => {
+                  if (marksLocked) {
+                    onMarksLocked?.();
+                    return;
+                  }
+                  toggleLabel(idx, l);
+                }}
+              />
+            ))}
+          </div>
+        </>
+      )}
 
       {sp && <SuperPickyCard sp={sp} isEn={i18n.language === "en"} />}
+      {aesthetics && <AestheticsCard ae={aesthetics} />}
 
       <dl className="grid grid-cols-[64px_1fr] gap-x-2 gap-y-1.5 text-sm">
         {rows.map(([k, v]) => (
@@ -396,6 +402,61 @@ function SuperPickyCard({ sp, isEn }: { sp: SuperPickyRecord; isEn: boolean }) {
           {sp.caption}
         </p>
       )}
+    </div>
+  );
+}
+
+const PROB_COLORS = [
+  "bg-emerald-400",
+  "bg-sky-400",
+  "bg-amber-400",
+  "bg-orange-400",
+  "bg-reject",
+];
+
+function AestheticsCard({ ae }: { ae: AestheticsRecord }) {
+  const { t } = useTranslation();
+  const levels = t("aesthetics.levels", { returnObjects: true }) as string[];
+  const iaa = ae.iaaScore * 100;
+  const iqa = ae.iqaScore * 100;
+
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-border-color bg-bg-primary/60 p-2.5 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1 text-[10px] font-semibold tracking-wider text-amber-300 uppercase">
+          <Sparkles size={11} />
+          {t("aesthetics.cardTitle")}
+        </span>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="rounded bg-bg-secondary/70 px-2 py-1.5">
+          <div className="text-[10px] text-text-tertiary">{t("aesthetics.iaaLabel")}</div>
+          <div className={clsx("tabular text-base font-semibold", iaa >= 75 ? "text-amber-300" : "text-text-primary")}>
+            {iaa.toFixed(1)}
+            <span className="ml-0.5 text-[10px] font-normal text-text-tertiary">/ 100</span>
+          </div>
+        </div>
+        <div className="rounded bg-bg-secondary/70 px-2 py-1.5">
+          <div className="text-[10px] text-text-tertiary">{t("aesthetics.iqaLabel")}</div>
+          <div className="tabular text-base font-semibold text-text-primary">
+            {iqa.toFixed(1)}
+            <span className="ml-0.5 text-[10px] font-normal text-text-tertiary">/ 100</span>
+          </div>
+        </div>
+      </div>
+      <div
+        className="flex h-1.5 w-full overflow-hidden rounded-full bg-bg-secondary"
+        title={ae.iaaProbs
+          .map((p, i) => `${Array.isArray(levels) ? (levels[i] ?? "") : ""}: ${(p * 100).toFixed(1)}%`)
+          .join(" · ")}
+      >
+        {ae.iaaProbs.map((p, i) => (
+          <div key={i} className={PROB_COLORS[i]} style={{ width: `${Math.max(0, p * 100)}%` }} />
+        ))}
+      </div>
+      <div className="truncate font-mono text-[10px] text-text-tertiary" title={ae.modelId}>
+        {ae.modelId}
+      </div>
     </div>
   );
 }
