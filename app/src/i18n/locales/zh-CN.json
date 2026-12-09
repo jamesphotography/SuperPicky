@@ -657,13 +657,60 @@
       "time": "时间",
       "region": "地区"
     },
-    "soon": "“{{tab}}”即将推出。",
     "overview": {
       "photos": "照片",
       "species": "鸟种",
       "countries": "国家/地区",
       "thisYear": "今年鸟种",
-      "pending": "待确认"
+      "pending": "待确认",
+      "recent": "最近新增的鸟种",
+      "top": "拍摄最多的鸟种",
+      "empty": "还没有已确认的鸟种。"
+    },
+    "photoCount_other": "{{count}} 张",
+    "unknownRegion": "未知",
+    "life": {
+      "sortNumber": "编号",
+      "sortFamily": "科",
+      "sortRarity": "稀有度",
+      "sortPhotos": "照片数",
+      "search": "搜索鸟种（中文、英文、学名）",
+      "count_other": "{{count}} 种",
+      "empty": "没有匹配的鸟种。"
+    },
+    "time": {
+      "year": "年份",
+      "summary": "{{species}} 种 · 生涯新增 {{lifeNew}} 种",
+      "lifeNew": "生涯新增",
+      "yearNew": "年鸟新增",
+      "chart": "每月新增鸟种",
+      "empty": "还没有已确认的照片。",
+      "monthRow": "生涯新增 {{lifeNew}} · 年鸟新增 {{yearNew}}",
+      "noLifeNew": "这个月没有生涯新增的鸟种。",
+      "lifeNewNote": "仅列出生涯新增的鸟种（年鸟新增只显示数量）。"
+    },
+    "region": {
+      "all": "全部国家/地区",
+      "empty": "没有数据。",
+      "speciesCount_other": "{{count}} 种",
+      "lifeNew": "新增 {{count}}"
+    },
+    "detail": {
+      "back": "返回",
+      "none": "没有这个鸟种的已确认照片。",
+      "first": "首次",
+      "last": "最近",
+      "days": "天数",
+      "places": "地点",
+      "photos": "照片",
+      "flying": "飞版",
+      "byTime": "按时间",
+      "byRating": "按评分",
+      "reset": "撤销确认",
+      "confirmReset": "确定撤销 {{count}} 张?",
+      "cancel": "取消",
+      "originalMissing": "原片未找到",
+      "dblOpen": "双击在文件夹中打开"
     },
     "queue": {
       "views": {

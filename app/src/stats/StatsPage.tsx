@@ -5,11 +5,12 @@ import { listen } from "@tauri-apps/api/event";
 import { FolderPlus, Play, Square, X } from "lucide-react";
 import clsx from "clsx";
 import { Button, ErrorBanner, IconButton, SegmentedControl } from "../ui";
-import { OverviewTab } from "./OverviewTab";
+import { Overview as OverviewView } from "./Overview";
 import { PendingTab } from "./PendingTab";
-import { LifeTab } from "./LifeTab";
-import { TimeTab } from "./TimeTab";
-import { RegionTab } from "./RegionTab";
+import { LifeList } from "./LifeList";
+import { TimeStats } from "./TimeStats";
+import { RegionStats } from "./RegionStats";
+import { SpeciesDetail } from "./SpeciesDetail";
 import {
   statsAddRoot,
   statsOverview,
@@ -45,7 +46,7 @@ function hasNotice(r: ScanReport | null): r is ScanReport {
 }
 
 /** The bird statistics page: library roots, scanning and the tabs. */
-export function StatsPage({ onClose, onPendingTab, blocked }: Props) {
+export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props) {
   const { t, i18n } = useTranslation();
   const [tab, setTab] = useState<Tab>("overview");
   const [roots, setRoots] = useState<RootInfo[]>([]);
@@ -55,12 +56,13 @@ export function StatsPage({ onClose, onPendingTab, blocked }: Props) {
   const [report, setReport] = useState<ScanReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [queueKeys, setQueueKeys] = useState(true);
+  const [detail, setDetail] = useState<number | null>(null);
   const live = useRef(true);
 
   useEffect(() => {
-    onPendingTab?.(tab === "pending" && queueKeys);
+    onPendingTab?.(tab === "pending" && queueKeys && detail === null);
     return () => onPendingTab?.(false);
-  }, [tab, queueKeys, onPendingTab]);
+  }, [tab, queueKeys, detail, onPendingTab]);
 
   const refresh = useCallback(async () => {
     try {
@@ -232,14 +234,35 @@ export function StatsPage({ onClose, onPendingTab, blocked }: Props) {
         </ErrorBanner>
       )}
 
-      <SegmentedControl className="w-full max-w-2xl" value={tab} onChange={setTab} options={tabs} />
+      <SegmentedControl
+        className="w-full max-w-2xl"
+        value={tab}
+        onChange={(v) => {
+          setDetail(null);
+          setTab(v);
+        }}
+        options={tabs}
+      />
 
       <div className="min-h-0 flex-1">
-        {tab === "overview" && <OverviewTab overview={overview} />}
-        {tab === "pending" && <PendingTab onChanged={() => void refresh()} blocked={blocked} onKeysActive={setQueueKeys} />}
-        {tab === "life" && <LifeTab />}
-        {tab === "time" && <TimeTab />}
-        {tab === "region" && <RegionTab />}
+        {detail !== null ? (
+          <SpeciesDetail
+            key={detail}
+            classId={detail}
+            onBack={() => setDetail(null)}
+            onOpenPhoto={onOpenPhoto}
+            onReset={() => void refresh()}
+            blocked={blocked}
+          />
+        ) : (
+          <>
+            {tab === "overview" && <OverviewView overview={overview} onSpecies={setDetail} onPending={() => setTab("pending")} />}
+            {tab === "pending" && <PendingTab onChanged={() => void refresh()} blocked={blocked} onKeysActive={setQueueKeys} />}
+            {tab === "life" && <LifeList onSpecies={setDetail} />}
+            {tab === "time" && <TimeStats onSpecies={setDetail} />}
+            {tab === "region" && <RegionStats onSpecies={setDetail} />}
+          </>
+        )}
       </div>
     </div>
   );
