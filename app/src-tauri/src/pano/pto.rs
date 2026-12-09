@@ -131,7 +131,20 @@ pub fn has_control_points(pto: &str) -> bool {
     pto.lines().any(|l| l.starts_with("c "))
 }
 
-#[cfg(test)] // only the pto tests read poses back
+/// Mean viewing direction of the frames as (yaw, pitch) in degrees: circular mean
+/// for yaw (so -179 and 179 average to 180, not 0), plain mean for pitch.
+pub fn mean_direction(pto: &str) -> Option<(f64, f64)> {
+    let poses: Vec<Pose> = image_poses(pto).into_iter().flatten().collect();
+    if poses.is_empty() {
+        return None;
+    }
+    let n = poses.len() as f64;
+    let (s, c) = poses.iter().fold((0.0, 0.0), |(s, c), p| (s + p.yaw.to_radians().sin(), c + p.yaw.to_radians().cos()));
+    let yaw = if s.abs() < 1e-9 && c.abs() < 1e-9 { 0.0 } else { s.atan2(c).to_degrees() };
+    let pitch = poses.iter().map(|p| p.pitch).sum::<f64>() / n;
+    Some((yaw, pitch))
+}
+
 pub fn image_poses(pto: &str) -> Vec<Option<Pose>> {
     let mut result = Vec::new();
     for line in pto.lines() {
@@ -694,5 +707,15 @@ mod tests {
         assert_eq!((orig, new), (2000, 1000));
         assert!(text.contains("w1000 h500"));
         assert!(text.contains("S0,1000,50,450"), "{text}");
+    }
+
+    #[test]
+    fn mean_direction_wraps_yaw_and_averages_pitch() {
+        let pto = "i w10 h10 f0 v50 r0 p-31.5 y-125.2 n\"a\"\ni w10 h10 f0 v=0 r0 p-60 y-125.2 n\"b\"\ni w10 h10 f0 v=0 r0 p-88.5 y-125.2 n\"c\"\n";
+        let (y, p) = mean_direction(pto).unwrap();
+        assert!((y + 125.2).abs() < 1e-6 && (p + 60.0).abs() < 1e-6);
+        let wrap = "i w1 h1 f0 v50 r0 p0 y179 n\"a\"\ni w1 h1 f0 v50 r0 p0 y-179 n\"b\"\n";
+        assert!((mean_direction(wrap).unwrap().0.abs() - 180.0).abs() < 1e-6);
+        assert_eq!(mean_direction("p f0 w1 h1 v50\n"), None);
     }
 }

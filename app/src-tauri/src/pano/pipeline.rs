@@ -697,6 +697,18 @@ fn run_in(
 
     // 9. pano_modify
     emit(progress, "project", 0.70, Some(format!("{} ({})", layout_name(layout), projection_name(projection))));
+    // A vertical set (e.g. a DJI vertical pano tilting from -30 deg to straight down) must be
+    // turned so its mean direction faces the output centre first: `--center` only moves yaw,
+    // and a rectilinear view still aimed at the horizon stretches frames near the nadir into
+    // streaks (canvas in the 100 000s of px). Yaw is zeroed first so the pitch turn is about
+    // the frames' own horizontal axis.
+    if !sphere_family && layout == pto::Layout::Vertical
+        && let Some((yaw, pitch)) = pto::mean_direction(&read_text(&pto_path)?)
+    {
+        for rot in [format!("--rotate={:.4},0,0", -yaw), format!("--rotate=0,{:.4},0", -pitch)] {
+            run_hugin("pano_modify", os([rot, "-o".to_string(), pto_path.to_string_lossy().into_owned(), pto_path.to_string_lossy().into_owned()]))?;
+        }
+    }
     let mut mod_args: Vec<OsString>;
     let use_360_wrap = if sphere_family {
         let w: u32 = if preview {
