@@ -66,8 +66,9 @@ pub fn open_immutable(db: &Path) -> rusqlite::Result<Connection> {
 /// All `<dir>/.superpicky/report.db` under `root` (breadth first, sorted per
 /// folder). Skips hidden folders and `.app`/`.photoslibrary`/`.bundle`
 /// packages, does not follow symlinks, searches at most 8 levels deep and
-/// 50,000 folders (then `truncated`).
-pub fn find_dbs(root: &Path, cancel: &AtomicBool, on_folder: &mut dyn FnMut(usize)) -> (Vec<PathBuf>, bool) {
+/// 50,000 folders (then `truncated`). `incomplete` is set when a folder could
+/// not be listed, so absence of a database below it proves nothing.
+pub fn find_dbs(root: &Path, cancel: &AtomicBool, on_folder: &mut dyn FnMut(usize)) -> Found {
     find_dbs_limited(root, cancel, on_folder, MAX_DEPTH, MAX_FOLDERS)
 }
 
@@ -77,8 +78,9 @@ fn find_dbs_limited(
     on_folder: &mut dyn FnMut(usize),
     max_depth: usize,
     max_folders: usize,
-) -> (Vec<PathBuf>, bool) {
+) -> Found {
     let mut found = Vec::new();
+    let mut incomplete = false;
     let mut queue: VecDeque<(PathBuf, usize)> = VecDeque::new();
     queue.push_back((root.to_path_buf(), 0));
     let mut folders = 0usize;
@@ -87,7 +89,7 @@ fn find_dbs_limited(
             break;
         }
         if folders >= max_folders {
-            return (found, true);
+            return Found { dbs: found, truncated: true, incomplete };
         }
         folders += 1;
         on_folder(folders);
@@ -98,21 +100,40 @@ fn find_dbs_limited(
         if depth >= max_depth {
             continue;
         }
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        let mut subs: Vec<PathBuf> = rd
-            .flatten()
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-            .filter(|e| {
-                let name = e.file_name().to_string_lossy().to_lowercase();
-                !name.starts_with('.')
-                    && !(name.ends_with(".app") || name.ends_with(".photoslibrary") || name.ends_with(".bundle"))
-            })
-            .map(|e| e.path())
-            .collect();
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            incomplete = true;
+            continue;
+        };
+        let mut subs: Vec<PathBuf> = Vec::new();
+        for e in rd {
+            let Ok(e) = e else {
+                incomplete = true;
+                continue;
+            };
+            match e.file_type() {
+                Ok(t) if t.is_dir() => {}
+                Ok(_) => continue,
+                Err(_) => {
+                    incomplete = true;
+                    continue;
+                }
+            }
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            if !name.starts_with('.') && !(name.ends_with(".app") || name.ends_with(".photoslibrary") || name.ends_with(".bundle")) {
+                subs.push(e.path());
+            }
+        }
         subs.sort();
         queue.extend(subs.into_iter().map(|p| (p, depth + 1)));
     }
-    (found, false)
+    Found { dbs: found, truncated: false, incomplete }
+}
+
+/// Result of [`find_dbs`].
+pub struct Found {
+    pub dbs: Vec<PathBuf>,
+    pub truncated: bool,
+    pub incomplete: bool,
 }
 
 /// One `photos` row, columns missing from older SuperPicky schemas as `None`.
@@ -215,40 +236,58 @@ fn mtime_ms(meta: &std::fs::Metadata) -> Option<i64> {
     i64::try_from(d.as_millis()).ok()
 }
 
+#[derive(PartialEq, Debug)]
 struct Stat {
     mtime: Option<i64>,
     size: i64,
     wal_size: i64,
     wal_mtime: Option<SystemTime>,
+    journal_size: i64,
 }
 
 impl Stat {
-    /// Non-empty WAL touched recently: SuperPicky may be writing.
+    /// SuperPicky may be writing: a non-empty `-wal` touched recently, or a
+    /// non-empty rollback `-journal`.
     fn is_busy(&self, now: SystemTime) -> bool {
-        self.wal_size > 0
-            && match self.wal_mtime {
-                Some(t) => now.duration_since(t).map(|age| age < BUSY_WAL_WINDOW).unwrap_or(true),
-                None => true,
-            }
+        self.journal_size > 0
+            || (self.wal_size > 0
+                && match self.wal_mtime {
+                    Some(t) => now.duration_since(t).map(|age| age < BUSY_WAL_WINDOW).unwrap_or(true),
+                    None => true,
+                })
     }
 }
 
-fn wal_path(db: &Path) -> PathBuf {
-    let mut wal = db.as_os_str().to_owned();
-    wal.push("-wal");
-    PathBuf::from(wal)
+fn sibling(db: &Path, suffix: &str) -> PathBuf {
+    let mut p = db.as_os_str().to_owned();
+    p.push(suffix);
+    PathBuf::from(p)
 }
 
-/// Private temp dir, removed on drop.
+fn wal_path(db: &Path) -> PathBuf {
+    sibling(db, "-wal")
+}
+
+/// Private temp dir (mode 0700, freshly created), removed on drop.
 struct ScratchDir(PathBuf);
 
 impl ScratchDir {
     fn new() -> std::io::Result<ScratchDir> {
         static N: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!("bv-scan-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)?;
-        Ok(ScratchDir(dir))
+        let base = std::env::temp_dir();
+        let mut last = std::io::Error::other("no scratch dir");
+        for _ in 0..8 {
+            let dir = base.join(format!("bv-scan-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+            let mut b = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+            match b.create(&dir) {
+                Ok(()) => return Ok(ScratchDir(dir)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = e,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(last)
     }
 }
 
@@ -258,21 +297,65 @@ impl Drop for ScratchDir {
     }
 }
 
-/// Reads a database whose leftover `-wal` is stale: the db and wal (never
-/// `-shm`) are copied to a private dir and opened normally so SQLite replays
-/// the WAL there. The originals are only read.
-fn read_photos_via_copy(db: &Path, stat: &Stat) -> rusqlite::Result<(Vec<SpPhoto>, bool)> {
-    let too_big = (stat.size as u64).saturating_add(stat.wal_size as u64) > MAX_WAL_COPY_BYTES;
-    let io_err = |e: std::io::Error| rusqlite::Error::ToSqlConversionFailure(Box::new(e));
-    if too_big {
+/// Copies `src` to a new file `dst`; never follows or overwrites an existing path.
+fn copy_new(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let mut input = std::fs::File::open(src)?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut out = opts.open(dst)?;
+    std::io::copy(&mut input, &mut out)?;
+    Ok(())
+}
+
+/// An open database to read from. Owns the scratch copy (if any), which
+/// outlives the connection.
+pub struct Snapshot {
+    pub conn: Connection,
+    _scratch: Option<ScratchDir>, // dropped after `conn`
+}
+
+#[derive(Debug)]
+pub enum OpenError {
+    /// SuperPicky may be writing (fresh `-wal` or a `-journal`).
+    Busy,
+    Failed(rusqlite::Error),
+}
+
+impl Snapshot {
+    /// Immutable open of the original in place.
+    pub fn immutable(db: &Path) -> rusqlite::Result<Snapshot> {
+        Ok(Snapshot { conn: open_immutable(db)?, _scratch: None })
+    }
+}
+
+/// Opens the best consistent view of `db` without writing next to it: in
+/// place immutable when there is no WAL, through a private copy (so SQLite
+/// replays the WAL) when the WAL is a stale leftover, `Busy` when it may be live.
+pub fn open_snapshot(db: &Path, now: SystemTime) -> Result<Snapshot, OpenError> {
+    let stat = stat_db(db).ok_or_else(|| OpenError::Failed(rusqlite::Error::InvalidPath(db.to_path_buf())))?;
+    open_snapshot_with(db, &stat, now)
+}
+
+fn open_snapshot_with(db: &Path, stat: &Stat, now: SystemTime) -> Result<Snapshot, OpenError> {
+    if stat.is_busy(now) {
+        return Err(OpenError::Busy);
+    }
+    if stat.wal_size == 0 {
+        return Snapshot::immutable(db).map_err(OpenError::Failed);
+    }
+    let io_err = |e: std::io::Error| OpenError::Failed(rusqlite::Error::ToSqlConversionFailure(Box::new(e)));
+    if (stat.size as u64).saturating_add(stat.wal_size as u64) > MAX_WAL_COPY_BYTES {
         return Err(io_err(std::io::Error::other("database + wal too large to copy")));
     }
     let scratch = ScratchDir::new().map_err(io_err)?;
     let copy = scratch.0.join("report.db");
-    std::fs::copy(db, &copy).map_err(io_err)?;
-    std::fs::copy(wal_path(db), wal_path(&copy)).map_err(io_err)?;
-    let conn = Connection::open_with_flags(&copy, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-    read_photos(&conn)
+    copy_new(db, &copy).map_err(io_err)?;
+    copy_new(&wal_path(db), &wal_path(&copy)).map_err(io_err)?;
+    let conn = Connection::open_with_flags(&copy, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .map_err(OpenError::Failed)?;
+    Ok(Snapshot { conn, _scratch: Some(scratch) })
 }
 
 fn stat_db(db: &Path) -> Option<Stat> {
@@ -283,6 +366,7 @@ fn stat_db(db: &Path) -> Option<Stat> {
         size: meta.len() as i64,
         wal_size: wal_meta.as_ref().map(|m| m.len() as i64).unwrap_or(0),
         wal_mtime: wal_meta.and_then(|m| m.modified().ok()),
+        journal_size: std::fs::metadata(sibling(db, "-journal")).map(|m| m.len() as i64).unwrap_or(0),
     })
 }
 
@@ -425,9 +509,11 @@ pub fn scan(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(ScanProgress),
 ) -> ScanReport {
-    scan_at(cat, geo, roots, cancel, progress, SystemTime::now())
+    scan_at(cat, geo, roots, cancel, progress, SystemTime::now(), &mut |_| {})
 }
 
+/// `now` and `after_read` (called after each database was read, before it is
+/// re-checked for changes) are injectable for tests.
 fn scan_at(
     cat: &Catalog,
     geo: &Geo,
@@ -435,6 +521,7 @@ fn scan_at(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(ScanProgress),
     now: SystemTime,
+    after_read: &mut dyn FnMut(&Path),
 ) -> ScanReport {
     let mut report = ScanReport::default();
     let mut dbs: Vec<PathBuf> = Vec::new();
@@ -451,20 +538,22 @@ fn scan_at(
             report.offline_roots.push(root.to_string_lossy().into_owned());
             continue;
         };
-        if let Some(vol) = volume_of(&canon)
-            && let Some(rel) = rel_in_volume(&canon, &vol)
-        {
-            online.push((vol.key, rel));
-        }
         let base = folders;
         let found_before = dbs.len();
-        let (found, truncated) = find_dbs(&canon, cancel, &mut |n| {
+        let Found { dbs: found, truncated, incomplete } = find_dbs(&canon, cancel, &mut |n| {
             folders = base + n;
             if n % 200 == 0 {
                 progress(ScanProgress { phase: "discover", folders, dbs_found: found_before, dbs_imported: 0, current: None });
             }
         });
         report.truncated |= truncated;
+        // A root that could not be listed completely must not mark anything missing.
+        if !incomplete
+            && let Some(vol) = volume_of(&canon)
+            && let Some(rel) = rel_in_volume(&canon, &vol)
+        {
+            online.push((vol.key, rel));
+        }
         for db in found {
             if let Ok(c) = db.canonicalize()
                 && seen.insert(c.clone())
@@ -530,11 +619,20 @@ fn scan_at(
             continue;
         }
 
-        let read = if stat.wal_size > 0 {
-            read_photos_via_copy(db, &stat)
-        } else {
-            open_immutable(db).and_then(|c| read_photos(&c))
+        let read = match open_snapshot_with(db, &stat, now) {
+            Err(OpenError::Busy) => {
+                report.busy.push(label);
+                continue;
+            }
+            Err(OpenError::Failed(e)) => Err(e),
+            Ok(snap) => read_photos(&snap.conn),
         };
+        after_read(db);
+        // Written while we read: the rows may be torn, try again next scan.
+        if stat_db(db).as_ref() != Some(&stat) {
+            report.busy.push(label);
+            continue;
+        }
         let result = match read {
             Ok((photos, truncated)) => {
                 counts.truncated |= truncated;
@@ -613,8 +711,8 @@ mod tests {
         make_report_db(&t.path().join(".hidden"), &[]);
         make_report_db(&t.path().join("x.photoslibrary/y"), &[]);
         make_report_db(&t.path().join("z.app"), &[]);
-        let (found, truncated) = find_dbs(t.path(), &AtomicBool::new(false), &mut |_| {});
-        assert!(!truncated);
+        let Found { dbs: found, truncated, incomplete } = find_dbs(t.path(), &AtomicBool::new(false), &mut |_| {});
+        assert!(!truncated && !incomplete);
         let names: Vec<String> = found
             .iter()
             .map(|p| p.strip_prefix(t.path()).unwrap().to_string_lossy().into_owned())
@@ -630,20 +728,20 @@ mod tests {
             deep.push(format!("d{i}"));
         }
         make_report_db(&deep, &[]);
-        let (found, _) = find_dbs(t.path(), &AtomicBool::new(false), &mut |_| {});
+        let found = find_dbs(t.path(), &AtomicBool::new(false), &mut |_| {}).dbs;
         assert_eq!(found.len(), 1, "depth 8 is searched");
         let deeper = deep.join("d9");
         make_report_db(&deeper, &[]);
-        let (found, _) = find_dbs(t.path(), &AtomicBool::new(false), &mut |_| {});
+        let found = find_dbs(t.path(), &AtomicBool::new(false), &mut |_| {}).dbs;
         assert_eq!(found.len(), 1, "depth 9 is not");
 
         let t2 = TempDir::new("limits2");
         for i in 0..10 {
             std::fs::create_dir_all(t2.path().join(format!("f{i}"))).unwrap();
         }
-        let (_, truncated) = find_dbs_limited(t2.path(), &AtomicBool::new(false), &mut |_| {}, 8, 4);
+        let truncated = find_dbs_limited(t2.path(), &AtomicBool::new(false), &mut |_| {}, 8, 4).truncated;
         assert!(truncated);
-        let (_, truncated) = find_dbs_limited(t2.path(), &AtomicBool::new(false), &mut |_| {}, 8, 11);
+        let truncated = find_dbs_limited(t2.path(), &AtomicBool::new(false), &mut |_| {}, 8, 11).truncated;
         assert!(!truncated);
     }
 
@@ -660,11 +758,8 @@ mod tests {
         make_report_db(t.path(), &[r, SpRow::new("nogps")]);
 
         let ref_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/species_ref.sqlite");
-        let geo = match ref_path.is_file().then(|| open_immutable(&ref_path).ok()).flatten() {
-            Some(c) => Geo::load(&c, "main").unwrap(),
-            None => Geo::empty(),
-        };
-        let has_geo = ref_path.is_file();
+        assert!(ref_path.is_file(), "bundled species_ref.sqlite is missing");
+        let geo = Geo::load(&open_immutable(&ref_path).unwrap(), "main").unwrap();
 
         let cat = Catalog::open_test();
         let rep = scan(&cat, &geo, &[t.path().to_path_buf()], &AtomicBool::new(false), &mut |_| {});
@@ -682,10 +777,8 @@ mod tests {
         assert_eq!(shot, "2026-10-26T08:11:53");
         assert!(path.ends_with("/Laughing Kookaburra/_Z9W1451.NEF"), "{path}");
         assert_eq!((en.as_str(), conf), ("Laughing Kookaburra", 0.93));
-        if has_geo {
-            assert_eq!(country.as_deref(), Some("AU"));
-            assert_eq!(region.as_deref(), Some("AU-NSW"));
-        }
+        assert_eq!(country.as_deref(), Some("AU"));
+        assert_eq!(region.as_deref(), Some("AU-NSW"));
         let (cls2, shot2, path2): (Option<i64>, Option<String>, String) = conn
             .query_row("SELECT sp_class_id, shot_at, path_rel FROM sp_photo WHERE stem='nogps'", [], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
@@ -796,17 +889,73 @@ mod tests {
         let before = listing(&folder);
         let cat = Catalog::open_test();
         let roots = vec![folder.clone()];
-        let rep = scan_at(&cat, &Geo::empty(), &roots, &AtomicBool::new(false), &mut |_| {}, std::time::SystemTime::now());
+        let rep = scan_at(&cat, &Geo::empty(), &roots, &AtomicBool::new(false), &mut |_| {}, std::time::SystemTime::now(), &mut |_| {});
         assert_eq!((rep.imported, rep.busy.len(), rep.photos), (1, 0, 2), "{rep:?}");
         assert_eq!(count(&cat, "SELECT count(*) FROM sp_photo WHERE stem='walonly'"), 1);
         assert_eq!(before, listing(&folder), "originals untouched, no new files");
         // Same files again: unchanged.
-        let rep = scan_at(&cat, &Geo::empty(), &roots, &AtomicBool::new(false), &mut |_| {}, std::time::SystemTime::now());
+        let rep = scan_at(&cat, &Geo::empty(), &roots, &AtomicBool::new(false), &mut |_| {}, std::time::SystemTime::now(), &mut |_| {});
         assert_eq!((rep.imported, rep.unchanged), (0, 1));
         // A fresh wal is busy even with the same bytes.
         let now_old = old;
-        let rep = scan_at(&cat, &Geo::empty(), &roots, &AtomicBool::new(false), &mut |_| {}, now_old);
+        let rep = scan_at(&cat, &Geo::empty(), &roots, &AtomicBool::new(false), &mut |_| {}, now_old, &mut |_| {});
         assert_eq!(rep.busy.len(), 1);
+    }
+
+    #[test]
+    fn db_changed_while_reading_is_busy() {
+        let t = TempDir::new("torn");
+        make_report_db(t.path(), &[row("a", "a.NEF", "2026:01:01 01:00:00")]);
+        let cat = Catalog::open_test();
+        let dir = t.path().to_path_buf();
+        let roots = vec![dir.clone()];
+        let rep = scan_at(&cat, &Geo::empty(), &roots, &AtomicBool::new(false), &mut |_| {}, std::time::SystemTime::now(), &mut |_| {
+            make_report_db(&dir, &[row("a", "a.NEF", "2026:01:01 01:00:00"), row("b", "b.NEF", "2026:01:01 01:00:01")]);
+        });
+        assert_eq!((rep.imported, rep.busy.len(), rep.photos), (0, 1, 0), "{rep:?}");
+        // Quiet again: imported normally.
+        let rep = run(&cat, &[t.path()]);
+        assert_eq!((rep.imported, rep.photos), (1, 2));
+    }
+
+    #[test]
+    fn journal_file_means_busy() {
+        let t = TempDir::new("journal");
+        let db = make_report_db(t.path(), &[row("a", "a.NEF", "2026:01:01 01:00:00")]);
+        std::fs::write(db.with_file_name("report.db-journal"), b"hot").unwrap();
+        let cat = Catalog::open_test();
+        let rep = run(&cat, &[t.path()]);
+        assert_eq!((rep.imported, rep.busy.len()), (0, 1), "{rep:?}");
+    }
+
+    #[test]
+    fn stat_change_detection() {
+        let a = Stat { mtime: Some(1), size: 2, wal_size: 0, wal_mtime: None, journal_size: 0 };
+        let b = Stat { wal_size: 5, wal_mtime: Some(UNIX_EPOCH), ..Stat { mtime: Some(1), size: 2, wal_size: 0, wal_mtime: None, journal_size: 0 } };
+        assert_ne!(a, b);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_folder_prevents_missing() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = TempDir::new("perm");
+        make_report_db(&t.path().join("sub/deep"), &[row("a", "a.NEF", "2026:01:01 01:00:00")]);
+        let cat = Catalog::open_test();
+        run(&cat, &[t.path()]);
+        let sub = t.path().join("sub");
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read_dir(&sub).is_ok() {
+            // Running as root: permissions do not apply.
+            std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+        let found = find_dbs(t.path(), &AtomicBool::new(false), &mut |_| {});
+        assert!(found.incomplete);
+        let rep = run(&cat, &[t.path()]);
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(rep.missing, 0, "{rep:?}");
+        assert_eq!(count(&cat, "SELECT count(*) FROM source_db WHERE status='ok'"), 1);
     }
 
     #[test]

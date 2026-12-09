@@ -175,9 +175,15 @@ fn read_table(conn: &Connection) -> Option<HashMap<String, SuperPickyRecord>> {
 }
 
 fn load_from_db(db_path: &Path) -> Option<HashMap<String, SuperPickyRecord>> {
-    // Immutable: never creates `-shm`/`-wal` files next to the user's database.
-    let conn = crate::stats::scan::open_immutable(db_path).ok()?;
-    read_table(&conn)
+    // Same strategy as the statistics scan, never opening the original
+    // non-immutably: a live (fresh WAL) database falls back to the immutable
+    // view, which is fine for a display-only overlay.
+    use crate::stats::scan::{Snapshot, open_snapshot};
+    let snap = match open_snapshot(db_path, std::time::SystemTime::now()) {
+        Ok(s) => s,
+        Err(_) => Snapshot::immutable(db_path).ok()?,
+    };
+    read_table(&snap.conn)
 }
 
 pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<SuperPickyFolder> {
