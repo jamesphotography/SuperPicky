@@ -558,5 +558,88 @@
     "unloadNow": "Unload Model Now",
     "unloadingNow": "Unloading…",
     "unloadNowOk": "Unload request sent to oMLX."
+  },
+  "pano": {
+    "title": "Stitch Panorama",
+    "toolbarBtn": "Stitch panorama…",
+    "menuItem": "Stitch panorama…",
+    "selectedCount": "{{count}} photos selected",
+    "previewHint": "Quick preview stitches at low resolution so you can check the layout before saving.",
+    "previewNote": "Preview colours come from the camera JPEG, not the RAW.",
+    "preset": "Preset",
+    "projection": "Projection",
+    "resolution": "Resolution",
+    "format": "Output format",
+    "resolutionHint": "Balanced 8K limits each input's long edge to 4096. Choose Full size to match Lightroom's output size.",
+    "formatHint": "Saved next to the originals (*-Pano.{{ext}}); never overwrites existing files; EXIF / GPS are kept.",
+    "celesteMissing": "Requires Hugin's celeste.model, which was not found.",
+    "quickPreview": "Quick preview",
+    "stitchSave": "Stitch & save",
+    "cancel": "Cancel",
+    "close": "Close",
+    "saved": "Saved {{name}}",
+    "presets": {
+      "landscapeOrDrone": "Landscape / DJI aerial",
+      "djiSphere360": "DJI 360° panorama",
+      "djiTinyPlanet": "DJI tiny planet",
+      "milkyWayAstro": "Milky Way / stars",
+      "architecture": "Architecture"
+    },
+    "projections": {
+      "auto": "Auto",
+      "equirectangular": "Equirectangular",
+      "cylindrical": "Cylindrical",
+      "rectilinear": "Rectilinear",
+      "stereographic": "Stereographic"
+    },
+    "toggles": {
+      "multiRow": "Multi-row matching",
+      "fullScale": "Full-resolution star matching",
+      "ignoreClouds": "Ignore moving clouds",
+      "photometric": "Even exposure & vignetting",
+      "straighten": "Auto-straighten horizon",
+      "autoCrop": "Crop away black edges"
+    },
+    "resolutions": {
+      "fast4K": "Fast 4K",
+      "balanced8K": "HD 8K",
+      "full": "Full size"
+    },
+    "layout": {
+      "horizontal": "Horizontal",
+      "vertical": "Vertical",
+      "multiRow": "Multi-row",
+      "sphere360": "360° sphere"
+    },
+    "stage": {
+      "copy": "Preparing photos…",
+      "decode": "Decoding RAW…",
+      "match": "Matching features…",
+      "clean": "Cleaning control points…",
+      "optimize": "Optimizing geometry…",
+      "project": "Computing projection…",
+      "remap": "Remapping images…",
+      "blend": "Blending…",
+      "crop": "Cropping…",
+      "write": "Writing file…"
+    },
+    "toolchain": {
+      "title": "Hugin is required",
+      "body": "Stitching uses the free Hugin toolchain, which is not installed yet. Install it with Homebrew, then re-check.",
+      "missing": "Missing",
+      "copy": "Copy",
+      "site": "Website:",
+      "recheck": "Re-check"
+    },
+    "error": {
+      "toolchain": "Hugin tools are missing. Install Hugin and re-check.",
+      "busy": "Another stitch is already running.",
+      "cancelled": "Cancelled.",
+      "overlap": "These photos overlap almost completely, so they look like an exposure bracket rather than a panorama. Cannot stitch.",
+      "noMatch": "Not enough matching features were found between these photos. Make sure neighbouring shots overlap by 20–30%.",
+      "needTwo": "Select at least two photos.",
+      "video": "Videos cannot be stitched.",
+      "stale": "The folder changed since it was listed. Reload and try again."
+    }
   }
 }

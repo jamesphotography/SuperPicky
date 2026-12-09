@@ -270,6 +270,8 @@ struct Initial {
     loupe: Option<String>,
     /// `BV_COMPARE=1`: start in the compare view (for screenshots).
     compare: bool,
+    /// `BV_PANO=1|preview`: select all photos and open the panorama dialog (for screenshots).
+    pano: Option<String>,
 }
 
 /// Folder to open at launch, from `BV_OPEN` (+ `BV_RECURSIVE=1`), for
@@ -281,7 +283,8 @@ fn initial_folder() -> Option<Initial> {
     let bench = std::env::var("BV_BENCH").is_ok_and(|v| v == "1");
     let loupe = std::env::var("BV_LOUPE").ok().filter(|v| v == "fit" || v == "full");
     let compare = std::env::var("BV_COMPARE").is_ok_and(|v| v == "1");
-    Some(Initial { path, recursive, bench, loupe, compare })
+    let pano = std::env::var("BV_PANO").ok().filter(|v| v == "1" || v == "preview");
+    Some(Initial { path, recursive, bench, loupe, compare, pano })
 }
 
 /// Prints a benchmark line from the front end to the terminal.

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Columns2, Copy, Crosshair, Download, FolderOpen, History, Inbox, LayoutGrid, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Sparkles, Square, X } from "lucide-react";
+import { Columns2, Copy, Crosshair, Download, FolderOpen, History, Inbox, LayoutGrid, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Sparkles, Square, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
 import {
@@ -12,6 +12,7 @@ import {
   bumpImageVersions,
   ingestEject,
   initialFolder,
+  panoProbe,
   loadAesthetics,
   loadSuperPicky,
   openDefault,
@@ -81,6 +82,8 @@ import { MoveCopyDialog, PermanentDeletePhotosDialog, TrashPhotosConfirm } from 
 import { replacePathPrefix } from "./favorites";
 import { invalidateFocus } from "./focus";
 import { SuperPickyDialog, applySuperPickyEvent, type SuperPickyRunState } from "./SuperPickyDialog";
+import { PanoramaDialog } from "./PanoramaDialog";
+import { canStitch } from "./pano";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "./AestheticsDialog";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
 import { compareEntryIndices, loadSortOrder, saveSortOrder, type SortOrder } from "./sortOrder";
@@ -100,6 +103,11 @@ export default function App() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const benchMode = useRef(false);
   const pendingCompare = useRef(false);
+  const pendingPano = useRef<"open" | "preview" | null>(null);
+  const [panoSupported, setPanoSupported] = useState(false);
+  const [panoDialog, setPanoDialog] = useState<{ generation: number; indices: number[]; autoPreview: boolean } | null>(null);
+  /** Full path of a freshly stitched file to select once the refreshed listing contains it. */
+  const pendingSelectPath = useRef<string | null>(null);
   /** Multi-select; `selected` (the current photo) is its active member. */
   const [sel, setSel] = useState<Selection>(EMPTY);
   const selected = sel.active;
@@ -341,6 +349,7 @@ export default function App() {
           setZoom(init.loupe);
         }
         pendingCompare.current = init.compare;
+        pendingPano.current = init.pano === "preview" ? "preview" : init.pano ? "open" : null;
         void load(init.path, init.recursive);
       }
     });
@@ -532,6 +541,19 @@ export default function App() {
     setSel(restorePos(items, req.pos));
     fileOpBusy.current = false;
   }, [folder, items, marksReadyGen, spReadyGen, spFilter, aeReadyGen, aeFilter]);
+
+  // Select a freshly stitched file once the refreshed listing (and the selection restore) is done.
+  useEffect(() => {
+    const path = pendingSelectPath.current;
+    if (!path || !folder || pendingRestore.current) return;
+    const norm = (v: string) => v.replace(/\\/g, "/");
+    const root = norm(folder.root).replace(/\/$/, "");
+    const rel = norm(path).startsWith(root + "/") ? norm(path).slice(root.length + 1) : null;
+    const idx = rel === null ? -1 : folder.entries.findIndex((e) => norm(e.rel) === rel);
+    if (idx < 0) return;
+    pendingSelectPath.current = null;
+    if (items.includes(idx)) setSel(single(idx));
+  }, [folder, items, marksReadyGen]);
 
   // The filter hid some selected photos: drop them (keeps the object when nothing changed).
   useEffect(() => {
@@ -1052,6 +1074,38 @@ export default function App() {
     [folder, items],
   );
 
+  useEffect(() => {
+    void panoProbe()
+      .then((p) => setPanoSupported(p.supported))
+      .catch(() => setPanoSupported(false));
+  }, []);
+
+  const panoIndices = useMemo(() => (folder ? targets(sel) : []), [folder, sel]);
+  const panoEnabled = panoSupported && !!folder && canStitch(folder.entries, panoIndices);
+
+  // BV_PANO=1|preview: select every photo and open the panorama dialog once listed (dev screenshots).
+  useEffect(() => {
+    if (pendingPano.current && folder && photoItemsCount >= 2 && !pendingRestore.current) {
+      const autoPreview = pendingPano.current === "preview";
+      pendingPano.current = null;
+      const idxs = items.filter((i) => !folder.entries[i]?.isVideo);
+      setSel({ active: idxs[0] ?? null, anchor: idxs[0] ?? null, set: new Set(idxs) });
+      setPanoDialog({ generation: folder.generation, indices: idxs, autoPreview });
+    }
+  });
+
+  const handlePanoSaved = useCallback(
+    (path: string) => {
+      const cur = folder;
+      setPanoDialog(null);
+      if (!cur) return;
+      pendingSelectPath.current = path;
+      setFileOpNotice(t("pano.saved", { name: path.split(/[\\/]/).pop() ?? path }));
+      void load(cur.root, recursive, { refresh: true, keepPos: Math.max(0, selectedPos) });
+    },
+    [folder, recursive, selectedPos, load, t],
+  );
+
   // BV_COMPARE=1: enter compare once the folder is listed.
   useEffect(() => {
     if (pendingCompare.current && photoItemsCount >= 2) {
@@ -1091,7 +1145,7 @@ export default function App() {
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (ingestSources !== null || (spDialogDir !== null && !spRun?.minimized)) return;
+      if (ingestSources !== null || panoDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       // ⌘E first editor, ⌘⌥E second editor. (⌘O is handled via the native File menu.)
@@ -1242,7 +1296,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, spDialogDir, spRun?.minimized, spMarksLocked, notifySpMarksLocked]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, spDialogDir, spRun?.minimized, spMarksLocked, notifySpMarksLocked]);
 
   const entry = folder && selected !== null ? folder.entries[selected] : null;
   const sendableCount = folder ? filterSendableIndices(targets(sel), folder.entries).length : 0;
@@ -1350,6 +1404,14 @@ export default function App() {
                 </div>
               )}
             </Popover>
+          )}
+          {panoSupported && folder && (
+            <IconButton
+              icon={PanelsLeftRight}
+              label={t("pano.toolbarBtn")}
+              disabled={!panoEnabled}
+              onClick={() => setPanoDialog({ generation: folder.generation, indices: panoIndices, autoPreview: false })}
+            />
           )}
           {folder && (
             <IconButton icon={RefreshCw} label={t("toolbar.reload")} onClick={() => void load(folder.root, recursive)} />
@@ -1737,10 +1799,24 @@ export default function App() {
             onMove={() => setFileOpDialog({ kind: "move", indices: idxs })}
             onCopy={() => setFileOpDialog({ kind: "copy", indices: idxs })}
             onTrash={() => setFileOpDialog({ kind: "trash", indices: idxs })}
+            onStitch={
+              panoEnabled
+                ? () => setPanoDialog({ generation: folder.generation, indices: idxs, autoPreview: false })
+                : undefined
+            }
             onClose={() => setCtxMenu(null)}
           />
         );
       })()}
+      {panoDialog && (
+        <PanoramaDialog
+          generation={panoDialog.generation}
+          indices={panoDialog.indices}
+          autoPreview={panoDialog.autoPreview}
+          onClose={() => setPanoDialog(null)}
+          onSaved={handlePanoSaved}
+        />
+      )}
       {fileOpDialog && folder && fileOpDialog.kind === "move" && (
         <MoveCopyDialog
           mode="move"

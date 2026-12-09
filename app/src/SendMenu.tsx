@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Copy, FolderInput, FolderOpen, RotateCcw, RotateCw, Send, Trash2 } from "lucide-react";
+import { ChevronRight, Copy, FolderInput, FolderOpen, PanelsLeftRight, RotateCcw, RotateCw, Send, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { existingDirs, reveal, type Editor } from "./api";
 import { ContextMenu, Kbd } from "./ui";
@@ -95,6 +95,7 @@ export function SendContextMenu({
   onMove,
   onCopy,
   onTrash,
+  onStitch,
   onClose,
 }: {
   x: number;
@@ -112,6 +113,8 @@ export function SendContextMenu({
   onMove?: () => void;
   onCopy?: () => void;
   onTrash?: () => void;
+  /** Set when the selection can be stitched into a panorama. */
+  onStitch?: () => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -165,6 +168,19 @@ export function SendContextMenu({
           </div>
         )}
       </div>
+      {onStitch && (
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onStitch();
+          }}
+          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+        >
+          <PanelsLeftRight size={14} className="text-text-secondary" />
+          <span>{t("pano.menuItem")}</span>
+        </button>
+      )}
       {onRotate && (
         <>
           <div className="my-1 h-px bg-border-color" />

@@ -532,5 +532,88 @@
     "unloadNow": "立即卸载模型",
     "unloadingNow": "卸载中…",
     "unloadNowOk": "已向 oMLX 发送卸载请求。"
+  },
+  "pano": {
+    "title": "接片（全景拼接）",
+    "toolbarBtn": "接片…",
+    "menuItem": "接片…",
+    "selectedCount": "已选 {{count}} 张照片",
+    "previewHint": "快速预览以低分辨率拼接，保存前先确认构图和排布。",
+    "previewNote": "预览颜色来自相机 JPEG，不是 RAW。",
+    "preset": "预设",
+    "projection": "投影",
+    "resolution": "分辨率",
+    "format": "输出格式",
+    "resolutionHint": "高清 8K 限制每张输入长边 4096；要和 Lightroom 一样的尺寸请选原始尺寸",
+    "formatHint": "存到原片旁（*-Pano.{{ext}}），不会覆盖已有文件，保留 EXIF / GPS",
+    "celesteMissing": "需要 Hugin 的 celeste.model，当前未找到。",
+    "quickPreview": "快速预览",
+    "stitchSave": "接片并保存",
+    "cancel": "取消",
+    "close": "关闭",
+    "saved": "已保存 {{name}}",
+    "presets": {
+      "landscapeOrDrone": "风光 / DJI 航拍",
+      "djiSphere360": "DJI 360° 全景",
+      "djiTinyPlanet": "DJI 小行星",
+      "milkyWayAstro": "银河 / 星空",
+      "architecture": "建筑"
+    },
+    "projections": {
+      "auto": "自动",
+      "equirectangular": "等距柱状",
+      "cylindrical": "圆柱",
+      "rectilinear": "直线（透视）",
+      "stereographic": "立体投影"
+    },
+    "toggles": {
+      "multiRow": "多行矩阵匹配",
+      "fullScale": "全分辨率星点匹配",
+      "ignoreClouds": "忽略移动云朵",
+      "photometric": "均匀曝光与渐晕",
+      "straighten": "自动拉直地平线",
+      "autoCrop": "裁除边缘黑角"
+    },
+    "resolutions": {
+      "fast4K": "快速 4K",
+      "balanced8K": "高清 8K",
+      "full": "原始尺寸"
+    },
+    "layout": {
+      "horizontal": "横向",
+      "vertical": "纵向",
+      "multiRow": "多行",
+      "sphere360": "360° 球面"
+    },
+    "stage": {
+      "copy": "准备照片…",
+      "decode": "解码 RAW…",
+      "match": "匹配特征点…",
+      "clean": "清理控制点…",
+      "optimize": "优化几何…",
+      "project": "计算投影…",
+      "remap": "重映射图像…",
+      "blend": "融合…",
+      "crop": "裁切…",
+      "write": "写入文件…"
+    },
+    "toolchain": {
+      "title": "需要安装 Hugin",
+      "body": "接片使用免费的 Hugin 工具链，目前尚未安装。请用 Homebrew 安装后重新检测。",
+      "missing": "缺少",
+      "copy": "复制",
+      "site": "官网：",
+      "recheck": "重新检测"
+    },
+    "error": {
+      "toolchain": "缺少 Hugin 工具，请安装后重新检测。",
+      "busy": "已有接片任务在运行。",
+      "cancelled": "已取消。",
+      "overlap": "这几张几乎完全重叠，像是包围曝光而不是全景，无法接片。",
+      "noMatch": "这几张之间找不到足够的重叠特征，请确认相邻照片有 20–30% 重叠。",
+      "needTwo": "请至少选择两张照片。",
+      "video": "视频无法接片。",
+      "stale": "文件夹在列出后发生了变化，请重新载入后再试。"
+    }
   }
 }
