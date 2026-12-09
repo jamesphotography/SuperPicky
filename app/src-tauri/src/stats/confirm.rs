@@ -4,12 +4,14 @@
 //! `sp_photo` (SuperPicky's suggestions) but never this table, so a later
 //! SuperPicky run cannot change what the user confirmed.
 
+use std::collections::HashMap;
 use std::fmt;
+use std::path::PathBuf;
 
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
-use super::catalog::{Catalog, mount_of_key};
+use super::catalog::{Catalog, join_mount, mount_of_key};
 
 const SAMPLES_PER_GROUP: usize = 6;
 const MAX_GROUP_PHOTOS: usize = 100_000;
@@ -81,6 +83,18 @@ impl fmt::Display for ConfirmError {
     }
 }
 
+impl ConfirmError {
+    /// Stable machine-readable code for the front end (it maps these to localized text).
+    pub fn code(&self) -> String {
+        match self {
+            ConfirmError::Unmatched(n) => format!("unmatched:{n}"),
+            ConfirmError::UnknownSpecies(id) => format!("unknown_species:{id}"),
+            ConfirmError::BadGroup(_) => "bad_group".to_string(),
+            ConfirmError::Db(_) => "db_error".to_string(),
+        }
+    }
+}
+
 impl std::error::Error for ConfirmError {}
 
 impl From<rusqlite::Error> for ConfirmError {
@@ -140,11 +154,25 @@ fn group_key(kind: &GroupKind) -> String {
 /// `max_conf`: only groups whose average confidence is below it (groups without
 /// a confidence are always listed).
 pub fn pending_groups(cat: &Catalog, max_conf: Option<f64>) -> Vec<PendingGroup> {
-    let conn = lock(cat);
-    pending_groups_in(&conn, max_conf).unwrap_or_default()
+    let rows = {
+        let conn = lock(cat);
+        pending_groups_in(&conn, max_conf).unwrap_or_default()
+    };
+    // statfs can stall on a stale mount: resolve each distinct volume once, without the lock.
+    let mut mounts: HashMap<String, Option<PathBuf>> = HashMap::new();
+    rows.into_iter()
+        .map(|(mut g, volume_key)| {
+            let mount = mounts.entry(volume_key.clone()).or_insert_with(|| mount_of_key(&volume_key));
+            if let Some(m) = mount {
+                g.folder = join_mount(m, &g.folder_rel).to_string_lossy().into_owned();
+            }
+            g
+        })
+        .collect()
 }
 
-fn pending_groups_in(conn: &Connection, max_conf: Option<f64>) -> rusqlite::Result<Vec<PendingGroup>> {
+/// Groups with `folder` still unresolved (= `folder_rel`), plus each group's volume key.
+fn pending_groups_in(conn: &Connection, max_conf: Option<f64>) -> rusqlite::Result<Vec<(PendingGroup, String)>> {
     let sql = format!(
         "SELECT p.source_db_id, s.volume_key, s.dir_rel, {GROUP_KEY_SQL} AS gk,
                 max(p.sp_class_id), max(p.sp_species_en), max(p.sp_species_cn),
@@ -175,14 +203,11 @@ fn pending_groups_in(conn: &Connection, max_conf: Option<f64>) -> rusqlite::Resu
         let (sid, volume_key, dir_rel, gk, class_id, en, cn, count, avg_conf, earliest) = row?;
         let group_id = format!("{sid}|{gk}");
         let Ok((_, kind)) = parse_group(&group_id) else { continue };
-        let folder = mount_of_key(&volume_key)
-            .map(|m| m.join(&dir_rel).to_string_lossy().into_owned())
-            .unwrap_or_else(|| dir_rel.clone());
-        out.push(PendingGroup {
+        out.push((PendingGroup {
             sample_photo_ids: group_photo_ids(conn, sid, &kind, SAMPLES_PER_GROUP, true)?,
             alt_species_en: most_common_alt(conn, sid, &kind)?,
             group_id,
-            folder,
+            folder: dir_rel.clone(),
             folder_rel: dir_rel,
             sp_species_en: en,
             sp_species_cn: cn,
@@ -190,7 +215,7 @@ fn pending_groups_in(conn: &Connection, max_conf: Option<f64>) -> rusqlite::Resu
             count: usize::try_from(count).unwrap_or(0),
             avg_conf,
             earliest,
-        });
+        }, volume_key));
     }
     Ok(out)
 }

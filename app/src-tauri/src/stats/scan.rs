@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::Serialize;
 
-use super::catalog::{Catalog, Volume, parse_exif_datetime, photo_key, rel_to_mount, sqlite_uri, volume_of};
+use super::catalog::{Catalog, Volume, is_fallback_key, parse_exif_datetime, photo_key, rel_to_mount, sqlite_uri, volume_of};
 use super::geo::{Geo, Located};
 use super::refdata::class_id_for_name;
 
@@ -522,6 +522,30 @@ pub fn scan(
     scan_at(cat, geo, roots, cancel, progress, SystemTime::now(), &mut |_| {})
 }
 
+/// Compares the root's stored volume key with the one computed now. Returns false when the
+/// stored key is `uuid:`/`net:` but only the `path:` fallback could be computed (diskutil
+/// failed): the root must then be skipped this scan. Otherwise stores the computed key when
+/// the stored one is NULL or `path:`.
+fn reconcile_root_key(cat: &Catalog, paths: &[&Path], computed: &str) -> bool {
+    let conn = cat.conn.lock().unwrap_or_else(|e| e.into_inner());
+    for p in paths {
+        let p = p.to_string_lossy();
+        let stored: Option<Option<String>> =
+            conn.query_row("SELECT volume_key FROM root WHERE path = ?1", [p.as_ref()], |r| r.get(0)).optional().unwrap_or(None);
+        let Some(stored) = stored else { continue };
+        return match stored {
+            Some(s) if !is_fallback_key(&s) && is_fallback_key(computed) => false,
+            Some(s) if s == computed => true,
+            Some(s) if !is_fallback_key(&s) => true, // a real key is only replaced by a real one below
+            _ => {
+                let _ = conn.execute("UPDATE root SET volume_key = ?2 WHERE path = ?1", params![p.as_ref(), computed]);
+                true
+            }
+        };
+    }
+    true
+}
+
 /// `now` and `after_read` (called after each database was read, before it is
 /// re-checked for changes) are injectable for tests.
 fn scan_at(
@@ -548,6 +572,13 @@ fn scan_at(
             report.offline_roots.push(root.to_string_lossy().into_owned());
             continue;
         };
+        // A root whose identity regressed to the diskutil fallback is treated as offline.
+        if let Some(vol) = volume_of(&canon)
+            && !reconcile_root_key(cat, &[root, &canon], &vol.key)
+        {
+            report.offline_roots.push(root.to_string_lossy().into_owned());
+            continue;
+        }
         let base = folders;
         let found_before = dbs.len();
         let Found { dbs: found, truncated, incomplete } = find_dbs(&canon, cancel, &mut |n| {
@@ -1104,6 +1135,36 @@ mod tests {
         assert_eq!(rep.offline_roots, vec![root.to_string_lossy().into_owned()]);
         assert_eq!((rep.missing, rep.dbs_found), (0, 0));
         assert_eq!(count(&cat, "SELECT count(*) FROM source_db WHERE status='ok'"), 1);
+    }
+
+    fn add_root(cat: &Catalog, path: &str, key: Option<&str>) {
+        cat.conn
+            .lock()
+            .unwrap()
+            .execute("INSERT INTO root(path, added_at, volume_key) VALUES (?1, 'x', ?2)", params![path, key])
+            .unwrap();
+    }
+
+    fn stored_key(cat: &Catalog, path: &str) -> Option<String> {
+        cat.conn.lock().unwrap().query_row("SELECT volume_key FROM root WHERE path=?1", [path], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn fallback_key_root_is_skipped() {
+        let cat = Catalog::open_test();
+        add_root(&cat, "/r1", Some("uuid:A"));
+        assert!(!reconcile_root_key(&cat, &[Path::new("/r1")], "path:/Volumes/X"));
+        assert_eq!(stored_key(&cat, "/r1").as_deref(), Some("uuid:A"));
+        // the same real key, or a different real key, keeps scanning without overwriting
+        assert!(reconcile_root_key(&cat, &[Path::new("/r1")], "uuid:A"));
+        assert!(reconcile_root_key(&cat, &[Path::new("/r1")], "uuid:B"));
+        assert_eq!(stored_key(&cat, "/r1").as_deref(), Some("uuid:A"));
+        // NULL or `path:` stored keys are upgraded
+        add_root(&cat, "/r2", None);
+        assert!(reconcile_root_key(&cat, &[Path::new("/r2")], "path:/m"));
+        assert_eq!(stored_key(&cat, "/r2").as_deref(), Some("path:/m"));
+        assert!(reconcile_root_key(&cat, &[Path::new("/r2")], "uuid:C"));
+        assert_eq!(stored_key(&cat, "/r2").as_deref(), Some("uuid:C"));
     }
 
     #[test]

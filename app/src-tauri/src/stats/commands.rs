@@ -51,10 +51,10 @@ impl StatsState {
                 let thumbs = BirdThumbs::new(data_dir.join("birdthumbs"), Arc::clone(&cat));
                 Arc::new(Engine { catalog: cat, geo: Arc::new(geo), thumbs })
             })
-            .map_err(|e| format!("catalog unavailable: {e}"));
-        if let Err(e) = &engine {
-            eprintln!("stats: {e}");
-        }
+            .map_err(|e| {
+                eprintln!("stats: catalog unavailable: {e}");
+                "catalog_unavailable".to_string()
+            });
         StatsState { engine, scanning: AtomicBool::new(false), cancel: Arc::new(AtomicBool::new(false)) }
     }
 
@@ -131,6 +131,7 @@ fn stored_roots(cat: &Catalog) -> Result<Vec<(String, Option<String>)>, String> 
 #[tauri::command]
 pub async fn stats_roots(state: State<'_, StatsState>) -> Result<Vec<RootInfo>, String> {
     blocking(&state, |e| {
+        e.thumbs.warm_once();
         Ok(stored_roots(&e.catalog)?
             .into_iter()
             .map(|(path, last_scan_at)| {
@@ -284,7 +285,7 @@ pub async fn stats_decide_group(
     decision: Decision,
     state: State<'_, StatsState>,
 ) -> Result<usize, String> {
-    blocking(&state, move |e| confirm::decide_group(&e.catalog, &group_id, &decision).map_err(|e| e.to_string())).await
+    blocking(&state, move |e| confirm::decide_group(&e.catalog, &group_id, &decision).map_err(|e| e.code())).await
 }
 
 #[tauri::command]
@@ -293,7 +294,7 @@ pub async fn stats_decide_photos(
     decision: Decision,
     state: State<'_, StatsState>,
 ) -> Result<usize, String> {
-    blocking(&state, move |e| confirm::decide_photos(&e.catalog, &photo_ids, &decision).map_err(|e| e.to_string()))
+    blocking(&state, move |e| confirm::decide_photos(&e.catalog, &photo_ids, &decision).map_err(|e| e.code()))
         .await
 }
 
@@ -365,6 +366,26 @@ pub async fn stats_clear_thumb_cache(state: State<'_, StatsState>) -> Result<u64
 }
 
 #[derive(Serialize)]
+pub struct MetaEntry {
+    pub key: String,
+    pub value: String,
+}
+
+/// Attribution and licence lines of the bundled reference data (`ref.meta`).
+#[tauri::command]
+pub async fn stats_ref_meta(state: State<'_, StatsState>) -> Result<Vec<MetaEntry>, String> {
+    blocking(&state, |e| {
+        let conn = e.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = conn.prepare("SELECT key, value FROM ref.meta ORDER BY key").map_err(|e| e.to_string())?;
+        let rows = st
+            .query_map([], |r| Ok(MetaEntry { key: r.get(0)?, value: r.get::<_, Option<String>>(1)?.unwrap_or_default() }))
+            .map_err(|e| e.to_string())?;
+        Ok(rows.flatten().collect())
+    })
+    .await
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PhotoLocation {
     pub folder: String,
@@ -390,6 +411,13 @@ pub async fn stats_photo_location(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn confirm_error_codes_are_stable() {
+        use super::confirm::ConfirmError;
+        assert_eq!(ConfirmError::Unmatched(3).code(), "unmatched:3");
+        assert_eq!(ConfirmError::UnknownSpecies(9).code(), "unknown_species:9");
+    }
 
     #[test]
     fn validate_root_accepts_dirs_only() {

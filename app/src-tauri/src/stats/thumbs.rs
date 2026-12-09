@@ -12,7 +12,7 @@ use tauri::UriSchemeResponder;
 use tauri::http::{Request, Response, StatusCode, header};
 use xxhash_rust::xxh3::xxh3_64;
 
-use super::catalog::{Catalog, mount_of_key, volume_of};
+use super::catalog::{Catalog, join_mount, mount_of_key, volume_of};
 
 const SMALL_EDGE: u32 = 320;
 const MEDIUM_EDGE: u32 = 800;
@@ -27,6 +27,7 @@ pub enum Size {
 
 /// `/<id>-<s|m>` (leading slash optional) → (photo id, size).
 pub fn parse_url(path: &str) -> Option<(i64, Size)> {
+    let path = path.split(['?', '#']).next().unwrap_or("");
     let (id, size) = path.trim_start_matches('/').split_once('-')?;
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -62,18 +63,15 @@ pub struct BirdThumbs {
     cache_dir: PathBuf,
     catalog: Arc<Catalog>,
     cap: u64,
-    wanted: Mutex<Option<std::collections::HashSet<i64>>>,
     stack: Mutex<Vec<Job>>,
     ready: Condvar,
     workers: AtomicUsize,
+    warmed: std::sync::atomic::AtomicBool,
 }
 
 impl BirdThumbs {
     pub fn new(cache_dir: PathBuf, cat: Arc<Catalog>) -> Arc<BirdThumbs> {
         let me = Self::build(cache_dir, cat, CACHE_CAP);
-        // statfs / diskutil can stall on a stale mount: never block startup on it.
-        let warm = Arc::clone(&me);
-        let _ = std::thread::Builder::new().name("birdthumb-warm".into()).spawn(move || warm_volumes(&warm.catalog));
         for i in 0..WORKERS {
             let w = Arc::clone(&me);
             match std::thread::Builder::new().name(format!("birdthumb-{i}")).spawn(move || w.worker()) {
@@ -92,10 +90,10 @@ impl BirdThumbs {
             cache_dir,
             catalog,
             cap,
-            wanted: Mutex::new(None),
             stack: Mutex::new(Vec::new()),
             ready: Condvar::new(),
             workers: AtomicUsize::new(0),
+            warmed: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -113,12 +111,12 @@ impl BirdThumbs {
         }
     }
 
-    /// Queued requests for photos outside this set are answered 204 and dropped.
-    /// An empty set means nothing is wanted: callers must send the visible set.
+    /// Jobs already queued for photos outside this set are answered 204 and dropped.
+    /// Jobs queued later are always served (a request can race ahead of this call).
+    /// An empty set drops everything queued at this moment.
     pub fn set_wanted(&self, photo_ids: Vec<i64>) {
-        *self.wanted.lock().unwrap_or_else(|e| e.into_inner()) = Some(photo_ids.into_iter().collect());
+        let wanted: Option<std::collections::HashSet<i64>> = Some(photo_ids.into_iter().collect());
         let dropped: Vec<Job> = {
-            let wanted = self.wanted.lock().unwrap_or_else(|e| e.into_inner());
             let mut stack = self.stack.lock().unwrap_or_else(|e| e.into_inner());
             let (keep, drop): (Vec<Job>, Vec<Job>) =
                 std::mem::take(&mut *stack).into_iter().partition(|j| is_wanted(&wanted, j.id));
@@ -139,7 +137,7 @@ impl BirdThumbs {
             })
             .ok()?
         };
-        let p = mount_of_key(&vol)?.join(rel);
+        let p = join_mount(&mount_of_key(&vol)?, &rel);
         p.is_file().then_some(p)
     }
 
@@ -326,16 +324,26 @@ impl BirdThumbs {
                     stack = self.ready.wait(stack).unwrap_or_else(|e| e.into_inner());
                 }
             };
-            let resp = if !is_wanted(&self.wanted.lock().unwrap_or_else(|e| e.into_inner()), job.id) {
-                status(StatusCode::NO_CONTENT)
-            } else {
-                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.serve(job.id, job.size))) {
-                    Ok(Ok(s)) => jpeg(s.jpeg, s.cached && job.size == Size::S),
-                    Ok(Err(_)) | Err(_) => status(StatusCode::NOT_FOUND),
-                }
-            };
-            job.responder.respond(resp);
+            job.responder.respond(self.run_job(job.id, job.size));
         }
+    }
+
+    /// A worker never rejects a job for being unwanted (see `set_wanted`).
+    fn run_job(&self, id: i64, size: Size) -> Response<Vec<u8>> {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.serve(id, size))) {
+            Ok(Ok(s)) => jpeg(s.jpeg, s.cached && size == Size::S),
+            Ok(Err(_)) | Err(_) => status(StatusCode::NOT_FOUND),
+        }
+    }
+
+    /// Resolve every catalog root's volume once per process (statfs/diskutil can stall
+    /// on a stale mount, so this runs on its own thread when the stats page opens).
+    pub fn warm_once(self: &Arc<Self>) {
+        if self.warmed.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let me = Arc::clone(self);
+        let _ = std::thread::Builder::new().name("birdthumb-warm".into()).spawn(move || warm_volumes(&me.catalog));
     }
 }
 
@@ -536,6 +544,24 @@ mod tests {
         assert_eq!(t.clear_cache().unwrap(), 150);
         assert_eq!(total(&cat), 0);
         assert!(!t.cache_path("a").exists() && !t.cache_path("b").exists());
+    }
+
+    #[test]
+    fn parse_url_ignores_query() {
+        assert_eq!(parse_url("/12-s?attempt=1"), Some((12, Size::S)));
+        assert_eq!(parse_url("12-m?attempt=2&x=y"), Some((12, Size::M)));
+        let uri: tauri::http::Uri = "birdthumb://localhost/12-s?attempt=1".parse().unwrap();
+        assert_eq!(parse_url(uri.path()), Some((12, Size::S)));
+    }
+
+    #[test]
+    fn job_after_set_wanted_is_still_served() {
+        let (_d, cat, t) = setup(CACHE_CAP);
+        insert_photo(&cat, 7, "k7", "uuid:gone", "a.nef");
+        t.set_wanted(vec![1]);
+        // id 7 is outside the set but was requested afterwards: worker must try it (404 = source
+        // offline here), never 204.
+        assert_eq!(t.run_job(7, Size::S).status(), StatusCode::NOT_FOUND);
     }
 
     #[test]

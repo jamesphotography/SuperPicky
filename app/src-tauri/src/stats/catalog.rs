@@ -11,7 +11,7 @@ use std::sync::{Mutex, OnceLock};
 
 use rusqlite::{Connection, OpenFlags};
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS root(
@@ -124,7 +124,11 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version < 1 {
         conn.execute_batch(&format!("BEGIN; {SCHEMA_SQL} PRAGMA main.user_version = 1; COMMIT;"))?;
     }
-    // Future versions: `if version < 2 { … }` steps, each in its own transaction.
+    if version < 2 {
+        // The volume identity a root was last scanned under (`uuid:`/`net:`/`path:`).
+        conn.execute_batch("BEGIN; ALTER TABLE root ADD COLUMN volume_key TEXT; PRAGMA main.user_version = 2; COMMIT;")?;
+    }
+    // Future versions: `if version < 3 { … }` steps, each in its own transaction.
     Ok(())
 }
 
@@ -192,6 +196,10 @@ pub fn volume_of(path: &Path) -> Option<Volume> {
         return Some(Volume { key, mount: id.mount });
     }
     let key = volume_key_for(&id.mount, &id.from, &fstype);
+    if is_fallback_key(&key) {
+        // diskutil failed or timed out: do not remember a second identity, retry next call.
+        return Some(Volume { key, mount: id.mount });
+    }
     if let Ok(mut c) = volume_cache().lock() {
         // A remount at the same path replaces the stale entry.
         c.retain(|old, _| old.mount != id.mount);
@@ -203,6 +211,10 @@ pub fn volume_of(path: &Path) -> Option<Volume> {
 /// Current mount point of a volume seen earlier by [`volume_of`] in this
 /// process, if that same mounting is still there.
 pub fn mount_of_key(key: &str) -> Option<PathBuf> {
+    if let Some(mount) = key.strip_prefix("path:") {
+        // Fallback keys are never cached: the key itself names the mount.
+        return Path::new(mount).is_dir().then(|| PathBuf::from(mount));
+    }
     let candidates: Vec<MountId> = volume_cache()
         .lock()
         .ok()?
@@ -214,6 +226,27 @@ pub fn mount_of_key(key: &str) -> Option<PathBuf> {
         .into_iter()
         .find(|id| mount_info(&id.mount).is_some_and(|(now, _)| now == *id))
         .map(|id| id.mount)
+}
+
+/// `path:` keys are the diskutil-failed fallback for local mounts.
+pub fn is_fallback_key(key: &str) -> bool {
+    key.starts_with("path:")
+}
+
+/// `mount.join(rel)`, but the Data volume of the internal disk (`/System/Volumes/Data`)
+/// is shown as `/` when the path exists there (what Finder and the user's folders use).
+pub fn join_mount(mount: &Path, rel: &str) -> PathBuf {
+    join_mount_with(mount, rel, |p| p.exists())
+}
+
+fn join_mount_with(mount: &Path, rel: &str, exists: impl Fn(&Path) -> bool) -> PathBuf {
+    if mount == Path::new("/System/Volumes/Data") {
+        let alt = Path::new("/").join(rel);
+        if exists(&alt) {
+            return alt;
+        }
+    }
+    mount.join(rel)
 }
 
 fn volume_key_for(mount: &Path, from: &str, fstype: &str) -> String {
@@ -382,7 +415,7 @@ mod tests {
             let cat = Catalog::open(&db, &missing_ref).unwrap();
             let conn = cat.conn.lock().unwrap();
             let v: i64 = conn.query_row("PRAGMA main.user_version", [], |r| r.get(0)).unwrap();
-            assert_eq!(v, 1);
+            assert_eq!(v, 2);
             // Missing reference file → empty but queryable `ref`.
             let n: i64 = conn.query_row("SELECT count(*) FROM ref.species", [], |r| r.get(0)).unwrap();
             assert_eq!(n, 0);
@@ -511,6 +544,46 @@ mod tests {
         let db = tmp.path().join("birdstats.sqlite");
         Connection::open(&db).unwrap().pragma_update(None, "user_version", 99).unwrap();
         assert!(Catalog::open(&db, &tmp.path().join("nope.sqlite")).is_err());
+    }
+
+    #[test]
+    fn fresh_db_is_v2() {
+        let cat = Catalog::open_test();
+        let conn = cat.conn.lock().unwrap();
+        assert_eq!(conn.query_row("PRAGMA main.user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        conn.execute("INSERT INTO root(path, added_at, volume_key) VALUES ('/a','x','uuid:1')", []).unwrap();
+    }
+
+    #[test]
+    fn migrates_v1_to_v2_keeping_data() {
+        let tmp = TempDir::new("mig");
+        let db = tmp.path().join("birdstats.sqlite");
+        {
+            let c = Connection::open(&db).unwrap();
+            c.execute_batch(&format!("{SCHEMA_SQL} PRAGMA main.user_version = 1;")).unwrap();
+            c.execute("INSERT INTO root(path, added_at) VALUES ('/old','2026-01-01')", []).unwrap();
+        }
+        let cat = Catalog::open(&db, &tmp.path().join("nope.sqlite")).unwrap();
+        let conn = cat.conn.lock().unwrap();
+        assert_eq!(conn.query_row("PRAGMA main.user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        let (p, k): (String, Option<String>) =
+            conn.query_row("SELECT path, volume_key FROM root", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((p.as_str(), k), ("/old", None));
+    }
+
+    #[test]
+    fn data_volume_maps_to_root() {
+        let data = Path::new("/System/Volumes/Data");
+        assert_eq!(join_mount_with(data, "Users/x", |_| true), PathBuf::from("/Users/x"));
+        assert_eq!(join_mount_with(data, "Users/x", |_| false), PathBuf::from("/System/Volumes/Data/Users/x"));
+        assert_eq!(join_mount_with(Path::new("/Volumes/A"), "x", |_| true), PathBuf::from("/Volumes/A/x"));
+    }
+
+    #[test]
+    fn fallback_key_detection() {
+        assert!(is_fallback_key("path:/Volumes/X"));
+        assert!(!is_fallback_key("uuid:A") && !is_fallback_key("net:srv/share"));
+        assert_eq!(mount_of_key("path:/definitely/not/here"), None);
     }
 
     #[test]

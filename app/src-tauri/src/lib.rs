@@ -1394,6 +1394,7 @@ pub fn run() {
             stats::commands::stats_region_names,
             stats::commands::stats_thumbs_wanted,
             stats::commands::stats_clear_thumb_cache,
+            stats::commands::stats_ref_meta,
             stats::commands::stats_photo_location
         ])
         .build(tauri::generate_context!())
