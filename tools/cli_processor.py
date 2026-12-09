@@ -7,11 +7,13 @@ CLI Processor - 命令行处理器
 
 import os
 import signal
+import sys
 from threading import current_thread, main_thread
 from types import FrameType
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from advanced_config import get_advanced_config
+from constants import APP_VERSION
 from core.incremental_cull import scan_root_photos
 from core.photo_processor import (
     PhotoProcessor,
@@ -20,8 +22,18 @@ from core.photo_processor import (
     ProcessingCallbacks,
     ProcessingResult
 )
+from .jsonl_events import JsonlEmitter
 from .resume_state import ResumeStateManager
 from .utils import log_message
+
+# PhotoProcessor 状态键到 JSONL 简短英文阶段标识的映射 / Map status keys to short JSONL stages
+_STAGE_KEY_MAP: Dict[str, str] = {
+    "labels.stage_finalize_birdid": "identify",
+    "labels.stage_rating": "score",
+    "labels.stage_exif_write": "write",
+    "labels.stage_organizing": "organize",
+    "labels.stage_cleanup": "cleanup",
+}
 
 
 class CLIResumeError(RuntimeError):
@@ -97,7 +109,8 @@ class CLIProcessor:
         ui_settings: List = None, 
         verbose: bool = True, 
         detect_flight: bool = True,
-        settings: ProcessingSettings = None  # V4.0: 直接传入完整设置
+        settings: ProcessingSettings = None,  # V4.0: 直接传入完整设置
+        jsonl_emitter: Optional[JsonlEmitter] = None,
     ):
         """
         初始化处理器
@@ -108,10 +121,21 @@ class CLIProcessor:
             verbose: 详细输出
             detect_flight: 是否启用飞鸟检测
             settings: 直接传入完整的 ProcessingSettings (优先使用)
+            jsonl_emitter: 可选 JSONL 事件发射器（启用 `--jsonl` 模式）
         """
         self.verbose = verbose
         self.dir_path = dir_path  # 保存目录路径用于日志
         self._stop_requested = False
+        # 外部取消（stdin cancel / 管道断开）单独记录，process() 开头的复位不清它：
+        # stdin 监听在 process() 之前就启动，那段时间收到的取消不能丢。
+        # External cancel is kept apart so process()'s reset cannot erase a
+        # cancel that arrived before process() started.
+        self._cancel_requested = False
+        self._jsonl_emitter = jsonl_emitter
+        self._last_done = 0
+        self._last_total = 0
+        self._last_current = ""
+        self._last_stage = "scan"
         
         # V4.0: 如果直接传入了 ProcessingSettings，使用它
         if settings is not None:
@@ -142,14 +166,34 @@ class CLIProcessor:
             callbacks=ProcessingCallbacks(
                 log=self._log,
                 progress=self._progress,
-                should_stop=lambda: self._stop_requested,
+                should_stop=lambda: self._stop_requested or self._cancel_requested,
+                item_progress=self._item_progress,
+                stage=self._on_stage,
             )
         )
         self._resume_state = _CLIResumeState(dir_path)
         self.processor.resume_state = self._resume_state
-    
+
+    def request_stop(self) -> None:
+        """
+        请求协作停止（供 stdin 取消调用，可早于 process() 发生且不会被其复位清除）。
+        Request cooperative cancellation (stdin cancel); may come before process()
+        and is not cleared by its reset.
+        """
+        self._cancel_requested = True
+
     def _log(self, msg: str, level: str = "info"):
         """日志回调 - 带颜色输出并写入文件"""
+        if self._jsonl_emitter is not None:
+            if level == "warning":
+                self._jsonl_emitter.emit_warning(msg)
+            elif level == "error":
+                self._jsonl_emitter.emit_error(msg, fatal=False)
+            if self.verbose:
+                print(msg, file=sys.stderr, flush=True)
+            log_message(msg, self.dir_path, file_only=True)
+            return
+
         if not self.verbose:
             return
         
@@ -173,9 +217,33 @@ class CLIProcessor:
     
     def _progress(self, percent: int):
         """进度回调 - CLI可选"""
-        # CLI 模式下可以选择是否显示进度
-        # 目前不显示，避免输出过多
-        pass
+        if self._jsonl_emitter is not None and self._last_total == 0:
+            self._jsonl_emitter.emit_progress(percent, 100, self._last_current, self._last_stage)
+
+    def _item_progress(self, done: int, total: int, current: str, stage: str) -> None:
+        """逐项进度回调，转发至 JSONL 事件流 / Forward per-item progress to JSONL."""
+        self._last_done = done
+        self._last_total = total
+        self._last_current = current
+        if stage:
+            self._last_stage = stage
+        if self._jsonl_emitter is not None:
+            self._jsonl_emitter.emit_progress(done, total, current, self._last_stage)
+
+    def _on_stage(self, stage_key: str) -> None:
+        """收尾阶段切换回调，映射为英文短标识 / Map post-processing stage key to short tag."""
+        mapped = _STAGE_KEY_MAP.get(stage_key, "")
+        if not mapped:
+            return
+        self._last_stage = mapped
+        if self._jsonl_emitter is not None:
+            self._jsonl_emitter.emit_progress(
+                self._last_done,
+                self._last_total,
+                self._last_current,
+                mapped,
+                force=True,
+            )
 
     def _available_stems(self) -> List[str]:
         """按核心格式筛选检查 JPEG 和待提取 RAW / Find eligible JPEG and RAW stems."""
@@ -205,9 +273,18 @@ class CLIProcessor:
         """
         self._stop_requested = False
         self._resume_state.active = False
+        available = self._available_stems()
         if resume:
-            self._resume_state.validate(self._available_stems())
+            self._resume_state.validate(available)
             self._resume_state.active = True
+
+        self._last_total = len(available)
+        if self._jsonl_emitter is not None:
+            self._jsonl_emitter.emit_start(
+                APP_VERSION,
+                os.path.abspath(self.dir_path),
+                self._last_total,
+            )
 
         def request_pause(_signum: int, _frame: Optional[FrameType]) -> None:
             """让核心在安全边界停止 / Let the core stop at a cooperative boundary."""
@@ -215,9 +292,12 @@ class CLIProcessor:
 
         # Python 只允许主线程设置信号处理器；退出时恢复调用方的设置。
         # Only the main thread can install a signal handler; restore it on exit.
-        previous_handler = None
+        previous_sigint = None
+        previous_sigterm = None
         if current_thread() is main_thread():
-            previous_handler = signal.signal(signal.SIGINT, request_pause)
+            previous_sigint = signal.signal(signal.SIGINT, request_pause)
+            if hasattr(signal, "SIGTERM"):
+                previous_sigterm = signal.signal(signal.SIGTERM, request_pause)
         try:
             self._print_banner()
             result = self.processor.process(
@@ -236,8 +316,10 @@ class CLIProcessor:
                     self._resume_state.start(pending)
             raise CLIProcessingPaused(self._resume_state.can_continue()) from exc
         finally:
-            if previous_handler is not None:
-                signal.signal(signal.SIGINT, previous_handler)
+            if previous_sigint is not None:
+                signal.signal(signal.SIGINT, previous_sigint)
+            if previous_sigterm is not None and hasattr(signal, "SIGTERM"):
+                signal.signal(signal.SIGTERM, previous_sigterm)
         
         # 打印摘要
         self._print_summary(result)

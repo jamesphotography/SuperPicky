@@ -117,8 +117,31 @@ class ResumeStateManager:
             "total_files": len(ordered_prefixes),
             "next_index": 1,
             "pending_prefixes": list(ordered_prefixes),
+            # 整批名单：继续处理时整批重做（V2 批内相对评星在批末统一定星），增量模式靠它
+            # 把停止前处理过、已入库仍在根目录的照片加回来；pending 只剩没跑到的部分。
+            # The whole batch: resume reprocesses all of it (V2 rates at batch end);
+            # incremental mode uses it to add back photos analysed before the stop.
+            "planned_prefixes": list(ordered_prefixes),
         }
         return self._write(payload)
+
+    def planned_prefixes(self) -> Optional[List[str]]:
+        """
+        读取上一轮的整批名单（按处理顺序）。
+
+        返回:
+        Optional[List[str]]: 前缀列表；没有检查点，或检查点由旧版本写入（无此字段）时为 None
+
+        The interrupted batch's full prefix list, or None when there is no
+        checkpoint or it was written by an older version without the field.
+        """
+        state = self.load()
+        if not state:
+            return None
+        planned = state.get("planned_prefixes")
+        if not isinstance(planned, list):
+            return None
+        return [str(p) for p in planned if p]
 
     def get_resume_plan(self, available_prefixes: List[str]) -> Optional[Dict]:
         state = self.load()

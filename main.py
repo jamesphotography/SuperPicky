@@ -120,6 +120,34 @@ def _run_runtime_bootstrap_if_requested():
 
 _run_runtime_bootstrap_if_requested()
 
+
+def _run_cli_if_requested() -> None:
+    """
+    当首个参数为 `--cli` 时直接分派到命令行入口，不加载 Qt 图形界面。
+    When the first argument is `--cli`, dispatch directly to the CLI without loading Qt.
+
+    必须在 Windows 无控制台流兜底（将 None 指向 devnull）之前执行，
+    以便打包体在管道模式下仍能从 fd 1/2 恢复真实 stdout/stderr。
+    Must run before the Windows windowed-mode devnull fallback so frozen builds
+    launched over pipes can recover stdout/stderr from fd 1/2.
+    """
+    if len(sys.argv) < 2 or sys.argv[1] != "--cli":
+        return
+    from tools.jsonl_events import ensure_cli_stdio
+
+    ensure_cli_stdio()
+    import superpicky_cli
+
+    code = superpicky_cli.main(sys.argv[2:])
+    if "--jsonl" in sys.argv[2:] or ("version" in sys.argv[2:] and "--json" in sys.argv[2:]):
+        # 防止 atexit 钩子在进程退出阶段向 JSON/JSONL 的 stdout 写入非 JSON 日志。
+        # Keep stdout redirected to stderr during interpreter shutdown so atexit logs cannot pollute JSON stdout.
+        sys.stdout = sys.stderr
+    raise SystemExit(code)
+
+
+_run_cli_if_requested()
+
 if sys.platform == "win32":
     import io
 
