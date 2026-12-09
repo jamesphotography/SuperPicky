@@ -57,6 +57,8 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
   const [error, setError] = useState<string | null>(null);
   const [queueKeys, setQueueKeys] = useState(true);
   const [detail, setDetail] = useState<number | null>(null);
+  /** Bumped whenever confirmations or scanned data change; kept tabs reload on it. */
+  const [dataVersion, setDataVersion] = useState(0);
   const live = useRef(true);
 
   useEffect(() => {
@@ -83,6 +85,7 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
     void refresh();
     const un = listen<ScanProgress>("stats-scan-progress", (e) => {
       if (e.payload.phase === "done") {
+        setDataVersion((v) => v + 1);
         setScanning(false);
         setProgress(null);
       } else {
@@ -95,6 +98,11 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
       live.current = false;
       void un.then((f) => f());
     };
+  }, [refresh]);
+
+  const dataChanged = useCallback(() => {
+    setDataVersion((v) => v + 1);
+    void refresh();
   }, [refresh]);
 
   const addRoot = async () => {
@@ -133,6 +141,7 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
         setScanning(false);
         setProgress(null);
       }
+      setDataVersion((v) => v + 1);
       await refresh();
     }
   };
@@ -251,7 +260,7 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
             classId={detail}
             onBack={() => setDetail(null)}
             onOpenPhoto={onOpenPhoto}
-            onReset={() => void refresh()}
+            onReset={dataChanged}
             blocked={blocked}
           />
         )}
@@ -261,11 +270,11 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
             <OverviewView overview={overview} onSpecies={setDetail} onPending={() => setTab("pending")} active={detail === null} />
           )}
           {tab === "pending" && detail === null && (
-            <PendingTab onChanged={() => void refresh()} blocked={blocked} onKeysActive={setQueueKeys} />
+            <PendingTab onChanged={dataChanged} blocked={blocked} onKeysActive={setQueueKeys} />
           )}
-          {tab === "life" && <LifeList onSpecies={setDetail} active={detail === null} />}
-          {tab === "time" && <TimeStats onSpecies={setDetail} active={detail === null} />}
-          {tab === "region" && <RegionStats onSpecies={setDetail} active={detail === null} />}
+          {tab === "life" && <LifeList onSpecies={setDetail} active={detail === null} dataVersion={dataVersion} />}
+          {tab === "time" && <TimeStats onSpecies={setDetail} active={detail === null} dataVersion={dataVersion} />}
+          {tab === "region" && <RegionStats onSpecies={setDetail} active={detail === null} dataVersion={dataVersion} />}
         </div>
       </div>
     </div>

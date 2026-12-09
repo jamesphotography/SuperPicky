@@ -21,7 +21,15 @@ const CHART_H = 140;
 const LABEL_H = 20;
 
 /** 时间: pick a year, see new species per month, click a month for its life-new species. */
-export function TimeStats({ onSpecies, active = true }: { onSpecies: (classId: number) => void; active?: boolean }) {
+export function TimeStats({
+  onSpecies,
+  active = true,
+  dataVersion = 0,
+}: {
+  onSpecies: (classId: number) => void;
+  active?: boolean;
+  dataVersion?: number;
+}) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const [years, setYears] = useState<number[] | null>(null);
@@ -38,27 +46,32 @@ export function TimeStats({ onSpecies, active = true }: { onSpecies: (classId: n
         if (stale) return;
         const sorted = [...ys].sort((a, b) => b - a);
         setYears(sorted);
-        setYear((y) => y ?? sorted[0] ?? null);
+        // Keep the selected year unless it vanished.
+        setYear((y) => (y !== null && sorted.includes(y) ? y : (sorted[0] ?? null)));
         setLife(l);
       })
       .catch((e) => !stale && setError(String(e)));
     return () => {
       stale = true;
     };
-  }, []);
+  }, [dataVersion]);
+
+  // Picking another year clears the stats and the open month; a data reload keeps both.
+  useEffect(() => {
+    setStats(null);
+    setMonth(null);
+  }, [year]);
 
   useEffect(() => {
     if (year === null) return;
     let stale = false;
-    setStats(null);
-    setMonth(null);
     statsYear(year)
       .then((r) => !stale && setStats(r))
       .catch((e) => !stale && setError(String(e)));
     return () => {
       stale = true;
     };
-  }, [year]);
+  }, [year, dataVersion]);
 
   const bars = useMemo(() => monthBars(stats?.months ?? []), [stats]);
   const monthSpecies = useMemo(

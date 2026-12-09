@@ -20,7 +20,15 @@ type Level =
   | { kind: "species"; code: string | null; parent: string | null };
 
 /** 地区: countries, then states/provinces, then the species seen there. */
-export function RegionStats({ onSpecies, active = true }: { onSpecies: (classId: number) => void; active?: boolean }) {
+export function RegionStats({
+  onSpecies,
+  active = true,
+  dataVersion = 0,
+}: {
+  onSpecies: (classId: number) => void;
+  active?: boolean;
+  dataVersion?: number;
+}) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const [level, setLevel] = useState<Level>({ kind: "countries" });
@@ -28,16 +36,20 @@ export function RegionStats({ onSpecies, active = true }: { onSpecies: (classId:
   const [species, setSpecies] = useState<SpeciesCount[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // A level change clears the old rows; a data reload keeps them until the new ones arrive.
+  const shownLevel = useRef<Level | null>(null);
   useEffect(() => {
     let stale = false;
+    const fresh = shownLevel.current !== level;
+    shownLevel.current = level;
     setError(null);
     if (level.kind === "species") {
-      setSpecies(null);
+      if (fresh) setSpecies(null);
       statsRegionSpecies(level.code ?? undefined, level.parent ?? undefined)
         .then((r) => !stale && setSpecies(r))
         .catch((e) => !stale && setError(String(e)));
     } else {
-      setRows(null);
+      if (fresh) setRows(null);
       statsRegions(level.kind === "states" ? level.country : undefined)
         .then((r) => !stale && setRows(unknownLast(r)))
         .catch((e) => !stale && setError(String(e)));
@@ -45,7 +57,7 @@ export function RegionStats({ onSpecies, active = true }: { onSpecies: (classId:
     return () => {
       stale = true;
     };
-  }, [level]);
+  }, [level, dataVersion]);
 
   const codes = useMemo(
     () => [

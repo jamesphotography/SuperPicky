@@ -13,7 +13,15 @@ const GAP = 12;
 const CARD_H = 268;
 
 /** 生涯鸟种: a virtualised wall of cards, one per confirmed species. */
-export function LifeList({ onSpecies, active = true }: { onSpecies: (classId: number) => void; active?: boolean }) {
+export function LifeList({
+  onSpecies,
+  active = true,
+  dataVersion = 0,
+}: {
+  onSpecies: (classId: number) => void;
+  active?: boolean;
+  dataVersion?: number;
+}) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const [life, setLife] = useState<LifeEntry[] | null>(null);
@@ -31,7 +39,7 @@ export function LifeList({ onSpecies, active = true }: { onSpecies: (classId: nu
     return () => {
       stale = true;
     };
-  }, []);
+  }, [dataVersion]);
 
   const ids = useMemo(() => (life ?? []).map((e) => e.classId), [life]);
   const infos = useSpeciesInfos(ids, (e) => setError(String(e)));
