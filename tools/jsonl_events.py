@@ -16,6 +16,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import stat
 import sys
 import threading
 import time
@@ -244,14 +245,42 @@ class JsonlEmitter:
             return True
 
 
+def _eof_means_caller_gone(stream: TextIO) -> bool:
+    """
+    判断 stdin 读到 EOF 是否意味着「调用方已退出」。
+
+    只有管道 / 套接字的 EOF 表示另一端（如 Birdsville）关闭或崩溃，应当取消任务；
+    stdin 接 /dev/null（定时任务、不接 stdin 的调用方、部分 agent 工具）、普通文件或
+    终端时，EOF 是常态，不能据此取消。拿不到文件描述符的内存流（测试用）沿用「EOF 即取消」。
+
+    参数:
+    stream (TextIO): stdin 文本流
+
+    返回:
+    bool: EOF 应视为取消时返回 True
+
+    Whether EOF on stdin means the caller is gone: only for a pipe or socket.
+    /dev/null, regular files and terminals hit EOF normally and must not cancel.
+    In-memory streams without a descriptor (tests) keep "EOF cancels".
+    """
+    try:
+        mode = os.fstat(stream.fileno()).st_mode
+    except (AttributeError, OSError, ValueError, io.UnsupportedOperation):
+        return True
+    return stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)
+
+
 def start_stdin_cancel_listener(
     on_cancel: Callable[[], None],
     *,
     stream: Optional[TextIO] = None,
 ) -> threading.Event:
     """
-    在后台守护线程监听 stdin：收到 `cancel` 行或 EOF 时触发 `on_cancel`。
-    Listen to stdin on a daemon thread: invoke `on_cancel` on a `cancel` line or EOF.
+    在后台守护线程监听 stdin：收到 `cancel` 行，或 stdin 是管道且读到 EOF（调用方已退出）
+    时触发 `on_cancel`。stdin 接 /dev/null 等非管道时 EOF 只结束监听，不取消。
+    Listen to stdin on a daemon thread: invoke `on_cancel` on a `cancel` line,
+    or on EOF when stdin is a pipe (the caller exited). EOF on a non-pipe stdin
+    such as /dev/null only ends the listener.
 
     调用方在任务正常结束前应调用返回值的 `.set()`，避免结束时关闭管道误触取消。
     Callers should `.set()` the returned Event before normal exit so closing the pipe
@@ -272,13 +301,19 @@ def start_stdin_cancel_listener(
     if target_stream is None:
         return stop_event
 
+    eof_cancels = _eof_means_caller_gone(target_stream)
+
     def _reader() -> None:
         try:
             while not stop_event.is_set():
                 line = target_stream.readline()
                 if stop_event.is_set():
                     return
-                if line == "" or line.strip().lower() == "cancel":
+                if line == "":
+                    if eof_cancels:
+                        on_cancel()
+                    return
+                if line.strip().lower() == "cancel":
                     on_cancel()
                     return
         except Exception:

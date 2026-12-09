@@ -112,6 +112,61 @@ def test_process_jsonl_missing_dir_emits_done_failed(tmp_path: Path) -> None:
     assert events[-1]["status"] == "failed"
 
 
+def test_stdin_eof_cancels_only_when_stdin_is_a_pipe() -> None:
+    """
+    EOF 只在 stdin 是管道时代表「调用方已退出」→ 取消；stdin 接 /dev/null（定时任务、
+    不接 stdin 的调用方、部分 agent 工具）时 EOF 是常态，不能把任务取消掉。
+    EOF means "the caller is gone" only on a pipe; with stdin on /dev/null EOF is
+    the normal state and must not cancel the run.
+    """
+    import os
+    from tools.jsonl_events import start_stdin_cancel_listener
+
+    read_fd, write_fd = os.pipe()
+    os.close(write_fd)  # 调用方退出、管道断开 / the caller exits, the pipe breaks
+    pipe_reader = os.fdopen(read_fd, "r", encoding="utf-8")
+    cancelled_pipe = threading.Event()
+    stop_pipe = start_stdin_cancel_listener(cancelled_pipe.set, stream=pipe_reader)
+    assert cancelled_pipe.wait(timeout=2.0)
+    stop_pipe.set()
+    pipe_reader.close()
+
+    with open(os.devnull, "r", encoding="utf-8") as devnull:
+        cancelled_null = threading.Event()
+        stop_null = start_stdin_cancel_listener(cancelled_null.set, stream=devnull)
+        assert not cancelled_null.wait(timeout=0.5)
+        stop_null.set()
+
+
+def test_cancel_before_process_starts_is_not_lost(tmp_path: Path) -> None:
+    """
+    stdin 监听在 process() 之前启动；那段时间里收到的取消不能被 process() 开头的复位抹掉。
+    The stdin listener starts before process(); a cancel arriving in between
+    must survive process()'s own reset.
+    """
+    from tools.cli_processor import CLIProcessingPaused, CLIProcessor
+    from core.photo_processor import ProcessingCancelled, ProcessingResult
+
+    processor = CLIProcessor(dir_path=str(tmp_path), verbose=False)
+    seen: List[bool] = []
+
+    def fake_core_process(*_args: Any, **_kwargs: Any) -> ProcessingResult:
+        # 与真实核心一致：在安全边界看到停止请求就抛 ProcessingCancelled
+        # Like the real core: raise ProcessingCancelled at a safe boundary
+        stop = processor.processor._should_stop()
+        seen.append(stop)
+        if stop:
+            raise ProcessingCancelled()
+        return ProcessingResult(stats={"total": 0})
+
+    processor.request_stop()
+    with patch.object(processor.processor, "process", side_effect=fake_core_process):
+        with pytest.raises(CLIProcessingPaused):
+            processor.process(organize_files=False, cleanup_temp=False)
+
+    assert seen == [True]
+
+
 def test_process_jsonl_always_emits_done_on_ok_paused_and_exception(tmp_path: Path) -> None:
     """正常完成、暂停、异常三种路径都发出合法 JSONL 且以 done 收尾 / Done emitted on every exit path."""
     import superpicky_cli

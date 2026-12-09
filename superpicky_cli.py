@@ -30,10 +30,12 @@ Examples:
 """
 
 import argparse
+import json
 import sys
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, Dict, List, Optional
 from core.recursive_scanner import DEFAULT_SCAN_MAX_DEPTH
 from tools.i18n import apply_saved_language, t
 from constants import APP_VERSION
@@ -140,66 +142,155 @@ def cmd_burst(args):
     return 0
 
 
-def cmd_process(args):
+def cmd_version(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
+    """
+    输出版本号与 CLI 协议能力信息。
+    Print the SuperPicky version and CLI protocol capabilities.
+    """
+    from tools.jsonl_events import JSONL_API_VERSION, ensure_cli_stdio
+
+    target = out if out is not None else ensure_cli_stdio()
+    if getattr(args, "json", False):
+        payload = {
+            "version": APP_VERSION,
+            "api": JSONL_API_VERSION,
+            "capabilities": ["process", "resume", "reset"],
+        }
+        target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+        target.flush()
+    else:
+        target.write(f"SuperPicky {APP_VERSION}\n")
+        target.flush()
+    return 0
+
+
+def _build_jsonl_summary(stats: Dict[str, Any]) -> Dict[str, int]:
+    """
+    从 PhotoProcessor 统计字典提取精简的 JSONL done.summary 字段。
+    Build a concise JSONL done.summary dict from PhotoProcessor stats.
+    """
+    star_3 = int(stats.get("star_3", 0) or 0)
+    star_2 = int(stats.get("star_2", 0) or 0)
+    star_0 = int(stats.get("star_0", 0) or 0)
+    no_bird = int(stats.get("no_bird", 0) or 0)
+    picked_raw = stats.get("picked")
+    picked = int(picked_raw) if isinstance(picked_raw, int) and picked_raw > 0 else (star_3 + star_2)
+    return {
+        "total": int(stats.get("total", 0) or 0),
+        "picked": picked,
+        "rejected": star_0 + no_bird,
+        "failed": int(stats.get("failed", 0) or 0),
+    }
+
+
+def cmd_process(args, *, jsonl_stdout: Optional[Any] = None):
     """处理照片目录"""
     from tools.cli_processor import CLIProcessingPaused, CLIProcessor, CLIResumeError
     from tools.cli_settings import resolve_processing_settings, apply_config_overrides
+    from tools.jsonl_events import JsonlEmitter, ensure_cli_stdio, start_stdin_cancel_listener
     from advanced_config import get_advanced_config
 
-    print_banner()
+    jsonl_mode = bool(getattr(args, "jsonl", False))
+    real_stdout = (jsonl_stdout if jsonl_stdout is not None else ensure_cli_stdio()) if jsonl_mode else None
+    emitter = JsonlEmitter(real_stdout) if real_stdout is not None else None
+    stdin_stop = None
+    report_db_path = os.path.join(args.directory, ".superpicky", "report.db")
 
-    # 解析设置：CLI 显式 > advanced_config(= GUI 同源) > 默认。仅改内存，**不回写**。
-    adv_config = get_advanced_config()
-    apply_config_overrides(args, adv_config)                  # B 通道（folder_layout/metadata/min_*…）
-    # 兼容：--no-cleanup 且未显式指定保留时，等价于保留临时文件
-    if getattr(args, 'keep_temp', None) is None and not args.cleanup:
-        adv_config.config["keep_temp_files"] = True
-    if getattr(args, 'cleanup_days', None) is not None:
-        adv_config.config["auto_cleanup_days"] = args.cleanup_days
-    settings = resolve_processing_settings(args, adv_config)  # A 通道（ProcessingSettings）
+    if jsonl_mode and sys.stdout is not sys.stderr:
+        # 机器可读模式下，所有人类可读输出统一走 stderr，stdout 只留 JSONL 事件。
+        # In JSONL mode, redirect all human-readable print output to stderr.
+        sys.stdout = sys.stderr
 
-    print(t("cli.target_dir", directory=args.directory))
-    print(t("cli.sharpness", value=settings.sharpness_threshold))
-    print(t("cli.aesthetics", value=settings.nima_threshold))
-    print(t("cli.detect_flight", value=t("cli.enabled") if settings.detect_flight else t("cli.disabled")))
-    print(t("cli.detect_exposure", value=t("cli.yes") if settings.detect_exposure else t("cli.no")))
-    print(t("cli.detect_burst", value=t("cli.enabled") if settings.detect_burst else t("cli.disabled")))
-    print(t("cli.organize_files", value=t("cli.enabled") if args.organize else t("cli.disabled")))
-    print(t("cli.arw_write", value=adv_config.config.get('arw_write_mode')))
-    print(t("cli.cleanup_temp", value=t("cli.no") if adv_config.keep_temp_files else t("cli.yes")))
-
-    if settings.auto_identify:
-        print(t("cli.auto_birdid_on"))
-        if settings.birdid_country_code:
-            print(t("cli.birdid_country", country=settings.birdid_country_code))
-        if settings.birdid_region_code:
-            print(t("cli.birdid_region", region=settings.birdid_region_code))
-        print(t("cli.birdid_threshold", threshold=settings.birdid_confidence_threshold))
-    print()
-
-    processor = CLIProcessor(
-        dir_path=args.directory,
-        verbose=not args.quiet,
-        settings=settings
-    )
-
-    # 连拍检测/跨目录合并由 PhotoProcessor 内部处理。
     try:
-        processor.process(
-            organize_files=args.organize,
-            cleanup_temp=not adv_config.keep_temp_files,
-            resume=args.resume,
-        )
-    except CLIResumeError as exc:
-        print(t(f'cli.resume_{exc.reason}'), file=sys.stderr)
-        return 1
-    except CLIProcessingPaused as exc:
-        key = 'cli.paused_with_checkpoint' if exc.checkpoint_available else 'cli.paused_without_checkpoint'
-        print(t(key), file=sys.stderr)
-        return 130
+        print_banner()
 
-    print(t("cli.processing_complete"))
-    return 0
+        # 解析设置：CLI 显式 > advanced_config(= GUI 同源) > 默认。仅改内存，**不回写**。
+        adv_config = get_advanced_config()
+        apply_config_overrides(args, adv_config)                  # B 通道（folder_layout/metadata/min_*…）
+        # 兼容：--no-cleanup 且未显式指定保留时，等价于保留临时文件
+        if getattr(args, 'keep_temp', None) is None and not args.cleanup:
+            adv_config.config["keep_temp_files"] = True
+        if getattr(args, 'cleanup_days', None) is not None:
+            adv_config.config["auto_cleanup_days"] = args.cleanup_days
+        settings = resolve_processing_settings(args, adv_config)  # A 通道（ProcessingSettings）
+
+        print(t("cli.target_dir", directory=args.directory))
+        print(t("cli.sharpness", value=settings.sharpness_threshold))
+        print(t("cli.aesthetics", value=settings.nima_threshold))
+        print(t("cli.detect_flight", value=t("cli.enabled") if settings.detect_flight else t("cli.disabled")))
+        print(t("cli.detect_exposure", value=t("cli.yes") if settings.detect_exposure else t("cli.no")))
+        print(t("cli.detect_burst", value=t("cli.enabled") if settings.detect_burst else t("cli.disabled")))
+        print(t("cli.organize_files", value=t("cli.enabled") if args.organize else t("cli.disabled")))
+        print(t("cli.arw_write", value=adv_config.config.get('arw_write_mode')))
+        print(t("cli.cleanup_temp", value=t("cli.no") if adv_config.keep_temp_files else t("cli.yes")))
+
+        if settings.auto_identify:
+            print(t("cli.auto_birdid_on"))
+            if settings.birdid_country_code:
+                print(t("cli.birdid_country", country=settings.birdid_country_code))
+            if settings.birdid_region_code:
+                print(t("cli.birdid_region", region=settings.birdid_region_code))
+            print(t("cli.birdid_threshold", threshold=settings.birdid_confidence_threshold))
+        print()
+
+        processor = CLIProcessor(
+            dir_path=args.directory,
+            verbose=not args.quiet,
+            settings=settings,
+            jsonl_emitter=emitter,
+        )
+
+        if jsonl_mode:
+            stdin_stop = start_stdin_cancel_listener(processor.request_stop)
+
+        # 连拍检测/跨目录合并由 PhotoProcessor 内部处理。
+        try:
+            stats = processor.process(
+                organize_files=args.organize,
+                cleanup_temp=not adv_config.keep_temp_files,
+                resume=args.resume,
+            )
+        except CLIResumeError as exc:
+            msg = t(f'cli.resume_{exc.reason}')
+            print(msg, file=sys.stderr)
+            if emitter is not None:
+                emitter.emit_error(msg, fatal=True)
+                emitter.emit_done("failed")
+            return 1
+        except CLIProcessingPaused as exc:
+            key = 'cli.paused_with_checkpoint' if exc.checkpoint_available else 'cli.paused_without_checkpoint'
+            print(t(key), file=sys.stderr)
+            if emitter is not None:
+                emitter.emit_done(
+                    "paused",
+                    report_db=report_db_path if os.path.exists(report_db_path) else None,
+                )
+            return 130
+        except Exception as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            if emitter is not None:
+                emitter.emit_error(str(exc), fatal=True)
+                emitter.emit_done("failed")
+            return 1
+
+        if stdin_stop is not None:
+            stdin_stop.set()
+
+        print(t("cli.processing_complete"))
+        if emitter is not None:
+            emitter.emit_done(
+                "ok",
+                report_db=report_db_path,
+                summary=_build_jsonl_summary(stats or {}),
+            )
+        return 0
+    finally:
+        if stdin_stop is not None:
+            stdin_stop.set()
+        if emitter is not None and not emitter.done_emitted:
+            emitter.emit_done("failed")
+        if real_stdout is not None:
+            sys.stdout = real_stdout
 
 
 def cmd_reset(args):
@@ -556,8 +647,27 @@ def _add_optional_commands(subparsers: argparse._SubParsersAction) -> None:
     video.add_argument('--json', action='store_true', help=t('cli.help_video_json'))
 
 
-def main():
-    """主入口"""
+def main(argv: Optional[List[str]] = None) -> int:
+    """主入口 / Main CLI entrypoint."""
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    machine_output = "--jsonl" in raw_argv or ("version" in raw_argv and "--json" in raw_argv)
+    real_stdout = None
+    if machine_output:
+        from tools.jsonl_events import ensure_cli_stdio
+
+        real_stdout = ensure_cli_stdio()
+        # 在加载配置和语言包之前就把 print 重定向到 stderr，防止启动日志污染 JSON/JSONL stdout。
+        # Redirect stdout to stderr before loading config/i18n so startup logs never pollute JSON stdout.
+        sys.stdout = sys.stderr
+
+    try:
+        return _main_inner(raw_argv, real_stdout)
+    finally:
+        if real_stdout is not None:
+            sys.stdout = real_stdout
+
+
+def _main_inner(raw_argv: List[str], real_stdout: Optional[Any]) -> int:
     apply_saved_language()
     parser = argparse.ArgumentParser(
         prog='superpicky_cli',
@@ -568,6 +678,10 @@ def main():
     
     subparsers = parser.add_subparsers(dest='command', help=t("cli.help_commands"))
     
+    # ===== version 命令 =====
+    p_version = subparsers.add_parser('version', help='Show SuperPicky version and CLI capabilities')
+    p_version.add_argument('--json', action='store_true', help='Output machine-readable JSON')
+
     # ===== process 命令 =====
     # 设计：可覆盖项一律 default=None（哨兵）。None = 用户未指定 → 由 tools/cli_settings
     # 回落到 advanced_config（与 GUI 同源，默认值一致）。每项都有 flag → 完全可控（面向 agent）。
@@ -581,6 +695,8 @@ def main():
     p_process.add_argument('--cleanup-days', type=int, default=30,
                           help=t("cli.help_cleanup_days"))
     p_process.add_argument('--resume', action='store_true', help=t('cli.help_resume'))
+    p_process.add_argument('--jsonl', action='store_true',
+                          help='Output JSON Lines progress events to stdout (logs go to stderr)')
     p_process.set_defaults(organize=True, cleanup=True)
 
     # ===== reset 命令 =====
@@ -639,11 +755,14 @@ def main():
     _add_optional_commands(subparsers)
 
     # 解析参数
-    args = parser.parse_args()
+    args = parser.parse_args(raw_argv)
 
     if not args.command:
         parser.print_help()
         return 1
+
+    if args.command == 'version':
+        return cmd_version(args, out=real_stdout)
 
     # video 可接收文件或目录，由视频命令验证 / Let video validate its file or folder.
     if args.command == 'video':
@@ -659,13 +778,21 @@ def main():
     else:
         # 验证目录
         if not os.path.isdir(args.directory):
-            print(t("cli.dir_not_found", path=args.directory))
+            msg = t("cli.dir_not_found", path=args.directory)
+            if args.command == 'process' and getattr(args, 'jsonl', False):
+                from tools.jsonl_events import JsonlEmitter, ensure_cli_stdio
+
+                emitter = JsonlEmitter(real_stdout if real_stdout is not None else ensure_cli_stdio())
+                emitter.emit_error(msg, fatal=True)
+                emitter.emit_done("failed")
+            else:
+                print(msg)
             return 1
         args.directory = os.path.abspath(args.directory)
 
     # 执行命令
     if args.command == 'process':
-        return cmd_process(args)
+        return cmd_process(args, jsonl_stdout=real_stdout)
     elif args.command == 'reset':
         return cmd_reset(args)
     elif args.command == 'info':
@@ -690,4 +817,7 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    _code = main()
+    if "--jsonl" in sys.argv[1:] or ("version" in sys.argv[1:] and "--json" in sys.argv[1:]):
+        sys.stdout = sys.stderr
+    sys.exit(_code)

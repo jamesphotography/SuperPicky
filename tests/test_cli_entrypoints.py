@@ -32,10 +32,12 @@ def test_optional_command_dispatch(tmp_path, monkeypatch, module, handler, comma
 
 
 def test_resume_flag_is_passed_to_photo_command(tmp_path, monkeypatch):
-    def run(args):
+    def run(args, *, jsonl_stdout=None):
         assert args.resume is True
         assert args.directory == str(tmp_path)
         assert not args.organize
+        # 非 --jsonl 模式不应拿到机器输出流 / no machine stdout outside --jsonl
+        assert jsonl_stdout is None
         return 130
 
     monkeypatch.setattr(superpicky_cli, "cmd_process", run)

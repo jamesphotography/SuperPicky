@@ -263,6 +263,10 @@ class ProcessingCallbacks:
     # 收尾阶段状态文字（汇总识鸟 / 定星 / 写评分 x/y / 整理 / 清理），进度条此时停在 99%~100%
     # Stage status text for the post-processing stages, while the bar sits at 99-100%
     status: Optional[Callable[[str], None]] = None
+    # 逐项进度回调 (done, total, current_filename, stage) / Per-item progress callback
+    item_progress: Optional[Callable[[int, int, str, str], None]] = None
+    # 阶段英文标识回调 (stage_key) / Short stage identifier callback (for JSONL CLI)
+    stage: Optional[Callable[[str], None]] = None
 
 
 @dataclass
@@ -430,6 +434,11 @@ class PhotoProcessor:
         收尾阶段状态（只显示在状态条，不进日志）；回调出错不影响处理。
         Stage status for the banner only (not logged); callback errors are ignored.
         """
+        if self.callbacks.stage:
+            try:
+                self.callbacks.stage(key)
+            except Exception:
+                pass
         if not self.callbacks.status:
             return
         try:
@@ -3159,6 +3168,16 @@ class PhotoProcessor:
                 # 更新进度（统一工作单元口径：照片 + 识鸟任务）
                 # Update progress (unified work units: photos + BirdID tasks)
                 progress_state['photos_done'] = i
+                if self.callbacks.item_progress:
+                    try:
+                        self.callbacks.item_progress(
+                            i,
+                            total_files,
+                            os.path.basename(original_file_path),
+                            "detect",
+                        )
+                    except Exception:
+                        pass
                 should_update = (i % 5 == 0 or i == total_files or i == 1)
                 if should_update:
                     update_unit_progress()

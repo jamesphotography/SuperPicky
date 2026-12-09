@@ -143,6 +143,11 @@ a = Analysis(
         'cryptography.fernet',
         'app_user_stat',
         'app_user_stat.telemetry',
+        # CLI 入口（供外部调用 `SuperPicky --cli`）/ CLI entrypoint for external callers
+        'superpicky_cli',
+        'tools.cli_processor',
+        'tools.cli_settings',
+        'tools.jsonl_events',
     ],
     hookspath=[],
     hooksconfig={},
