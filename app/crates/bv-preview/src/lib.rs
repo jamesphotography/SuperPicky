@@ -115,6 +115,8 @@ pub struct Meta {
     pub exposure: Option<(u32, u32)>,
     pub f_number: Option<(u32, u32)>,
     pub focal_length: Option<(u32, u32)>,
+    /// EXIF FocalLengthIn35mmFilm, in mm (0 = unknown is dropped).
+    pub focal_35mm: Option<u16>,
     pub iso: Option<u32>,
     /// EXIF DateTimeOriginal, "YYYY:MM:DD HH:MM:SS".
     pub taken: Option<String>,

@@ -5,3 +5,5 @@
 pub mod pto;
 #[allow(dead_code)]
 pub mod toolchain;
+#[allow(dead_code)]
+pub mod frame_meta;

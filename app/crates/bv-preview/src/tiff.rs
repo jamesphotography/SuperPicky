@@ -43,6 +43,7 @@ const TAG_F_NUMBER: u16 = 0x829D;
 const TAG_ISO: u16 = 0x8827;
 const TAG_DATE_TIME_ORIGINAL: u16 = 0x9003;
 const TAG_FOCAL_LENGTH: u16 = 0x920A;
+const TAG_FOCAL_35MM: u16 = 0xA405;
 const TAG_LENS_MODEL: u16 = 0xA434;
 /// Longest ASCII value we keep (camera and lens names are far shorter).
 const MAX_ASCII: u32 = 128;
@@ -387,6 +388,9 @@ impl<'a> Walker<'a> {
                 (Kind::Exif, TAG_EXPOSURE_TIME) => self.meta.exposure = self.rational(space, e),
                 (Kind::Exif, TAG_F_NUMBER) => self.meta.f_number = self.rational(space, e),
                 (Kind::Exif, TAG_FOCAL_LENGTH) => self.meta.focal_length = self.rational(space, e),
+                (Kind::Exif, TAG_FOCAL_35MM) => {
+                    self.meta.focal_35mm = self.first(space, e).and_then(|v| u16::try_from(v).ok()).filter(|&v| v > 0);
+                }
                 (Kind::Exif, TAG_ISO) => self.meta.iso = self.first(space, e).map(|v| v as u32),
                 (Kind::Exif, TAG_DATE_TIME_ORIGINAL) => self.meta.taken = self.ascii(space, e),
                 (Kind::Exif, TAG_LENS_MODEL) => self.meta.lens = self.ascii(space, e),
