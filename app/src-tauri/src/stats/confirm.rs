@@ -564,6 +564,21 @@ mod tests {
     }
 
     #[test]
+    fn nested_takeover_keeps_photo_confirmed() {
+        let (t, cat) = setup();
+        let ids = [id_of(&cat, "h1")];
+        decide_photos(&cat, &ids, &Decision::Accept).unwrap();
+        let before = pending_count(&cat);
+        assert_eq!(confirmed(&cat, "h1").map(|c| c.0), Some(Some(101)));
+        // A child database now covers h1 (CH/h1.NEF under day1) and takes the photo over.
+        let child = t.path().join("day1/CH");
+        make_report_db(&child, &[row("h1", "h1.NEF", Some("Crescent Honeyeater"), "2026:10:26 08:00:01")]);
+        rescan(&cat, t.path());
+        assert_eq!(pending_count(&cat), before);
+        assert_eq!(confirmed(&cat, "h1").map(|c| c.0), Some(Some(101)));
+    }
+
+    #[test]
     fn rescan_keeps_confirmation_after_move() {
         let (t, cat) = setup();
         let gid = group(&pending_groups(&cat, None), "|101").group_id.clone();

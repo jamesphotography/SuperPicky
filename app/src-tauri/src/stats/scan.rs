@@ -4,7 +4,8 @@
 //! creates no `-shm`/`-wal` files next to the user's data. A non-empty `-wal`
 //! touched in the last 10 minutes may be in use: busy, skipped. An older one is
 //! a leftover with real data: db + wal are read through a private temp copy.
-//! Scans write `sp_photo`/`source_db` only, never `confirmation`.
+//! Scans write `sp_photo`/`source_db`; the only write to `confirmation` is re-keying
+//! a decision when its photo's key changes (see `import_db`).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -454,6 +455,15 @@ fn import_db(
             if existing_source != source_id && existing_dir.len() > dir_rel.len() {
                 continue;
             }
+            // The photo at this path is getting a new identity (a nearer database
+            // took it over, or its shot time changed). Carry the user's decision
+            // over to the new key; this re-keying is the only way a scan ever
+            // writes `confirmation`. A decision already on the new key wins.
+            tx.execute(
+                "UPDATE confirmation SET photo_key = ?2 WHERE photo_key = ?1
+                   AND NOT EXISTS (SELECT 1 FROM confirmation WHERE photo_key = ?2)",
+                params![existing_key, key],
+            )?;
             tx.execute("DELETE FROM sp_photo WHERE id = ?1", [id])?;
         }
 
@@ -959,6 +969,50 @@ mod tests {
     }
 
     #[test]
+    fn takeover_moves_confirmation() {
+        let conf = |cat: &Catalog, key: &str| -> Option<(Option<i64>, String)> {
+            cat.conn
+                .lock()
+                .unwrap()
+                .query_row("SELECT class_id, source FROM confirmation WHERE photo_key = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()
+                .unwrap()
+        };
+        let key_of = |cat: &Catalog| -> String {
+            cat.conn.lock().unwrap().query_row("SELECT photo_key FROM sp_photo WHERE stem='p1'", [], |r| r.get(0)).unwrap()
+        };
+        let t = TempDir::new("takeover");
+        make_report_db(&t.path().join("a"), &[row("p1", "b/p1.NEF", "2026:01:01 01:00:00")]);
+        let cat = Catalog::open_test();
+        run(&cat, &[t.path()]);
+        let parent_key = key_of(&cat);
+        cat.conn
+            .lock()
+            .unwrap()
+            .execute("INSERT INTO confirmation VALUES (?1, 101, 'user', NULL, '2026-01-02T00:00:00')", [&parent_key])
+            .unwrap();
+        // A child database now covers the same file.
+        make_report_db(&t.path().join("a/b"), &[row("p1", "p1.NEF", "2026:01:01 01:00:00")]);
+        run(&cat, &[t.path()]);
+        let child_key = key_of(&cat);
+        assert_ne!(parent_key, child_key);
+        assert_eq!(conf(&cat, &child_key), Some((Some(101), "user".to_string())));
+        assert_eq!(conf(&cat, &parent_key), None);
+        assert_eq!(count(&cat, "SELECT count(*) FROM confirmation"), 1);
+
+        // Same database, same path, different shot time: the key changes, the decision follows.
+        make_report_db(&t.path().join("a/b"), &[row("p1", "p1.NEF", "2026:01:01 01:00:09")]);
+        let db = t.path().join("a/b/.superpicky/report.db");
+        let later = std::time::SystemTime::now() + Duration::from_secs(5);
+        std::fs::File::options().write(true).open(&db).unwrap().set_modified(later).unwrap();
+        run(&cat, &[t.path()]);
+        let new_key = key_of(&cat);
+        assert_ne!(new_key, child_key);
+        assert_eq!(conf(&cat, &new_key), Some((Some(101), "user".to_string())));
+        assert_eq!(count(&cat, "SELECT count(*) FROM confirmation"), 1);
+    }
+
+    #[test]
     fn moved_photo_updates_path() {
         let t = TempDir::new("moved");
         make_report_db(t.path(), &[row("p", "unsorted/p.NEF", "2026:01:01 01:00:00")]);
@@ -1121,10 +1175,9 @@ mod tests {
             .join("\n")
         };
         let before = dump(&cat);
-        // Changed rows, removed rows, a moved photo, a nested db, then a vanished db.
+        // Changed rows, removed rows, a moved photo, then a vanished db (key-changing
+        // takeovers re-key on purpose: see `takeover_moves_confirmation`).
         make_report_db(t.path(), &[row("p1", "x/p1.NEF", "2026:01:01 01:00:00")]);
-        run(&cat, &[t.path()]);
-        make_report_db(&t.path().join("x"), &[row("p1", "p1.NEF", "2026:01:01 01:00:00")]);
         run(&cat, &[t.path()]);
         std::fs::remove_dir_all(t.path().join(".superpicky")).unwrap();
         run(&cat, &[t.path()]);
