@@ -122,7 +122,7 @@ fn conf_cte(filter: &str) -> String {
     )
 }
 
-fn life_entries(conn: &Connection) -> Vec<LifeEntry> {
+fn life_entries(conn: &Connection, filter: &str, param: Option<i64>) -> Vec<LifeEntry> {
     let sql = format!(
         "WITH {conf},
          firsts AS (SELECT class_id, shot_at, country, region,
@@ -140,11 +140,11 @@ fn life_entries(conn: &Connection) -> Vec<LifeEntry> {
          JOIN agg ON agg.class_id = f.class_id
          WHERE f.rn = 1
          ORDER BY number",
-        conf = conf_cte("")
+        conf = conf_cte(filter)
     );
     let run = || -> rusqlite::Result<Vec<LifeEntry>> {
         let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map([], |r| {
+        let rows = stmt.query_map(params_from_iter(param), |r| {
             Ok(LifeEntry {
                 number: count(r.get(0)?),
                 class_id: r.get(1)?,
@@ -170,9 +170,11 @@ fn species_counts(conn: &Connection, filter: &str, param: Option<&str>) -> Vec<S
          bests AS (SELECT class_id, id,
                           row_number() OVER (PARTITION BY class_id ORDER BY {BEST_ORDER}) AS rn
                    FROM conf)
-         SELECT b.class_id, (SELECT count(*) FROM conf x WHERE x.class_id = b.class_id), b.id
-         FROM bests b WHERE b.rn = 1
-         ORDER BY 2 DESC, b.class_id ASC",
+         SELECT b.class_id, n.n, b.id
+         FROM bests b JOIN (SELECT class_id, count(*) AS n FROM conf GROUP BY class_id) n
+              ON n.class_id = b.class_id
+         WHERE b.rn = 1
+         ORDER BY n.n DESC, b.class_id ASC",
         conf = conf_cte(filter)
     );
     let run = || -> rusqlite::Result<Vec<SpeciesCount>> {
@@ -185,13 +187,41 @@ fn species_counts(conn: &Connection, filter: &str, param: Option<&str>) -> Vec<S
     run().unwrap_or_default()
 }
 
+/// One row per species: first photo's (class, shot_at, country, region).
+/// Same first-photo rule as the life list, without best photos or counts.
+type FirstRow = (i64, Option<String>, Option<String>, Option<String>);
+
+fn first_rows(conn: &Connection) -> Vec<FirstRow> {
+    let sql = format!(
+        "WITH {}, f AS (SELECT class_id, shot_at, country, region, \
+                row_number() OVER (PARTITION BY class_id ORDER BY shot_at IS NULL, shot_at, id) AS rn FROM conf) \
+         SELECT class_id, shot_at, country, region FROM f WHERE rn = 1",
+        conf_cte("")
+    );
+    let run = || -> rusqlite::Result<Vec<_>> {
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        rows.collect()
+    };
+    run().unwrap_or_default()
+}
+
 fn scalar(conn: &Connection, sql: &str, params: &[&dyn rusqlite::ToSql]) -> usize {
     conn.query_row(sql, params, |r| r.get::<_, i64>(0)).map(count).unwrap_or(0)
 }
 
+/// Year of a `YYYY-MM…` timestamp; anything else is ignored.
 fn year_of(shot_at: &str) -> Option<i32> {
-    shot_at.get(0..4)?.parse().ok()
+    let b = shot_at.as_bytes();
+    if b.len() >= 7 && b[..4].iter().all(u8::is_ascii_digit) && b[4] == b'-' {
+        shot_at.get(0..4)?.parse().ok()
+    } else {
+        None
+    }
 }
+
+/// SQL twin of `year_of` for `shot_at`.
+const VALID_DATE: &str = "shot_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]*'";
 
 fn month_of(shot_at: &str) -> Option<u32> {
     shot_at.get(5..7)?.parse().ok().filter(|m| (1..=12).contains(m))
@@ -200,13 +230,13 @@ fn month_of(shot_at: &str) -> Option<u32> {
 pub fn overview(cat: &Catalog, today_year: i32) -> Overview {
     let pending = pending_count(cat);
     let conn = lock(cat);
-    let life = life_entries(&conn);
+    let life = life_entries(&conn, "", None);
     let cte = conf_cte("");
     let countries = scalar(&conn, &format!("WITH {cte} SELECT count(DISTINCT country) FROM conf"), &[]);
     let year = format!("{today_year:04}");
     let this_year_species = scalar(
         &conn,
-        &format!("WITH {cte} SELECT count(DISTINCT class_id) FROM conf WHERE substr(shot_at, 1, 4) = ?1"),
+        &format!("WITH {cte} SELECT count(DISTINCT class_id) FROM conf WHERE {VALID_DATE} AND substr(shot_at, 1, 4) = ?1"),
         &[&year],
     );
     let mut dated: Vec<&LifeEntry> = life.iter().filter(|e| e.first_shot_at.is_some()).collect();
@@ -226,14 +256,14 @@ pub fn overview(cat: &Catalog, today_year: i32) -> Overview {
 }
 
 pub fn life_list(cat: &Catalog) -> Vec<LifeEntry> {
-    life_entries(&lock(cat))
+    life_entries(&lock(cat), "", None)
 }
 
 pub fn years(cat: &Catalog) -> Vec<i32> {
     let conn = lock(cat);
     let sql = format!(
         "WITH {} SELECT DISTINCT CAST(substr(shot_at, 1, 4) AS INTEGER) AS y FROM conf \
-         WHERE shot_at IS NOT NULL ORDER BY y DESC",
+         WHERE {VALID_DATE} ORDER BY y DESC",
         conf_cte("")
     );
     let run = || -> rusqlite::Result<Vec<i32>> {
@@ -248,10 +278,9 @@ pub fn year_stats(cat: &Catalog, year: i32) -> YearStats {
     let conn = lock(cat);
     let mut months: Vec<MonthStat> =
         (1..=12).map(|month| MonthStat { month, life_new: 0, year_new: 0, photos: 0 }).collect();
-    let life = life_entries(&conn);
     let mut life_new = 0;
-    for e in &life {
-        let Some(s) = e.first_shot_at.as_deref() else { continue };
+    for (_, first, _, _) in &first_rows(&conn) {
+        let Some(s) = first.as_deref() else { continue };
         if year_of(s) == Some(year) {
             life_new += 1;
             if let Some(m) = month_of(s) {
@@ -263,7 +292,7 @@ pub fn year_stats(cat: &Catalog, year: i32) -> YearStats {
     let cte = conf_cte("");
     let species = scalar(
         &conn,
-        &format!("WITH {cte} SELECT count(DISTINCT class_id) FROM conf WHERE substr(shot_at, 1, 4) = ?1"),
+        &format!("WITH {cte} SELECT count(DISTINCT class_id) FROM conf WHERE {VALID_DATE} AND substr(shot_at, 1, 4) = ?1"),
         &[&y],
     );
     let mut fill = |sql: String, set: fn(&mut MonthStat, usize)| {
@@ -283,14 +312,14 @@ pub fn year_stats(cat: &Catalog, year: i32) -> YearStats {
     fill(
         format!(
             "WITH {cte} SELECT CAST(substr(shot_at, 6, 2) AS INTEGER), count(*) FROM conf \
-             WHERE substr(shot_at, 1, 4) = ?1 GROUP BY 1"
+             WHERE {VALID_DATE} AND substr(shot_at, 1, 4) = ?1 GROUP BY 1"
         ),
         |m, n| m.photos = n,
     );
     fill(
         format!(
             "WITH {cte}, f AS (SELECT shot_at, row_number() OVER (PARTITION BY class_id ORDER BY shot_at, id) AS rn \
-                               FROM conf WHERE substr(shot_at, 1, 4) = ?1) \
+                               FROM conf WHERE {VALID_DATE} AND substr(shot_at, 1, 4) = ?1) \
              SELECT CAST(substr(shot_at, 6, 2) AS INTEGER), count(*) FROM f WHERE rn = 1 GROUP BY 1"
         ),
         |m, n| m.year_new = n,
@@ -300,7 +329,7 @@ pub fn year_stats(cat: &Catalog, year: i32) -> YearStats {
 
 pub fn regions(cat: &Catalog, parent: Option<&str>) -> Vec<RegionStat> {
     let conn = lock(cat);
-    let life = life_entries(&conn);
+    let firsts_rows = first_rows(&conn);
     let (col, filter) = match parent {
         None => ("country", ""),
         Some(_) => ("region", " AND p.country = ?1"),
@@ -323,10 +352,10 @@ pub fn regions(cat: &Catalog, parent: Option<&str>) -> Vec<RegionStat> {
     };
     let mut out = run().unwrap_or_default();
     let mut firsts: HashMap<Option<&str>, usize> = HashMap::new();
-    for e in &life {
+    for (_, _, country, region) in &firsts_rows {
         let in_scope = match parent {
-            None => Some(e.first_country.as_deref()),
-            Some(p) => (e.first_country.as_deref() == Some(p)).then_some(e.first_region.as_deref()),
+            None => Some(country.as_deref()),
+            Some(p) => (country.as_deref() == Some(p)).then_some(region.as_deref()),
         };
         if let Some(code) = in_scope {
             *firsts.entry(code).or_default() += 1;
@@ -349,9 +378,26 @@ pub fn region_species(cat: &Catalog, code: Option<&str>) -> Vec<SpeciesCount> {
     }
 }
 
+/// Life number of a species: 1 + species whose first photo sorts before its own
+/// (first shot_at NULLS LAST, then class_id).
+fn species_number(conn: &Connection, class_id: i64) -> usize {
+    let sql = format!(
+        "WITH {}, f AS (SELECT class_id, shot_at, \
+                row_number() OVER (PARTITION BY class_id ORDER BY shot_at IS NULL, shot_at, id) AS rn FROM conf), \
+         f1 AS (SELECT class_id, shot_at FROM f WHERE rn = 1), \
+         t AS (SELECT class_id AS c, shot_at AS s FROM f1 WHERE class_id = ?1) \
+         SELECT 1 + count(*) FROM f1, t WHERE \
+            (f1.shot_at IS NOT NULL AND t.s IS NULL) \
+         OR (f1.shot_at IS NOT NULL AND t.s IS NOT NULL AND (f1.shot_at < t.s OR (f1.shot_at = t.s AND f1.class_id < t.c))) \
+         OR (f1.shot_at IS NULL AND t.s IS NULL AND f1.class_id < t.c)",
+        conf_cte("")
+    );
+    conn.query_row(&sql, [class_id], |r| r.get::<_, i64>(0)).map(count).unwrap_or(0)
+}
+
 pub fn species_detail(cat: &Catalog, class_id: i64, order: PhotoOrder) -> Option<SpeciesDetail> {
     let conn = lock(cat);
-    let entry = life_entries(&conn).into_iter().find(|e| e.class_id == class_id)?;
+    let entry = life_entries(&conn, " AND c.class_id = ?1", Some(class_id)).into_iter().next()?;
     let cte = conf_cte("");
     let (last_shot_at, days) = conn
         .query_row(
@@ -383,7 +429,7 @@ pub fn species_detail(cat: &Catalog, class_id: i64, order: PhotoOrder) -> Option
     };
     Some(SpeciesDetail {
         class_id,
-        number: Some(entry.number),
+        number: Some(species_number(&conn, class_id)),
         first_shot_at: entry.first_shot_at,
         last_shot_at,
         days,
@@ -486,9 +532,40 @@ mod tests {
         );
         // 101's earliest photo is 2022, so it is number 1.
         assert_eq!(numbers(&cat), vec![(101, 1), (102, 2), (103, 3)]);
+        // Same first shot_at: lower class_id first.
+        seed(&cat, &[(105, p(Some("2025-01-01T00:00:00"))), (104, p(Some("2025-01-01T00:00:00")))]);
+        assert_eq!(numbers(&cat)[3..], [(104, 4), (105, 5)]);
+        // First country/region come from the first photo, not a later one.
+        seed(&cat, &[(102, p(Some("2030-01-01T00:00:00")).at("NZ", "NZ-AUK"))]);
+        let e = life_list(&cat).into_iter().find(|e| e.class_id == 102).unwrap();
+        assert_eq!((e.first_country, e.first_region), (None, None));
+        assert_eq!(e.photos, 2);
         let l = life_list(&cat);
         assert_eq!(l[0].photos, 2);
         assert_eq!(l[0].first_shot_at.as_deref(), Some("2022-01-01T08:00:00"));
+    }
+
+    #[test]
+    fn detail_number_matches_life_list() {
+        let cat = Catalog::open_test();
+        seed(
+            &cat,
+            &[
+                (105, p(None)),
+                (103, p(Some("2023-01-01T00:00:00"))),
+                (102, p(Some("2023-01-01T00:00:00"))),
+                (104, p(Some("2022-01-01T00:00:00"))),
+                (101, p(None)),
+                (103, p(Some("not a date"))),
+            ],
+        );
+        let l = life_list(&cat);
+        assert_eq!(l.len(), 5);
+        for e in &l {
+            let d = species_detail(&cat, e.class_id, PhotoOrder::Time).unwrap();
+            assert_eq!(d.number, Some(e.number), "class {}", e.class_id);
+        }
+        assert_eq!(years(&cat), vec![2023, 2022]);
     }
 
     #[test]
