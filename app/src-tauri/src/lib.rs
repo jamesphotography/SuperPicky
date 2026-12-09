@@ -10,6 +10,7 @@ mod marks;
 mod previews;
 mod scanner;
 mod staging;
+mod stats;
 mod superpicky;
 mod pano;
 mod superpicky_run;
