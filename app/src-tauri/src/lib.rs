@@ -11,6 +11,7 @@ mod previews;
 mod scanner;
 mod staging;
 mod superpicky;
+mod pano;
 mod superpicky_run;
 mod thumbs;
 mod uncached;
