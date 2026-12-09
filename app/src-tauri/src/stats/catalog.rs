@@ -114,10 +114,17 @@ fn attach_ref(conn: &Connection, ref_path: &Path) -> rusqlite::Result<()> {
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
     let version: i64 = conn.query_row("PRAGMA main.user_version", [], |r| r.get(0))?;
-    if version < SCHEMA_VERSION {
-        conn.execute_batch(SCHEMA_SQL)?;
-        conn.pragma_update(Some(rusqlite::DatabaseName::Main), "user_version", SCHEMA_VERSION)?;
+    if version > SCHEMA_VERSION {
+        // Written by a newer Birdsville: refuse rather than misread it.
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+            Some(format!("birdstats.sqlite schema {version} is newer than {SCHEMA_VERSION}")),
+        ));
     }
+    if version < 1 {
+        conn.execute_batch(&format!("BEGIN; {SCHEMA_SQL} PRAGMA main.user_version = 1; COMMIT;"))?;
+    }
+    // Future versions: `if version < 2 { … }` steps, each in its own transaction.
     Ok(())
 }
 
@@ -139,16 +146,20 @@ pub fn sqlite_uri(path: &Path, query: &str) -> String {
     out
 }
 
-/// Stable identity of a photo: `{volume_key}|{db_dir_rel}|{stem lowercase}|{shot_at or empty}`.
+/// Stable identity of a photo: `{volume_key}|{db_dir_rel}|{stem lowercase}|{shot_at or empty}`,
+/// each part with `%` and `|` percent-escaped.
 /// Uses the folder of the SuperPicky database, not the photo's current
 /// subfolder, so SuperPicky re-sorting photos keeps the key.
 pub fn photo_key(volume_key: &str, db_dir_rel: &str, stem: &str, shot_at: Option<&str>) -> String {
+    let esc = |s: &str| s.replace('%', "%25").replace('|', "%7C");
     let dir = db_dir_rel.replace('\\', "/");
     let dir = dir.trim_matches('/');
     format!(
-        "{volume_key}|{dir}|{}|{}",
-        stem.trim().to_lowercase(),
-        shot_at.unwrap_or("")
+        "{}|{}|{}|{}",
+        esc(volume_key),
+        esc(dir),
+        esc(&stem.trim().to_lowercase()),
+        esc(shot_at.unwrap_or(""))
     )
 }
 
@@ -158,42 +169,65 @@ pub struct Volume {
     pub mount: PathBuf,
 }
 
-fn volume_cache() -> &'static Mutex<HashMap<PathBuf, String>> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
+/// What identifies one mounting of a volume: a different disk mounted later at
+/// the same path has a different `from` device or `fsid`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct MountId {
+    mount: PathBuf,
+    from: String,
+    fsid: [i32; 2],
+}
+
+fn volume_cache() -> &'static Mutex<HashMap<MountId, String>> {
+    static CACHE: OnceLock<Mutex<HashMap<MountId, String>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// The volume `path` lives on. Keys: `uuid:<VolumeUUID>` for local disks,
 /// `net:<server/share>` for network mounts, `path:<mount>` as a fallback.
-/// Cached per mount point for the life of the process.
+/// Cached per mounting (mount point + device + fsid) for the life of the process.
 pub fn volume_of(path: &Path) -> Option<Volume> {
-    let (mount, from, fstype) = mount_info(path)?;
-    if let Some(key) = volume_cache().lock().ok()?.get(&mount).cloned() {
-        return Some(Volume { key, mount });
+    let (id, fstype) = mount_info(path)?;
+    if let Some(key) = volume_cache().lock().ok()?.get(&id).cloned() {
+        return Some(Volume { key, mount: id.mount });
     }
-    let key = volume_key_for(&mount, &from, &fstype);
+    let key = volume_key_for(&id.mount, &id.from, &fstype);
     if let Ok(mut c) = volume_cache().lock() {
-        c.insert(mount.clone(), key.clone());
+        // A remount at the same path replaces the stale entry.
+        c.retain(|old, _| old.mount != id.mount);
+        c.insert(id.clone(), key.clone());
     }
-    Some(Volume { key, mount })
+    Some(Volume { key, mount: id.mount })
 }
 
 /// Current mount point of a volume seen earlier by [`volume_of`] in this
-/// process, if it is still mounted.
+/// process, if that same mounting is still there.
 pub fn mount_of_key(key: &str) -> Option<PathBuf> {
-    let cache = volume_cache().lock().ok()?;
-    cache
+    let candidates: Vec<MountId> = volume_cache()
+        .lock()
+        .ok()?
         .iter()
-        .find(|(mount, k)| k.as_str() == key && mount.is_dir())
-        .map(|(mount, _)| mount.clone())
+        .filter(|(_, k)| k.as_str() == key)
+        .map(|(id, _)| id.clone())
+        .collect();
+    candidates
+        .into_iter()
+        .find(|id| mount_info(&id.mount).is_some_and(|(now, _)| now == *id))
+        .map(|id| id.mount)
 }
 
 fn volume_key_for(mount: &Path, from: &str, fstype: &str) -> String {
     if matches!(fstype, "smbfs" | "nfs" | "afpfs" | "webdav") {
-        // `//user@server/share` → `//server/share`
+        // `//user@server/share` → `server/share`; only an `@` before the first `/` is a user.
         let s = from.trim_start_matches('/');
-        let s = s.split_once('@').map(|(_, rest)| rest).unwrap_or(s);
-        return format!("net:{fstype}://{}", s.to_lowercase());
+        let s = match (s.find('@'), s.find('/')) {
+            (Some(at), Some(slash)) if at < slash => &s[at + 1..],
+            (Some(at), None) => &s[at + 1..],
+            _ => s,
+        };
+        // NFS exports are case-sensitive; SMB/AFP/WebDAV names are not.
+        let s = if fstype == "nfs" { s.to_string() } else { s.to_lowercase() };
+        return format!("net:{s}");
     }
     match disk_uuid(mount) {
         Some(uuid) => format!("uuid:{uuid}"),
@@ -202,43 +236,68 @@ fn volume_key_for(mount: &Path, from: &str, fstype: &str) -> String {
 }
 
 #[cfg(target_os = "macos")]
-fn mount_info(path: &Path) -> Option<(PathBuf, String, String)> {
+fn mount_info(path: &Path) -> Option<(MountId, String)> {
     use std::ffi::{CStr, CString};
     use std::os::unix::ffi::OsStrExt;
     let c = CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: an all-zero `statfs` is a valid value of this plain C struct.
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
     // SAFETY: `c` is a valid NUL-terminated path and `st` a properly sized out-parameter.
     if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
         return None;
     }
-    // SAFETY: statfs fills these fixed-size arrays with NUL-terminated strings.
-    let field = |a: &[libc::c_char]| unsafe { CStr::from_ptr(a.as_ptr()) }.to_string_lossy().into_owned();
-    Some((
-        PathBuf::from(field(&st.f_mntonname)),
-        field(&st.f_mntfromname),
-        field(&st.f_fstypename),
-    ))
+    let field = |a: &[libc::c_char]| {
+        let bytes: Vec<u8> = a.iter().map(|&ch| ch as u8).collect();
+        CStr::from_bytes_until_nul(&bytes)
+            .map(|c| c.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let id = MountId {
+        mount: PathBuf::from(field(&st.f_mntonname)),
+        from: field(&st.f_mntfromname),
+        // SAFETY: `fsid_t` is `{ val: [i32; 2] }` (private field in libc); same size and layout.
+        fsid: unsafe { std::mem::transmute::<libc::fsid_t, [i32; 2]>(st.f_fsid) },
+    };
+    Some((id, field(&st.f_fstypename)))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn mount_info(path: &Path) -> Option<(PathBuf, String, String)> {
+fn mount_info(path: &Path) -> Option<(MountId, String)> {
     // Without statfs details, treat the filesystem root of `path` as its volume.
     let root = path.ancestors().last()?.to_path_buf();
-    Some((root, String::new(), String::new()))
+    Some((MountId { mount: root, from: String::new(), fsid: [0, 0] }, String::new()))
 }
 
 #[cfg(target_os = "macos")]
 fn disk_uuid(mount: &Path) -> Option<String> {
-    let out = std::process::Command::new("/usr/sbin/diskutil")
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    // A sleeping or failing disk must not stall a scan: give diskutil 5 s.
+    let mut child = Command::new("/usr/sbin/diskutil")
         .arg("info")
         .arg("-plist")
         .arg(mount)
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
         .ok()?;
-    if !out.status.success() {
-        return None;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) | Err(_) => return None,
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+        }
     }
-    plist_string(&String::from_utf8_lossy(&out.stdout), "VolumeUUID")
+    let mut out = String::new();
+    child.stdout.take()?.take(1 << 20).read_to_string(&mut out).ok()?;
+    plist_string(&out, "VolumeUUID")
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -255,21 +314,23 @@ fn plist_string(xml: &str, key: &str) -> Option<String> {
     (!v.is_empty()).then(|| v.to_string())
 }
 
-/// `path` relative to `mount`, `/`-separated, no leading `/`.
+/// `path` relative to `mount`, `/`-separated, no leading `/`. Paths with
+/// `.` or `..` components are rejected (callers pass real, normalized paths).
 pub fn rel_to_mount(path: &Path, mount: &Path) -> Option<String> {
     let rel = path.strip_prefix(mount).ok()?;
     let parts: Vec<String> = rel
         .components()
-        .filter_map(|c| match c {
+        .map(|c| match c {
             std::path::Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
             _ => None,
         })
-        .collect();
+        .collect::<Option<_>>()?;
     Some(parts.join("/"))
 }
 
 /// EXIF `YYYY:MM:DD HH:MM:SS` (also `-` date separators, trailing subseconds
-/// or zone ignored) → `YYYY-MM-DDTHH:MM:SS`. Zero or out-of-range dates → None.
+/// or zone ignored) → `YYYY-MM-DDTHH:MM:SS`. Zero, impossible (Feb 30) or
+/// out-of-range values and other trailing text → None.
 pub fn parse_exif_datetime(s: &str) -> Option<String> {
     let b = s.trim().as_bytes();
     if b.len() < 19 {
@@ -288,7 +349,20 @@ pub fn parse_exif_datetime(s: &str) -> Option<String> {
     }
     let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
     let (h, mi, se) = (num(11..13)?, num(14..16)?, num(17..19)?);
-    if !(1900..=2200).contains(&y) || !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || se > 60 {
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let days_in_month = match mo {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if !(1900..=2200).contains(&y) || !(1..=12).contains(&mo) || d < 1 || d > days_in_month || h > 23 || mi > 59 || se > 59 {
+        return None;
+    }
+    // Allowed tails: subseconds, a zone, or nothing.
+    if let Some(&c) = b.get(19)
+        && !matches!(c, b'.' | b'+' | b'-' | b'Z' | b' ')
+    {
         return None;
     }
     Some(format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{se:02}"))
@@ -356,9 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn photo_key_ignores_subfolder() {
-        // The key is built from the database folder, not the photo's current path,
-        // so two scans with different `current_path` give the same key.
+    fn photo_key_normalizes_db_dir() {
         let a = photo_key("uuid:X", "2026/2026-10-26", "_Z9W1451", Some("2026-10-26T08:11:53"));
         let b = photo_key("uuid:X", "2026/2026-10-26/", "_Z9W1451", Some("2026-10-26T08:11:53"));
         assert_eq!(a, b);
@@ -388,6 +460,10 @@ mod tests {
         assert_eq!(parse_exif_datetime("garbage garbage garbage"), None);
         assert_eq!(parse_exif_datetime("2026:13:01 00:00:00"), None);
         assert_eq!(parse_exif_datetime("２０２６:10:26 08:11:53"), None);
+        assert_eq!(parse_exif_datetime("2026:02:30 00:00:00"), None);
+        assert_eq!(parse_exif_datetime("2024:02:29 00:00:00").as_deref(), Some("2024-02-29T00:00:00"));
+        assert_eq!(parse_exif_datetime("2026:01:01 00:00:60"), None);
+        assert_eq!(parse_exif_datetime("2026:01:01 00:00:00junk"), None);
     }
 
     #[test]
@@ -398,6 +474,7 @@ mod tests {
         );
         assert_eq!(rel_to_mount(Path::new("/a/b"), Path::new("/")).as_deref(), Some("a/b"));
         assert_eq!(rel_to_mount(Path::new("/Volumes/Y/a"), Path::new("/Volumes/X")), None);
+        assert_eq!(rel_to_mount(Path::new("/Volumes/X/a/../b"), Path::new("/Volumes/X")), None);
     }
 
     #[test]
@@ -413,8 +490,43 @@ mod tests {
     fn network_key_drops_user() {
         assert_eq!(
             volume_key_for(Path::new("/Volumes/Lightroom"), "//James@NAS._smb._tcp.local/Lightroom", "smbfs"),
-            "net:smbfs://nas._smb._tcp.local/lightroom"
+            "net:nas._smb._tcp.local/lightroom"
         );
+        // An `@` inside the share name is not a user separator.
+        assert_eq!(volume_key_for(Path::new("/V"), "//server/a@b", "smbfs"), "net:server/a@b");
+        // Same NAS over AFP gives the same key; NFS keeps case.
+        assert_eq!(volume_key_for(Path::new("/V"), "//u@Server/Share", "afpfs"), "net:server/share");
+        assert_eq!(volume_key_for(Path::new("/V"), "Server:/Export", "nfs"), "net:Server:/Export");
+    }
+
+    #[test]
+    fn photo_key_escapes_separator() {
+        assert_ne!(photo_key("v", "a|b", "c", None), photo_key("v", "a", "b|c", None));
+        assert_eq!(photo_key("v", "a|b", "c%", None), "v|a%7Cb|c%25|");
+    }
+
+    #[test]
+    fn newer_schema_is_refused() {
+        let tmp = TempDir::new("newer");
+        let db = tmp.path().join("birdstats.sqlite");
+        Connection::open(&db).unwrap().pragma_update(None, "user_version", 99).unwrap();
+        assert!(Catalog::open(&db, &tmp.path().join("nope.sqlite")).is_err());
+    }
+
+    #[test]
+    fn remount_at_same_path_gets_fresh_key() {
+        let a = MountId { mount: PathBuf::from("/Volumes/Backup"), from: "/dev/disk4s1".into(), fsid: [1, 2] };
+        let b = MountId { mount: PathBuf::from("/Volumes/Backup"), from: "/dev/disk5s1".into(), fsid: [3, 4] };
+        assert_ne!(a, b);
+        {
+            let mut c = volume_cache().lock().unwrap();
+            c.insert(a.clone(), "uuid:A".into());
+        }
+        // The cache lookup is by full MountId, so disk B never sees A's key.
+        assert!(volume_cache().lock().unwrap().get(&b).is_none());
+        // A's mounting is not live (no such device), so its key resolves to nothing.
+        assert_eq!(mount_of_key("uuid:A"), None);
+        volume_cache().lock().unwrap().remove(&a);
     }
 
     #[test]
