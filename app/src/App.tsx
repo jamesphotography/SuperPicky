@@ -1184,6 +1184,8 @@ export default function App() {
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       if (statsOpen) {
         if (appDialogOpen) return;
+        // An open popover (Settings, Send…) takes this Esc for itself.
+        if (document.querySelector("[data-popover-open]")) return;
         if (e.key === "Escape" && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.altKey) {
           e.preventDefault();
           setStatsOpen(false);
