@@ -1197,6 +1197,15 @@ pub fn run() {
         .setup(move |app| {
             use tauri::Manager;
             app.manage(drives::Drives::new(app.handle().clone(), thumbs_for_drives));
+            {
+                use tauri::path::BaseDirectory;
+                let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("birdsville"));
+                let ref_path = app
+                    .path()
+                    .resolve("resources/species_ref.sqlite", BaseDirectory::Resource)
+                    .unwrap_or_default();
+                app.manage(stats::commands::StatsState::open(&data_dir, &ref_path));
+            }
 
             let open_item = MenuItemBuilder::with_id("open-folder", "Open Folder…")
                 .accelerator("CmdOrCtrl+O")
@@ -1283,6 +1292,9 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("preview", move |_ctx, request, responder| {
             previews_protocol.handle(request, responder);
         })
+        .register_asynchronous_uri_scheme_protocol("birdthumb", |ctx, request, responder| {
+            stats::commands::serve_thumb(ctx.app_handle(), request, responder);
+        })
         .register_asynchronous_uri_scheme_protocol("pano", move |_ctx, request, responder| {
             responder.respond(pano_protocol.handle(request));
         })
@@ -1357,7 +1369,31 @@ pub fn run() {
             pano_cancel,
             aesthetics_start,
             aesthetics_cancel,
-            aesthetics_unload_model
+            aesthetics_unload_model,
+            stats::commands::stats_roots,
+            stats::commands::stats_add_root,
+            stats::commands::stats_remove_root,
+            stats::commands::stats_scan,
+            stats::commands::stats_scan_cancel,
+            stats::commands::stats_overview,
+            stats::commands::stats_life_list,
+            stats::commands::stats_years,
+            stats::commands::stats_year,
+            stats::commands::stats_regions,
+            stats::commands::stats_region_species,
+            stats::commands::stats_species,
+            stats::commands::stats_pending,
+            stats::commands::stats_group_photos,
+            stats::commands::stats_decide_group,
+            stats::commands::stats_decide_photos,
+            stats::commands::stats_changed,
+            stats::commands::stats_excluded,
+            stats::commands::stats_species_info,
+            stats::commands::stats_search_species,
+            stats::commands::stats_region_names,
+            stats::commands::stats_thumbs_wanted,
+            stats::commands::stats_clear_thumb_cache,
+            stats::commands::stats_photo_location
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

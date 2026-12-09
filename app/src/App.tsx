@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Columns2, Copy, Crosshair, Download, FolderOpen, History, House, Inbox, LayoutGrid, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Sparkles, Square, X } from "lucide-react";
+import { Bird, Columns2, Copy, Crosshair, Download, FolderOpen, History, House, Inbox, LayoutGrid, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Sparkles, Square, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
 import {
@@ -73,6 +73,7 @@ import { IngestDialog } from "./IngestDialog";
 import { all, contextPick, EMPTY, extendTo, onlyActive, prune, range, restorePos, setActive, single, targets, toggle, type Selection } from "./selection";
 import type { PickMods } from "./Grid";
 import { RecentList, Welcome } from "./Welcome";
+import { StatsPage } from "./stats/StatsPage";
 import { within } from "./drives";
 import { formatBytes, filterSendableIndices, initEditors, sendTo, useBatches, useSendProgress } from "./sendto";
 import { EditorMenuList, SendContextMenu } from "./SendMenu";
@@ -126,6 +127,8 @@ export default function App() {
   const [view, setView] = useState<"grid" | "loupe" | "compare">("grid");
   /** Home page shown over an open folder (header Home button); opening any folder leaves it. */
   const [home, setHome] = useState(false);
+  /** Bird statistics page shown in the main area; opening any folder leaves it. */
+  const [statsOpen, setStatsOpen] = useState(false);
   /**
    * Compare view: select (left), candidate (right) and the active side.
    * `selected` always mirrors the active one, so the info panel, marks keys
@@ -241,6 +244,7 @@ export default function App() {
       try {
         const opened = await openFolder(path, rec, getSettings().showHidden);
         setHome(false);
+        setStatsOpen(false);
         setCmp(null);
         setView((v) => (v === "compare" ? "loupe" : v));
         if (opts?.refresh) {
@@ -314,6 +318,15 @@ export default function App() {
       void load(path, rec);
     },
     [load],
+  );
+
+  /** Statistics page → browser: open the photo's folder and select the file once listed. */
+  const openStatsPhoto = useCallback(
+    (dir: string, fileName: string) => {
+      pendingSelectPath.current = `${dir.replace(/[\\/]$/, "")}/${fileName}`;
+      openAt(dir);
+    },
+    [openAt],
   );
 
   const recent = useRecent();
@@ -1156,6 +1169,7 @@ export default function App() {
       if (ingestSources !== null || panoDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
+      if (statsOpen) return;
       // Home page over an open folder: Enter continues with the first recent folder, Esc goes back.
       if (home && folder) {
         if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -1316,7 +1330,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, spDialogDir, spRun?.minimized, spMarksLocked, notifySpMarksLocked, home]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, spDialogDir, spRun?.minimized, spMarksLocked, notifySpMarksLocked, home, statsOpen]);
 
   const entry = folder && selected !== null ? folder.entries[selected] : null;
   const sendableCount = folder ? filterSendableIndices(targets(sel), folder.entries).length : 0;
@@ -1331,13 +1345,23 @@ export default function App() {
         <span data-tauri-drag-region className="px-1 text-md font-semibold">
           Birdsville
         </span>
-        <IconButton icon={House} label={t("toolbar.home")} active={home || !folder} onClick={() => setHome(true)} />
+        <IconButton
+          icon={House}
+          label={t("toolbar.home")}
+          active={!statsOpen && (home || !folder)}
+          onClick={() => {
+            setStatsOpen(false);
+            setHome(true);
+          }}
+        />
+        <IconButton icon={Bird} label={t("toolbar.stats")} active={statsOpen} onClick={() => setStatsOpen((v) => !v)} />
         <SegmentedControl
           className="ml-4 w-72"
           value={view}
           onChange={(v) => {
             if (!folder) return;
             setHome(false);
+            setStatsOpen(false);
             if (v === "compare") return enterCompare();
             if (v === "loupe" && selected === null && items.length > 0) setSelected(items[0]);
             setView(v);
@@ -1649,7 +1673,9 @@ export default function App() {
           />
         }
         center={
-          !home && folder && view === "compare" && cmp ? (
+          statsOpen ? (
+            <StatsPage onOpenPhoto={openStatsPhoto} onClose={() => setStatsOpen(false)} />
+          ) : !home && folder && view === "compare" && cmp ? (
             <div className="flex h-full flex-col">
               <div className="min-h-0 flex-1">
                 <Compare
@@ -1793,7 +1819,7 @@ export default function App() {
       />
       {settings.shortcutBar && (
         <ShortcutBar
-          view={!folder || home ? "empty" : view === "compare" && !cmp ? "loupe" : view}
+          view={!folder || home || statsOpen ? "empty" : view === "compare" && !cmp ? "loupe" : view}
           canCompare={photoItemsCount >= 2}
           hasItems={items.length > 0}
           hasRecent={recent.length > 0}

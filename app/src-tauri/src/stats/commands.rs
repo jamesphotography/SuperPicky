@@ -1,0 +1,407 @@
+//! Tauri commands for the bird statistics page. All blocking catalog work runs
+//! on `spawn_blocking`, so the UI thread never waits on the catalog mutex.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use super::catalog::Catalog;
+use super::confirm::{self, Decision, PendingGroup, PhotoBrief};
+use super::geo::Geo;
+use super::query::{self, LifeEntry, Overview, PhotoOrder, RegionStat, SpeciesCount, SpeciesDetail, YearStats};
+use super::refdata::{self, SpeciesInfo};
+use super::scan::{self, ScanProgress, ScanReport};
+use super::thumbs::BirdThumbs;
+
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+const SEARCH_LIMIT: usize = 30;
+
+pub struct Engine {
+    pub catalog: Arc<Catalog>,
+    pub geo: Arc<Geo>,
+    pub thumbs: Arc<BirdThumbs>,
+}
+
+/// `Err` when the catalog could not be opened: every command then reports it
+/// instead of the app failing to start.
+pub struct StatsState {
+    pub engine: Result<Arc<Engine>, String>,
+    pub scanning: AtomicBool,
+    pub cancel: Arc<AtomicBool>,
+}
+
+impl StatsState {
+    /// Opens `birdstats.sqlite` and the thumbnail cache under `data_dir`;
+    /// `ref_path` is the bundled species reference (missing → empty names).
+    pub fn open(data_dir: &Path, ref_path: &Path) -> StatsState {
+        let engine = Catalog::open(&data_dir.join("birdstats.sqlite"), ref_path)
+            .map(|cat| {
+                let cat = Arc::new(cat);
+                let geo = {
+                    let conn = cat.conn.lock().unwrap_or_else(|e| e.into_inner());
+                    Geo::load(&conn, "ref").unwrap_or_else(|e| {
+                        eprintln!("stats: boundary data unavailable: {e}");
+                        Geo::empty()
+                    })
+                };
+                let thumbs = BirdThumbs::new(data_dir.join("birdthumbs"), Arc::clone(&cat));
+                Arc::new(Engine { catalog: cat, geo: Arc::new(geo), thumbs })
+            })
+            .map_err(|e| format!("catalog unavailable: {e}"));
+        if let Err(e) = &engine {
+            eprintln!("stats: {e}");
+        }
+        StatsState { engine, scanning: AtomicBool::new(false), cancel: Arc::new(AtomicBool::new(false)) }
+    }
+
+    fn engine(&self) -> Result<Arc<Engine>, String> {
+        self.engine.clone()
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    state: &StatsState,
+    f: impl FnOnce(&Engine) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let engine = state.engine()?;
+    tauri::async_runtime::spawn_blocking(move || f(&engine)).await.map_err(|e| e.to_string())?
+}
+
+/// Resolves the `birdthumb` protocol request; 503 while the catalog is unavailable.
+pub fn serve_thumb(
+    app: &AppHandle,
+    request: tauri::http::Request<Vec<u8>>,
+    responder: tauri::UriSchemeResponder,
+) {
+    match app.try_state::<StatsState>().and_then(|s| s.engine.as_ref().ok().cloned()) {
+        Some(engine) => engine.thumbs.handle(request, responder),
+        None => responder.respond(
+            tauri::http::Response::builder().status(503).body(Vec::new()).expect("static response"),
+        ),
+    }
+}
+
+// ---- roots ----
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RootInfo {
+    pub path: String,
+    pub last_scan_at: Option<String>,
+    pub online: bool,
+}
+
+/// A root must be an existing directory; returned canonicalized.
+pub fn validate_root(path: &str) -> Result<PathBuf, String> {
+    let canon = std::fs::canonicalize(path).map_err(|e| format!("{path}: {e}"))?;
+    if !canon.is_dir() {
+        return Err(format!("{}: not a folder", canon.display()));
+    }
+    Ok(canon)
+}
+
+/// Roots whose `last_scan_at` should be set: those that were online, and only
+/// when the scan ran to completion (a cancelled scan proves nothing).
+pub fn roots_to_stamp(roots: &[PathBuf], report: &ScanReport, cancelled: bool) -> Vec<PathBuf> {
+    if cancelled {
+        return Vec::new();
+    }
+    roots
+        .iter()
+        .filter(|r| !report.offline_roots.iter().any(|o| o.as_str() == r.to_string_lossy()))
+        .cloned()
+        .collect()
+}
+
+fn stored_roots(cat: &Catalog) -> Result<Vec<(String, Option<String>)>, String> {
+    let conn = cat.conn.lock().unwrap_or_else(|e| e.into_inner());
+    let mut stmt = conn.prepare("SELECT path, last_scan_at FROM root ORDER BY id").map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
+#[tauri::command]
+pub async fn stats_roots(state: State<'_, StatsState>) -> Result<Vec<RootInfo>, String> {
+    blocking(&state, |e| {
+        Ok(stored_roots(&e.catalog)?
+            .into_iter()
+            .map(|(path, last_scan_at)| {
+                let online = Path::new(&path).is_dir();
+                RootInfo { path, last_scan_at, online }
+            })
+            .collect())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn stats_add_root(path: String, state: State<'_, StatsState>) -> Result<(), String> {
+    blocking(&state, move |e| {
+        let canon = validate_root(&path)?;
+        let conn = e.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute(
+            "INSERT OR IGNORE INTO root(path, added_at) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%SZ','now'))",
+            [canon.to_string_lossy().as_ref()],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn stats_remove_root(path: String, state: State<'_, StatsState>) -> Result<(), String> {
+    blocking(&state, move |e| {
+        let conn = e.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("DELETE FROM root WHERE path = ?1", [&path]).map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .await
+}
+
+// ---- scan ----
+
+struct ScanGuard<'a>(&'a AtomicBool);
+impl Drop for ScanGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+#[tauri::command]
+pub async fn stats_scan(app: AppHandle, state: State<'_, StatsState>) -> Result<ScanReport, String> {
+    let engine = state.engine()?;
+    if state.scanning.swap(true, Ordering::SeqCst) {
+        return Err("busy".into());
+    }
+    let _guard = ScanGuard(&state.scanning);
+    state.cancel.store(false, Ordering::SeqCst);
+    let cancel = Arc::clone(&state.cancel);
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots: Vec<PathBuf> = stored_roots(&engine.catalog)?.into_iter().map(|(p, _)| PathBuf::from(p)).collect();
+        let mut last = Instant::now() - PROGRESS_INTERVAL;
+        let mut last_phase = "";
+        let mut on_progress = |p: ScanProgress| {
+            if p.phase != last_phase || last.elapsed() >= PROGRESS_INTERVAL {
+                last_phase = p.phase;
+                last = Instant::now();
+                let _ = app.emit("stats-scan-progress", p);
+            }
+        };
+        let report = scan::scan(&engine.catalog, &engine.geo, &roots, &cancel, &mut on_progress);
+        let stamp = roots_to_stamp(&roots, &report, cancel.load(Ordering::SeqCst));
+        let conn = engine.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
+        for r in stamp {
+            let _ = conn.execute(
+                "UPDATE root SET last_scan_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE path = ?1",
+                [r.to_string_lossy().as_ref()],
+            );
+        }
+        Ok(report)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn stats_scan_cancel(state: State<'_, StatsState>) {
+    state.cancel.store(true, Ordering::SeqCst);
+}
+
+// ---- queries ----
+
+#[tauri::command]
+pub async fn stats_overview(today_year: i32, state: State<'_, StatsState>) -> Result<Overview, String> {
+    blocking(&state, move |e| Ok(query::overview(&e.catalog, today_year))).await
+}
+
+#[tauri::command]
+pub async fn stats_life_list(state: State<'_, StatsState>) -> Result<Vec<LifeEntry>, String> {
+    blocking(&state, |e| Ok(query::life_list(&e.catalog))).await
+}
+
+#[tauri::command]
+pub async fn stats_years(state: State<'_, StatsState>) -> Result<Vec<i32>, String> {
+    blocking(&state, |e| Ok(query::years(&e.catalog))).await
+}
+
+#[tauri::command]
+pub async fn stats_year(year: i32, state: State<'_, StatsState>) -> Result<YearStats, String> {
+    blocking(&state, move |e| Ok(query::year_stats(&e.catalog, year))).await
+}
+
+#[tauri::command]
+pub async fn stats_regions(parent: Option<String>, state: State<'_, StatsState>) -> Result<Vec<RegionStat>, String> {
+    blocking(&state, move |e| Ok(query::regions(&e.catalog, parent.as_deref()))).await
+}
+
+#[tauri::command]
+pub async fn stats_region_species(
+    code: Option<String>,
+    state: State<'_, StatsState>,
+) -> Result<Vec<SpeciesCount>, String> {
+    blocking(&state, move |e| Ok(query::region_species(&e.catalog, code.as_deref()))).await
+}
+
+#[tauri::command]
+pub async fn stats_species(
+    class_id: i64,
+    order: PhotoOrder,
+    state: State<'_, StatsState>,
+) -> Result<Option<SpeciesDetail>, String> {
+    blocking(&state, move |e| Ok(query::species_detail(&e.catalog, class_id, order))).await
+}
+
+// ---- confirmation ----
+
+#[tauri::command]
+pub async fn stats_pending(max_conf: Option<f64>, state: State<'_, StatsState>) -> Result<Vec<PendingGroup>, String> {
+    blocking(&state, move |e| Ok(confirm::pending_groups(&e.catalog, max_conf))).await
+}
+
+#[tauri::command]
+pub async fn stats_group_photos(group_id: String, state: State<'_, StatsState>) -> Result<Vec<PhotoBrief>, String> {
+    blocking(&state, move |e| Ok(confirm::group_photos(&e.catalog, &group_id))).await
+}
+
+#[tauri::command]
+pub async fn stats_decide_group(
+    group_id: String,
+    decision: Decision,
+    state: State<'_, StatsState>,
+) -> Result<usize, String> {
+    blocking(&state, move |e| confirm::decide_group(&e.catalog, &group_id, &decision).map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+pub async fn stats_decide_photos(
+    photo_ids: Vec<i64>,
+    decision: Decision,
+    state: State<'_, StatsState>,
+) -> Result<usize, String> {
+    blocking(&state, move |e| confirm::decide_photos(&e.catalog, &photo_ids, &decision).map_err(|e| e.to_string()))
+        .await
+}
+
+#[tauri::command]
+pub async fn stats_changed(state: State<'_, StatsState>) -> Result<Vec<PhotoBrief>, String> {
+    blocking(&state, |e| Ok(confirm::changed_since_confirm(&e.catalog))).await
+}
+
+#[tauri::command]
+pub async fn stats_excluded(state: State<'_, StatsState>) -> Result<Vec<PhotoBrief>, String> {
+    blocking(&state, |e| Ok(confirm::excluded(&e.catalog))).await
+}
+
+// ---- reference data ----
+
+#[tauri::command]
+pub async fn stats_species_info(class_ids: Vec<i64>, state: State<'_, StatsState>) -> Result<Vec<SpeciesInfo>, String> {
+    blocking(&state, move |e| {
+        let conn = e.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(class_ids.into_iter().filter_map(|id| refdata::species(&conn, id)).collect())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn stats_search_species(q: String, state: State<'_, StatsState>) -> Result<Vec<SpeciesInfo>, String> {
+    blocking(&state, move |e| {
+        let conn = e.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(refdata::search(&conn, &q, SEARCH_LIMIT))
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegionName {
+    pub code: String,
+    pub name_en: String,
+    pub name_zh: String,
+}
+
+#[tauri::command]
+pub async fn stats_region_names(codes: Vec<String>, state: State<'_, StatsState>) -> Result<Vec<RegionName>, String> {
+    blocking(&state, move |e| {
+        let conn = e.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(codes
+            .into_iter()
+            .map(|code| match refdata::region_name(&conn, &code) {
+                Some((name_en, name_zh)) => RegionName { code, name_en, name_zh },
+                None => RegionName { name_en: code.clone(), name_zh: code.clone(), code },
+            })
+            .collect())
+    })
+    .await
+}
+
+// ---- thumbnails ----
+
+/// An empty list means nothing is wanted.
+#[tauri::command]
+pub fn stats_thumbs_wanted(photo_ids: Vec<i64>, state: State<'_, StatsState>) -> Result<(), String> {
+    state.engine()?.thumbs.set_wanted(photo_ids);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn stats_clear_thumb_cache(state: State<'_, StatsState>) -> Result<u64, String> {
+    blocking(&state, |e| e.thumbs.clear_cache().map_err(|e| e.to_string())).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhotoLocation {
+    pub folder: String,
+    pub file_name: String,
+}
+
+#[tauri::command]
+pub async fn stats_photo_location(
+    photo_id: i64,
+    state: State<'_, StatsState>,
+) -> Result<Option<PhotoLocation>, String> {
+    blocking(&state, move |e| {
+        Ok(e.thumbs.resolve_path(photo_id).and_then(|p| {
+            Some(PhotoLocation {
+                folder: p.parent()?.to_string_lossy().into_owned(),
+                file_name: p.file_name()?.to_string_lossy().into_owned(),
+            })
+        }))
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_root_accepts_dirs_only() {
+        let dir = std::env::temp_dir().join(format!("bv-stats-root-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.txt");
+        std::fs::write(&file, b"x").unwrap();
+        assert_eq!(validate_root(dir.to_str().unwrap()).unwrap(), std::fs::canonicalize(&dir).unwrap());
+        assert!(validate_root(file.to_str().unwrap()).is_err());
+        assert!(validate_root(dir.join("missing").to_str().unwrap()).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stamps_online_roots_of_a_completed_scan_only() {
+        let roots = vec![PathBuf::from("/a"), PathBuf::from("/b")];
+        let report = ScanReport { offline_roots: vec!["/b".into()], ..Default::default() };
+        assert_eq!(roots_to_stamp(&roots, &report, false), vec![PathBuf::from("/a")]);
+        assert!(roots_to_stamp(&roots, &report, true).is_empty());
+    }
+}

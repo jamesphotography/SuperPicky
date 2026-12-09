@@ -3,6 +3,7 @@
     "name": "Birdsville"
   },
   "toolbar": {
+    "stats": "鸟类统计",
     "home": "主页",
     "openFolder": "打开文件夹",
     "reload": "重新载入",
@@ -615,6 +616,48 @@
       "needTwo": "请至少选择两张照片。",
       "video": "视频无法接片。",
       "stale": "文件夹在列出后发生了变化，请重新载入后再试。"
+    }
+  },
+  "stats": {
+    "title": "鸟类统计",
+    "open": "鸟类统计",
+    "close": "关闭",
+    "loading": "加载中…",
+    "roots": "图库根目录",
+    "addRoot": "添加",
+    "removeRoot": "移除",
+    "noRoots": "还没有根目录。添加存放照片的文件夹（包含 SuperPicky 数据库）后点击“扫描”。",
+    "offline": "离线",
+    "scan": "扫描",
+    "cancel": "取消",
+    "busy": "已有扫描在进行。",
+    "lastScan": "上次扫描：{{time}}",
+    "neverScanned": "尚未扫描",
+    "progress": {
+      "starting": "正在准备…",
+      "discover": "查找数据库：已看 {{folders}} 个文件夹，找到 {{found}} 个",
+      "import": "导入中：{{done}} / {{found}}"
+    },
+    "report": {
+      "busy": "{{count}} 个数据库正被 SuperPicky 使用，已跳过",
+      "unreadable": "{{count}} 个数据库无法读取",
+      "offline": "{{count}} 个根目录离线",
+      "truncated": "文件夹或记录数量达到上限，结果可能不完整"
+    },
+    "tabs": {
+      "overview": "总览",
+      "pending": "待确认",
+      "life": "生涯鸟种",
+      "time": "时间",
+      "region": "地区"
+    },
+    "soon": "“{{tab}}”即将推出。",
+    "overview": {
+      "photos": "照片",
+      "species": "鸟种",
+      "countries": "国家/地区",
+      "thisYear": "今年鸟种",
+      "pending": "待确认"
     }
   }
 }
