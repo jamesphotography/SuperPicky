@@ -619,3 +619,14 @@ export const aestheticsStart = (
 export const aestheticsCancel = () => invoke<boolean>("aesthetics_cancel");
 export const aestheticsUnloadModel = (config?: AestheticsConfig | null) =>
   invoke<void>("aesthetics_unload_model", { config: config ?? null });
+
+export interface PanoProbeStatus {
+  /** The platform can stitch (macOS for now). */
+  supported: boolean;
+  /** Hugin bin folder in use; null when tools are missing. */
+  binDir: string | null;
+  missing: string[];
+  /** `celeste.model` found (enables "ignore moving clouds"). */
+  celeste: boolean;
+}
+export const panoProbe = (userDir?: string | null) => invoke<PanoProbeStatus>("pano_probe", { userDir: userDir ?? null });

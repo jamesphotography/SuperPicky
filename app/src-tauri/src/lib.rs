@@ -1053,6 +1053,16 @@ fn superpicky_cancel(runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>) -
     runner.cancel()
 }
 
+/// Hugin toolchain status for the panorama dialog. `user_dir` = a bin folder the user picked.
+#[tauri::command]
+async fn pano_probe(user_dir: Option<String>) -> Result<pano::toolchain::ProbeStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        pano::toolchain::probe(user_dir.as_deref().map(std::path::Path::new))
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn aesthetics_probe(
     dir: String,
@@ -1280,6 +1290,7 @@ pub fn run() {
             superpicky_start,
             superpicky_cancel,
             aesthetics_probe,
+            pano_probe,
             aesthetics_start,
             aesthetics_cancel,
             aesthetics_unload_model

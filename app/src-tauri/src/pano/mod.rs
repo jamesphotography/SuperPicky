@@ -3,3 +3,5 @@
 // Not wired into the app until the pipeline task; remove then.
 #[allow(dead_code)]
 pub mod pto;
+#[allow(dead_code)]
+pub mod toolchain;
