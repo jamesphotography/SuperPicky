@@ -1,14 +1,16 @@
 //! Discovery and import of SuperPicky `report.db` files into the catalog.
 //!
-//! Databases are only ever opened immutable (see [`open_immutable`]): a scan
-//! creates no `-shm`/`-wal` files next to the user's data. A database with a
-//! non-empty `-wal` is being written by SuperPicky right now and is skipped
-//! as busy. Scans write `sp_photo`/`source_db` only, never `confirmation`.
+//! Databases are only opened in place immutable (see [`open_immutable`]): a scan
+//! creates no `-shm`/`-wal` files next to the user's data. A non-empty `-wal`
+//! touched in the last 10 minutes may be in use: busy, skipped. An older one is
+//! a leftover with real data: db + wal are read through a private temp copy.
+//! Scans write `sp_photo`/`source_db` only, never `confirmation`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::UNIX_EPOCH;
+use std::sync::atomic::AtomicU64;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::Serialize;
@@ -20,6 +22,10 @@ use super::refdata::class_id_for_name;
 const MAX_DEPTH: usize = 8;
 const MAX_FOLDERS: usize = 50_000;
 const MAX_ROWS: usize = 200_000;
+/// A non-empty `-wal` modified within this window may still be written by SuperPicky.
+const BUSY_WAL_WINDOW: Duration = Duration::from_secs(10 * 60);
+/// Largest db + wal copied to read a stale WAL.
+const MAX_WAL_COPY_BYTES: u64 = 512 * 1024 * 1024;
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -213,14 +219,71 @@ struct Stat {
     mtime: Option<i64>,
     size: i64,
     wal_size: i64,
+    wal_mtime: Option<SystemTime>,
+}
+
+impl Stat {
+    /// Non-empty WAL touched recently: SuperPicky may be writing.
+    fn is_busy(&self, now: SystemTime) -> bool {
+        self.wal_size > 0
+            && match self.wal_mtime {
+                Some(t) => now.duration_since(t).map(|age| age < BUSY_WAL_WINDOW).unwrap_or(true),
+                None => true,
+            }
+    }
+}
+
+fn wal_path(db: &Path) -> PathBuf {
+    let mut wal = db.as_os_str().to_owned();
+    wal.push("-wal");
+    PathBuf::from(wal)
+}
+
+/// Private temp dir, removed on drop.
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    fn new() -> std::io::Result<ScratchDir> {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!("bv-scan-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        Ok(ScratchDir(dir))
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Reads a database whose leftover `-wal` is stale: the db and wal (never
+/// `-shm`) are copied to a private dir and opened normally so SQLite replays
+/// the WAL there. The originals are only read.
+fn read_photos_via_copy(db: &Path, stat: &Stat) -> rusqlite::Result<(Vec<SpPhoto>, bool)> {
+    let too_big = (stat.size as u64).saturating_add(stat.wal_size as u64) > MAX_WAL_COPY_BYTES;
+    let io_err = |e: std::io::Error| rusqlite::Error::ToSqlConversionFailure(Box::new(e));
+    if too_big {
+        return Err(io_err(std::io::Error::other("database + wal too large to copy")));
+    }
+    let scratch = ScratchDir::new().map_err(io_err)?;
+    let copy = scratch.0.join("report.db");
+    std::fs::copy(db, &copy).map_err(io_err)?;
+    std::fs::copy(wal_path(db), wal_path(&copy)).map_err(io_err)?;
+    let conn = Connection::open_with_flags(&copy, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    read_photos(&conn)
 }
 
 fn stat_db(db: &Path) -> Option<Stat> {
     let meta = std::fs::metadata(db).ok()?;
-    let mut wal = db.as_os_str().to_owned();
-    wal.push("-wal");
-    let wal_size = std::fs::metadata(PathBuf::from(wal)).map(|m| m.len() as i64).unwrap_or(0);
-    Some(Stat { mtime: mtime_ms(&meta), size: meta.len() as i64, wal_size })
+    let wal_meta = std::fs::metadata(wal_path(db)).ok();
+    Some(Stat {
+        mtime: mtime_ms(&meta),
+        size: meta.len() as i64,
+        wal_size: wal_meta.as_ref().map(|m| m.len() as i64).unwrap_or(0),
+        wal_mtime: wal_meta.and_then(|m| m.modified().ok()),
+    })
 }
 
 /// `(db_mtime, db_size, wal_size, status)` of a known `source_db` row.
@@ -362,6 +425,17 @@ pub fn scan(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(ScanProgress),
 ) -> ScanReport {
+    scan_at(cat, geo, roots, cancel, progress, SystemTime::now())
+}
+
+fn scan_at(
+    cat: &Catalog,
+    geo: &Geo,
+    roots: &[PathBuf],
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(ScanProgress),
+    now: SystemTime,
+) -> ScanReport {
     let mut report = ScanReport::default();
     let mut dbs: Vec<PathBuf> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
@@ -431,7 +505,7 @@ pub fn scan(
         };
         seen_sources.insert((vol.key.clone(), dir_rel.clone()));
 
-        if stat.wal_size > 0 {
+        if stat.is_busy(now) {
             report.busy.push(label);
             continue;
         }
@@ -456,7 +530,11 @@ pub fn scan(
             continue;
         }
 
-        let read = open_immutable(db).and_then(|c| read_photos(&c));
+        let read = if stat.wal_size > 0 {
+            read_photos_via_copy(db, &stat)
+        } else {
+            open_immutable(db).and_then(|c| read_photos(&c))
+        };
         let result = match read {
             Ok((photos, truncated)) => {
                 counts.truncated |= truncated;
@@ -640,6 +718,7 @@ mod tests {
         std::fs::write(db.with_file_name("report.db-wal"), b"pending").unwrap();
         make_report_db(&t.path().join("other"), &[row("n", "n.NEF", "2026:01:01 01:00:00")]);
         std::fs::write(t.path().join("other/.superpicky/report.db-wal"), b"pending").unwrap();
+        // The WALs were just written: within the busy window.
         let rep = run(&cat, &[t.path()]);
         assert_eq!((rep.imported, rep.unchanged, rep.busy.len()), (0, 0, 2), "{rep:?}");
         assert!(rep.busy.iter().any(|b| b == &t.path().canonicalize().unwrap().to_string_lossy()));
@@ -676,6 +755,58 @@ mod tests {
         snapshot(t.path(), &mut after);
         assert_eq!(before, after);
         assert!(after.iter().all(|(p, _, _)| !p.to_string_lossy().ends_with("-shm")));
+    }
+
+    fn listing(dir: &Path) -> Vec<(PathBuf, std::time::SystemTime, u64)> {
+        let mut v = Vec::new();
+        snapshot(dir, &mut v);
+        v
+    }
+
+    #[test]
+    fn reads_stale_wal_via_copy() {
+        let t = TempDir::new("stale-wal");
+        let db = make_report_db(t.path(), &[row("a", "a.NEF", "2026:01:01 01:00:00")]);
+        // WAL-only rows: a second connection keeps the WAL from being checkpointed away.
+        let keep = Connection::open(&db).unwrap();
+        keep.pragma_update(None, "journal_mode", "WAL").unwrap();
+        keep.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+        keep.execute(
+            "INSERT INTO photos(filename, current_path, has_bird, date_time_original) VALUES ('walonly', 'walonly.NEF', 1, '2026:01:01 02:00:00')",
+            [],
+        )
+        .unwrap();
+        // Freeze the files as SuperPicky would leave them after a crash: db + non-empty wal.
+        let frozen = TempDir::new("stale-wal-frozen");
+        let folder = frozen.path().join("lib");
+        std::fs::create_dir_all(folder.join(".superpicky")).unwrap();
+        for suffix in ["", "-wal"] {
+            std::fs::copy(
+                t.path().join(format!(".superpicky/report.db{suffix}")),
+                folder.join(format!(".superpicky/report.db{suffix}")),
+            )
+            .unwrap();
+        }
+        drop(keep);
+        let wal = folder.join(".superpicky/report.db-wal");
+        assert!(std::fs::metadata(&wal).unwrap().len() > 0);
+        let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&wal).unwrap().set_modified(old).unwrap();
+
+        let before = listing(&folder);
+        let cat = Catalog::open_test();
+        let roots = vec![folder.clone()];
+        let rep = scan_at(&cat, &Geo::empty(), &roots, &AtomicBool::new(false), &mut |_| {}, std::time::SystemTime::now());
+        assert_eq!((rep.imported, rep.busy.len(), rep.photos), (1, 0, 2), "{rep:?}");
+        assert_eq!(count(&cat, "SELECT count(*) FROM sp_photo WHERE stem='walonly'"), 1);
+        assert_eq!(before, listing(&folder), "originals untouched, no new files");
+        // Same files again: unchanged.
+        let rep = scan_at(&cat, &Geo::empty(), &roots, &AtomicBool::new(false), &mut |_| {}, std::time::SystemTime::now());
+        assert_eq!((rep.imported, rep.unchanged), (0, 1));
+        // A fresh wal is busy even with the same bytes.
+        let now_old = old;
+        let rep = scan_at(&cat, &Geo::empty(), &roots, &AtomicBool::new(false), &mut |_| {}, now_old);
+        assert_eq!(rep.busy.len(), 1);
     }
 
     #[test]
@@ -878,8 +1009,28 @@ mod tests {
         let ref_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/species_ref.sqlite");
         let cat = Catalog::open(&tmp.path().join("birdstats.sqlite"), &ref_path).unwrap();
         let geo = Geo::load(&open_immutable(&ref_path).unwrap(), "main").unwrap();
+        fn sp_files(dir: &Path, out: &mut Vec<(PathBuf, std::time::SystemTime, u64)>) {
+            let Ok(rd) = std::fs::read_dir(dir) else { return };
+            for e in rd.flatten() {
+                let Ok(m) = e.metadata() else { continue };
+                if m.is_dir() {
+                    if !e.file_name().to_string_lossy().ends_with(".NEF") {
+                        sp_files(&e.path(), out);
+                    }
+                } else if e.path().parent().is_some_and(|p| p.ends_with(".superpicky")) {
+                    out.push((e.path(), m.modified().unwrap(), m.len()));
+                }
+            }
+            out.sort();
+        }
+        let mut before = Vec::new();
+        sp_files(&root, &mut before);
         let t0 = std::time::Instant::now();
-        let rep = scan(&cat, &geo, &[root], &AtomicBool::new(false), &mut |_| {});
+        let rep = scan(&cat, &geo, std::slice::from_ref(&root), &AtomicBool::new(false), &mut |_| {});
+        let mut after = Vec::new();
+        sp_files(&root, &mut after);
+        assert_eq!(before, after, "originals' .superpicky files changed");
+        eprintln!("{} .superpicky files unchanged", after.len());
         eprintln!("{rep:?} in {:?}", t0.elapsed());
         let conn = cat.conn.lock().unwrap();
         let classified: i64 =
