@@ -761,8 +761,14 @@ class PhotoProcessor:
         metadata_write_mode = str(advanced_config.get_metadata_write_mode()).strip().lower()
 
         try:
+            # 继续处理 = 整批重做：上一轮停止前处理过的照片也要重新进批（见 _scan_files）
+            # Resume reprocesses the whole interrupted batch (see _scan_files)
+            resume_batch: Set[str] = set()
+            if resume:
+                resume_batch = set(self.resume_state.planned_prefixes() or [])
             # 阶段1: 文件扫描
-            raw_dict, jpg_dict, files_tbr = self._scan_files(incremental=bool(incremental))
+            raw_dict, jpg_dict, files_tbr = self._scan_files(
+                incremental=bool(incremental), resume_batch=resume_batch)
 
             if self._incremental_mode and not raw_dict and not files_tbr:
                 self._log(self.i18n.t("logs.incremental_nothing_new"), "info")
@@ -804,42 +810,29 @@ class PhotoProcessor:
             display_start = 1
             display_total = len(files_tbr)
             ordered_prefixes = [self._resume_prefix(item) for item in files_tbr]
-            if resume:
-                plan = self.resume_state.get_resume_plan(ordered_prefixes)
-                if plan:
-                    prefix_to_file = {self._resume_prefix(item): item for item in files_tbr}
-                    if not self._incremental_mode:
-                        # 常规续跑：保持原行为，只处理上次计划里没跑完的文件
-                        # Regular resume: unchanged, only the unfinished planned files
-                        files_tbr = [prefix_to_file[prefix] for prefix in plan["pending_prefixes"] if prefix in prefix_to_file]
-                        display_start = int(plan["next_index"])
-                        display_total = int(plan["total_files"])
-                        resume_started = True
-                    else:
-                        # 增量续跑（实验室）：_scan_files 已剔除入库文件，因此计划外的根目录文件
-                        # 都是中断后新加入的，一并纳入待处理
-                        # Incremental resume (Labs): _scan_files already dropped files in
-                        # report.db, so root files outside the plan were added after the
-                        # interruption; include them as pending too.
-                        pending_set = set(plan["pending_prefixes"])
-                        selected_prefixes = [p for p in plan["pending_prefixes"] if p in prefix_to_file]
-                        extra_new = [p for p in ordered_prefixes if p not in pending_set]
-                        for p in extra_new:
-                            if p not in selected_prefixes:
-                                selected_prefixes.append(p)
-                        files_tbr = [prefix_to_file[p] for p in selected_prefixes if p in prefix_to_file]
-                        if extra_new:
-                            display_start = 1
-                            display_total = len(files_tbr)
-                            resume_started = self.resume_state.start(selected_prefixes)
-                        else:
-                            display_start = int(plan["next_index"])
-                            display_total = int(plan["total_files"])
-                            resume_started = True
-                else:
-                    resume_started = self.resume_state.start(ordered_prefixes)
-            else:
-                resume_started = self.resume_state.start(ordered_prefixes)
+            # 继续处理不再只跑「没跑完的」：V2 批内相对评星、写星级、按星级整理都在批末
+            # 统一完成，停止前处理过的照片若被跳过就永远拿不到最终星级、也不会被整理
+            # （2026-12 实测本该 2★ 的变成 0★ 并留在根目录）。整批重做，已提取的 RAW
+            # 预览缓存照常复用；增量模式下这一批已由 _scan_files 加回。
+            # Resume no longer runs only the unfinished photos: rating, metadata and
+            # organizing happen at batch end, so skipped photos never got their final
+            # rating. The whole batch is redone; extracted RAW previews are reused.
+            # get_resume_plan 仍作「这一批还有可处理的照片」的检查：CLI 的检查点在一张都
+            # 不在场时直接拒绝（no_pending），绝不悄悄改成处理目录里的新照片。
+            # get_resume_plan still checks the batch is still processable; the CLI
+            # checkpoint refuses (no_pending) instead of silently running new photos.
+            plan = self.resume_state.get_resume_plan(ordered_prefixes) if resume else None
+            if plan:
+                if not self._incremental_mode and resume_batch:
+                    # 常规模式只重做上一轮那一批，停止后才放进来的照片不并入
+                    # Regular mode redoes only that batch, not photos added after the stop
+                    files_tbr = [item for item in files_tbr
+                                 if self._resume_prefix(item) in resume_batch]
+                    ordered_prefixes = [self._resume_prefix(item) for item in files_tbr]
+                    display_total = len(files_tbr)
+                self._log(self.i18n.t("logs.resume_reprocess_batch",
+                                      count=len(files_tbr)), "info")
+            resume_started = self.resume_state.start(ordered_prefixes)
             if not resume_started:
                 # 进度文件被占用（#156）：只影响中断后能否接着处理，选片照常进行
                 # Progress file locked (#156): only affects resuming; carry on.
@@ -940,8 +933,23 @@ class PhotoProcessor:
                 except Exception as e:
                     self._log(self.i18n.t("logs.exiftool_close_failed", error=e), "warning")
     
-    def _scan_files(self, incremental: bool = False) -> Tuple[dict, dict, list]:
-        """扫描目录文件（支持增量模式下过滤已入库文件）"""
+    def _scan_files(self, incremental: bool = False,
+                    resume_batch: Optional[Set[str]] = None) -> Tuple[dict, dict, list]:
+        """
+        扫描根目录待处理照片；增量模式下过滤已入库的照片。
+
+        参数:
+        incremental (bool): 增量模式（实验室）：已入库且仍在根目录的照片按历史跳过
+        resume_batch (Optional[Set[str]]): 继续处理时上一轮的整批名单。增量模式下这些
+            照片停止前已入库、仍在根目录，会被当成历史跳过；须加回来整批重做。
+
+        返回:
+        Tuple[dict, dict, list]: (raw_dict, jpg_dict, files_tbr)
+
+        Scan root photos; incremental mode drops photos already in report.db.
+        ``resume_batch`` (the interrupted batch) is added back in incremental
+        mode, since those photos were recorded before the stop.
+        """
         scan_start = time.time()
         allowed_exts = get_advanced_config().get_allowed_extensions()
         scan = scan_root_photos(self.dir_path, allowed_exts=allowed_exts)
@@ -970,12 +978,28 @@ class PhotoProcessor:
 
         if incremental:
             delta = inspect_directory_delta(self.dir_path, allowed_exts=allowed_exts)
-            if delta.skipped_existing_count > 0:
-                self.stats['skipped_existing'] = delta.skipped_existing_count
+            new_raw, new_jpg, new_tbr = delta.new_raw_dict, delta.new_jpg_dict, delta.new_files_tbr
+            readd: Set[str] = set()
+            if resume_batch:
+                # 上一轮这一批停止前处理过的照片：已入库、仍在根目录，被增量扫描当成历史；
+                # 从全量扫描里加回来整批重做（真正更早选过的照片不在名单里，照旧跳过）。
+                # Add back the interrupted batch's photos the delta treated as history;
+                # photos culled in earlier runs are not in the list and stay skipped.
+                have = {self._resume_prefix(item) for item in new_tbr} | set(new_raw)
+                readd = {p for p in resume_batch
+                         if p not in have and (p in raw_dict or p in jpg_dict)}
+                if readd:
+                    new_raw = {**new_raw, **{p: raw_dict[p] for p in readd if p in raw_dict}}
+                    new_jpg = {**new_jpg, **{p: jpg_dict[p] for p in readd if p in jpg_dict}}
+                    new_tbr = list(new_tbr) + [item for item in files_tbr
+                                               if self._resume_prefix(item) in readd]
+            skipped_existing = max(0, delta.skipped_existing_count - len(readd))
+            if skipped_existing > 0:
+                self.stats['skipped_existing'] = skipped_existing
                 self._log(self.i18n.t(
                     "logs.incremental_skipped_existing",
-                    skipped=delta.skipped_existing_count,
-                    new=delta.new_count,
+                    skipped=skipped_existing,
+                    new=delta.new_count + len(readd),
                 ), "info")
             if delta.conflict_same_stem:
                 self.stats['conflict_same_stem'] = list(delta.conflict_same_stem)
@@ -987,9 +1011,7 @@ class PhotoProcessor:
                     count=len(delta.conflict_same_stem),
                     names=shown_conflicts,
                 ), "warning")
-            raw_dict = delta.new_raw_dict
-            jpg_dict = delta.new_jpg_dict
-            files_tbr = delta.new_files_tbr
+            raw_dict, jpg_dict, files_tbr = new_raw, new_jpg, new_tbr
 
         scan_time = (time.time() - scan_start) * 1000
         self._log(self.i18n.t("logs.scan_time", time=scan_time))
