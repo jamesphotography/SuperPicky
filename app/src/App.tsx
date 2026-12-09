@@ -1684,7 +1684,7 @@ export default function App() {
         }
         center={
           statsOpen ? (
-            <StatsPage onOpenPhoto={openStatsPhoto} onClose={() => setStatsOpen(false)} onPendingTab={setStatsPendingTab} />
+            <StatsPage onOpenPhoto={openStatsPhoto} onClose={() => setStatsOpen(false)} onPendingTab={setStatsPendingTab} blocked={ingestSources !== null || panoDialog !== null || spDialogDir !== null || batchesOpen} />
           ) : !home && folder && view === "compare" && cmp ? (
             <div className="flex h-full flex-col">
               <div className="min-h-0 flex-1">

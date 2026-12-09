@@ -76,3 +76,25 @@ describe("removeGroup / removePhotos / nextIndex", () => {
     expect(nextIndex(0, 0)).toBe(-1);
   });
 });
+
+import { shouldHandleKey } from "./confirmQueue";
+
+describe("shouldHandleKey", () => {
+  const ok = { pendingView: true, editable: false, targetOk: true, blocked: false };
+  it("handles normal keys", () => {
+    expect(shouldHandleKey({ key: "Enter", repeat: false }, ok)).toBe("handle");
+    expect(shouldHandleKey({ key: "ArrowDown", repeat: true }, ok)).toBe("handle");
+  });
+  it("swallows auto-repeat of decision keys", () => {
+    for (const key of ["Enter", "x", "X", "r", " "]) {
+      expect(shouldHandleKey({ key, repeat: true }, ok)).toBe("swallow");
+    }
+  });
+  it("passes when not ours", () => {
+    expect(shouldHandleKey({ key: "x", repeat: false }, { ...ok, editable: true })).toBe("pass");
+    expect(shouldHandleKey({ key: "x", repeat: false }, { ...ok, blocked: true })).toBe("pass");
+    expect(shouldHandleKey({ key: "x", repeat: false }, { ...ok, targetOk: false })).toBe("pass");
+    expect(shouldHandleKey({ key: "x", repeat: false }, { ...ok, pendingView: false })).toBe("pass");
+    expect(shouldHandleKey({ key: "x", repeat: true }, { ...ok, blocked: true })).toBe("pass");
+  });
+});

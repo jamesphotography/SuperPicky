@@ -1,5 +1,9 @@
 import { ConfirmQueue } from "./PendingQueue";
 
-export function PendingTab({ onChanged }: { onChanged: () => void }) {
-  return <ConfirmQueue onChanged={onChanged} />;
+export function PendingTab(props: {
+  onChanged: () => void;
+  blocked?: boolean;
+  onKeysActive?: (on: boolean) => void;
+}) {
+  return <ConfirmQueue {...props} />;
 }

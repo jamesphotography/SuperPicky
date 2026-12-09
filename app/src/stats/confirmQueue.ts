@@ -57,3 +57,31 @@ export function removePhotos<T extends { photoId: number }>(list: readonly T[], 
 export function nextIndex(len: number, idx: number): number {
   return len === 0 ? -1 : Math.min(idx, len - 1);
 }
+
+export interface KeyEvent {
+  key: string;
+  repeat: boolean;
+}
+
+export interface KeyContext {
+  /** The queue's pending view is showing (not changed/excluded). */
+  pendingView: boolean;
+  /** Focus is in a text field. */
+  editable: boolean;
+  /** The event target is inside the queue or is document.body (not in another dialog/page). */
+  targetOk: boolean;
+  /** An app dialog covers the page. */
+  blocked: boolean;
+}
+
+const ONE_SHOT = new Set(["enter", "x", "r", " "]);
+
+/**
+ * "handle": the queue acts on the key; "swallow": eat it without acting (key auto-repeat of a
+ * one-shot decision key, so holding Enter can never confirm group after group); "pass": not ours.
+ */
+export function shouldHandleKey(e: KeyEvent, c: KeyContext): "handle" | "swallow" | "pass" {
+  if (!c.pendingView || c.editable || !c.targetOk || c.blocked) return "pass";
+  if (e.repeat && ONE_SHOT.has(e.key.toLowerCase())) return "swallow";
+  return "handle";
+}

@@ -32,6 +32,8 @@ interface Props {
   onClose: () => void;
   /** Tells the app whether the pending queue is showing (the shortcut bar follows). */
   onPendingTab?: (on: boolean) => void;
+  /** An app dialog is open over the page. */
+  blocked?: boolean;
 }
 
 function baseName(path: string) {
@@ -43,7 +45,7 @@ function hasNotice(r: ScanReport | null): r is ScanReport {
 }
 
 /** The bird statistics page: library roots, scanning and the tabs. */
-export function StatsPage({ onClose, onPendingTab }: Props) {
+export function StatsPage({ onClose, onPendingTab, blocked }: Props) {
   const { t, i18n } = useTranslation();
   const [tab, setTab] = useState<Tab>("overview");
   const [roots, setRoots] = useState<RootInfo[]>([]);
@@ -52,12 +54,13 @@ export function StatsPage({ onClose, onPendingTab }: Props) {
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [report, setReport] = useState<ScanReport | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [queueKeys, setQueueKeys] = useState(true);
   const live = useRef(true);
 
   useEffect(() => {
-    onPendingTab?.(tab === "pending");
+    onPendingTab?.(tab === "pending" && queueKeys);
     return () => onPendingTab?.(false);
-  }, [tab, onPendingTab]);
+  }, [tab, queueKeys, onPendingTab]);
 
   const refresh = useCallback(async () => {
     try {
@@ -233,7 +236,7 @@ export function StatsPage({ onClose, onPendingTab }: Props) {
 
       <div className="min-h-0 flex-1">
         {tab === "overview" && <OverviewTab overview={overview} />}
-        {tab === "pending" && <PendingTab onChanged={() => void refresh()} />}
+        {tab === "pending" && <PendingTab onChanged={() => void refresh()} blocked={blocked} onKeysActive={setQueueKeys} />}
         {tab === "life" && <LifeTab />}
         {tab === "time" && <TimeTab />}
         {tab === "region" && <RegionTab />}

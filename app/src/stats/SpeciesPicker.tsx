@@ -19,6 +19,8 @@ export function SpeciesPicker({ open, onPick, onClose }: Props) {
   const [cursor, setCursor] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
+  /** The query the current `results` belong to. */
+  const settled = useRef("");
   const listRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
@@ -35,6 +37,7 @@ export function SpeciesPicker({ open, onPick, onClose }: Props) {
     const query = q.trim();
     const mine = ++seq.current;
     if (!query) {
+      settled.current = "";
       setResults([]);
       return;
     }
@@ -42,6 +45,7 @@ export function SpeciesPicker({ open, onPick, onClose }: Props) {
       statsSearchSpecies(query)
         .then((r) => {
           if (mine !== seq.current) return;
+          settled.current = query;
           setResults(r);
           setCursor(0);
           setError(null);
@@ -58,7 +62,7 @@ export function SpeciesPicker({ open, onPick, onClose }: Props) {
   if (!open) return null;
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
+    if (e.key === "Escape" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       e.stopPropagation();
       onClose();
@@ -73,8 +77,24 @@ export function SpeciesPicker({ open, onPick, onClose }: Props) {
     } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       e.stopPropagation();
-      const hit = results[cursor];
-      if (hit) onPick(hit.classId);
+      const query = q.trim();
+      if (!query) return;
+      if (settled.current === query) {
+        const hit = results[cursor];
+        if (hit) onPick(hit.classId);
+        return;
+      }
+      // The debounce has not fired yet: search now and pick from the fresh results only.
+      const mine = ++seq.current;
+      statsSearchSpecies(query)
+        .then((r) => {
+          if (mine !== seq.current) return;
+          settled.current = query;
+          setResults(r);
+          setCursor(0);
+          if (r[0]) onPick(r[0].classId);
+        })
+        .catch((err) => mine === seq.current && setError(String(err)));
     }
   };
 
@@ -83,7 +103,7 @@ export function SpeciesPicker({ open, onPick, onClose }: Props) {
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 pt-[12vh]"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div role="dialog" aria-label={t("stats.queue.pickTitle")} className="flex max-h-[70vh] w-[34rem] max-w-[92vw] flex-col gap-2 rounded-lg bg-bg-secondary p-3 shadow-xl">
+      <div role="dialog" data-species-picker="" aria-label={t("stats.queue.pickTitle")} className="flex max-h-[70vh] w-[34rem] max-w-[92vw] flex-col gap-2 rounded-lg bg-bg-secondary p-3 shadow-xl">
         <input
           autoFocus
           value={q}

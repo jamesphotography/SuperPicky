@@ -11,6 +11,7 @@ import {
   groupLabel,
   groupKind,
   nextIndex,
+  shouldHandleKey,
   removeGroup,
   removePhotos,
   type ConfFilter,
@@ -67,10 +68,14 @@ function Thumb({ id, className }: { id: number; className?: string }) {
 interface Props {
   /** Called after every successful decision so the page can refresh its counts. */
   onChanged: () => void;
+  /** An app dialog covers the page: the queue keys stay off. */
+  blocked?: boolean;
+  /** Whether the queue keys are active (pending view showing), for the shortcut bar. */
+  onKeysActive?: (on: boolean) => void;
 }
 
 /** The 待确认 queue: confirm, reassign or exclude SuperPicky's species suggestions. */
-export function ConfirmQueue({ onChanged }: Props) {
+export function ConfirmQueue({ onChanged, blocked = false, onKeysActive }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const [view, setView] = useState<QueueView>("pending");
@@ -80,6 +85,7 @@ export function ConfirmQueue({ onChanged }: Props) {
   const [excluded, setExcluded] = useState<PhotoBrief[]>([]);
   const [limit, setLimit] = useState(GROUP_PAGE);
   const [photoLimit, setPhotoLimit] = useState(PHOTO_PAGE);
+  const [listLimit, setListLimit] = useState(PHOTO_PAGE);
   const [cur, setCur] = useState(0);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [photos, setPhotos] = useState<PhotoBrief[] | null>(null);
@@ -88,6 +94,9 @@ export function ConfirmQueue({ onChanged }: Props) {
   const [error, setError] = useState<string | null>(null);
   const live = useRef(true);
   const groupsSeq = useRef(0);
+  const listsSeq = useRef(0);
+  const expandedRef = useRef<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef(new Map<string, HTMLElement>());
 
   const loadGroups = useCallback(async () => {
@@ -101,9 +110,10 @@ export function ConfirmQueue({ onChanged }: Props) {
   }, []);
 
   const loadLists = useCallback(async () => {
+    const mine = ++listsSeq.current;
     try {
       const [c, x] = await Promise.all([statsChanged(), statsExcluded()]);
-      if (!live.current) return;
+      if (!live.current || mine !== listsSeq.current) return;
       setChanged(c);
       setExcluded(x);
     } catch (e) {
@@ -126,6 +136,7 @@ export function ConfirmQueue({ onChanged }: Props) {
   const curGroup = shown[cur] ?? null;
 
   const collapse = useCallback(() => {
+    expandedRef.current = null;
     setExpandedId(null);
     setPhotos(null);
     setSel(Sel.EMPTY);
@@ -137,7 +148,7 @@ export function ConfirmQueue({ onChanged }: Props) {
     view === "pending"
       ? [...shown.flatMap((g) => g.samplePhotoIds), ...shownPhotos.map((p) => p.photoId)].join(",")
       : (view === "changed" ? changed : excluded)
-          .slice(0, photoLimit)
+          .slice(0, listLimit)
           .map((p) => p.photoId)
           .join(",");
   useEffect(() => {
@@ -171,7 +182,7 @@ export function ConfirmQueue({ onChanged }: Props) {
     const visAt = shown.findIndex((x) => x.groupId === g.groupId);
     setGroups((p) => (p ? removeGroup(p, g.groupId) : p));
     if (expandedId === g.groupId) collapse();
-    if (visAt >= 0) setCur(nextIndex(shown.length - 1, visAt));
+    if (visAt >= 0) setCur(Math.max(0, nextIndex(Math.min(limit, visible.length - 1), visAt)));
     try {
       await statsDecideGroup(g.groupId, d);
       afterDecision();
@@ -189,6 +200,7 @@ export function ConfirmQueue({ onChanged }: Props) {
   const decidePhotos = async (ids: number[], d: Decision) => {
     if (ids.length === 0 || !photos) return;
     const snapshot = photos;
+    const gid = expandedRef.current;
     const gone = new Set(ids);
     setPhotos(removePhotos(snapshot, gone));
     setSel(Sel.EMPTY);
@@ -197,7 +209,7 @@ export function ConfirmQueue({ onChanged }: Props) {
       afterDecision();
       await loadGroups();
     } catch (e) {
-      setPhotos(snapshot);
+      if (expandedRef.current === gid) setPhotos(snapshot);
       setError(String(e));
     }
   };
@@ -208,19 +220,20 @@ export function ConfirmQueue({ onChanged }: Props) {
   }, [groups, expandedId, collapse]);
 
   useEffect(() => {
-    if (cur >= shown.length && shown.length > 0) setCur(shown.length - 1);
+    if (shown.length > 0 && (cur < 0 || cur >= shown.length)) setCur(cur < 0 ? 0 : shown.length - 1);
   }, [cur, shown.length]);
 
   const expand = async (g: PendingGroup) => {
+    expandedRef.current = g.groupId;
     setExpandedId(g.groupId);
     setPhotos(null);
     setSel(Sel.EMPTY);
     setPhotoLimit(PHOTO_PAGE);
     try {
       const r = await statsGroupPhotos(g.groupId);
-      if (live.current) setPhotos((cur0) => (cur0 === null ? r : cur0));
+      if (live.current && expandedRef.current === g.groupId) setPhotos(r);
     } catch (e) {
-      if (live.current) {
+      if (live.current && expandedRef.current === g.groupId) {
         setError(String(e));
         collapse();
       }
@@ -261,14 +274,24 @@ export function ConfirmQueue({ onChanged }: Props) {
         e.stopPropagation();
       };
       if (picker) {
-        if (e.key === "Escape") {
+        if (e.key === "Escape" && !e.isComposing) {
           swallow();
           setPicker(null);
         }
         return;
       }
-      if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
-      if (view !== "pending") return;
+      const target = e.target as HTMLElement;
+      const verdict = shouldHandleKey(e, {
+        pendingView: view === "pending",
+        editable: !!target.closest?.("input, textarea, select, [contenteditable]"),
+        targetOk: target === document.body || !!rootRef.current?.contains(target),
+        blocked: blocked || !!document.querySelector('[role="dialog"]:not([data-species-picker]), [role="alertdialog"], [aria-modal="true"]'),
+      });
+      if (verdict === "pass") return;
+      if (verdict === "swallow") {
+        swallow();
+        return;
+      }
       const g = curGroup;
       const key = e.key.toLowerCase();
       if (e.key === "Escape") {
@@ -315,6 +338,15 @@ export function ConfirmQueue({ onChanged }: Props) {
     setSel((s) => (mods.shift ? Sel.range(s, id, items) : mods.meta ? Sel.toggle(s, id, items) : Sel.single(id)));
   };
 
+  const changeView = (v: QueueView) => {
+    collapse();
+    setView(v);
+  };
+
+  useEffect(() => {
+    onKeysActive?.(view === "pending");
+  }, [view, onKeysActive]);
+
   const counts = { pending: groups?.reduce((n, g) => n + g.count, 0) ?? 0 };
   const viewOptions = [
     { id: "pending" as const, label: t("stats.queue.views.pending") },
@@ -331,9 +363,9 @@ export function ConfirmQueue({ onChanged }: Props) {
   const selIds = [...sel.set];
 
   return (
-    <div className="flex flex-col gap-3">
+    <div ref={rootRef} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
-        <SegmentedControl className="w-full max-w-md" value={view} onChange={setView} options={viewOptions} />
+        <SegmentedControl className="w-full max-w-md" value={view} onChange={changeView} options={viewOptions} />
         {view === "pending" && (
           <>
             <SegmentedControl
@@ -511,13 +543,13 @@ export function ConfirmQueue({ onChanged }: Props) {
 
       {view !== "pending" && (
         <PhotoList
-          rows={(view === "changed" ? changed : excluded).slice(0, photoLimit)}
+          rows={(view === "changed" ? changed : excluded).slice(0, listLimit)}
           total={(view === "changed" ? changed : excluded).length}
           kind={view}
           names={names}
           onRestore={(p) => void decideListPhoto(p, view, { kind: "reset" })}
           onReassign={(p) => setPicker({ kind: "listPhoto", photo: p, from: view })}
-          onMore={() => setPhotoLimit((n) => n + PHOTO_PAGE)}
+          onMore={() => setListLimit((n) => n + PHOTO_PAGE)}
         />
       )}
 
