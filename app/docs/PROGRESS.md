@@ -1,7 +1,7 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-09（接片插件第一版完成；批次 1 SuperPicky 接入 `5caf8a1`；批次 2 按拍摄时间排序 + 外部 XMP 自动重读、批次 3 视频进网格、Q-ReAlign 美学打分、旋转竖拍单张视图修复已一并提交）
+> 最后更新：2026-12-10（鸟类统计第一版完成，分支 `feat/bird-stats`，待用户试用；接片插件第一版完成；批次 1 SuperPicky 接入 `5caf8a1`；批次 2 按拍摄时间排序 + 外部 XMP 自动重读、批次 3 视频进网格、Q-ReAlign 美学打分、旋转竖拍单张视图修复已一并提交）
 
 ---
 
@@ -275,6 +275,11 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
 
 ## 下一步
 
+- **鸟类统计（2026-12-10 完成第一版，分支 `feat/bird-stats`，未合并，待用户试用）**：设计 `docs/superpowers/specs/2026-12-09-bird-stats-design.md`，计划 `docs/superpowers/plans/2026-12-09-bird-stats.md`。顶栏鸟图标 →「鸟类统计」页：添加图库根目录 → 手动「扫描」（不自动扫）汇总所有 `.superpicky/report.db` → 「待确认」逐组确认/改为…/排除（**只有确认过的鸟种才计入统计**，确认存在 Birdsville 自己的 `birdstats.sqlite`，SuperPicky 重跑不影响）→ 总览 / 生涯鸟种墙（No.N）/ 时间（年、月）/ 地区（国家→州省）/ 单种详情（撤销确认、双击跳原文件夹）。
+  - 后端 `src-tauri/src/stats/`：`catalog.rs`（库结构、卷标识、photo_key）· `refdata.rs`（`resources/species_ref.sqlite`：11,359 种、别名、科、稀有度、地区边界，由 `scripts/build_species_ref.py` 从慧眼观鸟数据生成）· `geo.rs`（GPS → 国家/州省，移植自慧眼观鸟）· `scan.rs`（只读：immutable 打开，WAL 新于 10 分钟算 busy 跳过，旧 WAL 复制到私有临时目录再读，读完复查有变化则 busy）· `confirm.rs`（待确认分组与决定；扫描只会在照片标识变化时迁移确认，从不新增/删除）· `query.rs`（生涯编号、年鸟、地区）· `thumbs.rs`（`birdthumb://`，320 px 缓存在 app 数据目录 `birdthumbs/`，上限 2 GB）· `commands.rs`。
+  - 实测（990PRO `2026/`，临时库）：17 库 4,431 张 0.35 s；173 组中 157 组匹配到鸟种；全部确认后 101 种，统计查询 23 ms；原片目录 mtime/大小不变。约 1,000 张没有 GPS，地区里归入「未知」。
+  - 开发用：`cargo test -p birdsville --lib real_library_smoke -- --ignored --nocapture` 与 `real_library_e2e`（真实库只读 + 临时库）。
+  - 已知/以后：20 万张时单种详情约 0.5 s（可加预算的"首次"表）；时间页的月份列表只列生涯新种；v2：地区还缺哪些鸟、地图；界面尚未在真机上逐页看过（开发时屏幕锁定），需用户试用。
 - **当前**：批次 1–3 与 Q-ReAlign 美学打分（设计见 `docs/superpowers/specs/2026-12-09-qrealign-aesthetics-design.md`）均已提交。
 - 修复（2026-12-09）：XMP 旋转成竖拍后单张视图默认仍按横图布局——`file_info` 现在优先返回 XMP 的 `tiff:Orientation`；`preview://` 的 "no preview" 占位响应加 `Cache-Control: no-store`，NAS 偶发读失败不再被 WebView 按 URL 缓存成永久无预览（`Z8A_9642.NEF` 案例；偶发失败的根因未定位，若再出现考虑给 NAS 读取加重试）。
 - **接片插件（2026-12-09 完成第一版，A 档）**：设计 `docs/superpowers/specs/2026-12-09-panorama-stitch-design.md`，计划 `docs/superpowers/plans/2026-12-09-panorama-stitch.md`。网格多选 ≥2 张 → 工具栏/右键「接片…」→ 5 预设 + 投影 + 6 开关 → 快速预览（内嵌 JPEG）/ 接片并保存（`CIRAWFilter` 16-bit → Hugin → 16-bit Linear DNG/TIFF，存原片旁 `*-Pano.dng`，不覆盖）。只支持 macOS，Hugin 由用户 `brew install hugin`。
