@@ -272,8 +272,6 @@ mod tests {
         let results = search(&conn, "月斑", 50);
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].class_id, 101);
-        // Exact beats prefix beats contains: "Laughing Kookaburra" (102) is a prefix
-        // match for "laugh"; pinyin "xiaocuiniao" (102) and nothing else matches "cuiniao".
         assert_eq!(search(&conn, "laugh", 50)[0].class_id, 102);
         assert_eq!(search(&conn, "Musk Lorikeet", 50)[0].class_id, 104);
         assert_eq!(search(&conn, "rosella", 50)[0].class_id, 105);
@@ -288,6 +286,24 @@ mod tests {
         let results = search(&conn, "a", 100);
         assert_eq!(results.len(), 5, "all five fixture species contain an 'a'");
         assert_eq!(search(&conn, "a", 2).len(), 2);
+    }
+
+    #[test]
+    fn search_ranks_exact_then_prefix_then_contains() {
+        let conn = test_conn();
+        // 106 "Rosella" is an exact match, 107 "Rosellas of the West" a prefix match,
+        // 105 "Crimson Rosella" only contains the query. Class ids deliberately run
+        // against the expected order so a tie-break by class_id cannot fake it.
+        conn.execute_batch(
+            "INSERT INTO ref.species(class_id, en) VALUES (106, 'Rosella'), (107, 'Rosellas of the West');",
+        )
+        .unwrap();
+        let ids: Vec<i64> = search(&conn, "rosella", 50).iter().map(|s| s.class_id).collect();
+        assert_eq!(ids, vec![106, 107, 105]);
+        // Within one tier, class_id decides: 101 and 105 are prefix matches for "cr";
+        // "Sacred Kingfisher" (103) only contains it, so it comes last.
+        let ids: Vec<i64> = search(&conn, "cr", 50).iter().map(|s| s.class_id).collect();
+        assert_eq!(ids, vec![101, 105, 103]);
     }
 
     #[test]
