@@ -1,7 +1,7 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-09（批次 1 SuperPicky 接入 `5caf8a1`；批次 2 按拍摄时间排序 + 外部 XMP 自动重读、批次 3 视频进网格、Q-ReAlign 美学打分、旋转竖拍单张视图修复已一并提交）
+> 最后更新：2026-12-09（接片插件第一版完成；批次 1 SuperPicky 接入 `5caf8a1`；批次 2 按拍摄时间排序 + 外部 XMP 自动重读、批次 3 视频进网格、Q-ReAlign 美学打分、旋转竖拍单张视图修复已一并提交）
 
 ---
 
@@ -277,7 +277,16 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
 
 - **当前**：批次 1–3 与 Q-ReAlign 美学打分（设计见 `docs/superpowers/specs/2026-12-09-qrealign-aesthetics-design.md`）均已提交。
 - 修复（2026-12-09）：XMP 旋转成竖拍后单张视图默认仍按横图布局——`file_info` 现在优先返回 XMP 的 `tiff:Orientation`；`preview://` 的 "no preview" 占位响应加 `Cache-Control: no-store`，NAS 偶发读失败不再被 WebView 按 URL 缓存成永久无预览（`Z8A_9642.NEF` 案例；偶发失败的根因未定位，若再出现考虑给 NAS 读取加重试）。
-- **待讨论**：接片（全景拼接）插件——直接调用 Hugin 命令行工具链（不经 PhotoPicky），参考 PhotoPicky 已有界面。
+- **接片插件（2026-12-09 完成第一版，A 档）**：设计 `docs/superpowers/specs/2026-12-09-panorama-stitch-design.md`，计划 `docs/superpowers/plans/2026-12-09-panorama-stitch.md`。网格多选 ≥2 张 → 工具栏/右键「接片…」→ 5 预设 + 投影 + 6 开关 → 快速预览（内嵌 JPEG）/ 接片并保存（`CIRAWFilter` 16-bit → Hugin → 16-bit Linear DNG/TIFF，存原片旁 `*-Pano.dng`，不覆盖）。只支持 macOS，Hugin 由用户 `brew install hugin`。
+  - 实测：法罗群岛 `_Z8L0570–0572`（XMP 竖拍旋转）预览 5 s、高清 8K 出图 17 s，结果与 Lightroom 接片一致；Z8 NEF 全尺寸解码 1.47 s/张。
+  - 分工实验：任务 1–3 由本地 Qwen4-35B-A3B 起稿（需 2–3 轮编译/审核来回，审出裁切坐标 bug 和"二进制文件里永远读不到 XMP"的严重 bug），任务 4–9 由 Sonnet 实现，Claude 逐个审核。
+  - 已知限制：「高清 8K」限制每张输入长边 4096（PhotoPicky 行为），要和 Lightroom 同尺寸选「原始尺寸」；TIFF 输出不会出现在网格（scanner 不列 `.tif`）；`pano://` 预览地址写死，Windows 版需改；B 档（360° 拖拽取景/小行星/天空隧道）与 AI 补黑边以后再做。
+  - 修复（用户试用反馈）：竖向航拍（如 DJI 竖拍三张 -31°→-89°）平面透视投影被拉成放射状条纹——`pano_modify --center` 只调偏航，画面仍对着地平线；现在竖向布局先用两次 `--rotate` 把平均视线转到画面中心（`pto::mean_direction`）。实测 `2025-10-30/PANORAMA/001_0047` 正常，出图 3924×7529。
+  - 顶栏 Home 按钮（2026-12-09）：任何时候回到主页（最近文件夹），点当前文件夹直接返回（不重载、保留选择），Enter 继续最近、Esc 返回；主页上网格快捷键不生效。
+  - DJI 数据分析：PhotoPicky 只用了云台 yaw/pitch/roll（预对齐 + `--prealigned`）、无控制点帧回填云台姿态、DJI 机型 HFOV 兜底，三项都已移植；Flight 姿态/GPS/高度/LensPosition 两边都未用。可改进：近天底（pitch < -80°）帧的云台 yaw 不可靠，回填时只信 pitch。PhotoPicky 用自研 Metal GPU 融合（重叠区曝光均衡），我们用 enblend——若用户仍觉得接缝/曝光比 PhotoPicky 差，从这里查。
+  - 用户决定：打开接片面板**不**自动跑快速预览。
+  - 未做：整分支最终审查（SDD 收尾）；「接片并保存」在界面里的保存→刷新→选中流程待用户实测反馈。
+  - 开发用：`BV_PANO=1|preview` 启动即全选并打开接片面板（`preview` 自动跑快速预览）。
 - **按路线图后续顺序**（见 [docs/superpowers/plans/2026-12-09-roadmap.md](superpowers/plans/2026-12-09-roadmap.md)）：④ 导卡重命名模板 + 预设元数据（开工前由 Claude 另写方案）→ ⑤ CR3/RAF EXIF（`2026-12-09-m2c.md` 任务 4）→ ⑥ 缩略图磁盘缓存 + SQLite。
 - **后续（M2-C）**：网格显示视频占位图标 + 双击系统播放器打开、XnView 式可切换布局。
 

@@ -18,6 +18,7 @@ Full design: `docs/Design.md` (Chinese). Read it before architectural changes.
   - `scanner.rs` folder listing (no file opens) · `marks.rs` XMP load/save · `thumbs.rs` `thumb://` protocol, LIFO worker pool, visible-range cancel, memory LRU
   - `drives.rs` drive read-speed tests for the folder tree (uncached reads, SSDs at startup, other drives only when used)
   - `staging.rs` local staging batches (manifest, chunked copy with `sync_all` + mtime, output classify, `_bv` write-back, discard) · `fileops.rs` atomic File Bundle move/copy/trash (`NsFileManager`)/delete & folder ops · `ingest.rs` camera card detection, 6-category scan & dual-card/dest JPG pairing, date-layout planning with dedupe & `-2` collision suffixes, single-read dual-backup copy with `xxh3` read-back verify & `diskutil eject` · `editors.rs` macOS `.app` defaults & `open -a` · `focus.rs` persistent `exiftool -stay_open` AF focus point parser (6 brands, LRU cache) · `superpicky.rs` read-only `.superpicky/report.db` SQLite loader (WAL immutable fallback, ancestor & child DB merge)
+  - `pano/` panorama stitching via the user's Hugin CLI (spec `docs/superpowers/specs/2026-12-09-panorama-stitch-design.md`): `pto.rs` project text · `toolchain.rs` Hugin detection · `frame_meta.rs` HFOV & DJI gimbal · `rawdecode_mac.rs` `CIRAWFilter` 16-bit decode · `image16.rs` 16-bit TIFF IO & inscribed crop · `dng.rs` Linear DNG writer · `process.rs` cancellable tool runner · `pipeline.rs` preview/final stitch · `runner.rs` single job + `pano://` preview
   - `previews.rs` `preview://` (loupe/compare: screen-sized or full embedded JPEG, own pool, merged requests) · `folders.rs` Finder-like tree (system disk → Pictures/Movies/…, skips `nobrowse` volumes and hidden folders)
 - `src/` — React 19 + TS front end (Vite, pnpm): `Grid.tsx` TanStack Virtual grid · `perf.ts` fps / scroll test · `selection.ts` Lightroom-style multi-select
   - `Loupe.tsx` single view + reusable `Viewer`/`useZoom` · `Compare.tsx` · `Filmstrip.tsx` · `ShortcutBar.tsx` (per-view shortcuts — update when keys change) · `Welcome.tsx` + `recent.ts` default page / recent folders
@@ -41,7 +42,7 @@ cargo build --release
 pnpm install
 pnpm tauri dev                  # dev app
 pnpm tauri build --no-bundle    # release binary: target/release/birdsville
-BV_OPEN=DIR [BV_RECURSIVE=1] [BV_BENCH=1] [BV_LOUPE=fit|full] [BV_COMPARE=1] ./target/release/birdsville   # auto-open; BV_BENCH prints timings to stderr
+BV_OPEN=DIR [BV_RECURSIVE=1] [BV_BENCH=1] [BV_LOUPE=fit|full] [BV_COMPARE=1] [BV_PANO=1|preview] ./target/release/birdsville   # auto-open; BV_BENCH prints timings to stderr
 ```
 
 Native deps: `brew install jpeg-turbo` (turbojpeg crate uses pkg-config).
@@ -51,6 +52,8 @@ Edition 2024: `gen` is a reserved keyword — use `generation`.
 
 - **The user's photo folders (e.g. `/Volumes/990PRO4TB/...`) are originals: read-only.**
   Anything that writes XMP, moves/renames files, or runs SuperPicky must work on a copy.
+  One exception: panorama stitching may **create** a new `<stem>-Pano.dng|tif` next to the
+  reference frame (`-2`, `-3`… on collision); it never modifies or overwrites an existing file.
 - Never decode RAW sensor data when an embedded JPEG is big enough (design §4).
 - Images reach the WebView via custom protocols (`thumb://`, `preview://`), never base64 over IPC.
 - Parsers must treat files as untrusted: bound every loop/allocation, never panic on bad input.
