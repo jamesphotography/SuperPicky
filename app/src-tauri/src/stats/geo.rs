@@ -11,7 +11,8 @@ const SCALE: f64 = 100.0;
 const OFFSHORE_TOLERANCE_KM: f64 = 370.0;
 const KM_PER_DEG_LAT: f64 = 110.574;
 const KM_PER_DEG_LON_EQUATOR: f64 = 111.320;
-const MAX_TOTAL_POINTS: usize = 20_000_000;
+/// Cap on decoded i32 values (two per point) across all rings: 80 MB.
+const MAX_TOTAL_VALUES: usize = 20_000_000;
 
 /// Countries that have subnational (province / state) boundary data.
 const SUBNATIONAL_COUNTRIES: &[&str] = &["CN", "AU", "US"];
@@ -59,6 +60,11 @@ pub struct Geo {
     parents: HashMap<String, String>,
 }
 
+const _: fn() = || {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Geo>();
+};
+
 impl Default for Geo {
     fn default() -> Self {
         Self::empty()
@@ -90,7 +96,7 @@ impl Geo {
         // ---- boundary rows ------------------------------------------------
         let mut country_rings: Vec<Ring> = Vec::new();
         let mut level1_rings: Vec<Ring> = Vec::new();
-        let mut total_points: usize = 0;
+        let mut total_values: usize = 0;
 
         {
             let mut stmt = conn.prepare(&boundary_sql)?;
@@ -118,17 +124,15 @@ impl Geo {
             })?;
 
             for row_result in rows {
-                let (region, level, is_hole, min_lat, max_lat, min_lon, max_lon, area, coords) =
-                    match row_result {
-                        Ok(v) => v,
-                        Err(_) => continue,
-                    };
+                // A malformed row means a corrupt reference file: fail the load
+                // (the caller falls back to `Geo::empty()`) rather than silently
+                // resolving part of the world to the wrong country.
+                let (region, level, is_hole, min_lat, max_lat, min_lon, max_lon, area, coords) = row_result?;
 
                 let points = decode_coords(&coords);
-                total_points = total_points.saturating_add(points.len());
-                // If the total point cap is exceeded, stop loading and keep what was loaded.
-                if total_points > MAX_TOTAL_POINTS {
-                    break;
+                total_values = total_values.saturating_add(points.len());
+                if total_values > MAX_TOTAL_VALUES {
+                    return Err(rusqlite::Error::InvalidQuery);
                 }
 
                 let ring = Ring {
@@ -412,7 +416,7 @@ fn distance_to_ring_km(lat: f64, lon: f64, pts: &[i32]) -> f64 {
 }
 
 // ---------------------------------------------------------------------------
-// Tests (verbatim — do not modify)
+// Tests
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
@@ -556,6 +560,19 @@ mod tests {
         assert_eq!(at(&g, 4.2, 4.2), (s("AU"), s("AU-X")));
         // Inside the enclave: ZZ by containment.
         assert_eq!(at(&g, 5.0, 5.0).0, s("ZZ"));
+    }
+
+    #[test]
+    fn null_bbox_row_fails_load() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE boundary(region TEXT NOT NULL, level INTEGER NOT NULL, ring_id INTEGER NOT NULL, is_hole INTEGER NOT NULL,
+                 min_lat REAL, max_lat REAL, min_lon REAL, max_lon REAL, area REAL NOT NULL, coords BLOB NOT NULL);
+             CREATE TABLE region(code TEXT PRIMARY KEY, parent TEXT, name_en TEXT NOT NULL, name_zh TEXT NOT NULL);
+             INSERT INTO boundary VALUES ('X', 0, 0, 0, NULL, 1, 0, 1, 1, x'00');",
+        )
+        .unwrap();
+        assert!(Geo::load(&conn, "main").is_err());
     }
 
     #[test]
