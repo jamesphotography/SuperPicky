@@ -260,6 +260,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "trash",
+ "turbojpeg",
  "walkdir",
  "xxhash-rust",
 ]

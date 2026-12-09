@@ -7,3 +7,5 @@ pub mod pto;
 pub mod toolchain;
 #[allow(dead_code)]
 pub mod frame_meta;
+#[allow(dead_code)]
+pub mod image16;
