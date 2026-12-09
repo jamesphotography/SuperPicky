@@ -540,7 +540,7 @@ async fn open_in_maps(lat: f64, lon: f64, label: Option<String>) -> Result<(), S
         #[cfg(target_os = "windows")]
         {
             let url = format!("bingmaps:?collection=point.{lat:.6}_{lon:.6}_{q}");
-            std::process::Command::new("cmd").args(["/C", "start", "", &url]).spawn()?;
+            std::process::Command::new("explorer.exe").arg(&url).spawn()?;
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
@@ -984,7 +984,7 @@ async fn superpicky_open_download() -> Result<(), String> {
         }
         #[cfg(target_os = "windows")]
         {
-            std::process::Command::new("cmd").args(["/C", "start", "", URL]).spawn()?;
+            std::process::Command::new("explorer.exe").arg(URL).spawn()?;
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
