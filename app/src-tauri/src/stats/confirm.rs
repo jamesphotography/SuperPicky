@@ -106,6 +106,12 @@ const GROUP_KEY_SQL: &str = "CASE
 const PENDING_SQL: &str = "p.has_bird = 1 AND p.present = 1
         AND NOT EXISTS (SELECT 1 FROM confirmation c WHERE c.photo_key = p.photo_key)";
 
+/// The catalog connection. A panic elsewhere while holding the lock leaves the
+/// connection usable (every write is a transaction), so recover it like scan.rs.
+fn lock(cat: &Catalog) -> std::sync::MutexGuard<'_, Connection> {
+    cat.conn.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn parse_group(group_id: &str) -> Result<(i64, GroupKind), ConfirmError> {
     let bad = || ConfirmError::BadGroup(group_id.to_string());
     let (sid, key) = group_id.split_once('|').ok_or_else(bad)?;
@@ -132,7 +138,7 @@ fn group_key(kind: &GroupKind) -> String {
 /// `max_conf`: only groups whose average confidence is below it (groups without
 /// a confidence are always listed).
 pub fn pending_groups(cat: &Catalog, max_conf: Option<f64>) -> Vec<PendingGroup> {
-    let Ok(conn) = cat.conn.lock() else { return Vec::new() };
+    let conn = lock(cat);
     pending_groups_in(&conn, max_conf).unwrap_or_default()
 }
 
@@ -239,7 +245,7 @@ fn brief(r: &rusqlite::Row<'_>) -> rusqlite::Result<PhotoBrief> {
 /// Pending photos of one group, in shooting order.
 pub fn group_photos(cat: &Catalog, group_id: &str) -> Vec<PhotoBrief> {
     let Ok((sid, kind)) = parse_group(group_id) else { return Vec::new() };
-    let Ok(conn) = cat.conn.lock() else { return Vec::new() };
+    let conn = lock(cat);
     let sql = format!(
         "SELECT {BRIEF_COLS} FROM sp_photo p
          WHERE p.source_db_id = ?1 AND {GROUP_KEY_SQL} = ?2 AND {PENDING_SQL}
@@ -256,15 +262,18 @@ pub fn group_photos(cat: &Catalog, group_id: &str) -> Vec<PhotoBrief> {
 /// Applies `d` to every pending photo of the group. Returns how many changed.
 pub fn decide_group(cat: &Catalog, group_id: &str, d: &Decision) -> Result<usize, ConfirmError> {
     let (sid, kind) = parse_group(group_id)?;
-    let mut conn = cat.conn.lock().map_err(|_| ConfirmError::BadGroup(group_id.to_string()))?;
+    let mut conn = lock(cat);
     let ids = group_photo_ids(&conn, sid, &kind, MAX_GROUP_PHOTOS, false)?;
     apply(&mut conn, &ids, d)
 }
 
 /// Applies `d` to the given photos (pending or already decided).
 pub fn decide_photos(cat: &Catalog, photo_ids: &[i64], d: &Decision) -> Result<usize, ConfirmError> {
-    let mut conn = cat.conn.lock().map_err(|_| ConfirmError::BadGroup("lock".into()))?;
-    apply(&mut conn, photo_ids, d)
+    let mut conn = lock(cat);
+    let mut ids = photo_ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    apply(&mut conn, &ids, d)
 }
 
 fn apply(conn: &mut Connection, photo_ids: &[i64], d: &Decision) -> Result<usize, ConfirmError> {
@@ -332,7 +341,7 @@ pub fn excluded(cat: &Catalog) -> Vec<PhotoBrief> {
 }
 
 fn list(cat: &Catalog, cond: &str) -> Vec<PhotoBrief> {
-    let Ok(conn) = cat.conn.lock() else { return Vec::new() };
+    let conn = lock(cat);
     let sql = format!(
         "SELECT {BRIEF_COLS} FROM confirmation c JOIN sp_photo p ON p.photo_key = c.photo_key
          WHERE {cond} ORDER BY p.shot_at NULLS LAST, p.stem, p.id LIMIT ?1"
@@ -346,7 +355,7 @@ fn list(cat: &Catalog, cond: &str) -> Vec<PhotoBrief> {
 }
 
 pub fn pending_count(cat: &Catalog) -> usize {
-    let Ok(conn) = cat.conn.lock() else { return 0 };
+    let conn = lock(cat);
     conn.query_row(&format!("SELECT count(*) FROM sp_photo p WHERE {PENDING_SQL}"), [], |r| r.get::<_, i64>(0))
         .map(|n| usize::try_from(n).unwrap_or(0))
         .unwrap_or(0)
@@ -501,7 +510,8 @@ mod tests {
     fn reassign_photos() {
         let (_t, cat) = setup();
         let ids = [id_of(&cat, "u1"), id_of(&cat, "x1")];
-        assert_eq!(decide_photos(&cat, &ids, &Decision::Reassign { class_id: 103 }).unwrap(), 2);
+        let doubled = [ids[0], ids[1], ids[0]];
+        assert_eq!(decide_photos(&cat, &doubled, &Decision::Reassign { class_id: 103 }).unwrap(), 2);
         assert_eq!(confirmed(&cat, "u1"), Some((Some(103), "reassigned".into())));
         assert_eq!(confirmed(&cat, "x1"), Some((Some(103), "reassigned".into())));
         assert!(matches!(
