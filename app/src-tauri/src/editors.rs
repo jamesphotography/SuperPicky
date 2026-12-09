@@ -98,12 +98,12 @@ pub fn open_default(path: &Path) -> io::Result<()> {
 
 #[cfg(target_os = "windows")]
 pub fn open_default(path: &Path) -> io::Result<()> {
-    let status = Command::new("cmd").args(["/C", "start", ""]).arg(path).status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!("start exited with status {status}")))
-    }
+    // Not `cmd /C start`: cmd re-parses the line, and `&`, `^`, `%` are legal in
+    // Windows file names. explorer.exe takes the path as one argument and opens
+    // it with the default app; its exit code is unreliable (1 on success), so
+    // only a failure to launch is an error.
+    Command::new("explorer.exe").arg(path).spawn()?;
+    Ok(())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
