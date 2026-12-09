@@ -9,3 +9,6 @@ pub mod toolchain;
 pub mod frame_meta;
 #[allow(dead_code)]
 pub mod image16;
+#[cfg(target_os = "macos")]
+#[allow(dead_code)]
+pub mod rawdecode_mac;
