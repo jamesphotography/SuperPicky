@@ -237,6 +237,97 @@ class TestFingerprintComparison(unittest.TestCase):
 
         self.assertEqual(compare_raw_fingerprints(fp, fp), "HiddenDataOffset unreadable")
 
+    # ---- 多 IFD：数据块按 IFD 分别校验（Nikon NEF 原先只校验了 0 字节）-------------
+    # 不带组名读取时 exiftool 只给「优先」的那个 StripOffsets；Z9 NEF 给的是空的 SubIFD5
+    # （偏移 0、长度 0），真正 23 MB 的 RAW 数据（SubIFD1）从未被校验。改用 -a -G1 读取，
+    # 键形如 "SubIFD1:StripOffsets"，每个 IFD 的数据块各自比对。
+    # Without a group exiftool returns only the priority StripOffsets; for a Z9
+    # NEF that was the empty SubIFD5, so the real RAW data was never checked.
+
+    def _nef_tags(self, path_header: bytes, name: str) -> tuple:
+        """造一个带「空 SubIFD5 + 真实 SubIFD1」的 NEF，返回 (路径, -a -G1 风格标签)。"""
+        path, tags = self._file(name, path_header)
+        grouped = {
+            "SubIFD1:StripOffsets": tags["StripOffsets"],
+            "SubIFD1:StripByteCounts": tags["StripByteCounts"],
+            "SubIFD5:StripOffsets": 0, "SubIFD5:StripByteCounts": 0,
+            "PreviewIFD:PreviewImageStart": tags["PreviewImageStart"],
+            "PreviewIFD:PreviewImageLength": tags["PreviewImageLength"],
+            "SubIFD1:ImageWidth": 6000, "SubIFD1:ImageHeight": 4000,
+            "SubIFD5:ImageWidth": 0, "SubIFD5:ImageHeight": 0,
+        }
+        return path, grouped
+
+    def test_grouped_raw_data_block_is_really_verified(self):
+        """**NEF 核心**：SubIFD1 的 RAW 数据参与校验，改一个字节就拒绝。"""
+        path_a, tags_a = self._nef_tags(b"H" * 100, "a.nef")
+        path_b, tags_b = self._nef_tags(b"H" * 900, "b.nef")
+        before = raw_layout_fingerprint(path_a, tags_a)
+
+        self.assertIn("StripOffsets[SubIFD1]", before["blocks"])
+        self.assertEqual(before["blocks"]["StripOffsets[SubIFD1]"][0], (len(self.raw),))
+        self.assertIsNone(compare_raw_fingerprints(before, raw_layout_fingerprint(path_b, tags_b)))
+
+        with open(path_b, "r+b") as handle:
+            handle.seek(tags_b["SubIFD1:StripOffsets"] + 10)
+            handle.write(b"X")
+        self.assertEqual(compare_raw_fingerprints(before, raw_layout_fingerprint(path_b, tags_b)),
+                         "StripOffsets[SubIFD1] content changed")
+
+    def test_zero_length_blocks_are_skipped(self):
+        """长度为 0 的块（空 IFD、占位值）没有可比的字节，不进指纹。"""
+        path, tags = self._nef_tags(b"H" * 100, "a.nef")
+        fp = raw_layout_fingerprint(path, tags)
+
+        self.assertNotIn("StripOffsets[SubIFD5]", fp["blocks"])
+        self.assertIsNone(compare_raw_fingerprints(fp, fp))
+
+    def test_only_zero_length_blocks_is_not_safe(self):
+        """全是 0 长度块 → 一个都没校验到 → 回退。"""
+        path, _ = self._file("a.nef", b"H" * 100)
+        fp = raw_layout_fingerprint(path, {"SubIFD5:StripOffsets": 0, "SubIFD5:StripByteCounts": 0})
+
+        self.assertEqual(compare_raw_fingerprints(fp, fp), "no data block to verify")
+
+    # ---- 松下 RW2：StripOffsets 是占位值，RAW 数据从 RawDataOffset 一直到文件末尾 --------
+    # Panasonic RW2: StripOffsets is a 0xFFFFFFFF/0 placeholder; the raw data
+    # runs from RawDataOffset to the end of the file.
+
+    def _rw2(self, name: str, header: bytes, trailer: bytes = b"") -> tuple:
+        """造一个 RW2：头部元数据 + RAW 数据（直到文件末尾）+ 可选尾部。"""
+        path = os.path.join(self.dir, name)
+        _write(path, header + self.raw + trailer)
+        tags = {"IFD0:StripOffsets": 4294967295, "IFD0:StripByteCounts": 0,
+                "IFD0:RawDataOffset": len(header),
+                "IFD0:ImageWidth": 4608, "IFD0:ImageHeight": 3456}
+        return path, tags
+
+    def test_rw2_moved_raw_data_is_safe(self):
+        """**RW2 核心**：RAW 数据随元数据后挪、字节不变 → 安全，写进本体。"""
+        before = raw_layout_fingerprint(*self._rw2("a.rw2", b"H" * 100))
+        after = raw_layout_fingerprint(*self._rw2("b.rw2", b"H" * 2686))
+
+        self.assertIn("RawDataOffset[IFD0]", before["blocks"])
+        self.assertIsNone(compare_raw_fingerprints(before, after))
+
+    def test_rw2_changed_raw_data_is_rejected(self):
+        """RW2 的 RAW 数据改了一个字节 → 拒绝。"""
+        before = raw_layout_fingerprint(*self._rw2("a.rw2", b"H" * 100))
+        path_b, tags_b = self._rw2("b.rw2", b"H" * 100)
+        with open(path_b, "r+b") as handle:
+            handle.seek(100 + 10)
+            handle.write(b"X")
+
+        self.assertEqual(compare_raw_fingerprints(before, raw_layout_fingerprint(path_b, tags_b)),
+                         "RawDataOffset[IFD0] content changed")
+
+    def test_rw2_data_appended_after_raw_is_rejected(self):
+        """写入后 RAW 数据后面多出了东西（「到文件末尾」长度变了）→ 无法确认，按变化拒绝。"""
+        before = raw_layout_fingerprint(*self._rw2("a.rw2", b"H" * 100))
+        after = raw_layout_fingerprint(*self._rw2("b.rw2", b"H" * 100, trailer=b"XMP" * 10))
+
+        self.assertIsNotNone(compare_raw_fingerprints(before, after))
+
     def test_unreadable_layout_is_not_safe(self):
         """读不到布局（exiftool 超时/失败）→ 回退。"""
         self.assertEqual(compare_raw_fingerprints(None, None), "layout unreadable")
@@ -246,6 +337,45 @@ class TestFingerprintComparison(unittest.TestCase):
         #165 随机回退的直接来源：FileSize 不再参与比较（写入元数据本来就会改变大小）。
         """
         self.assertNotIn("FileSize", RAW_LAYOUT_TAGS)
+
+
+class TestLayoutQuery(unittest.TestCase):
+    """读取层：布局标签必须按 IFD 全量读取（-a -G1），SR2 标志按组名键也能识别。"""
+
+    def _manager(self, reply: dict):
+        manager = object.__new__(ExifToolManager)
+        self.sent = []
+
+        def fake_query(args):
+            self.sent.append(list(args))
+            return dict(reply)
+
+        manager._query_first_json = fake_query
+        return manager
+
+    def test_layout_is_read_from_every_ifd(self):
+        """不带 -a -G1 时 exiftool 只给优先值（NEF 的空 SubIFD5），RAW 数据会漏检。"""
+        manager = self._manager({"SourceFile": "x.nef", "SubIFD1:StripOffsets": 3240448,
+                                 "SubIFD5:StripOffsets": 0})
+
+        tags = manager._read_raw_layout_tags("x.nef")
+
+        self.assertIn("-a", self.sent[0])
+        self.assertIn("-G1", self.sent[0])
+        self.assertEqual(tags, {"SubIFD1:StripOffsets": 3240448, "SubIFD5:StripOffsets": 0})
+
+    def test_grouped_sr2_marker_triggers_sr2_read(self):
+        """布局里出现 "SR2:SR2SubIFDOffset" 时要去读 SR2 解码值。"""
+        manager = object.__new__(ExifToolManager)
+        manager._read_raw_layout_tags = lambda path: {"SR2:SR2SubIFDOffset": 65866}
+        calls = []
+        manager._read_raw_sr2_tags = lambda path: calls.append(path) or {"BlackLevel": "512"}
+
+        fp = manager._read_raw_fingerprint(__file__)
+
+        self.assertEqual(calls, [__file__])
+        self.assertTrue(fp["sr2_present"])
+        self.assertEqual(fp["sr2"], {"BlackLevel": "512"})
 
 
 class TestAutoWritePath(unittest.TestCase):

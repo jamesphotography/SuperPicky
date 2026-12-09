@@ -129,6 +129,19 @@ def replace_keyword_in_list(
 # SR2 解码 23 项全等、LibRaw 解出的原始像素一致。另：exiftool 13.61 才修好「写过的
 # ARW 在 Sony Imaging Edge 中不兼容」，本校验放开 ARW 以随包 13.66 为前提。
 #
+# 同期（2026-12）真机核查又发现两处：
+#   - 布局标签原先不带组名读取，exiftool 只给「优先」的那一份。Nikon Z9/Z8 NEF 给的是
+#     空的 SubIFD5（偏移 0、长度 0），真正的 RAW 数据（SubIFD1）从未被校验，只有预览
+#     在把关。改为 ``-a -G1`` 按 IFD 全量读取、逐块比对；0 长度块跳过。
+#   - 松下 RW2 的 StripOffsets 是 0xFFFFFFFF/0 占位，真实 RAW 数据从 RawDataOffset
+#     延伸到文件末尾（无长度标签），原先被判「读不到」→ 100% 回退边车。现按「偏移到
+#     文件末尾」比字节；GH4 样张实测写入后 RAW 数据后挪 2586 字节、内容不变。
+# Also found on real files (2026-12): layout tags read without a group gave only
+# the priority copy — an empty SubIFD5 for Z9/Z8 NEFs, so the raw data itself
+# was never verified; they are now read per IFD with ``-a -G1``. Panasonic RW2
+# raw data (StripOffsets is a placeholder) is now hashed from RawDataOffset to
+# end of file instead of always falling back.
+#
 # The auto path copies the RAW, writes the copy, verifies it and only then
 # atomically replaces the original. The old check demanded identical block
 # *offsets* plus an equal, human-rounded FileSize string ("20 MB"). exiftool
@@ -156,6 +169,13 @@ RAW_DATA_BLOCK_TAGS: Tuple[Tuple[str, str], ...] = (
     ('MediaDataOffset', 'MediaDataSize'),
     ('HiddenDataOffset', 'HiddenDataLength'),
 )
+# 没有长度标签、数据一直延伸到文件末尾的块：松下 RW2 的 RAW 数据（它的 StripOffsets
+# 只是 0xFFFFFFFF/0 占位）。exiftool 写入时把元数据插在前面、RAW 数据整体后挪；若在
+# 其后追加了内容，「到末尾的长度」随之改变 → 判为变化而回退，方向是安全的。
+# Blocks with no length tag that run to end of file: Panasonic RW2 raw data
+# (its StripOffsets is a 0xFFFFFFFF/0 placeholder). Anything appended after
+# it changes the to-EOF length and fails safe.
+RAW_TO_EOF_BLOCK_TAGS: Tuple[str, ...] = ('RawDataOffset',)
 # 出现了偏移却读不到长度时必须按「无法校验」处理的数据块（不能静默跳过）。
 # 只对 HiddenData 这样做：其他块在某些格式里本就可能缺长度，收紧会造成新的回退。
 # Blocks whose offset without a length means "cannot verify" rather than
@@ -168,8 +188,39 @@ RAW_SR2_MARKER_TAG = 'SR2SubIFDOffset'
 RAW_DIMENSION_TAGS: Tuple[str, ...] = ('ImageWidth', 'ImageHeight')
 RAW_LAYOUT_TAGS: Tuple[str, ...] = tuple(
     [t for pair in RAW_DATA_BLOCK_TAGS for t in pair]
-    + [RAW_SR2_MARKER_TAG] + list(RAW_DIMENSION_TAGS)
+    + list(RAW_TO_EOF_BLOCK_TAGS) + [RAW_SR2_MARKER_TAG] + list(RAW_DIMENSION_TAGS)
 )
+
+
+def _group_layout_tags(tags: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """
+    把布局标签按组（IFD）归类：``{"SubIFD1": {"StripOffsets": ...}, "": {...}}``。
+
+    布局标签以 ``-a -G1`` 读取，键形如 ``"SubIFD1:StripOffsets"``——同一标签会在多个
+    IFD 各出现一次（Nikon NEF 的 RAW 数据在 SubIFD1，SubIFD4/5 是空块）。不带组名的
+    旧式键（测试替身仍在用）归入空组 ``""``。
+
+    参数:
+    tags (Dict[str, Any]): 布局标签，键为 ``组:标签`` 或 ``标签``
+
+    返回:
+    Dict[str, Dict[str, Any]]: 组名 → {标签: 值}
+
+    Group layout tags by IFD. Tags are read with ``-a -G1`` so keys look like
+    ``"SubIFD1:StripOffsets"`` and one tag may appear in several IFDs (a Nikon
+    NEF keeps its raw data in SubIFD1 and empty blocks in SubIFD4/5). Plain
+    keys go to the "" group.
+    """
+    groups: Dict[str, Dict[str, Any]] = {}
+    for key, value in tags.items():
+        group, _, name = key.rpartition(':')
+        groups.setdefault(group, {})[name] = value
+    return groups
+
+
+def _block_id(tag: str, group: str) -> str:
+    """数据块在指纹里的名字：无组名时就是标签名，否则 ``标签[组]`` / block name in the fingerprint."""
+    return f"{tag}[{group}]" if group else tag
 
 
 def _as_int_list(value: Any) -> Optional[List[int]]:
@@ -242,7 +293,7 @@ def raw_layout_fingerprint(file_path: str, tags: Dict[str, Any],
         文件不含 SR2 时忽略；含 SR2 却传 None / 空时，比较按「读不到」回退
 
     返回:
-    Dict[str, Any]: {'blocks': {偏移标签: (长度元组, 摘要或 None)},
+    Dict[str, Any]: {'blocks': {块名（``标签[组]``）: (长度元组, 摘要或 None)},
                      'sr2_present': bool, 'sr2': {标签: 值} 或 None,
                      'dims': {标签: 值}}。
                      某块区间越界/读不全时摘要为 None，比较时按「无法确认」处理。
@@ -257,28 +308,51 @@ def raw_layout_fingerprint(file_path: str, tags: Dict[str, Any],
     sr2_tags (Optional[Dict[str, Any]]): Decoded Sony SR2SubIFD values; ignored
         when the file has no SR2 block, treated as unreadable when missing.
     """
+    groups = _group_layout_tags(tags)
     blocks: Dict[str, Tuple[Tuple[int, ...], Optional[str]]] = {}
-    for off_tag, len_tag in RAW_DATA_BLOCK_TAGS:
-        offsets = _as_int_list(tags.get(off_tag))
-        lengths = _as_int_list(tags.get(len_tag))
-        if offsets and not lengths and off_tag in RAW_STRICT_BLOCK_TAGS:
-            # 有数据块却量不出长度：无法校验，按「读不到」处理而不是跳过
-            # A block we cannot size cannot be verified: unreadable, not skipped
-            blocks[off_tag] = ((), None)
-            continue
-        if not offsets or not lengths:
-            continue
-        if len(offsets) != len(lengths):
-            blocks[off_tag] = (tuple(lengths), None)
-            continue
-        digest = _hash_byte_ranges(file_path, list(zip(offsets, lengths)))
-        blocks[off_tag] = (tuple(lengths), digest)
-    sr2_present = tags.get(RAW_SR2_MARKER_TAG) is not None
+    for group, gtags in groups.items():
+        for off_tag, len_tag in RAW_DATA_BLOCK_TAGS:
+            offsets = _as_int_list(gtags.get(off_tag))
+            lengths = _as_int_list(gtags.get(len_tag))
+            bid = _block_id(off_tag, group)
+            if offsets and not lengths and off_tag in RAW_STRICT_BLOCK_TAGS:
+                # 有数据块却量不出长度：无法校验，按「读不到」处理而不是跳过
+                # A block we cannot size cannot be verified: unreadable, not skipped
+                blocks[bid] = ((), None)
+                continue
+            if not offsets or not lengths:
+                continue
+            if sum(lengths) == 0:
+                # 0 长度：空 IFD（NEF 的 SubIFD4/5）或占位（RW2 的 0xFFFFFFFF/0），没有可比的字节
+                # Zero length: an empty IFD or a placeholder, nothing to compare
+                continue
+            if len(offsets) != len(lengths):
+                blocks[bid] = (tuple(lengths), None)
+                continue
+            digest = _hash_byte_ranges(file_path, list(zip(offsets, lengths)))
+            blocks[bid] = (tuple(lengths), digest)
+        for off_tag in RAW_TO_EOF_BLOCK_TAGS:
+            offsets = _as_int_list(gtags.get(off_tag))
+            if not offsets:
+                continue
+            bid = _block_id(off_tag, group)
+            try:
+                length = os.path.getsize(file_path) - offsets[0]
+            except OSError:
+                length = -1
+            if len(offsets) != 1 or length <= 0:
+                blocks[bid] = ((), None)
+                continue
+            blocks[bid] = ((length,), _hash_byte_ranges(file_path, [(offsets[0], length)]))
+    sr2_present = any(gtags.get(RAW_SR2_MARKER_TAG) is not None for gtags in groups.values())
+    dims = {_block_id(t, group): gtags[t]
+            for group, gtags in groups.items() for t in RAW_DIMENSION_TAGS
+            if gtags.get(t) is not None}
     return {
         'blocks': blocks,
         'sr2_present': sr2_present,
         'sr2': dict(sr2_tags) if (sr2_present and sr2_tags) else None,
-        'dims': {t: tags.get(t) for t in RAW_DIMENSION_TAGS if tags.get(t) is not None},
+        'dims': dims,
     }
 
 
@@ -1107,8 +1181,9 @@ class ExifToolManager:
             return None
         # 只有索尼 SR2 文件才多读一次（其他格式不增加开销）；读不到时传 None，比较时回退
         # Only Sony SR2 files pay for the extra read; None makes the comparison fall back
-        sr2 = (self._read_raw_sr2_tags(file_path)
-               if tags.get(RAW_SR2_MARKER_TAG) is not None else None)
+        has_sr2 = any(g.get(RAW_SR2_MARKER_TAG) is not None
+                      for g in _group_layout_tags(tags).values())
+        sr2 = self._read_raw_sr2_tags(file_path) if has_sr2 else None
         return raw_layout_fingerprint(file_path, tags, sr2)
 
     def _record_raw_embed_fallback(self, file_path: str, reason: str) -> None:
@@ -1338,19 +1413,24 @@ class ExifToolManager:
         file_path (str): RAW 文件路径
 
         返回:
-        Optional[Dict[str, Any]]: 标签 → 数值；读不到时返回 None
+        Optional[Dict[str, Any]]: ``组:标签`` → 数值（每个 IFD 各一份）；读不到时返回 None
 
-        Read RAW_LAYOUT_TAGS as numbers (``-n``) via the resident read process.
+        Read RAW_LAYOUT_TAGS as numbers (``-n``) from every IFD (``-a -G1``,
+        keys like ``"SubIFD1:StripOffsets"``) via the resident read process.
         Without ``-n`` exiftool prints human-readable values — the old FileSize
         comparison saw rounded text like "20 MB", the cause of #165.
         """
-        tags = list(RAW_LAYOUT_TAGS)
-        args = ['-json', '-n'] + [f'-{t}' for t in tags] + [file_path]
+        # -a -G1：同一标签在每个 IFD 各取一次（键形如 "SubIFD1:StripOffsets"）。不带时
+        # exiftool 只给优先值——Nikon Z9 NEF 给的是空的 SubIFD5（0/0），真正的 RAW 数据
+        # 从未被校验。
+        # -a -G1 returns every IFD's copy ("SubIFD1:StripOffsets"); without it a
+        # Z9 NEF yields only the empty SubIFD5 (0/0) and the raw data went unchecked.
+        args = ['-json', '-n', '-a', '-G1'] + [f'-{t}' for t in RAW_LAYOUT_TAGS] + [file_path]
         try:
             info = self._query_first_json(args)
             if info is None:
                 return None
-            return {t: info.get(t) for t in tags}
+            return {k: v for k, v in info.items() if k != 'SourceFile'}
         except Exception as e:
             print(f"⚠️ [ExifTool] RAW layout read failed: {e}")
             return None
