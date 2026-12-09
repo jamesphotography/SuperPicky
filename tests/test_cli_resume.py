@@ -19,7 +19,7 @@ def cli_processor(tmp_path):
                         settings=ProcessingSettings(detect_burst=False))
 
 
-def test_ctrl_c_preserves_pending_and_resume_does_not_replay(tmp_path, cli_processor, monkeypatch):
+def test_ctrl_c_preserves_pending_and_resume_redoes_the_batch(tmp_path, cli_processor, monkeypatch):
     for stem in ("01", "02", "03"):
         (tmp_path / f"{stem}.jpg").touch()
     state = ResumeStateManager(str(tmp_path))
@@ -44,14 +44,17 @@ def test_ctrl_c_preserves_pending_and_resume_does_not_replay(tmp_path, cli_proce
     (tmp_path / "04.jpg").touch()
 
     def finish_resume(self, files, _raw_dict, *, display_start, display_total):
-        assert (display_start, display_total) == (2, 3)
+        # 继续处理整批重做（V2 批末统一定星，停止前处理过的 01 也要重新进批）；
+        # 停止后才放进来的 04 不并入这一批。
+        # Resume redoes the whole batch (01 included); 04, added after the stop, is not.
+        assert (display_start, display_total) == (1, 3)
         assert not self._should_stop()
         seen.extend(files)
         self.stats["total"] = len(files)
 
     monkeypatch.setattr(PhotoProcessor, "_process_images", finish_resume)
-    assert cli_processor.process(organize_files=False, cleanup_temp=False, resume=True)["total"] == 2
-    assert seen == ["01.jpg", "02.jpg", "03.jpg"]
+    assert cli_processor.process(organize_files=False, cleanup_temp=False, resume=True)["total"] == 3
+    assert seen == ["01.jpg", "01.jpg", "02.jpg", "03.jpg"]
     assert not state.exists()
     assert signal.getsignal(signal.SIGINT) is original_handler
     summary.assert_called_once()
