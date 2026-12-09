@@ -1,5 +1,6 @@
 // Typed wrappers for the `stats_*` Tauri commands. Types mirror the Rust serde (camelCase) shapes
 // in src-tauri/src/stats/{scan,query,confirm,refdata,commands}.rs.
+import type { TFunction } from "i18next";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { Language } from "../i18n";
 
@@ -105,6 +106,8 @@ export interface SpeciesDetail {
   places: number;
   bestRating: number | null;
   flying: number;
+  /** All confirmed photos of the species; `photos` holds at most the first 5,000. */
+  photoCount: number;
   photos: number[];
 }
 
@@ -202,8 +205,45 @@ export const statsPhotoLocation = (photoId: number) =>
   invoke<PhotoLocation | null>("stats_photo_location", { photoId });
 
 /** `birdthumb://localhost/<photoId>-<s|m>` (or the Windows http form). */
-export const birdThumbUrl = (photoId: number, size: "s" | "m") =>
-  convertFileSrc(`${photoId}-${size}`, "birdthumb");
+export const birdThumbUrl = (photoId: number, size: "s" | "m", attempt = 0) =>
+  convertFileSrc(`${photoId}-${size}`, "birdthumb") + (attempt > 0 ? `?attempt=${attempt}` : "");
+
+/** Wire form of a failed command; the confirm errors are stable codes, anything else is raw text. */
+export const statsErrorKey = (raw: string): { key: string; params?: Record<string, unknown> } | null => {
+  const [code, arg] = raw.split(":", 2);
+  switch (code) {
+    case "unmatched":
+      return { key: "stats.errors.unmatched", params: { count: Number(arg) || 0 } };
+    case "unknown_species":
+      return { key: "stats.errors.unknownSpecies" };
+    case "catalog_unavailable":
+      return { key: "stats.errors.catalogUnavailable" };
+    case "busy":
+      return { key: "stats.busy" };
+    case "bad_group":
+      return { key: "stats.errors.badGroup" };
+    case "db_error":
+      return { key: "stats.errors.db" };
+    default:
+      return null;
+  }
+};
+
+/** Localized text of a failed stats command; unknown strings pass through raw. */
+export const statsErrorText = (e: unknown, t: TFunction): string => {
+  const raw = String(e);
+  const m = statsErrorKey(raw);
+  return m ? String(t(m.key, m.params ?? {})) : raw;
+};
+
+export interface MetaEntry {
+  key: string;
+  value: string;
+}
+/** The attribution and licence lines of `ref.meta`, in key order. */
+export const attributionEntries = (meta: readonly MetaEntry[]): MetaEntry[] =>
+  meta.filter((m) => /attribution|licen[cs]e/i.test(m.key) && m.value.trim() !== "");
+export const statsRefMeta = () => invoke<MetaEntry[]>("stats_ref_meta");
 
 /** zh-CN: zh, zh-TW: zh_tw then zh, otherwise (and as fallback) the English name. */
 export function speciesName(info: SpeciesInfo, lang: Language): string {

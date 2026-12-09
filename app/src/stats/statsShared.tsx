@@ -77,10 +77,23 @@ export function useThumbsWanted(ids: readonly number[], active = true) {
   }, [key, active]);
 }
 
-/** A bird thumbnail; no photo or a failed load shows a placeholder. */
+const RETRY_MS = 150;
+const MAX_RETRIES = 2;
+
+/**
+ * A bird thumbnail. A request can arrive before the worker knows the photo is wanted, and a
+ * stalled volume can fail once: retry up to twice (with an `attempt` query so the WebView does not
+ * reuse the failure), then show the placeholder. No photo also shows the placeholder.
+ */
 export function BirdThumb({ id, className }: { id: number | null | undefined; className?: string }) {
+  const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [id]);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    setAttempt(0);
+    setFailed(false);
+    return () => window.clearTimeout(timer.current);
+  }, [id]);
   if (!id || failed) {
     return (
       <div className={clsx("flex items-center justify-center bg-surface text-text-tertiary", className)}>
@@ -90,11 +103,14 @@ export function BirdThumb({ id, className }: { id: number | null | undefined; cl
   }
   return (
     <img
-      src={birdThumbUrl(id, "s")}
+      src={birdThumbUrl(id, "s", attempt)}
       loading="lazy"
       draggable={false}
       alt=""
-      onError={() => setFailed(true)}
+      onError={() => {
+        if (attempt >= MAX_RETRIES) setFailed(true);
+        else timer.current = window.setTimeout(() => setAttempt((a) => a + 1), RETRY_MS);
+      }}
       className={clsx("bg-surface object-cover", className)}
     />
   );

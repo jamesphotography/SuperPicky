@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { birdThumbUrl, formatShotDate, speciesName, type SpeciesInfo } from "./statsApi";
+import { attributionEntries, birdThumbUrl, statsErrorKey, formatShotDate, speciesName, type SpeciesInfo } from "./statsApi";
 
 function info(p: Partial<SpeciesInfo>): SpeciesInfo {
   return {
@@ -32,6 +32,11 @@ describe("birdThumbUrl", () => {
   it("uses the custom scheme on macOS", () => {
     expect(birdThumbUrl(42, "s")).toBe("birdthumb://localhost/42-s");
     expect(birdThumbUrl(7, "m")).toBe("birdthumb://localhost/7-m");
+  });
+
+  it("adds an attempt query only for retries", () => {
+    expect(birdThumbUrl(42, "s", 0)).toBe("birdthumb://localhost/42-s");
+    expect(birdThumbUrl(42, "s", 2)).toBe("birdthumb://localhost/42-s?attempt=2");
   });
 
   it("uses the http form on Windows", () => {
@@ -67,5 +72,28 @@ describe("formatShotDate", () => {
   });
   it("returns unparsable text unchanged", () => {
     expect(formatShotDate("garbage", "en")).toBe("garbage");
+  });
+});
+
+describe("statsErrorKey", () => {
+  it("maps stable codes and leaves other text alone", () => {
+    expect(statsErrorKey("unmatched:3")).toEqual({ key: "stats.errors.unmatched", params: { count: 3 } });
+    expect(statsErrorKey("unknown_species:9")?.key).toBe("stats.errors.unknownSpecies");
+    expect(statsErrorKey("catalog_unavailable")?.key).toBe("stats.errors.catalogUnavailable");
+    expect(statsErrorKey("busy")?.key).toBe("stats.busy");
+    expect(statsErrorKey("some raw failure")).toBeNull();
+  });
+});
+
+describe("attributionEntries", () => {
+  it("keeps attribution and licence lines only", () => {
+    const meta = [
+      { key: "built_at", value: "2026" },
+      { key: "attribution_gbif", value: "GBIF (CC-BY)" },
+      { key: "ebird_attribution", value: "eBird" },
+      { key: "attribution_empty", value: " " },
+      { key: "data_licence", value: "CC0" },
+    ];
+    expect(attributionEntries(meta).map((m) => m.key)).toEqual(["attribution_gbif", "ebird_attribution", "data_licence"]);
   });
 });

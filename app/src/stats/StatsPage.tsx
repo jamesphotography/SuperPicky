@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
-import { FolderPlus, Play, Square, X } from "lucide-react";
+import { FolderPlus, Play, Square, Trash2, X } from "lucide-react";
 import clsx from "clsx";
+import { formatBytes } from "../ingest";
 import { Button, ErrorBanner, IconButton, SegmentedControl } from "../ui";
 import { Overview as OverviewView } from "./Overview";
 import { PendingTab } from "./PendingTab";
@@ -13,7 +14,11 @@ import { RegionStats } from "./RegionStats";
 import { SpeciesDetail } from "./SpeciesDetail";
 import {
   statsAddRoot,
+  attributionEntries,
+  statsClearThumbCache,
   statsOverview,
+  statsRefMeta,
+  type MetaEntry,
   statsRemoveRoot,
   statsRoots,
   statsScan,
@@ -23,6 +28,7 @@ import {
   type RootInfo,
   type ScanProgress,
   type ScanReport,
+  statsErrorText,
 } from "./statsApi";
 
 type Tab = "overview" | "pending" | "life" | "time" | "region";
@@ -32,7 +38,7 @@ interface Props {
   onOpenPhoto: (folder: string, fileName: string) => void;
   onClose: () => void;
   /** Tells the app whether the pending queue is showing (the shortcut bar follows). */
-  onPendingTab?: (on: boolean) => void;
+  onPendingTab?: (on: boolean, selection: boolean) => void;
   /** An app dialog is open over the page. */
   blocked?: boolean;
 }
@@ -56,15 +62,37 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
   const [report, setReport] = useState<ScanReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [queueKeys, setQueueKeys] = useState(true);
+  const [queueSel, setQueueSel] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [sources, setSources] = useState<MetaEntry[] | null>(null);
+  const [cacheMsg, setCacheMsg] = useState<string | null>(null);
   const [detail, setDetail] = useState<number | null>(null);
   /** Bumped whenever confirmations or scanned data change; kept tabs reload on it. */
   const [dataVersion, setDataVersion] = useState(0);
   const live = useRef(true);
 
   useEffect(() => {
-    onPendingTab?.(tab === "pending" && queueKeys && detail === null);
-    return () => onPendingTab?.(false);
-  }, [tab, queueKeys, detail, onPendingTab]);
+    onPendingTab?.(tab === "pending" && queueKeys && detail === null, queueSel);
+    return () => onPendingTab?.(false, false);
+  }, [tab, queueKeys, queueSel, detail, onPendingTab]);
+
+  const toggleSources = () => {
+    setSourcesOpen((o) => !o);
+    if (sources === null) {
+      statsRefMeta()
+        .then((m) => live.current && setSources(attributionEntries(m)))
+        .catch((e) => live.current && setError(statsErrorText(e, t)));
+    }
+  };
+
+  const clearCache = async () => {
+    try {
+      const freed = await statsClearThumbCache();
+      if (live.current) setCacheMsg(t("stats.cache.cleared", { size: formatBytes(freed) }));
+    } catch (e) {
+      if (live.current) setError(statsErrorText(e, t));
+    }
+  };
 
   const refresh = useCallback(async () => {
     try {
@@ -76,7 +104,7 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
       const on = await statsScanStatus();
       if (live.current) setScanning(on);
     } catch (e) {
-      if (live.current) setError(String(e));
+      if (live.current) setError(statsErrorText(e, t));
     }
   }, []);
 
@@ -113,7 +141,7 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
       setError(null);
       await refresh();
     } catch (e) {
-      setError(String(e));
+      setError(statsErrorText(e, t));
     }
   };
 
@@ -122,7 +150,7 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
       await statsRemoveRoot(path);
       await refresh();
     } catch (e) {
-      setError(String(e));
+      setError(statsErrorText(e, t));
     }
   };
 
@@ -135,7 +163,7 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
       const r = await statsScan();
       if (live.current) setReport(r);
     } catch (e) {
-      if (live.current) setError(String(e) === "busy" ? t("stats.busy") : String(e));
+      if (live.current) setError(statsErrorText(e, t));
     } finally {
       if (live.current) {
         setScanning(false);
@@ -172,6 +200,10 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
       <div className="flex items-center gap-3">
         <h1 className="text-lg font-semibold">{t("stats.title")}</h1>
         <div className="flex-1" />
+        {cacheMsg && <span className="text-xs text-text-secondary">{cacheMsg}</span>}
+        <Button size="sm" variant="ghost" icon={Trash2} onClick={() => void clearCache()}>
+          {t("stats.cache.clear")}
+        </Button>
         <IconButton icon={X} label={t("stats.close")} onClick={onClose} />
       </div>
 
@@ -270,12 +302,45 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
             <OverviewView overview={overview} onSpecies={setDetail} onPending={() => setTab("pending")} active={detail === null} />
           )}
           {tab === "pending" && detail === null && (
-            <PendingTab onChanged={dataChanged} blocked={blocked} onKeysActive={setQueueKeys} />
+            <PendingTab
+              onChanged={dataChanged}
+              blocked={blocked}
+              dataVersion={dataVersion}
+              onKeysActive={(on, selection) => {
+                setQueueKeys(on);
+                setQueueSel(selection);
+              }}
+            />
           )}
           {tab === "life" && <LifeList onSpecies={setDetail} active={detail === null} dataVersion={dataVersion} />}
           {tab === "time" && <TimeStats onSpecies={setDetail} active={detail === null} dataVersion={dataVersion} />}
           {tab === "region" && <RegionStats onSpecies={setDetail} active={detail === null} dataVersion={dataVersion} />}
         </div>
+      </div>
+      <div className="flex flex-col gap-1 pt-1">
+        <button
+          type="button"
+          onClick={toggleSources}
+          className="self-start text-xs text-text-secondary underline-offset-2 hover:underline"
+        >
+          {t("stats.sources.link")}
+        </button>
+        {sourcesOpen && (
+          <div className="rounded-lg bg-bg-secondary p-3 text-xs text-text-secondary">
+            <p className="mb-1 font-medium text-text-primary">{t("stats.sources.title")}</p>
+            {sources === null ? (
+              <p>{t("stats.loading")}</p>
+            ) : sources.length === 0 ? (
+              <p>{t("stats.sources.none")}</p>
+            ) : (
+              <ul className="flex flex-col gap-0.5">
+                {sources.map((m) => (
+                  <li key={m.key}>{m.value}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

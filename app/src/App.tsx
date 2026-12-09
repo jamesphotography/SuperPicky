@@ -129,7 +129,7 @@ export default function App() {
   const [home, setHome] = useState(false);
   /** Bird statistics page shown in the main area; opening any folder leaves it. */
   const [statsOpen, setStatsOpen] = useState(false);
-  const [statsPendingTab, setStatsPendingTab] = useState(false);
+  const [statsPendingTab, setStatsPendingTab] = useState<false | "group" | "selection">(false);
   const statsOpenRef = useRef(false);
   statsOpenRef.current = statsOpen;
   /**
@@ -1696,7 +1696,7 @@ export default function App() {
         }
         center={
           statsOpen ? (
-            <StatsPage onOpenPhoto={openStatsPhoto} onClose={() => setStatsOpen(false)} onPendingTab={setStatsPendingTab} blocked={appDialogOpen} />
+            <StatsPage onOpenPhoto={openStatsPhoto} onClose={() => setStatsOpen(false)} onPendingTab={(on, selection) => setStatsPendingTab(on ? (selection ? "selection" : "group") : false)} blocked={appDialogOpen} />
           ) : !home && folder && view === "compare" && cmp ? (
             <div className="flex h-full flex-col">
               <div className="min-h-0 flex-1">
@@ -1841,7 +1841,7 @@ export default function App() {
       />
       {settings.shortcutBar && (
         <ShortcutBar
-          view={statsOpen ? (statsPendingTab ? "statsPending" : "stats") : !folder || home ? "empty" : view === "compare" && !cmp ? "loupe" : view}
+          view={statsOpen ? (statsPendingTab ? (statsPendingTab === "selection" ? "statsPendingSel" : "statsPending") : "stats") : !folder || home ? "empty" : view === "compare" && !cmp ? "loupe" : view}
           canCompare={photoItemsCount >= 2}
           hasItems={items.length > 0}
           hasRecent={recent.length > 0}

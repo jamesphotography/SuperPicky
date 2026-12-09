@@ -4,7 +4,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { Search } from "lucide-react";
 import { ErrorBanner, SegmentedControl } from "../ui";
 import type { Language } from "../i18n";
-import { formatShotDate, speciesName, statsLifeList, type LifeEntry } from "./statsApi";
+import { formatShotDate, speciesName, statsLifeList, type LifeEntry, statsErrorText } from "./statsApi";
 import { filterLifeList, regionLabel, sortLifeList, type LifeSort } from "./statsView";
 import { BirdThumb, SpeciesBadges, Stars, placeLabel, useRegionNames, useSpeciesInfos, useThumbsWanted } from "./statsShared";
 
@@ -35,17 +35,17 @@ export function LifeList({
     let stale = false;
     statsLifeList()
       .then((r) => !stale && setLife(r))
-      .catch((e) => !stale && setError(String(e)));
+      .catch((e) => !stale && setError(statsErrorText(e, t)));
     return () => {
       stale = true;
     };
   }, [dataVersion]);
 
   const ids = useMemo(() => (life ?? []).map((e) => e.classId), [life]);
-  const infos = useSpeciesInfos(ids, (e) => setError(String(e)));
+  const infos = useSpeciesInfos(ids, (e) => setError(statsErrorText(e, t)));
   const regions = useRegionNames(
     useMemo(() => (life ?? []).flatMap((e) => [e.firstCountry, e.firstRegion]), [life]),
-    (e) => setError(String(e)),
+    (e) => setError(statsErrorText(e, t)),
   );
   const shown = useMemo(
     () => sortLifeList(filterLifeList(life ?? [], infos, q, lang), infos, sort),

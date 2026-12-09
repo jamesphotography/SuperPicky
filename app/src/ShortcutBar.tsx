@@ -9,7 +9,7 @@ import { Kbd } from "./ui";
  * that do not fit are cut off at the right. Can be turned off in settings.
  */
 
-export type View = "stats" | "statsPending" | "empty" | "grid" | "loupe" | "compare";
+export type View = "stats" | "statsPending" | "statsPendingSel" | "empty" | "grid" | "loupe" | "compare";
 
 const MOD = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl+";
 
@@ -35,6 +35,14 @@ const ITEMS: Record<View, Item[]> = {
     [["R"], "queueReassign"],
     [["X"], "queueExclude"],
     [["Space"], "queueExpand"],
+    [["Esc"], "queueBack"],
+  ],
+  // Photos selected in the expanded group: the decision keys act on them.
+  statsPendingSel: [
+    [["↑", "↓"], "queueMove"],
+    [["Enter"], "queueConfirmSel"],
+    [["R"], "queueReassignSel"],
+    [["X"], "queueExcludeSel"],
     [["Esc"], "queueBack"],
   ],
   empty: [

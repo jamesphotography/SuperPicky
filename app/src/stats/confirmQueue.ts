@@ -58,6 +58,30 @@ export function nextIndex(len: number, idx: number): number {
   return len === 0 ? -1 : Math.min(idx, len - 1);
 }
 
+export type DecisionKey = "enter" | "x" | "r";
+export type QueueAction =
+  | "acceptGroup"
+  | "pickGroup"
+  | "excludeGroup"
+  | "acceptSelected"
+  | "pickSelected"
+  | "excludeSelected"
+  | "none";
+
+/**
+ * What a decision key does. With photos selected in the expanded current group the keys act on
+ * the selection (Enter only for a normal group: unmatched/unknown have nothing to accept, so it
+ * does nothing rather than touch the whole group); otherwise on the whole group.
+ */
+export function decisionAction(key: DecisionKey, kind: GroupKind, hasSelection: boolean): QueueAction {
+  if (hasSelection) {
+    if (key === "enter") return kind === "normal" ? "acceptSelected" : "none";
+    return key === "x" ? "excludeSelected" : "pickSelected";
+  }
+  if (key === "enter") return kind === "normal" ? "acceptGroup" : "pickGroup";
+  return key === "x" ? "excludeGroup" : "pickGroup";
+}
+
 export interface KeyEvent {
   key: string;
   repeat: boolean;

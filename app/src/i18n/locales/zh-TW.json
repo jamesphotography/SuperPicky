@@ -148,6 +148,9 @@
     "queueConfirm": "確認整組",
     "queueReassign": "改為…",
     "queueExclude": "排除",
+    "queueConfirmSel": "確認選中",
+    "queueReassignSel": "選中改為…",
+    "queueExcludeSel": "排除選中",
     "queueExpand": "展開／收合",
     "queueBack": "收合／返回",
     "move": "移動",
@@ -631,6 +634,23 @@
       "speciesCount_other": "{{count}} 種",
       "lifeNew": "新增 {{count}}"
     },
+    "errors": {
+      "unmatched_other": "有 {{count}} 張照片沒有比對到物種，請改為指定物種。",
+      "unknownSpecies": "參考清單中沒有這個物種。",
+      "catalogUnavailable": "無法開啟統計資料庫。",
+      "badGroup": "這個分組已不存在，請重新載入清單。",
+      "db": "資料庫發生錯誤，請重試。"
+    },
+    "cache": {
+      "clear": "清空縮圖快取",
+      "cleared": "已釋放 {{size}}"
+    },
+    "sources": {
+      "link": "資料來源",
+      "title": "資料來源與授權",
+      "close": "關閉",
+      "none": "參考資料中沒有來源資訊。"
+    },
     "detail": {
       "back": "返回",
       "none": "沒有這個鳥種的已確認照片。",
@@ -640,6 +660,7 @@
       "places": "地點",
       "photos": "照片",
       "flying": "飛行",
+      "showingFirst": "顯示前 {{shown}} 張，共 {{total}} 張",
       "byTime": "依時間",
       "byRating": "依評分",
       "reset": "撤銷確認",
@@ -678,6 +699,9 @@
       "excludeSelected": "排除所選",
       "showMore": "顯示更多",
       "restore": "恢復待確認",
+      "restoreSelected": "恢復待確認 ({{count}})",
+      "selectAll": "全選",
+      "selectNone": "取消選擇",
       "spNow": "SP 現在：{{name}}",
       "confirmedAs": "已確認：{{name}}",
       "pickTitle": "選擇鳥種",

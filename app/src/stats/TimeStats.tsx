@@ -11,6 +11,7 @@ import {
   statsYears,
   type LifeEntry,
   type YearStats,
+  statsErrorText,
 } from "./statsApi";
 import { lifeNewInMonth, monthBars } from "./statsView";
 import { BirdThumb, useSpeciesInfos, useThumbsWanted } from "./statsShared";
@@ -50,7 +51,7 @@ export function TimeStats({
         setYear((y) => (y !== null && sorted.includes(y) ? y : (sorted[0] ?? null)));
         setLife(l);
       })
-      .catch((e) => !stale && setError(String(e)));
+      .catch((e) => !stale && setError(statsErrorText(e, t)));
     return () => {
       stale = true;
     };
@@ -67,7 +68,7 @@ export function TimeStats({
     let stale = false;
     statsYear(year)
       .then((r) => !stale && setStats(r))
-      .catch((e) => !stale && setError(String(e)));
+      .catch((e) => !stale && setError(statsErrorText(e, t)));
     return () => {
       stale = true;
     };
@@ -79,7 +80,7 @@ export function TimeStats({
     [life, year, month],
   );
   const monthIds = useMemo(() => monthSpecies.map((e) => e.classId), [monthSpecies]);
-  const infos = useSpeciesInfos(monthIds, (e) => setError(String(e)));
+  const infos = useSpeciesInfos(monthIds, (e) => setError(statsErrorText(e, t)));
   useThumbsWanted(monthSpecies.map((e) => e.bestPhotoId), active);
 
   const monthName = (m: number) =>

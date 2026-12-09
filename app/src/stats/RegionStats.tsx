@@ -9,6 +9,7 @@ import {
   statsRegionSpecies,
   type RegionStat,
   type SpeciesCount,
+  statsErrorText,
 } from "./statsApi";
 import { regionLabel, unknownLast } from "./statsView";
 import { BirdThumb, useRegionNames, useSpeciesInfos, useThumbsWanted } from "./statsShared";
@@ -47,12 +48,12 @@ export function RegionStats({
       if (fresh) setSpecies(null);
       statsRegionSpecies(level.code ?? undefined, level.parent ?? undefined)
         .then((r) => !stale && setSpecies(r))
-        .catch((e) => !stale && setError(String(e)));
+        .catch((e) => !stale && setError(statsErrorText(e, t)));
     } else {
       if (fresh) setRows(null);
       statsRegions(level.kind === "states" ? level.country : undefined)
         .then((r) => !stale && setRows(unknownLast(r)))
-        .catch((e) => !stale && setError(String(e)));
+        .catch((e) => !stale && setError(statsErrorText(e, t)));
     }
     return () => {
       stale = true;
@@ -68,11 +69,11 @@ export function RegionStats({
     ],
     [rows, level],
   );
-  const names = useRegionNames(codes, (e) => setError(String(e)));
+  const names = useRegionNames(codes, (e) => setError(statsErrorText(e, t)));
   const label = (code: string | null) => regionLabel(code, names, lang, t("stats.unknownRegion"));
 
   const speciesIds = useMemo(() => (species ?? []).map((s) => s.classId), [species]);
-  const infos = useSpeciesInfos(speciesIds, (e) => setError(String(e)));
+  const infos = useSpeciesInfos(speciesIds, (e) => setError(statsErrorText(e, t)));
   useThumbsWanted((species ?? []).map((s) => s.bestPhotoId), active);
 
   const country = level.kind === "states" ? level.country : level.kind === "species" ? level.parent : null;
@@ -103,7 +104,7 @@ export function RegionStats({
               : { kind: "species", code: r.code, parent: r.code },
           ),
         )
-        .catch((e) => mine === pickSeq.current && setError(String(e)));
+        .catch((e) => mine === pickSeq.current && setError(statsErrorText(e, t)));
     } else {
       setLevel({ kind: "species", code: r.code, parent: level.kind === "states" ? level.country : null });
     }

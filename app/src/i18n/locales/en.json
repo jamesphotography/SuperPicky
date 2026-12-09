@@ -157,6 +157,9 @@
     "queueConfirm": "Confirm group",
     "queueReassign": "Change to…",
     "queueExclude": "Exclude",
+    "queueConfirmSel": "Confirm selected",
+    "queueReassignSel": "Change selected to…",
+    "queueExcludeSel": "Exclude selected",
     "queueExpand": "Expand/collapse",
     "queueBack": "Collapse/back",
     "move": "Move",
@@ -727,6 +730,24 @@
       "speciesCount_other": "{{count}} species",
       "lifeNew": "{{count}} new"
     },
+    "errors": {
+      "unmatched_one": "{{count}} photo has no matched species. Choose one instead.",
+      "unmatched_other": "{{count}} photos have no matched species. Choose one instead.",
+      "unknownSpecies": "That species is not in the reference list.",
+      "catalogUnavailable": "The statistics database could not be opened.",
+      "badGroup": "This group no longer exists. Reload the list.",
+      "db": "Database error. Try again."
+    },
+    "cache": {
+      "clear": "Clear thumbnail cache",
+      "cleared": "Freed {{size}}"
+    },
+    "sources": {
+      "link": "Data sources",
+      "title": "Data sources and licences",
+      "close": "Close",
+      "none": "No attribution information in the reference data."
+    },
     "detail": {
       "back": "Back",
       "none": "No confirmed photos of this species.",
@@ -736,6 +757,7 @@
       "places": "Places",
       "photos": "Photos",
       "flying": "In flight",
+      "showingFirst": "Showing the first {{shown}} of {{total}}",
       "byTime": "By time",
       "byRating": "By rating",
       "reset": "Undo confirmation",
@@ -777,6 +799,9 @@
       "excludeSelected": "Exclude selected",
       "showMore": "Show more",
       "restore": "Return to queue",
+      "restoreSelected": "Return to queue ({{count}})",
+      "selectAll": "Select all",
+      "selectNone": "Clear selection",
       "spNow": "SuperPicky now: {{name}}",
       "confirmedAs": "Confirmed: {{name}}",
       "pickTitle": "Choose species",

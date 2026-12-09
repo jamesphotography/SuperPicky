@@ -14,6 +14,7 @@ import {
   type PhotoLocation,
   type PhotoOrder,
   type SpeciesDetail as Detail,
+  statsErrorText,
 } from "./statsApi";
 import { BirdThumb, SpeciesBadges, Stars, useSpeciesInfos, useThumbsWanted } from "./statsShared";
 
@@ -46,7 +47,7 @@ export function SpeciesDetail({ classId, onBack, onOpenPhoto, onReset, blocked =
   const seq = useRef(0);
   const live = useRef(true);
   const idList = useMemo(() => [classId], [classId]);
-  const infos = useSpeciesInfos(idList, (e) => setError(String(e)));
+  const infos = useSpeciesInfos(idList, (e) => setError(statsErrorText(e, t)));
   const info = infos.get(classId);
 
   const load = useCallback(async () => {
@@ -60,7 +61,7 @@ export function SpeciesDetail({ classId, onBack, onOpenPhoto, onReset, blocked =
       // Never select a photo the user did not pick: a vanished active photo clears the selection.
       setSel((s) => (r && (s.active === null || r.photos.includes(s.active)) ? Sel.prune(s, r.photos) : Sel.EMPTY));
     } catch (e) {
-      if (live.current && mine === seq.current) setError(String(e));
+      if (live.current && mine === seq.current) setError(statsErrorText(e, t));
     }
   }, [classId, order]);
 
@@ -149,7 +150,7 @@ export function SpeciesDetail({ classId, onBack, onOpenPhoto, onReset, blocked =
       await load();
       onReset(target);
     } catch (e) {
-      setError(String(e));
+      setError(statsErrorText(e, t));
     }
   };
 
@@ -161,7 +162,7 @@ export function SpeciesDetail({ classId, onBack, onOpenPhoto, onReset, blocked =
         [t("stats.detail.last"), formatShotDate(detail.lastShotAt, lang)],
         [t("stats.detail.days"), detail.days.toLocaleString()],
         [t("stats.detail.places"), detail.places.toLocaleString()],
-        [t("stats.detail.photos"), detail.photos.length.toLocaleString()],
+        [t("stats.detail.photos"), detail.photoCount.toLocaleString()],
         [t("stats.detail.flying"), detail.flying.toLocaleString()],
       ]
     : [];
@@ -267,6 +268,11 @@ export function SpeciesDetail({ classId, onBack, onOpenPhoto, onReset, blocked =
               );
             })}
           </div>
+          {detail && detail.photoCount > detail.photos.length && (
+            <p className="text-xs text-text-secondary">
+              {t("stats.detail.showingFirst", { shown: detail.photos.length.toLocaleString(), total: detail.photoCount.toLocaleString() })}
+            </p>
+          )}
           {photos.length > limit && (
             <div>
               <Button size="sm" onClick={() => setLimit((l) => l + PAGE)}>

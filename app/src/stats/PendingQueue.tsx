@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronDown, ChevronRight, Pencil, RotateCcw, Ban, ImageOff } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Pencil, RotateCcw, Ban } from "lucide-react";
 import clsx from "clsx";
 import { Button, ErrorBanner, SegmentedControl } from "../ui";
 import type { Language } from "../i18n";
 import * as Sel from "../selection";
 import { SpeciesPicker } from "./SpeciesPicker";
+import { BirdThumb } from "./statsShared";
 import {
   confFilterMatches,
+  decisionAction,
   groupLabel,
   groupKind,
   nextIndex,
@@ -17,7 +19,6 @@ import {
   type ConfFilter,
 } from "./confirmQueue";
 import {
-  birdThumbUrl,
   formatShotDate,
   speciesName,
   statsChanged,
@@ -32,6 +33,7 @@ import {
   type PendingGroup,
   type PhotoBrief,
   type SpeciesInfo,
+  statsErrorText,
 } from "./statsApi";
 
 type QueueView = "pending" | "changed" | "excluded";
@@ -44,38 +46,19 @@ const IS_MAC = navigator.userAgent.includes("Mac");
 const GROUP_PAGE = 50;
 const PHOTO_PAGE = 200;
 
-function Thumb({ id, className }: { id: number; className?: string }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) {
-    return (
-      <div className={clsx("flex items-center justify-center bg-surface text-text-tertiary", className)}>
-        <ImageOff size={16} />
-      </div>
-    );
-  }
-  return (
-    <img
-      src={birdThumbUrl(id, "s")}
-      loading="lazy"
-      draggable={false}
-      alt=""
-      onError={() => setFailed(true)}
-      className={clsx("bg-surface object-cover", className)}
-    />
-  );
-}
-
 interface Props {
   /** Called after every successful decision so the page can refresh its counts. */
   onChanged: () => void;
   /** An app dialog covers the page: the queue keys stay off. */
   blocked?: boolean;
-  /** Whether the queue keys are active (pending view showing), for the shortcut bar. */
-  onKeysActive?: (on: boolean) => void;
+  /** Whether the queue keys are active (pending view showing) and whether they act on a photo selection, for the shortcut bar. */
+  onKeysActive?: (on: boolean, selection: boolean) => void;
+  /** Bumped when scanned or confirmed data changed elsewhere (e.g. a scan run from this tab). */
+  dataVersion?: number;
 }
 
 /** The 待确认 queue: confirm, reassign or exclude SuperPicky's species suggestions. */
-export function ConfirmQueue({ onChanged, blocked = false, onKeysActive }: Props) {
+export function ConfirmQueue({ onChanged, blocked = false, onKeysActive, dataVersion = 0 }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const [view, setView] = useState<QueueView>("pending");
@@ -90,6 +73,7 @@ export function ConfirmQueue({ onChanged, blocked = false, onKeysActive }: Props
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [photos, setPhotos] = useState<PhotoBrief[] | null>(null);
   const [sel, setSel] = useState<Sel.Selection>(Sel.EMPTY);
+  const [listSel, setListSel] = useState<Set<number>>(new Set());
   const [picker, setPicker] = useState<PickTarget | null>(null);
   const [error, setError] = useState<string | null>(null);
   const live = useRef(true);
@@ -105,7 +89,7 @@ export function ConfirmQueue({ onChanged, blocked = false, onKeysActive }: Props
       const r = await statsPending();
       if (live.current && mine === groupsSeq.current) setGroups(r);
     } catch (e) {
-      if (live.current) setError(String(e));
+      if (live.current) setError(statsErrorText(e, t));
     }
   }, []);
 
@@ -117,7 +101,7 @@ export function ConfirmQueue({ onChanged, blocked = false, onKeysActive }: Props
       setChanged(c);
       setExcluded(x);
     } catch (e) {
-      if (live.current) setError(String(e));
+      if (live.current) setError(statsErrorText(e, t));
     }
   }, []);
 
@@ -130,10 +114,38 @@ export function ConfirmQueue({ onChanged, blocked = false, onKeysActive }: Props
     };
   }, [loadGroups, loadLists]);
 
+  // Data changed elsewhere (a scan started from this tab, a reset in the species page): reload,
+  // keeping the cursor, filter and expansion where they are still valid.
+  const firstVersion = useRef(dataVersion);
+  useEffect(() => {
+    if (dataVersion === firstVersion.current) return;
+    firstVersion.current = dataVersion;
+    void loadGroups();
+    void loadLists();
+    const gid = expandedRef.current;
+    if (!gid) return;
+    statsGroupPhotos(gid)
+      .then((r) => {
+        if (!live.current || expandedRef.current !== gid) return;
+        setPhotos(r);
+        setSel((s) => Sel.prune(s, r.map((p) => p.photoId)));
+      })
+      .catch(() => {});
+  }, [dataVersion, loadGroups, loadLists]);
+
+  // Rows that left the lists drop out of the multi-selection.
+  useEffect(() => {
+    const present = new Set([...changed, ...excluded].map((p) => p.photoId));
+    setListSel((s) => (s.size === 0 || [...s].every((id) => present.has(id)) ? s : new Set([...s].filter((id) => present.has(id)))));
+  }, [changed, excluded]);
+
+  const selIds = [...sel.set];
   const visible = (groups ?? []).filter((g) => confFilterMatches(g.avgConf, filter));
   const shown = visible.slice(0, limit);
   const shownPhotos = photos ? photos.slice(0, photoLimit) : [];
   const curGroup = shown[cur] ?? null;
+  // Photos picked in the expanded current group: the decision keys act on them, not the whole group.
+  const selActive = expandedId !== null && curGroup?.groupId === expandedId && photos !== null && selIds.length > 0;
 
   const collapse = useCallback(() => {
     expandedRef.current = null;
@@ -193,7 +205,7 @@ export function ConfirmQueue({ onChanged, blocked = false, onKeysActive }: Props
         next.splice(Math.min(Math.max(at, 0), next.length), 0, g);
         return next;
       });
-      setError(String(e));
+      setError(statsErrorText(e, t));
     }
   };
 
@@ -210,7 +222,7 @@ export function ConfirmQueue({ onChanged, blocked = false, onKeysActive }: Props
       await loadGroups();
     } catch (e) {
       if (expandedRef.current === gid) setPhotos(snapshot);
-      setError(String(e));
+      setError(statsErrorText(e, t));
     }
   };
 
@@ -234,7 +246,7 @@ export function ConfirmQueue({ onChanged, blocked = false, onKeysActive }: Props
       if (live.current && expandedRef.current === g.groupId) setPhotos(r);
     } catch (e) {
       if (live.current && expandedRef.current === g.groupId) {
-        setError(String(e));
+        setError(statsErrorText(e, t));
         collapse();
       }
     }
@@ -251,7 +263,28 @@ export function ConfirmQueue({ onChanged, blocked = false, onKeysActive }: Props
       void loadGroups();
     } catch (e) {
       setList((l) => (l.some((x) => x.photoId === p.photoId) ? l : [p, ...l]));
-      setError(String(e));
+      setError(statsErrorText(e, t));
+    }
+  };
+
+  const restoreListSelection = async (from: "changed" | "excluded") => {
+    const ids = [...listSel];
+    if (ids.length === 0) return;
+    const setList = from === "changed" ? setChanged : setExcluded;
+    const snapshot = from === "changed" ? changed : excluded;
+    const gone = new Set(ids);
+    setList((l) => removePhotos(l, gone));
+    setListSel(new Set());
+    try {
+      await statsDecidePhotos(ids, { kind: "reset" });
+      afterDecision();
+      void loadGroups();
+    } catch (e) {
+      setList((l) => {
+        const have = new Set(l.map((x) => x.photoId));
+        return [...snapshot.filter((x) => gone.has(x.photoId) && !have.has(x.photoId)), ...l];
+      });
+      setError(statsErrorText(e, t));
     }
   };
 
@@ -311,17 +344,32 @@ export function ConfirmQueue({ onChanged, blocked = false, onKeysActive }: Props
       if (e.key === "ArrowDown") move(cur + 1);
       else if (e.key === "ArrowUp") move(cur - 1);
       else if (!g) return;
-      else if (e.key === "Enter") {
+      else if (e.key === "Enter" || key === "x" || key === "r") {
         swallow();
-        (document.activeElement as HTMLElement | null)?.blur();
-        if (groupKind(g) === "normal") void decideGroup(g, { kind: "accept" });
-        else setPicker({ kind: "group", group: g });
-      } else if (key === "x") {
-        swallow();
-        void decideGroup(g, { kind: "exclude" });
-      } else if (key === "r") {
-        swallow();
-        setPicker({ kind: "group", group: g });
+        if (e.key === "Enter") (document.activeElement as HTMLElement | null)?.blur();
+        const dk = e.key === "Enter" ? "enter" : key === "x" ? "x" : "r";
+        switch (decisionAction(dk, groupKind(g), selActive)) {
+          case "acceptGroup":
+            void decideGroup(g, { kind: "accept" });
+            break;
+          case "pickGroup":
+            setPicker({ kind: "group", group: g });
+            break;
+          case "excludeGroup":
+            void decideGroup(g, { kind: "exclude" });
+            break;
+          case "acceptSelected":
+            void decidePhotos(selIds, { kind: "accept" });
+            break;
+          case "pickSelected":
+            setPicker({ kind: "photos", ids: selIds });
+            break;
+          case "excludeSelected":
+            void decidePhotos(selIds, { kind: "exclude" });
+            break;
+          case "none":
+            break;
+        }
       } else if (e.key === " ") {
         swallow();
         (document.activeElement as HTMLElement | null)?.blur();
@@ -341,12 +389,13 @@ export function ConfirmQueue({ onChanged, blocked = false, onKeysActive }: Props
 
   const changeView = (v: QueueView) => {
     collapse();
+    setListSel(new Set());
     setView(v);
   };
 
   useEffect(() => {
-    onKeysActive?.(view === "pending");
-  }, [view, onKeysActive]);
+    onKeysActive?.(view === "pending", view === "pending" && selActive);
+  }, [view, selActive, onKeysActive]);
 
   const counts = { pending: groups?.reduce((n, g) => n + g.count, 0) ?? 0 };
   const viewOptions = [
@@ -360,8 +409,6 @@ export function ConfirmQueue({ onChanged, blocked = false, onKeysActive }: Props
     { id: "lt80", label: "< 0.8" },
     { id: "lt60", label: "< 0.6" },
   ];
-
-  const selIds = [...sel.set];
 
   return (
     <div ref={rootRef} className="flex flex-col gap-3">
@@ -446,7 +493,7 @@ export function ConfirmQueue({ onChanged, blocked = false, onKeysActive }: Props
                   </div>
                   <div className="flex gap-1.5 overflow-hidden">
                     {g.samplePhotoIds.slice(0, 6).map((id) => (
-                      <Thumb key={id} id={id} className="h-20 w-30 shrink-0 rounded-sm" />
+                      <BirdThumb key={id} id={id} className="h-20 w-30 shrink-0 rounded-sm" />
                     ))}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -513,7 +560,7 @@ export function ConfirmQueue({ onChanged, blocked = false, onKeysActive }: Props
                                 )}
                                 title={p.stem}
                               >
-                                <Thumb id={p.photoId} className="aspect-3/2 w-full" />
+                                <BirdThumb id={p.photoId} className="aspect-3/2 w-full" />
                                 <span className="absolute inset-x-0 bottom-0 flex justify-between bg-black/55 px-1 text-2xs text-white">
                                   <span className="truncate">{p.stem}</span>
                                   {p.spConf !== null && <span className="tabular-nums">{p.spConf.toFixed(2)}</span>}
@@ -548,6 +595,17 @@ export function ConfirmQueue({ onChanged, blocked = false, onKeysActive }: Props
           total={(view === "changed" ? changed : excluded).length}
           kind={view}
           names={names}
+          selected={listSel}
+          onToggle={(id) =>
+            setListSel((s) => {
+              const n = new Set(s);
+              if (!n.delete(id)) n.add(id);
+              return n;
+            })
+          }
+          onSelectAll={() => setListSel(new Set((view === "changed" ? changed : excluded).map((p) => p.photoId)))}
+          onClearSel={() => setListSel(new Set())}
+          onRestoreSelected={() => void restoreListSelection(view)}
           onRestore={(p) => void decideListPhoto(p, view, { kind: "reset" })}
           onReassign={(p) => setPicker({ kind: "listPhoto", photo: p, from: view })}
           onMore={() => setListLimit((n) => n + PHOTO_PAGE)}
@@ -564,6 +622,11 @@ function PhotoList({
   total,
   kind,
   names,
+  selected,
+  onToggle,
+  onSelectAll,
+  onClearSel,
+  onRestoreSelected,
   onRestore,
   onReassign,
   onMore,
@@ -572,6 +635,11 @@ function PhotoList({
   total: number;
   kind: "changed" | "excluded";
   names: Map<number, SpeciesInfo>;
+  selected: ReadonlySet<number>;
+  onToggle: (id: number) => void;
+  onSelectAll: () => void;
+  onClearSel: () => void;
+  onRestoreSelected: () => void;
   onRestore: (p: PhotoBrief) => void;
   onReassign: (p: PhotoBrief) => void;
   onMore: () => void;
@@ -584,10 +652,25 @@ function PhotoList({
   return (
     <div className="flex flex-col gap-2">
       {kind === "changed" && <p className="text-sm text-text-secondary">{t("stats.queue.changedHint")}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" onClick={selected.size === total ? onClearSel : onSelectAll}>
+          {t(selected.size === total ? "stats.queue.selectNone" : "stats.queue.selectAll")}
+        </Button>
+        <Button size="sm" icon={RotateCcw} disabled={selected.size === 0} onClick={onRestoreSelected}>
+          {t("stats.queue.restoreSelected", { count: selected.size })}
+        </Button>
+      </div>
       <ul className="flex flex-col gap-1">
         {rows.map((p) => (
-          <li key={p.photoId} className="flex items-center gap-3 rounded-lg bg-bg-secondary p-2">
-            <Thumb id={p.photoId} className="h-12 w-18 shrink-0 rounded-sm" />
+          <li key={p.photoId} className={clsx("flex items-center gap-3 rounded-lg bg-bg-secondary p-2", selected.has(p.photoId) && "ring-1 ring-select")}>
+            <input
+              type="checkbox"
+              checked={selected.has(p.photoId)}
+              onChange={() => onToggle(p.photoId)}
+              className="h-4 w-4 shrink-0 accent-accent"
+              aria-label={p.stem}
+            />
+            <BirdThumb id={p.photoId} className="h-12 w-18 shrink-0 rounded-sm" />
             <span className="w-40 truncate text-sm" title={p.stem}>
               {p.stem}
             </span>

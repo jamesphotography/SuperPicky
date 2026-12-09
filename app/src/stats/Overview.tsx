@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ErrorBanner } from "../ui";
 import type { Language } from "../i18n";
-import { formatShotDate, speciesName, type Overview as OverviewData } from "./statsApi";
+import { formatShotDate, speciesName, type Overview as OverviewData, statsErrorText } from "./statsApi";
 import { BirdThumb, useSpeciesInfos, useThumbsWanted } from "./statsShared";
 
 interface Props {
@@ -21,7 +21,7 @@ export function Overview({ overview, onSpecies, onPending, active = true }: Prop
   const top = overview?.topSpecies ?? [];
   const [error, setError] = useState<string | null>(null);
   const ids = useMemo(() => [...recent.map((e) => e.classId), ...top.map((s) => s.classId)], [recent, top]);
-  const infos = useSpeciesInfos(ids, (e) => setError(String(e)));
+  const infos = useSpeciesInfos(ids, (e) => setError(statsErrorText(e, t)));
   useThumbsWanted([...recent.map((e) => e.bestPhotoId), ...top.map((s) => s.bestPhotoId)], active);
 
   if (!overview) return <p className="text-sm text-text-secondary">{t("stats.loading")}</p>;

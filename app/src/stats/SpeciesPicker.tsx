@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import clsx from "clsx";
 import type { Language } from "../i18n";
-import { speciesName, statsSearchSpecies, type SpeciesInfo } from "./statsApi";
+import { speciesName, statsSearchSpecies, type SpeciesInfo, statsErrorText } from "./statsApi";
 
 interface Props {
   open: boolean;
@@ -50,7 +50,7 @@ export function SpeciesPicker({ open, onPick, onClose }: Props) {
           setCursor(0);
           setError(null);
         })
-        .catch((e) => mine === seq.current && setError(String(e)));
+        .catch((e) => mine === seq.current && setError(statsErrorText(e, t)));
     }, 150);
     return () => window.clearTimeout(timer);
   }, [q, open]);

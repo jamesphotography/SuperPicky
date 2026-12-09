@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { confFilterMatches, groupKind, groupLabel, removeGroup, removePhotos, nextIndex } from "./confirmQueue";
+import { confFilterMatches, decisionAction, groupKind, groupLabel, removeGroup, removePhotos, nextIndex } from "./confirmQueue";
 import type { PendingGroup } from "./statsApi";
 
 function g(p: Partial<PendingGroup>): PendingGroup {
@@ -100,5 +100,24 @@ describe("shouldHandleKey", () => {
     expect(shouldHandleKey({ key: "x", repeat: false }, { ...ok, targetOk: false })).toBe("pass");
     expect(shouldHandleKey({ key: "x", repeat: false }, { ...ok, pendingView: false })).toBe("pass");
     expect(shouldHandleKey({ key: "x", repeat: true }, { ...ok, blocked: true })).toBe("pass");
+  });
+});
+
+describe("decisionAction", () => {
+  it("acts on the whole group without a selection", () => {
+    expect(decisionAction("enter", "normal", false)).toBe("acceptGroup");
+    expect(decisionAction("enter", "unmatched", false)).toBe("pickGroup");
+    expect(decisionAction("enter", "unknown", false)).toBe("pickGroup");
+    expect(decisionAction("x", "normal", false)).toBe("excludeGroup");
+    expect(decisionAction("r", "normal", false)).toBe("pickGroup");
+  });
+  it("acts on the selection when photos are selected", () => {
+    expect(decisionAction("enter", "normal", true)).toBe("acceptSelected");
+    expect(decisionAction("x", "unknown", true)).toBe("excludeSelected");
+    expect(decisionAction("r", "unmatched", true)).toBe("pickSelected");
+  });
+  it("Enter does nothing for a selection in an unmatched or unknown group", () => {
+    expect(decisionAction("enter", "unmatched", true)).toBe("none");
+    expect(decisionAction("enter", "unknown", true)).toBe("none");
   });
 });

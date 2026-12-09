@@ -148,6 +148,9 @@
     "queueConfirm": "确认整组",
     "queueReassign": "改为…",
     "queueExclude": "排除",
+    "queueConfirmSel": "确认选中",
+    "queueReassignSel": "选中改为…",
+    "queueExcludeSel": "排除选中",
     "queueExpand": "展开/收起",
     "queueBack": "收起/返回",
     "move": "移动",
@@ -695,6 +698,23 @@
       "speciesCount_other": "{{count}} 种",
       "lifeNew": "新增 {{count}}"
     },
+    "errors": {
+      "unmatched_other": "有 {{count}} 张照片没有匹配到物种，请改为指定物种。",
+      "unknownSpecies": "参考列表中没有这个物种。",
+      "catalogUnavailable": "无法打开统计数据库。",
+      "badGroup": "这个分组已不存在，请重新加载列表。",
+      "db": "数据库出错，请重试。"
+    },
+    "cache": {
+      "clear": "清空缩略图缓存",
+      "cleared": "已释放 {{size}}"
+    },
+    "sources": {
+      "link": "数据来源",
+      "title": "数据来源与许可",
+      "close": "关闭",
+      "none": "参考数据中没有来源信息。"
+    },
     "detail": {
       "back": "返回",
       "none": "没有这个鸟种的已确认照片。",
@@ -704,6 +724,7 @@
       "places": "地点",
       "photos": "照片",
       "flying": "飞版",
+      "showingFirst": "显示前 {{shown}} 张，共 {{total}} 张",
       "byTime": "按时间",
       "byRating": "按评分",
       "reset": "撤销确认",
@@ -742,6 +763,9 @@
       "excludeSelected": "排除所选",
       "showMore": "显示更多",
       "restore": "恢复待确认",
+      "restoreSelected": "恢复待确认 ({{count}})",
+      "selectAll": "全选",
+      "selectNone": "取消选择",
       "spNow": "SP 现在：{{name}}",
       "confirmedAs": "已确认：{{name}}",
       "pickTitle": "选择鸟种",
