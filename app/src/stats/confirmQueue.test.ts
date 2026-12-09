@@ -90,6 +90,10 @@ describe("shouldHandleKey", () => {
       expect(shouldHandleKey({ key, repeat: true }, ok)).toBe("swallow");
     }
   });
+  it("lets an open popover take Esc", () => {
+    expect(shouldHandleKey({ key: "Escape", repeat: false }, { ...ok, popoverOpen: true })).toBe("pass");
+    expect(shouldHandleKey({ key: "ArrowDown", repeat: false }, { ...ok, popoverOpen: true })).toBe("handle");
+  });
   it("passes when not ours", () => {
     expect(shouldHandleKey({ key: "x", repeat: false }, { ...ok, editable: true })).toBe("pass");
     expect(shouldHandleKey({ key: "x", repeat: false }, { ...ok, blocked: true })).toBe("pass");

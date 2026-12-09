@@ -37,6 +37,7 @@ export function Popover({ trigger, children, align = "right", className, openSig
       {trigger(open, () => setOpen((o) => !o))}
       {open && (
         <div
+          data-popover-open=""
           className={clsx(
             "absolute top-full z-50 mt-1.5 min-w-56 rounded-lg border border-border-color bg-bg-secondary p-3 shadow-2xl",
             align === "right" ? "right-0" : "left-0",

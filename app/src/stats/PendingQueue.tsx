@@ -285,6 +285,7 @@ export function ConfirmQueue({ onChanged, blocked = false, onKeysActive }: Props
         pendingView: view === "pending",
         editable: !!target.closest?.("input, textarea, select, [contenteditable]"),
         targetOk: target === document.body || !!rootRef.current?.contains(target),
+        popoverOpen: !!document.querySelector("[data-popover-open]"),
         blocked: blocked || !!document.querySelector('[role="dialog"]:not([data-species-picker]), [role="alertdialog"], [aria-modal="true"]'),
       });
       if (verdict === "pass") return;

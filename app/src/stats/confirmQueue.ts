@@ -72,6 +72,8 @@ export interface KeyContext {
   targetOk: boolean;
   /** An app dialog covers the page. */
   blocked: boolean;
+  /** A popover (e.g. settings) is open: it closes first on Esc. */
+  popoverOpen?: boolean;
 }
 
 const ONE_SHOT = new Set(["enter", "x", "r", " "]);
@@ -82,6 +84,7 @@ const ONE_SHOT = new Set(["enter", "x", "r", " "]);
  */
 export function shouldHandleKey(e: KeyEvent, c: KeyContext): "handle" | "swallow" | "pass" {
   if (!c.pendingView || c.editable || !c.targetOk || c.blocked) return "pass";
+  if (e.key === "Escape" && c.popoverOpen) return "pass";
   if (e.repeat && ONE_SHOT.has(e.key.toLowerCase())) return "swallow";
   return "handle";
 }

@@ -1167,6 +1167,15 @@ export default function App() {
     cols.current = n;
   }, []);
 
+  /** Any app-level dialog is showing (minimized runs only show a badge). */
+  const appDialogOpen =
+    ingestSources !== null ||
+    panoDialog !== null ||
+    (spDialogDir !== null && !spRun?.minimized) ||
+    (aeDialogDir !== null && !aeRun?.minimized) ||
+    fileOpDialog !== null ||
+    batchesOpen;
+
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1174,6 +1183,7 @@ export default function App() {
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       if (statsOpen) {
+        if (appDialogOpen) return;
         if (e.key === "Escape" && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.altKey) {
           e.preventDefault();
           setStatsOpen(false);
@@ -1340,7 +1350,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, spDialogDir, spRun?.minimized, spMarksLocked, notifySpMarksLocked, home, statsOpen]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen]);
 
   const entry = folder && selected !== null ? folder.entries[selected] : null;
   const sendableCount = folder ? filterSendableIndices(targets(sel), folder.entries).length : 0;
@@ -1684,7 +1694,7 @@ export default function App() {
         }
         center={
           statsOpen ? (
-            <StatsPage onOpenPhoto={openStatsPhoto} onClose={() => setStatsOpen(false)} onPendingTab={setStatsPendingTab} blocked={ingestSources !== null || panoDialog !== null || spDialogDir !== null || batchesOpen} />
+            <StatsPage onOpenPhoto={openStatsPhoto} onClose={() => setStatsOpen(false)} onPendingTab={setStatsPendingTab} blocked={appDialogOpen} />
           ) : !home && folder && view === "compare" && cmp ? (
             <div className="flex h-full flex-col">
               <div className="min-h-0 flex-1">
