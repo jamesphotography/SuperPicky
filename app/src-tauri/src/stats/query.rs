@@ -756,4 +756,55 @@ mod tests {
         assert!(json.contains("\"classId\":101") && json.contains("\"firstShotAt\""));
         assert_eq!(serde_json::from_str::<PhotoOrder>("\"rating\"").unwrap(), PhotoOrder::Rating);
     }
+
+    /// End to end on the real library with a temporary in-memory catalog and the
+    /// real reference DB: scan, accept every matched group, then query. The user's
+    /// app catalog is not touched, and the library is only read.
+    /// `cargo test -p birdsville --lib real_library_e2e -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn real_library_e2e() {
+        use crate::stats::catalog::Catalog;
+        use crate::stats::confirm::{decide_group, pending_groups};
+        use crate::stats::geo::Geo;
+        use std::path::{Path, PathBuf};
+        use std::sync::atomic::AtomicBool;
+        let root = PathBuf::from("/Volumes/990PRO4TB/2026");
+        let reference = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/species_ref.sqlite");
+        if !root.is_dir() {
+            eprintln!("skipped: {root:?} not mounted");
+            return;
+        }
+        let dir = crate::stats::testutil::TempDir::new("e2e");
+        let cat = Catalog::open(&dir.path().join("cat.sqlite"), &reference).unwrap();
+        let geo = Geo::load(&cat.conn.lock().unwrap(), "ref").unwrap();
+        let t = std::time::Instant::now();
+        let rep = crate::stats::scan::scan(&cat, &geo, &[root], &AtomicBool::new(false), &mut |_| {});
+        eprintln!("scan {:?}: {rep:?}", t.elapsed());
+        let groups = pending_groups(&cat, None);
+        let (mut matched, mut accepted) = (0, 0);
+        for g in groups.iter().filter(|g| g.class_id.is_some()) {
+            matched += 1;
+            accepted += decide_group(&cat, &g.group_id, &Decision::Accept).unwrap();
+        }
+        eprintln!("groups {} (matched {matched}), accepted photos {accepted}, still pending {}",
+            groups.len(), crate::stats::confirm::pending_count(&cat));
+        let t = std::time::Instant::now();
+        let ov = overview(&cat, 2026);
+        let life = life_list(&cat);
+        let regs = regions(&cat, None);
+        eprintln!("queries {:?}", t.elapsed());
+        eprintln!("overview {ov:?}");
+        eprintln!("life list {} species; first 5:", life.len());
+        for e in life.iter().take(5) {
+            eprintln!("  No.{} class {} {:?} {:?}/{:?} photos {}", e.number, e.class_id, e.first_shot_at, e.first_country, e.first_region, e.photos);
+        }
+        eprintln!("countries {regs:?}");
+        if let Some(c) = regs.iter().find_map(|r| r.code.clone()) {
+            eprintln!("{c} subregions {:?}", regions(&cat, Some(&c)));
+        }
+        assert_eq!(life.len(), ov.species);
+        assert!(life.iter().enumerate().all(|(i, e)| e.number == i + 1));
+    }
+
 }
