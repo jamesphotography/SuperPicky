@@ -18,20 +18,26 @@ import {
 import {
   birdThumbUrl,
   formatShotDate,
+  speciesName,
   statsChanged,
   statsDecideGroup,
   statsDecidePhotos,
   statsExcluded,
   statsGroupPhotos,
   statsPending,
+  statsSpeciesInfo,
   statsThumbsWanted,
   type Decision,
   type PendingGroup,
   type PhotoBrief,
+  type SpeciesInfo,
 } from "./statsApi";
 
 type QueueView = "pending" | "changed" | "excluded";
-type PickTarget = { kind: "group"; group: PendingGroup } | { kind: "photos"; ids: number[] };
+type PickTarget =
+  | { kind: "group"; group: PendingGroup }
+  | { kind: "photos"; ids: number[] }
+  | { kind: "listPhoto"; photo: PhotoBrief; from: "changed" | "excluded" };
 
 const IS_MAC = navigator.userAgent.includes("Mac");
 const GROUP_PAGE = 50;
@@ -139,6 +145,22 @@ export function ConfirmQueue({ onChanged }: Props) {
     void statsThumbsWanted(wantedKey.split(",").map(Number)).catch(() => {});
   }, [wantedKey]);
 
+  // Names of the species the user confirmed for the "SP changed" rows, one lookup for all.
+  const [names, setNames] = useState<Map<number, SpeciesInfo>>(new Map());
+  const confirmedKey = [...new Set(changed.map((p) => p.confirmedClassId).filter((c): c is number => c !== null))]
+    .sort((a, b) => a - b)
+    .join(",");
+  useEffect(() => {
+    if (!confirmedKey) return;
+    let stale = false;
+    statsSpeciesInfo(confirmedKey.split(",").map(Number))
+      .then((r) => !stale && setNames(new Map(r.map((s) => [s.classId, s]))))
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [confirmedKey]);
+
   const afterDecision = useCallback(() => {
     onChanged();
     void loadLists();
@@ -207,11 +229,11 @@ export function ConfirmQueue({ onChanged }: Props) {
 
   const toggleExpand = (g: PendingGroup) => (expandedId === g.groupId ? collapse() : void expand(g));
 
-  const restore = async (p: PhotoBrief, from: QueueView) => {
+  const decideListPhoto = async (p: PhotoBrief, from: "changed" | "excluded", d: Decision) => {
     const setList = from === "changed" ? setChanged : setExcluded;
     setList((l) => removePhotos(l, new Set([p.photoId])));
     try {
-      await statsDecidePhotos([p.photoId], { kind: "reset" });
+      await statsDecidePhotos([p.photoId], d);
       afterDecision();
       void loadGroups();
     } catch (e) {
@@ -226,6 +248,7 @@ export function ConfirmQueue({ onChanged }: Props) {
     if (!target) return;
     const d: Decision = { kind: "reassign", classId };
     if (target.kind === "group") void decideGroup(target.group, d);
+    else if (target.kind === "listPhoto") void decideListPhoto(target.photo, target.from, d);
     else void decidePhotos(target.ids, d);
   };
 
@@ -491,7 +514,9 @@ export function ConfirmQueue({ onChanged }: Props) {
           rows={(view === "changed" ? changed : excluded).slice(0, photoLimit)}
           total={(view === "changed" ? changed : excluded).length}
           kind={view}
-          onRestore={(p) => void restore(p, view)}
+          names={names}
+          onRestore={(p) => void decideListPhoto(p, view, { kind: "reset" })}
+          onReassign={(p) => setPicker({ kind: "listPhoto", photo: p, from: view })}
           onMore={() => setPhotoLimit((n) => n + PHOTO_PAGE)}
         />
       )}
@@ -505,13 +530,17 @@ function PhotoList({
   rows,
   total,
   kind,
+  names,
   onRestore,
+  onReassign,
   onMore,
 }: {
   rows: PhotoBrief[];
   total: number;
   kind: "changed" | "excluded";
+  names: Map<number, SpeciesInfo>;
   onRestore: (p: PhotoBrief) => void;
+  onReassign: (p: PhotoBrief) => void;
   onMore: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -530,12 +559,26 @@ function PhotoList({
               {p.stem}
             </span>
             <span className="w-24 text-sm tabular-nums text-text-secondary">{formatShotDate(p.shotAt, lang)}</span>
-            <span className="min-w-0 flex-1 truncate text-sm text-text-secondary">
-              {p.spSpeciesEn ? t("stats.queue.spNow", { name: p.spSpeciesEn }) : ""}
+            <span className="flex min-w-0 flex-1 flex-col text-sm">
+              {kind === "changed" && p.confirmedClassId !== null && (
+                <span className="truncate">
+                  {t("stats.queue.confirmedAs", {
+                    name: names.get(p.confirmedClassId) ? speciesName(names.get(p.confirmedClassId)!, lang) : "…",
+                  })}
+                </span>
+              )}
+              <span className="truncate text-text-secondary">
+                {p.spSpeciesEn ? t("stats.queue.spNow", { name: p.spSpeciesEn }) : ""}
+              </span>
             </span>
             <Button size="sm" icon={RotateCcw} onClick={() => onRestore(p)}>
               {t("stats.queue.restore")}
             </Button>
+            {kind === "changed" && (
+              <Button size="sm" icon={Pencil} onClick={() => onReassign(p)}>
+                {t("stats.queue.reassign")}
+              </Button>
+            )}
           </li>
         ))}
       </ul>

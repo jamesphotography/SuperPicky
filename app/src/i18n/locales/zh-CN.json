@@ -695,7 +695,8 @@
       "excludeSelected": "排除所选",
       "showMore": "显示更多",
       "restore": "恢复待确认",
-      "spNow": "SP 现为：{{name}}",
+      "spNow": "SP 现在：{{name}}",
+      "confirmedAs": "已确认：{{name}}",
       "pickTitle": "选择鸟种",
       "searchPlaceholder": "搜索鸟种（中文、英文、拼音、学名）",
       "noResults": "没有匹配的鸟种"

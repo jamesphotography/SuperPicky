@@ -133,6 +133,8 @@ export interface PhotoBrief {
   spConf: number | null;
   isFlying: boolean;
   present: boolean;
+  /** Set for stats_changed / stats_excluded rows; null for group photos. */
+  confirmedClassId: number | null;
 }
 
 export type Decision =
