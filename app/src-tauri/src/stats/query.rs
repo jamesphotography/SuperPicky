@@ -370,11 +370,14 @@ pub fn regions(cat: &Catalog, parent: Option<&str>) -> Vec<RegionStat> {
     out
 }
 
-pub fn region_species(cat: &Catalog, code: Option<&str>) -> Vec<SpeciesCount> {
+/// Species of a region. `code` Some: that country or subregion. `code` None with `parent` Some(c):
+/// the unknown-province bucket of country c. Both None: the unknown-country bucket.
+pub fn region_species(cat: &Catalog, code: Option<&str>, parent: Option<&str>) -> Vec<SpeciesCount> {
     let conn = lock(cat);
-    match code {
-        Some(c) => species_counts(&conn, " AND (p.country = ?1 OR p.region = ?1)", Some(c)),
-        None => species_counts(&conn, " AND p.country IS NULL", None),
+    match (code, parent) {
+        (Some(c), _) => species_counts(&conn, " AND (p.country = ?1 OR p.region = ?1)", Some(c)),
+        (None, Some(c)) => species_counts(&conn, " AND p.country = ?1 AND p.region IS NULL", Some(c)),
+        (None, None) => species_counts(&conn, " AND p.country IS NULL", None),
     }
 }
 
@@ -680,11 +683,30 @@ mod tests {
         assert_eq!(au[0].code.as_deref(), Some("AU-NSW"));
         assert_eq!((au[0].species, au[0].photos, au[0].life_new), (2, 2, 2));
         assert_eq!((au[1].species, au[1].photos, au[1].life_new), (2, 2, 1));
-        let sp = region_species(&cat, Some("AU-QLD"));
+        let sp = region_species(&cat, Some("AU-QLD"), None);
         assert_eq!(sp.iter().map(|s| (s.class_id, s.photos)).collect::<Vec<_>>(), vec![(101, 1), (103, 1)]);
-        let sp = region_species(&cat, Some("AU"));
+        let sp = region_species(&cat, Some("AU"), None);
         assert_eq!(sp[0].class_id, 101);
         assert_eq!(sp[0].photos, 2);
+    }
+
+    #[test]
+    fn unknown_province_inside_country() {
+        let cat = Catalog::open_test();
+        let mut no_region = p(Some("2023-01-04T00:00:00"));
+        no_region.country = Some("AU");
+        seed(
+            &cat,
+            &[
+                (101, p(Some("2023-01-01T00:00:00"))),
+                (102, p(Some("2023-01-03T00:00:00")).at("AU", "AU-NSW")),
+                (103, no_region),
+            ],
+        );
+        let sp = region_species(&cat, None, Some("AU"));
+        assert_eq!(sp.iter().map(|s| s.class_id).collect::<Vec<_>>(), vec![103]);
+        let sp = region_species(&cat, None, None);
+        assert_eq!(sp.iter().map(|s| s.class_id).collect::<Vec<_>>(), vec![101]);
     }
 
     #[test]
@@ -702,7 +724,7 @@ mod tests {
         assert_eq!(c.len(), 2);
         assert_eq!(c[0].code.as_deref(), Some("AU")); // known first even with fewer species
         assert_eq!((c[1].code.clone(), c[1].species, c[1].photos, c[1].life_new), (None, 2, 2, 2));
-        let sp = region_species(&cat, None);
+        let sp = region_species(&cat, None, None);
         assert_eq!(sp.iter().map(|s| s.class_id).collect::<Vec<_>>(), vec![101, 102]);
         let o = overview(&cat, 2023);
         assert_eq!(o.countries, 1);

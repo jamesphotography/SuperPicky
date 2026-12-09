@@ -10,10 +10,10 @@ import { BirdThumb, SpeciesBadges, Stars, placeLabel, useRegionNames, useSpecies
 
 const MIN_CARD = 200;
 const GAP = 12;
-const CARD_H = 250;
+const CARD_H = 268;
 
 /** 生涯鸟种: a virtualised wall of cards, one per confirmed species. */
-export function LifeList({ onSpecies }: { onSpecies: (classId: number) => void }) {
+export function LifeList({ onSpecies, active = true }: { onSpecies: (classId: number) => void; active?: boolean }) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const [life, setLife] = useState<LifeEntry[] | null>(null);
@@ -33,7 +33,8 @@ export function LifeList({ onSpecies }: { onSpecies: (classId: number) => void }
     };
   }, []);
 
-  const infos = useSpeciesInfos(useMemo(() => (life ?? []).map((e) => e.classId), [life]), (e) => setError(String(e)));
+  const ids = useMemo(() => (life ?? []).map((e) => e.classId), [life]);
+  const infos = useSpeciesInfos(ids, (e) => setError(String(e)));
   const regions = useRegionNames(
     useMemo(() => (life ?? []).flatMap((e) => [e.firstCountry, e.firstRegion]), [life]),
     (e) => setError(String(e)),
@@ -49,10 +50,22 @@ export function LifeList({ onSpecies }: { onSpecies: (classId: number) => void }
     const el = scrollRef.current;
     if (!el) return;
     setWidth(el.clientWidth);
-    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    // A hidden tab measures 0: keep the last real width.
+    const ro = new ResizeObserver(() => el.clientWidth > 0 && setWidth(el.clientWidth));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  // display:none may drop the scroll offset: remember it while hidden and restore it on return.
+  const savedTop = useRef(0);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (active) el.scrollTop = savedTop.current;
+    return () => {
+      savedTop.current = el.scrollTop;
+    };
+  }, [active]);
 
   const cols = Math.max(1, Math.floor((width + GAP) / (MIN_CARD + GAP)));
   const rowCount = Math.ceil(shown.length / cols);
@@ -67,7 +80,7 @@ export function LifeList({ onSpecies }: { onSpecies: (classId: number) => void }
   for (const r of rows) {
     for (let i = r.index * cols; i < Math.min(shown.length, (r.index + 1) * cols); i++) visibleIds.push(shown[i].bestPhotoId);
   }
-  useThumbsWanted(visibleIds);
+  useThumbsWanted(visibleIds, active);
 
   const sorts: { id: LifeSort; label: string }[] = [
     { id: "number", label: t("stats.life.sortNumber") },
@@ -129,6 +142,9 @@ export function LifeList({ onSpecies }: { onSpecies: (classId: number) => void }
                           {info && <SpeciesBadges info={info} />}
                         </div>
                         <span className="truncate text-sm font-medium">{info ? speciesName(info, lang) : "…"}</span>
+                        <span className="truncate text-xs text-text-tertiary">
+                          {info ? (lang === "en" ? (info.zh ?? "") : info.en) : ""}
+                        </span>
                         <span className="truncate text-xs text-text-secondary">
                           {placeLabel(formatShotDate(e.firstShotAt, lang), e.firstCountry || e.firstRegion ? place : null)}
                         </span>

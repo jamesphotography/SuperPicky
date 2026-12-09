@@ -245,7 +245,7 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
       />
 
       <div className="min-h-0 flex-1">
-        {detail !== null ? (
+        {detail !== null && (
           <SpeciesDetail
             key={detail}
             classId={detail}
@@ -254,15 +254,19 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
             onReset={() => void refresh()}
             blocked={blocked}
           />
-        ) : (
-          <>
-            {tab === "overview" && <OverviewView overview={overview} onSpecies={setDetail} onPending={() => setTab("pending")} />}
-            {tab === "pending" && <PendingTab onChanged={() => void refresh()} blocked={blocked} onKeysActive={setQueueKeys} />}
-            {tab === "life" && <LifeList onSpecies={setDetail} />}
-            {tab === "time" && <TimeStats onSpecies={setDetail} />}
-            {tab === "region" && <RegionStats onSpecies={setDetail} />}
-          </>
         )}
+        {/* The tab stays mounted (hidden) behind the detail, so its state and scroll survive. */}
+        <div className={detail !== null ? "hidden" : "h-full"}>
+          {tab === "overview" && (
+            <OverviewView overview={overview} onSpecies={setDetail} onPending={() => setTab("pending")} active={detail === null} />
+          )}
+          {tab === "pending" && detail === null && (
+            <PendingTab onChanged={() => void refresh()} blocked={blocked} onKeysActive={setQueueKeys} />
+          )}
+          {tab === "life" && <LifeList onSpecies={setDetail} active={detail === null} />}
+          {tab === "time" && <TimeStats onSpecies={setDetail} active={detail === null} />}
+          {tab === "region" && <RegionStats onSpecies={setDetail} active={detail === null} />}
+        </div>
       </div>
     </div>
   );

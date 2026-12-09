@@ -169,8 +169,9 @@ export const statsLifeList = () => invoke<LifeEntry[]>("stats_life_list");
 export const statsYears = () => invoke<number[]>("stats_years");
 export const statsYear = (year: number) => invoke<YearStats>("stats_year", { year });
 export const statsRegions = (parent?: string) => invoke<RegionStat[]>("stats_regions", { parent: parent ?? null });
-export const statsRegionSpecies = (code?: string) =>
-  invoke<SpeciesCount[]>("stats_region_species", { code: code ?? null });
+/** `code` null + `parent` = the unknown-province bucket of that country; both null = unknown country. */
+export const statsRegionSpecies = (code?: string, parent?: string) =>
+  invoke<SpeciesCount[]>("stats_region_species", { code: code ?? null, parent: parent ?? null });
 export const statsSpecies = (classId: number, order: PhotoOrder) =>
   invoke<SpeciesDetail | null>("stats_species", { classId, order });
 

@@ -251,9 +251,10 @@ pub async fn stats_regions(parent: Option<String>, state: State<'_, StatsState>)
 #[tauri::command]
 pub async fn stats_region_species(
     code: Option<String>,
+    parent: Option<String>,
     state: State<'_, StatsState>,
 ) -> Result<Vec<SpeciesCount>, String> {
-    blocking(&state, move |e| Ok(query::region_species(&e.catalog, code.as_deref()))).await
+    blocking(&state, move |e| Ok(query::region_species(&e.catalog, code.as_deref(), parent.as_deref()))).await
 }
 
 #[tauri::command]

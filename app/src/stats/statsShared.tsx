@@ -1,5 +1,5 @@
 // Small pieces shared by the statistics views: species-info cache, thumbnail, badges, stars.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ImageOff, Star } from "lucide-react";
 import clsx from "clsx";
 import {
@@ -20,7 +20,8 @@ const infoCache = new Map<number, SpeciesInfo>();
  */
 export function useSpeciesInfos(classIds: readonly number[], onError?: (e: unknown) => void): Map<number, SpeciesInfo> {
   const [, setTick] = useState(0);
-  const key = [...new Set(classIds)].sort((a, b) => a - b).join(",");
+  // Callers pass a memoized array, so the (potentially 1,500-long) key is built once per change.
+  const key = useMemo(() => [...new Set(classIds)].sort((a, b) => a - b).join(","), [classIds]);
   const errRef = useRef(onError);
   errRef.current = onError;
   useEffect(() => {
@@ -46,7 +47,7 @@ const regionCache = new Map<string, RegionName>();
 /** Names of region codes, one call for the codes not cached yet. */
 export function useRegionNames(codes: readonly (string | null)[], onError?: (e: unknown) => void): Map<string, RegionName> {
   const [, setTick] = useState(0);
-  const key = [...new Set(codes.filter((c): c is string => !!c))].sort().join(",");
+  const key = useMemo(() => [...new Set(codes.filter((c): c is string => !!c))].sort().join(","), [codes]);
   const errRef = useRef(onError);
   errRef.current = onError;
   useEffect(() => {
@@ -68,12 +69,12 @@ export function useRegionNames(codes: readonly (string | null)[], onError?: (e: 
 }
 
 /** Tells the thumbnail workers what is on screen (never sends an empty list). */
-export function useThumbsWanted(ids: readonly number[]) {
+export function useThumbsWanted(ids: readonly number[], active = true) {
   const key = ids.join(",");
   useEffect(() => {
-    if (!key) return;
+    if (!key || !active) return;
     void statsThumbsWanted(key.split(",").map(Number)).catch(() => {});
-  }, [key]);
+  }, [key, active]);
 }
 
 /** A bird thumbnail; no photo or a failed load shows a placeholder. */

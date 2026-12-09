@@ -1,4 +1,6 @@
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ErrorBanner } from "../ui";
 import type { Language } from "../i18n";
 import { formatShotDate, speciesName, type Overview as OverviewData } from "./statsApi";
 import { BirdThumb, useSpeciesInfos, useThumbsWanted } from "./statsShared";
@@ -7,16 +9,20 @@ interface Props {
   overview: OverviewData | null;
   onSpecies: (classId: number) => void;
   onPending: () => void;
+  /** False while the tab is hidden behind the species detail. */
+  active?: boolean;
 }
 
 /** 总览: five number cards, the newest life species and the most photographed species. */
-export function Overview({ overview, onSpecies, onPending }: Props) {
+export function Overview({ overview, onSpecies, onPending, active = true }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const recent = overview?.recentLife ?? [];
   const top = overview?.topSpecies ?? [];
-  const infos = useSpeciesInfos([...recent.map((e) => e.classId), ...top.map((s) => s.classId)]);
-  useThumbsWanted([...recent.map((e) => e.bestPhotoId), ...top.map((s) => s.bestPhotoId)]);
+  const [error, setError] = useState<string | null>(null);
+  const ids = useMemo(() => [...recent.map((e) => e.classId), ...top.map((s) => s.classId)], [recent, top]);
+  const infos = useSpeciesInfos(ids, (e) => setError(String(e)));
+  useThumbsWanted([...recent.map((e) => e.bestPhotoId), ...top.map((s) => s.bestPhotoId)], active);
 
   if (!overview) return <p className="text-sm text-text-secondary">{t("stats.loading")}</p>;
   const cards: { label: string; n: number; onClick?: () => void }[] = [
@@ -33,6 +39,7 @@ export function Overview({ overview, onSpecies, onPending }: Props) {
 
   return (
     <div className="flex flex-col gap-5">
+      {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         {cards.map((c) => {
           const body = (

@@ -21,7 +21,7 @@ const CHART_H = 140;
 const LABEL_H = 20;
 
 /** 时间: pick a year, see new species per month, click a month for its life-new species. */
-export function TimeStats({ onSpecies }: { onSpecies: (classId: number) => void }) {
+export function TimeStats({ onSpecies, active = true }: { onSpecies: (classId: number) => void; active?: boolean }) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const [years, setYears] = useState<number[] | null>(null);
@@ -65,8 +65,9 @@ export function TimeStats({ onSpecies }: { onSpecies: (classId: number) => void 
     () => (year !== null && month !== null ? lifeNewInMonth(life, year, month) : []),
     [life, year, month],
   );
-  const infos = useSpeciesInfos(monthSpecies.map((e) => e.classId), (e) => setError(String(e)));
-  useThumbsWanted(monthSpecies.map((e) => e.bestPhotoId));
+  const monthIds = useMemo(() => monthSpecies.map((e) => e.classId), [monthSpecies]);
+  const infos = useSpeciesInfos(monthIds, (e) => setError(String(e)));
+  useThumbsWanted(monthSpecies.map((e) => e.bestPhotoId), active);
 
   const monthName = (m: number) =>
     new Date(2000, m - 1, 1).toLocaleDateString(i18n.language, { month: lang === "en" ? "short" : "long" });

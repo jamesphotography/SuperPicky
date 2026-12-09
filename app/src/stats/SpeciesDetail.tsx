@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Undo2 } from "lucide-react";
 import clsx from "clsx";
@@ -45,7 +45,8 @@ export function SpeciesDetail({ classId, onBack, onOpenPhoto, onReset, blocked =
   const pending = useRef(new Set<number>());
   const seq = useRef(0);
   const live = useRef(true);
-  const infos = useSpeciesInfos([classId], (e) => setError(String(e)));
+  const idList = useMemo(() => [classId], [classId]);
+  const infos = useSpeciesInfos(idList, (e) => setError(String(e)));
   const info = infos.get(classId);
 
   const load = useCallback(async () => {
@@ -56,7 +57,8 @@ export function SpeciesDetail({ classId, onBack, onOpenPhoto, onReset, blocked =
       setMissing(r === null);
       setDetail(r);
       // Drop selected photos that are gone.
-      setSel((s) => (r ? Sel.prune(s, r.photos) : Sel.EMPTY));
+      // Never select a photo the user did not pick: a vanished active photo clears the selection.
+      setSel((s) => (r && (s.active === null || r.photos.includes(s.active)) ? Sel.prune(s, r.photos) : Sel.EMPTY));
     } catch (e) {
       if (live.current && mine === seq.current) setError(String(e));
     }
@@ -256,6 +258,11 @@ export function SpeciesDetail({ classId, onBack, onOpenPhoto, onReset, blocked =
                   )}
                 >
                   <BirdThumb id={id} className="size-full" />
+                  {st === "missing" && (
+                    <span className="absolute inset-x-0 bottom-0 bg-black/60 px-1 py-0.5 text-center text-[10px] text-white">
+                      {t("stats.detail.originalMissing")}
+                    </span>
+                  )}
                 </div>
               );
             })}

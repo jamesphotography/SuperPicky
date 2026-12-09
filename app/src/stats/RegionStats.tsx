@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight } from "lucide-react";
 import { ErrorBanner } from "../ui";
@@ -20,7 +20,7 @@ type Level =
   | { kind: "species"; code: string | null; parent: string | null };
 
 /** 地区: countries, then states/provinces, then the species seen there. */
-export function RegionStats({ onSpecies }: { onSpecies: (classId: number) => void }) {
+export function RegionStats({ onSpecies, active = true }: { onSpecies: (classId: number) => void; active?: boolean }) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const [level, setLevel] = useState<Level>({ kind: "countries" });
@@ -33,7 +33,7 @@ export function RegionStats({ onSpecies }: { onSpecies: (classId: number) => voi
     setError(null);
     if (level.kind === "species") {
       setSpecies(null);
-      statsRegionSpecies(level.code ?? undefined)
+      statsRegionSpecies(level.code ?? undefined, level.parent ?? undefined)
         .then((r) => !stale && setSpecies(r))
         .catch((e) => !stale && setError(String(e)));
     } else {
@@ -59,8 +59,9 @@ export function RegionStats({ onSpecies }: { onSpecies: (classId: number) => voi
   const names = useRegionNames(codes, (e) => setError(String(e)));
   const label = (code: string | null) => regionLabel(code, names, lang, t("stats.unknownRegion"));
 
-  const infos = useSpeciesInfos((species ?? []).map((s) => s.classId), (e) => setError(String(e)));
-  useThumbsWanted((species ?? []).map((s) => s.bestPhotoId));
+  const speciesIds = useMemo(() => (species ?? []).map((s) => s.classId), [species]);
+  const infos = useSpeciesInfos(speciesIds, (e) => setError(String(e)));
+  useThumbsWanted((species ?? []).map((s) => s.bestPhotoId), active);
 
   const country = level.kind === "states" ? level.country : level.kind === "species" ? level.parent : null;
   const crumbs: { text: string; go: Level | null }[] = [{ text: t("stats.region.all"), go: { kind: "countries" } }];
@@ -76,18 +77,21 @@ export function RegionStats({ onSpecies }: { onSpecies: (classId: number) => voi
   if (level.kind === "species" && level.code === null) crumbs.push({ text: t("stats.unknownRegion"), go: null });
   if (crumbs.length > 0 && crumbs[crumbs.length - 1].go) crumbs[crumbs.length - 1].go = null;
 
+  const pickSeq = useRef(0);
   const pick = (r: RegionStat) => {
+    const mine = ++pickSeq.current;
     if (level.kind === "countries" && r.code !== null) {
       // A country opens its subregions; one without any shows its species instead.
       void statsRegions(r.code)
         .then((subs) =>
+          mine === pickSeq.current &&
           setLevel(
             subs.some((s) => s.code !== null)
               ? { kind: "states", country: r.code as string }
               : { kind: "species", code: r.code, parent: r.code },
           ),
         )
-        .catch((e) => setError(String(e)));
+        .catch((e) => mine === pickSeq.current && setError(String(e)));
     } else {
       setLevel({ kind: "species", code: r.code, parent: level.kind === "states" ? level.country : null });
     }
@@ -101,7 +105,10 @@ export function RegionStats({ onSpecies }: { onSpecies: (classId: number) => voi
           <span key={i} className="flex items-center gap-1">
             {i > 0 && <ChevronRight size={14} className="text-text-tertiary" />}
             {c.go ? (
-              <button type="button" className="text-accent hover:underline" onClick={() => setLevel(c.go as Level)}>
+              <button type="button" className="text-accent hover:underline" onClick={() => {
+                  pickSeq.current++;
+                  setLevel(c.go as Level);
+                }}>
                 {c.text}
               </button>
             ) : (
