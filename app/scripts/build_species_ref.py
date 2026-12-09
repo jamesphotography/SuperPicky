@@ -324,9 +324,8 @@ def build_boundary(src: sqlite3.Connection, dst: sqlite3.Connection) -> None:
     batch: list[tuple] = []
     for region, level, ring_id, is_hole, min_lat, max_lat, min_lon, max_lon, coords_blob in rows:
         decompressed = _decompress_coords(coords_blob)
-        if decompressed is None:
-            continue
-        if len(decompressed) > MAX_COORDS_BYTES:
+        if decompressed is None or len(decompressed) > MAX_COORDS_BYTES:
+            print(f"WARNING: dropped unreadable boundary ring {region} #{ring_id}", file=sys.stderr)
             continue
         area = _shoelace_area(decompressed)
         batch.append(

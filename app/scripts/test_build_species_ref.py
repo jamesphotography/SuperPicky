@@ -91,6 +91,7 @@ class TestReportDbCoverage:
 
         # Collect all distinct bird_species_en values
         species_en_set: set[str] = set()
+        unreadable: list[str] = []
         for rdb_path in report_dbs:
             try:
                 conn = sqlite3.connect(
@@ -105,9 +106,10 @@ class TestReportDbCoverage:
                     if name:
                         species_en_set.add(name.strip().lower())
                 conn.close()
-            except Exception:
-                continue
+            except sqlite3.Error as e:
+                unreadable.append(f"{rdb_path}: {e}")
 
+        assert not unreadable, f"unreadable report.db files: {unreadable}"
         if not species_en_set:
             pytest.skip("No bird_species_en values found in report.db files")
 
