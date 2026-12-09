@@ -5,6 +5,7 @@
 pub mod catalog;
 pub mod confirm;
 pub mod geo;
+pub mod query;
 pub mod refdata;
 pub mod scan;
 #[cfg(test)]
