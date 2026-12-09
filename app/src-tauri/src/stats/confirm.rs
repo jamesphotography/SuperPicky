@@ -44,6 +44,8 @@ pub struct PhotoBrief {
     pub sp_conf: Option<f64>,
     pub is_flying: bool,
     pub present: bool,
+    /// The user's decision: `Some(class)` confirmed, `None` excluded or pending.
+    pub confirmed_class_id: Option<i64>,
 }
 
 #[derive(Deserialize, Debug, Clone, PartialEq)]
@@ -227,6 +229,7 @@ fn most_common_alt(conn: &Connection, sid: i64, kind: &GroupKind) -> rusqlite::R
     conn.query_row(&sql, params![sid, group_key(kind)], |r| r.get(0)).optional()
 }
 
+/// Ninth column: the confirmed class (`NULL AS ...` where there is no confirmation join).
 const BRIEF_COLS: &str = "p.id, p.stem, p.shot_at, p.rating, p.sp_species_en, p.sp_conf, p.is_flying, p.present";
 
 fn brief(r: &rusqlite::Row<'_>) -> rusqlite::Result<PhotoBrief> {
@@ -239,6 +242,7 @@ fn brief(r: &rusqlite::Row<'_>) -> rusqlite::Result<PhotoBrief> {
         sp_conf: r.get(5)?,
         is_flying: r.get::<_, Option<i64>>(6)?.unwrap_or(0) != 0,
         present: r.get::<_, i64>(7)? != 0,
+        confirmed_class_id: r.get(8)?,
     })
 }
 
@@ -247,7 +251,7 @@ pub fn group_photos(cat: &Catalog, group_id: &str) -> Vec<PhotoBrief> {
     let Ok((sid, kind)) = parse_group(group_id) else { return Vec::new() };
     let conn = lock(cat);
     let sql = format!(
-        "SELECT {BRIEF_COLS} FROM sp_photo p
+        "SELECT {BRIEF_COLS}, NULL FROM sp_photo p
          WHERE p.source_db_id = ?1 AND {GROUP_KEY_SQL} = ?2 AND {PENDING_SQL}
          ORDER BY p.shot_at NULLS LAST, p.stem, p.id LIMIT ?3"
     );
@@ -343,7 +347,7 @@ pub fn excluded(cat: &Catalog) -> Vec<PhotoBrief> {
 fn list(cat: &Catalog, cond: &str) -> Vec<PhotoBrief> {
     let conn = lock(cat);
     let sql = format!(
-        "SELECT {BRIEF_COLS} FROM confirmation c JOIN sp_photo p ON p.photo_key = c.photo_key
+        "SELECT {BRIEF_COLS}, c.class_id FROM confirmation c JOIN sp_photo p ON p.photo_key = c.photo_key
          WHERE {cond} ORDER BY p.shot_at NULLS LAST, p.stem, p.id LIMIT ?1"
     );
     let run = || -> rusqlite::Result<Vec<PhotoBrief>> {
@@ -605,6 +609,7 @@ mod tests {
         let changed = changed_since_confirm(&cat);
         assert_eq!(changed.iter().map(|p| p.stem.as_str()).collect::<Vec<_>>(), ["h1"]);
         assert_eq!(changed[0].sp_species_en.as_deref(), Some("Laughing Kookaburra"));
+        assert_eq!(changed[0].confirmed_class_id, Some(101));
         // h1 is not pending again.
         assert!(pending_groups(&cat, None).iter().all(|g| group_photos(&cat, &g.group_id).iter().all(|p| p.stem != "h1")));
     }
