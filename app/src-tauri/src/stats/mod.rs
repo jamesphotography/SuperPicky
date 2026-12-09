@@ -8,5 +8,6 @@ pub mod geo;
 pub mod query;
 pub mod refdata;
 pub mod scan;
+pub mod thumbs;
 #[cfg(test)]
 pub mod testutil;

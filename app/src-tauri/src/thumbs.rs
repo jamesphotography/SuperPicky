@@ -301,11 +301,16 @@ fn make_item(path: &Path, orientation_override: Option<u16>) -> MakeItem {
 }
 
 fn make(path: &Path, orientation_override: Option<u16>) -> Option<Vec<u8>> {
+    make_sized(path, LONG_EDGE, orientation_override)
+}
+
+/// Embedded JPEG → thumbnail with the given long edge.
+pub(crate) fn make_sized(path: &Path, long_edge: u32, orientation_override: Option<u16>) -> Option<Vec<u8>> {
     let raw = bv_preview::RawFile::open(path).ok()?;
-    let src = raw.info().smallest_at_least(LONG_EDGE)?;
+    let src = raw.info().smallest_at_least(long_edge)?;
     let bytes = raw.read(src).ok()?;
     let orientation = orientation_override.or(raw.info().orientation).unwrap_or(1);
-    let th = bv_preview::thumb::make_thumbnail_oriented(&bytes, LONG_EDGE, QUALITY, orientation).ok()?;
+    let th = bv_preview::thumb::make_thumbnail_oriented(&bytes, long_edge, QUALITY, orientation).ok()?;
     Some(th.jpeg)
 }
 
