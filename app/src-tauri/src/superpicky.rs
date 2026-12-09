@@ -2,13 +2,13 @@
 //!
 //! Automatically detects `.superpicky/report.db` in the opened folder, any close
 //! ancestor (e.g. a species subfolder), or across child folders when browsing
-//! recursively (e.g. a year folder `2026/`). Opens strictly read-only, with an
-//! `immutable=1` URI fallback for WAL databases whose `-shm` file is absent.
+//! recursively (e.g. a year folder `2026/`). Opens strictly read-only and
+//! `immutable=1`, so no `-shm`/`-wal` file is ever created.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags, Row};
+use rusqlite::{Connection, Row};
 use serde::Serialize;
 
 const MAX_ANCESTOR_HOPS: usize = 5;
@@ -104,22 +104,6 @@ const WANTED_COLS: &[&str] = &[
     "caption",
 ];
 
-fn encode_sqlite_uri(path: &Path) -> String {
-    let raw = path.to_string_lossy().replace('\\', "/");
-    let mut out = String::with_capacity(raw.len() + 32);
-    out.push_str("file:");
-    for b in raw.bytes() {
-        match b {
-            b'?' => out.push_str("%3F"),
-            b'#' => out.push_str("%23"),
-            b'%' => out.push_str("%25"),
-            _ => out.push(b as char),
-        }
-    }
-    out.push_str("?mode=ro&immutable=1");
-    out
-}
-
 fn read_table(conn: &Connection) -> Option<HashMap<String, SuperPickyRecord>> {
     let _ = conn.busy_timeout(std::time::Duration::from_millis(1500));
 
@@ -191,17 +175,8 @@ fn read_table(conn: &Connection) -> Option<HashMap<String, SuperPickyRecord>> {
 }
 
 fn load_from_db(db_path: &Path) -> Option<HashMap<String, SuperPickyRecord>> {
-    // 1. Try normal read-only open first (sees live WAL writes if SuperPicky is running).
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    if let Ok(conn) = Connection::open_with_flags(db_path, flags)
-        && let Some(map) = read_table(&conn)
-    {
-        return Some(map);
-    }
-    // 2. Fallback to immutable=1 URI for WAL databases without an existing `-shm` file.
-    let uri = encode_sqlite_uri(db_path);
-    let uri_flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn = Connection::open_with_flags(&uri, uri_flags).ok()?;
+    // Immutable: never creates `-shm`/`-wal` files next to the user's database.
+    let conn = crate::stats::scan::open_immutable(db_path).ok()?;
     read_table(&conn)
 }
 
