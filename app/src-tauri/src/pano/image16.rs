@@ -166,6 +166,55 @@ pub fn write_jpeg_proxy(img: &Rgb16, max_long: u32, path: &Path) -> io::Result<(
     Ok((dw as u32, dh as u32))
 }
 
+/// In-memory JPEG of an `Rgba16` (alpha dropped, area-averaged down to `max_long` on the
+/// long side, never upscaled). For preview images handed to the WebView.
+pub fn rgba16_to_jpeg(img: &Rgba16, max_long: u32, quality: u8) -> io::Result<Vec<u8>> {
+    let n = (img.width as u64) * (img.height as u64) * 4;
+    if img.width == 0 || img.height == 0 || n != img.data.len() as u64 {
+        return Err(bad("Rgba16 buffer size does not match its dimensions"));
+    }
+    let (sw, sh) = (img.width as u64, img.height as u64);
+    let long = sw.max(sh);
+    let (dw, dh) = if max_long == 0 || long <= max_long as u64 {
+        (sw, sh)
+    } else {
+        ((sw * max_long as u64 / long).max(1), (sh * max_long as u64 / long).max(1))
+    };
+    let mut px = vec![0u8; (dw * dh * 3) as usize];
+    for dy in 0..dh {
+        let (y0, y1) = (dy * sh / dh, ((dy + 1) * sh / dh).max(dy * sh / dh + 1).min(sh));
+        for dx in 0..dw {
+            let (x0, x1) = (dx * sw / dw, ((dx + 1) * sw / dw).max(dx * sw / dw + 1).min(sw));
+            let mut sum = [0u64; 3];
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let i = ((y * sw + x) * 4) as usize;
+                    sum[0] += img.data[i] as u64;
+                    sum[1] += img.data[i + 1] as u64;
+                    sum[2] += img.data[i + 2] as u64;
+                }
+            }
+            let n = (y1 - y0) * (x1 - x0);
+            let o = ((dy * dw + dx) * 3) as usize;
+            for c in 0..3 {
+                px[o + c] = ((sum[c] / n + 128) / 257).min(255) as u8;
+            }
+        }
+    }
+    let to_io = |e: turbojpeg::Error| io::Error::other(e.to_string());
+    let mut comp = turbojpeg::Compressor::new().map_err(to_io)?;
+    comp.set_quality(quality as i32).map_err(to_io)?;
+    comp.set_subsamp(turbojpeg::Subsamp::Sub2x2).map_err(to_io)?;
+    comp.compress_to_vec(turbojpeg::Image {
+        pixels: px.as_slice(),
+        width: dw as usize,
+        pitch: dw as usize * 3,
+        height: dh as usize,
+        format: turbojpeg::PixelFormat::RGB,
+    })
+    .map_err(to_io)
+}
+
 // ---------------------------------------------------------------- reading
 
 struct Rd<'a> {
