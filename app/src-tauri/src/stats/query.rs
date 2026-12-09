@@ -89,6 +89,8 @@ pub struct SpeciesDetail {
     pub places: usize,
     pub best_rating: Option<i64>,
     pub flying: usize,
+    /// All confirmed photos of the species; `photos` holds at most the first 5,000.
+    pub photo_count: usize,
     pub photos: Vec<i64>,
 }
 
@@ -439,6 +441,7 @@ pub fn species_detail(cat: &Catalog, class_id: i64, order: PhotoOrder) -> Option
         places,
         best_rating: entry.best_rating,
         flying: entry.flying,
+        photo_count: entry.photos,
         photos: run().unwrap_or_default(),
     })
 }
@@ -751,6 +754,7 @@ mod tests {
         assert_eq!(d.first_shot_at.as_deref(), Some("2023-06-01T08:00:00"));
         assert_eq!(d.last_shot_at.as_deref(), Some("2023-06-02T09:00:00"));
         assert_eq!(d.photos, vec![ids[0], ids[1], ids[2], ids[3]]);
+        assert_eq!(d.photo_count, 4);
         assert!(species_detail(&cat, 999, PhotoOrder::Time).is_none());
         let json = serde_json::to_string(&d).unwrap();
         assert!(json.contains("\"classId\":101") && json.contains("\"firstShotAt\""));
