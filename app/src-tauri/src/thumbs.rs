@@ -270,11 +270,34 @@ impl Thumbs {
                     stack = self.disk_ready.wait(stack).unwrap();
                 }
             };
-            match self.disk_lookup(job.key) {
+            match self.guarded_disk_lookup(job.key) {
                 DiskOutcome::Hit(r) | DiskOutcome::Cancelled(r) => job.responder.respond(r),
                 DiskOutcome::Miss => self.push_generate(job),
             }
         }
+    }
+
+    /// `disk_lookup`, with a panic treated as a miss so the request still gets answered.
+    fn guarded_disk_lookup(&self, key: Key) -> DiskOutcome {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.disk_lookup(key))).unwrap_or(DiskOutcome::Miss)
+    }
+
+    /// After the folder's XMP marks have loaded: indices with an orientation override.
+    /// Their memory thumbnails (made, or read from disk, before the override was known)
+    /// are dropped so the grid can ask again with the right key.
+    pub fn refresh_oriented(&self, generation: u64) -> Vec<u32> {
+        let n = {
+            let folder = self.folder.read().unwrap();
+            match folder.as_ref().filter(|f| f.generation == generation) {
+                Some(f) => f.paths.len() as u32,
+                None => return Vec::new(),
+            }
+        };
+        let idxs: Vec<u32> = (0..n).filter(|&i| self.marks.orientation(generation, i as usize).is_some()).collect();
+        for &i in &idxs {
+            self.invalidate(generation, i);
+        }
+        idxs
     }
 
     /// Answers from the disk cache, applying the same staleness and visible-range
@@ -601,6 +624,45 @@ mod tests {
         marks.load(g2).unwrap();
         assert_eq!(t2.orientation(g2, 0), Some(6));
         assert!(matches!(t2.disk_lookup((g2, 0)), DiskOutcome::Miss));
+    }
+
+    #[test]
+    fn loaded_rotation_refreshes_memory_thumbnail() {
+        let Some(nef) = sample_nef() else { return };
+        let d = TempDir::new("thumb-reorient");
+        let st = stamp(&nef);
+        let xmp = d.path().join("rot.xmp");
+        std::fs::write(
+            &xmp,
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:tiff="http://ns.adobe.com/tiff/1.0/" tiff:Orientation="6"/></rdf:RDF></x:xmpmeta>"#,
+        )
+        .unwrap();
+        let marks = Arc::new(crate::marks::Store::default());
+        let t = Thumbs::new(Arc::clone(&marks));
+        t.attach_disk(DiskCache::open_standalone(d.path().join("c"), DISK_CAP).unwrap());
+        let g = t.set_folder(vec![nef.clone(), nef.clone()], vec![st, st], true);
+        marks.set_folder(g, vec![nef.clone(), nef], vec![Some(xmp), None]);
+        // Served before the marks loaded: camera orientation.
+        assert_eq!(t.run((g, 0)).status(), StatusCode::OK);
+        assert!(matches!(t.disk_lookup((g, 0)), DiskOutcome::Hit(_)));
+        marks.load(g).unwrap();
+        assert_eq!(t.refresh_oriented(g), vec![0]);
+        // The stale thumbnail is gone from memory, and the disk key now includes the rotation.
+        assert!(matches!(t.disk_lookup((g, 0)), DiskOutcome::Miss));
+    }
+
+    #[test]
+    fn disk_lookup_panic_falls_back_to_generation() {
+        let d = TempDir::new("thumb-panic");
+        let (t, _m, g) = with_disk(d.path(), vec![PathBuf::from("/nope/a.nef")], vec![(1, 1)], true);
+        t.set_wanted(g, 100, 110);
+        let t2 = Arc::clone(&t);
+        let _ = std::thread::spawn(move || {
+            let _guard = t2.stats.lock().unwrap();
+            panic!("poison stats");
+        })
+        .join();
+        assert!(matches!(t.guarded_disk_lookup((g, 0)), DiskOutcome::Miss));
     }
 
     #[test]

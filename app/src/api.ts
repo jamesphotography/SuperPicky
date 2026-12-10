@@ -77,6 +77,7 @@ export const openFolder = (path: string, recursive: boolean, showHidden: boolean
 export const setThumbDiskCache = (generation: number, enabled: boolean) =>
   invoke<void>("set_thumb_disk_cache", { generation, enabled });
 export const thumbCacheSize = () => invoke<number>("thumb_cache_size");
+export const refreshOriented = (generation: number) => invoke<number[]>("refresh_oriented", { generation });
 export const clearThumbCache = () => invoke<number>("clear_thumb_cache");
 export const purgeThumbCache = (days: number) => invoke<number>("purge_thumb_cache", { days });
 

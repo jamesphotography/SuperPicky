@@ -22,8 +22,9 @@ test("disk cache only below 500 MB/s or when not measured", () => {
   expect(diskCacheForSpeed(undefined)).toBe(true);
 });
 
-test("unmeasured drives use the disk cache", () => {
+test("unmeasured drives use the disk cache, except the system disk", () => {
   registerRoots([node("/", "system"), node("/Volumes/NAS", "network"), node("/Volumes/HDD", "volume")]);
+  expect(thumbDiskCacheFor("/Users/me/Pictures/2026")).toBe(false);
   expect(thumbDiskCacheFor("/Volumes/NAS/2026/a")).toBe(true);
   expect(thumbDiskCacheFor("/Volumes/HDD/a")).toBe(true);
   expect(thumbDiskCacheFor("/Volumes/HDD")).toBe(true);

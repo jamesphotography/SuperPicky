@@ -75,6 +75,17 @@ async fn load_marks(generation: u64, store: State<'_, Arc<marks::Store>>) -> Res
         .map_err(|e| e.to_string())?
 }
 
+/// Call once the folder's marks have loaded: drops thumbnails and previews of entries
+/// whose XMP rotates them (made before the rotation was known); returns those indices.
+#[tauri::command]
+fn refresh_oriented(generation: u64, thumbs: State<'_, Arc<Thumbs>>, previews: State<'_, Arc<Previews>>) -> Vec<u32> {
+    let idxs = thumbs.refresh_oriented(generation);
+    for &i in &idxs {
+        previews.invalidate(generation, i);
+    }
+    idxs
+}
+
 /// Writes one entry's marks to its XMP. Called on every change.
 #[tauri::command]
 async fn save_mark(generation: u64, index: u32, mark: marks::Mark, store: State<'_, Arc<marks::Store>>) -> Result<(), String> {
@@ -1343,6 +1354,7 @@ pub fn run() {
             set_visible,
             thumb_stats,
             set_thumb_disk_cache,
+            refresh_oriented,
             thumb_cache_size,
             clear_thumb_cache,
             purge_thumb_cache,

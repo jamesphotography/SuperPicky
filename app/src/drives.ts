@@ -154,13 +154,17 @@ export function driveRootOf(path: string, roots: FolderNode[] = knownRoots): Fol
 export const diskCacheForSpeed = (mbps: number | undefined): boolean => mbps === undefined || mbps < LIST_SLOW_MBPS;
 
 /**
- * Disk cache choice for a folder: by its drive's last measured speed; unmeasured → cache.
+ * Disk cache choice for a folder: by its drive's last measured speed; unmeasured → cache,
+ * except the system disk.
  * Before the drive roots are known (a folder opened at launch) → no cache, so nothing is
  * written for a fast drive; `useThumbDiskCache` turns it on once the roots arrive.
  */
 export function thumbDiskCacheFor(path: string): boolean {
   const root = driveRootOf(path);
-  return root !== undefined && diskCacheForSpeed(getDrive(root.path).last?.mbps);
+  if (!root) return false;
+  const mbps = getDrive(root.path).last?.mbps;
+  // Not measured yet: the internal disk is fast; network shares and external drives may not be.
+  return mbps === undefined ? root.kind !== "system" : diskCacheForSpeed(mbps);
 }
 
 /** `thumbDiskCacheFor(path)`, re-rendering when drive roots or speeds arrive. */

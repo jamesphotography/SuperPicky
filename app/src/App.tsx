@@ -18,6 +18,7 @@ import {
   openDefault,
   openFolder,
   purgeThumbCache,
+  refreshOriented,
   setThumbDiskCache,
   pathsDeletePermanently,
   photosCopy,
@@ -305,8 +306,14 @@ export default function App() {
           .finally(() => setAeReadyGen(gen));
         const marksStart = performance.now();
         openMarks(opened.generation)
-          .then(() => {
+          .then(async () => {
             setMarksReadyGen(gen);
+            // Thumbnails served before the XMP rotations were known: ask again.
+            const rotated = await refreshOriented(gen).catch(() => [] as number[]);
+            if (rotated.length > 0) {
+              bumpImageVersions(gen, rotated);
+              setRotVersion((v) => v + 1);
+            }
             if (benchMode.current) void report(`marks ${(performance.now() - marksStart).toFixed(0)} ms`);
           })
           .catch((e) => {

@@ -68,9 +68,15 @@ impl DiskCache {
         self.dir.join(&h[..2]).join(format!("{h}.jpg"))
     }
 
-    /// The cached bytes; a missing or empty file is a miss and forgets its row.
+    /// The cached bytes. A missing file, or one that is not a whole JPEG (SOI … EOI,
+    /// e.g. cut short by a crash), is a miss: the file is removed and its row forgotten.
     pub fn get(&self, key: &str) -> Option<Vec<u8>> {
-        match std::fs::read(self.path_of(key)).ok().filter(|b| !b.is_empty()) {
+        let path = self.path_of(key);
+        let read = std::fs::read(&path).ok();
+        if read.as_ref().is_some_and(|b| !is_whole_jpeg(b)) {
+            let _ = std::fs::remove_file(&path);
+        }
+        match read.filter(|b| is_whole_jpeg(b)) {
             Some(bytes) => {
                 let due = {
                     let mut t = self.touched.lock().unwrap_or_else(|e| e.into_inner());
@@ -194,7 +200,7 @@ impl DiskCache {
         for (key, _) in &victims {
             let _ = std::fs::remove_file(self.path_of(key));
         }
-        self.drop_rows(&victims);
+        let _ = self.drop_rows(&victims);
     }
 
     /// Removes every entry; returns the bytes freed.
@@ -236,19 +242,24 @@ impl DiskCache {
                     Err(_) => {}
                 }
             }
-            self.drop_rows(&batch);
+            // Rows that cannot be deleted would be selected again forever: stop instead.
+            self.drop_rows(&batch).map_err(io_err)?;
         }
     }
 
-    fn drop_rows(&self, rows: &[(String, i64)]) {
+    fn drop_rows(&self, rows: &[(String, i64)]) -> rusqlite::Result<()> {
         let sql = format!("DELETE FROM {} WHERE {} = ?1", self.table, self.key_col);
         let mut conn = self.lock();
-        let Ok(tx) = conn.transaction() else { return };
+        let tx = conn.transaction()?;
         for (k, _) in rows {
-            let _ = tx.execute(&sql, [k]);
+            tx.execute(&sql, [k])?;
         }
-        let _ = tx.commit();
+        tx.commit()
     }
+}
+
+fn is_whole_jpeg(b: &[u8]) -> bool {
+    b.len() >= 4 && b.starts_with(&[0xFF, 0xD8]) && b.ends_with(&[0xFF, 0xD9])
 }
 
 fn io_err(e: rusqlite::Error) -> std::io::Error {
@@ -270,7 +281,7 @@ mod tests {
     fn aged(c: &DiskCache, key: &str, bytes: usize, days_ago: i64) {
         let p = c.path_of(key);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(&p, vec![1u8; bytes]).unwrap();
+        std::fs::write(&p, jpg(bytes - 4)).unwrap();
         c.db.conn()
             .lock()
             .unwrap()
@@ -282,22 +293,60 @@ mod tests {
             .unwrap();
     }
 
+    /// A minimal complete JPEG frame: SOI, `n` filler bytes, EOI.
+    fn jpg(n: usize) -> Vec<u8> {
+        let mut v = vec![0xFF, 0xD8];
+        v.extend(std::iter::repeat_n(7u8, n));
+        v.extend([0xFF, 0xD9]);
+        v
+    }
+
+    #[test]
+    fn truncated_jpeg_is_miss() {
+        let (_d, c) = cache(1 << 20);
+        let full = jpg(20);
+        assert!(c.put("t", &full));
+        std::fs::write(c.path_of("t"), &full[..10]).unwrap();
+        assert_eq!(c.get("t"), None);
+        assert!(!c.path_of("t").exists());
+        assert_eq!(c.total_bytes(), 0);
+    }
+
+    #[test]
+    fn clear_stops_when_index_cannot_delete() {
+        let (_d, c) = cache(1 << 20);
+        assert!(c.put("a", &jpg(10)));
+        c.db.conn()
+            .lock()
+            .unwrap()
+            .execute_batch("CREATE TRIGGER no_del BEFORE DELETE ON thumb BEGIN SELECT RAISE(ABORT, 'locked'); END;")
+            .unwrap();
+        let c = Arc::new(c);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let c2 = Arc::clone(&c);
+        std::thread::spawn(move || {
+            let _ = tx.send(c2.clear().is_err());
+        });
+        let errored = rx.recv_timeout(Duration::from_secs(5)).expect("clear() must not loop forever");
+        assert!(errored);
+    }
+
     #[test]
     fn put_then_get() {
         let (_d, c) = cache(1 << 20);
-        assert!(c.put("a", b"xyz"));
-        assert_eq!(c.get("a").as_deref(), Some(&b"xyz"[..]));
-        assert_eq!(c.total_bytes(), 3);
+        assert!(c.put("a", &jpg(3)));
+        assert_eq!(c.get("a"), Some(jpg(3)));
+        assert_eq!(c.total_bytes(), 7);
     }
 
     #[test]
     fn missing_or_empty_file_is_miss() {
         let (_d, c) = cache(1 << 20);
-        assert!(c.put("a", b"xyz"));
+        assert!(c.put("a", &jpg(3)));
         std::fs::remove_file(c.path_of("a")).unwrap();
         assert_eq!(c.get("a"), None);
         assert_eq!(c.total_bytes(), 0);
-        assert!(c.put("b", b"abcd"));
+        assert!(c.put("b", &jpg(4)));
         std::fs::write(c.path_of("b"), b"").unwrap();
         assert_eq!(c.get("b"), None);
         assert_eq!(c.total_bytes(), 0);
@@ -308,7 +357,7 @@ mod tests {
         let (_d, c) = cache(1 << 20);
         let p = c.path_of("u");
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(&p, b"12345").unwrap();
+        std::fs::write(&p, jpg(1)).unwrap();
         assert!(c.get("u").is_some());
         c.flush();
         assert_eq!(c.total_bytes(), 5);
@@ -320,7 +369,7 @@ mod tests {
         for i in 0..9 {
             aged(&c, &format!("k{i}"), 150, 20 - i);
         }
-        assert!(c.put("new", &[7u8; 150]));
+        assert!(c.put("new", &jpg(146)));
         assert!(c.total_bytes() <= 900, "{}", c.total_bytes());
         assert!(c.get("new").is_some());
         assert_eq!(c.get("k0"), None);
@@ -335,7 +384,7 @@ mod tests {
         aged(&c, "c", 150, 1);
         assert!(c.get("a").is_some());
         c.flush();
-        assert!(c.put("d", &[1u8; 150]));
+        assert!(c.put("d", &jpg(146)));
         assert!(c.get("a").is_some());
         assert_eq!(c.get("b"), None);
     }
@@ -343,8 +392,8 @@ mod tests {
     #[test]
     fn clear_frees_all() {
         let (_d, c) = cache(1 << 20);
-        assert!(c.put("a", &[1u8; 100]));
-        assert!(c.put("b", &[1u8; 50]));
+        assert!(c.put("a", &jpg(96)));
+        assert!(c.put("b", &jpg(46)));
         assert_eq!(c.clear().unwrap(), 150);
         assert_eq!(c.total_bytes(), 0);
         assert!(!c.path_of("a").exists() && !c.path_of("b").exists());
