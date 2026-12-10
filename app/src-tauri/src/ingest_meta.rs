@@ -71,7 +71,7 @@ pub fn embed_jpeg(jpg_dst: &Path, meta: Option<&MetaUpdate>, place: Option<&Plac
             Err(e) => return Err(err(format!("rewritten JPEG failed to parse: {e}"))),
         }
         if let Some(t) = mtime {
-            let _ = File::options().write(true).open(tmp).and_then(|f| f.set_modified(t));
+            File::options().write(true).open(tmp).and_then(|f| f.set_modified(t))?;
         }
         Ok(())
     })?;

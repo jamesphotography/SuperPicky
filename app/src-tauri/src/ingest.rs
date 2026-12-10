@@ -720,14 +720,33 @@ pub struct IngestPlan {
     pub total_bytes: u64,
 }
 
-fn is_same_file(src_size: u64, src_mtime_ms: u64, dst: &Path) -> bool {
+/// Largest JPEG compared byte-for-byte when deciding "already imported".
+const MAX_JPEG_COMPARE: u64 = 200 << 20;
+
+/// Same JPEG apart from its XMP packet (metadata is embedded after the copy).
+fn jpeg_same_ignoring_xmp(src: &Path, dst: &Path) -> bool {
+    let small = |p: &Path| fs::metadata(p).is_ok_and(|m| m.len() <= MAX_JPEG_COMPARE);
+    if !small(src) || !small(dst) {
+        return false;
+    }
+    let (Ok(a), Ok(b)) = (fs::read(src), fs::read(dst)) else { return false };
+    match (bv_xmp::without_xmp(&a), bv_xmp::without_xmp(&b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn is_same_file(src: &Path, src_size: u64, src_mtime_ms: u64, dst: &Path) -> bool {
     let Ok(meta) = fs::metadata(dst) else { return false };
+    if !meta.is_file() || mtime_ms(&meta).abs_diff(src_mtime_ms) > 2_000 {
+        return false;
+    }
+    if meta.len() == src_size {
+        return true;
+    }
     // JPEGs get metadata embedded after the copy, which changes their size:
-    // for them the mtime (preserved by the embed) is the identity.
-    let is_jpeg = ext_is(dst, "jpg") || ext_is(dst, "jpeg");
-    meta.is_file()
-        && (is_jpeg || meta.len() == src_size)
-        && mtime_ms(&meta).abs_diff(src_mtime_ms) <= 2_000
+    // equal once the XMP segment is ignored.
+    (ext_is(dst, "jpg") || ext_is(dst, "jpeg")) && jpeg_same_ignoring_xmp(src, dst)
 }
 
 fn suffixed_name(primary_name: &str, file_name: &str, suffix: Option<u32>) -> String {
@@ -811,7 +830,7 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
 
         // Dedupe against existing destination file or identical file from another card (backup slot).
         if opts.skip_existing {
-            if is_same_file(f.size, f.mtime_ms, &base_dst) {
+            if is_same_file(&f.path, f.size, f.mtime_ms, &base_dst) {
                 plan.skipped_existing += 1;
                 continue;
             }
@@ -840,7 +859,25 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
 
         // Choose None (original name) or smallest k >= 2 such that no file in the unit collides.
         let mut chosen: Option<u32> = None;
+        let sidecar_kind = !is_video
+            && !ext_is(Path::new(&f.file_name), "jpg")
+            && !ext_is(Path::new(&f.file_name), "jpeg");
         let collides = |suffix: Option<u32>, reserved: &HashSet<PathBuf>| -> bool {
+            if sidecar_kind {
+                // A destination .xmp that is not one of this unit's own card
+                // companions belongs to another photo: never merge into it.
+                let target = suffixed_name(&f.file_name, &f.file_name, suffix);
+                let xmp_name = Path::new(&target).with_extension("xmp");
+                let own = src_list.iter().any(|(_, n, _)| {
+                    suffixed_name(&f.file_name, n, suffix).eq_ignore_ascii_case(&xmp_name.to_string_lossy())
+                });
+                if !own
+                    && (primary_dir.join(&xmp_name).exists()
+                        || backup_dir.as_ref().is_some_and(|b| b.join(&xmp_name).exists()))
+                {
+                    return true;
+                }
+            }
             src_list.iter().any(|(_, fname, _)| {
                 let target_name = suffixed_name(&f.file_name, fname, suffix);
                 let p_dst = primary_dir.join(&target_name);
@@ -1111,11 +1148,11 @@ fn write_unit_meta(unit: &PlannedUnit, opts: &IngestOptions, report: &mut Ingest
     let day_place = opts.places.get(&unit.date);
     let place = if unit.gps == GpsState::Missing { day_place } else { None };
     let meta = opts.meta.as_ref().map(|m| m.with_year(unit.date.get(..4).unwrap_or("")));
-    if meta.is_none() && place.is_none() {
-        return;
-    }
     if unit.gps == GpsState::Unknown && day_place.is_some() {
         report.gps_unknown += 1;
+    }
+    if meta.is_none() && place.is_none() {
+        return;
     }
     for (i, (_, primary_dst, backup_dst)) in unit.files.iter().enumerate() {
         let is_jpeg = ext_is(primary_dst, "jpg") || ext_is(primary_dst, "jpeg");
@@ -2126,6 +2163,62 @@ mod tests {
         assert_eq!(r2.skipped_existing, 2, "{:?}", r2.failed);
         assert_eq!(r2.imported, 0);
         assert!(!d.join("K_1-2.NEF").exists() && !d.join("K_1-2.JPG").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn unknown_counted_without_meta() {
+        let dir = tmp("meta-unk-nometa");
+        let card = card_with(&dir, "IMG_1.CR3", b"garbage garbage garbage");
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, false);
+        opts.meta = None;
+        let r = run_meta(&card, &mut opts, true);
+        assert_eq!(r.imported, 1);
+        assert_eq!(r.gps_unknown, 1);
+        assert_eq!(r.meta_written, 0);
+        assert!(!d.join("IMG_1.xmp").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn foreign_dest_xmp_forces_suffix() {
+        let dir = tmp("meta-foreign");
+        let card = card_with(&dir, "DSC_0002.NEF", b"new nef bytes");
+        let d = dir.join("d");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("DSC_0002.xmp"), b"<foreign/>").unwrap();
+        let mut opts = meta_opts(&d, None, false);
+        let r = run_meta(&card, &mut opts, false);
+        assert_eq!(r.imported, 1, "{:?}", r.failed);
+        assert!(d.join("DSC_0002-2.NEF").exists());
+        assert!(!d.join("DSC_0002.NEF").exists());
+        assert!(fs::read_to_string(d.join("DSC_0002-2.xmp")).unwrap().contains("dc:creator"));
+        assert_eq!(fs::read(d.join("DSC_0002.xmp")).unwrap(), b"<foreign/>");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn different_jpg_same_name_mtime_is_imported() {
+        let a = samples_dir().join("xmp-test/_Z9W2376.jpg");
+        let b = samples_dir().join("xmp-test/dxo/_Z9W1453.JPG");
+        if !a.exists() || !b.exists() {
+            return;
+        }
+        let dir = tmp("meta-diffjpg");
+        let card = card_with(&dir, "J_1.JPG", &fs::read(&a).unwrap());
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, false);
+        assert_eq!(run_meta(&card, &mut opts, false).imported, 1);
+        // Another photo with the same name and mtime, different image data.
+        let src = dir.join("card/DCIM/100TEST/J_1.JPG");
+        let mtime = fs::metadata(d.join("J_1.JPG")).unwrap().modified().unwrap();
+        fs::write(&src, fs::read(&b).unwrap()).unwrap();
+        File::options().write(true).open(&src).unwrap().set_modified(mtime).unwrap();
+        let r2 = run_meta(&card, &mut opts, false);
+        assert_eq!(r2.skipped_existing, 0);
+        assert_eq!(r2.imported, 1);
+        assert!(d.join("J_1-2.JPG").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 }
