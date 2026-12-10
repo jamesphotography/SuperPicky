@@ -3,6 +3,7 @@ import {
   filterLifeList,
   lifeNewInMonth,
   monthBars,
+  recordPlaceLabel,
   regionLabel,
   sortLifeList,
 } from "./statsView";
@@ -122,5 +123,23 @@ describe("regionLabel", () => {
     expect(regionLabel("CN", names, "en", "未知")).toBe("China");
     expect(regionLabel("XX", names, "en", "未知")).toBe("XX");
     expect(regionLabel(null, names, "en", "未知")).toBe("未知");
+  });
+});
+
+describe("recordPlaceLabel", () => {
+  const names = new Map([
+    ["AU", { code: "AU", nameEn: "Australia", nameZh: "澳大利亚" }],
+    ["AU-VIC", { code: "AU-VIC", nameEn: "Victoria", nameZh: "维多利亚" }],
+  ]);
+  it("joins country and region", () => {
+    expect(recordPlaceLabel("AU", "AU-VIC", names, "zh-CN", "未知")).toBe("澳大利亚 · 维多利亚");
+    expect(recordPlaceLabel("AU", "AU-VIC", names, "en", "未知")).toBe("Australia · Victoria");
+  });
+  it("shows only the country when there is no region", () => {
+    expect(recordPlaceLabel("AU", null, names, "en", "未知")).toBe("Australia");
+  });
+  it("falls back to codes and to the unknown label", () => {
+    expect(recordPlaceLabel("XX", null, names, "en", "未知")).toBe("XX");
+    expect(recordPlaceLabel(null, null, names, "en", "未知")).toBe("未知");
   });
 });

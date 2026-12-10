@@ -1,9 +1,11 @@
 //! Birdsville's own statistics database (`birdstats.sqlite`) and photo identity.
 //!
-//! SuperPicky suggestions (`sp_photo`) are rewritten by every scan; the
-//! user's decisions (`confirmation`) are keyed by `photo_key`, which survives
-//! SuperPicky moving a photo into another species subfolder, and are never
-//! written by a scan.
+//! SuperPicky suggestions (`sp_photo`) are rewritten by every scan. The user's
+//! decisions are never written by a scan: `species_decision` (accepted/rejected per
+//! SuperPicky species key), `photo_reassign` (「改为」, per `photo_key`, which survives
+//! SuperPicky moving a photo into another species subfolder; the only table a scan
+//! touches, to re-key it) and `record_override` (fixes per species/day/place).
+//! The v3 `confirmation` table is dropped on upgrade (after a backup).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -11,7 +13,7 @@ use std::sync::{Mutex, OnceLock};
 
 use rusqlite::{Connection, OpenFlags};
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 4;
 
 const SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS root(
@@ -30,15 +32,35 @@ CREATE TABLE IF NOT EXISTS sp_photo(
     head_sharp REAL, aesthetic REAL,
     lat REAL, lon REAL, country TEXT, region TEXT, camera TEXT, lens TEXT, focal_mm REAL,
     present INTEGER NOT NULL DEFAULT 1, UNIQUE(volume_key, path_rel));
-CREATE TABLE IF NOT EXISTS confirmation(
-    photo_key TEXT PRIMARY KEY, class_id INTEGER, source TEXT NOT NULL,
-    sp_species_en_at_confirm TEXT, confirmed_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS thumb_cache(
     photo_key TEXT PRIMARY KEY, bytes INTEGER NOT NULL, last_used TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_sp_photo_source ON sp_photo(source_db_id);
 CREATE INDEX IF NOT EXISTS idx_sp_photo_class ON sp_photo(sp_class_id);
 CREATE INDEX IF NOT EXISTS idx_sp_photo_shot ON sp_photo(shot_at);
+";
+
+/// v1-only: dropped again in v4 (kept so old databases upgrade step by step).
+const CONFIRMATION_V1_SQL: &str = "
+CREATE TABLE IF NOT EXISTS confirmation(
+    photo_key TEXT PRIMARY KEY, class_id INTEGER, source TEXT NOT NULL,
+    sp_species_en_at_confirm TEXT, confirmed_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_confirmation_class ON confirmation(class_id);
+";
+
+const SCHEMA_V4_SQL: &str = "
+CREATE TABLE species_decision(
+    sp_key TEXT PRIMARY KEY, decision TEXT NOT NULL CHECK(decision IN ('accepted','rejected')),
+    decided_at TEXT NOT NULL);
+CREATE TABLE photo_reassign(
+    photo_key TEXT PRIMARY KEY, sp_key TEXT NOT NULL, target_class_id INTEGER NOT NULL,
+    decided_at TEXT NOT NULL);
+CREATE INDEX idx_photo_reassign_target ON photo_reassign(target_class_id);
+CREATE TABLE record_override(
+    class_id INTEGER NOT NULL, day TEXT NOT NULL, place TEXT NOT NULL,
+    action TEXT NOT NULL CHECK(action IN ('excluded','reassigned')),
+    target_class_id INTEGER, decided_at TEXT NOT NULL,
+    PRIMARY KEY(class_id, day, place));
+DROP TABLE IF EXISTS confirmation;
 ";
 
 /// The `species_ref.sqlite` tables (see Task 1 of the plan). Used to give an
@@ -79,7 +101,7 @@ impl Catalog {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         attach_ref(&conn, ref_path)?;
-        migrate(&conn)?;
+        migrate(&conn, Some(db_path))?;
         Ok(Catalog { conn: Mutex::new(conn) })
     }
 
@@ -90,7 +112,7 @@ impl Catalog {
         conn.execute_batch("ATTACH DATABASE ':memory:' AS ref").expect("attach");
         create_ref_schema(&conn, "ref").expect("ref schema");
         super::refdata::create_fixture(&conn, "ref");
-        migrate(&conn).expect("migrate");
+        migrate(&conn, None).expect("migrate");
         Catalog { conn: Mutex::new(conn) }
     }
 }
@@ -111,7 +133,7 @@ fn attach_ref(conn: &Connection, ref_path: &Path) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+fn migrate(conn: &Connection, db_path: Option<&Path>) -> rusqlite::Result<()> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
     let version: i64 = conn.query_row("PRAGMA main.user_version", [], |r| r.get(0))?;
     if version > SCHEMA_VERSION {
@@ -122,13 +144,49 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         ));
     }
     if version < 1 {
-        conn.execute_batch(&format!("BEGIN; {SCHEMA_SQL} PRAGMA main.user_version = 1; COMMIT;"))?;
+        conn.execute_batch(&format!("BEGIN; {SCHEMA_SQL} {CONFIRMATION_V1_SQL} PRAGMA main.user_version = 1; COMMIT;"))?;
     }
     if version < 2 {
         // The volume identity a root was last scanned under (`uuid:`/`net:`/`path:`).
         conn.execute_batch("BEGIN; ALTER TABLE root ADD COLUMN volume_key TEXT; PRAGMA main.user_version = 2; COMMIT;")?;
     }
-    // Future versions: `if version < 3 { … }` steps, each in its own transaction.
+    if version < 3 {
+        // bbox: the bird's box ("x,y,w,h", upright frame) from SuperPicky's `bird_bbox`, or read
+        // back from its yolo_debug image (`yolo_rel`, volume-relative). file_missing: the
+        // original was gone at the last scan of its (online) volume; such photos are left out
+        // everywhere. Clearing the fingerprints re-imports every database once to fill the
+        // new columns; thumbnails become bird crops, so the old cache rows go.
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE sp_photo ADD COLUMN bbox TEXT;
+             ALTER TABLE sp_photo ADD COLUMN yolo_rel TEXT;
+             ALTER TABLE sp_photo ADD COLUMN file_missing INTEGER NOT NULL DEFAULT 0;
+             UPDATE source_db SET db_mtime = NULL;
+             DELETE FROM thumb_cache;
+             PRAGMA main.user_version = 3;
+             COMMIT;",
+        )?;
+    }
+    if version < 4 {
+        // Species decisions replace per-photo confirmations. Upgrading an existing database
+        // first keeps a copy of it (once per day), since `confirmation` is dropped.
+        if let (true, Some(path)) = (version >= 1, db_path) {
+            backup_v3(conn, path)?;
+        }
+        conn.execute_batch(&format!("BEGIN; {SCHEMA_V4_SQL} PRAGMA main.user_version = 4; COMMIT;"))?;
+    }
+    Ok(())
+}
+
+/// `VACUUM INTO` `backup-v3-<date>.sqlite` beside the database; skipped if it already exists.
+fn backup_v3(conn: &Connection, db_path: &Path) -> rusqlite::Result<()> {
+    let day: String = conn.query_row("SELECT date('now')", [], |r| r.get(0))?;
+    let dir = db_path.parent().unwrap_or_else(|| Path::new("."));
+    let target = dir.join(format!("backup-v3-{day}.sqlite"));
+    if target.exists() {
+        return Ok(());
+    }
+    conn.execute("VACUUM INTO ?1", [target.to_string_lossy().as_ref()])?;
     Ok(())
 }
 
@@ -415,7 +473,7 @@ mod tests {
             let cat = Catalog::open(&db, &missing_ref).unwrap();
             let conn = cat.conn.lock().unwrap();
             let v: i64 = conn.query_row("PRAGMA main.user_version", [], |r| r.get(0)).unwrap();
-            assert_eq!(v, 2);
+            assert_eq!(v, SCHEMA_VERSION);
             // Missing reference file → empty but queryable `ref`.
             let n: i64 = conn.query_row("SELECT count(*) FROM ref.species", [], |r| r.get(0)).unwrap();
             assert_eq!(n, 0);
@@ -547,28 +605,102 @@ mod tests {
     }
 
     #[test]
-    fn fresh_db_is_v2() {
+    fn fresh_db_is_current() {
         let cat = Catalog::open_test();
         let conn = cat.conn.lock().unwrap();
-        assert_eq!(conn.query_row("PRAGMA main.user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        assert_eq!(conn.query_row("PRAGMA main.user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 4);
         conn.execute("INSERT INTO root(path, added_at, volume_key) VALUES ('/a','x','uuid:1')", []).unwrap();
+        conn.query_row("SELECT bbox, yolo_rel, file_missing FROM sp_photo", [], |_| Ok(())).ok();
     }
 
     #[test]
-    fn migrates_v1_to_v2_keeping_data() {
+    fn migrates_v1_to_current_keeping_data() {
         let tmp = TempDir::new("mig");
         let db = tmp.path().join("birdstats.sqlite");
         {
             let c = Connection::open(&db).unwrap();
-            c.execute_batch(&format!("{SCHEMA_SQL} PRAGMA main.user_version = 1;")).unwrap();
+            c.execute_batch(&format!("{SCHEMA_SQL} {CONFIRMATION_V1_SQL} PRAGMA main.user_version = 1;")).unwrap();
             c.execute("INSERT INTO root(path, added_at) VALUES ('/old','2026-01-01')", []).unwrap();
+            c.execute(
+                "INSERT INTO source_db(volume_key, dir_rel, db_mtime, status) VALUES ('uuid:1', 'a', 123, 'ok')",
+                [],
+            )
+            .unwrap();
+            c.execute("INSERT INTO thumb_cache(photo_key, bytes, last_used) VALUES ('k', 10, 'x')", []).unwrap();
         }
         let cat = Catalog::open(&db, &tmp.path().join("nope.sqlite")).unwrap();
         let conn = cat.conn.lock().unwrap();
-        assert_eq!(conn.query_row("PRAGMA main.user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        assert_eq!(conn.query_row("PRAGMA main.user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 4);
         let (p, k): (String, Option<String>) =
             conn.query_row("SELECT path, volume_key FROM root", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((p.as_str(), k), ("/old", None));
+        // v3: every database is re-imported once; whole-frame thumbnails are dropped.
+        let m: Option<i64> = conn.query_row("SELECT db_mtime FROM source_db", [], |r| r.get(0)).unwrap();
+        assert_eq!(m, None);
+        assert_eq!(conn.query_row("SELECT count(*) FROM thumb_cache", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    fn table_exists(conn: &Connection, name: &str) -> bool {
+        conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1", [name], |r| r.get::<_, i64>(0))
+            .unwrap()
+            > 0
+    }
+
+    #[test]
+    fn fresh_db_is_v4() {
+        let tmp = TempDir::new("fresh4");
+        let db = tmp.path().join("birdstats.sqlite");
+        let cat = Catalog::open(&db, &tmp.path().join("nope.sqlite")).unwrap();
+        let conn = cat.conn.lock().unwrap();
+        assert_eq!(conn.query_row("PRAGMA main.user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 4);
+        for t in ["species_decision", "photo_reassign", "record_override"] {
+            assert!(table_exists(&conn, t), "{t}");
+        }
+        assert!(!table_exists(&conn, "confirmation"));
+        let backups = std::fs::read_dir(tmp.path()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("backup-v3-")).count();
+        assert_eq!(backups, 0);
+    }
+
+    #[test]
+    fn v3_upgrade_backs_up_once() {
+        let tmp = TempDir::new("v3up");
+        let db = tmp.path().join("birdstats.sqlite");
+        {
+            let c = Connection::open(&db).unwrap();
+            c.execute_batch(&format!(
+                "{SCHEMA_SQL} {CONFIRMATION_V1_SQL}
+                 ALTER TABLE root ADD COLUMN volume_key TEXT;
+                 ALTER TABLE sp_photo ADD COLUMN bbox TEXT;
+                 ALTER TABLE sp_photo ADD COLUMN yolo_rel TEXT;
+                 ALTER TABLE sp_photo ADD COLUMN file_missing INTEGER NOT NULL DEFAULT 0;
+                 PRAGMA main.user_version = 3;"
+            ))
+            .unwrap();
+            c.execute("INSERT INTO source_db(id, volume_key, dir_rel, status) VALUES (1,'uuid:1','a','ok')", []).unwrap();
+            c.execute(
+                "INSERT INTO sp_photo(photo_key, source_db_id, volume_key, path_rel, stem, has_bird) VALUES ('pk',1,'uuid:1','a/x.nef','x',1)",
+                [],
+            )
+            .unwrap();
+            c.execute("INSERT INTO confirmation(photo_key, class_id, source, confirmed_at) VALUES ('pk',5,'user','2026-01-01')", []).unwrap();
+        }
+        let backups = |dir: &Path| -> Vec<PathBuf> {
+            std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("backup-v3-") && p.extension().is_some_and(|e| e == "sqlite"))
+                .collect()
+        };
+        for _ in 0..2 {
+            let cat = Catalog::open(&db, &tmp.path().join("nope.sqlite")).unwrap();
+            let conn = cat.conn.lock().unwrap();
+            assert_eq!(conn.query_row("SELECT count(*) FROM sp_photo", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+            assert!(!table_exists(&conn, "confirmation"));
+            assert!(table_exists(&conn, "record_override"));
+            assert_eq!(backups(tmp.path()).len(), 1);
+        }
+        let b = Connection::open(&backups(tmp.path())[0]).unwrap();
+        assert_eq!(b.query_row("SELECT count(*) FROM confirmation", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
     }
 
     #[test]

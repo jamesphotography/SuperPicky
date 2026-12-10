@@ -9,7 +9,7 @@ import { Kbd } from "./ui";
  * that do not fit are cut off at the right. Can be turned off in settings.
  */
 
-export type View = "stats" | "statsPending" | "statsPendingSel" | "empty" | "grid" | "loupe" | "compare";
+export type View = "stats" | "statsNew" | "empty" | "grid" | "loupe" | "compare";
 
 const MOD = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl+";
 
@@ -29,20 +29,12 @@ const MARKS: Item[] = [
 
 const ITEMS: Record<View, Item[]> = {
   stats: [[["Esc"], "backToBrowser"]],
-  statsPending: [
-    [["↑", "↓"], "queueMove"],
-    [["Enter"], "queueConfirm"],
+  statsNew: [
+    [["←", "→", "↑", "↓"], "queueMove"],
+    [["Enter"], "queueYes"],
     [["R"], "queueReassign"],
-    [["X"], "queueExclude"],
+    [["X"], "queueReject"],
     [["Space"], "queueExpand"],
-    [["Esc"], "queueBack"],
-  ],
-  // Photos selected in the expanded group: the decision keys act on them.
-  statsPendingSel: [
-    [["↑", "↓"], "queueMove"],
-    [["Enter"], "queueConfirmSel"],
-    [["R"], "queueReassignSel"],
-    [["X"], "queueExcludeSel"],
     [["Esc"], "queueBack"],
   ],
   empty: [

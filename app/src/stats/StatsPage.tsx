@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
-import { FolderPlus, Play, Square, Trash2, X } from "lucide-react";
+import { ArrowRight, CheckCircle2, FolderPlus, Play, Square, Trash2, X } from "lucide-react";
 import clsx from "clsx";
 import { formatBytes } from "../ingest";
 import { Button, ErrorBanner, IconButton, SegmentedControl } from "../ui";
 import { Overview as OverviewView } from "./Overview";
-import { PendingTab } from "./PendingTab";
+import { NewSpeciesTab } from "./NewSpeciesTab";
 import { LifeList } from "./LifeList";
 import { TimeStats } from "./TimeStats";
 import { RegionStats } from "./RegionStats";
@@ -31,14 +31,14 @@ import {
   statsErrorText,
 } from "./statsApi";
 
-type Tab = "overview" | "pending" | "life" | "time" | "region";
+type Tab = "overview" | "new" | "life" | "time" | "region";
 
 interface Props {
   /** Open a photo in the browser: its folder and file name. */
   onOpenPhoto: (folder: string, fileName: string) => void;
   onClose: () => void;
-  /** Tells the app whether the pending queue is showing (the shortcut bar follows). */
-  onPendingTab?: (on: boolean, selection: boolean) => void;
+  /** Tells the app whether the 新鸟种 tab is showing (the shortcut bar follows). */
+  onNewTab?: (on: boolean) => void;
   /** An app dialog is open over the page. */
   blocked?: boolean;
 }
@@ -52,7 +52,7 @@ function hasNotice(r: ScanReport | null): r is ScanReport {
 }
 
 /** The bird statistics page: library roots, scanning and the tabs. */
-export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props) {
+export function StatsPage({ onOpenPhoto, onClose, onNewTab, blocked }: Props) {
   const { t, i18n } = useTranslation();
   const [tab, setTab] = useState<Tab>("overview");
   const [roots, setRoots] = useState<RootInfo[]>([]);
@@ -61,8 +61,6 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [report, setReport] = useState<ScanReport | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [queueKeys, setQueueKeys] = useState(true);
-  const [queueSel, setQueueSel] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [sources, setSources] = useState<MetaEntry[] | null>(null);
   const [cacheMsg, setCacheMsg] = useState<string | null>(null);
@@ -72,9 +70,9 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
   const live = useRef(true);
 
   useEffect(() => {
-    onPendingTab?.(tab === "pending" && queueKeys && detail === null, queueSel);
-    return () => onPendingTab?.(false, false);
-  }, [tab, queueKeys, queueSel, detail, onPendingTab]);
+    onNewTab?.(tab === "new" && detail === null);
+    return () => onNewTab?.(false);
+  }, [tab, detail, onNewTab]);
 
   const toggleSources = () => {
     setSourcesOpen((o) => !o);
@@ -186,10 +184,10 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
     .sort()
     .pop();
 
-  const pending = overview?.pending ?? 0;
+  const newCount = overview?.newSpecies ?? 0;
   const tabs: { id: Tab; label: string }[] = [
     { id: "overview", label: t("stats.tabs.overview") },
-    { id: "pending", label: `${t("stats.tabs.pending")} (${pending.toLocaleString()})` },
+    { id: "new", label: `${t("stats.tabs.new")} (${newCount.toLocaleString()})` },
     { id: "life", label: t("stats.tabs.life") },
     { id: "time", label: t("stats.tabs.time") },
     { id: "region", label: t("stats.tabs.region") },
@@ -260,6 +258,39 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
       </section>
 
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+      {report && !scanning && (
+        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-pick/15 px-3 py-2 text-sm">
+          <CheckCircle2 size={15} className="shrink-0 text-pick" />
+          <span className="font-medium">
+            {report.newSpeciesAdded > 0
+              ? t("stats.report.found", { count: report.newSpeciesAdded })
+              : t("stats.report.nothingNew")}
+          </span>
+          {report.filesMissing > 0 && (
+            <span className="text-text-secondary">{t("stats.report.filesMissing", { count: report.filesMissing })}</span>
+          )}
+          {report.newSpeciesAdded > 0 && tab !== "new" && (
+            <Button
+              size="sm"
+              variant="primary"
+              icon={ArrowRight}
+              onClick={() => {
+                setDetail(null);
+                setTab("new");
+              }}
+            >
+              {t("stats.report.goConfirm")}
+            </Button>
+          )}
+          <IconButton
+            className="ml-auto"
+            icon={X}
+            size="sm"
+            label={t("stats.close")}
+            onClick={() => setReport(null)}
+          />
+        </div>
+      )}
       {hasNotice(report) && (
         <ErrorBanner compact onDismiss={() => setReport(null)} copyText={[...report.busy, ...report.unreadable, ...report.offlineRoots].join("\n")}>
           <ul className="flex flex-col gap-0.5">
@@ -292,25 +323,17 @@ export function StatsPage({ onOpenPhoto, onClose, onPendingTab, blocked }: Props
             classId={detail}
             onBack={() => setDetail(null)}
             onOpenPhoto={onOpenPhoto}
-            onReset={dataChanged}
+            onChanged={dataChanged}
             blocked={blocked}
           />
         )}
         {/* The tab stays mounted (hidden) behind the detail, so its state and scroll survive. */}
         <div className={detail !== null ? "hidden" : "h-full"}>
           {tab === "overview" && (
-            <OverviewView overview={overview} onSpecies={setDetail} onPending={() => setTab("pending")} active={detail === null} />
+            <OverviewView overview={overview} onSpecies={setDetail} onNewSpecies={() => setTab("new")} active={detail === null} />
           )}
-          {tab === "pending" && detail === null && (
-            <PendingTab
-              onChanged={dataChanged}
-              blocked={blocked}
-              dataVersion={dataVersion}
-              onKeysActive={(on, selection) => {
-                setQueueKeys(on);
-                setQueueSel(selection);
-              }}
-            />
+          {tab === "new" && detail === null && (
+            <NewSpeciesTab onChanged={dataChanged} blocked={blocked} dataVersion={dataVersion} />
           )}
           {tab === "life" && <LifeList onSpecies={setDetail} active={detail === null} dataVersion={dataVersion} />}
           {tab === "time" && <TimeStats onSpecies={setDetail} active={detail === null} dataVersion={dataVersion} />}

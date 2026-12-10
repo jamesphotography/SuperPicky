@@ -1,20 +1,20 @@
-//! Statistics over confirmed photos: overview, life list, year birds, months,
+//! Statistics over counted photos: overview, life list, year birds, months,
 //! regions and single-species detail.
 //!
-//! A photo counts when `confirmation.class_id IS NOT NULL`; the species is
-//! the confirmation's class, never SuperPicky's suggestion. Photos whose file
-//! is gone (`present = 0`) still count. Every query returns empty/default
+//! Which photos count, and as which species, is `counted::counted_cte`: the species is
+//! the user's decision, never SuperPicky's suggestion alone. Photos dropped from
+//! SuperPicky's database (`present = 0`) and photos whose original file is gone
+//! (`file_missing = 1`) do not count. Every query returns empty/default
 //! values on SQL errors rather than panicking.
 
 use std::collections::HashMap;
 
 use rusqlite::{Connection, params_from_iter};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::catalog::Catalog;
-use super::confirm::pending_count;
-
-const MAX_DETAIL_PHOTOS: usize = 5_000;
+use super::confirm::new_species_count;
+use super::counted::counted_cte;
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -23,7 +23,8 @@ pub struct Overview {
     pub species: usize,
     pub countries: usize,
     pub this_year_species: usize,
-    pub pending: usize,
+    /// SuperPicky species waiting for a decision.
+    pub new_species: usize,
     pub recent_life: Vec<LifeEntry>,
     pub top_species: Vec<SpeciesCount>,
 }
@@ -89,20 +90,12 @@ pub struct SpeciesDetail {
     pub places: usize,
     pub best_rating: Option<i64>,
     pub flying: usize,
-    /// All confirmed photos of the species; `photos` holds at most the first 5,000.
+    /// All counted photos of the species.
     pub photo_count: usize,
-    pub photos: Vec<i64>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum PhotoOrder {
-    Time,
-    Rating,
 }
 
 /// Best photo first: rating, aesthetic, head sharpness, then earliest, then id.
-const BEST_ORDER: &str = "rating DESC NULLS LAST, aesthetic DESC NULLS LAST, head_sharp DESC NULLS LAST, \
+pub(crate) const BEST_ORDER: &str = "rating DESC NULLS LAST, aesthetic DESC NULLS LAST, head_sharp DESC NULLS LAST, \
                           shot_at ASC NULLS LAST, id ASC";
 
 fn lock(cat: &Catalog) -> std::sync::MutexGuard<'_, Connection> {
@@ -111,17 +104,6 @@ fn lock(cat: &Catalog) -> std::sync::MutexGuard<'_, Connection> {
 
 fn count(n: i64) -> usize {
     usize::try_from(n).unwrap_or(0)
-}
-
-/// CTE `conf`: confirmed photos, optionally narrowed by `filter` (an
-/// ` AND …` fragment that may use `?1`).
-fn conf_cte(filter: &str) -> String {
-    format!(
-        "conf AS (SELECT p.id, c.class_id, p.shot_at, p.country, p.region, p.rating, p.aesthetic, \
-                         p.head_sharp, p.is_flying \
-                  FROM confirmation c JOIN sp_photo p ON p.photo_key = c.photo_key \
-                  WHERE c.class_id IS NOT NULL{filter})"
-    )
 }
 
 fn life_entries(conn: &Connection, filter: &str, param: Option<i64>) -> Vec<LifeEntry> {
@@ -142,7 +124,7 @@ fn life_entries(conn: &Connection, filter: &str, param: Option<i64>) -> Vec<Life
          JOIN agg ON agg.class_id = f.class_id
          WHERE f.rn = 1
          ORDER BY number",
-        conf = conf_cte(filter)
+        conf = counted_cte(filter)
     );
     let run = || -> rusqlite::Result<Vec<LifeEntry>> {
         let mut stmt = conn.prepare(&sql)?;
@@ -177,7 +159,7 @@ fn species_counts(conn: &Connection, filter: &str, param: Option<&str>) -> Vec<S
               ON n.class_id = b.class_id
          WHERE b.rn = 1
          ORDER BY n.n DESC, b.class_id ASC",
-        conf = conf_cte(filter)
+        conf = counted_cte(filter)
     );
     let run = || -> rusqlite::Result<Vec<SpeciesCount>> {
         let mut stmt = conn.prepare(&sql)?;
@@ -198,7 +180,7 @@ fn first_rows(conn: &Connection) -> Vec<FirstRow> {
         "WITH {}, f AS (SELECT class_id, shot_at, country, region, \
                 row_number() OVER (PARTITION BY class_id ORDER BY shot_at IS NULL, shot_at, id) AS rn FROM conf) \
          SELECT class_id, shot_at, country, region FROM f WHERE rn = 1",
-        conf_cte("")
+        counted_cte("")
     );
     let run = || -> rusqlite::Result<Vec<_>> {
         let mut stmt = conn.prepare(&sql)?;
@@ -230,10 +212,10 @@ fn month_of(shot_at: &str) -> Option<u32> {
 }
 
 pub fn overview(cat: &Catalog, today_year: i32) -> Overview {
-    let pending = pending_count(cat);
+    let new_species = new_species_count(cat);
     let conn = lock(cat);
     let life = life_entries(&conn, "", None);
-    let cte = conf_cte("");
+    let cte = counted_cte("");
     let countries = scalar(&conn, &format!("WITH {cte} SELECT count(DISTINCT country) FROM conf"), &[]);
     let year = format!("{today_year:04}");
     let this_year_species = scalar(
@@ -251,7 +233,7 @@ pub fn overview(cat: &Catalog, today_year: i32) -> Overview {
         species: life.len(),
         countries,
         this_year_species,
-        pending,
+        new_species,
         recent_life,
         top_species,
     }
@@ -266,7 +248,7 @@ pub fn years(cat: &Catalog) -> Vec<i32> {
     let sql = format!(
         "WITH {} SELECT DISTINCT CAST(substr(shot_at, 1, 4) AS INTEGER) AS y FROM conf \
          WHERE {VALID_DATE} ORDER BY y DESC",
-        conf_cte("")
+        counted_cte("")
     );
     let run = || -> rusqlite::Result<Vec<i32>> {
         let mut stmt = conn.prepare(&sql)?;
@@ -291,7 +273,7 @@ pub fn year_stats(cat: &Catalog, year: i32) -> YearStats {
         }
     }
     let y = format!("{year:04}");
-    let cte = conf_cte("");
+    let cte = counted_cte("");
     let species = scalar(
         &conn,
         &format!("WITH {cte} SELECT count(DISTINCT class_id) FROM conf WHERE {VALID_DATE} AND substr(shot_at, 1, 4) = ?1"),
@@ -334,11 +316,11 @@ pub fn regions(cat: &Catalog, parent: Option<&str>) -> Vec<RegionStat> {
     let firsts_rows = first_rows(&conn);
     let (col, filter) = match parent {
         None => ("country", ""),
-        Some(_) => ("region", " AND p.country = ?1"),
+        Some(_) => ("region", " AND country = ?1"),
     };
     let sql = format!(
         "WITH {} SELECT {col}, count(DISTINCT class_id), count(*) FROM conf GROUP BY {col}",
-        conf_cte(filter)
+        counted_cte(filter)
     );
     let run = || -> rusqlite::Result<Vec<RegionStat>> {
         let mut stmt = conn.prepare(&sql)?;
@@ -377,9 +359,9 @@ pub fn regions(cat: &Catalog, parent: Option<&str>) -> Vec<RegionStat> {
 pub fn region_species(cat: &Catalog, code: Option<&str>, parent: Option<&str>) -> Vec<SpeciesCount> {
     let conn = lock(cat);
     match (code, parent) {
-        (Some(c), _) => species_counts(&conn, " AND (p.country = ?1 OR p.region = ?1)", Some(c)),
-        (None, Some(c)) => species_counts(&conn, " AND p.country = ?1 AND p.region IS NULL", Some(c)),
-        (None, None) => species_counts(&conn, " AND p.country IS NULL", None),
+        (Some(c), _) => species_counts(&conn, " AND (country = ?1 OR region = ?1)", Some(c)),
+        (None, Some(c)) => species_counts(&conn, " AND country = ?1 AND region IS NULL", Some(c)),
+        (None, None) => species_counts(&conn, " AND country IS NULL", None),
     }
 }
 
@@ -395,15 +377,15 @@ fn species_number(conn: &Connection, class_id: i64) -> usize {
             (f1.shot_at IS NOT NULL AND t.s IS NULL) \
          OR (f1.shot_at IS NOT NULL AND t.s IS NOT NULL AND (f1.shot_at < t.s OR (f1.shot_at = t.s AND f1.class_id < t.c))) \
          OR (f1.shot_at IS NULL AND t.s IS NULL AND f1.class_id < t.c)",
-        conf_cte("")
+        counted_cte("")
     );
     conn.query_row(&sql, [class_id], |r| r.get::<_, i64>(0)).map(count).unwrap_or(0)
 }
 
-pub fn species_detail(cat: &Catalog, class_id: i64, order: PhotoOrder) -> Option<SpeciesDetail> {
+pub fn species_detail(cat: &Catalog, class_id: i64) -> Option<SpeciesDetail> {
     let conn = lock(cat);
-    let entry = life_entries(&conn, " AND c.class_id = ?1", Some(class_id)).into_iter().next()?;
-    let cte = conf_cte("");
+    let entry = life_entries(&conn, " AND class_id = ?1", Some(class_id)).into_iter().next()?;
+    let cte = counted_cte("");
     let (last_shot_at, days) = conn
         .query_row(
             &format!(
@@ -422,16 +404,6 @@ pub fn species_detail(cat: &Catalog, class_id: i64, order: PhotoOrder) -> Option
         ),
         &[&class_id],
     );
-    let order_sql = match order {
-        PhotoOrder::Time => "shot_at ASC NULLS LAST, id ASC",
-        PhotoOrder::Rating => BEST_ORDER,
-    };
-    let sql = format!("WITH {cte} SELECT id FROM conf WHERE class_id = ?1 ORDER BY {order_sql} LIMIT {MAX_DETAIL_PHOTOS}");
-    let run = || -> rusqlite::Result<Vec<i64>> {
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map([class_id], |r| r.get(0))?;
-        rows.collect()
-    };
     Some(SpeciesDetail {
         class_id,
         number: Some(species_number(&conn, class_id)),
@@ -442,14 +414,14 @@ pub fn species_detail(cat: &Catalog, class_id: i64, order: PhotoOrder) -> Option
         best_rating: entry.best_rating,
         flying: entry.flying,
         photo_count: entry.photos,
-        photos: run().unwrap_or_default(),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stats::confirm::{Decision, decide_photos};
+    use crate::stats::confirm::{SpeciesDecision, decide_species};
+    use crate::stats::records::{RecordAction, override_record};
 
     /// One photo to insert: (shot_at, country, region, rating, is_flying).
     struct P {
@@ -479,8 +451,8 @@ mod tests {
         }
     }
 
-    /// Inserts a photo (unconfirmed) and returns its id.
-    fn add(cat: &Catalog, n: usize, ph: &P) -> i64 {
+    /// Inserts a photo SuperPicky labeled `class` (undecided) and returns its id.
+    fn add(cat: &Catalog, n: usize, class: i64, ph: &P) -> i64 {
         let conn = cat.conn.lock().unwrap();
         conn.execute(
             "INSERT OR IGNORE INTO source_db(id, volume_key, dir_rel, status) VALUES (1, 'v', 'd', 'ok')",
@@ -490,7 +462,7 @@ mod tests {
         conn.execute(
             "INSERT INTO sp_photo(photo_key, source_db_id, volume_key, path_rel, stem, shot_at, has_bird, rating, \
              is_flying, aesthetic, country, region, present, sp_class_id) \
-             VALUES (?1, 1, 'v', ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 101)",
+             VALUES (?1, 1, 'v', ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             rusqlite::params![
                 format!("k{n}"),
                 format!("p{n}"),
@@ -501,20 +473,21 @@ mod tests {
                 ph.aesthetic,
                 ph.country,
                 ph.region,
-                ph.present
+                ph.present,
+                class
             ],
         )
         .unwrap();
         conn.last_insert_rowid()
     }
 
-    /// Inserts and confirms every photo as `class`; returns ids.
+    /// Inserts every photo as SuperPicky's `class` and accepts that species; returns ids.
     fn seed(cat: &Catalog, rows: &[(i64, P)]) -> Vec<i64> {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let mut ids = Vec::new();
         for (class, ph) in rows {
-            let id = add(cat, NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), ph);
-            decide_photos(cat, &[id], &Decision::Reassign { class_id: *class }).unwrap();
+            let id = add(cat, NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), *class, ph);
+            decide_species(cat, &class.to_string(), &SpeciesDecision::Accept).unwrap();
             ids.push(id);
         }
         ids
@@ -568,7 +541,7 @@ mod tests {
         let l = life_list(&cat);
         assert_eq!(l.len(), 5);
         for e in &l {
-            let d = species_detail(&cat, e.class_id, PhotoOrder::Time).unwrap();
+            let d = species_detail(&cat, e.class_id).unwrap();
             assert_eq!(d.number, Some(e.number), "class {}", e.class_id);
         }
         assert_eq!(years(&cat), vec![2023, 2022]);
@@ -585,30 +558,31 @@ mod tests {
     }
 
     #[test]
-    fn renumber_after_reassign() {
+    fn renumber_after_record_reassign() {
         let cat = Catalog::open_test();
-        let ids = seed(
+        seed(
             &cat,
             &[(101, p(Some("2023-01-01T00:00:00"))), (102, p(Some("2023-02-01T00:00:00"))), (103, p(Some("2023-03-01T00:00:00")))],
         );
         assert_eq!(numbers(&cat), vec![(101, 1), (102, 2), (103, 3)]);
-        decide_photos(&cat, &[ids[0]], &Decision::Reassign { class_id: 104 }).unwrap();
+        override_record(&cat, 101, "2023-01-01", "/", &RecordAction::Reassign { class_id: 104 }).unwrap();
         // The reassigned photo (January) makes 104 the first species.
         assert_eq!(numbers(&cat), vec![(104, 1), (102, 2), (103, 3)]);
         assert_eq!(life_list(&cat).iter().find(|e| e.class_id == 104).unwrap().first_shot_at.as_deref(), Some("2023-01-01T00:00:00"));
     }
 
     #[test]
-    fn excluded_and_pending_not_counted() {
+    fn excluded_and_undecided_not_counted() {
         let cat = Catalog::open_test();
-        let ids = seed(&cat, &[(101, p(Some("2023-01-01T00:00:00"))), (102, p(Some("2023-02-01T00:00:00")))]);
-        decide_photos(&cat, &[ids[1]], &Decision::Exclude).unwrap();
-        add(&cat, 9999, &p(Some("2023-03-01T00:00:00"))); // pending
+        seed(&cat, &[(101, p(Some("2023-01-01T00:00:00"))), (102, p(Some("2023-02-01T00:00:00")))]);
+        override_record(&cat, 102, "2023-02-01", "/", &RecordAction::Exclude).unwrap();
+        add(&cat, 9999, 109, &P { rating: Some(3), ..p(Some("2023-03-01T00:00:00")) }); // a species nobody decided on
         let o = overview(&cat, 2023);
-        assert_eq!((o.photos, o.species, o.pending), (1, 1, 1));
+        assert_eq!((o.photos, o.species, o.new_species), (1, 1, 1));
+        assert_eq!(o.new_species, crate::stats::confirm::new_species_count(&cat));
         assert_eq!(life_list(&cat).len(), 1);
         assert_eq!(years(&cat), vec![2023]);
-        assert!(species_detail(&cat, 102, PhotoOrder::Time).is_none());
+        assert!(species_detail(&cat, 102).is_none());
     }
 
     #[test]
@@ -656,10 +630,7 @@ mod tests {
         assert_eq!(e.best_photo_id, ids[2]);
         assert_eq!(e.best_rating, Some(5));
         assert_eq!(e.flying, 2);
-        let det = species_detail(&cat, 101, PhotoOrder::Rating).unwrap();
-        assert_eq!(det.photos, vec![ids[2], ids[1], ids[0], ids[3]]);
-        let det = species_detail(&cat, 101, PhotoOrder::Time).unwrap();
-        assert_eq!(det.photos, ids);
+        assert_eq!(species_detail(&cat, 101).unwrap().photo_count, 4);
     }
 
     #[test]
@@ -737,28 +708,27 @@ mod tests {
     fn species_detail_days_places() {
         let cat = Catalog::open_test();
         let mut gone = p(Some("2023-06-02T09:00:00")).at("AU", "AU-QLD");
-        gone.present = 0; // file removed: still counts
-        let ids = seed(
+        gone.present = 0; // dropped from SuperPicky's database: no longer counts
+        seed(
             &cat,
             &[
                 (101, p(Some("2023-06-01T08:00:00")).at("AU", "AU-NSW")),
                 (101, p(Some("2023-06-01T09:00:00")).at("AU", "AU-NSW")),
                 (101, gone),
+                (101, p(Some("2023-06-03T10:00:00")).at("AU", "AU-QLD")),
                 (101, p(None)),
                 (102, p(Some("2023-01-01T00:00:00"))),
             ],
         );
-        let d = species_detail(&cat, 101, PhotoOrder::Time).unwrap();
+        let d = species_detail(&cat, 101).unwrap();
         assert_eq!(d.number, Some(2));
         assert_eq!((d.days, d.places), (2, 2));
         assert_eq!(d.first_shot_at.as_deref(), Some("2023-06-01T08:00:00"));
-        assert_eq!(d.last_shot_at.as_deref(), Some("2023-06-02T09:00:00"));
-        assert_eq!(d.photos, vec![ids[0], ids[1], ids[2], ids[3]]);
+        assert_eq!(d.last_shot_at.as_deref(), Some("2023-06-03T10:00:00"));
         assert_eq!(d.photo_count, 4);
-        assert!(species_detail(&cat, 999, PhotoOrder::Time).is_none());
+        assert!(species_detail(&cat, 999).is_none());
         let json = serde_json::to_string(&d).unwrap();
         assert!(json.contains("\"classId\":101") && json.contains("\"firstShotAt\""));
-        assert_eq!(serde_json::from_str::<PhotoOrder>("\"rating\"").unwrap(), PhotoOrder::Rating);
     }
 
     /// End to end on the real library with a temporary in-memory catalog and the
@@ -769,7 +739,7 @@ mod tests {
     #[ignore]
     fn real_library_e2e() {
         use crate::stats::catalog::Catalog;
-        use crate::stats::confirm::{decide_group, pending_groups};
+        use crate::stats::confirm::{new_species, decide_species};
         use crate::stats::geo::Geo;
         use std::path::{Path, PathBuf};
         use std::sync::atomic::AtomicBool;
@@ -785,14 +755,14 @@ mod tests {
         let t = std::time::Instant::now();
         let rep = crate::stats::scan::scan(&cat, &geo, &[root], &AtomicBool::new(false), &mut |_| {});
         eprintln!("scan {:?}: {rep:?}", t.elapsed());
-        let groups = pending_groups(&cat, None);
+        let cards = new_species(&cat);
         let (mut matched, mut accepted) = (0, 0);
-        for g in groups.iter().filter(|g| g.class_id.is_some()) {
+        for c in cards.iter().filter(|c| c.class_id.is_some()) {
             matched += 1;
-            accepted += decide_group(&cat, &g.group_id, &Decision::Accept).unwrap();
+            accepted += decide_species(&cat, &c.sp_key, &SpeciesDecision::Accept).unwrap();
         }
-        eprintln!("groups {} (matched {matched}), accepted photos {accepted}, still pending {}",
-            groups.len(), crate::stats::confirm::pending_count(&cat));
+        eprintln!("cards {} (matched {matched}), accepted photos {accepted}, still new {}",
+            cards.len(), crate::stats::confirm::new_species_count(&cat));
         let t = std::time::Instant::now();
         let ov = overview(&cat, 2026);
         let life = life_list(&cat);

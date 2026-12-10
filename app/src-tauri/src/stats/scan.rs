@@ -4,8 +4,8 @@
 //! creates no `-shm`/`-wal` files next to the user's data. A non-empty `-wal`
 //! touched in the last 10 minutes may be in use: busy, skipped. An older one is
 //! a leftover with real data: db + wal are read through a private temp copy.
-//! Scans write `sp_photo`/`source_db`; the only write to `confirmation` is re-keying
-//! a decision when its photo's key changes (see `import_db`).
+//! Scans write `sp_photo`/`source_db`; the only write to the user's decisions is re-keying
+//! a `photo_reassign` row when its photo's key changes (see `import_db`).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -18,6 +18,8 @@ use serde::Serialize;
 
 use super::catalog::{Catalog, Volume, is_fallback_key, parse_exif_datetime, photo_key, rel_to_mount, sqlite_uri, volume_of};
 use super::geo::{Geo, Located};
+use super::bbox::{format_bbox, parse_bbox};
+use super::confirm::new_species_keys;
 use super::refdata::class_id_for_name;
 
 const MAX_DEPTH: usize = 8;
@@ -55,6 +57,12 @@ pub struct ScanReport {
     pub truncated: bool,
     /// Rows left out because their path could not be made relative to the volume.
     pub skipped_rows: usize,
+    /// Photos whose original file is gone (left out of the queue and the statistics).
+    pub files_missing: usize,
+    /// SuperPicky species waiting for a decision after the scan (new species), and how many
+    /// of them were not waiting before it.
+    pub new_species: usize,
+    pub new_species_added: usize,
 }
 
 /// Opens a SuperPicky database read-only and immutable: never creates or
@@ -160,6 +168,13 @@ struct SpPhoto {
     lens: Option<String>,
     focal: Option<f64>,
     shot: Option<String>,
+    bbox: Option<String>,
+    yolo: Option<String>,
+}
+
+/// SuperPicky stores confidences in percent (98.4); older rows and tests use 0–1.
+fn unit_conf(v: f64) -> f64 {
+    if v > 1.0 { (v / 100.0).min(1.0) } else { v.max(0.0) }
 }
 
 fn clean(s: Option<String>) -> Option<String> {
@@ -176,11 +191,11 @@ fn read_photos(conn: &Connection) -> rusqlite::Result<(Vec<SpPhoto>, bool)> {
     if !cols.contains("filename") {
         return Err(rusqlite::Error::InvalidQuery);
     }
-    const WANTED: [&str; 20] = [
+    const WANTED: [&str; 22] = [
         "filename", "current_path", "original_path", "has_bird", "rating", "picked", "is_flying", "head_sharp",
         "aesthetic_index", "bird_species_cn", "bird_species_en", "birdid_confidence", "alt_species_en",
         "alt_confidence", "gps_latitude", "gps_longitude", "camera_model", "lens_model", "focal_length",
-        "date_time_original",
+        "date_time_original", "bird_bbox", "yolo_debug_path",
     ];
     let select: Vec<String> = WANTED
         .iter()
@@ -210,15 +225,17 @@ fn read_photos(conn: &Connection) -> rusqlite::Result<(Vec<SpPhoto>, bool)> {
             aesthetic: f(8),
             species_cn: s(9),
             species_en: s(10),
-            conf: f(11),
+            conf: f(11).map(unit_conf),
             alt_en: s(12),
-            alt_conf: f(13),
+            alt_conf: f(13).map(unit_conf),
             lat: f(14),
             lon: f(15),
             camera: s(16),
             lens: s(17),
             focal: f(18),
             shot: s(19),
+            bbox: s(20),
+            yolo: s(21),
         });
     }
     Ok((out, false))
@@ -456,12 +473,12 @@ fn import_db(
                 continue;
             }
             // The photo at this path is getting a new identity (a nearer database
-            // took it over, or its shot time changed). Carry the user's decision
-            // over to the new key; this re-keying is the only way a scan ever
-            // writes `confirmation`. A decision already on the new key wins.
+            // took it over, or its shot time changed). Carry the user's 「改为」 over
+            // to the new key; this re-keying is the only way a scan ever writes
+            // `photo_reassign`. A decision already on the new key wins.
             tx.execute(
-                "UPDATE confirmation SET photo_key = ?2 WHERE photo_key = ?1
-                   AND NOT EXISTS (SELECT 1 FROM confirmation WHERE photo_key = ?2)",
+                "UPDATE photo_reassign SET photo_key = ?2 WHERE photo_key = ?1
+                   AND NOT EXISTS (SELECT 1 FROM photo_reassign WHERE photo_key = ?2)",
                 params![existing_key, key],
             )?;
             tx.execute("DELETE FROM sp_photo WHERE id = ?1", [id])?;
@@ -471,22 +488,32 @@ fn import_db(
             Some(en) => *caches.class.entry(en.to_string()).or_insert_with(|| class_id_for_name(&tx, en)),
             None => None,
         };
+        let bbox = p.bbox.as_deref().and_then(parse_bbox).map(|b| format_bbox(&b));
+        // SuperPicky's debug frame with the box drawn (relative to the database folder);
+        // older databases without the column use its conventional place.
+        let yolo_rel = p.has_bird.then(|| match p.yolo.as_deref() {
+            Some(y) => db_dir.join(y),
+            None => db_dir.join(".superpicky/cache/yolo_debug").join(format!("{}.jpg", p.filename)),
+        });
+        let yolo_rel = yolo_rel.and_then(|y| rel_in_volume(&y, vol));
         tx.execute(
             "INSERT INTO sp_photo(photo_key, source_db_id, volume_key, path_rel, stem, shot_at,
                  sp_species_en, sp_species_cn, sp_class_id, sp_conf, alt_species_en, alt_conf,
                  has_bird, rating, picked, is_flying, head_sharp, aesthetic,
-                 lat, lon, country, region, camera, lens, focal_mm, present)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,1)
+                 lat, lon, country, region, camera, lens, focal_mm, present, bbox, yolo_rel)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,1,?26,?27)
              ON CONFLICT(photo_key) DO UPDATE SET
                  source_db_id=?2, volume_key=?3, path_rel=?4, stem=?5, shot_at=?6,
                  sp_species_en=?7, sp_species_cn=?8, sp_class_id=?9, sp_conf=?10, alt_species_en=?11, alt_conf=?12,
                  has_bird=?13, rating=?14, picked=?15, is_flying=?16, head_sharp=?17, aesthetic=?18,
-                 lat=?19, lon=?20, country=?21, region=?22, camera=?23, lens=?24, focal_mm=?25, present=1",
+                 lat=?19, lon=?20, country=?21, region=?22, camera=?23, lens=?24, focal_mm=?25, present=1,
+                 -- A box read back from the debug image stays while that image is the same one.
+                 bbox=coalesce(?26, CASE WHEN yolo_rel IS ?27 THEN bbox END), yolo_rel=?27",
             params![
                 key, source_id, vol.key, path_rel, p.filename, shot_at,
                 p.species_en, p.species_cn, class_id, p.conf, p.alt_en, p.alt_conf,
                 p.has_bird as i64, p.rating, p.picked, p.is_flying, p.head_sharp, p.aesthetic,
-                p.lat, p.lon, loc.country, loc.region, p.camera, p.lens, p.focal
+                p.lat, p.lon, loc.country, loc.region, p.camera, p.lens, p.focal, bbox, yolo_rel
             ],
         )?;
     }
@@ -497,6 +524,47 @@ fn import_db(
         [source_id],
     )?;
     tx.commit()
+}
+
+/// Checks that every photo under the online roots still has its original file and
+/// stores the result in `file_missing`. Returns how many are missing. Roots that are
+/// offline keep their last result.
+fn mark_missing_files(cat: &Catalog, online: &[(String, String, PathBuf)], cancel: &AtomicBool) -> usize {
+    let mut missing = 0;
+    for (key, root_rel, mount) in online {
+        let rows: Vec<(i64, String, i64)> = {
+            let conn = cat.conn.lock().unwrap_or_else(|e| e.into_inner());
+            conn.prepare("SELECT id, path_rel, file_missing FROM sp_photo WHERE volume_key = ?1")
+                .and_then(|mut st| st.query_map([key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect())
+                .unwrap_or_default()
+        };
+        // Stat without the lock; write only the changes.
+        let mut changes: Vec<(i64, bool)> = Vec::new();
+        for (id, rel, was) in rows {
+            if cancel.load(Ordering::Relaxed) {
+                return missing;
+            }
+            if !Path::new(&rel).starts_with(root_rel) {
+                continue;
+            }
+            let gone = !super::catalog::join_mount(mount, &rel).is_file();
+            missing += gone as usize;
+            if gone != (was != 0) {
+                changes.push((id, gone));
+            }
+        }
+        if changes.is_empty() {
+            continue;
+        }
+        let conn = cat.conn.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(tx) = conn.unchecked_transaction() {
+            for (id, gone) in &changes {
+                let _ = tx.execute("UPDATE sp_photo SET file_missing = ?2 WHERE id = ?1", params![id, *gone as i64]);
+            }
+            let _ = tx.commit();
+        }
+    }
+    missing
 }
 
 /// Records a database that could not be read; its existing photo rows stay.
@@ -560,7 +628,8 @@ fn scan_at(
     let mut report = ScanReport::default();
     let mut dbs: Vec<PathBuf> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
-    let mut online: Vec<(String, String)> = Vec::new(); // (volume_key, root_rel)
+    let mut online: Vec<(String, String, PathBuf)> = Vec::new(); // (volume_key, root_rel, mount)
+    let new_before: HashSet<String> = new_species_keys(cat).into_iter().collect();
     let mut folders = 0usize;
 
     for root in roots {
@@ -593,7 +662,7 @@ fn scan_at(
             && let Some(vol) = volume_of(&canon)
             && let Some(rel) = rel_in_volume(&canon, &vol)
         {
-            online.push((vol.key, rel));
+            online.push((vol.key, rel, vol.mount));
         }
         for db in found {
             if let Ok(c) = db.canonicalize()
@@ -701,7 +770,7 @@ fn scan_at(
             .unwrap_or_default();
         for (id, key, dir_rel) in known {
             let under_online_root =
-                online.iter().any(|(k, root_rel)| *k == key && Path::new(&dir_rel).starts_with(root_rel));
+                online.iter().any(|(k, root_rel, _)| *k == key && Path::new(&dir_rel).starts_with(root_rel));
             if under_online_root
                 && !seen_sources.contains(&(key, dir_rel))
                 && conn.execute("UPDATE source_db SET status = 'missing' WHERE id = ?1", [id]).is_ok()
@@ -710,6 +779,13 @@ fn scan_at(
             }
         }
     }
+
+    if !cancelled {
+        report.files_missing = mark_missing_files(cat, &online, cancel);
+    }
+    let new_after = new_species_keys(cat);
+    report.new_species = new_after.len();
+    report.new_species_added = new_after.iter().filter(|k| !new_before.contains(*k)).count();
 
     report.photos = cat
         .conn
@@ -742,6 +818,29 @@ mod tests {
         r.current_path = Some(path);
         r.shot = Some(shot);
         r
+    }
+
+    #[test]
+    fn imports_bird_box_and_debug_path() {
+        let t = TempDir::new("bbox");
+        let mut a = row("a1", "a1.NEF", "2026:10:26 08:00:01");
+        a.bbox = Some("0.1,0.2,0.3,0.4,1024,682");
+        let mut b = row("b1", "b1.NEF", "2026:10:26 08:00:02");
+        b.bbox = Some("garbage");
+        make_report_db(t.path(), &[a, b]);
+        let cat = Catalog::open_test();
+        run(&cat, &[t.path()]);
+        let get = |stem: &str| -> (Option<String>, String) {
+            cat.conn
+                .lock()
+                .unwrap()
+                .query_row("SELECT bbox, yolo_rel FROM sp_photo WHERE stem = ?1", [stem], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+        };
+        let (bbox, yolo) = get("a1");
+        assert_eq!(bbox.as_deref(), Some("0.1000,0.2000,0.3000,0.4000,1024,682"));
+        assert!(yolo.ends_with(".superpicky/cache/yolo_debug/a1.jpg"), "{yolo}");
+        assert_eq!(get("b1").0, None);
     }
 
     #[test]
@@ -1000,12 +1099,12 @@ mod tests {
     }
 
     #[test]
-    fn takeover_moves_confirmation() {
-        let conf = |cat: &Catalog, key: &str| -> Option<(Option<i64>, String)> {
+    fn takeover_moves_reassign() {
+        let conf = |cat: &Catalog, key: &str| -> Option<(i64, String)> {
             cat.conn
                 .lock()
                 .unwrap()
-                .query_row("SELECT class_id, source FROM confirmation WHERE photo_key = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?)))
+                .query_row("SELECT target_class_id, sp_key FROM photo_reassign WHERE photo_key = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()
                 .unwrap()
         };
@@ -1020,16 +1119,16 @@ mod tests {
         cat.conn
             .lock()
             .unwrap()
-            .execute("INSERT INTO confirmation VALUES (?1, 101, 'user', NULL, '2026-01-02T00:00:00')", [&parent_key])
+            .execute("INSERT INTO photo_reassign VALUES (?1, '102', 101, '2026-01-02T00:00:00')", [&parent_key])
             .unwrap();
         // A child database now covers the same file.
         make_report_db(&t.path().join("a/b"), &[row("p1", "p1.NEF", "2026:01:01 01:00:00")]);
         run(&cat, &[t.path()]);
         let child_key = key_of(&cat);
         assert_ne!(parent_key, child_key);
-        assert_eq!(conf(&cat, &child_key), Some((Some(101), "user".to_string())));
+        assert_eq!(conf(&cat, &child_key), Some((101, "102".to_string())));
         assert_eq!(conf(&cat, &parent_key), None);
-        assert_eq!(count(&cat, "SELECT count(*) FROM confirmation"), 1);
+        assert_eq!(count(&cat, "SELECT count(*) FROM photo_reassign"), 1);
 
         // Same database, same path, different shot time: the key changes, the decision follows.
         make_report_db(&t.path().join("a/b"), &[row("p1", "p1.NEF", "2026:01:01 01:00:09")]);
@@ -1039,8 +1138,8 @@ mod tests {
         run(&cat, &[t.path()]);
         let new_key = key_of(&cat);
         assert_ne!(new_key, child_key);
-        assert_eq!(conf(&cat, &new_key), Some((Some(101), "user".to_string())));
-        assert_eq!(count(&cat, "SELECT count(*) FROM confirmation"), 1);
+        assert_eq!(conf(&cat, &new_key), Some((101, "102".to_string())));
+        assert_eq!(count(&cat, "SELECT count(*) FROM photo_reassign"), 1);
     }
 
     #[test]
@@ -1195,7 +1294,7 @@ mod tests {
     }
 
     #[test]
-    fn scan_never_touches_confirmation() {
+    fn scan_never_touches_decisions() {
         let t = TempDir::new("confirm");
         make_report_db(
             t.path(),
@@ -1207,43 +1306,62 @@ mod tests {
             cat.conn.lock().unwrap().query_row("SELECT photo_key FROM sp_photo WHERE stem='p1'", [], |r| r.get(0)).unwrap();
         {
             let conn = cat.conn.lock().unwrap();
-            conn.execute(
-                "INSERT INTO confirmation VALUES (?1, 101, 'user', 'Crescent Honeyeater', '2026-01-02T00:00:00')",
-                [&key],
-            )
-            .unwrap();
-            conn.execute("INSERT INTO confirmation VALUES ('orphan|k||', NULL, 'user', NULL, '2026-01-02T00:00:00')", [])
+            conn.execute("INSERT INTO photo_reassign VALUES (?1, '102', 101, '2026-01-02T00:00:00')", [&key]).unwrap();
+            conn.execute("INSERT INTO photo_reassign VALUES ('orphan|k||', '102', 101, '2026-01-02T00:00:00')", []).unwrap();
+            conn.execute("INSERT INTO species_decision VALUES ('101', 'accepted', '2026-01-02T00:00:00')", []).unwrap();
+            conn.execute("INSERT INTO species_decision VALUES ('unmatched:x', 'rejected', '2026-01-02T00:00:00')", []).unwrap();
+            conn.execute("INSERT INTO record_override VALUES (101, '2026-01-01', '/', 'excluded', NULL, '2026-01-02T00:00:00')", [])
                 .unwrap();
         }
         let dump = |cat: &Catalog| -> String {
             let conn = cat.conn.lock().unwrap();
-            let mut st = conn
-                .prepare("SELECT photo_key, class_id, source, sp_species_en_at_confirm, confirmed_at FROM confirmation ORDER BY photo_key")
-                .unwrap();
-            st.query_map([], |r| {
-                Ok(format!(
-                    "{:?}|{:?}|{:?}|{:?}|{:?}",
-                    r.get::<_, String>(0)?,
-                    r.get::<_, Option<i64>>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, String>(4)?
-                ))
-            })
-            .unwrap()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("\n")
+            let mut out = Vec::new();
+            for sql in [
+                "SELECT photo_key || '|' || sp_key || '|' || target_class_id || '|' || decided_at FROM photo_reassign ORDER BY 1",
+                "SELECT sp_key || '|' || decision || '|' || decided_at FROM species_decision ORDER BY 1",
+                "SELECT class_id || '|' || day || '|' || place || '|' || action || '|' || decided_at FROM record_override ORDER BY 1",
+            ] {
+                let mut st = conn.prepare(sql).unwrap();
+                out.extend(st.query_map([], |r| r.get::<_, String>(0)).unwrap().flatten());
+            }
+            out.join("\n")
         };
         let before = dump(&cat);
         // Changed rows, removed rows, a moved photo, then a vanished db (key-changing
-        // takeovers re-key on purpose: see `takeover_moves_confirmation`).
+        // takeovers re-key on purpose: see `takeover_moves_reassign`).
         make_report_db(t.path(), &[row("p1", "x/p1.NEF", "2026:01:01 01:00:00")]);
         run(&cat, &[t.path()]);
         std::fs::remove_dir_all(t.path().join(".superpicky")).unwrap();
         run(&cat, &[t.path()]);
         assert_eq!(before, dump(&cat));
-        assert_eq!(count(&cat, "SELECT count(*) FROM confirmation"), 2);
+        assert_eq!(count(&cat, "SELECT count(*) FROM photo_reassign"), 2);
+    }
+
+    #[test]
+    fn report_counts_new_species_added() {
+        let mut a = SpRow::new("a1");
+        (a.current_path, a.species_en, a.conf, a.shot) =
+            (Some("a1.NEF"), Some("Crescent Honeyeater"), Some(0.9), Some("2026:10:26 08:00:01"));
+        let mut b = SpRow::new("b1");
+        (b.current_path, b.species_en, b.conf, b.shot) =
+            (Some("b1.NEF"), Some("Laughing Kookaburra"), Some(0.9), Some("2026:10:26 09:00:01"));
+        let mut c = SpRow::new("c1");
+        (c.current_path, c.species_en, c.conf, c.shot) =
+            (Some("c1.NEF"), Some("Mystery Warbler"), Some(0.9), Some("2026:10:26 10:00:01"));
+        let t = TempDir::new("newsp");
+        make_report_db(&t.path().join("day1"), &[a, b, c]);
+        let cat = Catalog::open_test();
+        let rep = run(&cat, &[t.path()]);
+        assert_eq!((rep.new_species, rep.new_species_added), (3, 3), "{rep:?}");
+        crate::stats::confirm::decide_species(&cat, "101", &crate::stats::confirm::SpeciesDecision::Accept).unwrap();
+        let mut d = SpRow::new("d1");
+        (d.current_path, d.species_en, d.conf, d.shot) =
+            (Some("d1.NEF"), Some("Superb Fairy-wren"), Some(0.9), Some("2026:10:27 08:00:01"));
+        make_report_db(&t.path().join("day2"), &[d]);
+        let rep = run(&cat, &[t.path()]);
+        assert_eq!((rep.new_species, rep.new_species_added), (3, 1), "{rep:?}");
+        let rep = run(&cat, &[t.path()]);
+        assert_eq!((rep.new_species, rep.new_species_added), (3, 0), "{rep:?}");
     }
 
     #[test]

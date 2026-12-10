@@ -1,7 +1,7 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-10（鸟类统计第一版完成，分支 `feat/bird-stats`，待用户试用；接片插件第一版完成；批次 1 SuperPicky 接入 `5caf8a1`；批次 2 按拍摄时间排序 + 外部 XMP 自动重读、批次 3 视频进网格、Q-ReAlign 美学打分、旋转竖拍单张视图修复已一并提交）
+> 最后更新：2026-12-10（鸟类统计（含按鸟种确认改版）用户试用通过，`feat/bird-stats` 已合并到 main；鸟类统计试用反馈修改：扫描提示、原片删除排除、鸟裁剪缩略图、未识别页签、看大图、≤1 星免审、同种 ≥90% 自动确认；鸟类统计第一版完成，分支 `feat/bird-stats`，待用户试用；接片插件第一版完成；批次 1 SuperPicky 接入 `5caf8a1`；批次 2 按拍摄时间排序 + 外部 XMP 自动重读、批次 3 视频进网格、Q-ReAlign 美学打分、旋转竖拍单张视图修复已一并提交）
 
 ---
 
@@ -280,6 +280,23 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
   - 实测（990PRO `2026/`，临时库）：17 库 4,431 张 0.35 s；173 组中 157 组匹配到鸟种；全部确认后 101 种，统计查询 23 ms；原片目录 mtime/大小不变。约 1,000 张没有 GPS，地区里归入「未知」。
   - 开发用：`cargo test -p birdsville --lib real_library_smoke -- --ignored --nocapture` 与 `real_library_e2e`（真实库只读 + 临时库）。
   - 已知/以后：20 万张时单种详情约 0.5 s（可加预算的"首次"表）；时间页的月份列表只列生涯新种；v2：地区还缺哪些鸟、地图；界面尚未在真机上逐页看过（开发时屏幕锁定），需用户试用。
+- **鸟类统计试用反馈修改（2026-12-10，未提交，待用户试用）**：
+  - 少审核（用户定的门槛）：≤1 星照片不进待确认，除非该鸟种既没有确认过、也没有未决定的 ≥2 星照片（这时整组照样进，标「仅低星」）；未识别的 ≤1 星照片不列出。已确认过（接受或改为）的鸟种，置信度 ≥ 90% 的未决定照片自动确认（`confirmation.source = 'auto'`），在每次确认/改为之后和扫描结束时运行；新页签「自动确认」可复查，只能排除或改为（恢复待确认会立刻又被自动确认）。按真实库估算：待确认 2410 → 约 1535，自动确认 158 张。
+  - 扫描完成后显示提示条：新增 N 张待确认 →「去确认」按钮；同时说明有多少张原片已删除。
+  - 原片已删除的照片（`sp_photo.file_missing`，每次扫描对在线根目录逐个检查）不进待确认、不计入任何统计；文件恢复后下次扫描自动回来。实测 990PRO `2026/` 有 527 张（主要是 `2026-10-11` 的 `0星_放弃`）。
+  - 缩略图改为鸟的裁剪图：优先读 SuperPicky 新增的 `photos.bird_bbox`（`x,y,w,h,W,H`，W,H 为检测图尺寸，用于判断是否已按 EXIF 转正）；旧库从 `.superpicky/cache/yolo_debug/<stem>.jpg` 里识别红框（真实库 3180/3180 成功），结果写回 `sp_photo.bbox`。裁剪从内嵌 JPEG 按 4:3 加边距（`bbox::frame`），480 px，约 30–40 ms/张，缓存在 `birdthumbs/crop/`（旧的整图缓存启动时删除）。`crop_debug` 图上有蒙版和标记，不用。
+  - 「未识别」单独一个页签，不计入待确认；显示 AI 猜测（SuperPicky `alt_species`）并可一键「采用 AI 猜测」，也可手工改为某种。以后的二次识别放这里。
+  - 「备选」修正：SuperPicky 的 `alt_species_*` 是「低于阈值的 AI 猜测」，不是第二候选；与推荐鸟种同名时不再显示，改用其置信度当组置信度；不同名时显示「其他可能：中文名（xx%）」。
+  - 置信度单位修正：SuperPicky 存百分数（98.4），导入时换算为 0–1；界面显示为百分比，筛选按钮改为 < 90% / 80% / 60%。
+  - 点击组的样图，或在展开的照片上双击 / 点右上角放大按钮 → 看大图（`birdthumb` `l` = 2048 px 整图），←/→ 翻页，Enter 确认、R 改为、X 排除、Esc 关闭。
+  - 统计库 schema v3：新增 `bbox`、`yolo_rel`、`file_missing`；升级时清空数据库指纹（下次扫描全部重新导入一次）和缩略图缓存。升级前的库备份在 app 数据目录 `backup-2026-12-10/`。
+  - SuperPicky2026（`dev` 分支，未提交）：`tools/report_db.py` 新增 `bird_bbox` 列与 `format_bird_bbox`，`ai_model.py` 检测时写入（无鸟时清空），测试 `tests/test_report_db_bird_bbox.py`；全量 2072 测试通过。
+  - 开发用：`BV_YOLO_DIR=… cargo test -p birdsville --release --lib yolo_debug_real -- --ignored --nocapture`（红框识别率）、`BV_CROP_ROOT=… BV_CROP_OUT=… cargo test … real_crops`（导出裁剪样图）。
+- **鸟类统计改版：按鸟种确认（2026-12-10，用户试用通过，已合并到 main）**：设计 `docs/superpowers/specs/2026-12-10-bird-stats-species-confirm-design.md`，计划 `docs/superpowers/plans/2026-12-10-bird-stats-species-confirm.md`。用户定位：选片看单次 SuperPicky，统计页只做汇总。
+  - 「待确认」（逐张、自动确认、≤1 星免审、未识别页签）全部去掉，换成「新鸟种」页签：每个 SuperPicky 鸟种一张卡片（最佳鸟裁剪 + 3 张小图），✓是 / 改为… / 不算，键盘 ←→↑↓ Enter R X Space。✓是 与 不算 对该鸟种永久有效；**改为只管做决定时的那批照片**（用户定），以后同名照片再出现为新卡片。未识别只显示一个数字。
+  - 计入 = `has_bird`、`present`、原片在，不设星级/置信度门槛。单种详情改为记录列表（日期 · 地区 · N 张），每条可 不算 / 改为；撤销确认撤销该种所有决定（含移入它的记录）。已排除的记录没有单独恢复入口（只能撤销整种）。
+  - schema v4：升级时 `VACUUM INTO` 备份为 app 数据目录 `backup-v3-<日期>.sqlite`，**旧确认不迁移**（用户定），扫描数据与缩略图保留。
+  - 后端 `counted.rs`/`records.rs`/`confirm.rs` 重写，114 个 stats 测试通过；前端 `NewSpeciesTab.tsx`，旧 `PendingQueue` 删除。
 - **当前**：批次 1–3 与 Q-ReAlign 美学打分（设计见 `docs/superpowers/specs/2026-12-09-qrealign-aesthetics-design.md`）均已提交。
 - 修复（2026-12-09）：XMP 旋转成竖拍后单张视图默认仍按横图布局——`file_info` 现在优先返回 XMP 的 `tiff:Orientation`；`preview://` 的 "no preview" 占位响应加 `Cache-Control: no-store`，NAS 偶发读失败不再被 WebView 按 URL 缓存成永久无预览（`Z8A_9642.NEF` 案例；偶发失败的根因未定位，若再出现考虑给 NAS 读取加重试）。
 - **接片插件（2026-12-09 完成第一版，A 档）**：设计 `docs/superpowers/specs/2026-12-09-panorama-stitch-design.md`，计划 `docs/superpowers/plans/2026-12-09-panorama-stitch.md`。网格多选 ≥2 张 → 工具栏/右键「接片…」→ 5 预设 + 投影 + 6 开关 → 快速预览（内嵌 JPEG）/ 接片并保存（`CIRAWFilter` 16-bit → Hugin → 16-bit Linear DNG/TIFF，存原片旁 `*-Pano.dng`，不覆盖）。只支持 macOS，Hugin 由用户 `brew install hugin`。
@@ -293,7 +310,8 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
   - 未做：整分支最终审查（SDD 收尾）；「接片并保存」在界面里的保存→刷新→选中流程待用户实测反馈。
   - 开发用：`BV_PANO=1|preview` 启动即全选并打开接片面板（`preview` 自动跑快速预览）。
 - **按路线图后续顺序**（见 [docs/superpowers/plans/2026-12-09-roadmap.md](superpowers/plans/2026-12-09-roadmap.md)）：④ 导卡重命名模板 + 预设元数据（开工前由 Claude 另写方案）→ ⑤ CR3/RAF EXIF（`2026-12-09-m2c.md` 任务 4）→ ⑥ 缩略图磁盘缓存 + SQLite。
-- **后续（M2-C）**：网格显示视频占位图标 + 双击系统播放器打开、XnView 式可切换布局。
+- **后续（M2-C）**：XnView 式可切换布局。（视频占位图标 + 双击系统播放器打开已在批次 3 完成。）
+- **视频封面帧（用户 2026-12-10 同意，排在 ⑥ 磁盘缓存之后）**：取 1 秒处一帧（短于 1 秒取中间），不取第一帧/随机帧；macOS AVFoundation（MOV/MP4/M4V），MTS/NEV 在装了 ffmpeg 时用 ffmpeg，否则保留占位图；走慢速队列，结果进磁盘缓存；只读视频文件。
 
 原定的缩略图磁盘缓存：目标主要是 NAS：再次打开同一文件夹直接出图，单张视图翻页省掉每张约 500 ms 的解析（顺带缓存内嵌预览的位置和 EXIF）。设计见 Design.md §5；实测缩略图平均 22 KB/张。开工前先和用户确认：只缓存浏览过的文件夹，还是也支持对指定目录在后台预热。
 

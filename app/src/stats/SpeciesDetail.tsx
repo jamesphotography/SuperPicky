@@ -1,69 +1,80 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Undo2 } from "lucide-react";
+import { ArrowLeft, Ban, ChevronDown, ChevronRight, Pencil, Undo2 } from "lucide-react";
 import clsx from "clsx";
-import { Button, ErrorBanner, SegmentedControl } from "../ui";
+import { Button, ErrorBanner } from "../ui";
 import type { Language } from "../i18n";
-import * as Sel from "../selection";
 import {
   formatShotDate,
   speciesName,
-  statsDecidePhotos,
+  statsOverrideRecord,
   statsPhotoLocation,
+  statsRecordPhotos,
   statsSpecies,
+  statsSpeciesRecords,
+  statsUndoSpecies,
+  type PhotoBrief,
   type PhotoLocation,
-  type PhotoOrder,
+  type RecordAction,
   type SpeciesDetail as Detail,
+  type SpeciesRecord,
   statsErrorText,
 } from "./statsApi";
-import { BirdThumb, SpeciesBadges, Stars, useSpeciesInfos, useThumbsWanted } from "./statsShared";
-
-const IS_MAC = navigator.userAgent.includes("Mac");
-const PAGE = 300;
+import { SpeciesPicker } from "./SpeciesPicker";
+import { BirdThumb, SpeciesBadges, Stars, useRegionNames, useSpeciesInfos, useThumbsWanted } from "./statsShared";
+import { recordPlaceLabel } from "./statsView";
 
 interface Props {
   classId: number;
   onBack: () => void;
   onOpenPhoto: (folder: string, fileName: string) => void;
-  /** Called after photos were un-confirmed so the page refreshes its counts. */
-  onReset: (photoIds: number[]) => void;
+  /** Called after a decision changed the counts so the page refreshes them. */
+  onChanged: () => void;
   blocked?: boolean;
 }
 
-/** One species: info header, its photos (time / rating), reset of confirmations. */
-export function SpeciesDetail({ classId, onBack, onOpenPhoto, onReset, blocked = false }: Props) {
+const recordKey = (r: Pick<SpeciesRecord, "day" | "place">) => `${r.day}\u0000${r.place}`;
+
+/** One species: info header, its records (date · place · photos) with per-record fixes, undo of the confirmation. */
+export function SpeciesDetail({ classId, onBack, onOpenPhoto, onChanged, blocked = false }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
-  const [order, setOrder] = useState<PhotoOrder>("time");
   const [detail, setDetail] = useState<Detail | null>(null);
+  const [records, setRecords] = useState<SpeciesRecord[]>([]);
   const [missing, setMissing] = useState(false);
-  const [sel, setSel] = useState<Sel.Selection>(Sel.EMPTY);
-  const [limit, setLimit] = useState(PAGE);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [photos, setPhotos] = useState<PhotoBrief[] | null>(null);
+  const [picking, setPicking] = useState<SpeciesRecord | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [rejecting, setRejecting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [, setLocTick] = useState(0);
   const locs = useRef(new Map<number, PhotoLocation | null>());
   const pending = useRef(new Set<number>());
   const seq = useRef(0);
+  const photoSeq = useRef(0);
   const live = useRef(true);
   const idList = useMemo(() => [classId], [classId]);
   const infos = useSpeciesInfos(idList, (e) => setError(statsErrorText(e, t)));
   const info = infos.get(classId);
+  const regionCodes = useMemo(() => records.flatMap((r) => [r.country, r.region]), [records]);
+  const regions = useRegionNames(regionCodes, (e) => setError(statsErrorText(e, t)));
+  const thumbIds = useMemo(() => records.map((r) => r.bestPhotoId), [records]);
+  useThumbsWanted([...thumbIds, ...(expanded && photos ? photos.map((p) => p.photoId) : [])]);
 
   const load = useCallback(async () => {
     const mine = ++seq.current;
     try {
-      const r = await statsSpecies(classId, order);
+      const [r, recs] = await Promise.all([statsSpecies(classId), statsSpeciesRecords(classId)]);
       if (!live.current || mine !== seq.current) return;
       setMissing(r === null);
       setDetail(r);
-      // Drop selected photos that are gone.
-      // Never select a photo the user did not pick: a vanished active photo clears the selection.
-      setSel((s) => (r && (s.active === null || r.photos.includes(s.active)) ? Sel.prune(s, r.photos) : Sel.EMPTY));
+      setRecords(recs);
+      setExpanded((k) => (k && recs.some((x) => recordKey(x) === k) ? k : null));
     } catch (e) {
       if (live.current && mine === seq.current) setError(statsErrorText(e, t));
     }
-  }, [classId, order]);
+  }, [classId, t]);
 
   useEffect(() => {
     live.current = true;
@@ -74,14 +85,33 @@ export function SpeciesDetail({ classId, onBack, onOpenPhoto, onReset, blocked =
   }, [load]);
 
   useEffect(() => {
-    setSel(Sel.EMPTY);
     setConfirming(false);
-    setLimit(PAGE);
+    setExpanded(null);
   }, [classId]);
 
-  const photos = detail?.photos ?? [];
-  const shown = photos.slice(0, limit);
-  useThumbsWanted(shown);
+  const loadPhotos = useCallback(
+    async (r: SpeciesRecord) => {
+      const mine = ++photoSeq.current;
+      try {
+        const p = await statsRecordPhotos(classId, r.day, r.place);
+        if (live.current && mine === photoSeq.current) setPhotos(p);
+      } catch (e) {
+        if (live.current && mine === photoSeq.current) setError(statsErrorText(e, t));
+      }
+    },
+    [classId, t],
+  );
+
+  const toggle = (r: SpeciesRecord) => {
+    const k = recordKey(r);
+    if (expanded === k) {
+      setExpanded(null);
+      return;
+    }
+    setExpanded(k);
+    setPhotos(null);
+    void loadPhotos(r);
+  };
 
   // Esc returns to the tab (unless a dialog or popover owns it); capture so the page does not close.
   useEffect(() => {
@@ -93,12 +123,11 @@ export function SpeciesDetail({ classId, onBack, onOpenPhoto, onReset, blocked =
       e.preventDefault();
       e.stopPropagation();
       if (confirming) setConfirming(false);
-      else if (sel.set.size > 0) setSel(Sel.EMPTY);
       else onBack();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [blocked, confirming, sel, onBack]);
+  }, [blocked, confirming, onBack]);
 
   const ensureLoc = (id: number) => {
     if (locs.current.has(id)) return;
@@ -118,13 +147,6 @@ export function SpeciesDetail({ classId, onBack, onOpenPhoto, onReset, blocked =
   const locState = (id: number): "unknown" | "missing" | "ok" =>
     pending.current.has(id) || !locs.current.has(id) ? "unknown" : locs.current.get(id) ? "ok" : "missing";
 
-  const click = (e: React.MouseEvent, id: number) => {
-    const mods = Sel.pickModsOf(e, IS_MAC);
-    if (!mods) return;
-    setConfirming(false);
-    setSel((s) => (mods.shift ? Sel.range(s, id, photos) : mods.meta ? Sel.toggle(s, id, photos) : Sel.single(id)));
-  };
-
   const openPhoto = async (id: number) => {
     let loc = locs.current.get(id);
     if (!locs.current.has(id) || pending.current.has(id)) {
@@ -139,16 +161,23 @@ export function SpeciesDetail({ classId, onBack, onOpenPhoto, onReset, blocked =
     if (loc) onOpenPhoto(loc.folder, loc.fileName);
   };
 
-  const ids = Sel.targets(sel);
-  const reset = async () => {
-    const target = ids;
-    if (target.length === 0) return;
+  const override = async (r: SpeciesRecord, action: RecordAction) => {
+    setPicking(null);
+    try {
+      await statsOverrideRecord(classId, r.day, r.place, action);
+      await load();
+      onChanged();
+    } catch (e) {
+      setError(statsErrorText(e, t));
+    }
+  };
+
+  const undo = async () => {
     setConfirming(false);
     try {
-      await statsDecidePhotos(target, { kind: "reset" });
-      setSel(Sel.EMPTY);
-      await load();
-      onReset(target);
+      await statsUndoSpecies(classId);
+      onChanged();
+      onBack();
     } catch (e) {
       setError(statsErrorText(e, t));
     }
@@ -183,6 +212,22 @@ export function SpeciesDetail({ classId, onBack, onOpenPhoto, onReset, blocked =
           {subName && subName !== name && <span className="text-sm text-text-secondary">{subName}</span>}
           {info && <SpeciesBadges info={info} />}
           {detail && <Stars n={detail.bestRating} />}
+          <div className="flex-1" />
+          {confirming ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm text-text-secondary">{t("stats.detail.undoNote")}</span>
+              <Button size="sm" variant="primary" icon={Undo2} onClick={() => void undo()}>
+                {t("stats.detail.undoOk")}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>
+                {t("stats.detail.cancel")}
+              </Button>
+            </div>
+          ) : (
+            <Button size="sm" icon={Undo2} onClick={() => setConfirming(true)}>
+              {t("stats.detail.undo")}
+            </Button>
+          )}
         </div>
         {info && (
           <div className="text-sm text-text-secondary">
@@ -210,78 +255,94 @@ export function SpeciesDetail({ classId, onBack, onOpenPhoto, onReset, blocked =
       {missing ? (
         <p className="text-sm text-text-secondary">{t("stats.detail.none")}</p>
       ) : (
-        <>
-          <div className="flex flex-wrap items-center gap-3">
-            <SegmentedControl
-              className="w-48"
-              value={order}
-              onChange={setOrder}
-              options={[
-                { id: "time" as const, label: t("stats.detail.byTime") },
-                { id: "rating" as const, label: t("stats.detail.byRating") },
-              ]}
-            />
-            <div className="flex-1" />
-            {ids.length > 0 && (
-              <>
-                <span className="text-sm text-text-secondary">{t("stats.queue.selected", { count: ids.length })}</span>
-                {confirming ? (
-                  <>
-                    <Button size="sm" variant="primary" icon={Undo2} onClick={() => void reset()}>
-                      {t("stats.detail.confirmReset", { count: ids.length })}
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>
-                      {t("stats.detail.cancel")}
-                    </Button>
-                  </>
-                ) : (
-                  <Button size="sm" icon={Undo2} onClick={() => setConfirming(true)}>
-                    {t("stats.detail.reset")}
-                  </Button>
-                )}
-              </>
-            )}
-          </div>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2">
-            {shown.map((id) => {
-              const st = locState(id);
-              return (
-                <div
-                  key={id}
-                  onMouseEnter={() => ensureLoc(id)}
-                  onClick={(e) => click(e, id)}
-                  onDoubleClick={() => void openPhoto(id)}
-                  title={st === "missing" ? t("stats.detail.originalMissing") : st === "ok" ? t("stats.detail.dblOpen") : undefined}
-                  className={clsx(
-                    "relative aspect-[4/3] cursor-default overflow-hidden rounded-md ring-2 select-none",
-                    sel.set.has(id) ? "ring-accent" : "ring-transparent",
-                    st === "missing" && "opacity-60",
-                  )}
-                >
-                  <BirdThumb id={id} className="size-full" />
-                  {st === "missing" && (
-                    <span className="absolute inset-x-0 bottom-0 bg-black/60 px-1 py-0.5 text-center text-[10px] text-white">
-                      {t("stats.detail.originalMissing")}
-                    </span>
+        <ul className="flex flex-col gap-2">
+          {records.map((r) => {
+            const k = recordKey(r);
+            const open = expanded === k;
+            const place = recordPlaceLabel(r.country, r.region, regions, lang, t("stats.unknownRegion"));
+            return (
+              <li key={k} className="flex flex-col gap-2 rounded-lg bg-bg-secondary p-2">
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => toggle(r)}
+                    aria-expanded={open}
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                  >
+                    {open ? <ChevronDown size={16} className="shrink-0" /> : <ChevronRight size={16} className="shrink-0" />}
+                    <BirdThumb id={r.bestPhotoId} className="h-12 w-16 shrink-0 rounded-sm" />
+                    <span className="text-sm font-medium tabular-nums">{formatShotDate(r.day || null, lang)}</span>
+                    <span className="truncate text-sm text-text-secondary">{place}</span>
+                    <span className="shrink-0 text-sm tabular-nums">{t("stats.photoCount", { count: r.photos })}</span>
+                  </button>
+                  {rejecting === k ? (
+                    <>
+                      <span className="text-sm text-text-secondary">{t("stats.detail.recordRejectNote")}</span>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => {
+                          setRejecting(null);
+                          void override(r, { kind: "exclude" });
+                        }}
+                      >
+                        {t("stats.detail.recordRejectOk")}
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setRejecting(null)}>
+                        {t("stats.detail.cancel")}
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Button size="sm" icon={Ban} onClick={() => setRejecting(k)}>
+                        {t("stats.detail.recordReject")}
+                      </Button>
+                      <Button size="sm" icon={Pencil} onClick={() => setPicking(r)}>
+                        {t("stats.detail.recordReassign")}
+                      </Button>
+                    </>
                   )}
                 </div>
-              );
-            })}
-          </div>
-          {detail && detail.photoCount > detail.photos.length && (
-            <p className="text-xs text-text-secondary">
-              {t("stats.detail.showingFirst", { shown: detail.photos.length.toLocaleString(), total: detail.photoCount.toLocaleString() })}
-            </p>
-          )}
-          {photos.length > limit && (
-            <div>
-              <Button size="sm" onClick={() => setLimit((l) => l + PAGE)}>
-                {t("stats.queue.showMore")}
-              </Button>
-            </div>
-          )}
-        </>
+                {open && (
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2 border-t border-border-color pt-2">
+                    {photos === null ? (
+                      <p className="text-sm text-text-secondary">{t("stats.loading")}</p>
+                    ) : (
+                      photos.map((p) => {
+                        const st = locState(p.photoId);
+                        return (
+                          <div
+                            key={p.photoId}
+                            onMouseEnter={() => ensureLoc(p.photoId)}
+                            onDoubleClick={() => void openPhoto(p.photoId)}
+                            title={st === "missing" ? t("stats.detail.originalMissing") : st === "ok" ? t("stats.detail.dblOpen") : undefined}
+                            className={clsx(
+                              "relative aspect-[4/3] cursor-default overflow-hidden rounded-md select-none",
+                              st === "missing" && "opacity-60",
+                            )}
+                          >
+                            <BirdThumb id={p.photoId} className="size-full" />
+                            {st === "missing" && (
+                              <span className="absolute inset-x-0 bottom-0 bg-black/60 px-1 py-0.5 text-center text-[10px] text-white">
+                                {t("stats.detail.originalMissing")}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
       )}
+      <SpeciesPicker
+        open={picking !== null}
+        onPick={(id) => picking && void override(picking, { kind: "reassign", classId: id })}
+        onClose={() => setPicking(null)}
+      />
     </div>
   );
 }

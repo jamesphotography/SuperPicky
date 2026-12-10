@@ -10,9 +10,10 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::catalog::Catalog;
-use super::confirm::{self, Decision, PendingGroup, PhotoBrief};
+use super::confirm::{self, NewSpecies, PhotoBrief, RejectedSpecies, SpeciesDecision};
 use super::geo::Geo;
-use super::query::{self, LifeEntry, Overview, PhotoOrder, RegionStat, SpeciesCount, SpeciesDetail, YearStats};
+use super::query::{self, LifeEntry, Overview, RegionStat, SpeciesCount, SpeciesDetail, YearStats};
+use super::records::{self, RecordAction, SpeciesRecord};
 use super::refdata::{self, SpeciesInfo};
 use super::scan::{self, ScanProgress, ScanReport};
 use super::thumbs::BirdThumbs;
@@ -259,53 +260,78 @@ pub async fn stats_region_species(
 }
 
 #[tauri::command]
-pub async fn stats_species(
+pub async fn stats_species(class_id: i64, state: State<'_, StatsState>) -> Result<Option<SpeciesDetail>, String> {
+    blocking(&state, move |e| Ok(query::species_detail(&e.catalog, class_id))).await
+}
+
+#[tauri::command]
+pub async fn stats_species_records(class_id: i64, state: State<'_, StatsState>) -> Result<Vec<SpeciesRecord>, String> {
+    blocking(&state, move |e| Ok(records::species_records(&e.catalog, class_id))).await
+}
+
+#[tauri::command]
+pub async fn stats_record_photos(
     class_id: i64,
-    order: PhotoOrder,
+    day: String,
+    place: String,
     state: State<'_, StatsState>,
-) -> Result<Option<SpeciesDetail>, String> {
-    blocking(&state, move |e| Ok(query::species_detail(&e.catalog, class_id, order))).await
-}
-
-// ---- confirmation ----
-
-#[tauri::command]
-pub async fn stats_pending(max_conf: Option<f64>, state: State<'_, StatsState>) -> Result<Vec<PendingGroup>, String> {
-    blocking(&state, move |e| Ok(confirm::pending_groups(&e.catalog, max_conf))).await
+) -> Result<Vec<PhotoBrief>, String> {
+    blocking(&state, move |e| Ok(records::record_photos(&e.catalog, class_id, &day, &place))).await
 }
 
 #[tauri::command]
-pub async fn stats_group_photos(group_id: String, state: State<'_, StatsState>) -> Result<Vec<PhotoBrief>, String> {
-    blocking(&state, move |e| Ok(confirm::group_photos(&e.catalog, &group_id))).await
-}
-
-#[tauri::command]
-pub async fn stats_decide_group(
-    group_id: String,
-    decision: Decision,
+pub async fn stats_override_record(
+    class_id: i64,
+    day: String,
+    place: String,
+    action: RecordAction,
     state: State<'_, StatsState>,
 ) -> Result<usize, String> {
-    blocking(&state, move |e| confirm::decide_group(&e.catalog, &group_id, &decision).map_err(|e| e.code())).await
+    blocking(&state, move |e| {
+        records::override_record(&e.catalog, class_id, &day, &place, &action).map_err(|e| e.code())
+    })
+    .await
+}
+
+// ---- species decisions ----
+
+#[tauri::command]
+pub async fn stats_new_species(state: State<'_, StatsState>) -> Result<Vec<NewSpecies>, String> {
+    blocking(&state, |e| Ok(confirm::new_species(&e.catalog))).await
 }
 
 #[tauri::command]
-pub async fn stats_decide_photos(
-    photo_ids: Vec<i64>,
-    decision: Decision,
+pub async fn stats_new_species_photos(sp_key: String, state: State<'_, StatsState>) -> Result<Vec<PhotoBrief>, String> {
+    blocking(&state, move |e| Ok(confirm::new_species_photos(&e.catalog, &sp_key))).await
+}
+
+#[tauri::command]
+pub async fn stats_decide_species(
+    sp_key: String,
+    decision: SpeciesDecision,
     state: State<'_, StatsState>,
 ) -> Result<usize, String> {
-    blocking(&state, move |e| confirm::decide_photos(&e.catalog, &photo_ids, &decision).map_err(|e| e.code()))
-        .await
+    blocking(&state, move |e| confirm::decide_species(&e.catalog, &sp_key, &decision).map_err(|e| e.code())).await
 }
 
 #[tauri::command]
-pub async fn stats_changed(state: State<'_, StatsState>) -> Result<Vec<PhotoBrief>, String> {
-    blocking(&state, |e| Ok(confirm::changed_since_confirm(&e.catalog))).await
+pub async fn stats_unreject(sp_key: String, state: State<'_, StatsState>) -> Result<(), String> {
+    blocking(&state, move |e| confirm::unreject(&e.catalog, &sp_key).map_err(|e| e.code())).await
 }
 
 #[tauri::command]
-pub async fn stats_excluded(state: State<'_, StatsState>) -> Result<Vec<PhotoBrief>, String> {
-    blocking(&state, |e| Ok(confirm::excluded(&e.catalog))).await
+pub async fn stats_undo_species(class_id: i64, state: State<'_, StatsState>) -> Result<usize, String> {
+    blocking(&state, move |e| confirm::undo_species(&e.catalog, class_id).map_err(|e| e.code())).await
+}
+
+#[tauri::command]
+pub async fn stats_rejected_species(state: State<'_, StatsState>) -> Result<Vec<RejectedSpecies>, String> {
+    blocking(&state, |e| Ok(confirm::rejected_species(&e.catalog))).await
+}
+
+#[tauri::command]
+pub async fn stats_unidentified_count(state: State<'_, StatsState>) -> Result<usize, String> {
+    blocking(&state, |e| Ok(confirm::unidentified_count(&e.catalog))).await
 }
 
 // ---- reference data ----
@@ -417,6 +443,7 @@ mod tests {
         use super::confirm::ConfirmError;
         assert_eq!(ConfirmError::Unmatched(3).code(), "unmatched:3");
         assert_eq!(ConfirmError::UnknownSpecies(9).code(), "unknown_species:9");
+        assert_eq!(ConfirmError::BadKey("x".into()).code(), "bad_key");
     }
 
     #[test]

@@ -153,15 +153,6 @@
   },
   "keys": {
     "backToBrowser": "Back",
-    "queueMove": "Switch group",
-    "queueConfirm": "Confirm group",
-    "queueReassign": "Change to…",
-    "queueExclude": "Exclude",
-    "queueConfirmSel": "Confirm selected",
-    "queueReassignSel": "Change selected to…",
-    "queueExcludeSel": "Exclude selected",
-    "queueExpand": "Expand/collapse",
-    "queueBack": "Collapse/back",
     "move": "Move",
     "loupe": "Loupe",
     "compare": "Compare",
@@ -194,7 +185,13 @@
     "focusPoint": "Focus point",
     "rotate": "Rotate",
     "rightClick": "Right-click",
-    "menu": "Menu"
+    "menu": "Menu",
+    "queueMove": "Move",
+    "queueYes": "Yes",
+    "queueReassign": "Change to…",
+    "queueReject": "Not counted",
+    "queueExpand": "View large",
+    "queueBack": "Back"
   },
   "recent": {
     "title": "Recent folders",
@@ -231,7 +228,7 @@
     "ingest": "Import from Card…"
   },
   "fileops": {
-    "moveTo": "Move to…",
+    "moveTo": "Destination",
     "copyTo": "Copy to…",
     "moveToTrash": "Move to Trash",
     "move": "Move",
@@ -281,7 +278,6 @@
     "moveFolderVerifyTitle": "Verified — Delete original folder?",
     "moveFolderFailedTitle": "Cannot move folder",
     "moveFrom": "Source folder",
-    "moveTo": "Destination",
     "moveNewCopy": "Verified copy",
     "moveOldSource": "Original source folder",
     "moveFolderStats": "{{files}} files, {{dirs}} subfolders ({{size}})",
@@ -680,24 +676,30 @@
       "unreadable_other": "{{count}} databases could not be read",
       "offline_one": "{{count}} library folder is offline",
       "offline_other": "{{count}} library folders are offline",
-      "truncated": "Folder or record limit reached; results may be incomplete"
+      "truncated": "Folder or record limit reached; results may be incomplete",
+      "nothingNew": "No new species; statistics updated",
+      "goConfirm": "Go to confirm",
+      "filesMissing_one": "{{count}} original was deleted and is not counted",
+      "filesMissing_other": "{{count}} originals were deleted and are not counted",
+      "found_one": "{{count}} new species found",
+      "found_other": "{{count}} new species found"
     },
     "tabs": {
       "overview": "Overview",
-      "pending": "To confirm",
       "life": "Life list",
       "time": "Time",
-      "region": "Region"
+      "region": "Region",
+      "new": "New species"
     },
     "overview": {
       "photos": "Photos",
       "species": "Species",
       "countries": "Countries/regions",
       "thisYear": "Species this year",
-      "pending": "To confirm",
       "recent": "Recently added species",
       "top": "Most photographed species",
-      "empty": "No confirmed species yet."
+      "empty": "No confirmed species yet.",
+      "newSpecies": "New species"
     },
     "photoCount_one": "{{count}} photo",
     "photoCount_other": "{{count}} photos",
@@ -735,8 +737,8 @@
       "unmatched_other": "{{count}} photos have no matched species. Choose one instead.",
       "unknownSpecies": "That species is not in the reference list.",
       "catalogUnavailable": "The statistics database could not be opened.",
-      "badGroup": "This group no longer exists. Reload the list.",
-      "db": "Database error. Try again."
+      "db": "Database error. Try again.",
+      "badKey": "This species was already handled. Reload the list."
     },
     "cache": {
       "clear": "Clear thumbnail cache",
@@ -757,56 +759,45 @@
       "places": "Places",
       "photos": "Photos",
       "flying": "In flight",
-      "showingFirst": "Showing the first {{shown}} of {{total}}",
-      "byTime": "By time",
-      "byRating": "By rating",
-      "reset": "Undo confirmation",
-      "confirmReset_one": "Undo confirmation for {{count}} photo?",
-      "confirmReset_other": "Undo confirmation for {{count}} photos?",
       "cancel": "Cancel",
       "originalMissing": "Original not found",
-      "dblOpen": "Double-click to open in folder"
+      "dblOpen": "Double-click to open in folder",
+      "undo": "Undo confirmation",
+      "undoOk": "Undo",
+      "undoNote": "After undoing, this species’ confirmation and all fixes made to it are cancelled",
+      "recordReject": "Not counted",
+      "recordRejectNote": "Stop counting this record in the statistics?",
+      "recordRejectOk": "OK",
+      "recordReassign": "Change to…"
     },
-    "queue": {
-      "views": {
-        "pending": "To confirm",
-        "changed": "SuperPicky changed",
-        "excluded": "Excluded"
-      },
-      "filter": {
-        "all": "All"
-      },
-      "summary": "{{groups}} groups · {{photos}} photos",
-      "empty": "No photos to confirm.",
-      "emptyChanged": "No photos changed by SuperPicky.",
-      "emptyExcluded": "No excluded photos.",
-      "changedHint": "These photos are confirmed, but SuperPicky now suggests a different species. Stats still use the species you confirmed.",
-      "unknown": "Unidentified",
-      "unmatched": "Unmatched: {{name}}",
-      "photoCount_one": "{{count}} photo",
-      "photoCount_other": "{{count}} photos",
-      "avgConf": "Confidence {{value}}",
-      "alt": "Alternative: {{name}}",
-      "confirmGroup": "Confirm group",
+    "showMore": "Show more",
+    "dayCount_other": "{{count}} days",
+    "dayCount_one": "{{count}} day",
+    "new": {
+      "unidentified_one": "{{count}} other photo was not identified by SuperPicky and is not counted",
+      "unidentified_other": "{{count}} other photos were not identified by SuperPicky and are not counted",
+      "yes": "Yes",
       "reassign": "Change to…",
-      "exclude": "Exclude",
-      "expand": "Expand",
-      "collapse": "Collapse",
-      "selected_one": "{{count}} selected",
-      "selected_other": "{{count}} selected",
-      "confirmSelected": "Confirm selected",
-      "reassignSelected": "Change selected to…",
-      "excludeSelected": "Exclude selected",
-      "showMore": "Show more",
-      "restore": "Return to queue",
-      "restoreSelected": "Return to queue ({{count}})",
-      "selectAll": "Select all",
-      "selectNone": "Clear selection",
-      "spNow": "SuperPicky now: {{name}}",
-      "confirmedAs": "Confirmed: {{name}}",
-      "pickTitle": "Choose species",
-      "searchPlaceholder": "Search species (Chinese, English, pinyin, scientific name)",
+      "reject": "Not counted",
+      "empty": "No new species.",
+      "unmatched": "Unmatched: {{name}}",
+      "unmatchedNote": "This name is not in the reference list",
+      "first": "first {{date}}",
+      "conf": "SuperPicky {{conf}}%",
+      "alt": "Other possibility: {{name}} ({{conf}}%)",
+      "viewLarge": "View large",
+      "rejected": "Marked not counted ({{count}})",
+      "unreject": "Undo"
+    },
+    "picker": {
+      "title": "Choose species",
+      "placeholder": "Search species (name, pinyin, scientific name)",
       "noResults": "No matching species"
+    },
+    "lightbox": {
+      "close": "Close",
+      "prev": "Previous",
+      "next": "Next"
     }
   }
 }

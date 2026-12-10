@@ -45,6 +45,11 @@ export interface ScanReport {
   photos: number;
   truncated: boolean;
   skippedRows: number;
+  /** Photos whose original file is gone: left out of the statistics. */
+  filesMissing: number;
+  /** Species cards on the 新鸟种 page after the scan, and how many of them the scan added. */
+  newSpecies: number;
+  newSpeciesAdded: number;
 }
 
 export interface LifeEntry {
@@ -70,7 +75,8 @@ export interface Overview {
   species: number;
   countries: number;
   thisYearSpecies: number;
-  pending: number;
+  /** Species cards waiting on the 新鸟种 page. */
+  newSpecies: number;
   recentLife: LifeEntry[];
   topSpecies: SpeciesCount[];
 }
@@ -106,26 +112,54 @@ export interface SpeciesDetail {
   places: number;
   bestRating: number | null;
   flying: number;
-  /** All confirmed photos of the species; `photos` holds at most the first 5,000. */
+  /** Counted photos of the species. */
   photoCount: number;
-  photos: number[];
 }
 
-export type PhotoOrder = "time" | "rating";
-
-export interface PendingGroup {
-  groupId: string;
-  folder: string;
-  folderRel: string;
+/** A card of the 新鸟种 page: one SuperPicky species key with no decision yet. */
+export interface NewSpecies {
+  /** `"<classId>"` or `"unmatched:<name>"`. */
+  spKey: string;
+  classId: number | null;
   spSpeciesEn: string | null;
   spSpeciesCn: string | null;
-  classId: number | null;
-  count: number;
+  photos: number;
+  days: number;
+  firstShotAt: string | null;
+  firstCountry: string | null;
+  firstRegion: string | null;
+  /** 0–1. */
   avgConf: number | null;
+  /** SuperPicky's below-threshold guess when it differs from the species. */
   altSpeciesEn: string | null;
+  altClassId: number | null;
+  /** 0–1. */
+  altConf: number | null;
+  bestPhotoId: number;
   samplePhotoIds: number[];
-  earliest: string | null;
 }
+
+export interface RejectedSpecies {
+  spKey: string;
+  classId: number | null;
+  spSpeciesEn: string | null;
+  photos: number;
+  decidedAt: string;
+}
+
+export type SpeciesDecision = { kind: "accept" } | { kind: "reassign"; classId: number } | { kind: "reject" };
+
+/** One (species, day, place) record of a confirmed species. `day` is "" and `place` "/" when unknown. */
+export interface SpeciesRecord {
+  day: string;
+  place: string;
+  country: string | null;
+  region: string | null;
+  photos: number;
+  bestPhotoId: number;
+}
+
+export type RecordAction = { kind: "exclude" } | { kind: "reassign"; classId: number };
 
 export interface PhotoBrief {
   photoId: number;
@@ -136,15 +170,8 @@ export interface PhotoBrief {
   spConf: number | null;
   isFlying: boolean;
   present: boolean;
-  /** Set for stats_changed / stats_excluded rows; null for group photos. */
   confirmedClassId: number | null;
 }
-
-export type Decision =
-  | { kind: "accept" }
-  | { kind: "reassign"; classId: number }
-  | { kind: "exclude" }
-  | { kind: "reset" };
 
 export interface RegionName {
   code: string;
@@ -175,18 +202,25 @@ export const statsRegions = (parent?: string) => invoke<RegionStat[]>("stats_reg
 /** `code` null + `parent` = the unknown-province bucket of that country; both null = unknown country. */
 export const statsRegionSpecies = (code?: string, parent?: string) =>
   invoke<SpeciesCount[]>("stats_region_species", { code: code ?? null, parent: parent ?? null });
-export const statsSpecies = (classId: number, order: PhotoOrder) =>
-  invoke<SpeciesDetail | null>("stats_species", { classId, order });
+export const statsSpecies = (classId: number) => invoke<SpeciesDetail | null>("stats_species", { classId });
+export const statsSpeciesRecords = (classId: number) => invoke<SpeciesRecord[]>("stats_species_records", { classId });
+export const statsRecordPhotos = (classId: number, day: string, place: string) =>
+  invoke<PhotoBrief[]>("stats_record_photos", { classId, day, place });
+/** Resolves to the number of photos affected. */
+export const statsOverrideRecord = (classId: number, day: string, place: string, action: RecordAction) =>
+  invoke<number>("stats_override_record", { classId, day, place, action });
 
-export const statsPending = (maxConf?: number) =>
-  invoke<PendingGroup[]>("stats_pending", { maxConf: maxConf ?? null });
-export const statsGroupPhotos = (groupId: string) => invoke<PhotoBrief[]>("stats_group_photos", { groupId });
-export const statsDecideGroup = (groupId: string, decision: Decision) =>
-  invoke<number>("stats_decide_group", { groupId, decision });
-export const statsDecidePhotos = (photoIds: number[], decision: Decision) =>
-  invoke<number>("stats_decide_photos", { photoIds, decision });
-export const statsChanged = () => invoke<PhotoBrief[]>("stats_changed");
-export const statsExcluded = () => invoke<PhotoBrief[]>("stats_excluded");
+export const statsNewSpecies = () => invoke<NewSpecies[]>("stats_new_species");
+/** At most 20 representative photos of a card, best first. */
+export const statsNewSpeciesPhotos = (spKey: string) => invoke<PhotoBrief[]>("stats_new_species_photos", { spKey });
+/** Resolves to a row count that is only informative: reload the list afterwards. */
+export const statsDecideSpecies = (spKey: string, decision: SpeciesDecision) =>
+  invoke<number>("stats_decide_species", { spKey, decision });
+export const statsUnreject = (spKey: string) => invoke<void>("stats_unreject", { spKey });
+/** Drops every decision for the species; its photos return to 新鸟种. */
+export const statsUndoSpecies = (classId: number) => invoke<number>("stats_undo_species", { classId });
+export const statsRejectedSpecies = () => invoke<RejectedSpecies[]>("stats_rejected_species");
+export const statsUnidentifiedCount = () => invoke<number>("stats_unidentified_count");
 
 export const statsSpeciesInfo = (classIds: number[]) => invoke<SpeciesInfo[]>("stats_species_info", { classIds });
 export const statsSearchSpecies = (q: string) => invoke<SpeciesInfo[]>("stats_search_species", { q });
@@ -205,7 +239,8 @@ export const statsPhotoLocation = (photoId: number) =>
   invoke<PhotoLocation | null>("stats_photo_location", { photoId });
 
 /** `birdthumb://localhost/<photoId>-<s|m>` (or the Windows http form). */
-export const birdThumbUrl = (photoId: number, size: "s" | "m", attempt = 0) =>
+/** `s`: the bird cropped out (cached); `m` / `l`: the whole frame at 800 / 2048 px. */
+export const birdThumbUrl = (photoId: number, size: "s" | "m" | "l", attempt = 0) =>
   convertFileSrc(`${photoId}-${size}`, "birdthumb") + (attempt > 0 ? `?attempt=${attempt}` : "");
 
 /** Wire form of a failed command; the confirm errors are stable codes, anything else is raw text. */
@@ -220,8 +255,8 @@ export const statsErrorKey = (raw: string): { key: string; params?: Record<strin
       return { key: "stats.errors.catalogUnavailable" };
     case "busy":
       return { key: "stats.busy" };
-    case "bad_group":
-      return { key: "stats.errors.badGroup" };
+    case "bad_key":
+      return { key: "stats.errors.badKey" };
     case "db_error":
       return { key: "stats.errors.db" };
     default:

@@ -144,15 +144,6 @@
   },
   "keys": {
     "backToBrowser": "返回",
-    "queueMove": "切换组",
-    "queueConfirm": "确认整组",
-    "queueReassign": "改为…",
-    "queueExclude": "排除",
-    "queueConfirmSel": "确认选中",
-    "queueReassignSel": "选中改为…",
-    "queueExcludeSel": "排除选中",
-    "queueExpand": "展开/收起",
-    "queueBack": "收起/返回",
     "move": "移动",
     "loupe": "单张",
     "compare": "对比",
@@ -185,7 +176,13 @@
     "focusPoint": "对焦点",
     "rotate": "旋转",
     "rightClick": "右键",
-    "menu": "菜单"
+    "menu": "菜单",
+    "queueMove": "移动",
+    "queueYes": "是",
+    "queueReassign": "改为…",
+    "queueReject": "不算",
+    "queueExpand": "看大图",
+    "queueBack": "返回"
   },
   "recent": {
     "title": "最近打开",
@@ -222,7 +219,7 @@
     "ingest": "从存储卡导入…"
   },
   "fileops": {
-    "moveTo": "移动到…",
+    "moveTo": "目标位置",
     "copyTo": "复制到…",
     "moveToTrash": "移入废纸篓",
     "move": "移动",
@@ -262,7 +259,6 @@
     "moveFolderVerifyTitle": "校验通过 — 是否删除源文件夹？",
     "moveFolderFailedTitle": "无法移动文件夹",
     "moveFrom": "源文件夹",
-    "moveTo": "目标位置",
     "moveNewCopy": "已校验的新副本",
     "moveOldSource": "原源文件夹",
     "moveFolderStats": "共 {{files}} 个文件、{{dirs}} 个子文件夹（{{size}}）",
@@ -651,24 +647,28 @@
       "busy": "{{count}} 个数据库正被 SuperPicky 使用，已跳过",
       "unreadable": "{{count}} 个数据库无法读取",
       "offline": "{{count}} 个根目录离线",
-      "truncated": "文件夹或记录数量达到上限，结果可能不完整"
+      "truncated": "文件夹或记录数量达到上限，结果可能不完整",
+      "nothingNew": "没有新鸟种，统计已更新",
+      "goConfirm": "去确认",
+      "filesMissing": "{{count}} 张原片已删除，不计入统计",
+      "found": "发现 {{count}} 个新鸟种"
     },
     "tabs": {
       "overview": "总览",
-      "pending": "待确认",
       "life": "生涯鸟种",
       "time": "时间",
-      "region": "地区"
+      "region": "地区",
+      "new": "新鸟种"
     },
     "overview": {
       "photos": "照片",
       "species": "鸟种",
       "countries": "国家/地区",
       "thisYear": "今年鸟种",
-      "pending": "待确认",
       "recent": "最近新增的鸟种",
       "top": "拍摄最多的鸟种",
-      "empty": "还没有已确认的鸟种。"
+      "empty": "还没有已确认的鸟种。",
+      "newSpecies": "新鸟种"
     },
     "photoCount_other": "{{count}} 张",
     "unknownRegion": "未知",
@@ -702,8 +702,8 @@
       "unmatched_other": "有 {{count}} 张照片没有匹配到物种，请改为指定物种。",
       "unknownSpecies": "参考列表中没有这个物种。",
       "catalogUnavailable": "无法打开统计数据库。",
-      "badGroup": "这个分组已不存在，请重新加载列表。",
-      "db": "数据库出错，请重试。"
+      "db": "数据库出错，请重试。",
+      "badKey": "这个鸟种已经处理过了，请重新加载列表。"
     },
     "cache": {
       "clear": "清空缩略图缓存",
@@ -724,53 +724,43 @@
       "places": "地点",
       "photos": "照片",
       "flying": "飞版",
-      "showingFirst": "显示前 {{shown}} 张，共 {{total}} 张",
-      "byTime": "按时间",
-      "byRating": "按评分",
-      "reset": "撤销确认",
-      "confirmReset": "确定撤销 {{count}} 张?",
       "cancel": "取消",
       "originalMissing": "原片未找到",
-      "dblOpen": "双击在文件夹中打开"
+      "dblOpen": "双击在文件夹中打开",
+      "undo": "撤销确认",
+      "undoOk": "确定撤销",
+      "undoNote": "撤销后，这个鸟种的确认和对它的所有修正都会取消",
+      "recordReject": "不算",
+      "recordRejectNote": "这条记录不再计入统计？",
+      "recordRejectOk": "确定",
+      "recordReassign": "改为…"
     },
-    "queue": {
-      "views": {
-        "pending": "待确认",
-        "changed": "SP 有变化",
-        "excluded": "已排除"
-      },
-      "filter": {
-        "all": "全部"
-      },
-      "summary": "{{groups}} 组 · {{photos}} 张",
-      "empty": "没有待确认的照片。",
-      "emptyChanged": "没有 SP 有变化的照片。",
-      "emptyExcluded": "没有已排除的照片。",
-      "changedHint": "这些照片已确认，但 SuperPicky 现在给出了不同的鸟种；统计仍按你确认的鸟种。",
-      "unknown": "未识别",
-      "unmatched": "未匹配：{{name}}",
-      "photoCount_other": "{{count}} 张",
-      "avgConf": "置信度 {{value}}",
-      "alt": "备选：{{name}}",
-      "confirmGroup": "确认整组",
+    "showMore": "显示更多",
+    "dayCount_other": "{{count}} 天",
+    "new": {
+      "unidentified": "另有 {{count}} 张照片 SuperPicky 未识别鸟种，不计入统计",
+      "yes": "是",
       "reassign": "改为…",
-      "exclude": "排除",
-      "expand": "展开",
-      "collapse": "收起",
-      "selected_other": "已选 {{count}} 张",
-      "confirmSelected": "确认所选",
-      "reassignSelected": "所选改为…",
-      "excludeSelected": "排除所选",
-      "showMore": "显示更多",
-      "restore": "恢复待确认",
-      "restoreSelected": "恢复待确认 ({{count}})",
-      "selectAll": "全选",
-      "selectNone": "取消选择",
-      "spNow": "SP 现在：{{name}}",
-      "confirmedAs": "已确认：{{name}}",
-      "pickTitle": "选择鸟种",
-      "searchPlaceholder": "搜索鸟种（中文、英文、拼音、学名）",
+      "reject": "不算",
+      "empty": "没有新鸟种。",
+      "unmatched": "未匹配：{{name}}",
+      "unmatchedNote": "参考库里没有这个名字",
+      "first": "首次 {{date}}",
+      "conf": "SuperPicky {{conf}}%",
+      "alt": "其他可能：{{name}}（{{conf}}%）",
+      "viewLarge": "看大图",
+      "rejected": "已标为不算的鸟种 ({{count}})",
+      "unreject": "撤销"
+    },
+    "picker": {
+      "title": "选择鸟种",
+      "placeholder": "搜索鸟种（中文、英文、拼音、学名）",
       "noResults": "没有匹配的鸟种"
+    },
+    "lightbox": {
+      "close": "关闭",
+      "prev": "上一张",
+      "next": "下一张"
     }
   }
 }

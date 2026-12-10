@@ -23,7 +23,7 @@ const CJK = /[㐀-鿿]/;
 const SAME_IN_TW = new Set([
   "removeRoot", "cancel", "overview.photos", "unknownRegion", "life.sortFamily", "life.sortRarity",
   "time.year", "time.lifeNew", "region.lifeNew", "detail.back", "detail.first", "detail.last",
-  "detail.photos", "detail.cancel", "queue.views.excluded", "queue.filter.all", "queue.exclude",
+  "detail.photos", "detail.cancel", "detail.recordReject", "new.yes", "new.reject", "new.alt", "dayCount_other", "new.first",
 ]);
 const ph = (s: string) => [...s.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((m) => m[1]).sort();
 

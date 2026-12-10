@@ -185,6 +185,120 @@ fn scaled_oriented(
     Ok(Thumbnail { jpeg, width: dw, height: dh })
 }
 
+/// Maps a normalized rectangle `[x, y, w, h]` in the upright (oriented) frame to
+/// the stored (unoriented) frame. Same transforms as [`orient`].
+pub fn rect_to_stored(rect: [f64; 4], orientation: u16) -> [f64; 4] {
+    let [x, y, w, h] = rect;
+    let map = |u: f64, v: f64| -> (f64, f64) {
+        match orientation {
+            2 => (1.0 - u, v),
+            3 => (1.0 - u, 1.0 - v),
+            4 => (u, 1.0 - v),
+            5 => (v, u),
+            6 => (v, 1.0 - u),
+            7 => (1.0 - v, 1.0 - u),
+            8 => (1.0 - v, u),
+            _ => (u, v),
+        }
+    };
+    let (ax, ay) = map(x, y);
+    let (bx, by) = map(x + w, y + h);
+    [ax.min(bx), ay.min(by), (ax - bx).abs(), (ay - by).abs()]
+}
+
+/// Inverse of [`rect_to_stored`]: a rectangle in the stored frame → upright frame.
+pub fn rect_to_upright(rect: [f64; 4], orientation: u16) -> [f64; 4] {
+    let inverse = match orientation {
+        6 => 8,
+        8 => 6,
+        o => o, // 1–5 and 7 are their own inverse
+    };
+    rect_to_stored(rect, inverse)
+}
+
+/// A crop of the image: `rect` is `[x, y, w, h]` normalized to the upright
+/// frame (clamped to 0–1). Decodes at the smallest DCT scale that still gives
+/// the crop a long edge of `target`, then resizes, orients and encodes.
+pub fn make_crop_oriented(
+    jpeg: &[u8],
+    rect: [f64; 4],
+    target: u32,
+    quality: i32,
+    orientation: u16,
+) -> Result<Thumbnail, ThumbError> {
+    let finite = rect.iter().all(|v| v.is_finite());
+    let [x, y, w, h] = if finite { rect } else { [0.0, 0.0, 1.0, 1.0] };
+    let x0 = x.clamp(0.0, 1.0);
+    let y0 = y.clamp(0.0, 1.0);
+    let x1 = (x + w).clamp(0.0, 1.0);
+    let y1 = (y + h).clamp(0.0, 1.0);
+    if x1 - x0 < 1e-3 || y1 - y0 < 1e-3 {
+        return Err(ThumbError::Resize("empty crop".into()));
+    }
+    let [sx, sy, sw_n, sh_n] = rect_to_stored([x0, y0, x1 - x0, y1 - y0], orientation);
+
+    let mut dec = Decompressor::new()?;
+    let (header, buffered) = checked_header(&mut dec, jpeg)?;
+    let _serial = if buffered {
+        dec.set_scan_limit(SCAN_LIMIT)?;
+        Some(BUFFERED.lock().unwrap_or_else(|e| e.into_inner()))
+    } else {
+        None
+    };
+    // Scale so the crop's long edge (in source pixels) still reaches `target`.
+    let crop_long = (sw_n * header.width as f64).max(sh_n * header.height as f64).max(1.0);
+    let want = (target as f64 * header.width.max(header.height) as f64 / crop_long).ceil();
+    let want = want.min(u32::MAX as f64) as u32;
+    let scale = pick_scale(header.width, header.height, want);
+    dec.set_scaling_factor(scale)?;
+    let scaled = header.scaled(scale);
+    let (iw, ih) = (scaled.width, scaled.height);
+    let bytes = iw.checked_mul(ih).and_then(|n| n.checked_mul(3)).filter(|&n| n <= MAX_PREVIEW_DECODE_BYTES);
+    let Some(bytes) = bytes else {
+        return Err(ThumbError::TooLarge(header.width, header.height));
+    };
+    let mut pixels = vec![0u8; bytes];
+    dec.decompress(
+        jpeg,
+        Image { pixels: pixels.as_mut_slice(), width: iw, pitch: iw * 3, height: ih, format: PixelFormat::RGB },
+    )?;
+
+    let cx = ((sx * iw as f64).floor() as usize).min(iw - 1);
+    let cy = ((sy * ih as f64).floor() as usize).min(ih - 1);
+    let cw = ((sw_n * iw as f64).round() as usize).clamp(1, iw - cx);
+    let ch = ((sh_n * ih as f64).round() as usize).clamp(1, ih - cy);
+    let mut crop = Vec::with_capacity(cw * ch * 3);
+    for row in cy..cy + ch {
+        let s = (row * iw + cx) * 3;
+        crop.extend_from_slice(&pixels[s..s + cw * 3]);
+    }
+    drop(pixels);
+
+    let long = cw.max(ch) as f64;
+    let (dw, dh) = if long > target as f64 {
+        let k = target as f64 / long;
+        (((cw as f64) * k).round().max(1.0) as u32, ((ch as f64) * k).round().max(1.0) as u32)
+    } else {
+        (cw as u32, ch as u32)
+    };
+    let out = if (dw, dh) == (cw as u32, ch as u32) {
+        crop
+    } else {
+        let src = fr::images::Image::from_vec_u8(cw as u32, ch as u32, crop, fr::PixelType::U8x3)
+            .map_err(|e| ThumbError::Resize(e.to_string()))?;
+        let mut dst = fr::images::Image::new(dw, dh, fr::PixelType::U8x3);
+        let opts = fr::ResizeOptions::new().resize_alg(fr::ResizeAlg::Convolution(fr::FilterType::CatmullRom));
+        fr::Resizer::new().resize(&src, &mut dst, &opts).map_err(|e| ThumbError::Resize(e.to_string()))?;
+        dst.into_vec()
+    };
+    let (out, ow, oh) = orient(out, dw as usize, dh as usize, orientation);
+    let mut comp = Compressor::new()?;
+    comp.set_quality(quality)?;
+    comp.set_subsamp(Subsamp::Sub2x2)?;
+    let jpeg = comp.compress_to_vec(Image { pixels: out.as_slice(), width: ow, pitch: ow * 3, height: oh, format: PixelFormat::RGB })?;
+    Ok(Thumbnail { jpeg, width: ow as u32, height: oh as u32 })
+}
+
 /// Applies EXIF orientation to a packed RGB buffer. Unknown values are a no-op.
 pub fn orient(px: Vec<u8>, w: usize, h: usize, orientation: u16) -> (Vec<u8>, usize, usize) {
     if !(2..=8).contains(&orientation) || px.len() != w * h * 3 {
@@ -316,5 +430,75 @@ mod orient_tests {
         assert_eq!(orient(img(), 2, 1, 3).0, [B, A].concat());
         assert_eq!(orient(img(), 2, 1, 1).0, img());
         assert_eq!(orient(img(), 2, 1, 99).0, img());
+    }
+}
+
+#[cfg(test)]
+mod crop_tests {
+    use super::*;
+
+    #[test]
+    fn rect_mapping_round_trips_corners() {
+        // A point marked in a 4×2 image, oriented, must land where rect_to_stored says.
+        let (w, h) = (4usize, 2usize);
+        for o in 1..=8u16 {
+            let mut px = vec![0u8; w * h * 3];
+            px[(w + 3) * 3] = 255; // stored pixel (3, 1)
+            let (out, ow, oh) = orient(px, w, h, o);
+            let i = out.chunks(3).position(|c| c[0] == 255).unwrap();
+            let (u, v) = ((i % ow) as f64, (i / ow) as f64);
+            let r = rect_to_stored([u / ow as f64, v / oh as f64, 1.0 / ow as f64, 1.0 / oh as f64], o);
+            assert_eq!(((r[0] * w as f64).round(), (r[1] * h as f64).round()), (3.0, 1.0), "orientation {o}");
+        }
+    }
+
+    #[test]
+    fn upright_is_inverse_of_stored() {
+        let r = [0.1, 0.2, 0.3, 0.15];
+        for o in 1..=8u16 {
+            let back = rect_to_upright(rect_to_stored(r, o), o);
+            for i in 0..4 {
+                assert!((back[i] - r[i]).abs() < 1e-12, "orientation {o}: {back:?}");
+            }
+        }
+    }
+
+    fn solid_jpeg(w: usize, h: usize) -> Vec<u8> {
+        let mut px = vec![0u8; w * h * 3];
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) * 3;
+                px[i] = if x < w / 2 { 255 } else { 0 }; // left half red
+                px[i + 2] = if x < w / 2 { 0 } else { 255 }; // right half blue
+            }
+        }
+        let mut c = Compressor::new().unwrap();
+        c.set_quality(90).unwrap();
+        c.compress_to_vec(Image { pixels: px.as_slice(), width: w, pitch: w * 3, height: h, format: PixelFormat::RGB }).unwrap()
+    }
+
+    #[test]
+    fn crop_takes_the_right_region() {
+        let j = solid_jpeg(800, 400);
+        let t = make_crop_oriented(&j, [0.6, 0.25, 0.3, 0.5], 100, 90, 1).unwrap();
+        assert_eq!((t.width, t.height), (100, 83));
+        let mut d = Decompressor::new().unwrap();
+        let hd = d.read_header(&t.jpeg).unwrap();
+        let mut px = vec![0u8; hd.width * hd.height * 3];
+        d.decompress(&t.jpeg, Image { pixels: px.as_mut_slice(), width: hd.width, pitch: hd.width * 3, height: hd.height, format: PixelFormat::RGB }).unwrap();
+        let mid = (hd.height / 2 * hd.width + hd.width / 2) * 3;
+        assert!(px[mid + 2] > 200 && px[mid] < 60, "crop of the right half is blue");
+        // Rotated 90° CW: output is portrait.
+        let t = make_crop_oriented(&j, [0.0, 0.0, 0.5, 1.0], 100, 90, 6).unwrap(); // upright 400×800 → 200×800
+        assert!(t.height > t.width);
+    }
+
+    #[test]
+    fn bad_rects_never_panic() {
+        let j = solid_jpeg(64, 64);
+        assert!(make_crop_oriented(&j, [f64::NAN, 0.0, 1.0, 1.0], 32, 80, 1).is_ok());
+        assert!(make_crop_oriented(&j, [0.5, 0.5, 0.0, 0.0], 32, 80, 1).is_err());
+        assert!(make_crop_oriented(&j, [2.0, 2.0, 1.0, 1.0], 32, 80, 1).is_err());
+        assert!(make_crop_oriented(&j, [0.99, 0.99, 5.0, 5.0], 32, 80, 3).is_ok());
     }
 }

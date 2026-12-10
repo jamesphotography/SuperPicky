@@ -80,6 +80,7 @@ describe("statsErrorKey", () => {
     expect(statsErrorKey("unmatched:3")).toEqual({ key: "stats.errors.unmatched", params: { count: 3 } });
     expect(statsErrorKey("unknown_species:9")?.key).toBe("stats.errors.unknownSpecies");
     expect(statsErrorKey("catalog_unavailable")?.key).toBe("stats.errors.catalogUnavailable");
+    expect(statsErrorKey("bad_key")?.key).toBe("stats.errors.badKey");
     expect(statsErrorKey("busy")?.key).toBe("stats.busy");
     expect(statsErrorKey("some raw failure")).toBeNull();
   });

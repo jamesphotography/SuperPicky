@@ -105,3 +105,15 @@ export function regionLabel(
 export function unknownLast<T extends { code: string | null }>(list: readonly T[]): T[] {
   return [...list.filter((r) => r.code !== null), ...list.filter((r) => r.code === null)];
 }
+
+/** "Country · region" of a record, either part optional; `unknown` when it has neither. */
+export function recordPlaceLabel(
+  country: string | null,
+  region: string | null,
+  names: ReadonlyMap<string, RegionName>,
+  lang: Language,
+  unknown: string,
+): string {
+  const parts = [country, region].filter((c): c is string => !!c).map((c) => regionLabel(c, names, lang, unknown));
+  return parts.length > 0 ? parts.join(" · ") : unknown;
+}

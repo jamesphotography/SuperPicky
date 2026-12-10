@@ -39,6 +39,9 @@ pub struct SpRow {
     pub shot: Option<&'static str>,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
+    pub alt_en: Option<&'static str>,
+    pub alt_conf: Option<f64>,
+    pub bbox: Option<&'static str>,
 }
 
 impl SpRow {
@@ -50,16 +53,20 @@ impl SpRow {
             species_cn: None,
             conf: None,
             has_bird: true,
-            rating: 0,
+            rating: 2,
             shot: None,
             lat: None,
             lon: None,
+            alt_en: None,
+            alt_conf: None,
+            bbox: None,
         }
     }
 }
 
 /// Creates `<folder>/.superpicky/report.db` (SuperPicky schema v10 columns,
-/// rollback journal) with `rows`, replacing any existing one. Returns the db path.
+/// rollback journal) with `rows`, replacing any existing one, and an empty file for
+/// each row's original. Returns the db path.
 pub fn make_report_db(folder: &Path, rows: &[SpRow]) -> PathBuf {
     let dir = folder.join(".superpicky");
     std::fs::create_dir_all(&dir).expect("create .superpicky");
@@ -78,22 +85,32 @@ pub fn make_report_db(folder: &Path, rows: &[SpRow]) -> PathBuf {
             alt_species_en TEXT, alt_confidence REAL,
             gps_latitude REAL, gps_longitude REAL,
             camera_model TEXT, lens_model TEXT, focal_length REAL,
-            date_time_original TEXT);",
+            date_time_original TEXT, bird_bbox TEXT);",
     )
     .expect("create photos");
     for r in rows {
         conn.execute(
             "INSERT INTO photos(filename, current_path, has_bird, rating, picked, is_flying,
                 bird_species_cn, bird_species_en, birdid_confidence, gps_latitude, gps_longitude,
-                date_time_original)
-             VALUES (?1, ?2, ?3, ?4, 0, 0, ?5, ?6, ?7, ?8, ?9, ?10)",
+                date_time_original, alt_species_en, alt_confidence, bird_bbox)
+             VALUES (?1, ?2, ?3, ?4, 0, 0, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             rusqlite::params![
                 r.filename, r.current_path, r.has_bird as i64, r.rating, r.species_cn, r.species_en,
-                r.conf, r.lat, r.lon, r.shot
+                r.conf, r.lat, r.lon, r.shot, r.alt_en, r.alt_conf, r.bbox
             ],
         )
         .expect("insert row");
     }
     drop(conn);
+    // The originals exist (empty files): photos whose file is gone are left out.
+    for r in rows {
+        let file = folder.join(r.current_path.unwrap_or(r.filename));
+        if let Some(parent) = file.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if !file.exists() {
+            std::fs::write(&file, b"").expect("create original");
+        }
+    }
     db
 }

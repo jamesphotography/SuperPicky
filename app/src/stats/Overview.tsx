@@ -8,13 +8,13 @@ import { BirdThumb, useSpeciesInfos, useThumbsWanted } from "./statsShared";
 interface Props {
   overview: OverviewData | null;
   onSpecies: (classId: number) => void;
-  onPending: () => void;
+  onNewSpecies: () => void;
   /** False while the tab is hidden behind the species detail. */
   active?: boolean;
 }
 
 /** 总览: five number cards, the newest life species and the most photographed species. */
-export function Overview({ overview, onSpecies, onPending, active = true }: Props) {
+export function Overview({ overview, onSpecies, onNewSpecies, active = true }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const recent = overview?.recentLife ?? [];
@@ -30,7 +30,7 @@ export function Overview({ overview, onSpecies, onPending, active = true }: Prop
     { label: t("stats.overview.species"), n: overview.species },
     { label: t("stats.overview.countries"), n: overview.countries },
     { label: t("stats.overview.thisYear"), n: overview.thisYearSpecies },
-    { label: t("stats.overview.pending"), n: overview.pending, onClick: onPending },
+    { label: t("stats.overview.newSpecies"), n: overview.newSpecies, onClick: onNewSpecies },
   ];
   const nameOf = (id: number) => {
     const i = infos.get(id);
