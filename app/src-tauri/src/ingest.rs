@@ -1275,7 +1275,7 @@ mod tests {
             r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/" exif:GPSLatitude="38,59.0N" exif:GPSLongitude="77,5.0W"/></rdf:RDF></x:xmpmeta>"#,
         )
         .unwrap();
-        let res = scan_sources(&[dir.clone()], None, DateLayout::Flat);
+        let res = scan_sources(std::slice::from_ref(&dir), None, DateLayout::Flat);
         let f1 = res.files.iter().find(|f| f.file_name == "DSC_0001.NEF").unwrap();
         let f2 = res.files.iter().find(|f| f.file_name == "DSC_0002.NEF").unwrap();
         assert_eq!(f1.gps, GpsState::Has);
