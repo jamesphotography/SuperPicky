@@ -11,6 +11,7 @@ export interface IngestPrefs {
   includeVideoMeta: boolean;
   skipExisting: boolean;
   verifyVideos: boolean;
+  metaPresetId: string | null;
 }
 
 const KEY = "bv.ingest";
@@ -24,6 +25,7 @@ const DEFAULTS: IngestPrefs = {
   includeVideoMeta: false,
   skipExisting: true,
   verifyVideos: false,
+  metaPresetId: null,
 };
 
 function isDateLayout(v: unknown): v is DateLayout {
@@ -46,6 +48,7 @@ function load(): IngestPrefs {
         typeof raw.includeVideoMeta === "boolean" ? raw.includeVideoMeta : DEFAULTS.includeVideoMeta,
       skipExisting: typeof raw.skipExisting === "boolean" ? raw.skipExisting : DEFAULTS.skipExisting,
       verifyVideos: typeof raw.verifyVideos === "boolean" ? raw.verifyVideos : DEFAULTS.verifyVideos,
+      metaPresetId: typeof raw.metaPresetId === "string" ? raw.metaPresetId : null,
     };
   } catch {
     return { ...DEFAULTS };
