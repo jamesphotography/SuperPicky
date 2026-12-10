@@ -419,6 +419,17 @@ export interface ScanResult {
   videoMeta: CategorySummary;
   ignoredCount: number;
   ignoredSamples: string[];
+  days: DaySummary[];
+}
+
+export type GpsState = "has" | "missing" | "unknown";
+
+export interface DaySummary {
+  date: string;
+  photos: number;
+  missingGps: number;
+  unknownGps: number;
+  suggested: [number, number] | null;
 }
 
 export interface IngestOptions {

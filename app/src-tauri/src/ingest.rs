@@ -61,6 +61,25 @@ pub enum FileCategory {
     Ignored,
 }
 
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum GpsState {
+    Has,
+    Missing,
+    Unknown,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DaySummary {
+    pub date: String,
+    pub photos: usize,
+    pub missing_gps: usize,
+    pub unknown_gps: usize,
+    /// Per-axis median of the day's photos that carry coordinates.
+    pub suggested: Option<(f64, f64)>,
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ScannedFile {
@@ -75,6 +94,9 @@ pub struct ScannedFile {
     pub companions: Vec<PathBuf>,
     /// Optional video metadata sidecars (e.g. DJI `.srt`, Sony `M01.xml`).
     pub video_meta: Vec<PathBuf>,
+    pub gps: GpsState,
+    #[serde(skip)]
+    pub gps_coord: Option<(f64, f64)>,
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
@@ -96,6 +118,8 @@ pub struct ScanResult {
     /// Up to 200 sample ignored file names/rel paths for the collapsible detail list.
     pub ignored_samples: Vec<String>,
     pub files: Vec<ScannedFile>,
+    /// Per shooting day (ascending) photo counts and GPS gaps; Raw and standalone JPEG/HEIF only.
+    pub days: Vec<DaySummary>,
 }
 
 /// Checks standard camera/drone card marker directories under `root`.
@@ -237,14 +261,86 @@ fn date_from_unix_secs(secs: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn extract_date(path: &Path, ext: &str, mtime_ms: u64) -> String {
+fn extract_exif(path: &Path, ext: &str, mtime_ms: u64) -> (String, GpsState, Option<(f64, f64)>) {
+    let mut date = None;
+    let mut gps = GpsState::Unknown;
+    let mut coord = None;
     if (is_raw_ext(ext) || JPEG_EXTS.contains(&ext))
         && let Ok(raw) = bv_preview::RawFile::open(path)
-            && let Some(taken) = raw.info().meta.taken.as_deref()
-                && let Some(d) = parse_exif_date(taken) {
-                    return d;
+    {
+        let info = raw.info();
+        date = info.meta.taken.as_deref().and_then(parse_exif_date);
+        if matches!(info.format, bv_preview::Format::Tiff | bv_preview::Format::Jpeg) {
+            match (info.meta.gps_lat, info.meta.gps_lon) {
+                (Some(lat), Some(lon)) => {
+                    gps = GpsState::Has;
+                    coord = Some((lat, lon));
                 }
-    date_from_unix_secs((mtime_ms / 1000) as i64)
+                _ => gps = GpsState::Missing,
+            }
+        }
+    }
+    let date = date.unwrap_or_else(|| date_from_unix_secs((mtime_ms / 1000) as i64));
+    (date, gps, coord)
+}
+
+/// A card `.xmp` companion carrying GPS makes the photo count as geotagged.
+fn companion_xmp_has_gps(companions: &[PathBuf]) -> bool {
+    companions.iter().any(|p| {
+        p.extension().is_some_and(|e| e.eq_ignore_ascii_case("xmp"))
+            && fs::metadata(p).is_ok_and(|m| m.len() <= bv_xmp::MAX_PACKET as u64)
+            && fs::read_to_string(p).is_ok_and(|x| bv_xmp::meta::has_gps(&x))
+    })
+}
+
+fn median(v: &mut [f64]) -> f64 {
+    v.sort_by(|a, b| a.total_cmp(b));
+    let n = v.len();
+    if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 }
+}
+
+fn summarize_days(files: &[ScannedFile]) -> Vec<DaySummary> {
+    let mut by_day: std::collections::BTreeMap<&str, (DaySummary, Vec<f64>, Vec<f64>)> =
+        std::collections::BTreeMap::new();
+    for f in files {
+        if !matches!(f.category, FileCategory::Raw | FileCategory::StandaloneJpeg) {
+            continue;
+        }
+        let e = by_day.entry(f.date.as_str()).or_insert_with(|| {
+            (
+                DaySummary {
+                    date: f.date.clone(),
+                    photos: 0,
+                    missing_gps: 0,
+                    unknown_gps: 0,
+                    suggested: None,
+                },
+                Vec::new(),
+                Vec::new(),
+            )
+        });
+        e.0.photos += 1;
+        match f.gps {
+            GpsState::Missing => e.0.missing_gps += 1,
+            GpsState::Unknown => e.0.unknown_gps += 1,
+            GpsState::Has => {}
+        }
+        if f.gps == GpsState::Has
+            && let Some((lat, lon)) = f.gps_coord
+        {
+            e.1.push(lat);
+            e.2.push(lon);
+        }
+    }
+    by_day
+        .into_values()
+        .map(|(mut d, mut lats, mut lons)| {
+            if !lats.is_empty() {
+                d.suggested = Some((median(&mut lats), median(&mut lons)));
+            }
+            d
+        })
+        .collect()
 }
 
 fn push_ignored(res: &mut ScanResult, label: String) {
@@ -274,6 +370,8 @@ struct Candidate {
     size: u64,
     mtime_ms: u64,
     date: String,
+    gps: GpsState,
+    gps_coord: Option<(f64, f64)>,
     kind: CandidateKind,
 }
 
@@ -391,7 +489,7 @@ pub fn scan_sources(
             let Ok(meta) = entry.metadata() else { continue };
             let size = meta.len();
             let mt = mtime_ms(&meta);
-            let date = extract_date(&path, &ext, mt);
+            let (date, gps, gps_coord) = extract_exif(&path, &ext, mt);
 
             candidates.push(Candidate {
                 path,
@@ -402,6 +500,8 @@ pub fn scan_sources(
                 size,
                 mtime_ms: mt,
                 date,
+                gps,
+                gps_coord,
                 kind,
             });
         }
@@ -509,6 +609,12 @@ pub fn scan_sources(
             mtime_ms: c.mtime_ms,
             date: c.date,
             category,
+            gps: if c.gps != GpsState::Has && companion_xmp_has_gps(&companions) {
+                GpsState::Has
+            } else {
+                c.gps
+            },
+            gps_coord: c.gps_coord,
             companions,
             video_meta: vmeta,
         });
@@ -519,7 +625,7 @@ pub fn scan_sources(
         let Ok(meta) = fs::metadata(&ori_path) else { continue };
         let size = meta.len();
         let mt = mtime_ms(&meta);
-        let date = extract_date(&ori_path, "ori", mt);
+        let (date, gps, gps_coord) = extract_exif(&ori_path, "ori", mt);
         let companions = staging::sidecars_of(&ori_path);
         let comp_bytes: u64 = companions.iter().map(|p| file_size(p)).sum();
         res.raw.count += 1;
@@ -535,6 +641,12 @@ pub fn scan_sources(
             mtime_ms: mt,
             date,
             category: FileCategory::Raw,
+            gps: if gps != GpsState::Has && companion_xmp_has_gps(&companions) {
+                GpsState::Has
+            } else {
+                gps
+            },
+            gps_coord,
             companions,
             video_meta: Vec::new(),
         });
@@ -553,6 +665,7 @@ pub fn scan_sources(
 
     res.files
         .sort_by(|a, b| a.date.cmp(&b.date).then(a.file_name.cmp(&b.file_name)).then(a.path.cmp(&b.path)));
+    res.days = summarize_days(&res.files);
     res
 }
 
@@ -1121,6 +1234,88 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn gps_state_from_exif() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/raw-pixls");
+        let has = root.join("nikon-z9/Nikon_-_NIKON_Z_9_-_14bit_compressed_(Lossless).NEF");
+        let missing = root.join("nikon-z8/Nikon_Z8_high_efficiency_low.NEF");
+        if has.exists() {
+            let (d, g, c) = extract_exif(&has, "nef", 0);
+            assert_eq!(d, "2022-02-05");
+            assert_eq!(g, GpsState::Has);
+            let (lat, lon) = c.unwrap();
+            assert!((lat - 38.98463).abs() < 1e-4 && (lon + 77.09497).abs() < 1e-4);
+        }
+        if missing.exists() {
+            let (_, g, c) = extract_exif(&missing, "nef", 0);
+            assert_eq!(g, GpsState::Missing);
+            assert!(c.is_none());
+        }
+        let dir = tmp("gps-unknown");
+        let hif = dir.join("A.HIF");
+        let cr3 = dir.join("B.CR3");
+        fs::write(&hif, b"garbage garbage garbage").unwrap();
+        fs::write(&cr3, b"garbage garbage garbage").unwrap();
+        assert_eq!(extract_exif(&hif, "hif", 0).1, GpsState::Unknown);
+        assert_eq!(extract_exif(&cr3, "cr3", 0).1, GpsState::Unknown);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn card_xmp_with_gps_counts_as_has() {
+        let dir = tmp("xmp-gps");
+        let dcim = dir.join("DCIM/100NCZ_9");
+        fs::create_dir_all(&dcim).unwrap();
+        fs::write(dcim.join("DSC_0001.NEF"), b"not a real nef at all").unwrap();
+        fs::write(dcim.join("DSC_0002.NEF"), b"not a real nef at all").unwrap();
+        fs::write(
+            dcim.join("DSC_0001.xmp"),
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/" exif:GPSLatitude="38,59.0N" exif:GPSLongitude="77,5.0W"/></rdf:RDF></x:xmpmeta>"#,
+        )
+        .unwrap();
+        let res = scan_sources(&[dir.clone()], None, DateLayout::Flat);
+        let f1 = res.files.iter().find(|f| f.file_name == "DSC_0001.NEF").unwrap();
+        let f2 = res.files.iter().find(|f| f.file_name == "DSC_0002.NEF").unwrap();
+        assert_eq!(f1.gps, GpsState::Has);
+        assert!(f1.gps_coord.is_none());
+        assert_eq!(f2.gps, GpsState::Unknown);
+        assert_eq!(res.days.len(), 1);
+        assert_eq!(res.days[0].photos, 2);
+        assert_eq!(res.days[0].unknown_gps, 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn day_summary() {
+        fn f(date: &str, gps: GpsState, c: Option<(f64, f64)>) -> ScannedFile {
+            ScannedFile {
+                path: PathBuf::from("x"),
+                file_name: "x".into(),
+                size: 0,
+                mtime_ms: 0,
+                date: date.into(),
+                category: FileCategory::Raw,
+                companions: vec![],
+                video_meta: vec![],
+                gps,
+                gps_coord: c,
+            }
+        }
+        let files = vec![
+            f("2026-12-09", GpsState::Unknown, None),
+            f("2026-12-08", GpsState::Has, Some((1.0, 2.0))),
+            f("2026-12-08", GpsState::Has, Some((3.0, 4.0))),
+            f("2026-12-08", GpsState::Missing, None),
+        ];
+        assert_eq!(
+            summarize_days(&files),
+            vec![
+                DaySummary { date: "2026-12-08".into(), photos: 3, missing_gps: 1, unknown_gps: 0, suggested: Some((2.0, 3.0)) },
+                DaySummary { date: "2026-12-09".into(), photos: 1, missing_gps: 0, unknown_gps: 1, suggested: None },
+            ]
+        );
     }
 
     #[test]
