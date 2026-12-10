@@ -115,11 +115,25 @@ pub(crate) mod tests {
     pub(crate) fn test_video(dir: &Path, name: &str, extra: &[&str]) -> Option<PathBuf> {
         let ffmpeg = crate::video_ffmpeg::find_tool("ffmpeg")?;
         let out = dir.join(name);
-        let mut args = vec!["-v", "error", "-f", "lavfi", "-i", "testsrc=duration=3:size=320x240:rate=10"];
+        // Defaults first so `extra` can override them.
+        let mut args = vec!["-v", "error", "-f", "lavfi", "-i", "testsrc=duration=3:size=320x240:rate=10", "-pix_fmt", "yuv420p"];
         args.extend_from_slice(extra);
-        args.extend_from_slice(&["-pix_fmt", "yuv420p", "-y"]);
+        args.push("-y");
         let ok = std::process::Command::new(ffmpeg).args(&args).arg(&out).status().ok()?.success();
         ok.then_some(out)
+    }
+
+    /// `BV_VIDEO=/abs/clip.MOV cargo test -p birdsville --lib bench_real_video -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn bench_real_video() {
+        let Some(p) = std::env::var_os("BV_VIDEO").map(PathBuf::from) else { return };
+        let t = std::time::Instant::now();
+        let poster = poster(&p).expect("poster");
+        let tp = t.elapsed();
+        let t = std::time::Instant::now();
+        let strip = strip(&p).expect("strip");
+        eprintln!("poster {} KB in {tp:?}; strip {} KB in {:?}", poster.len() / 1024, strip.len() / 1024, t.elapsed());
     }
 
     #[test]

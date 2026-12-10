@@ -3,8 +3,10 @@
 use std::path::Path;
 
 use objc2_av_foundation::{AVAssetImageGenerator, AVURLAsset};
-use objc2_core_foundation::CGSize;
-use objc2_core_graphics::{CGDataProvider, CGImage};
+use std::ptr::NonNull;
+
+use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
+use objc2_core_graphics::{kCGColorSpaceSRGB, CGColorSpace, CGContext, CGImage};
 use objc2_core_media::CMTime;
 use objc2_foundation::{NSString, NSURL};
 
@@ -47,7 +49,7 @@ pub fn grab(path: &Path, times: &[f64], edge: u32) -> Option<Vec<Frame>> {
                     let at = CMTime::with_seconds(t.max(0.0), TIMESCALE);
                     #[allow(deprecated)]
                     let cg = generator.copyCGImageAtTime_actualTime_error(at, std::ptr::null_mut()).ok()?;
-                    copy_rgb8(&cg)
+                    render_rgb8(&cg)
                 })
                 .collect()
         }
@@ -61,45 +63,40 @@ fn file_url(path: &Path) -> Option<objc2::rc::Retained<NSURL>> {
     Some(NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?)))
 }
 
-/// Copies an 8-bit RGB(A/X) CGImage into packed RGB, honouring row stride,
-/// alpha position and byte order. Other layouts → None.
-fn copy_rgb8(cg: &CGImage) -> Option<Frame> {
+unsafe extern "C-unwind" {
+    // Not bound by objc2-core-graphics 0.3.
+    fn CGBitmapContextCreate(
+        data: *mut std::ffi::c_void,
+        width: usize,
+        height: usize,
+        bits_per_component: usize,
+        bytes_per_row: usize,
+        space: Option<&CGColorSpace>,
+        bitmap_info: u32,
+    ) -> Option<NonNull<CGContext>>;
+}
+
+/// kCGImageAlphaNoneSkipLast, default (big-endian) byte order: R G B X in memory.
+const RGBX: u32 = 5;
+
+/// Draws `cg` (any pixel format: 8-bit, 10-bit as half-float, …) into an 8-bit
+/// sRGB buffer and returns packed RGB.
+fn render_rgb8(cg: &CGImage) -> Option<Frame> {
     let (w, h) = (CGImage::width(Some(cg)), CGImage::height(Some(cg)));
-    let (bpc, bpp, bpr) = (
-        CGImage::bits_per_component(Some(cg)),
-        CGImage::bits_per_pixel(Some(cg)),
-        CGImage::bytes_per_row(Some(cg)),
-    );
-    if bpc != 8 || w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
+    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
         return None;
     }
-    let info = CGImage::bitmap_info(Some(cg)).0;
-    let alpha = info & 0x1F;
-    let little = match info & 0x7000 {
-        0 | 0x4000 => false, // default / 32Big
-        0x2000 => true,      // 32Little
-        _ => return None,
-    };
-    let (stride, [r, g, b]) = match (bpp, alpha) {
-        (24, 0) => (3, [0, 1, 2]),
-        (32, 2 | 4 | 6) => (4, if little { [2, 1, 0] } else { [1, 2, 3] }), // alpha first
-        (32, 1 | 3 | 5) => (4, if little { [3, 2, 1] } else { [0, 1, 2] }), // alpha last
-        _ => return None,
-    };
-    let provider = CGImage::data_provider(Some(cg))?;
-    let data = CGDataProvider::data(Some(&provider))?;
-    let len = data.length().max(0) as usize;
-    if bpr < w * stride || len < bpr * (h - 1) + w * stride {
-        return None;
+    let mut rgbx = vec![0u8; w * h * 4];
+    let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
+    // SAFETY: `rgbx` holds w*h*4 bytes, matching width/height/bytes_per_row, and
+    // outlives the context, which is released at the end of this block.
+    unsafe {
+        let ctx = CGBitmapContextCreate(rgbx.as_mut_ptr().cast(), w, h, 8, w * 4, Some(&space), RGBX)?;
+        let ctx = CFRetained::from_raw(ctx);
+        let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w as f64, h as f64));
+        CGContext::draw_image(Some(&ctx), rect, Some(cg));
     }
-    // SAFETY: byte_ptr points at `len` readable bytes owned by `data`, alive here.
-    let bytes = unsafe { std::slice::from_raw_parts(data.byte_ptr(), len) };
-    let mut rgb = Vec::with_capacity(w * h * 3);
-    for y in 0..h {
-        for px in bytes[y * bpr..y * bpr + w * stride].chunks_exact(stride) {
-            rgb.extend_from_slice(&[px[r], px[g], px[b]]);
-        }
-    }
+    let rgb = rgbx.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
     Some(Frame { w: w as u32, h: h as u32, rgb })
 }
 
@@ -141,6 +138,16 @@ mod tests {
         assert!(ok);
         let frames = grab(&mp4, &[0.5], 160).expect("frames");
         assert!(frames[0].h > frames[0].w, "{}x{}", frames[0].w, frames[0].h);
+    }
+
+    #[test]
+    fn ten_bit_hevc_grabs_frames() {
+        // Z9/Z8 10-bit HEVC: AVFoundation hands back 16-bit half-float pixels.
+        let d = TempDir::new("avf-10bit");
+        let Some(mov) = test_video(d.path(), "t.mov", &["-c:v", "libx265", "-tag:v", "hvc1", "-x265-params", "log-level=error", "-pix_fmt", "yuv420p10le"]) else { return };
+        let frames = grab(&mov, &[0.5], 160).expect("frames");
+        assert_eq!(frames[0].w.max(frames[0].h), 160);
+        assert!(frames[0].rgb.iter().any(|&b| b > 100));
     }
 
     #[test]
