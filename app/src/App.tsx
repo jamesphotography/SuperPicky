@@ -17,6 +17,8 @@ import {
   loadSuperPicky,
   openDefault,
   openFolder,
+  captureTimes,
+  fillCaptureTimes,
   purgeThumbCache,
   refreshOriented,
   setThumbDiskCache,
@@ -92,7 +94,7 @@ import { PanoramaDialog } from "./PanoramaDialog";
 import { canStitch } from "./pano";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "./AestheticsDialog";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
-import { compareEntryIndices, loadSortOrder, saveSortOrder, type SortOrder } from "./sortOrder";
+import { buildTimeKeys, compareEntryIndices, loadSortOrder, saveSortOrder, type SortOrder } from "./sortOrder";
 import { matchesMedia } from "./mediaFilter";
 
 const IS_MAC = navigator.userAgent.includes("Mac");
@@ -130,6 +132,8 @@ export default function App() {
   const setSelected = useCallback((idx: number | null) => setSel(idx === null ? EMPTY : single(idx)), []);
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
   const [sortOrder, setSortOrderState] = useState<SortOrder>(() => loadSortOrder());
+  /** EXIF capture times of the open folder (by generation). */
+  const [captures, setCaptures] = useState<{ gen: number; taken: (string | null)[] } | null>(null);
   const setSortOrder = useCallback((order: SortOrder) => {
     setSortOrderState(order);
     saveSortOrder(order);
@@ -288,6 +292,18 @@ export default function App() {
           setMarksNotice(null);
         }
         const gen = opened.generation;
+        // Fast drives: read capture times now. Slow drives: cached ones only (no
+        // re-sort while browsing); the rest are read in the background for next time.
+        const slowDrive = thumbDiskCacheFor(path);
+        void captureTimes(gen, !slowDrive)
+          .then((taken) => {
+            setFolder((cur) => {
+              if (cur?.generation === gen) setCaptures({ gen, taken });
+              return cur;
+            });
+            if (slowDrive) void fillCaptureTimes(gen).catch(() => {});
+          })
+          .catch(() => {});
         const rels = opened.entries.map((e) => e.rel);
         void loadSuperPicky(opened.root, rels)
           .then((res) => {
@@ -485,6 +501,10 @@ export default function App() {
     return [...map.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   }, [sp, i18n.language]);
 
+  const timeKeys = useMemo(
+    () => (folder ? buildTimeKeys(folder.entries, captures?.gen === folder.generation ? captures.taken : undefined) : undefined),
+    [folder, captures],
+  );
   // The filtered & sorted view: indices into folder.entries.
   const items = useMemo(() => {
     if (!folder) return [];
@@ -546,7 +566,7 @@ export default function App() {
           default: return 0;
         }
       };
-      filtered.sort((a, b) => score(b) - score(a) || compareEntryIndices(folder.entries, a, b, sortOrder));
+      filtered.sort((a, b) => score(b) - score(a) || compareEntryIndices(folder.entries, a, b, sortOrder, timeKeys));
     } else if (aesthetics && aeFilter.sort !== "none") {
       const score = (idx: number): number => {
         if (folder.entries[idx]?.isVideo) return -Infinity;
@@ -554,13 +574,13 @@ export default function App() {
         if (!ar) return -Infinity;
         return aeFilter.sort === "iaa" ? ar.iaaScore : ar.iqaScore;
       };
-      filtered.sort((a, b) => score(b) - score(a) || compareEntryIndices(folder.entries, a, b, sortOrder));
+      filtered.sort((a, b) => score(b) - score(a) || compareEntryIndices(folder.entries, a, b, sortOrder, timeKeys));
     } else if (sortOrder !== "name") {
-      filtered.sort((a, b) => compareEntryIndices(folder.entries, a, b, sortOrder));
+      filtered.sort((a, b) => compareEntryIndices(folder.entries, a, b, sortOrder, timeKeys));
     }
     return filtered;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- marksVersion invalidates getMark
-  }, [folder, filter, sortOrder, sp, spFilter, aesthetics, aeFilter, marksVersion, i18n.language]);
+  }, [folder, filter, sortOrder, timeKeys, sp, spFilter, aesthetics, aeFilter, marksVersion, i18n.language]);
 
   const counts = useMemo<Counts>(() => {
     const c = { rated: 0, picks: 0, rejects: 0 };
