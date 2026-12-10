@@ -195,7 +195,11 @@
     "queueReassign": "改为…",
     "queueReject": "不算",
     "queueExpand": "看大图",
-    "queueBack": "返回"
+    "queueBack": "返回",
+    "pinch": "捏合",
+    "wheel": "滚轮",
+    "twoFinger": "双指滑动",
+    "zoomFree": "缩放"
   },
   "recent": {
     "title": "最近打开",
