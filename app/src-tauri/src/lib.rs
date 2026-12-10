@@ -1,5 +1,6 @@
 mod aesthetics;
 mod aesthetics_run;
+mod diskcache;
 mod drives;
 mod editors;
 mod fileops;
