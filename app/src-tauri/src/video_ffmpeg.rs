@@ -10,12 +10,19 @@ use crate::video::Frame;
 const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_OUTPUT: u64 = 32 << 20;
 
+/// Homebrew's folders, then the absolute entries of `path_var` (a relative
+/// entry such as `.` would run whatever `ffmpeg` sits in the working folder).
+fn tool_dirs(path_var: Option<std::ffi::OsString>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()];
+    if let Some(p) = path_var {
+        dirs.extend(std::env::split_paths(&p).filter(|d| d.is_absolute()));
+    }
+    dirs
+}
+
 /// `name` in Homebrew's folders or on PATH.
 pub fn find_tool(name: &str) -> Option<PathBuf> {
-    let mut dirs: Vec<PathBuf> = vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()];
-    if let Some(p) = std::env::var_os("PATH") {
-        dirs.extend(std::env::split_paths(&p));
-    }
+    let dirs = tool_dirs(std::env::var_os("PATH"));
     let exe = if cfg!(windows) { format!("{name}.exe") } else { name.to_owned() };
     dirs.into_iter().map(|d| d.join(&exe)).find(|p| p.is_file())
 }
@@ -74,7 +81,7 @@ pub(crate) fn frame_args(path: &Path, t: f64, edge: u32) -> Option<Vec<String>> 
     let scale = format!(
         "scale=w='min({edge},iw)':h='min({edge},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
     );
-    let mut a: Vec<String> = ["-v", "error", "-nostdin", "-protocol_whitelist", "file", "-f", fmt, "-ss"].map(String::from).into();
+    let mut a: Vec<String> = ["-v", "error", "-nostdin", "-protocol_whitelist", "file", "-f", fmt, "-noaccurate_seek", "-ss"].map(String::from).into();
     a.push(format!("{:.3}", t.max(0.0)));
     a.push("-i".into());
     a.push(path.to_string_lossy().into_owned());
@@ -132,6 +139,30 @@ mod tests {
         let d = TempDir::new("ffmpeg-ts");
         let Some(ts) = crate::video::tests::test_video(d.path(), "t.mts", &["-f", "mpegts"]) else { return };
         assert_eq!(grab(&ts, &[0.5], 160).map(|f| f.len()), Some(1));
+    }
+
+    #[test]
+    fn one_frame_video_grabs_at_every_strip_time() {
+        let d = TempDir::new("ffmpeg-1frame");
+        let ffmpeg = match find_tool("ffmpeg") { Some(f) => f, None => return };
+        let mp4 = d.path().join("one.mp4");
+        let ok = Command::new(ffmpeg)
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc=duration=0.1:size=320x240:rate=10", "-pix_fmt", "yuv420p", "-y"])
+            .arg(&mp4)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let times = crate::video::strip_times(0.1);
+        let frames = grab(&mp4, &times, 160).expect("frames past the only frame");
+        assert_eq!(frames.len(), 12);
+    }
+
+    #[test]
+    fn relative_path_entries_are_not_searched() {
+        let dirs = tool_dirs(Some(std::ffi::OsString::from(".:bin:/usr/bin")));
+        assert!(dirs.iter().all(|d| d.is_absolute()), "{dirs:?}");
+        assert!(dirs.contains(&PathBuf::from("/usr/bin")));
     }
 
     #[test]

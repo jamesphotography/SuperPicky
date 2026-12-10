@@ -158,7 +158,7 @@ impl Thumbs {
             let me = Arc::clone(self);
             std::thread::Builder::new()
                 .name(format!("thumb-{i}"))
-                .spawn(move || me.worker(&me.stack, &me.ready))
+                .spawn(move || me.worker())
                 .expect("spawn thumbnail worker");
         }
         for i in 0..DISK_WORKERS {
@@ -172,7 +172,7 @@ impl Thumbs {
             let me = Arc::clone(self);
             std::thread::Builder::new()
                 .name(format!("thumb-video-{i}"))
-                .spawn(move || me.worker(&me.video_stack, &me.video_ready))
+                .spawn(move || me.video_worker())
                 .expect("spawn video frame worker");
         }
         self.stats.lock().unwrap().workers = n;
@@ -416,7 +416,7 @@ impl Thumbs {
     /// The item's path if `key` is from the current folder and still wanted;
     /// otherwise the response that ends the request (410 stale, 503 cancelled).
     fn check_current(&self, key: Key) -> Result<PathBuf, Response<Vec<u8>>> {
-        let (generation, idx, kind) = key;
+        let (generation, idx, _) = key;
         let path = {
             let folder = self.folder.read().unwrap();
             match folder.as_ref() {
@@ -428,34 +428,51 @@ impl Thumbs {
             return Err(status(StatusCode::GONE));
         };
         let (wgen, first, last) = *self.wanted.lock().unwrap();
-        // A strip is asked for under the pointer, never by scrolling: not range-cancelled.
-        if kind == Kind::Thumb && (wgen != generation || idx < first || idx > last) {
+        if wgen != generation || idx < first || idx > last {
             self.stats.lock().unwrap().cancelled += 1;
             return Err(status(StatusCode::SERVICE_UNAVAILABLE));
         }
         Ok(path)
     }
 
-    fn worker(&self, jobs: &Mutex<Vec<Job>>, ready: &Condvar) {
+    fn video_worker(&self) {
         loop {
             let job = {
-                let mut stack = jobs.lock().unwrap();
+                let mut stack = self.video_stack.lock().unwrap();
+                loop {
+                    if let Some(j) = pop_video(&mut stack, |j: &Job| j.key.2 == Kind::Strip) {
+                        break j;
+                    }
+                    stack = self.video_ready.wait(stack).unwrap();
+                }
+            };
+            self.answer(job);
+        }
+    }
+
+    fn answer(&self, Job { key, responder }: Job) {
+        let resp = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run(key))) {
+            Ok(r) => r,
+            Err(_) => {
+                self.stats.lock().unwrap().failed += 1;
+                no_preview()
+            }
+        };
+        responder.respond(resp);
+    }
+
+    fn worker(&self) {
+        loop {
+            let job = {
+                let mut stack = self.stack.lock().unwrap();
                 loop {
                     if let Some(j) = stack.pop() {
                         break j;
                     }
-                    stack = ready.wait(stack).unwrap();
+                    stack = self.ready.wait(stack).unwrap();
                 }
             };
-            let Job { key, responder } = job;
-            let resp = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run(key))) {
-                Ok(r) => r,
-                Err(_) => {
-                    self.stats.lock().unwrap().failed += 1;
-                    no_preview()
-                }
-            };
-            responder.respond(resp);
+            self.answer(job);
         }
     }
 
@@ -503,7 +520,8 @@ impl Thumbs {
                 if let Some(disk) = self.disk_for(generation)
                     && let Some(k) = self.disk_key(key, ori_override)
                 {
-                    let folder = path.parent().map(|d| d.to_string_lossy().into_owned());
+                    // Strips are extra files, not folder items: kept out of the tree's counts.
+                    let folder = (kind == Kind::Thumb).then(|| path.parent().map(|d| d.to_string_lossy().into_owned())).flatten();
                     disk.put_grouped(&k, folder.as_deref(), &bytes);
                 }
                 jpeg(bytes)
@@ -600,6 +618,15 @@ pub(crate) fn make_sized(path: &Path, long_edge: u32, orientation_override: Opti
     let orientation = orientation_override.or(raw.info().orientation).unwrap_or(1);
     let th = bv_preview::thumb::make_thumbnail_oriented(&bytes, long_edge, QUALITY, orientation).ok()?;
     Some(th.jpeg)
+}
+
+/// Next video job: the newest poster if any (posters are what an empty cell
+/// waits for), else the newest strip.
+fn pop_video<T>(jobs: &mut Vec<T>, is_strip: impl Fn(&T) -> bool) -> Option<T> {
+    match jobs.iter().rposition(|j| !is_strip(j)) {
+        Some(i) => Some(jobs.remove(i)),
+        None => jobs.pop(),
+    }
 }
 
 /// `/<generation>-<index>` → thumbnail key; `/<generation>-<index>-strip` → strip key.
@@ -955,13 +982,32 @@ mod tests {
     }
 
     #[test]
-    fn strip_not_cancelled_by_range() {
+    fn strip_cancelled_outside_range() {
+        // A mouse sweep queues strips; once their cells scroll away they must not hold the video workers.
         let d = TempDir::new("thumb-strip-range");
         let paths: Vec<PathBuf> = (0..200).map(|i| PathBuf::from(format!("/nope/{i}.mov"))).collect();
         let (t, _m, g) = with_disk(d.path(), paths, vec![(1, 1); 200], false);
         t.set_wanted(g, 100, 110);
-        assert!(t.check_current((g, 0, Kind::Strip)).is_ok());
-        assert_eq!(t.check_current((g, 0, Kind::Thumb)).unwrap_err().status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(t.check_current((g, 0, Kind::Strip)).unwrap_err().status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(t.check_current((g, 105, Kind::Strip)).is_ok());
+    }
+
+    #[test]
+    fn video_queue_takes_posters_before_strips() {
+        let mut q = vec![(1, 0, Kind::Thumb), (1, 1, Kind::Strip), (1, 2, Kind::Thumb), (1, 3, Kind::Strip)];
+        let order: Vec<_> = std::iter::from_fn(|| pop_video(&mut q, |k| k.2 == Kind::Strip)).collect();
+        assert_eq!(order, vec![(1, 2, Kind::Thumb), (1, 0, Kind::Thumb), (1, 3, Kind::Strip), (1, 1, Kind::Strip)]);
+    }
+
+    #[test]
+    fn strips_not_counted_as_folder_items() {
+        let d = TempDir::new("thumb-strip-count");
+        let Some((t, g, mp4)) = video_folder(d.path(), true) else { return };
+        assert_eq!(content_type(&t.run((g, 0, Kind::Strip))), "image/jpeg");
+        assert!(t.disk_bytes() > 0);
+        t.flush_disk();
+        let dir = mp4.parent().unwrap().to_string_lossy().into_owned();
+        assert_eq!(t.folder_cache(&[dir])[0].cached, 0);
     }
 
     #[test]
