@@ -20,6 +20,8 @@ import {
   ingestEject,
   ingestScan,
   ingestStart,
+  locatePoint,
+  type PlaceUpdate,
   type CardInfo,
   type DateLayout,
   type IngestReport,
@@ -28,6 +30,11 @@ import {
 import { DialogShell } from "./FileOpsDialogs";
 import { formatBytes, updateIngestPrefs, useIngestPrefs, useIngestProgress } from "./ingest";
 import { Button, ErrorBanner, SegmentedControl } from "./ui";
+import { DayPlaces } from "./metadata/DayPlacePicker";
+import { initialDayPlaces, needsPlace, type DayPlaceChoice } from "./metadata/dayPlaces";
+import { PresetManager } from "./metadata/PresetManager";
+import { toMetaUpdate, toPlaceUpdate, useMetaPresets } from "./metadata/presets";
+import { inputCls } from "./metadata/shared";
 
 interface Props {
   initialSources: string[];
@@ -71,6 +78,13 @@ export function IngestDialog({
   const [report, setReport] = useState<IngestReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ejectMsg, setEjectMsg] = useState<string | null>(null);
+  const [dayChoices, setDayChoices] = useState<Record<string, DayPlaceChoice>>({});
+  const [managePresets, setManagePresets] = useState(false);
+  const [placeDialogOpen, setPlaceDialogOpen] = useState(false);
+  const [showMetaFailed, setShowMetaFailed] = useState(false);
+  const presets = useMetaPresets();
+  const activePreset = presets.find((p) => p.id === prefs.metaPresetId) ?? null;
+  const subOpen = managePresets || placeDialogOpen;
 
   const sources = useMemo(
     () => Array.from(new Set([...selectedCards, ...extraDirs])),
@@ -91,6 +105,12 @@ export function IngestDialog({
       .then((res) => {
         if (scanSeq.current === seq) {
           setScan(res);
+          // Keep choices the user already made for the same dates.
+          setDayChoices((prev) => {
+            const next = initialDayPlaces(res.days);
+            for (const date of Object.keys(next)) if (prev[date]) next[date] = prev[date];
+            return next;
+          });
           setScanning(false);
         }
       })
@@ -108,14 +128,14 @@ export function IngestDialog({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !running) {
+      if (e.key === "Escape" && !running && !subOpen) {
         e.stopPropagation();
         onClose();
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [running, onClose]);
+  }, [running, subOpen, onClose]);
 
   const toggleCard = (path: string) => {
     setReport(null);
@@ -175,6 +195,25 @@ export function IngestDialog({
     setEjectMsg(null);
     clearProgress();
     try {
+      const places: Record<string, PlaceUpdate> = {};
+      for (const day of scan?.days ?? []) {
+        if (!needsPlace(day)) continue;
+        const c = dayChoices[day.date];
+        if (!c || c.kind === "none") continue;
+        if (c.kind === "place") places[day.date] = toPlaceUpdate(c.place);
+        else {
+          const u: PlaceUpdate = { lat: c.lat, lon: c.lon };
+          try {
+            const r = await locatePoint(c.lat, c.lon);
+            if (r.country) u.country = r.country;
+            if (r.state) u.state = r.state;
+            if (r.countryCode) u.countryCode = r.countryCode;
+          } catch {
+            /* country/state are optional */
+          }
+          places[day.date] = u;
+        }
+      }
       const rep = await ingestStart(sources, {
         destRoot: prefs.destRoot,
         backupRoot: prefs.backupEnabled && prefs.backupRoot ? prefs.backupRoot : null,
@@ -187,6 +226,8 @@ export function IngestDialog({
         skipExisting: prefs.skipExisting,
         verifyPhotos: true,
         verifyVideos: prefs.verifyVideos,
+        meta: activePreset ? toMetaUpdate(activePreset) : null,
+        places,
       });
       setReport(rep);
     } catch (e) {
@@ -230,6 +271,10 @@ export function IngestDialog({
     !!prefs.destRoot &&
     totalSelectedCount > 0 &&
     (!prefs.backupEnabled || !!prefs.backupRoot);
+
+  const unsetDays = (scan?.days ?? []).filter(
+    (d) => needsPlace(d) && (dayChoices[d.date]?.kind ?? "none") === "none",
+  ).length;
 
   const pct =
     progress && progress.bytesTotal > 0
@@ -489,6 +534,42 @@ export function IngestDialog({
           </div>
         </section>
 
+        {/* 3b. Metadata */}
+        <section className="flex flex-col gap-2 border-t border-border-color pt-3">
+          <span className="text-xs font-semibold tracking-wide text-text-tertiary">
+            {t("ingest.meta.section")}
+          </span>
+          <div className="flex items-center gap-2">
+            <span className="w-24 shrink-0 text-xs text-text-secondary">{t("ingest.meta.preset")}</span>
+            <select
+              className={`${inputCls} !w-auto min-w-48`}
+              value={activePreset?.id ?? ""}
+              disabled={running}
+              onChange={(e) => {
+                if (e.target.value === "__manage") setManagePresets(true);
+                else updateIngestPrefs({ metaPresetId: e.target.value || null });
+              }}
+            >
+              <option value="">{t("ingest.meta.presetNone")}</option>
+              {presets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+              <option value="__manage">{t("ingest.meta.managePresets")}</option>
+            </select>
+          </div>
+          {scan && scan.days.length > 0 && (
+            <DayPlaces
+              days={scan.days}
+              choices={dayChoices}
+              disabled={running}
+              onChoose={(date, choice) => setDayChoices((prev) => ({ ...prev, [date]: choice }))}
+              onSubOpen={setPlaceDialogOpen}
+            />
+          )}
+        </section>
+
         {/* 4. Progress / Error / Report */}
         {running && progress && (
           <div className="flex flex-col gap-1.5 rounded-md border border-border-color bg-bg-secondary p-3 text-xs">
@@ -550,6 +631,38 @@ export function IngestDialog({
               })}
             </div>
 
+            {(report.metaWritten > 0 || report.gpsWritten > 0) && (
+              <div className="text-text-secondary">
+                {t("ingest.meta.reportWritten", { meta: report.metaWritten, gps: report.gpsWritten })}
+              </div>
+            )}
+            {report.gpsUnknown > 0 && (
+              <div className="text-amber-300">
+                {t("ingest.meta.gpsUnknownNote", { count: report.gpsUnknown })}
+              </div>
+            )}
+            {report.metaFailed.length > 0 && (
+              <div className="text-reject">
+                <button
+                  type="button"
+                  onClick={() => setShowMetaFailed((v) => !v)}
+                  className="flex items-center gap-1.5 text-left"
+                >
+                  {showMetaFailed ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  <span>{t("ingest.meta.metaFailed", { count: report.metaFailed.length })}</span>
+                </button>
+                {showMetaFailed && (
+                  <div className="mt-1 max-h-24 overflow-y-auto font-mono text-[11px]">
+                    {report.metaFailed.map(([name, reason], i) => (
+                      <div key={`${name}-${i}`}>
+                        {name}: {reason}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {report.failed.length > 0 && (
               <ErrorBanner
                 compact
@@ -606,6 +719,11 @@ export function IngestDialog({
               <Button variant="secondary" onClick={onClose}>
                 {t("ingest.cancel")}
               </Button>
+              {unsetDays > 0 && (
+                <span className="mr-auto text-xs text-amber-300">
+                  {t("ingest.meta.unsetDays", { count: unsetDays })}
+                </span>
+              )}
               <Button variant="primary" icon={Download} disabled={!canStart} onClick={() => void start()}>
                 {t("ingest.start", { count: totalSelectedCount })}
               </Button>
@@ -613,6 +731,7 @@ export function IngestDialog({
           )}
         </div>
       </div>
+      {managePresets && <PresetManager onClose={() => setManagePresets(false)} />}
     </DialogShell>
   );
 }
