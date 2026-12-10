@@ -19,6 +19,8 @@ mod superpicky_run;
 mod thumbs;
 mod uncached;
 mod video;
+#[cfg(target_os = "macos")]
+mod video_mac;
 mod video_ffmpeg;
 
 use std::collections::HashSet;

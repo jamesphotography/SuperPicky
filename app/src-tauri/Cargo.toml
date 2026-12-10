@@ -35,6 +35,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-core-image = { version = "0.3", default-features = false, features = ["std", "CIContext", "CIFilter", "CIImage", "CIRAWFilter", "objc2-core-graphics", "objc2-core-foundation"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColorSpace", "CGImage", "CGDataProvider"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVAsset", "AVAssetImageGenerator", "objc2-core-media", "objc2-core-graphics", "objc2-core-foundation"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMTime"] }
 
 [features]
 default = []

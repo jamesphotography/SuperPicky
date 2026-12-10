@@ -2,7 +2,9 @@
 //! macOS decodes with AVFoundation first; anything it cannot open goes to
 //! ffmpeg (if installed). Video files are only read.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 pub const STRIP_FRAMES: usize = 12;
 pub const STRIP_EDGE: u32 = 320;
@@ -82,6 +84,12 @@ pub fn compose_strip(frames: &[Frame], edge: u32) -> Option<Vec<u8>> {
 }
 
 fn grab(path: &Path, times: &dyn Fn(f64) -> Vec<f64>, edge: u32) -> Option<Vec<Frame>> {
+    #[cfg(target_os = "macos")]
+    if let Some(frames) =
+        crate::video_mac::duration(path).and_then(|d| crate::video_mac::grab(path, &times(d), edge))
+    {
+        return Some(frames);
+    }
     let d = crate::video_ffmpeg::duration(path).unwrap_or(1.0);
     crate::video_ffmpeg::grab(path, &times(d), edge)
 }
