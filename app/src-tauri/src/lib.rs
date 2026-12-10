@@ -49,6 +49,7 @@ async fn open_folder(
     path: String,
     recursive: bool,
     show_hidden: bool,
+    disk_cache: bool,
     thumbs: State<'_, Arc<Thumbs>>,
     store: State<'_, Arc<marks::Store>>,
 ) -> Result<Opened, String> {
@@ -59,7 +60,8 @@ async fn open_folder(
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("{path}: {e}"))?;
-    let generation = thumbs.set_folder(listing.paths.clone());
+    let stamps = listing.entries.iter().map(|e| (e.size, e.mtime)).collect();
+    let generation = thumbs.set_folder(listing.paths.clone(), stamps, disk_cache);
     store.set_folder(generation, listing.paths, listing.xmp);
     Ok(Opened { generation, root: path, kind, entries: listing.entries, list_ms: t.elapsed().as_secs_f64() * 1000.0 })
 }
@@ -1198,6 +1200,11 @@ pub fn run() {
         .manage(ae_runner)
         .setup(move |app| {
             use tauri::Manager;
+            let cache_root = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir().join("birdsville"));
+            match diskcache::DiskCache::open_standalone(cache_root.join("thumbs"), thumbs::DISK_CAP) {
+                Ok(c) => thumbs_for_drives.attach_disk(c),
+                Err(e) => eprintln!("thumbnail disk cache disabled: {e}"),
+            }
             app.manage(drives::Drives::new(app.handle().clone(), thumbs_for_drives));
             {
                 use tauri::path::BaseDirectory;
