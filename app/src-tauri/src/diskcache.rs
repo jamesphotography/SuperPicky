@@ -34,6 +34,8 @@ pub struct DiskCache {
     /// Table and key column names: constants of the caller, never user input.
     table: &'static str,
     key_col: &'static str,
+    /// Column recording each entry's folder (grid cache only), for per-folder counts.
+    group_col: Option<&'static str>,
     dir: PathBuf,
     cap: u64,
     /// (key, bytes) hit since the last flush, and when that flush was.
@@ -52,6 +54,7 @@ impl DiskCache {
             db,
             table,
             key_col,
+            group_col: None,
             dir,
             cap,
             touched: Mutex::new((Vec::new(), Instant::now())),
@@ -67,10 +70,20 @@ impl DiskCache {
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS thumb(key TEXT PRIMARY KEY, bytes INTEGER NOT NULL, last_used TEXT NOT NULL);
-             CREATE INDEX IF NOT EXISTS idx_thumb_used ON thumb(last_used);",
+            "CREATE TABLE IF NOT EXISTS thumb(key TEXT PRIMARY KEY, bytes INTEGER NOT NULL, last_used TEXT NOT NULL, dir TEXT);
+             CREATE INDEX IF NOT EXISTS idx_thumb_used ON thumb(last_used);
+             CREATE TABLE IF NOT EXISTS folder_total(dir TEXT PRIMARY KEY, total INTEGER NOT NULL);",
         )?;
-        Ok(Self::new(Arc::new(Mutex::new(conn)), "thumb", "key", dir, cap))
+        let has_dir: bool = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('thumb') WHERE name = 'dir'", [], |r| {
+            r.get::<_, i64>(0)
+        })? > 0;
+        if !has_dir {
+            conn.execute_batch("ALTER TABLE thumb ADD COLUMN dir TEXT;")?;
+        }
+        conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_thumb_dir ON thumb(dir);")?;
+        let mut c = Self::new(Arc::new(Mutex::new(conn)), "thumb", "key", dir, cap);
+        c.group_col = Some("dir");
+        Ok(c)
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
@@ -178,6 +191,11 @@ impl DiskCache {
     /// Stores `jpeg` under `key` (temp file + rename), then evicts if over the cap.
     /// False when it could not be written; nothing else happens then.
     pub fn put(&self, key: &str, jpeg: &[u8]) -> bool {
+        self.put_grouped(key, None, jpeg)
+    }
+
+    /// `put`, recording the entry's folder (when this cache tracks folders).
+    pub fn put_grouped(&self, key: &str, folder: Option<&str>, jpeg: &[u8]) -> bool {
         let path = self.path_of(key);
         let Some(dir) = path.parent() else { return false };
         let ok = std::fs::create_dir_all(dir).is_ok() && {
@@ -196,16 +214,28 @@ impl DiskCache {
             return false;
         }
         self.flush();
-        let sql = format!(
-            "INSERT INTO {t}({k}, bytes, last_used) VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%SZ','now'))
-             ON CONFLICT({k}) DO UPDATE SET bytes = ?2, last_used = excluded.last_used",
-            t = self.table,
-            k = self.key_col
-        );
+        let sql = match self.group_col {
+            Some(g) => format!(
+                "INSERT INTO {t}({k}, bytes, last_used, {g}) VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%SZ','now'), ?3)
+                 ON CONFLICT({k}) DO UPDATE SET bytes = ?2, last_used = excluded.last_used, {g} = COALESCE(?3, {g})",
+                t = self.table,
+                k = self.key_col
+            ),
+            None => format!(
+                "INSERT INTO {t}({k}, bytes, last_used) VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+                 ON CONFLICT({k}) DO UPDATE SET bytes = ?2, last_used = excluded.last_used",
+                t = self.table,
+                k = self.key_col
+            ),
+        };
         let delta = {
             let conn = self.lock();
             let old = Self::old_bytes(&conn, self.table, self.key_col, key).unwrap_or(0);
-            conn.execute(&sql, params![key, jpeg.len() as i64]).ok().map(|_| jpeg.len() as i64 - old)
+            let r = match self.group_col {
+                Some(_) => conn.execute(&sql, params![key, jpeg.len() as i64, folder]),
+                None => conn.execute(&sql, params![key, jpeg.len() as i64]),
+            };
+            r.ok().map(|_| jpeg.len() as i64 - old)
         };
         match delta {
             Some(d) => self.adjust_total(d),
@@ -270,6 +300,59 @@ impl DiskCache {
         }
         let _ = self.drop_rows(&victims);
         *self.total_lock() = None;
+    }
+
+    /// Entries whose folder is `folder` or lies inside it (0 when folders are not tracked).
+    pub fn cached_under(&self, folder: &str) -> u64 {
+        let Some(g) = self.group_col else { return 0 };
+        let f = folder.trim_end_matches('/');
+        let conn = self.lock();
+        let n: rusqlite::Result<i64> = if f.is_empty() {
+            conn.query_row(&format!("SELECT COUNT(*) FROM {} WHERE {g} IS NOT NULL", self.table), [], |r| r.get(0))
+        } else {
+            // Range on the index: '/' + 1 = '0', so (f + '/', f + '0') is everything inside f.
+            conn.query_row(
+                &format!("SELECT COUNT(*) FROM {} WHERE {g} = ?1 OR ({g} > ?1 || '/' AND {g} < ?1 || '0')", self.table),
+                [f],
+                |r| r.get(0),
+            )
+        };
+        n.unwrap_or(0).max(0) as u64
+    }
+
+    /// Records how many items each folder had when last opened (grid cache only).
+    pub fn set_folder_totals(&self, totals: &[(String, u64)]) {
+        if self.group_col.is_none() {
+            return;
+        }
+        let mut conn = self.lock();
+        let Ok(tx) = conn.transaction() else { return };
+        for (dir, n) in totals {
+            let _ = tx.execute(
+                "INSERT INTO folder_total(dir, total) VALUES (?1, ?2) ON CONFLICT(dir) DO UPDATE SET total = ?2",
+                params![dir.trim_end_matches('/'), *n as i64],
+            );
+        }
+        let _ = tx.commit();
+    }
+
+    /// Items in `folder` and the folders inside it, as last opened; `None` if none was ever recorded.
+    pub fn total_under(&self, folder: &str) -> Option<u64> {
+        self.group_col?;
+        let f = folder.trim_end_matches('/');
+        let conn = self.lock();
+        let (rows, sum): (i64, i64) = if f.is_empty() {
+            conn.query_row("SELECT COUNT(*), COALESCE(SUM(total),0) FROM folder_total", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        } else {
+            conn.query_row(
+                "SELECT COUNT(*), COALESCE(SUM(total),0) FROM folder_total
+                 WHERE dir = ?1 OR (dir > ?1 || '/' AND dir < ?1 || '0')",
+                [f],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+        }
+        .ok()?;
+        (rows > 0).then_some(sum.max(0) as u64)
     }
 
     /// Removes every entry; returns the bytes freed.
@@ -455,6 +538,47 @@ mod tests {
         std::fs::write(&tmp, b"partial").unwrap();
         c.clear().unwrap();
         assert!(!tmp.exists());
+    }
+
+    #[test]
+    fn counts_cached_under_a_folder() {
+        let (_d, c) = cache(1 << 20);
+        assert!(c.put_grouped("1", Some("/V/2025/a"), &jpg(1)));
+        assert!(c.put_grouped("2", Some("/V/2025/a"), &jpg(1)));
+        assert!(c.put_grouped("3", Some("/V/2025/a/sub"), &jpg(1)));
+        assert!(c.put_grouped("4", Some("/V/2025/ab"), &jpg(1))); // sibling sharing a prefix
+        assert!(c.put("5", &jpg(1))); // no folder recorded
+        assert_eq!(c.cached_under("/V/2025/a"), 3);
+        assert_eq!(c.cached_under("/V/2025/a/"), 3);
+        assert_eq!(c.cached_under("/V/2025/ab"), 1);
+        assert_eq!(c.cached_under("/V/2025"), 4);
+        assert_eq!(c.cached_under("/"), 4);
+        assert_eq!(c.cached_under("/V/2024"), 0);
+    }
+
+    #[test]
+    fn folder_totals_sum_under_a_folder() {
+        let (_d, c) = cache(1 << 20);
+        assert_eq!(c.total_under("/V/2025"), None);
+        c.set_folder_totals(&[("/V/2025/a".into(), 300), ("/V/2025/a/sub".into(), 38), ("/V/2025/ab".into(), 5)]);
+        assert_eq!(c.total_under("/V/2025/a"), Some(338));
+        c.set_folder_totals(&[("/V/2025/a".into(), 301)]); // reopened: replaced, not added
+        assert_eq!(c.total_under("/V/2025/a"), Some(339));
+        assert_eq!(c.total_under("/V/2025"), Some(344));
+    }
+
+    #[test]
+    fn old_index_gains_folder_column() {
+        let d = TempDir::new("diskcache-old");
+        let dir = d.path().join("c");
+        std::fs::create_dir_all(&dir).unwrap();
+        Connection::open(dir.join("index.sqlite"))
+            .unwrap()
+            .execute_batch("CREATE TABLE thumb(key TEXT PRIMARY KEY, bytes INTEGER NOT NULL, last_used TEXT NOT NULL);")
+            .unwrap();
+        let c = DiskCache::open_standalone(dir, 1 << 20).unwrap();
+        assert!(c.put_grouped("k", Some("/V/x"), &jpg(1)));
+        assert_eq!(c.cached_under("/V"), 1);
     }
 
     #[test]

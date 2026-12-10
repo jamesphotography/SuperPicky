@@ -73,6 +73,9 @@
     "compare": "Compare"
   },
   "folders": {
+    "cacheSome": "{{cached}} / {{total}} thumbnails cached",
+    "cacheSomeNoTotal": "{{cached}} thumbnails cached",
+    "cacheNone": "Not cached: slow to open",
     "title": "Folders",
     "pictures": "Pictures",
     "movies": "Movies",

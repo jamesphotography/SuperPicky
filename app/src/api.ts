@@ -77,6 +77,13 @@ export const openFolder = (path: string, recursive: boolean, showHidden: boolean
 export const setThumbDiskCache = (generation: number, enabled: boolean) =>
   invoke<void>("set_thumb_disk_cache", { generation, enabled });
 export const thumbCacheSize = () => invoke<number>("thumb_cache_size");
+export interface FolderCacheInfo {
+  /** Cached grid thumbnails in the folder and its subfolders. */
+  cached: number;
+  /** Items there when last opened on a slow drive; null = never opened. */
+  total: number | null;
+}
+export const thumbCacheFolders = (dirs: string[]) => invoke<FolderCacheInfo[]>("thumb_cache_folders", { dirs });
 export const refreshOriented = (generation: number) => invoke<number[]>("refresh_oriented", { generation });
 export const clearThumbCache = () => invoke<number>("clear_thumb_cache");
 export const purgeThumbCache = (days: number) => invoke<number>("purge_thumb_cache", { days });

@@ -72,6 +72,9 @@
     "compare": "对比"
   },
   "folders": {
+    "cacheSome": "已缓存 {{cached}} / {{total}} 张",
+    "cacheSomeNoTotal": "已缓存 {{cached}} 张",
+    "cacheNone": "没有缓存，打开会慢",
     "title": "文件夹",
     "pictures": "图片",
     "movies": "影片",

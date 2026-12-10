@@ -79,6 +79,7 @@ import { RecentList, Welcome } from "./Welcome";
 import { StatsPage } from "./stats/StatsPage";
 import { thumbDiskCacheFor, useThumbDiskCache, within } from "./drives";
 import { ThumbCacheSettings } from "./ThumbCacheSettings";
+import { refreshFolderCache } from "./folderCache";
 import { formatBytes, filterSendableIndices, initEditors, sendTo, useBatches, useSendProgress } from "./sendto";
 import { EditorMenuList, SendContextMenu } from "./SendMenu";
 import { EditorsSettings } from "./EditorsSettings";
@@ -259,6 +260,8 @@ export default function App() {
       openStart.current = performance.now();
       firstScreen.current = { count: 0, seen: new Set(), done: false };
       try {
+        // Counts of the folder being left have grown while it was browsed.
+        refreshFolderCache();
         const opened = await openFolder(path, rec, getSettings().showHidden, thumbDiskCacheFor(path));
         setHome(false);
         setStatsOpen(false);

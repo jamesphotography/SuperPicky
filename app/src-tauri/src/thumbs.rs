@@ -55,6 +55,15 @@ struct Folder {
     disk: AtomicBool,
 }
 
+/// A folder's disk-cache state for the folder tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct FolderCache {
+    /// Cached thumbnails in the folder and the folders inside it.
+    pub cached: u64,
+    /// Items in them when last opened with the disk cache on; `None` = never.
+    pub total: Option<u64>,
+}
+
 /// One disk-cache lookup's result.
 enum DiskOutcome {
     Hit(Response<Vec<u8>>),
@@ -156,9 +165,36 @@ impl Thumbs {
 
     /// Turns the disk cache on or off for the current folder; ignored for an older one.
     pub fn set_disk_enabled(&self, generation: u64, enabled: bool) {
-        if let Some(f) = self.folder.read().unwrap().as_ref().filter(|f| f.generation == generation) {
-            f.disk.store(enabled, Ordering::Relaxed);
+        let folder = self.folder.read().unwrap().as_ref().filter(|f| f.generation == generation).cloned();
+        if let Some(f) = folder {
+            let was = f.disk.swap(enabled, Ordering::Relaxed);
+            if enabled && !was {
+                self.record_totals(&f.paths);
+            }
         }
+    }
+
+    /// Per-folder item counts of a listing, for the folder tree's "cached N / M".
+    fn record_totals(&self, paths: &[PathBuf]) {
+        let Some(disk) = self.disk.get() else { return };
+        let mut counts: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+        for p in paths {
+            if let Some(d) = p.parent() {
+                *counts.entry(d.to_string_lossy().into_owned()).or_default() += 1;
+            }
+        }
+        disk.set_folder_totals(&counts.into_iter().collect::<Vec<_>>());
+    }
+
+    /// Disk-cache state of each folder, in order.
+    pub fn folder_cache(&self, dirs: &[String]) -> Vec<FolderCache> {
+        let disk = self.disk.get();
+        dirs.iter()
+            .map(|d| FolderCache {
+                cached: disk.map_or(0, |c| c.cached_under(d)),
+                total: disk.and_then(|c| c.total_under(d)),
+            })
+            .collect()
     }
 
     /// Writes buffered disk-cache hit times (idle disk workers, app exit).
@@ -210,6 +246,9 @@ impl Thumbs {
     /// turns the disk cache on for this folder.
     pub fn set_folder(&self, paths: Vec<PathBuf>, stamps: Vec<(u64, u64)>, disk: bool) -> u64 {
         let generation = self.next_gen.fetch_add(1, Ordering::Relaxed);
+        if disk {
+            self.record_totals(&paths);
+        }
         let disk = AtomicBool::new(disk);
         *self.folder.write().unwrap() = Some(Arc::new(Folder { generation, paths, stamps, disk }));
         *self.wanted.lock().unwrap() = (generation, 0, u32::MAX);
@@ -418,7 +457,8 @@ impl Thumbs {
                 if let Some(disk) = self.disk_for(generation)
                     && let Some(k) = self.disk_key(key, ori_override)
                 {
-                    disk.put(&k, &bytes);
+                    let folder = path.parent().map(|d| d.to_string_lossy().into_owned());
+                    disk.put_grouped(&k, folder.as_deref(), &bytes);
                 }
                 jpeg(bytes)
             }
@@ -719,6 +759,27 @@ mod tests {
         assert!(t.disk_pending() > 0);
         t.flush_disk();
         assert_eq!(t.disk_pending(), 0);
+    }
+
+    #[test]
+    fn records_folder_of_cached_thumbs_and_totals() {
+        let Some(nef) = sample_nef() else { return };
+        let d = TempDir::new("thumb-folders");
+        let st = stamp(&nef);
+        let other = PathBuf::from("/nope/elsewhere/x.nef");
+        let (t, _m, g) = with_disk(d.path(), vec![nef.clone(), other], vec![st, (1, 1)], true);
+        assert_eq!(t.run((g, 0)).status(), StatusCode::OK);
+        let dir = nef.parent().unwrap().to_string_lossy().into_owned();
+        let info = t.folder_cache(&[dir.clone(), "/nope/elsewhere".into()]);
+        assert_eq!(info[0], FolderCache { cached: 1, total: Some(1) });
+        assert_eq!(info[1], FolderCache { cached: 0, total: Some(1) });
+    }
+
+    #[test]
+    fn fast_folder_records_no_totals() {
+        let d = TempDir::new("thumb-fast-totals");
+        let (t, _m, _g) = with_disk(d.path(), vec![PathBuf::from("/fast/a.nef")], vec![(1, 1)], false);
+        assert_eq!(t.folder_cache(&["/fast".into()])[0], FolderCache { cached: 0, total: None });
     }
 
     #[test]

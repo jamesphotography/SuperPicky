@@ -289,6 +289,13 @@ async fn thumb_cache_size(thumbs: State<'_, Arc<Thumbs>>) -> Result<u64, String>
     tauri::async_runtime::spawn_blocking(move || thumbs.disk_bytes()).await.map_err(|e| e.to_string())
 }
 
+/// Disk-cache counts of folders in the tree, in order.
+#[tauri::command]
+async fn thumb_cache_folders(dirs: Vec<String>, thumbs: State<'_, Arc<Thumbs>>) -> Result<Vec<thumbs::FolderCache>, String> {
+    let thumbs = Arc::clone(&thumbs);
+    tauri::async_runtime::spawn_blocking(move || thumbs.folder_cache(&dirs)).await.map_err(|e| e.to_string())
+}
+
 /// Deletes every grid thumbnail on disk; returns the bytes freed.
 #[tauri::command]
 async fn clear_thumb_cache(thumbs: State<'_, Arc<Thumbs>>) -> Result<u64, String> {
@@ -1356,6 +1363,7 @@ pub fn run() {
             thumb_stats,
             set_thumb_disk_cache,
             refresh_oriented,
+            thumb_cache_folders,
             thumb_cache_size,
             clear_thumb_cache,
             purge_thumb_cache,

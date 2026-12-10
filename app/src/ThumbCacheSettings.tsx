@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clearThumbCache, purgeThumbCache, thumbCacheSize } from "./api";
+import { refreshFolderCache } from "./folderCache";
 import { formatBytes } from "./sendto";
 import { updateSettings, useSettings } from "./settings";
 import { Button } from "./ui/Button";
@@ -32,6 +33,7 @@ export function ThumbCacheSettings() {
       console.error("thumbnail cache:", e);
     }
     setSize(await thumbCacheSize().catch(() => null));
+    refreshFolderCache();
     setBusy(false);
   };
 

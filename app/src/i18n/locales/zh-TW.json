@@ -72,6 +72,9 @@
     "compare": "比較"
   },
   "folders": {
+    "cacheSome": "已快取 {{cached}} / {{total}} 張",
+    "cacheSomeNoTotal": "已快取 {{cached}} 張",
+    "cacheNone": "沒有快取，開啟會慢",
     "title": "資料夾",
     "pictures": "圖片",
     "movies": "影片",
