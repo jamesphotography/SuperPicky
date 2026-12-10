@@ -712,3 +712,6 @@ export const panoRun = (generation: number, indices: number[], options: PanoOpti
 export const panoCancel = () => invoke<boolean>("pano_cancel");
 export const onPanoProgress = (cb: (p: PanoProgress) => void): Promise<UnlistenFn> =>
   listen<PanoProgress>("pano-progress", ({ payload }) => cb(payload));
+
+export const locatePoint = (lat: number, lon: number) =>
+  invoke<{ countryCode: string | null; country: string | null; state: string | null }>("locate_point", { lat, lon });

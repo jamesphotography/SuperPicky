@@ -6,12 +6,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use rusqlite::Connection;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::catalog::Catalog;
 use super::confirm::{self, NewSpecies, PhotoBrief, RejectedSpecies, SpeciesDecision};
-use super::geo::Geo;
+use super::geo::{Geo, Located};
 use super::query::{self, LifeEntry, Overview, RegionStat, SpeciesCount, SpeciesDetail, YearStats};
 use super::records::{self, RecordAction, SpeciesRecord};
 use super::refdata::{self, SpeciesInfo};
@@ -127,6 +128,38 @@ fn stored_roots(cat: &Catalog) -> Result<Vec<(String, Option<String>)>, String> 
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
     Ok(rows)
+}
+
+/// Country / state of a map point, English names; all `None` when unknown.
+#[derive(Serialize, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PointPlace {
+    pub country_code: Option<String>,
+    pub country: Option<String>,
+    pub state: Option<String>,
+}
+
+fn place_from_located(conn: &Connection, loc: &Located) -> PointPlace {
+    let name = |code: &Option<String>| code.as_deref().and_then(|c| refdata::region_name(conn, c)).map(|(en, _)| en);
+    PointPlace { country_code: loc.country.clone(), country: name(&loc.country), state: name(&loc.region) }
+}
+
+fn point_place(geo: &Geo, conn: &Connection, lat: f64, lon: f64) -> PointPlace {
+    place_from_located(conn, &geo.locate(lat, lon))
+}
+
+/// Offline reverse geocode for the place editor; empty result when the
+/// statistics catalog is unavailable.
+#[tauri::command]
+pub async fn locate_point(lat: f64, lon: f64, state: State<'_, StatsState>) -> Result<PointPlace, String> {
+    if state.engine.is_err() {
+        return Ok(PointPlace::default());
+    }
+    blocking(&state, move |e| {
+        let conn = e.catalog.conn.lock().unwrap_or_else(|x| x.into_inner());
+        Ok(point_place(&e.geo, &conn, lat, lon))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -467,5 +500,17 @@ mod tests {
         // truncated scans are passed as incomplete by stats_scan
         let truncated = ScanReport { truncated: true, ..Default::default() };
         assert!(roots_to_stamp(&roots, &report, truncated.truncated).is_empty());
+    }
+
+    #[test]
+    fn locate_point_fixture() {
+        let conn = refdata::test_conn();
+        let geo = Geo::load(&conn, "ref").unwrap();
+        assert_eq!(point_place(&geo, &conn, f64::NAN, 0.0), PointPlace::default());
+        let loc = Located { country: Some("AU".into()), region: Some("AU-NSW".into()) };
+        let p = place_from_located(&conn, &loc);
+        assert_eq!(p.country_code.as_deref(), Some("AU"));
+        assert_eq!(p.country.as_deref(), Some("Australia"));
+        assert_eq!(p.state.as_deref(), Some("New South Wales"));
     }
 }
