@@ -56,6 +56,9 @@ export function refreshFolderCache() {
   fetchSoon();
 }
 
+/** Current counts of `path`, if known (tests, non-React callers). */
+export const peekFolderCache = (path: string) => info.get(path);
+
 export function useFolderCache(path: string | null): FolderCacheInfo | undefined {
   return useSyncExternalStore(
     (l) => {
