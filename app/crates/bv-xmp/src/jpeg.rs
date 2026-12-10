@@ -112,3 +112,19 @@ pub fn embed_in_jpeg(jpeg: &[u8], packet: &str) -> Result<Vec<u8>> {
     out.extend_from_slice(&jpeg[cut_end..]);
     Ok(out)
 }
+
+/// `jpeg` without its standard XMP segment (unchanged if it has none).
+pub fn without_xmp(jpeg: &[u8]) -> Result<Vec<u8>> {
+    let segs = segments(&mut std::io::Cursor::new(jpeg))?;
+    let Some(s) = segs.iter().find(|s| s.is_xmp) else {
+        return Ok(jpeg.to_vec());
+    };
+    let (a, b) = (s.start as usize, s.end as usize);
+    if b > jpeg.len() {
+        return Err(Error::Jpeg("truncated"));
+    }
+    let mut out = Vec::with_capacity(jpeg.len() - (b - a));
+    out.extend_from_slice(&jpeg[..a]);
+    out.extend_from_slice(&jpeg[b..]);
+    Ok(out)
+}

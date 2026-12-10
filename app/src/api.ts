@@ -419,6 +419,47 @@ export interface ScanResult {
   videoMeta: CategorySummary;
   ignoredCount: number;
   ignoredSamples: string[];
+  days: DaySummary[];
+}
+
+export type GpsState = "has" | "missing" | "unknown";
+
+export interface DaySummary {
+  date: string;
+  photos: number;
+  missingGps: number;
+  unknownGps: number;
+  suggested: [number, number] | null;
+}
+
+export interface ContactInfo {
+  email?: string | null;
+  url?: string | null;
+  phone?: string | null;
+  city?: string | null;
+  country?: string | null;
+}
+
+export interface MetaUpdate {
+  creator?: string | null;
+  credit?: string | null;
+  /** May contain `{year}`. */
+  rights?: string | null;
+  webStatement?: string | null;
+  usageTerms?: string | null;
+  contact?: ContactInfo;
+  keywords?: string[];
+}
+
+export interface PlaceUpdate {
+  lat: number;
+  lon: number;
+  alt?: number | null;
+  location?: string | null;
+  city?: string | null;
+  state?: string | null;
+  country?: string | null;
+  countryCode?: string | null;
 }
 
 export interface IngestOptions {
@@ -433,6 +474,9 @@ export interface IngestOptions {
   skipExisting: boolean;
   verifyPhotos: boolean;
   verifyVideos: boolean;
+  meta?: MetaUpdate | null;
+  /** Keyed by YYYY-MM-DD; applied only to photos without GPS. */
+  places?: Record<string, PlaceUpdate>;
 }
 
 export interface IngestProgress {
@@ -453,6 +497,10 @@ export interface IngestReport {
   cancelled: boolean;
   verifiedSafeToFormat: boolean;
   destRoot: string;
+  metaWritten: number;
+  metaFailed: [string, string][];
+  gpsWritten: number;
+  gpsUnknown: number;
 }
 
 export const ingestCards = () => invoke<CardInfo[]>("ingest_cards");
@@ -664,3 +712,6 @@ export const panoRun = (generation: number, indices: number[], options: PanoOpti
 export const panoCancel = () => invoke<boolean>("pano_cancel");
 export const onPanoProgress = (cb: (p: PanoProgress) => void): Promise<UnlistenFn> =>
   listen<PanoProgress>("pano-progress", ({ payload }) => cb(payload));
+
+export const locatePoint = (lat: number, lon: number) =>
+  invoke<{ countryCode: string | null; country: string | null; state: string | null }>("locate_point", { lat, lon });

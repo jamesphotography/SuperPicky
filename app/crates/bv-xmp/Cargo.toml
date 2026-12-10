@@ -7,4 +7,5 @@ description = "Read and merge culling marks (rating, pick/reject, colour label) 
 
 [dependencies]
 quick-xml = "0.42"
+serde = { version = "1", features = ["derive"] }
 thiserror = "2.0.21"

@@ -61,6 +61,25 @@ pub enum FileCategory {
     Ignored,
 }
 
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum GpsState {
+    Has,
+    Missing,
+    Unknown,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DaySummary {
+    pub date: String,
+    pub photos: usize,
+    pub missing_gps: usize,
+    pub unknown_gps: usize,
+    /// Per-axis median of the day's photos that carry coordinates.
+    pub suggested: Option<(f64, f64)>,
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ScannedFile {
@@ -75,6 +94,9 @@ pub struct ScannedFile {
     pub companions: Vec<PathBuf>,
     /// Optional video metadata sidecars (e.g. DJI `.srt`, Sony `M01.xml`).
     pub video_meta: Vec<PathBuf>,
+    pub gps: GpsState,
+    #[serde(skip)]
+    pub gps_coord: Option<(f64, f64)>,
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
@@ -96,6 +118,8 @@ pub struct ScanResult {
     /// Up to 200 sample ignored file names/rel paths for the collapsible detail list.
     pub ignored_samples: Vec<String>,
     pub files: Vec<ScannedFile>,
+    /// Per shooting day (ascending) photo counts and GPS gaps; Raw and standalone JPEG/HEIF only.
+    pub days: Vec<DaySummary>,
 }
 
 /// Checks standard camera/drone card marker directories under `root`.
@@ -174,6 +198,10 @@ pub fn target_dir_for(root: &Path, date: &str, layout: DateLayout, is_video: boo
     if is_video { base.join("Video") } else { base }
 }
 
+fn ext_is(p: &Path, ext: &str) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext))
+}
+
 fn is_raw_ext(ext: &str) -> bool {
     RAW_EXTS.contains(&ext)
 }
@@ -237,14 +265,86 @@ fn date_from_unix_secs(secs: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn extract_date(path: &Path, ext: &str, mtime_ms: u64) -> String {
+fn extract_exif(path: &Path, ext: &str, mtime_ms: u64) -> (String, GpsState, Option<(f64, f64)>) {
+    let mut date = None;
+    let mut gps = GpsState::Unknown;
+    let mut coord = None;
     if (is_raw_ext(ext) || JPEG_EXTS.contains(&ext))
         && let Ok(raw) = bv_preview::RawFile::open(path)
-            && let Some(taken) = raw.info().meta.taken.as_deref()
-                && let Some(d) = parse_exif_date(taken) {
-                    return d;
+    {
+        let info = raw.info();
+        date = info.meta.taken.as_deref().and_then(parse_exif_date);
+        if matches!(info.format, bv_preview::Format::Tiff | bv_preview::Format::Jpeg) {
+            match (info.meta.gps_lat, info.meta.gps_lon) {
+                (Some(lat), Some(lon)) => {
+                    gps = GpsState::Has;
+                    coord = Some((lat, lon));
                 }
-    date_from_unix_secs((mtime_ms / 1000) as i64)
+                _ => gps = GpsState::Missing,
+            }
+        }
+    }
+    let date = date.unwrap_or_else(|| date_from_unix_secs((mtime_ms / 1000) as i64));
+    (date, gps, coord)
+}
+
+/// A card `.xmp` companion carrying GPS makes the photo count as geotagged.
+fn companion_xmp_has_gps(companions: &[PathBuf]) -> bool {
+    companions.iter().any(|p| {
+        p.extension().is_some_and(|e| e.eq_ignore_ascii_case("xmp"))
+            && fs::metadata(p).is_ok_and(|m| m.len() <= bv_xmp::MAX_PACKET as u64)
+            && fs::read_to_string(p).is_ok_and(|x| bv_xmp::meta::has_gps(&x))
+    })
+}
+
+fn median(v: &mut [f64]) -> f64 {
+    v.sort_by(|a, b| a.total_cmp(b));
+    let n = v.len();
+    if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 }
+}
+
+fn summarize_days(files: &[ScannedFile]) -> Vec<DaySummary> {
+    let mut by_day: std::collections::BTreeMap<&str, (DaySummary, Vec<f64>, Vec<f64>)> =
+        std::collections::BTreeMap::new();
+    for f in files {
+        if !matches!(f.category, FileCategory::Raw | FileCategory::StandaloneJpeg) {
+            continue;
+        }
+        let e = by_day.entry(f.date.as_str()).or_insert_with(|| {
+            (
+                DaySummary {
+                    date: f.date.clone(),
+                    photos: 0,
+                    missing_gps: 0,
+                    unknown_gps: 0,
+                    suggested: None,
+                },
+                Vec::new(),
+                Vec::new(),
+            )
+        });
+        e.0.photos += 1;
+        match f.gps {
+            GpsState::Missing => e.0.missing_gps += 1,
+            GpsState::Unknown => e.0.unknown_gps += 1,
+            GpsState::Has => {}
+        }
+        if f.gps == GpsState::Has
+            && let Some((lat, lon)) = f.gps_coord
+        {
+            e.1.push(lat);
+            e.2.push(lon);
+        }
+    }
+    by_day
+        .into_values()
+        .map(|(mut d, mut lats, mut lons)| {
+            if !lats.is_empty() {
+                d.suggested = Some((median(&mut lats), median(&mut lons)));
+            }
+            d
+        })
+        .collect()
 }
 
 fn push_ignored(res: &mut ScanResult, label: String) {
@@ -274,6 +374,8 @@ struct Candidate {
     size: u64,
     mtime_ms: u64,
     date: String,
+    gps: GpsState,
+    gps_coord: Option<(f64, f64)>,
     kind: CandidateKind,
 }
 
@@ -391,7 +493,7 @@ pub fn scan_sources(
             let Ok(meta) = entry.metadata() else { continue };
             let size = meta.len();
             let mt = mtime_ms(&meta);
-            let date = extract_date(&path, &ext, mt);
+            let (date, gps, gps_coord) = extract_exif(&path, &ext, mt);
 
             candidates.push(Candidate {
                 path,
@@ -402,6 +504,8 @@ pub fn scan_sources(
                 size,
                 mtime_ms: mt,
                 date,
+                gps,
+                gps_coord,
                 kind,
             });
         }
@@ -509,6 +613,12 @@ pub fn scan_sources(
             mtime_ms: c.mtime_ms,
             date: c.date,
             category,
+            gps: if c.gps != GpsState::Has && companion_xmp_has_gps(&companions) {
+                GpsState::Has
+            } else {
+                c.gps
+            },
+            gps_coord: c.gps_coord,
             companions,
             video_meta: vmeta,
         });
@@ -519,7 +629,7 @@ pub fn scan_sources(
         let Ok(meta) = fs::metadata(&ori_path) else { continue };
         let size = meta.len();
         let mt = mtime_ms(&meta);
-        let date = extract_date(&ori_path, "ori", mt);
+        let (date, gps, gps_coord) = extract_exif(&ori_path, "ori", mt);
         let companions = staging::sidecars_of(&ori_path);
         let comp_bytes: u64 = companions.iter().map(|p| file_size(p)).sum();
         res.raw.count += 1;
@@ -535,6 +645,12 @@ pub fn scan_sources(
             mtime_ms: mt,
             date,
             category: FileCategory::Raw,
+            gps: if gps != GpsState::Has && companion_xmp_has_gps(&companions) {
+                GpsState::Has
+            } else {
+                gps
+            },
+            gps_coord,
             companions,
             video_meta: Vec::new(),
         });
@@ -553,6 +669,7 @@ pub fn scan_sources(
 
     res.files
         .sort_by(|a, b| a.date.cmp(&b.date).then(a.file_name.cmp(&b.file_name)).then(a.path.cmp(&b.path)));
+    res.days = summarize_days(&res.files);
     res
 }
 
@@ -570,11 +687,28 @@ pub struct IngestOptions {
     pub skip_existing: bool,
     pub verify_photos: bool,
     pub verify_videos: bool,
+    /// Creator/copyright/keywords preset written into every imported photo.
+    #[serde(default)]
+    pub meta: Option<bv_xmp::meta::MetaUpdate>,
+    /// Per-day (`YYYY-MM-DD`) place, applied only to photos without GPS.
+    #[serde(default)]
+    pub places: HashMap<String, bv_xmp::meta::PlaceUpdate>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnitKind {
+    Raw,
+    Jpeg,
+    Heif,
+    Video,
 }
 
 #[derive(Clone, Debug)]
 pub struct PlannedUnit {
     pub is_video: bool,
+    pub date: String,
+    pub gps: GpsState,
+    pub kind: UnitKind,
     /// `(src, primary_dst, optional_backup_dst)` for primary + all companions/video_meta.
     pub files: Vec<(PathBuf, PathBuf, Option<PathBuf>)>,
 }
@@ -586,11 +720,33 @@ pub struct IngestPlan {
     pub total_bytes: u64,
 }
 
-fn is_same_file(src_size: u64, src_mtime_ms: u64, dst: &Path) -> bool {
+/// Largest JPEG compared byte-for-byte when deciding "already imported".
+const MAX_JPEG_COMPARE: u64 = 200 << 20;
+
+/// Same JPEG apart from its XMP packet (metadata is embedded after the copy).
+fn jpeg_same_ignoring_xmp(src: &Path, dst: &Path) -> bool {
+    let small = |p: &Path| fs::metadata(p).is_ok_and(|m| m.len() <= MAX_JPEG_COMPARE);
+    if !small(src) || !small(dst) {
+        return false;
+    }
+    let (Ok(a), Ok(b)) = (fs::read(src), fs::read(dst)) else { return false };
+    match (bv_xmp::without_xmp(&a), bv_xmp::without_xmp(&b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn is_same_file(src: &Path, src_size: u64, src_mtime_ms: u64, dst: &Path) -> bool {
     let Ok(meta) = fs::metadata(dst) else { return false };
-    meta.is_file()
-        && meta.len() == src_size
-        && mtime_ms(&meta).abs_diff(src_mtime_ms) <= 2_000
+    if !meta.is_file() || mtime_ms(&meta).abs_diff(src_mtime_ms) > 2_000 {
+        return false;
+    }
+    if meta.len() == src_size {
+        return true;
+    }
+    // JPEGs get metadata embedded after the copy, which changes their size:
+    // equal once the XMP segment is ignored.
+    (ext_is(dst, "jpg") || ext_is(dst, "jpeg")) && jpeg_same_ignoring_xmp(src, dst)
 }
 
 fn suffixed_name(primary_name: &str, file_name: &str, suffix: Option<u32>) -> String {
@@ -674,7 +830,7 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
 
         // Dedupe against existing destination file or identical file from another card (backup slot).
         if opts.skip_existing {
-            if is_same_file(f.size, f.mtime_ms, &base_dst) {
+            if is_same_file(&f.path, f.size, f.mtime_ms, &base_dst) {
                 plan.skipped_existing += 1;
                 continue;
             }
@@ -703,7 +859,25 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
 
         // Choose None (original name) or smallest k >= 2 such that no file in the unit collides.
         let mut chosen: Option<u32> = None;
+        let sidecar_kind = !is_video
+            && !ext_is(Path::new(&f.file_name), "jpg")
+            && !ext_is(Path::new(&f.file_name), "jpeg");
         let collides = |suffix: Option<u32>, reserved: &HashSet<PathBuf>| -> bool {
+            if sidecar_kind {
+                // A destination .xmp that is not one of this unit's own card
+                // companions belongs to another photo: never merge into it.
+                let target = suffixed_name(&f.file_name, &f.file_name, suffix);
+                let xmp_name = Path::new(&target).with_extension("xmp");
+                let own = src_list.iter().any(|(_, n, _)| {
+                    suffixed_name(&f.file_name, n, suffix).eq_ignore_ascii_case(&xmp_name.to_string_lossy())
+                });
+                if !own
+                    && (primary_dir.join(&xmp_name).exists()
+                        || backup_dir.as_ref().is_some_and(|b| b.join(&xmp_name).exists()))
+                {
+                    return true;
+                }
+            }
             src_list.iter().any(|(_, fname, _)| {
                 let target_name = suffixed_name(&f.file_name, fname, suffix);
                 let p_dst = primary_dir.join(&target_name);
@@ -746,8 +920,24 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
         }
 
         plan.total_bytes = plan.total_bytes.saturating_add(unit_bytes);
+        let primary_ext = Path::new(&f.file_name)
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        let kind = if is_video {
+            UnitKind::Video
+        } else if HEIF_EXTS.contains(&primary_ext.as_str()) {
+            UnitKind::Heif
+        } else if JPEG_EXTS.contains(&primary_ext.as_str()) {
+            UnitKind::Jpeg
+        } else {
+            UnitKind::Raw
+        };
         plan.units.push(PlannedUnit {
             is_video,
+            date: f.date.clone(),
+            gps: f.gps,
+            kind,
             files: unit_files,
         });
     }
@@ -777,6 +967,12 @@ pub struct IngestReport {
     pub cancelled: bool,
     pub verified_safe_to_format: bool,
     pub dest_root: String,
+    /// Photos whose primary-root metadata write succeeded.
+    pub meta_written: usize,
+    pub meta_failed: Vec<(String, String)>,
+    pub gps_written: usize,
+    /// Units with unknown GPS state for a day that has a place set.
+    pub gps_unknown: usize,
 }
 
 const COPY_BUF_LEN: usize = 1 << 20; // 1 MiB
@@ -799,7 +995,7 @@ pub fn check_space(plan: &IngestPlan, opts: &IngestOptions) -> Result<(), String
     Ok(())
 }
 
-fn temp_sibling_for(dst: &Path) -> io::Result<PathBuf> {
+pub(crate) fn temp_sibling_for(dst: &Path) -> io::Result<PathBuf> {
     let parent = dst
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "destination has no parent"))?;
@@ -943,6 +1139,55 @@ pub fn verify_file_xxh3(path: &Path, expected_hash: u64, cancel: &AtomicBool) ->
     Ok(())
 }
 
+/// Writes the metadata preset / day place into the destination copies of one
+/// fully copied and verified unit. Failures are recorded, never fatal.
+fn write_unit_meta(unit: &PlannedUnit, opts: &IngestOptions, report: &mut IngestReport) {
+    if unit.kind == UnitKind::Video || unit.files.is_empty() {
+        return;
+    }
+    let day_place = opts.places.get(&unit.date);
+    let place = if unit.gps == GpsState::Missing { day_place } else { None };
+    let meta = opts.meta.as_ref().map(|m| m.with_year(unit.date.get(..4).unwrap_or("")));
+    if unit.gps == GpsState::Unknown && day_place.is_some() {
+        report.gps_unknown += 1;
+    }
+    if meta.is_none() && place.is_none() {
+        return;
+    }
+    for (i, (_, primary_dst, backup_dst)) in unit.files.iter().enumerate() {
+        let is_jpeg = ext_is(primary_dst, "jpg") || ext_is(primary_dst, "jpeg");
+        let use_embed = if i == 0 { unit.kind == UnitKind::Jpeg } else { is_jpeg };
+        let use_sidecar = i == 0 && matches!(unit.kind, UnitKind::Raw | UnitKind::Heif);
+        if !use_embed && !use_sidecar {
+            continue;
+        }
+        for (is_backup, dst) in std::iter::once((false, primary_dst))
+            .chain(backup_dst.iter().map(|b| (true, b)))
+        {
+            let res = if use_embed {
+                crate::ingest_meta::embed_jpeg(dst, meta.as_ref(), place)
+            } else {
+                crate::ingest_meta::write_sidecar(dst, meta.as_ref(), place)
+            };
+            match res {
+                Ok(gps) => {
+                    // Count photos, not files: only the unit's own primary-root write.
+                    if i == 0 && !is_backup {
+                        report.meta_written += 1;
+                        if gps {
+                            report.gps_written += 1;
+                        }
+                    }
+                }
+                Err(e) => {
+                    let name = dst.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    report.meta_failed.push((name, e.to_string()));
+                }
+            }
+        }
+    }
+}
+
 /// Executes `plan`, emitting progress updates and returning an `IngestReport`.
 pub fn run_ingest(
     plan: &IngestPlan,
@@ -1077,6 +1322,7 @@ pub fn run_ingest(
 
         if unit_ok {
             report.imported += 1;
+            write_unit_meta(unit, opts, &mut report);
         }
     }
 
@@ -1121,6 +1367,88 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn gps_state_from_exif() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/raw-pixls");
+        let has = root.join("nikon-z9/Nikon_-_NIKON_Z_9_-_14bit_compressed_(Lossless).NEF");
+        let missing = root.join("nikon-z8/Nikon_Z8_high_efficiency_low.NEF");
+        if has.exists() {
+            let (d, g, c) = extract_exif(&has, "nef", 0);
+            assert_eq!(d, "2022-02-05");
+            assert_eq!(g, GpsState::Has);
+            let (lat, lon) = c.unwrap();
+            assert!((lat - 38.98463).abs() < 1e-4 && (lon + 77.09497).abs() < 1e-4);
+        }
+        if missing.exists() {
+            let (_, g, c) = extract_exif(&missing, "nef", 0);
+            assert_eq!(g, GpsState::Missing);
+            assert!(c.is_none());
+        }
+        let dir = tmp("gps-unknown");
+        let hif = dir.join("A.HIF");
+        let cr3 = dir.join("B.CR3");
+        fs::write(&hif, b"garbage garbage garbage").unwrap();
+        fs::write(&cr3, b"garbage garbage garbage").unwrap();
+        assert_eq!(extract_exif(&hif, "hif", 0).1, GpsState::Unknown);
+        assert_eq!(extract_exif(&cr3, "cr3", 0).1, GpsState::Unknown);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn card_xmp_with_gps_counts_as_has() {
+        let dir = tmp("xmp-gps");
+        let dcim = dir.join("DCIM/100NCZ_9");
+        fs::create_dir_all(&dcim).unwrap();
+        fs::write(dcim.join("DSC_0001.NEF"), b"not a real nef at all").unwrap();
+        fs::write(dcim.join("DSC_0002.NEF"), b"not a real nef at all").unwrap();
+        fs::write(
+            dcim.join("DSC_0001.xmp"),
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/" exif:GPSLatitude="38,59.0N" exif:GPSLongitude="77,5.0W"/></rdf:RDF></x:xmpmeta>"#,
+        )
+        .unwrap();
+        let res = scan_sources(std::slice::from_ref(&dir), None, DateLayout::Flat);
+        let f1 = res.files.iter().find(|f| f.file_name == "DSC_0001.NEF").unwrap();
+        let f2 = res.files.iter().find(|f| f.file_name == "DSC_0002.NEF").unwrap();
+        assert_eq!(f1.gps, GpsState::Has);
+        assert!(f1.gps_coord.is_none());
+        assert_eq!(f2.gps, GpsState::Unknown);
+        assert_eq!(res.days.len(), 1);
+        assert_eq!(res.days[0].photos, 2);
+        assert_eq!(res.days[0].unknown_gps, 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn day_summary() {
+        fn f(date: &str, gps: GpsState, c: Option<(f64, f64)>) -> ScannedFile {
+            ScannedFile {
+                path: PathBuf::from("x"),
+                file_name: "x".into(),
+                size: 0,
+                mtime_ms: 0,
+                date: date.into(),
+                category: FileCategory::Raw,
+                companions: vec![],
+                video_meta: vec![],
+                gps,
+                gps_coord: c,
+            }
+        }
+        let files = vec![
+            f("2026-12-09", GpsState::Unknown, None),
+            f("2026-12-08", GpsState::Has, Some((1.0, 2.0))),
+            f("2026-12-08", GpsState::Has, Some((3.0, 4.0))),
+            f("2026-12-08", GpsState::Missing, None),
+        ];
+        assert_eq!(
+            summarize_days(&files),
+            vec![
+                DaySummary { date: "2026-12-08".into(), photos: 3, missing_gps: 1, unknown_gps: 0, suggested: Some((2.0, 3.0)) },
+                DaySummary { date: "2026-12-09".into(), photos: 1, missing_gps: 0, unknown_gps: 1, suggested: None },
+            ]
+        );
     }
 
     #[test]
@@ -1305,6 +1633,8 @@ mod tests {
             skip_existing: true,
             verify_photos: true,
             verify_videos: false,
+            meta: None,
+            places: HashMap::new(),
         };
         let plan = plan_ingest(&scan, &opts);
         fs::remove_dir_all(&dir).unwrap();
@@ -1353,6 +1683,8 @@ mod tests {
             skip_existing: true,
             verify_photos: true,
             verify_videos: false,
+            meta: None,
+            places: HashMap::new(),
         };
         let plan = plan_ingest(&scan, &opts);
         let cancel = AtomicBool::new(false);
@@ -1422,6 +1754,8 @@ mod tests {
             skip_existing: true,
             verify_photos: true,
             verify_videos,
+            meta: None,
+            places: HashMap::new(),
         };
 
         // 1. verify_videos = false -> video not verified
@@ -1496,6 +1830,8 @@ mod tests {
             skip_existing: true,
             verify_photos: true,
             verify_videos: false,
+            meta: None,
+            places: HashMap::new(),
         };
 
         // 1. Scan classification check
@@ -1552,6 +1888,337 @@ mod tests {
             b"nef-3-counter-reset-new-shot"
         );
 
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // ---- metadata presets ----
+
+    fn samples_dir() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples")
+    }
+    const Z9_NEF: &str = "raw-pixls/nikon-z9/Nikon_-_NIKON_Z_9_-_14bit_compressed_(Lossless).NEF";
+    const Z8_NEF: &str = "raw-pixls/nikon-z8/Nikon_Z8_high_efficiency_low.NEF";
+
+    fn meta_preset() -> bv_xmp::meta::MetaUpdate {
+        bv_xmp::meta::MetaUpdate {
+            creator: Some("Tester".into()),
+            credit: Some("Credit Line".into()),
+            rights: Some("(c) {year} Tester".into()),
+            ..Default::default()
+        }
+    }
+
+    fn place() -> bv_xmp::meta::PlaceUpdate {
+        bv_xmp::meta::PlaceUpdate {
+            lat: -25.9,
+            lon: 139.35,
+            alt: None,
+            location: None,
+            city: Some("Birdsville".into()),
+            state: None,
+            country: None,
+            country_code: None,
+        }
+    }
+
+    fn meta_opts(dest: &Path, backup: Option<&Path>, paired: bool) -> IngestOptions {
+        IngestOptions {
+            dest_root: dest.to_path_buf(),
+            backup_root: backup.map(Path::to_path_buf),
+            date_layout: DateLayout::Flat,
+            include_raw: true,
+            include_standalone_jpeg: true,
+            include_paired_jpeg: paired,
+            include_video: true,
+            include_video_meta: false,
+            skip_existing: true,
+            verify_photos: true,
+            verify_videos: false,
+            meta: Some(meta_preset()),
+            places: HashMap::new(),
+        }
+    }
+
+    fn run_meta(card: &Path, opts: &mut IngestOptions, with_place: bool) -> IngestReport {
+        let scan = scan_sources(&[card.to_path_buf()], Some(&opts.dest_root), opts.date_layout);
+        if with_place {
+            for f in &scan.files {
+                opts.places.insert(f.date.clone(), place());
+            }
+        }
+        let plan = plan_ingest(&scan, opts);
+        run_ingest(&plan, opts, &AtomicBool::new(false), &mut |_| {})
+    }
+
+    fn no_tmp(dir: &Path) -> bool {
+        !fs::read_dir(dir)
+            .unwrap()
+            .any(|e| e.unwrap().file_name().to_string_lossy().starts_with(".bv-tmp-"))
+    }
+
+    fn card_with(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+        let c = dir.join("card/DCIM/100TEST");
+        fs::create_dir_all(&c).unwrap();
+        fs::write(c.join(name), bytes).unwrap();
+        dir.join("card")
+    }
+
+    #[test]
+    fn writes_sidecar_primary_and_backup() {
+        let src = samples_dir().join(Z8_NEF);
+        if !src.exists() {
+            return;
+        }
+        let dir = tmp("meta-both");
+        let card = card_with(&dir, "DSC.NEF", &fs::read(&src).unwrap());
+        let (d, b) = (dir.join("d"), dir.join("b"));
+        let mut opts = meta_opts(&d, Some(&b), false);
+        let r = run_meta(&card, &mut opts, true);
+        assert!(r.failed.is_empty(), "{:?}", r.failed);
+        assert_eq!(r.meta_written, 1, "{:?}", r.meta_failed);
+        assert_eq!(r.gps_written, 1);
+        for root in [&d, &b] {
+            let x = fs::read_to_string(root.join("DSC.xmp")).unwrap();
+            assert!(x.contains("dc:creator"), "{x}");
+            assert!(x.contains("exif:GPSLatitude"), "{x}");
+            assert!(x.contains("Tester"));
+            assert!(no_tmp(root));
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn has_gps_gets_no_place() {
+        let src = samples_dir().join(Z9_NEF);
+        if !src.exists() {
+            return;
+        }
+        let dir = tmp("meta-has");
+        let card = card_with(&dir, "DSC.NEF", &fs::read(&src).unwrap());
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, false);
+        let r = run_meta(&card, &mut opts, true);
+        assert_eq!(r.meta_written, 1, "{:?}", r.meta_failed);
+        assert_eq!(r.gps_written, 0);
+        let x = fs::read_to_string(d.join("DSC.xmp")).unwrap();
+        assert!(x.contains("dc:creator"));
+        assert!(!x.contains("exif:GPSLatitude"));
+        assert!(!x.contains("photoshop:City"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn unknown_gets_meta_not_place() {
+        let dir = tmp("meta-unknown");
+        let card = card_with(&dir, "IMG_1.CR3", b"garbage garbage garbage");
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, false);
+        let r = run_meta(&card, &mut opts, true);
+        assert_eq!(r.meta_written, 1, "{:?}", r.meta_failed);
+        assert_eq!(r.gps_unknown, 1);
+        assert_eq!(r.gps_written, 0);
+        let x = fs::read_to_string(d.join("IMG_1.xmp")).unwrap();
+        assert!(x.contains("dc:creator"));
+        assert!(!x.contains("exif:GPSLatitude"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn card_xmp_merged_not_replaced() {
+        let dir = tmp("meta-cardxmp");
+        let card = card_with(&dir, "X.NEF", b"not a real nef at all");
+        let card_xmp = dir.join("card/DCIM/100TEST/X.xmp");
+        let orig = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmp:Rating="4"><dc:creator><rdf:Seq><rdf:li>Other</rdf:li></rdf:Seq></dc:creator></rdf:Description></rdf:RDF></x:xmpmeta>"#;
+        fs::write(&card_xmp, orig).unwrap();
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, false);
+        let r = run_meta(&card, &mut opts, false);
+        assert!(r.failed.is_empty() && r.meta_failed.is_empty(), "{:?} {:?}", r.failed, r.meta_failed);
+        let x = fs::read_to_string(d.join("X.xmp")).unwrap();
+        assert!(x.contains("Rating=\"4\"") || x.contains(">4<"), "{x}");
+        assert!(x.contains("Other"), "{x}");
+        assert!(x.contains("Credit Line"), "{x}");
+        assert_eq!(fs::read_to_string(&card_xmp).unwrap(), orig);
+        assert_eq!(fs::read(dir.join("card/DCIM/100TEST/X.NEF")).unwrap(), b"not a real nef at all");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn collision_suffix_sidecar() {
+        let dir = tmp("meta-collide");
+        let card = card_with(&dir, "DSC_0002.NEF", b"new shot bytes, longer");
+        let d = dir.join("d");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("DSC_0002.NEF"), b"old").unwrap();
+        fs::write(d.join("DSC_0002.xmp"), b"<old/>").unwrap();
+        let mut opts = meta_opts(&d, None, false);
+        let r = run_meta(&card, &mut opts, false);
+        assert_eq!(r.meta_written, 1, "{:?}", r.meta_failed);
+        assert!(fs::read_to_string(d.join("DSC_0002-2.xmp")).unwrap().contains("dc:creator"));
+        assert_eq!(fs::read(d.join("DSC_0002.xmp")).unwrap(), b"<old/>");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn paired_jpeg_embedded() {
+        let jpg = samples_dir().join("xmp-test/_Z9W2376.jpg");
+        if !jpg.exists() {
+            return;
+        }
+        let dir = tmp("meta-paired");
+        let card = card_with(&dir, "P_1.NEF", b"not a real nef at all");
+        let jbytes = fs::read(&jpg).unwrap();
+        fs::write(dir.join("card/DCIM/100TEST/P_1.JPG"), &jbytes).unwrap();
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, true);
+        let r = run_meta(&card, &mut opts, false);
+        assert!(r.failed.is_empty() && r.meta_failed.is_empty(), "{:?} {:?}", r.failed, r.meta_failed);
+        assert_eq!(r.meta_written, 2, "RAW and its JPG are two photos/units");
+        assert!(fs::read_to_string(d.join("P_1.xmp")).unwrap().contains("dc:creator"));
+        let mut f = File::open(d.join("P_1.JPG")).unwrap();
+        let pkt = bv_xmp::jpeg_xmp_packet(&mut f).unwrap().unwrap();
+        assert!(pkt.contains("dc:creator"));
+        assert_eq!(fs::read(dir.join("card/DCIM/100TEST/P_1.JPG")).unwrap(), jbytes);
+        assert!(no_tmp(&d));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn skipped_existing_untouched() {
+        let dir = tmp("meta-skip");
+        let card = card_with(&dir, "S_1.NEF", b"same bytes");
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, false);
+        let r1 = run_meta(&card, &mut opts, false);
+        assert_eq!(r1.meta_written, 1);
+        fs::write(d.join("S_1.xmp"), b"<custom/>").unwrap();
+        let r2 = run_meta(&card, &mut opts, false);
+        assert_eq!(r2.skipped_existing, 1);
+        assert_eq!(r2.imported, 0);
+        assert_eq!(r2.meta_written, 0);
+        assert_eq!(fs::read(d.join("S_1.xmp")).unwrap(), b"<custom/>");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn meta_failure_does_not_fail_import() {
+        let dir = tmp("meta-fail");
+        let card = card_with(&dir, "F_1.NEF", b"not a real nef at all");
+        fs::write(dir.join("card/DCIM/100TEST/F_1.xmp"), vec![b'x'; 2 << 20]).unwrap();
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, false);
+        let r = run_meta(&card, &mut opts, false);
+        assert!(r.failed.is_empty(), "{:?}", r.failed);
+        assert_eq!(r.imported, 1);
+        assert_eq!(r.meta_failed.len(), 1);
+        assert!(r.verified_safe_to_format);
+        assert!(no_tmp(&d));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn no_meta_no_writes() {
+        let dir = tmp("meta-none");
+        let card = card_with(&dir, "N_1.NEF", b"not a real nef at all");
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, false);
+        opts.meta = None;
+        let r = run_meta(&card, &mut opts, false);
+        assert_eq!(r.imported, 1);
+        assert_eq!(r.meta_written, 0);
+        assert!(!d.join("N_1.xmp").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reimport_after_embed_no_duplicate() {
+        let jpg = samples_dir().join("xmp-test/_Z9W2376.jpg");
+        if !jpg.exists() {
+            return;
+        }
+        let jbytes = fs::read(&jpg).unwrap();
+        // Standalone JPG.
+        let dir = tmp("meta-reimport");
+        let card = card_with(&dir, "J_1.JPG", &jbytes);
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, false);
+        let r1 = run_meta(&card, &mut opts, false);
+        assert_eq!(r1.imported, 1);
+        assert_eq!(r1.meta_written, 1, "{:?}", r1.meta_failed);
+        let r2 = run_meta(&card, &mut opts, false);
+        assert_eq!(r2.skipped_existing, 1);
+        assert_eq!(r2.imported, 0);
+        assert!(!d.join("J_1-2.JPG").exists());
+        fs::remove_dir_all(&dir).unwrap();
+
+        // RAW+JPG.
+        let dir = tmp("meta-reimport-pair");
+        let card = card_with(&dir, "K_1.NEF", b"not a real nef at all");
+        fs::write(dir.join("card/DCIM/100TEST/K_1.JPG"), &jbytes).unwrap();
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, true);
+        let r1 = run_meta(&card, &mut opts, false);
+        assert_eq!(r1.imported, 2);
+        let r2 = run_meta(&card, &mut opts, false);
+        assert_eq!(r2.skipped_existing, 2, "{:?}", r2.failed);
+        assert_eq!(r2.imported, 0);
+        assert!(!d.join("K_1-2.NEF").exists() && !d.join("K_1-2.JPG").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn unknown_counted_without_meta() {
+        let dir = tmp("meta-unk-nometa");
+        let card = card_with(&dir, "IMG_1.CR3", b"garbage garbage garbage");
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, false);
+        opts.meta = None;
+        let r = run_meta(&card, &mut opts, true);
+        assert_eq!(r.imported, 1);
+        assert_eq!(r.gps_unknown, 1);
+        assert_eq!(r.meta_written, 0);
+        assert!(!d.join("IMG_1.xmp").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn foreign_dest_xmp_forces_suffix() {
+        let dir = tmp("meta-foreign");
+        let card = card_with(&dir, "DSC_0002.NEF", b"new nef bytes");
+        let d = dir.join("d");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("DSC_0002.xmp"), b"<foreign/>").unwrap();
+        let mut opts = meta_opts(&d, None, false);
+        let r = run_meta(&card, &mut opts, false);
+        assert_eq!(r.imported, 1, "{:?}", r.failed);
+        assert!(d.join("DSC_0002-2.NEF").exists());
+        assert!(!d.join("DSC_0002.NEF").exists());
+        assert!(fs::read_to_string(d.join("DSC_0002-2.xmp")).unwrap().contains("dc:creator"));
+        assert_eq!(fs::read(d.join("DSC_0002.xmp")).unwrap(), b"<foreign/>");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn different_jpg_same_name_mtime_is_imported() {
+        let a = samples_dir().join("xmp-test/_Z9W2376.jpg");
+        let b = samples_dir().join("xmp-test/dxo/_Z9W1453.JPG");
+        if !a.exists() || !b.exists() {
+            return;
+        }
+        let dir = tmp("meta-diffjpg");
+        let card = card_with(&dir, "J_1.JPG", &fs::read(&a).unwrap());
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, false);
+        assert_eq!(run_meta(&card, &mut opts, false).imported, 1);
+        // Another photo with the same name and mtime, different image data.
+        let src = dir.join("card/DCIM/100TEST/J_1.JPG");
+        let mtime = fs::metadata(d.join("J_1.JPG")).unwrap().modified().unwrap();
+        fs::write(&src, fs::read(&b).unwrap()).unwrap();
+        File::options().write(true).open(&src).unwrap().set_modified(mtime).unwrap();
+        let r2 = run_meta(&card, &mut opts, false);
+        assert_eq!(r2.skipped_existing, 0);
+        assert_eq!(r2.imported, 1);
+        assert!(d.join("J_1-2.JPG").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

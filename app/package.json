@@ -19,6 +19,7 @@
     "@tauri-apps/plugin-dialog": "^2",
     "clsx": "^2.1.1",
     "i18next": "^27.2.11",
+    "leaflet": "^1.9.4",
     "lucide-react": "^1.88.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
@@ -27,6 +28,7 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
+    "@types/leaflet": "^1.9.23",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^6.0.2",

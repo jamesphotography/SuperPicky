@@ -6,6 +6,7 @@ mod fileops;
 mod focus;
 mod folders;
 mod ingest;
+mod ingest_meta;
 mod marks;
 mod previews;
 mod scanner;
@@ -1370,6 +1371,7 @@ pub fn run() {
             aesthetics_start,
             aesthetics_cancel,
             aesthetics_unload_model,
+            stats::commands::locate_point,
             stats::commands::stats_roots,
             stats::commands::stats_add_root,
             stats::commands::stats_remove_root,

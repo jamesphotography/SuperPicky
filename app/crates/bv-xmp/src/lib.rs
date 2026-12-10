@@ -10,8 +10,10 @@
 //! Files are untrusted input: parsing never panics and is size-bounded.
 
 mod jpeg;
+pub mod meta;
 
-pub use jpeg::{MAX_JPEG_PACKET, embed_in_jpeg, jpeg_xmp_packet};
+pub use jpeg::{MAX_JPEG_PACKET, embed_in_jpeg, jpeg_xmp_packet, without_xmp};
+pub use meta::{ContactInfo, MetaUpdate, PlaceUpdate, gps_coord, has_gps, merge_meta};
 
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
