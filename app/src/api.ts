@@ -84,6 +84,11 @@ export interface FolderCacheInfo {
   total: number | null;
 }
 export const thumbCacheFolders = (dirs: string[]) => invoke<FolderCacheInfo[]>("thumb_cache_folders", { dirs });
+/** EXIF capture time per item ("YYYY:MM:DD HH:MM:SS" or null). `read`: read files now (fast drives); else cache only. */
+export const captureTimes = (generation: number, read: boolean) =>
+  invoke<(string | null)[]>("capture_times", { generation, read });
+/** Slow drives: fill the capture-time cache in the background for the next open. */
+export const fillCaptureTimes = (generation: number) => invoke<void>("fill_capture_times", { generation });
 export const refreshOriented = (generation: number) => invoke<number[]>("refresh_oriented", { generation });
 export const clearThumbCache = () => invoke<number>("clear_thumb_cache");
 export const purgeThumbCache = (days: number) => invoke<number>("purge_thumb_cache", { days });

@@ -1,5 +1,6 @@
 mod aesthetics;
 mod aesthetics_run;
+mod capture;
 mod diskcache;
 mod drives;
 mod editors;
@@ -298,6 +299,26 @@ async fn thumb_cache_size(thumbs: State<'_, Arc<Thumbs>>) -> Result<u64, String>
 async fn thumb_cache_folders(dirs: Vec<String>, thumbs: State<'_, Arc<Thumbs>>) -> Result<Vec<thumbs::FolderCache>, String> {
     let thumbs = Arc::clone(&thumbs);
     tauri::async_runtime::spawn_blocking(move || thumbs.folder_cache(&dirs)).await.map_err(|e| e.to_string())
+}
+
+/// EXIF capture time per item of the open folder ("YYYY:MM:DD HH:MM:SS" or null).
+/// `read`: read every file now (fast drives); otherwise cached values only.
+#[tauri::command]
+async fn capture_times(
+    generation: u64,
+    read: bool,
+    captures: State<'_, Arc<capture::Captures>>,
+) -> Result<Vec<Option<String>>, String> {
+    let captures = Arc::clone(&captures);
+    tauri::async_runtime::spawn_blocking(move || captures.times(generation, read).ok_or_else(|| "folder changed".to_string()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Slow drives: read missing capture times into the cache while thumbnails are idle.
+#[tauri::command]
+fn fill_capture_times(generation: u64, captures: State<'_, Arc<capture::Captures>>) {
+    captures.fill_in_background(generation);
 }
 
 /// Deletes every grid thumbnail on disk; returns the bytes freed.
@@ -1259,6 +1280,13 @@ pub fn run() {
                 Ok(c) => thumbs_for_drives.attach_disk(c),
                 Err(e) => eprintln!("thumbnail disk cache disabled: {e}"),
             }
+            let captures = capture::Captures::open(&cache_root.join("capture.sqlite"), Arc::clone(&thumbs_for_drives))
+                .or_else(|e| {
+                    eprintln!("capture-time cache disabled: {e}");
+                    capture::Captures::open(std::path::Path::new(":memory:"), Arc::clone(&thumbs_for_drives))
+                })
+                .expect("in-memory capture-time store");
+            app.manage(captures);
             app.manage(drives::Drives::new(app.handle().clone(), thumbs_for_drives));
             {
                 use tauri::path::BaseDirectory;
@@ -1368,6 +1396,8 @@ pub fn run() {
             set_thumb_disk_cache,
             refresh_oriented,
             thumb_cache_folders,
+            capture_times,
+            fill_capture_times,
             thumb_cache_size,
             clear_thumb_cache,
             purge_thumb_cache,

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { diskCacheForSpeed, folderSpeed, registerRoots, subscribeDrives, thumbDiskCacheFor } from "./drives";
+import { captureReadNow, diskCacheForSpeed, folderSpeed, registerRoots, subscribeDrives, thumbDiskCacheFor } from "./drives";
 import type { FolderNode } from "./api";
 
 const node = (path: string, kind: FolderNode["kind"]): FolderNode => ({
@@ -51,4 +51,14 @@ test("folder speed class: unmeasured system disk is fast, unknown drive is null"
   expect(folderSpeed("/Volumes/NAS/2025")).toBe("slow");
   registerRoots([]);
   expect(folderSpeed("/Volumes/NAS/2025")).toBe(null);
+});
+
+test("capture times are read on open only for a known fast drive", () => {
+  registerRoots([]);
+  // Drive list not loaded yet: could be the NAS, so never read the whole folder now.
+  expect(captureReadNow("/Volumes/NAS/2026/a")).toBe(false);
+  registerRoots([node("/", "system"), node("/Volumes/NAS", "network")]);
+  expect(captureReadNow("/Users/me/Pictures/2026")).toBe(true);
+  expect(captureReadNow("/Volumes/NAS/2026/a")).toBe(false);
+  registerRoots([]);
 });
