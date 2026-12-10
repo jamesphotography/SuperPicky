@@ -147,6 +147,15 @@ export function driveRootOf(path: string, roots: FolderNode[] = knownRoots): Fol
     .sort((a, b) => b.path.length - a.path.length)[0];
 }
 
+/** Grid thumbnails use the disk cache unless the drive measured at least `LIST_SLOW_MBPS`. */
+export const diskCacheForSpeed = (mbps: number | undefined): boolean => mbps === undefined || mbps < LIST_SLOW_MBPS;
+
+/** Disk cache choice for a folder: by its drive's last measured speed; unmeasured or unknown → cache. */
+export function thumbDiskCacheFor(path: string): boolean {
+  const root = driveRootOf(path);
+  return diskCacheForSpeed(root ? getDrive(root.path).last?.mbps : undefined);
+}
+
 /** Network shares (until measured otherwise) and drives measured below `mbps`. */
 export function isSlow(root: FolderNode | undefined, mbps: number): boolean {
   if (!root) return false;

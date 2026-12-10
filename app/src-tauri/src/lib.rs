@@ -265,6 +265,37 @@ fn thumb_stats(thumbs: State<'_, Arc<Thumbs>>) -> Stats {
     thumbs.stats()
 }
 
+/// Turns the grid thumbnail disk cache on or off for the open folder (drive speed known later).
+#[tauri::command]
+fn set_thumb_disk_cache(generation: u64, enabled: bool, thumbs: State<'_, Arc<Thumbs>>) {
+    thumbs.set_disk_enabled(generation, enabled);
+}
+
+/// Bytes used by the grid thumbnail disk cache.
+#[tauri::command]
+async fn thumb_cache_size(thumbs: State<'_, Arc<Thumbs>>) -> Result<u64, String> {
+    let thumbs = Arc::clone(&thumbs);
+    tauri::async_runtime::spawn_blocking(move || thumbs.disk_bytes()).await.map_err(|e| e.to_string())
+}
+
+/// Deletes every grid thumbnail on disk; returns the bytes freed.
+#[tauri::command]
+async fn clear_thumb_cache(thumbs: State<'_, Arc<Thumbs>>) -> Result<u64, String> {
+    let thumbs = Arc::clone(&thumbs);
+    tauri::async_runtime::spawn_blocking(move || thumbs.clear_disk().map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Deletes grid thumbnails not viewed for more than `days` days; returns the bytes freed.
+#[tauri::command]
+async fn purge_thumb_cache(days: u32, thumbs: State<'_, Arc<Thumbs>>) -> Result<u64, String> {
+    let thumbs = Arc::clone(&thumbs);
+    tauri::async_runtime::spawn_blocking(move || thumbs.purge_disk_older_than(days).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[derive(Serialize)]
 struct Initial {
     path: String,
@@ -1311,6 +1342,10 @@ pub fn run() {
             open_folder,
             set_visible,
             thumb_stats,
+            set_thumb_disk_cache,
+            thumb_cache_size,
+            clear_thumb_cache,
+            purge_thumb_cache,
             initial_folder,
             report,
             folder_roots,

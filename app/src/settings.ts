@@ -13,6 +13,8 @@ export interface Settings {
   shortcutBar: boolean;
   /** Measure drive read speed for the folder tree. */
   driveSpeed: boolean;
+  /** Delete grid thumbnails on disk not viewed for this many days; null = never. */
+  thumbCacheMaxDays: number | null;
   /** Overlay camera AF focus point in loupe and compare views (F). */
   showFocusPoint: boolean;
   /** null = first launch, populated from editorDefaults() once and persisted. */
@@ -41,6 +43,7 @@ const DEFAULTS: Settings = {
   showHidden: false,
   shortcutBar: true,
   driveSpeed: true,
+  thumbCacheMaxDays: 90,
   showFocusPoint: true,
   editors: null,
   stagingDir: null,

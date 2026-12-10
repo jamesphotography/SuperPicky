@@ -17,6 +17,8 @@ import {
   loadSuperPicky,
   openDefault,
   openFolder,
+  purgeThumbCache,
+  setThumbDiskCache,
   pathsDeletePermanently,
   photosCopy,
   photosMove,
@@ -74,7 +76,8 @@ import { all, contextPick, EMPTY, extendTo, onlyActive, prune, range, restorePos
 import type { PickMods } from "./Grid";
 import { RecentList, Welcome } from "./Welcome";
 import { StatsPage } from "./stats/StatsPage";
-import { within } from "./drives";
+import { driveRootOf, thumbDiskCacheFor, useDrive, within } from "./drives";
+import { ThumbCacheSettings } from "./ThumbCacheSettings";
 import { formatBytes, filterSendableIndices, initEditors, sendTo, useBatches, useSendProgress } from "./sendto";
 import { EditorMenuList, SendContextMenu } from "./SendMenu";
 import { EditorsSettings } from "./EditorsSettings";
@@ -94,6 +97,16 @@ const IS_MAC = navigator.userAgent.includes("Mac");
 
 export default function App() {
   const [folder, setFolder] = useState<Opened | null>(null);
+  // The open folder's drive speed can arrive after opening: switch its disk cache to match.
+  const folderDrive = useDrive(folder ? (driveRootOf(folder.root)?.path ?? "") : "");
+  useEffect(() => {
+    if (folder) void setThumbDiskCache(folder.generation, thumbDiskCacheFor(folder.root));
+  }, [folder, folderDrive]);
+  // Once per launch: drop grid thumbnails on disk not viewed for the chosen number of days.
+  useEffect(() => {
+    const days = getSettings().thumbCacheMaxDays;
+    if (days !== null) void purgeThumbCache(days).catch((e) => console.error("thumbnail cache purge:", e));
+  }, []);
   const [recursive, setRecursive] = useState(false);
   const [cellSize, setCellSize] = useState(220);
   const [error, setError] = useState<string | null>(null);
@@ -245,7 +258,7 @@ export default function App() {
       openStart.current = performance.now();
       firstScreen.current = { count: 0, seen: new Set(), done: false };
       try {
-        const opened = await openFolder(path, rec, getSettings().showHidden);
+        const opened = await openFolder(path, rec, getSettings().showHidden, thumbDiskCacheFor(path));
         setHome(false);
         setStatsOpen(false);
         setCmp(null);
@@ -1552,6 +1565,7 @@ export default function App() {
                 onChange={(driveSpeed) => updateSettings({ driveSpeed })}
                 label={t("settings.driveSpeed")}
               />
+              <ThumbCacheSettings />
               <Switch
                 checked={settings.showFocusPoint}
                 onChange={(showFocusPoint) => updateSettings({ showFocusPoint })}

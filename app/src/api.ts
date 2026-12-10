@@ -63,6 +63,7 @@ export interface ThumbStats {
   generated: number;
   genMsTotal: number;
   cacheHits: number;
+  diskHits: number;
   cancelled: number;
   failed: number;
   queued: number;
@@ -70,8 +71,14 @@ export interface ThumbStats {
   workers: number;
 }
 
-export const openFolder = (path: string, recursive: boolean, showHidden: boolean) =>
-  invoke<Opened>("open_folder", { path, recursive, showHidden });
+export const openFolder = (path: string, recursive: boolean, showHidden: boolean, diskCache: boolean) =>
+  invoke<Opened>("open_folder", { path, recursive, showHidden, diskCache });
+
+export const setThumbDiskCache = (generation: number, enabled: boolean) =>
+  invoke<void>("set_thumb_disk_cache", { generation, enabled });
+export const thumbCacheSize = () => invoke<number>("thumb_cache_size");
+export const clearThumbCache = () => invoke<number>("clear_thumb_cache");
+export const purgeThumbCache = (days: number) => invoke<number>("purge_thumb_cache", { days });
 
 export const setVisible = (generation: number, first: number, last: number) =>
   invoke<void>("set_visible", { generation, first, last });
