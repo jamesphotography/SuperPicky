@@ -181,6 +181,14 @@ fn note_attrs(r: &NsReader<&[u8]>, e: &BytesStart, out: &mut Scan) {
     }
 }
 
+/// A non-blank attribute that is not RDF/namespace plumbing.
+fn has_data_attr(e: &BytesStart) -> bool {
+    e.attributes().flatten().any(|a| {
+        let k = a.key.as_ref();
+        !k.starts_with("xmlns") && !k.starts_with("rdf:") && a.normalized_value(XML10).is_ok_and(|v| !v.trim().is_empty())
+    })
+}
+
 fn scan(xml: &str) -> Result<Scan> {
     if xml.len() > MAX_PACKET {
         return Err(Error::TooLarge);
@@ -198,6 +206,9 @@ fn scan(xml: &str) -> Result<Scan> {
         match ev {
             Event::Start(e) => {
                 note_attrs(&r, &e, &mut out);
+                if stack.iter().any(|f| f.0 == Some(CONTACT)) && has_data_attr(&e) {
+                    out.present.insert(CONTACT);
+                }
                 let local = e.local_name();
                 out.saw_rdf |= is_rdf(ns, local.as_ref(), "RDF");
                 let key = tracked(ns, local.as_ref());
@@ -211,6 +222,9 @@ fn scan(xml: &str) -> Result<Scan> {
             }
             Event::Empty(e) => {
                 note_attrs(&r, &e, &mut out);
+                if stack.iter().any(|f| f.0 == Some(CONTACT)) && has_data_attr(&e) {
+                    out.present.insert(CONTACT);
+                }
                 out.saw_rdf |= is_rdf(ns, e.local_name().as_ref(), "RDF");
             }
             Event::Text(t) => text = t.xml_content(XML10).into_owned(),
@@ -332,7 +346,7 @@ fn plan(meta: Option<&MetaUpdate>, place: Option<&PlaceUpdate>, sc: &Scan) -> Re
             .zip([&c.email, &c.url, &c.phone, &c.city, &c.country])
             .filter_map(|(k, v)| clean(v).map(|v| (k, v)))
             .collect();
-        if CONTACT_FIELDS.iter().any(|k| sc.present.contains(k)) {
+        if sc.present.contains(&CONTACT) || CONTACT_FIELDS.iter().any(|k| sc.present.contains(k)) {
             pl.add_contact = contact.into_iter().filter(|(k, _)| absent(*k)).collect();
             pl.drop.extend(pl.add_contact.iter().map(|(k, _)| *k));
         } else if !contact.is_empty() {
@@ -855,6 +869,24 @@ mod tests {
             assert_eq!(one(&m, "Iptc4xmpCore:CiAdrCity"), "Perth", "{out}");
             assert_eq!(one(&m, "Iptc4xmpCore:CiEmailWork"), "a@b.c", "{out}");
             assert_eq!(one(&m, "Iptc4xmpCore:CiAdrCtry"), "Australia", "{out}");
+        }
+    }
+
+    #[test]
+    fn existing_untracked_contact_fields_are_kept() {
+        let ns = "xmlns:Iptc4xmpCore=\"http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/\"";
+        let elem = wrap(&format!("<rdf:Description rdf:about=\"\" {ns}><Iptc4xmpCore:CreatorContactInfo rdf:parseType=\"Resource\">\
+            <Iptc4xmpCore:CiAdrExtadr>1 Main St</Iptc4xmpCore:CiAdrExtadr><Iptc4xmpCore:CiAdrPcode>4482</Iptc4xmpCore:CiAdrPcode>\
+            </Iptc4xmpCore:CreatorContactInfo></rdf:Description>"));
+        let attrs = wrap(&format!("<rdf:Description rdf:about=\"\" {ns}><Iptc4xmpCore:CreatorContactInfo>\
+            <rdf:Description Iptc4xmpCore:CiAdrExtadr=\"1 Main St\" Iptc4xmpCore:CiAdrPcode=\"4482\"/>\
+            </Iptc4xmpCore:CreatorContactInfo></rdf:Description>"));
+        for xml in [elem, attrs] {
+            let out = merge_meta(Some(&xml), Some(&full()), None).unwrap();
+            let m = read_meta_fields(&out);
+            assert_eq!(one(&m, "Iptc4xmpCore:CiEmailWork"), "a@b.c", "{out}");
+            assert!(out.contains("1 Main St") && out.contains("4482"), "{out}");
+            assert_eq!(out.matches("CreatorContactInfo").count(), 2, "{out}");
         }
     }
 
