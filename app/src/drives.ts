@@ -167,6 +167,19 @@ export function thumbDiskCacheFor(path: string): boolean {
   return mbps === undefined ? root.kind !== "system" : diskCacheForSpeed(mbps);
 }
 
+export type FolderSpeed = "fast" | "slow" | null;
+
+/** Fast = no disk cache needed; slow = cached; null = drive not known yet. */
+export function folderSpeed(path: string): FolderSpeed {
+  if (!driveRootOf(path)) return null;
+  return thumbDiskCacheFor(path) ? "slow" : "fast";
+}
+
+/** `folderSpeed(path)`, re-rendering when drive roots or speeds arrive. */
+export function useFolderSpeed(path: string | null): FolderSpeed {
+  return useSyncExternalStore(subscribeDrives, () => (path === null ? null : folderSpeed(path)));
+}
+
 /** `thumbDiskCacheFor(path)`, re-rendering when drive roots or speeds arrive. */
 export function useThumbDiskCache(path: string | null): boolean {
   return useSyncExternalStore(subscribeDrives, () => (path === null ? true : thumbDiskCacheFor(path)));

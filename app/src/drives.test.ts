@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { diskCacheForSpeed, registerRoots, subscribeDrives, thumbDiskCacheFor } from "./drives";
+import { diskCacheForSpeed, folderSpeed, registerRoots, subscribeDrives, thumbDiskCacheFor } from "./drives";
 import type { FolderNode } from "./api";
 
 const node = (path: string, kind: FolderNode["kind"]): FolderNode => ({
@@ -43,4 +43,12 @@ test("registering drive roots notifies subscribers", () => {
   off();
   registerRoots([]);
   expect(calls).toBe(1);
+});
+
+test("folder speed class: unmeasured system disk is fast, unknown drive is null", () => {
+  registerRoots([node("/", "system"), node("/Volumes/NAS", "network")]);
+  expect(folderSpeed("/Users/me/Pictures")).toBe("fast");
+  expect(folderSpeed("/Volumes/NAS/2025")).toBe("slow");
+  registerRoots([]);
+  expect(folderSpeed("/Volumes/NAS/2025")).toBe(null);
 });

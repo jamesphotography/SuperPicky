@@ -73,6 +73,7 @@
     "compare": "Compare"
   },
   "folders": {
+    "cacheFast": "Fast drive: no cache needed",
     "cacheSome": "{{cached}} / {{total}} thumbnails cached",
     "cacheSomeNoTotal": "{{cached}} thumbnails cached",
     "cacheNone": "Not cached: slow to open",

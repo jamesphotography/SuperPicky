@@ -72,6 +72,7 @@
     "compare": "比較"
   },
   "folders": {
+    "cacheFast": "高速磁碟，不需要快取",
     "cacheSome": "已快取 {{cached}} / {{total}} 張",
     "cacheSomeNoTotal": "已快取 {{cached}} 張",
     "cacheNone": "沒有快取，開啟會慢",

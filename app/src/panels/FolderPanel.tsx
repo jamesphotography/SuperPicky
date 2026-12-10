@@ -68,7 +68,7 @@ import {
   registerRoots,
   tier,
   useDrive,
-  useThumbDiskCache,
+  useFolderSpeed,
   within,
 } from "../drives";
 import { folderCacheState, requestFolderCache, useFolderCache } from "../folderCache";
@@ -1489,14 +1489,17 @@ const FolderRow = memo(function FolderRow({
   const Icon = node.kind ? KIND_ICONS[node.kind] : open ? FolderOpen : Folder;
   const name = node.kind && TRANSLATED.has(node.kind) ? t(`folders.${node.kind}`) : node.name;
   const count = node.imageCount > 0 ? `${node.imageCount.toLocaleString()}${node.countCapped ? "+" : ""}` : "";
-  const slow = useThumbDiskCache(cacheMark ? node.path : null) && cacheMark;
+  const folderClass = useFolderSpeed(cacheMark ? node.path : null);
+  const slow = folderClass === "slow";
   const cacheInfo = useFolderCache(slow ? node.path : null);
   useEffect(() => {
     if (slow) requestFolderCache(node.path);
   }, [slow, node.path]);
-  const cacheState = folderCacheState(slow, cacheInfo);
+  const cacheState = folderCacheState(folderClass, cacheInfo);
   const cacheTip =
-    cacheState === "cached"
+    cacheState === "fast"
+      ? t("folders.cacheFast")
+      : cacheState === "cached"
       ? cacheInfo?.total != null
         ? t("folders.cacheSome", { cached: cacheInfo.cached.toLocaleString(), total: cacheInfo.total.toLocaleString() })
         : t("folders.cacheSomeNoTotal", { cached: cacheInfo?.cached.toLocaleString() })
@@ -1546,8 +1549,8 @@ const FolderRow = memo(function FolderRow({
         strokeWidth={1.75}
         className={clsx(
           "shrink-0",
-          cacheState === "cached" && "text-emerald-400",
-          cacheState === "uncached" && "text-amber-400",
+          cacheState === "fast" && "text-emerald-600",
+          cacheState === "cached" && "text-lime-400",
         )}
       />
       <span className={clsx("min-w-0 flex-1 truncate", completed && !active && "text-text-tertiary")}>

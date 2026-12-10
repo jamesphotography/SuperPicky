@@ -72,6 +72,7 @@
     "compare": "对比"
   },
   "folders": {
+    "cacheFast": "高速盘，不需要缓存",
     "cacheSome": "已缓存 {{cached}} / {{total}} 张",
     "cacheSomeNoTotal": "已缓存 {{cached}} 张",
     "cacheNone": "没有缓存，打开会慢",

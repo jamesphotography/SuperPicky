@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { thumbCacheFolders, type FolderCacheInfo } from "./api";
+import type { FolderSpeed } from "./drives";
 
 /**
  * Grid-thumbnail disk-cache counts per folder, for the folder tree's marks on
@@ -7,11 +8,12 @@ import { thumbCacheFolders, type FolderCacheInfo } from "./api";
  * path is re-read periodically and after the cache changes.
  */
 
-export type CacheState = "cached" | "uncached" | null;
+export type CacheState = "fast" | "cached" | "uncached" | null;
 
-/** Mark for a folder row: none on fast drives or before the counts arrive. */
-export function folderCacheState(slow: boolean, info: FolderCacheInfo | undefined): CacheState {
-  if (!slow || !info) return null;
+/** Mark for a folder row: fast drive, slow with / without cached thumbnails; null until known. */
+export function folderCacheState(speed: FolderSpeed, info: FolderCacheInfo | undefined): CacheState {
+  if (speed === "fast") return "fast";
+  if (speed !== "slow" || !info) return null;
   return info.cached > 0 ? "cached" : "uncached";
 }
 
