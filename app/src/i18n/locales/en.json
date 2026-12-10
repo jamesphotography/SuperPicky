@@ -204,7 +204,11 @@
     "queueReassign": "Change to…",
     "queueReject": "Not counted",
     "queueExpand": "View large",
-    "queueBack": "Back"
+    "queueBack": "Back",
+    "pinch": "Pinch",
+    "wheel": "Wheel",
+    "twoFinger": "Two-finger swipe",
+    "zoomFree": "Zoom"
   },
   "recent": {
     "title": "Recent folders",

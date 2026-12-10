@@ -6,6 +6,7 @@ import { fileInfo, imageVersion, previewUrl, setPreviewWanted, setVisible, thumb
 import { FocusOverlay } from "./FocusOverlay";
 import { prefetchFocus, useFocusPoint } from "./focus";
 import type { Mark } from "./marks";
+import { anchorCenter, applyZoom, classifyWheel, wheelFactor } from "./wheelZoom";
 
 /**
  * Single-image view (Lightroom's Loupe, E), and the pieces the compare view
@@ -48,6 +49,12 @@ const RETRY_MS = 150;
 const DRAG_THRESHOLD = 3;
 const ANIM_MS = 160;
 
+/** Centre on one axis kept so the image covers the view (or centred when it is smaller). */
+function clampAxisAt(c: number, view: number, size: number, s: number) {
+  const half = view / (2 * size * s);
+  return half >= 0.5 ? 0.5 : Math.min(1 - half, Math.max(half, c));
+}
+
 /** Screen previews come in 512 px steps so a small window resize reuses them. */
 function previewSize(box: { w: number; h: number }, dpr: number) {
   return Math.min(16384, Math.max(1024, Math.ceil((Math.max(box.w, box.h) * dpr) / 512) * 512));
@@ -82,9 +89,11 @@ export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void, smartCenter?: () 
   }, []);
 
   const changeZoom = useCallback(
-    (z: Zoom, c?: Center) => {
-      setAnimate(true);
-      window.setTimeout(() => setAnimate(false), ANIM_MS + 40);
+    (z: Zoom, c?: Center, opts?: { animate?: boolean }) => {
+      if (opts?.animate !== false) {
+        setAnimate(true);
+        window.setTimeout(() => setAnimate(false), ANIM_MS + 40);
+      }
       if (c) setCenter(c);
       onZoom(z);
     },
@@ -435,7 +444,7 @@ interface FrameProps {
   center: Center;
   animate: boolean;
   onCenter: (c: Center) => void;
-  onZoom: (z: Zoom, c?: Center) => void;
+  onZoom: (z: Zoom, c?: Center, opts?: { animate?: boolean }) => void;
   onScreenLoaded: (idx: number) => void;
   onFullLoaded?: (idx: number) => void;
   focus?: FocusInfo | null;
@@ -492,13 +501,64 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
   const dims = full ?? natural;
   const drag = useRef<{ x: number; y: number; c: Center; moved: boolean; id: number } | null>(null);
   const [dragging, setDragging] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  /** Latest wheel handler (sees this render's geometry); the listener is attached once. */
+  const onWheel = useRef<(e: WheelEvent) => void>(() => {});
+  /** Zoom by a factor around a client point (shared by wheel and WebKit pinch gestures). */
+  const zoomBy = useRef<(factor: number, clientX: number, clientY: number) => void>(() => {});
+  const hasDims = dims !== null;
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    // WebKit (the macOS WebView) reports a trackpad pinch as gesture events
+    // carrying a cumulative `scale`; Chromium sends ctrlKey wheel events instead.
+    let gestureScale: number | null = null;
+    const wheel = (e: WheelEvent) => {
+      if (e.ctrlKey && gestureScale !== null) {
+        e.preventDefault(); // the gesture events already zoom
+        return;
+      }
+      onWheel.current(e);
+    };
+    type Gesture = Event & { scale: number; clientX: number; clientY: number };
+    const start = (e: Event) => {
+      e.preventDefault();
+      gestureScale = 1;
+    };
+    const change = (e: Event) => {
+      e.preventDefault();
+      const g = e as Gesture;
+      if (gestureScale === null || !(g.scale > 0)) return;
+      const factor = g.scale / gestureScale;
+      gestureScale = g.scale;
+      zoomBy.current(factor, g.clientX, g.clientY);
+    };
+    const end = (e: Event) => {
+      e.preventDefault();
+      gestureScale = null;
+    };
+    // Non-passive so the page itself never scrolls or zooms under the viewer.
+    el.addEventListener("wheel", wheel, { passive: false });
+    el.addEventListener("gesturestart", start, { passive: false });
+    el.addEventListener("gesturechange", change, { passive: false });
+    el.addEventListener("gestureend", end, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", wheel);
+      el.removeEventListener("gesturestart", start);
+      el.removeEventListener("gesturechange", change);
+      el.removeEventListener("gestureend", end);
+    };
+  }, [hasDims]);
+  const lastTrackpad = useRef(-Infinity);
+  /** Ratio and centre after the last wheel event, ahead of React's re-render. */
+  const live = useRef<{ ratio: number; c: Center } | null>(null);
 
   const oneToOneScale = 1 / dpr;
   const computedRatio = (() => {
     if (!dims) return null;
     const fitScale = Math.min(box.w / dims.w, box.h / dims.h);
     const smartFullScale = Math.max(oneToOneScale, fitScale * 2);
-    const s = zoom === "fit" ? fitScale : zoom === "full" ? smartFullScale : zoom * oneToOneScale;
+    const s = zoom === "fit" ? fitScale : zoom === "full" ? smartFullScale : Math.max(fitScale, zoom * oneToOneScale);
     return s / oneToOneScale;
   })();
   useEffect(() => {
@@ -521,7 +581,8 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
   const fitScale = Math.min(box.w / W, box.h / H);
   // Never shrink when pressing Z on small images / small drone DNG embedded previews.
   const smartFullScale = Math.max(oneToOneScale, fitScale * 2);
-  const s = zoom === "fit" ? fitScale : zoom === "full" ? smartFullScale : zoom * oneToOneScale;
+  // A ratio carried over from another image never draws this one below fit.
+  const s = zoom === "fit" ? fitScale : zoom === "full" ? smartFullScale : Math.max(fitScale, zoom * oneToOneScale);
   const zoomed = zoom !== "fit";
   const canPan = W * s > box.w + 1 || H * s > box.h + 1;
   const clampAxis = (c: number, view: number, size: number) => {
@@ -532,6 +593,59 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
   const cy = zoomed ? clampAxis(center.y, box.h, H) : 0.5;
   const left = box.w / 2 - cx * W * s;
   const top = box.h / 2 - cy * H * s;
+
+  live.current = null; // a render has caught up with the wheel
+  const fitRatio = fitScale / oneToOneScale;
+  const current = () => live.current ?? { ratio: s / oneToOneScale, c: { x: cx, y: cy } };
+  zoomBy.current = (factor: number, clientX: number, clientY: number) => {
+    const el = root.current;
+    if (!el) return;
+    const cur = current();
+    const next = applyZoom(cur.ratio, factor, fitRatio);
+    if (next === "fit") {
+      live.current = { ratio: fitRatio, c: { x: 0.5, y: 0.5 } };
+      if (zoomed) onZoom("fit", undefined, { animate: false });
+      return;
+    }
+    // Keep the image point under the pointer where it is.
+    const r = el.getBoundingClientRect();
+    const sc = cur.ratio * oneToOneScale;
+    const px = clientX - r.left;
+    const py = clientY - r.top;
+    const nx = Math.min(1, Math.max(0, (px - (box.w / 2 - cur.c.x * W * sc)) / (W * sc)));
+    const ny = Math.min(1, Math.max(0, (py - (box.h / 2 - cur.c.y * H * sc)) / (H * sc)));
+    const ns = next * oneToOneScale;
+    const c = {
+      x: clampAxisAt(anchorCenter(nx, px, box.w, W, ns), box.w, W, ns),
+      y: clampAxisAt(anchorCenter(ny, py, box.h, H, ns), box.h, H, ns),
+    };
+    live.current = { ratio: next, c };
+    onZoom(next, c, { animate: false });
+  };
+  onWheel.current = (e: WheelEvent) => {
+    const wheelDeltaY = (e as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY;
+    const now = e.timeStamp;
+    const kind = classifyWheel(
+      { ctrlKey: e.ctrlKey, deltaMode: e.deltaMode, deltaX: e.deltaX, deltaY: e.deltaY, wheelDeltaY },
+      now - lastTrackpad.current,
+    );
+    if (kind === "trackpad") {
+      lastTrackpad.current = now;
+      if (!zoomed || !canPan) return;
+      e.preventDefault();
+      const cur = current();
+      const sc = cur.ratio * oneToOneScale;
+      const c = {
+        x: clampAxisAt(cur.c.x + e.deltaX / (W * sc), box.w, W, sc),
+        y: clampAxisAt(cur.c.y + e.deltaY / (H * sc), box.h, H, sc),
+      };
+      live.current = { ratio: cur.ratio, c };
+      onCenter(c);
+      return;
+    }
+    e.preventDefault();
+    zoomBy.current(wheelFactor(kind, e.deltaY, wheelDeltaY), e.clientX, e.clientY);
+  };
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
@@ -579,6 +693,7 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
   const layer = "absolute inset-0 h-full w-full [image-orientation:none]";
   return (
     <div
+      ref={root}
       className={clsx("absolute inset-0", !zoomed ? "cursor-zoom-in" : !canPan ? "cursor-zoom-out" : dragging ? "cursor-grabbing" : "cursor-grab")}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
