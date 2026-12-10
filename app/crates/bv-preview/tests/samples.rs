@@ -132,3 +132,43 @@ fn nikon_z9_exif_meta() {
     assert!(m.exposure.is_some() && m.f_number.is_some() && m.iso.is_some(), "{m:?}");
     assert!(m.taken.as_deref().is_some_and(|t| t.len() == 19), "{m:?}");
 }
+
+/// exiftool: Canon / Canon EOS R5 / 50mm F1.4 DG HSM | Art 014 / 0.3 s / f/5.6 / 50.0 mm / ISO 100 /
+/// 2021:05:15 13:04:45 / Horizontal (normal), no GPS.
+#[test]
+fn canon_r5_exif_meta() {
+    let Some(path) = sample("canon-r5/Canon_EOS_R5_CRAW_ISO_100_nocrop_nodual.CR3") else { return };
+    let raw = RawFile::open(&path).unwrap();
+    let info = raw.info();
+    let m = &info.meta;
+    assert_eq!(m.make.as_deref(), Some("Canon"));
+    assert_eq!(m.model.as_deref(), Some("Canon EOS R5"));
+    assert_eq!(m.lens.as_deref(), Some("50mm F1.4 DG HSM | Art 014"));
+    assert_eq!(m.exposure.map(|(n, d)| n as f64 / d as f64), Some(0.3));
+    assert_eq!(m.f_number.map(|(n, d)| n as f64 / d as f64), Some(5.6));
+    assert_eq!(m.focal_length.map(|(n, d)| n as f64 / d as f64), Some(50.0));
+    assert_eq!(m.iso, Some(100));
+    assert_eq!(m.taken.as_deref(), Some("2021:05:15 13:04:45"));
+    assert_eq!(m.gps_lat, None);
+    assert_eq!(info.orientation, Some(1));
+}
+
+/// exiftool: FUJIFILM / X-H2S / XF16-80mmF4 R OIS WR / 1/750 / f/4.0 / 27.5 mm (41 mm in 35mm) /
+/// ISO 320 / 2022:10:05 15:43:44 / Horizontal (normal).
+#[test]
+fn fuji_xh2s_exif_meta() {
+    let Some(path) = sample("fuji-xh2s/IMG-20221005-0665.raf") else { return };
+    let raw = RawFile::open(&path).unwrap();
+    let info = raw.info();
+    let m = &info.meta;
+    assert_eq!(m.make.as_deref(), Some("FUJIFILM"));
+    assert_eq!(m.model.as_deref(), Some("X-H2S"));
+    assert_eq!(m.lens.as_deref(), Some("XF16-80mmF4 R OIS WR"));
+    assert_eq!(m.exposure.map(|(n, d)| d as f64 / n as f64), Some(750.0));
+    assert_eq!(m.f_number.map(|(n, d)| n as f64 / d as f64), Some(4.0));
+    assert_eq!(m.focal_length.map(|(n, d)| n as f64 / d as f64), Some(27.5));
+    assert_eq!(m.focal_35mm, Some(41));
+    assert_eq!(m.iso, Some(320));
+    assert_eq!(m.taken.as_deref(), Some("2022:10:05 15:43:44"));
+    assert_eq!(info.orientation, Some(1));
+}

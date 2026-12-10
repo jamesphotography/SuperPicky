@@ -3,6 +3,8 @@
 //! - Track 1 of `moov` holds the full-size JPEG as its single sample: the
 //!   offset comes from `co64`/`stco`, the size from `stsz`.
 //! - A top-level `uuid` box (eaf42b5e-…) holds `PRVW`, a ~1620×1080 JPEG.
+//! - `moov/uuid` (85c0b687-…) holds `CMT1` (IFD0), `CMT2` (Exif IFD) and `CMT4` (GPS IFD),
+//!   each a complete TIFF whose offsets are relative to the box payload.
 
 use crate::source::Source;
 use crate::{Candidate, Origin};
@@ -10,7 +12,20 @@ use crate::{Candidate, Origin};
 const PRVW_UUID: [u8; 16] = [
     0xea, 0xf4, 0x2b, 0x5e, 0x1c, 0x98, 0x4b, 0x88, 0xb9, 0xfb, 0xb7, 0xdc, 0x40, 0x6e, 0x4d, 0x16,
 ];
+const CMT_UUID: [u8; 16] = [
+    0x85, 0xc0, 0xb6, 0x87, 0x82, 0x0f, 0x11, 0xe0, 0x81, 0x11, 0xf4, 0xce, 0x46, 0x2b, 0x6a, 0x48,
+];
 const MAX_BOXES: usize = 4096;
+/// Largest `CMTx` box we parse; real ones are a few KB.
+const MAX_CMT_LEN: u64 = 1 << 20;
+
+/// A `CMTx` box: `n` is the digit (1 = IFD0, 2 = Exif, 3 = maker notes, 4 = GPS), `tiff` the
+/// absolute offset of its TIFF header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cmt {
+    pub n: u8,
+    pub tiff: u64,
+}
 
 pub fn sniff(head: &[u8]) -> bool {
     head.len() >= 12 && &head[4..8] == b"ftyp" && &head[8..12] == b"crx "
@@ -52,12 +67,14 @@ struct Walk<'a> {
     boxes: usize,
     track_no: u8,
     out: Vec<Candidate>,
+    cmt: Vec<Cmt>,
 }
 
-pub fn candidates(src: &Source) -> Vec<Candidate> {
-    let mut w = Walk { src, boxes: 0, track_no: 0, out: Vec::new() };
+/// Embedded JPEG candidates and the `CMTx` metadata boxes.
+pub fn walk(src: &Source) -> (Vec<Candidate>, Vec<Cmt>) {
+    let mut w = Walk { src, boxes: 0, track_no: 0, out: Vec::new(), cmt: Vec::new() };
     w.children(0, src.len(), None);
-    w.out
+    (w.out, w.cmt)
 }
 
 impl Walk<'_> {
@@ -113,9 +130,30 @@ impl Walk<'_> {
         }
     }
 
+    fn cmt_boxes(&mut self, b: &BoxHdr) {
+        let mut pos = b.body + 16;
+        while pos + 8 <= b.end && self.boxes < MAX_BOXES {
+            self.boxes += 1;
+            let Some(c) = read_box(self.src, pos, b.end) else { return };
+            if let [b'C', b'M', b'T', d @ b'1'..=b'4'] = c.kind
+                && c.end - c.body <= MAX_CMT_LEN
+                && !self.cmt.iter().any(|x| x.n == d - b'0')
+            {
+                self.cmt.push(Cmt { n: d - b'0', tiff: c.body });
+            }
+            pos = c.end;
+        }
+    }
+
     fn uuid(&mut self, b: &BoxHdr) {
         let mut id = [0u8; 16];
-        if self.src.read_at(b.body, &mut id).is_err() || id != PRVW_UUID {
+        if self.src.read_at(b.body, &mut id).is_err() {
+            return;
+        }
+        if id == CMT_UUID {
+            return self.cmt_boxes(b);
+        }
+        if id != PRVW_UUID {
             return;
         }
         // Look for the PRVW box, then the JPEG SOI inside it.

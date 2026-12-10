@@ -11,7 +11,7 @@ Full design: `docs/Design.md` (Chinese). Read it before architectural changes.
   Pure library (no Tauri dependency) plus a `bv-preview` CLI for inspection/benchmarks.
   - `source.rs` positioned reads with 128 KB head cache · `jpeg.rs` SOF probe (rejects lossless JPEG)
   - `tiff.rs` NEF/ARW/ORF/DNG (IFD chain, SubIFDs, Nikon & Olympus/OM maker notes)
-  - `cr3.rs` Canon ISO-BMFF · `raf.rs` Fujifilm · `thumb.rs` turbojpeg scaled decode → resize → encode
+  - `cr3.rs` Canon ISO-BMFF (+ `CMT1/2/4` EXIF) · `raf.rs` Fujifilm (EXIF from the embedded JPEG) · `thumb.rs` turbojpeg scaled decode → resize → encode
 - `crates/bv-xmp/` — culling marks in XMP: read, merge into an existing packet keeping
   everything else, JPEG APP1 embed. Test files: `samples/xmp-test/` (copies only).
 - `src-tauri/` — Tauri 2 app crate `birdsville` (workspace member).
