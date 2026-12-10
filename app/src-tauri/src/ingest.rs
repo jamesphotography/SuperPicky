@@ -709,10 +709,6 @@ pub struct PlannedUnit {
     pub date: String,
     pub gps: GpsState,
     pub kind: UnitKind,
-    /// Index in `files` of the `.xmp` companion copied from the card (informational;
-    /// the sidecar is merged in place by path).
-    #[allow(dead_code)]
-    pub primary_sidecar: Option<usize>,
     /// `(src, primary_dst, optional_backup_dst)` for primary + all companions/video_meta.
     pub files: Vec<(PathBuf, PathBuf, Option<PathBuf>)>,
 }
@@ -726,8 +722,11 @@ pub struct IngestPlan {
 
 fn is_same_file(src_size: u64, src_mtime_ms: u64, dst: &Path) -> bool {
     let Ok(meta) = fs::metadata(dst) else { return false };
+    // JPEGs get metadata embedded after the copy, which changes their size:
+    // for them the mtime (preserved by the embed) is the identity.
+    let is_jpeg = ext_is(dst, "jpg") || ext_is(dst, "jpeg");
     meta.is_file()
-        && meta.len() == src_size
+        && (is_jpeg || meta.len() == src_size)
         && mtime_ms(&meta).abs_diff(src_mtime_ms) <= 2_000
 }
 
@@ -897,13 +896,11 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
         } else {
             UnitKind::Raw
         };
-        let primary_sidecar = unit_files.iter().position(|(_, d, _)| ext_is(d, "xmp"));
         plan.units.push(PlannedUnit {
             is_video,
             date: f.date.clone(),
             gps: f.gps,
             kind,
-            primary_sidecar,
             files: unit_files,
         });
     }
@@ -933,7 +930,7 @@ pub struct IngestReport {
     pub cancelled: bool,
     pub verified_safe_to_format: bool,
     pub dest_root: String,
-    /// Destination files that received metadata (primary and backup count separately).
+    /// Photos whose primary-root metadata write succeeded.
     pub meta_written: usize,
     pub meta_failed: Vec<(String, String)>,
     pub gps_written: usize,
@@ -1127,7 +1124,9 @@ fn write_unit_meta(unit: &PlannedUnit, opts: &IngestOptions, report: &mut Ingest
         if !use_embed && !use_sidecar {
             continue;
         }
-        for dst in std::iter::once(primary_dst).chain(backup_dst.iter()) {
+        for (is_backup, dst) in std::iter::once((false, primary_dst))
+            .chain(backup_dst.iter().map(|b| (true, b)))
+        {
             let res = if use_embed {
                 crate::ingest_meta::embed_jpeg(dst, meta.as_ref(), place)
             } else {
@@ -1135,9 +1134,12 @@ fn write_unit_meta(unit: &PlannedUnit, opts: &IngestOptions, report: &mut Ingest
             };
             match res {
                 Ok(gps) => {
-                    report.meta_written += 1;
-                    if gps {
-                        report.gps_written += 1;
+                    // Count photos, not files: only the unit's own primary-root write.
+                    if i == 0 && !is_backup {
+                        report.meta_written += 1;
+                        if gps {
+                            report.gps_written += 1;
+                        }
                     }
                 }
                 Err(e) => {
@@ -1936,8 +1938,8 @@ mod tests {
         let mut opts = meta_opts(&d, Some(&b), false);
         let r = run_meta(&card, &mut opts, true);
         assert!(r.failed.is_empty(), "{:?}", r.failed);
-        assert_eq!(r.meta_written, 2, "{:?}", r.meta_failed);
-        assert_eq!(r.gps_written, 2);
+        assert_eq!(r.meta_written, 1, "{:?}", r.meta_failed);
+        assert_eq!(r.gps_written, 1);
         for root in [&d, &b] {
             let x = fs::read_to_string(root.join("DSC.xmp")).unwrap();
             assert!(x.contains("dc:creator"), "{x}");
@@ -2034,7 +2036,7 @@ mod tests {
         let mut opts = meta_opts(&d, None, true);
         let r = run_meta(&card, &mut opts, false);
         assert!(r.failed.is_empty() && r.meta_failed.is_empty(), "{:?} {:?}", r.failed, r.meta_failed);
-        assert_eq!(r.meta_written, 2);
+        assert_eq!(r.meta_written, 2, "RAW and its JPG are two photos/units");
         assert!(fs::read_to_string(d.join("P_1.xmp")).unwrap().contains("dc:creator"));
         let mut f = File::open(d.join("P_1.JPG")).unwrap();
         let pkt = bv_xmp::jpeg_xmp_packet(&mut f).unwrap().unwrap();
@@ -2088,6 +2090,42 @@ mod tests {
         assert_eq!(r.imported, 1);
         assert_eq!(r.meta_written, 0);
         assert!(!d.join("N_1.xmp").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reimport_after_embed_no_duplicate() {
+        let jpg = samples_dir().join("xmp-test/_Z9W2376.jpg");
+        if !jpg.exists() {
+            return;
+        }
+        let jbytes = fs::read(&jpg).unwrap();
+        // Standalone JPG.
+        let dir = tmp("meta-reimport");
+        let card = card_with(&dir, "J_1.JPG", &jbytes);
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, false);
+        let r1 = run_meta(&card, &mut opts, false);
+        assert_eq!(r1.imported, 1);
+        assert_eq!(r1.meta_written, 1, "{:?}", r1.meta_failed);
+        let r2 = run_meta(&card, &mut opts, false);
+        assert_eq!(r2.skipped_existing, 1);
+        assert_eq!(r2.imported, 0);
+        assert!(!d.join("J_1-2.JPG").exists());
+        fs::remove_dir_all(&dir).unwrap();
+
+        // RAW+JPG.
+        let dir = tmp("meta-reimport-pair");
+        let card = card_with(&dir, "K_1.NEF", b"not a real nef at all");
+        fs::write(dir.join("card/DCIM/100TEST/K_1.JPG"), &jbytes).unwrap();
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, true);
+        let r1 = run_meta(&card, &mut opts, false);
+        assert_eq!(r1.imported, 2);
+        let r2 = run_meta(&card, &mut opts, false);
+        assert_eq!(r2.skipped_existing, 2, "{:?}", r2.failed);
+        assert_eq!(r2.imported, 0);
+        assert!(!d.join("K_1-2.NEF").exists() && !d.join("K_1-2.JPG").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 }
