@@ -1547,11 +1547,9 @@ const FolderRow = memo(function FolderRow({
       <Icon
         size={15}
         strokeWidth={1.75}
-        className={clsx(
-          "shrink-0",
-          cacheState === "fast" && "text-emerald-600",
-          cacheState === "cached" && "text-lime-400",
-        )}
+        // Fast drive: the drive speed dot's blue.
+        color={cacheState === "fast" ? TIER_COLOR.blue : undefined}
+        className={clsx("shrink-0", cacheState === "cached" && "text-lime-400")}
       />
       <span className={clsx("min-w-0 flex-1 truncate", completed && !active && "text-text-tertiary")}>
         {name}
