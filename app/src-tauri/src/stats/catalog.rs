@@ -84,6 +84,12 @@ pub struct Catalog {
     pub conn: Mutex<Connection>,
 }
 
+impl crate::diskcache::IndexDb for Catalog {
+    fn conn(&self) -> &Mutex<Connection> {
+        &self.conn
+    }
+}
+
 impl Catalog {
     /// Opens (creating if needed) the statistics database and attaches the
     /// reference database read-only as `ref`. A missing or unreadable

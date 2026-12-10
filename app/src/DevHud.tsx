@@ -37,7 +37,7 @@ export function DevHud({ timing, bench }: { timing: OpenTiming | null; bench: Fr
       {stats && (
         <span>
           thumbs {stats.generated} ({stats.generated ? (stats.genMsTotal / stats.generated).toFixed(1) : "–"} ms,{" "}
-          {stats.workers}w) · hits {stats.cacheHits} · cancel {stats.cancelled} · fail {stats.failed} · queue{" "}
+          {stats.workers}w) · hits {stats.cacheHits} · disk {stats.diskHits} · cancel {stats.cancelled} · fail {stats.failed} · queue{" "}
           {stats.queued} · {stats.cacheMb.toFixed(0)} MB
         </span>
       )}

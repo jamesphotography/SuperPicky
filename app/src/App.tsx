@@ -17,6 +17,9 @@ import {
   loadSuperPicky,
   openDefault,
   openFolder,
+  purgeThumbCache,
+  refreshOriented,
+  setThumbDiskCache,
   pathsDeletePermanently,
   photosCopy,
   photosMove,
@@ -74,7 +77,9 @@ import { all, contextPick, EMPTY, extendTo, onlyActive, prune, range, restorePos
 import type { PickMods } from "./Grid";
 import { RecentList, Welcome } from "./Welcome";
 import { StatsPage } from "./stats/StatsPage";
-import { within } from "./drives";
+import { thumbDiskCacheFor, useThumbDiskCache, within } from "./drives";
+import { ThumbCacheSettings } from "./ThumbCacheSettings";
+import { refreshFolderCache } from "./folderCache";
 import { formatBytes, filterSendableIndices, initEditors, sendTo, useBatches, useSendProgress } from "./sendto";
 import { EditorMenuList, SendContextMenu } from "./SendMenu";
 import { EditorsSettings } from "./EditorsSettings";
@@ -94,6 +99,16 @@ const IS_MAC = navigator.userAgent.includes("Mac");
 
 export default function App() {
   const [folder, setFolder] = useState<Opened | null>(null);
+  // The open folder's drive speed can arrive after opening: switch its disk cache to match.
+  const folderDiskCache = useThumbDiskCache(folder?.root ?? null);
+  useEffect(() => {
+    if (folder) void setThumbDiskCache(folder.generation, folderDiskCache);
+  }, [folder, folderDiskCache]);
+  // Once per launch: drop grid thumbnails on disk not viewed for the chosen number of days.
+  useEffect(() => {
+    const days = getSettings().thumbCacheMaxDays;
+    if (days !== null) void purgeThumbCache(days).catch((e) => console.error("thumbnail cache purge:", e));
+  }, []);
   const [recursive, setRecursive] = useState(false);
   const [cellSize, setCellSize] = useState(220);
   const [error, setError] = useState<string | null>(null);
@@ -245,7 +260,9 @@ export default function App() {
       openStart.current = performance.now();
       firstScreen.current = { count: 0, seen: new Set(), done: false };
       try {
-        const opened = await openFolder(path, rec, getSettings().showHidden);
+        // Counts of the folder being left have grown while it was browsed.
+        refreshFolderCache();
+        const opened = await openFolder(path, rec, getSettings().showHidden, thumbDiskCacheFor(path));
         setHome(false);
         setStatsOpen(false);
         setCmp(null);
@@ -292,8 +309,14 @@ export default function App() {
           .finally(() => setAeReadyGen(gen));
         const marksStart = performance.now();
         openMarks(opened.generation)
-          .then(() => {
+          .then(async () => {
             setMarksReadyGen(gen);
+            // Thumbnails served before the XMP rotations were known: ask again.
+            const rotated = await refreshOriented(gen).catch(() => [] as number[]);
+            if (rotated.length > 0) {
+              bumpImageVersions(gen, rotated);
+              setRotVersion((v) => v + 1);
+            }
             if (benchMode.current) void report(`marks ${(performance.now() - marksStart).toFixed(0)} ms`);
           })
           .catch((e) => {
@@ -1552,6 +1575,7 @@ export default function App() {
                 onChange={(driveSpeed) => updateSettings({ driveSpeed })}
                 label={t("settings.driveSpeed")}
               />
+              <ThumbCacheSettings />
               <Switch
                 checked={settings.showFocusPoint}
                 onChange={(showFocusPoint) => updateSettings({ showFocusPoint })}

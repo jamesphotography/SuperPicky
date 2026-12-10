@@ -10,10 +10,16 @@
 //! URL: `thumb://localhost/<generation>-<index>` (Windows: `http://thumb.localhost/…`).
 //! `generation` identifies the folder listing, so a stale grid can never be served
 //! thumbnails from a newer folder.
+//!
+//! Folders on slow drives (the front end decides, from the drive speed test) also
+//! use a disk cache: a request that misses memory goes to two disk-lookup threads
+//! first, and only a miss there joins the generation stack. The cache key is the
+//! path plus the size and mtime from the folder listing plus the orientation
+//! override, so a lookup never touches the original file.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 use std::time::Instant;
 
 use lru::LruCache;
@@ -21,9 +27,13 @@ use serde::Serialize;
 use tauri::http::{Request, Response, StatusCode, header};
 use tauri::UriSchemeResponder;
 
+use crate::diskcache::DiskCache;
+
 pub const LONG_EDGE: u32 = 800;
 const QUALITY: i32 = 80;
 const CACHE_BYTES: usize = 512 << 20;
+pub const DISK_CAP: u64 = 5 << 30;
+const DISK_WORKERS: usize = 2;
 
 /// Shown for files that have no usable preview. A real image, so the front
 /// end can tell it apart from a cancelled request (which errors).
@@ -39,6 +49,31 @@ struct Job {
 struct Folder {
     generation: u64,
     paths: Vec<PathBuf>,
+    /// (size, mtime ms) per path from the listing; part of the disk cache key.
+    stamps: Vec<(u64, u64)>,
+    /// Use the disk cache for this folder.
+    disk: AtomicBool,
+}
+
+/// A folder's disk-cache state for the folder tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct FolderCache {
+    /// Cached thumbnails in the folder and the folders inside it.
+    pub cached: u64,
+    /// Items in them when last opened with the disk cache on; `None` = never.
+    pub total: Option<u64>,
+}
+
+/// One disk-cache lookup's result.
+enum DiskOutcome {
+    Hit(Response<Vec<u8>>),
+    Miss,
+    Cancelled(Response<Vec<u8>>),
+}
+
+/// Disk cache key: `None` when the mtime is unknown (the key would not notice a rewrite).
+pub fn grid_key(path: &Path, size: u64, mtime_ms: u64, orientation: Option<u16>) -> Option<String> {
+    (mtime_ms != 0).then(|| format!("{}\0{size}\0{mtime_ms}\0{}", path.display(), orientation.unwrap_or(0)))
 }
 
 struct Cache {
@@ -52,6 +87,7 @@ pub struct Stats {
     pub generated: u64,
     pub gen_ms_total: f64,
     pub cache_hits: u64,
+    pub disk_hits: u64,
     pub cancelled: u64,
     pub failed: u64,
     pub queued: usize,
@@ -67,6 +103,9 @@ pub struct Thumbs {
     wanted: Mutex<(u64, u32, u32)>,
     stack: Mutex<Vec<Job>>,
     ready: Condvar,
+    disk: OnceLock<DiskCache>,
+    disk_stack: Mutex<Vec<Job>>,
+    disk_ready: Condvar,
     cache: Mutex<Cache>,
     stats: Mutex<Stats>,
 }
@@ -80,6 +119,9 @@ impl Thumbs {
             wanted: Mutex::new((0, 0, u32::MAX)),
             stack: Mutex::new(Vec::new()),
             ready: Condvar::new(),
+            disk: OnceLock::new(),
+            disk_stack: Mutex::new(Vec::new()),
+            disk_ready: Condvar::new(),
             cache: Mutex::new(Cache { lru: LruCache::unbounded(), bytes: 0 }),
             stats: Mutex::new(Stats::default()),
         })
@@ -105,14 +147,110 @@ impl Thumbs {
                 .spawn(move || me.worker())
                 .expect("spawn thumbnail worker");
         }
+        for i in 0..DISK_WORKERS {
+            let me = Arc::clone(self);
+            std::thread::Builder::new()
+                .name(format!("thumb-disk-{i}"))
+                .spawn(move || me.disk_worker())
+                .expect("spawn thumbnail disk worker");
+        }
         self.stats.lock().unwrap().workers = n;
         n
     }
 
+    /// Enables the disk cache (once, at startup).
+    pub fn attach_disk(&self, cache: DiskCache) {
+        let _ = self.disk.set(cache);
+    }
+
+    /// Turns the disk cache on or off for the current folder; ignored for an older one.
+    pub fn set_disk_enabled(&self, generation: u64, enabled: bool) {
+        let folder = self.folder.read().unwrap().as_ref().filter(|f| f.generation == generation).cloned();
+        if let Some(f) = folder {
+            let was = f.disk.swap(enabled, Ordering::Relaxed);
+            if enabled && !was {
+                self.record_totals(&f.paths);
+            }
+        }
+    }
+
+    /// Per-folder item counts of a listing, for the folder tree's "cached N / M".
+    fn record_totals(&self, paths: &[PathBuf]) {
+        let Some(disk) = self.disk.get() else { return };
+        let mut counts: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+        for p in paths {
+            if let Some(d) = p.parent() {
+                *counts.entry(d.to_string_lossy().into_owned()).or_default() += 1;
+            }
+        }
+        disk.set_folder_totals(&counts.into_iter().collect::<Vec<_>>());
+    }
+
+    /// Disk-cache state of each folder, in order.
+    pub fn folder_cache(&self, dirs: &[String]) -> Vec<FolderCache> {
+        let disk = self.disk.get();
+        dirs.iter()
+            .map(|d| FolderCache {
+                cached: disk.map_or(0, |c| c.cached_under(d)),
+                total: disk.and_then(|c| c.total_under(d)),
+            })
+            .collect()
+    }
+
+    /// Writes buffered disk-cache hit times (idle disk workers, app exit).
+    pub fn flush_disk(&self) {
+        if let Some(d) = self.disk.get() {
+            d.flush();
+        }
+    }
+
+    /// Disk-cache hits not yet written to its index.
+    #[cfg(test)]
+    pub fn disk_pending(&self) -> usize {
+        self.disk.get().map_or(0, DiskCache::pending)
+    }
+
+    pub fn disk_bytes(&self) -> u64 {
+        self.disk.get().map_or(0, DiskCache::total_bytes)
+    }
+
+    pub fn clear_disk(&self) -> std::io::Result<u64> {
+        self.disk.get().map_or(Ok(0), DiskCache::clear)
+    }
+
+    pub fn purge_disk_older_than(&self, days: u32) -> std::io::Result<u64> {
+        self.disk.get().map_or(Ok(0), |d| d.purge_older_than(days))
+    }
+
+    /// The disk cache, if attached and enabled for `generation` (the current folder).
+    fn disk_for(&self, generation: u64) -> Option<&DiskCache> {
+        let on = self
+            .folder
+            .read()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|f| f.generation == generation && f.disk.load(Ordering::Relaxed));
+        if on { self.disk.get() } else { None }
+    }
+
+    /// Disk cache key of a grid item with the given orientation override.
+    fn disk_key(&self, (generation, idx): Key, orientation: Option<u16>) -> Option<String> {
+        let folder = self.folder.read().unwrap();
+        let f = folder.as_ref().filter(|f| f.generation == generation)?;
+        let (size, mtime) = *f.stamps.get(idx as usize)?;
+        grid_key(f.paths.get(idx as usize)?, size, mtime, orientation)
+    }
+
     /// Installs a new folder listing and returns its generation.
-    pub fn set_folder(&self, paths: Vec<PathBuf>) -> u64 {
+    /// `stamps[i]` is `(size, mtime ms)` of `paths[i]` from the listing; `disk`
+    /// turns the disk cache on for this folder.
+    pub fn set_folder(&self, paths: Vec<PathBuf>, stamps: Vec<(u64, u64)>, disk: bool) -> u64 {
         let generation = self.next_gen.fetch_add(1, Ordering::Relaxed);
-        *self.folder.write().unwrap() = Some(Arc::new(Folder { generation, paths }));
+        if disk {
+            self.record_totals(&paths);
+        }
+        let disk = AtomicBool::new(disk);
+        *self.folder.write().unwrap() = Some(Arc::new(Folder { generation, paths, stamps, disk }));
         *self.wanted.lock().unwrap() = (generation, 0, u32::MAX);
         // Old-folder thumbnails are useless now; free the memory.
         let mut c = self.cache.lock().unwrap();
@@ -160,8 +298,106 @@ impl Thumbs {
             responder.respond(jpeg(bytes.as_ref().clone()));
             return;
         }
-        self.stack.lock().unwrap().push(Job { key, responder });
+        if self.disk_for(key.0).is_some() {
+            self.disk_stack.lock().unwrap().push(Job { key, responder });
+            self.disk_ready.notify_one();
+        } else {
+            self.push_generate(Job { key, responder });
+        }
+    }
+
+    fn push_generate(&self, job: Job) {
+        self.stack.lock().unwrap().push(job);
         self.ready.notify_one();
+    }
+
+    fn disk_worker(&self) {
+        loop {
+            let job = {
+                let mut stack = self.disk_stack.lock().unwrap();
+                loop {
+                    if let Some(j) = stack.pop() {
+                        break j;
+                    }
+                    // Idle: write buffered hit times before sleeping.
+                    drop(stack);
+                    self.flush_disk();
+                    stack = self.disk_stack.lock().unwrap();
+                    if !stack.is_empty() {
+                        continue;
+                    }
+                    stack = self.disk_ready.wait(stack).unwrap();
+                }
+            };
+            match self.guarded_disk_lookup(job.key) {
+                DiskOutcome::Hit(r) | DiskOutcome::Cancelled(r) => job.responder.respond(r),
+                DiskOutcome::Miss => self.push_generate(job),
+            }
+        }
+    }
+
+    /// `disk_lookup`, with a panic treated as a miss so the request still gets answered.
+    fn guarded_disk_lookup(&self, key: Key) -> DiskOutcome {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.disk_lookup(key))).unwrap_or(DiskOutcome::Miss)
+    }
+
+    /// After the folder's XMP marks have loaded: indices with an orientation override.
+    /// Their memory thumbnails (made, or read from disk, before the override was known)
+    /// are dropped so the grid can ask again with the right key.
+    pub fn refresh_oriented(&self, generation: u64) -> Vec<u32> {
+        let n = {
+            let folder = self.folder.read().unwrap();
+            match folder.as_ref().filter(|f| f.generation == generation) {
+                Some(f) => f.paths.len() as u32,
+                None => return Vec::new(),
+            }
+        };
+        let idxs: Vec<u32> = (0..n).filter(|&i| self.marks.orientation(generation, i as usize).is_some()).collect();
+        for &i in &idxs {
+            self.invalidate(generation, i);
+        }
+        idxs
+    }
+
+    /// Answers from the disk cache, applying the same staleness and visible-range
+    /// checks as generation. `Miss`: generate it.
+    fn disk_lookup(&self, key: Key) -> DiskOutcome {
+        if let Err(r) = self.check_current(key) {
+            return DiskOutcome::Cancelled(r);
+        }
+        if let Some(bytes) = self.cache.lock().unwrap().lru.get(&key).cloned() {
+            return DiskOutcome::Hit(jpeg(bytes.as_ref().clone()));
+        }
+        let Some(disk) = self.disk_for(key.0) else { return DiskOutcome::Miss };
+        let ori = self.marks.orientation(key.0, key.1 as usize);
+        let Some(bytes) = self.disk_key(key, ori).and_then(|k| disk.get(&k)) else {
+            return DiskOutcome::Miss;
+        };
+        self.stats.lock().unwrap().disk_hits += 1;
+        self.insert(key, bytes.clone());
+        DiskOutcome::Hit(jpeg(bytes))
+    }
+
+    /// The item's path if `key` is from the current folder and still wanted;
+    /// otherwise the response that ends the request (410 stale, 503 cancelled).
+    fn check_current(&self, key: Key) -> Result<PathBuf, Response<Vec<u8>>> {
+        let (generation, idx) = key;
+        let path = {
+            let folder = self.folder.read().unwrap();
+            match folder.as_ref() {
+                Some(f) if f.generation == generation => f.paths.get(idx as usize).cloned(),
+                _ => None,
+            }
+        };
+        let Some(path) = path else {
+            return Err(status(StatusCode::GONE));
+        };
+        let (wgen, first, last) = *self.wanted.lock().unwrap();
+        if wgen != generation || idx < first || idx > last {
+            self.stats.lock().unwrap().cancelled += 1;
+            return Err(status(StatusCode::SERVICE_UNAVAILABLE));
+        }
+        Ok(path)
     }
 
     fn worker(&self) {
@@ -189,29 +425,26 @@ impl Thumbs {
 
     fn run(&self, key: Key) -> Response<Vec<u8>> {
         let (generation, idx) = key;
-        let path = {
-            let folder = self.folder.read().unwrap();
-            match folder.as_ref() {
-                Some(f) if f.generation == generation => f.paths.get(idx as usize).cloned(),
-                _ => None,
-            }
+        let path = match self.check_current(key) {
+            Ok(p) => p,
+            Err(r) => return r,
         };
-        let Some(path) = path else {
-            return status(StatusCode::GONE);
-        };
-        let (wgen, first, last) = *self.wanted.lock().unwrap();
-        if wgen != generation || idx < first || idx > last {
-            self.stats.lock().unwrap().cancelled += 1;
-            return status(StatusCode::SERVICE_UNAVAILABLE);
-        }
         // Another worker may have finished the same key meanwhile (a retry
         // racing the original request).
         if let Some(bytes) = self.cache.lock().unwrap().lru.get(&key).cloned() {
             return jpeg(bytes.as_ref().clone());
         }
 
-        let t = Instant::now();
         let ori_override = self.marks.orientation(generation, idx as usize);
+        // Queued while the disk cache was off (drive speed arrived later): try it now.
+        if let Some(disk) = self.disk_for(generation)
+            && let Some(bytes) = self.disk_key(key, ori_override).and_then(|k| disk.get(&k))
+        {
+            self.stats.lock().unwrap().disk_hits += 1;
+            self.insert(key, bytes.clone());
+            return jpeg(bytes);
+        }
+        let t = Instant::now();
         match make_item(&path, ori_override) {
             MakeItem::Jpeg(bytes) => {
                 let ms = t.elapsed().as_secs_f64() * 1000.0;
@@ -221,6 +454,12 @@ impl Thumbs {
                     s.gen_ms_total += ms;
                 }
                 self.insert(key, bytes.clone());
+                if let Some(disk) = self.disk_for(generation)
+                    && let Some(k) = self.disk_key(key, ori_override)
+                {
+                    let folder = path.parent().map(|d| d.to_string_lossy().into_owned());
+                    disk.put_grouped(&k, folder.as_deref(), &bytes);
+                }
                 jpeg(bytes)
             }
             MakeItem::Svg(bytes) => svg(bytes),
@@ -340,6 +579,233 @@ fn status(code: StatusCode) -> Response<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::stats::testutil::TempDir;
+
+    fn sample_nef() -> Option<PathBuf> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/raw-pixls/nikon-z8");
+        let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("nef")))
+            .collect();
+        v.sort();
+        v.into_iter().next()
+    }
+
+    fn stamp(p: &Path) -> (u64, u64) {
+        let m = std::fs::metadata(p).unwrap();
+        let ms = m.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        (m.len(), ms)
+    }
+
+    /// Thumbs with a disk cache in `dir`, its marks store, and the folder `paths` installed.
+    fn with_disk(dir: &Path, paths: Vec<PathBuf>, stamps: Vec<(u64, u64)>, disk: bool) -> (Arc<Thumbs>, Arc<crate::marks::Store>, u64) {
+        let marks = Arc::new(crate::marks::Store::default());
+        let t = Thumbs::new(Arc::clone(&marks));
+        t.attach_disk(DiskCache::open_standalone(dir.to_path_buf(), DISK_CAP).unwrap());
+        let n = paths.len();
+        let g = t.set_folder(paths.clone(), stamps, disk);
+        marks.set_folder(g, paths, vec![None; n]);
+        (t, marks, g)
+    }
+
+    #[test]
+    fn key_changes_with_size_mtime_orientation() {
+        let p = Path::new("/Volumes/NAS/a.nef");
+        let base = grid_key(p, 10, 1000, None).unwrap();
+        assert_eq!(grid_key(p, 10, 1000, None).unwrap(), base);
+        assert_ne!(grid_key(p, 11, 1000, None).unwrap(), base);
+        assert_ne!(grid_key(p, 10, 1001, None).unwrap(), base);
+        assert_ne!(grid_key(p, 10, 1000, Some(6)).unwrap(), base);
+        assert_ne!(grid_key(Path::new("/Volumes/NAS/b.nef"), 10, 1000, None).unwrap(), base);
+    }
+
+    #[test]
+    fn unknown_mtime_not_cached() {
+        assert_eq!(grid_key(Path::new("/x.nef"), 10, 0, None), None);
+        let Some(nef) = sample_nef() else { return };
+        let d = TempDir::new("thumb-mtime0");
+        let (size, _) = stamp(&nef);
+        let (t, _m, g) = with_disk(d.path(), vec![nef], vec![(size, 0)], true);
+        assert_eq!(t.run((g, 0)).status(), StatusCode::OK);
+        assert_eq!(t.disk_bytes(), 0);
+    }
+
+    #[test]
+    fn generated_is_written_then_served_from_disk() {
+        let Some(nef) = sample_nef() else {
+            eprintln!("skipped: samples/raw-pixls/nikon-z8 missing");
+            return;
+        };
+        let d = TempDir::new("thumb-disk");
+        let st = stamp(&nef);
+        let (t, _m, g) = with_disk(d.path(), vec![nef.clone()], vec![st], true);
+        assert!(matches!(t.disk_lookup((g, 0)), DiskOutcome::Miss));
+        let first = t.run((g, 0));
+        assert_eq!(first.status(), StatusCode::OK);
+        assert!(t.disk_bytes() > 0);
+        // A fresh process: empty memory, same cache folder.
+        let (t2, _m2, g2) = with_disk(d.path(), vec![nef], vec![st], true);
+        match t2.disk_lookup((g2, 0)) {
+            DiskOutcome::Hit(r) => assert_eq!(r.body(), first.body()),
+            _ => panic!("expected a disk hit"),
+        }
+        assert_eq!(t2.stats().disk_hits, 1);
+    }
+
+    #[test]
+    fn disabled_writes_nothing() {
+        let Some(nef) = sample_nef() else { return };
+        let d = TempDir::new("thumb-off");
+        let st = stamp(&nef);
+        let (t, _m, g) = with_disk(d.path(), vec![nef], vec![st], false);
+        assert_eq!(t.run((g, 0)).status(), StatusCode::OK);
+        assert_eq!(t.disk_bytes(), 0);
+        // Enabling it later (drive measured slow) starts caching.
+        t.set_disk_enabled(g, true);
+        t.invalidate(g, 0);
+        assert_eq!(t.run((g, 0)).status(), StatusCode::OK);
+        assert!(t.disk_bytes() > 0);
+    }
+
+    #[test]
+    fn rotation_uses_new_key() {
+        let Some(nef) = sample_nef() else { return };
+        let d = TempDir::new("thumb-rot");
+        let st = stamp(&nef);
+        let (t, _m, g) = with_disk(&d.path().join("c"), vec![nef.clone()], vec![st], true);
+        assert_eq!(t.run((g, 0)).status(), StatusCode::OK);
+        // Same file, now with a sidecar that rotates it.
+        let xmp = d.path().join("rot.xmp");
+        std::fs::write(
+            &xmp,
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:tiff="http://ns.adobe.com/tiff/1.0/" tiff:Orientation="6"/></rdf:RDF></x:xmpmeta>"#,
+        )
+        .unwrap();
+        let marks = Arc::new(crate::marks::Store::default());
+        let t2 = Thumbs::new(Arc::clone(&marks));
+        t2.attach_disk(DiskCache::open_standalone(d.path().join("c"), DISK_CAP).unwrap());
+        let g2 = t2.set_folder(vec![nef.clone()], vec![st], true);
+        marks.set_folder(g2, vec![nef], vec![Some(xmp)]);
+        marks.load(g2).unwrap();
+        assert_eq!(t2.orientation(g2, 0), Some(6));
+        assert!(matches!(t2.disk_lookup((g2, 0)), DiskOutcome::Miss));
+    }
+
+    #[test]
+    fn loaded_rotation_refreshes_memory_thumbnail() {
+        let Some(nef) = sample_nef() else { return };
+        let d = TempDir::new("thumb-reorient");
+        let st = stamp(&nef);
+        let xmp = d.path().join("rot.xmp");
+        std::fs::write(
+            &xmp,
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:tiff="http://ns.adobe.com/tiff/1.0/" tiff:Orientation="6"/></rdf:RDF></x:xmpmeta>"#,
+        )
+        .unwrap();
+        let marks = Arc::new(crate::marks::Store::default());
+        let t = Thumbs::new(Arc::clone(&marks));
+        t.attach_disk(DiskCache::open_standalone(d.path().join("c"), DISK_CAP).unwrap());
+        let g = t.set_folder(vec![nef.clone(), nef.clone()], vec![st, st], true);
+        marks.set_folder(g, vec![nef.clone(), nef], vec![Some(xmp), None]);
+        // Served before the marks loaded: camera orientation.
+        assert_eq!(t.run((g, 0)).status(), StatusCode::OK);
+        assert!(matches!(t.disk_lookup((g, 0)), DiskOutcome::Hit(_)));
+        marks.load(g).unwrap();
+        assert_eq!(t.refresh_oriented(g), vec![0]);
+        // The stale thumbnail is gone from memory, and the disk key now includes the rotation.
+        assert!(matches!(t.disk_lookup((g, 0)), DiskOutcome::Miss));
+    }
+
+    #[test]
+    fn disk_lookup_panic_falls_back_to_generation() {
+        let d = TempDir::new("thumb-panic");
+        let (t, _m, g) = with_disk(d.path(), vec![PathBuf::from("/nope/a.nef")], vec![(1, 1)], true);
+        t.set_wanted(g, 100, 110);
+        let t2 = Arc::clone(&t);
+        let _ = std::thread::spawn(move || {
+            let _guard = t2.stats.lock().unwrap();
+            panic!("poison stats");
+        })
+        .join();
+        assert!(matches!(t.guarded_disk_lookup((g, 0)), DiskOutcome::Miss));
+    }
+
+    #[test]
+    fn queued_job_reads_disk_before_generating() {
+        let d = TempDir::new("thumb-late");
+        let missing = PathBuf::from("/nope/late.nef");
+        let (t, _m, g) = with_disk(d.path(), vec![missing.clone()], vec![(5, 5)], true);
+        let k = grid_key(&missing, 5, 5, None).unwrap();
+        let bytes = vec![0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9];
+        assert!(t.disk.get().unwrap().put(&k, &bytes));
+        // A job that reached the generation stack (cache was off when queued) is served from disk.
+        let r = t.run((g, 0));
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.body(), &bytes);
+    }
+
+    #[test]
+    fn idle_flush_records_hits() {
+        let d = TempDir::new("thumb-idle");
+        let p = PathBuf::from("/nope/idle.nef");
+        let (t, _m, g) = with_disk(d.path(), vec![p.clone()], vec![(5, 5)], true);
+        let k = grid_key(&p, 5, 5, None).unwrap();
+        let disk = t.disk.get().unwrap();
+        assert!(disk.put(&k, &[0xFF, 0xD8, 9, 0xFF, 0xD9]));
+        assert!(matches!(t.disk_lookup((g, 0)), DiskOutcome::Hit(_)));
+        assert!(t.disk_pending() > 0);
+        t.flush_disk();
+        assert_eq!(t.disk_pending(), 0);
+    }
+
+    #[test]
+    fn records_folder_of_cached_thumbs_and_totals() {
+        let Some(nef) = sample_nef() else { return };
+        let d = TempDir::new("thumb-folders");
+        let st = stamp(&nef);
+        let other = PathBuf::from("/nope/elsewhere/x.nef");
+        let (t, _m, g) = with_disk(d.path(), vec![nef.clone(), other], vec![st, (1, 1)], true);
+        assert_eq!(t.run((g, 0)).status(), StatusCode::OK);
+        let dir = nef.parent().unwrap().to_string_lossy().into_owned();
+        let info = t.folder_cache(&[dir.clone(), "/nope/elsewhere".into()]);
+        assert_eq!(info[0], FolderCache { cached: 1, total: Some(1) });
+        assert_eq!(info[1], FolderCache { cached: 0, total: Some(1) });
+    }
+
+    #[test]
+    fn fast_folder_records_no_totals() {
+        let d = TempDir::new("thumb-fast-totals");
+        let (t, _m, _g) = with_disk(d.path(), vec![PathBuf::from("/fast/a.nef")], vec![(1, 1)], false);
+        assert_eq!(t.folder_cache(&["/fast".into()])[0], FolderCache { cached: 0, total: None });
+    }
+
+    #[test]
+    fn no_preview_not_cached() {
+        let d = TempDir::new("thumb-nopreview");
+        let bad = d.path().join("bad.nef");
+        std::fs::write(&bad, b"not a raw file").unwrap();
+        let st = stamp(&bad);
+        let (t, _m, g) = with_disk(&d.path().join("c"), vec![bad], vec![st], true);
+        let r = t.run((g, 0));
+        assert_eq!(r.headers()[header::CONTENT_TYPE], "image/svg+xml");
+        assert_eq!(t.disk_bytes(), 0);
+    }
+
+    #[test]
+    fn out_of_range_disk_lookup_cancelled() {
+        let d = TempDir::new("thumb-range");
+        let paths: Vec<PathBuf> = (0..200).map(|i| PathBuf::from(format!("/nope/{i}.nef"))).collect();
+        let stamps = vec![(1, 1); 200];
+        let (t, _m, g) = with_disk(d.path(), paths, stamps, true);
+        t.set_wanted(g, 100, 110);
+        match t.disk_lookup((g, 0)) {
+            DiskOutcome::Cancelled(r) => assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE),
+            _ => panic!("expected cancel"),
+        }
+    }
 
     #[test]
     fn keys() {

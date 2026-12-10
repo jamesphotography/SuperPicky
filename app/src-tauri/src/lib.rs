@@ -1,5 +1,6 @@
 mod aesthetics;
 mod aesthetics_run;
+mod diskcache;
 mod drives;
 mod editors;
 mod fileops;
@@ -48,6 +49,7 @@ async fn open_folder(
     path: String,
     recursive: bool,
     show_hidden: bool,
+    disk_cache: bool,
     thumbs: State<'_, Arc<Thumbs>>,
     store: State<'_, Arc<marks::Store>>,
 ) -> Result<Opened, String> {
@@ -58,7 +60,8 @@ async fn open_folder(
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("{path}: {e}"))?;
-    let generation = thumbs.set_folder(listing.paths.clone());
+    let stamps = listing.entries.iter().map(|e| (e.size, e.mtime)).collect();
+    let generation = thumbs.set_folder(listing.paths.clone(), stamps, disk_cache);
     store.set_folder(generation, listing.paths, listing.xmp);
     Ok(Opened { generation, root: path, kind, entries: listing.entries, list_ms: t.elapsed().as_secs_f64() * 1000.0 })
 }
@@ -70,6 +73,17 @@ async fn load_marks(generation: u64, store: State<'_, Arc<marks::Store>>) -> Res
     tauri::async_runtime::spawn_blocking(move || store.load(generation).ok_or_else(|| "folder changed".to_string()))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Call once the folder's marks have loaded: drops thumbnails and previews of entries
+/// whose XMP rotates them (made before the rotation was known); returns those indices.
+#[tauri::command]
+fn refresh_oriented(generation: u64, thumbs: State<'_, Arc<Thumbs>>, previews: State<'_, Arc<Previews>>) -> Vec<u32> {
+    let idxs = thumbs.refresh_oriented(generation);
+    for &i in &idxs {
+        previews.invalidate(generation, i);
+    }
+    idxs
 }
 
 /// Writes one entry's marks to its XMP. Called on every change.
@@ -260,6 +274,44 @@ mod tests {
 #[tauri::command]
 fn thumb_stats(thumbs: State<'_, Arc<Thumbs>>) -> Stats {
     thumbs.stats()
+}
+
+/// Turns the grid thumbnail disk cache on or off for the open folder (drive speed known later).
+#[tauri::command]
+fn set_thumb_disk_cache(generation: u64, enabled: bool, thumbs: State<'_, Arc<Thumbs>>) {
+    thumbs.set_disk_enabled(generation, enabled);
+}
+
+/// Bytes used by the grid thumbnail disk cache.
+#[tauri::command]
+async fn thumb_cache_size(thumbs: State<'_, Arc<Thumbs>>) -> Result<u64, String> {
+    let thumbs = Arc::clone(&thumbs);
+    tauri::async_runtime::spawn_blocking(move || thumbs.disk_bytes()).await.map_err(|e| e.to_string())
+}
+
+/// Disk-cache counts of folders in the tree, in order.
+#[tauri::command]
+async fn thumb_cache_folders(dirs: Vec<String>, thumbs: State<'_, Arc<Thumbs>>) -> Result<Vec<thumbs::FolderCache>, String> {
+    let thumbs = Arc::clone(&thumbs);
+    tauri::async_runtime::spawn_blocking(move || thumbs.folder_cache(&dirs)).await.map_err(|e| e.to_string())
+}
+
+/// Deletes every grid thumbnail on disk; returns the bytes freed.
+#[tauri::command]
+async fn clear_thumb_cache(thumbs: State<'_, Arc<Thumbs>>) -> Result<u64, String> {
+    let thumbs = Arc::clone(&thumbs);
+    tauri::async_runtime::spawn_blocking(move || thumbs.clear_disk().map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Deletes grid thumbnails not viewed for more than `days` days; returns the bytes freed.
+#[tauri::command]
+async fn purge_thumb_cache(days: u32, thumbs: State<'_, Arc<Thumbs>>) -> Result<u64, String> {
+    let thumbs = Arc::clone(&thumbs);
+    tauri::async_runtime::spawn_blocking(move || thumbs.purge_disk_older_than(days).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[derive(Serialize)]
@@ -1175,6 +1227,7 @@ pub fn run() {
     let previews = Previews::new(Arc::clone(&thumbs));
     let previews_protocol = Arc::clone(&previews);
     let thumbs_for_drives = Arc::clone(&thumbs);
+    let thumbs_exit = Arc::clone(&thumbs);
     let sp_runner = Arc::new(superpicky_run::SuperPickyRunner::new());
     let sp_runner_exit = Arc::clone(&sp_runner);
     let ae_runner = Arc::new(aesthetics_run::AestheticsRunner::new());
@@ -1197,6 +1250,11 @@ pub fn run() {
         .manage(ae_runner)
         .setup(move |app| {
             use tauri::Manager;
+            let cache_root = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir().join("birdsville"));
+            match diskcache::DiskCache::open_standalone(cache_root.join("thumbs"), thumbs::DISK_CAP) {
+                Ok(c) => thumbs_for_drives.attach_disk(c),
+                Err(e) => eprintln!("thumbnail disk cache disabled: {e}"),
+            }
             app.manage(drives::Drives::new(app.handle().clone(), thumbs_for_drives));
             {
                 use tauri::path::BaseDirectory;
@@ -1303,6 +1361,12 @@ pub fn run() {
             open_folder,
             set_visible,
             thumb_stats,
+            set_thumb_disk_cache,
+            refresh_oriented,
+            thumb_cache_folders,
+            thumb_cache_size,
+            clear_thumb_cache,
+            purge_thumb_cache,
             initial_folder,
             report,
             folder_roots,
@@ -1407,6 +1471,7 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(move |_app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                thumbs_exit.flush_disk();
                 sp_runner_exit.cancel_on_exit();
                 ae_runner_exit.cancel_on_exit();
                 pano_runner_exit.cancel_on_exit();

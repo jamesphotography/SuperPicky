@@ -13,9 +13,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use rusqlite::params;
 use tauri::UriSchemeResponder;
 use tauri::http::{Request, Response, StatusCode, header};
-use xxhash_rust::xxh3::xxh3_64;
 
 use super::bbox::{BirdBox, detect_red_box, format_bbox, frame, parse_bbox};
+use crate::diskcache::{DiskCache, IndexDb};
 use super::catalog::{Catalog, join_mount, mount_of_key, volume_of};
 
 const SMALL_EDGE: u32 = 480;
@@ -74,9 +74,8 @@ struct Job {
 }
 
 pub struct BirdThumbs {
-    cache_dir: PathBuf,
     catalog: Arc<Catalog>,
-    cap: u64,
+    disk: DiskCache,
     stack: Mutex<Vec<Job>>,
     ready: Condvar,
     workers: AtomicUsize,
@@ -102,10 +101,10 @@ impl BirdThumbs {
 
     fn build(cache_dir: PathBuf, catalog: Arc<Catalog>, cap: u64) -> Arc<BirdThumbs> {
         let _ = std::fs::create_dir_all(&cache_dir);
+        let index: Arc<dyn IndexDb> = Arc::clone(&catalog) as Arc<dyn IndexDb>;
         Arc::new(BirdThumbs {
-            cache_dir,
+            disk: DiskCache::new(index, "thumb_cache", "photo_key", cache_dir.join(CACHE_SUBDIR), cap),
             catalog,
-            cap,
             stack: Mutex::new(Vec::new()),
             ready: Condvar::new(),
             workers: AtomicUsize::new(0),
@@ -157,50 +156,9 @@ impl BirdThumbs {
         p.is_file().then_some(p)
     }
 
-    /// Removes every cached thumbnail; returns the bytes freed. The catalog
-    /// lock is held only to read and delete rows, never while deleting files.
+    /// Removes every cached thumbnail; returns the bytes freed.
     pub fn clear_cache(&self) -> std::io::Result<u64> {
-        let mut freed = 0;
-        loop {
-            let batch = self.lru_batch(1000, None).map_err(io_err)?;
-            if batch.is_empty() {
-                return Ok(freed);
-            }
-            for (key, bytes) in &batch {
-                match std::fs::remove_file(self.cache_path(key)) {
-                    Ok(()) => freed += (*bytes).max(0) as u64,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(e),
-                }
-            }
-            self.drop_rows(&batch).map_err(io_err)?;
-        }
-    }
-
-    /// Up to `n` oldest rows (all rows when `after` is None, else rows strictly
-    /// after that (last_used, key) position).
-    fn lru_batch(&self, n: i64, after: Option<(String, String)>) -> rusqlite::Result<Vec<(String, i64)>> {
-        let conn = self.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let (lu, k) = after.unwrap_or_default();
-        let mut st = conn.prepare(
-            "SELECT photo_key, bytes FROM thumb_cache WHERE (last_used, photo_key) > (?1, ?2)
-             ORDER BY last_used ASC, photo_key ASC LIMIT ?3",
-        )?;
-        st.query_map(params![lu, k, n], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
-    }
-
-    fn drop_rows(&self, rows: &[(String, i64)]) -> rusqlite::Result<()> {
-        let mut conn = self.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let tx = conn.transaction()?;
-        for (k, _) in rows {
-            tx.execute("DELETE FROM thumb_cache WHERE photo_key = ?1", [k])?;
-        }
-        tx.commit()
-    }
-
-    fn cache_path(&self, photo_key: &str) -> PathBuf {
-        let h = format!("{:016x}", xxh3_64(photo_key.as_bytes()));
-        self.cache_dir.join(CACHE_SUBDIR).join(&h[..2]).join(format!("{h}.jpg"))
+        self.disk.clear()
     }
 
     /// Where the bird is: the stored box, else read back once from SuperPicky's
@@ -255,113 +213,19 @@ impl BirdThumbs {
         }
         .ok_or(Code::NotFound)?;
         if size == Size::S {
-            let stored = self.write_cached(&key, &jpeg);
+            let stored = self.disk.put(&key, &jpeg);
             return Ok(Served { jpeg, cached: stored });
         }
         Ok(Served { jpeg, cached: false })
     }
 
+    /// A hit is stamped at once: bird crops are few, and offline photos rely on them.
     fn read_cached(&self, key: &str) -> Option<Vec<u8>> {
-        let path = self.cache_path(key);
-        let bytes = std::fs::read(&path).ok().filter(|b| !b.is_empty());
-        let conn = self.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
-        match bytes {
-            Some(bytes) => {
-                // Upsert: a file without a row becomes tracked (and evictable).
-                let _ = conn.execute(
-                    "INSERT INTO thumb_cache(photo_key, bytes, last_used)
-                     VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%SZ','now'))
-                     ON CONFLICT(photo_key) DO UPDATE SET last_used = excluded.last_used",
-                    params![key, bytes.len() as i64],
-                );
-                Some(bytes)
-            }
-            None => {
-                // File gone (or empty): forget the row so totals stay honest.
-                let _ = conn.execute("DELETE FROM thumb_cache WHERE photo_key = ?1", [key]);
-                None
-            }
+        let hit = self.disk.get(key);
+        if hit.is_some() {
+            self.disk.flush();
         }
-    }
-
-    fn write_cached(&self, key: &str, jpeg: &[u8]) -> bool {
-        let path = self.cache_path(key);
-        let Some(dir) = path.parent() else { return false };
-        let ok = std::fs::create_dir_all(dir).is_ok() && {
-            let tmp = dir.join(format!(
-                ".{}.{:?}.tmp",
-                path.file_name().and_then(|n| n.to_str()).unwrap_or("x"),
-                std::thread::current().id()
-            ));
-            let r = std::fs::write(&tmp, jpeg).and_then(|()| std::fs::rename(&tmp, &path));
-            if r.is_err() {
-                let _ = std::fs::remove_file(&tmp);
-            }
-            r.is_ok()
-        };
-        if !ok {
-            return false;
-        }
-        {
-            let conn = self.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
-            let _ = conn.execute(
-                "INSERT INTO thumb_cache(photo_key, bytes, last_used)
-                 VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%SZ','now'))
-                 ON CONFLICT(photo_key) DO UPDATE SET bytes = ?2, last_used = excluded.last_used",
-                params![key, jpeg.len() as i64],
-            );
-        }
-        self.evict();
-        true
-    }
-
-    /// Over the cap → delete least-recently-used entries down to 90% of it.
-    /// Files are deleted with the catalog lock released.
-    fn evict(&self) {
-        let total: i64 = {
-            let conn = self.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
-            conn.query_row("SELECT COALESCE(SUM(bytes),0) FROM thumb_cache", [], |r| r.get(0)).unwrap_or(0)
-        };
-        let mut total = total.max(0) as u64;
-        if total <= self.cap {
-            return;
-        }
-        let target = self.cap / 10 * 9;
-        let mut victims: Vec<(String, i64)> = Vec::new();
-        let mut after: Option<(String, String)> = None;
-        'collect: while total > target {
-            let conn_batch = {
-                let conn = self.catalog.conn.lock().unwrap_or_else(|e| e.into_inner());
-                let (lu, k) = after.clone().unwrap_or_default();
-                let Ok(mut st) = conn.prepare(
-                    "SELECT photo_key, bytes, last_used FROM thumb_cache WHERE (last_used, photo_key) > (?1, ?2)
-                     ORDER BY last_used ASC, photo_key ASC LIMIT 500",
-                ) else {
-                    break;
-                };
-                let Ok(it) = st.query_map(params![lu, k], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
-                }) else {
-                    break;
-                };
-                it.flatten().collect::<Vec<_>>()
-            };
-            if conn_batch.is_empty() {
-                break;
-            }
-            for (key, bytes, lu) in conn_batch {
-                if total <= target {
-                    break 'collect;
-                }
-                total = total.saturating_sub(bytes.max(0) as u64);
-                after = Some((lu, key.clone()));
-                victims.push((key, bytes));
-            }
-        }
-        for (key, _) in &victims {
-            let _ = std::fs::remove_file(self.cache_path(key));
-        }
-        let _ = self.drop_rows(&victims);
+        hit
     }
 
     fn worker(&self) {
@@ -448,10 +312,6 @@ fn warm_volumes(cat: &Catalog) {
     for p in paths {
         let _ = volume_of(std::path::Path::new(&p));
     }
-}
-
-fn io_err(e: rusqlite::Error) -> std::io::Error {
-    std::io::Error::other(e.to_string())
 }
 
 fn jpeg(bytes: Vec<u8>, long_lived: bool) -> Response<Vec<u8>> {
@@ -552,7 +412,7 @@ mod tests {
         assert!(t.resolve_path(1).is_some());
         let first = t.serve(1, Size::S).expect("generate");
         assert!(first.cached && !first.jpeg.is_empty());
-        assert!(t.cache_path("k1").is_file());
+        assert!(t.disk.path_of("k1").is_file());
         // Source goes offline; the old row stamp lets us see the hit refresh it.
         {
             let conn = cat.conn.lock().unwrap();
@@ -574,7 +434,7 @@ mod tests {
     }
 
     fn fake_entry(t: &BirdThumbs, cat: &Catalog, key: &str, bytes: usize, last_used: &str) {
-        let p = t.cache_path(key);
+        let p = t.disk.path_of(key);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, vec![0u8; bytes]).unwrap();
         cat.conn
@@ -602,14 +462,14 @@ mod tests {
             fake_entry(&t, &cat, k, 200, &format!("2026-01-0{}T00:00:00Z", i + 1));
         }
         assert_eq!(total(&cat), 1200);
-        t.evict();
+        t.disk.evict();
         assert!(total(&cat) <= 900);
         assert_eq!(total(&cat), 800); // oldest two gone, minimal deletion
         for k in ["a", "b"] {
-            assert!(!t.cache_path(k).exists(), "{k}");
+            assert!(!t.disk.path_of(k).exists(), "{k}");
         }
         for k in ["c", "d", "e", "f"] {
-            assert!(t.cache_path(k).exists(), "{k}");
+            assert!(t.disk.path_of(k).exists(), "{k}");
         }
     }
 
@@ -618,7 +478,7 @@ mod tests {
         let (_d, cat, t) = setup(CACHE_CAP);
         insert_photo(&cat, 1, "k1", "uuid:gone", "a.nef");
         fake_entry(&t, &cat, "k1", 10, "2026-01-01T00:00:00Z");
-        std::fs::remove_file(t.cache_path("k1")).unwrap();
+        std::fs::remove_file(t.disk.path_of("k1")).unwrap();
         assert_eq!(t.serve(1, Size::S), Err(Code::NotFound));
         assert_eq!(total(&cat), 0);
     }
@@ -630,7 +490,7 @@ mod tests {
         fake_entry(&t, &cat, "b", 50, "2026-01-02T00:00:00Z");
         assert_eq!(t.clear_cache().unwrap(), 150);
         assert_eq!(total(&cat), 0);
-        assert!(!t.cache_path("a").exists() && !t.cache_path("b").exists());
+        assert!(!t.disk.path_of("a").exists() && !t.disk.path_of("b").exists());
     }
 
     #[test]

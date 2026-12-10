@@ -59,7 +59,19 @@ import {
   type VerifiedEntry,
 } from "../api";
 import { formatBytes } from "../ingest";
-import { driveRootOf, formatSpeed, initDrives, isSlow, LIST_SLOW_MBPS, registerRoots, tier, useDrive, within } from "../drives";
+import {
+  driveRootOf,
+  formatSpeed,
+  initDrives,
+  isSlow,
+  LIST_SLOW_MBPS,
+  registerRoots,
+  tier,
+  useDrive,
+  useFolderSpeed,
+  within,
+} from "../drives";
+import { folderCacheState, requestFolderCache, useFolderCache } from "../folderCache";
 import {
   addFavorite,
   isFavorite,
@@ -865,6 +877,7 @@ export function FolderPanel({
               active={node.path === current}
               noKids={children.get(node.path)?.length === 0}
               speed={driveSpeed && depth === 0 && isDrive(node)}
+              cacheMark={depth > 0 && !node.kind}
               movable={movable}
               dragging={draggingFolder === node.path}
               completed={completedFolders.has(normPath(node.path))}
@@ -1428,6 +1441,8 @@ function MenuBtn({
 }
 
 interface RowProps {
+  /** Show the disk-cache mark (folders, not drives or standard places). */
+  cacheMark: boolean;
   node: FolderNode;
   depth: number;
   open: boolean;
@@ -1455,6 +1470,7 @@ const FolderRow = memo(function FolderRow({
   active,
   noKids,
   speed,
+  cacheMark,
   movable,
   dragging,
   completed,
@@ -1473,6 +1489,23 @@ const FolderRow = memo(function FolderRow({
   const Icon = node.kind ? KIND_ICONS[node.kind] : open ? FolderOpen : Folder;
   const name = node.kind && TRANSLATED.has(node.kind) ? t(`folders.${node.kind}`) : node.name;
   const count = node.imageCount > 0 ? `${node.imageCount.toLocaleString()}${node.countCapped ? "+" : ""}` : "";
+  const folderClass = useFolderSpeed(cacheMark ? node.path : null);
+  const slow = folderClass === "slow";
+  const cacheInfo = useFolderCache(slow ? node.path : null);
+  useEffect(() => {
+    if (slow) requestFolderCache(node.path);
+  }, [slow, node.path]);
+  const cacheState = folderCacheState(folderClass, cacheInfo);
+  const cacheTip =
+    cacheState === "fast"
+      ? t("folders.cacheFast")
+      : cacheState === "cached"
+      ? cacheInfo?.total != null
+        ? t("folders.cacheSome", { cached: cacheInfo.cached.toLocaleString(), total: cacheInfo.total.toLocaleString() })
+        : t("folders.cacheSomeNoTotal", { cached: cacheInfo?.cached.toLocaleString() })
+      : cacheState === "uncached"
+        ? t("folders.cacheNone")
+        : null;
   return (
     <div
       role="treeitem"
@@ -1486,7 +1519,7 @@ const FolderRow = memo(function FolderRow({
         dragging && "opacity-45",
       )}
       style={{ paddingLeft: 4 + depth * 14 }}
-      title={node.path}
+      title={cacheTip ? `${node.path}\n${cacheTip}` : node.path}
       onClick={() => onOpen(node.path)}
       onDoubleClick={() => hasKids && onToggle(node)}
       onContextMenu={(e) => {
@@ -1511,7 +1544,13 @@ const FolderRow = memo(function FolderRow({
       >
         <ChevronRight size={13} className={clsx("transition-transform duration-150", open && "rotate-90")} />
       </button>
-      <Icon size={15} strokeWidth={1.75} className="shrink-0" />
+      <Icon
+        size={15}
+        strokeWidth={1.75}
+        // Fast drive: the drive speed dot's blue.
+        color={cacheState === "fast" ? TIER_COLOR.blue : undefined}
+        className={clsx("shrink-0", cacheState === "cached" && "text-lime-400")}
+      />
       <span className={clsx("min-w-0 flex-1 truncate", completed && !active && "text-text-tertiary")}>
         {name}
       </span>

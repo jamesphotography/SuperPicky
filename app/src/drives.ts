@@ -110,14 +110,16 @@ export function initDrives() {
 /** Current state outside React (e.g. to pick how to list a folder). */
 export const getDrive = (root: string): DriveState => stateOf(root);
 
+/** Called when any drive's speed state or the list of drive roots changes. */
+export function subscribeDrives(l: () => void): () => void {
+  listeners.add(l);
+  return () => {
+    listeners.delete(l);
+  };
+}
+
 export function useDrive(root: string): DriveState {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => stateOf(root),
-  );
+  return useSyncExternalStore(subscribeDrives, () => stateOf(root));
 }
 
 /** Thresholds (MB/s): tree listing switches to name-only below 500; staging activates below 100. */
@@ -131,6 +133,7 @@ let knownRoots: FolderNode[] = [];
 
 export function registerRoots(roots: FolderNode[]): void {
   knownRoots = roots;
+  listeners.forEach((l) => l());
 }
 
 /** True when `path` is `dir` itself or lies inside it. */
@@ -145,6 +148,41 @@ export function driveRootOf(path: string, roots: FolderNode[] = knownRoots): Fol
   return roots
     .filter((r) => isDrive(r) && within(path, r.path))
     .sort((a, b) => b.path.length - a.path.length)[0];
+}
+
+/** Grid thumbnails use the disk cache unless the drive measured at least `LIST_SLOW_MBPS`. */
+export const diskCacheForSpeed = (mbps: number | undefined): boolean => mbps === undefined || mbps < LIST_SLOW_MBPS;
+
+/**
+ * Disk cache choice for a folder: by its drive's last measured speed; unmeasured → cache,
+ * except the system disk.
+ * Before the drive roots are known (a folder opened at launch) → no cache, so nothing is
+ * written for a fast drive; `useThumbDiskCache` turns it on once the roots arrive.
+ */
+export function thumbDiskCacheFor(path: string): boolean {
+  const root = driveRootOf(path);
+  if (!root) return false;
+  const mbps = getDrive(root.path).last?.mbps;
+  // Not measured yet: the internal disk is fast; network shares and external drives may not be.
+  return mbps === undefined ? root.kind !== "system" : diskCacheForSpeed(mbps);
+}
+
+export type FolderSpeed = "fast" | "slow" | null;
+
+/** Fast = no disk cache needed; slow = cached; null = drive not known yet. */
+export function folderSpeed(path: string): FolderSpeed {
+  if (!driveRootOf(path)) return null;
+  return thumbDiskCacheFor(path) ? "slow" : "fast";
+}
+
+/** `folderSpeed(path)`, re-rendering when drive roots or speeds arrive. */
+export function useFolderSpeed(path: string | null): FolderSpeed {
+  return useSyncExternalStore(subscribeDrives, () => (path === null ? null : folderSpeed(path)));
+}
+
+/** `thumbDiskCacheFor(path)`, re-rendering when drive roots or speeds arrive. */
+export function useThumbDiskCache(path: string | null): boolean {
+  return useSyncExternalStore(subscribeDrives, () => (path === null ? true : thumbDiskCacheFor(path)));
 }
 
 /** Network shares (until measured otherwise) and drives measured below `mbps`. */
