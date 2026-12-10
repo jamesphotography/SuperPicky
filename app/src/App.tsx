@@ -94,6 +94,7 @@ import { PanoramaDialog } from "./PanoramaDialog";
 import { canStitch } from "./pano";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "./AestheticsDialog";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
+import { viewAfterOpen } from "./openView";
 import { buildTimeKeys, compareEntryIndices, loadSortOrder, saveSortOrder, type SortOrder } from "./sortOrder";
 import { matchesMedia } from "./mediaFilter";
 
@@ -266,11 +267,13 @@ export default function App() {
       try {
         // Counts of the folder being left have grown while it was browsed.
         refreshFolderCache();
+        // Nothing open yet (launch, BV_LOUPE): keep the view that was asked for.
+        const sameFolder = !folderRef.current || folderRef.current.root === path;
         const opened = await openFolder(path, rec, getSettings().showHidden, thumbDiskCacheFor(path));
         setHome(false);
         setStatsOpen(false);
         setCmp(null);
-        setView((v) => (v === "compare" ? "loupe" : v));
+        setView((v) => viewAfterOpen(v, { sameFolder, refresh: !!opts?.refresh }));
         if (opts?.refresh) {
           pendingRestore.current = { gen: opened.generation, pos: opts.keepPos ?? 0 };
           // Old indices point at other photos in the new listing: select nothing
