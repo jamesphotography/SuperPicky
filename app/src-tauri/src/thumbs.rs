@@ -305,6 +305,18 @@ impl Thumbs {
         f.paths.get(idx as usize).cloned()
     }
 
+    /// Every item of `generation` with its listing stamp `(size, mtime ms)`; None once replaced.
+    pub fn items(&self, generation: u64) -> Option<Vec<(PathBuf, u64, u64)>> {
+        let folder = self.folder.read().unwrap();
+        let f = folder.as_ref().filter(|f| f.generation == generation)?;
+        Some(f.paths.iter().zip(&f.stamps).map(|(p, &(size, mtime))| (p.clone(), size, mtime)).collect())
+    }
+
+    /// `generation` is still the open folder.
+    pub fn is_current(&self, generation: u64) -> bool {
+        self.folder.read().unwrap().as_ref().is_some_and(|f| f.generation == generation)
+    }
+
     /// Thumbnails are waiting to be generated.
     pub fn busy(&self) -> bool {
         !self.stack.lock().unwrap().is_empty()
