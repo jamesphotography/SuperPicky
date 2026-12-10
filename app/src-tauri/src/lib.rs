@@ -18,6 +18,8 @@ mod pano;
 mod superpicky_run;
 mod thumbs;
 mod uncached;
+mod video;
+mod video_ffmpeg;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
