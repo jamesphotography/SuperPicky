@@ -11,7 +11,11 @@ import { Field, inputBadCls, inputCls } from "./shared";
 export type PlaceDraft = Omit<Place, "lat" | "lon"> & { lat: number | null; lon: number | null };
 
 export function isCompletePlace(d: PlaceDraft): d is Place {
-  return d.name.trim() !== "" && d.lat !== null && d.lon !== null;
+  return d.name.trim() !== "" && hasCoords(d);
+}
+
+export function hasCoords(d: PlaceDraft): d is Place {
+  return d.lat !== null && d.lon !== null;
 }
 
 const PIN = L.divIcon({
@@ -32,9 +36,11 @@ interface Props {
   onChange: (p: PlaceDraft) => void;
   onBlur?: () => void;
   nameRef?: React.Ref<HTMLInputElement>;
+  /** One-off place: the name may stay empty (then no location name is written). */
+  nameOptional?: boolean;
 }
 
-export function PlaceEditor({ value, onChange, onBlur, nameRef }: Props) {
+export function PlaceEditor({ value, onChange, onBlur, nameRef, nameOptional }: Props) {
   const { t } = useTranslation();
   const boxRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -162,12 +168,13 @@ export function PlaceEditor({ value, onChange, onBlur, nameRef }: Props) {
     move(h.lat, h.lon, true);
   };
 
-  const nameBad = value.name.trim() === "";
+  const nameEmpty = value.name.trim() === "";
+  const nameBad = nameEmpty && !nameOptional;
   const set = (patch: Partial<PlaceDraft>) => onChange({ ...value, ...patch });
 
   return (
     <div className="flex flex-col gap-2.5">
-      <Field label={t("ingest.meta.name")} hint={nameBad ? t("ingest.meta.nameRequired") : undefined}>
+      <Field label={t("ingest.meta.name")} hint={nameBad ? t("ingest.meta.nameRequired") : nameEmpty ? t("ingest.meta.nameOptional") : undefined}>
         <input
           ref={nameRef}
           className={`${inputCls} ${nameBad ? inputBadCls : ""}`}

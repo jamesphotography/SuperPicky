@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { DaySummary } from "../api";
+import { formatCoords } from "./coords";
 import { needsPlace, resolveDayPlace, type DayPlaceChoice } from "./dayPlaces";
 import { NewPlaceDialog, PlaceManager } from "./PlaceManager";
 import { usePlaces, type Place } from "./presets";
@@ -89,7 +90,7 @@ export function DayPlaces({ days, choices, disabled, onChoose, onSubOpen }: Prop
               {d.suggested && <option value="suggested">{t("ingest.meta.suggestedPlace")}</option>}
               {(places.length > 0 || copy) && (
                 <optgroup label={t("ingest.meta.savedPlaces")}>
-                  {copy && <option value={`place:${copy.id}`}>{copy.name}</option>}
+                  {copy && <option value={`place:${copy.id}`}>{copy.name || formatCoords(copy.lat, copy.lon)}</option>}
                   {places.map((p) => (
                     <option key={p.id} value={`place:${p.id}`}>
                       {p.name}

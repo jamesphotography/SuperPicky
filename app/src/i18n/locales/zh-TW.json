@@ -505,6 +505,7 @@
       "copySuffix": " 副本",
       "emptyList": "還沒有內容",
       "nameRequired": "名字不能為空",
+      "nameOptional": "可選，填了會寫入照片的地點名",
       "close": "完成",
       "name": "名字",
       "groupAuthor": "署名與版權",

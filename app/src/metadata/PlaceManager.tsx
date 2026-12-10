@@ -5,7 +5,7 @@ import clsx from "clsx";
 import { DialogShell } from "../FileOpsDialogs";
 import { Button } from "../ui";
 import { formatCoords } from "./coords";
-import { isCompletePlace, PlaceEditor, type PlaceDraft } from "./PlaceEditor";
+import { hasCoords, isCompletePlace, PlaceEditor, type PlaceDraft } from "./PlaceEditor";
 import { deletePlace, savePlace, usePlaces, type Place } from "./presets";
 import { ConfirmDeleteButton, useAutosave, useEscape } from "./shared";
 
@@ -123,12 +123,13 @@ export function NewPlaceDialog({
   const { t } = useTranslation();
   useEscape(onClose);
   const [draft, setDraft] = useState<PlaceDraft>(() => newPlaceDraft());
-  const [save, setSave] = useState(true);
-  const ok = isCompletePlace(draft);
+  // Most per-day places are one-off: not saved by default, and then a name is optional.
+  const [save, setSave] = useState(false);
+  const ok = save ? isCompletePlace(draft) : hasCoords(draft);
   return (
     <DialogShell title={t("ingest.meta.placeNew")} onClose={onClose} widthClass="max-w-xl">
       <div className="max-h-[70vh] overflow-y-auto pr-1">
-        <PlaceEditor value={draft} onChange={setDraft} />
+        <PlaceEditor value={draft} onChange={setDraft} nameOptional={!save} />
       </div>
       <label className="flex cursor-pointer items-center gap-2 text-xs text-text-secondary">
         <input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} />
@@ -142,9 +143,10 @@ export function NewPlaceDialog({
           variant="primary"
           disabled={!ok}
           onClick={() => {
-            if (!isCompletePlace(draft)) return;
-            if (save) savePlace(draft);
-            onUse(draft);
+            if (!hasCoords(draft) || (save && !isCompletePlace(draft))) return;
+            const place: Place = { ...draft, name: draft.name.trim() };
+            if (save) savePlace(place);
+            onUse(place);
           }}
         >
           {t("ingest.meta.useThisPlace")}

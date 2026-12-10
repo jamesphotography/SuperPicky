@@ -531,6 +531,7 @@
       "copySuffix": " copy",
       "emptyList": "Nothing yet",
       "nameRequired": "Name is required",
+      "nameOptional": "Optional; written as the photo's location name",
       "close": "Done",
       "name": "Name",
       "groupAuthor": "Author & copyright",
