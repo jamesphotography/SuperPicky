@@ -76,7 +76,7 @@ import { all, contextPick, EMPTY, extendTo, onlyActive, prune, range, restorePos
 import type { PickMods } from "./Grid";
 import { RecentList, Welcome } from "./Welcome";
 import { StatsPage } from "./stats/StatsPage";
-import { driveRootOf, thumbDiskCacheFor, useDrive, within } from "./drives";
+import { thumbDiskCacheFor, useThumbDiskCache, within } from "./drives";
 import { ThumbCacheSettings } from "./ThumbCacheSettings";
 import { formatBytes, filterSendableIndices, initEditors, sendTo, useBatches, useSendProgress } from "./sendto";
 import { EditorMenuList, SendContextMenu } from "./SendMenu";
@@ -98,10 +98,10 @@ const IS_MAC = navigator.userAgent.includes("Mac");
 export default function App() {
   const [folder, setFolder] = useState<Opened | null>(null);
   // The open folder's drive speed can arrive after opening: switch its disk cache to match.
-  const folderDrive = useDrive(folder ? (driveRootOf(folder.root)?.path ?? "") : "");
+  const folderDiskCache = useThumbDiskCache(folder?.root ?? null);
   useEffect(() => {
-    if (folder) void setThumbDiskCache(folder.generation, thumbDiskCacheFor(folder.root));
-  }, [folder, folderDrive]);
+    if (folder) void setThumbDiskCache(folder.generation, folderDiskCache);
+  }, [folder, folderDiskCache]);
   // Once per launch: drop grid thumbnails on disk not viewed for the chosen number of days.
   useEffect(() => {
     const days = getSettings().thumbCacheMaxDays;

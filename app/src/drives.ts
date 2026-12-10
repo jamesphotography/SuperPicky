@@ -110,14 +110,16 @@ export function initDrives() {
 /** Current state outside React (e.g. to pick how to list a folder). */
 export const getDrive = (root: string): DriveState => stateOf(root);
 
+/** Called when any drive's speed state or the list of drive roots changes. */
+export function subscribeDrives(l: () => void): () => void {
+  listeners.add(l);
+  return () => {
+    listeners.delete(l);
+  };
+}
+
 export function useDrive(root: string): DriveState {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => stateOf(root),
-  );
+  return useSyncExternalStore(subscribeDrives, () => stateOf(root));
 }
 
 /** Thresholds (MB/s): tree listing switches to name-only below 500; staging activates below 100. */
@@ -131,6 +133,7 @@ let knownRoots: FolderNode[] = [];
 
 export function registerRoots(roots: FolderNode[]): void {
   knownRoots = roots;
+  listeners.forEach((l) => l());
 }
 
 /** True when `path` is `dir` itself or lies inside it. */
@@ -154,6 +157,11 @@ export const diskCacheForSpeed = (mbps: number | undefined): boolean => mbps ===
 export function thumbDiskCacheFor(path: string): boolean {
   const root = driveRootOf(path);
   return diskCacheForSpeed(root ? getDrive(root.path).last?.mbps : undefined);
+}
+
+/** `thumbDiskCacheFor(path)`, re-rendering when drive roots or speeds arrive. */
+export function useThumbDiskCache(path: string | null): boolean {
+  return useSyncExternalStore(subscribeDrives, () => (path === null ? true : thumbDiskCacheFor(path)));
 }
 
 /** Network shares (until measured otherwise) and drives measured below `mbps`. */

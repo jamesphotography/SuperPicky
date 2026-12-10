@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { diskCacheForSpeed, registerRoots, thumbDiskCacheFor } from "./drives";
+import { diskCacheForSpeed, registerRoots, subscribeDrives, thumbDiskCacheFor } from "./drives";
 import type { FolderNode } from "./api";
 
 const node = (path: string, kind: FolderNode["kind"]): FolderNode => ({
@@ -29,4 +29,14 @@ test("unmeasured drives and unknown paths use the disk cache", () => {
   expect(thumbDiskCacheFor("/Volumes/HDD")).toBe(true);
   registerRoots([]);
   expect(thumbDiskCacheFor("/anywhere")).toBe(true);
+});
+
+test("registering drive roots notifies subscribers", () => {
+  let calls = 0;
+  const off = subscribeDrives(() => calls++);
+  registerRoots([node("/Volumes/NAS", "network")]);
+  expect(calls).toBe(1);
+  off();
+  registerRoots([]);
+  expect(calls).toBe(1);
 });
