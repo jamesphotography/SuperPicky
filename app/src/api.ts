@@ -432,6 +432,36 @@ export interface DaySummary {
   suggested: [number, number] | null;
 }
 
+export interface ContactInfo {
+  email?: string | null;
+  url?: string | null;
+  phone?: string | null;
+  city?: string | null;
+  country?: string | null;
+}
+
+export interface MetaUpdate {
+  creator?: string | null;
+  credit?: string | null;
+  /** May contain `{year}`. */
+  rights?: string | null;
+  webStatement?: string | null;
+  usageTerms?: string | null;
+  contact?: ContactInfo;
+  keywords?: string[];
+}
+
+export interface PlaceUpdate {
+  lat: number;
+  lon: number;
+  alt?: number | null;
+  location?: string | null;
+  city?: string | null;
+  state?: string | null;
+  country?: string | null;
+  countryCode?: string | null;
+}
+
 export interface IngestOptions {
   destRoot: string;
   backupRoot: string | null;
@@ -444,6 +474,9 @@ export interface IngestOptions {
   skipExisting: boolean;
   verifyPhotos: boolean;
   verifyVideos: boolean;
+  meta?: MetaUpdate | null;
+  /** Keyed by YYYY-MM-DD; applied only to photos without GPS. */
+  places?: Record<string, PlaceUpdate>;
 }
 
 export interface IngestProgress {
@@ -464,6 +497,10 @@ export interface IngestReport {
   cancelled: boolean;
   verifiedSafeToFormat: boolean;
   destRoot: string;
+  metaWritten: number;
+  metaFailed: [string, string][];
+  gpsWritten: number;
+  gpsUnknown: number;
 }
 
 export const ingestCards = () => invoke<CardInfo[]>("ingest_cards");

@@ -6,6 +6,7 @@ mod fileops;
 mod focus;
 mod folders;
 mod ingest;
+mod ingest_meta;
 mod marks;
 mod previews;
 mod scanner;
