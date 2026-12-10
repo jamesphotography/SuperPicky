@@ -1,7 +1,7 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-10（导卡元数据预设（路线图 ④）用户实测通过，分支 `feat/ingest-metadata`；鸟类统计（含按鸟种确认改版）用户试用通过，`feat/bird-stats` 已合并到 main；鸟类统计试用反馈修改：扫描提示、原片删除排除、鸟裁剪缩略图、未识别页签、看大图、≤1 星免审、同种 ≥90% 自动确认；鸟类统计第一版完成，分支 `feat/bird-stats`，待用户试用；接片插件第一版完成；批次 1 SuperPicky 接入 `5caf8a1`；批次 2 按拍摄时间排序 + 外部 XMP 自动重读、批次 3 视频进网格、Q-ReAlign 美学打分、旋转竖拍单张视图修复已一并提交）
+> 最后更新：2026-12-10（CR3/RAF EXIF（路线图 ⑤）用户试用通过并合并到 main；导卡元数据预设（④）已合并到 main；**下一步：⑥ 缩略图磁盘缓存 + SQLite，开工前先问用户缓存范围**；导卡元数据预设（路线图 ④）用户实测通过，分支 `feat/ingest-metadata`；鸟类统计（含按鸟种确认改版）用户试用通过，`feat/bird-stats` 已合并到 main；鸟类统计试用反馈修改：扫描提示、原片删除排除、鸟裁剪缩略图、未识别页签、看大图、≤1 星免审、同种 ≥90% 自动确认；鸟类统计第一版完成，分支 `feat/bird-stats`，待用户试用；接片插件第一版完成；批次 1 SuperPicky 接入 `5caf8a1`；批次 2 按拍摄时间排序 + 外部 XMP 自动重读、批次 3 视频进网格、Q-ReAlign 美学打分、旋转竖拍单张视图修复已一并提交）
 
 ---
 
@@ -309,13 +309,18 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
   - 用户决定：打开接片面板**不**自动跑快速预览。
   - 未做：整分支最终审查（SDD 收尾）；「接片并保存」在界面里的保存→刷新→选中流程待用户实测反馈。
   - 开发用：`BV_PANO=1|preview` 启动即全选并打开接片面板（`preview` 自动跑快速预览）。
-- **导卡元数据预设（路线图 ④，2026-12-10 用户实测通过，分支 `feat/ingest-metadata`，未合并）**：设计 `docs/superpowers/specs/2026-12-10-ingest-metadata-preset-design.md`，计划 `docs/superpowers/plans/2026-12-10-ingest-metadata-preset.md`。按用户决定只做元数据，**不做重命名模板**。
+- **CR3 / RAF 的 EXIF（路线图 ⑤，2026-12-10，用户试用通过，已合并到 main）**：方案 `docs/superpowers/plans/2026-12-09-m2c.md` 任务 4。
+  - CR3：`cr3::walk` 顺带记下 `moov/uuid(85c0b687-…)` 里的 `CMT1/2/4`（每个是独立 TIFF，≤1 MiB），交给 `tiff::Walker::run_ifd_at(base, Ifd::Main|Exif|Gps)`，复用现有 EXIF/GPS 解析。RAF：`raf::exif_tiff_offset` 在内嵌 JPEG 前 64 KiB 找 APP1 Exif，再 `run_at`。
+  - 连带效果：CR3/RAF 现在也有 EXIF 方向（竖拍缩略图会转正，手头无竖拍样片，未实测）；导卡按日期分组、GPS 统计、按拍摄时间排序对佳能/富士也改用真实拍摄时间。
+  - 测试：`tests/samples.rs` 加 `canon_r5_exif_meta`、`fuji_xh2s_exif_meta`（期望值来自 exiftool）；`tests/malformed_meta.rs` 6 个坏输入/对照用例。`cargo test --workspace` 全过。
+- **导卡元数据预设（路线图 ④，2026-12-10 用户实测通过，已合并到 main）**：设计 `docs/superpowers/specs/2026-12-10-ingest-metadata-preset-design.md`，计划 `docs/superpowers/plans/2026-12-10-ingest-metadata-preset.md`。按用户决定只做元数据，**不做重命名模板**。
   - 导卡对话框「元数据」区：预设（署名、版权、联系方式、关键词）+ 按拍摄日期给缺 GPS 的照片选地点（常用地点 / 照片里的建议位置 / 新建）。地点编辑器：Leaflet + OSM 地图点选、粘贴坐标、Nominatim 搜索，`locate_point` 离线补国家/州。
   - 写入：校验拷贝之后，RAW 写/合并 `.xmp` 旁车，JPG 嵌入 APP1；卡上原件不动。照片自带 GPS 的不覆盖。
   - 试用反馈修改：每次扫描卡后各日期地点清空（不沿用上一张卡）；编辑过的常用地点按 id 取最新值；**一次性地点只要坐标即可，名称可空**（「保存为常用地点」默认不勾，勾上才必须起名；名称空时不写 IPTC Location）。
   - 端到端：`samples/ingest-e2e/`（6 张 Z9 NEF 副本，三天：无 GPS / 有 GPS / 无 GPS），两轮导入后 XMP 字段正确、源文件 shasum 不变、主备份逐字节一致；用户在 Lightroom 中检查通过。关键词写入未在真实导入里验证（试用时预设未填关键词，单元测试覆盖）。
-  - 待办：拖文件夹到导卡对话框当手动来源（用户提出，选文件夹窗口进不了隐藏目录时很不方便）。
-- **按路线图后续顺序**（见 [docs/superpowers/plans/2026-12-09-roadmap.md](superpowers/plans/2026-12-09-roadmap.md)）：~~④ 导卡元数据预设~~（已完成，重命名模板不做）→ ⑤ CR3/RAF EXIF（`2026-12-09-m2c.md` 任务 4）→ ⑥ 缩略图磁盘缓存 + SQLite。
+  - 拖文件夹到导卡对话框当来源：试做后用户决定放弃（需在 macOS 原生层替换 WryWebView 的拖放方法，因 `dragDropEnabled: false` 保护内部 HTML5 拖拽）。选文件夹窗口可用 ⌘⇧G 输入路径。
+- **下一步（新会话从这里接）：路线图 ⑥ 缩略图磁盘缓存 + SQLite**（Design.md §5）。开工前**先问用户**：只缓存浏览过的文件夹，还是也支持对指定目录在后台预热？问完按 superpowers 流程写 spec → plan → 实现。之后是视频封面帧（排在 ⑥ 之后，见下）。main 比 origin 超前若干提交，**未推送**（用户没要求推送）。
+- **按路线图后续顺序**（见 [docs/superpowers/plans/2026-12-09-roadmap.md](superpowers/plans/2026-12-09-roadmap.md)）：~~④ 导卡元数据预设~~（已完成，重命名模板不做）→ ~~⑤ CR3/RAF EXIF~~（已完成）→ ⑥ 缩略图磁盘缓存 + SQLite。
 - **后续（M2-C）**：XnView 式可切换布局。（视频占位图标 + 双击系统播放器打开已在批次 3 完成。）
 - **视频封面帧（用户 2026-12-10 同意，排在 ⑥ 磁盘缓存之后）**：取 1 秒处一帧（短于 1 秒取中间），不取第一帧/随机帧；macOS AVFoundation（MOV/MP4/M4V），MTS/NEV 在装了 ffmpeg 时用 ffmpeg，否则保留占位图；走慢速队列，结果进磁盘缓存；只读视频文件。
 
@@ -323,7 +328,7 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
 
 其他候选：
 1. **磁盘缓存 + SQLite**：缩略图落盘，再次打开同一文件夹（尤其大文件夹、网络盘）直接出图。**等两台 NAS 的测速数字出来再决定。**
-2. **CR3 / RAF 的 EXIF**：信息面板现在显示 —。
+2. ~~**CR3 / RAF 的 EXIF**~~：已完成（2026-12-10）。
 3. ~~对比视图的 ↑/↓ 分工、快捷键栏、最近文件夹的反馈~~：用户确认没问题。
 
 开发用环境变量汇总：`BV_OPEN=目录`、`BV_RECURSIVE=1`、`BV_BENCH=1`（打印网格滚动和单张翻页计时）、`BV_LOUPE=fit|full`、`BV_COMPARE=1`（启动即进入对应视图，截图用；osascript 没有发按键的权限）。截图：`screencapture -x -o -l<窗口号>`，窗口号用 CGWindowList 按 PID 查（不要截整屏）。注意：用 `BV_OPEN` 启动也会写入用户的"最近打开"列表。
@@ -331,7 +336,7 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
 ## 以后再做
 
 - 单张视图：放大倍率选择（1:2、2:1 等）、滚轮缩放、富士/奥巴 100% 用 LibRaw 解码（决定 4）。
-- M1：磁盘缓存 + SQLite、CR3/RAF 的 EXIF、目录树里的收藏夹和存储卡区块、对比视图（C）、XnView 式布局、相机机内评分（NEF 内嵌 XMP 的 Rating）。
+- M1：磁盘缓存 + SQLite、目录树里的收藏夹和存储卡区块、对比视图（C）、XnView 式布局、相机机内评分（NEF 内嵌 XMP 的 Rating）。
 - 按拍摄时间排序的已知偏差：当前用 `Entry.mtime` 实现零额外 IO 排序，若原片曾被外部软件改写导致 mtime 变化，排序会随之变化（改 XMP 不影响）；后续磁盘缓存建立后可按 EXIF `DateTimeOriginal` 精排。
 - M0 第 3 步剩余压力测试：
   1. 冷缓存 / 慢存储（读卡器，或请用户 `sudo purge` 后测）。

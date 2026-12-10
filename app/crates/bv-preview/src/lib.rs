@@ -104,8 +104,8 @@ impl EmbeddedJpeg {
     }
 }
 
-/// Shooting data from EXIF, for the info panel. Every field is optional:
-/// CR3 and RAF keep EXIF elsewhere and are not read yet.
+/// Shooting data from EXIF, for the info panel. Every field is optional.
+/// CR3 reads it from the `CMT1`/`CMT2`/`CMT4` boxes, RAF from the embedded JPEG's EXIF.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Meta {
     pub make: Option<String>,
@@ -181,9 +181,29 @@ fn inspect(src: &Source) -> Result<PreviewInfo> {
     let mut orientation = None;
     let mut meta = Meta::default();
     let (format, candidates) = if head.starts_with(raf::MAGIC) {
+        // Shooting data lives in the embedded JPEG's EXIF; its candidates are ignored.
+        if let Some(base) = raf::exif_tiff_offset(src) {
+            let mut w = tiff::Walker::new(src);
+            w.run_at(base);
+            orientation = w.orientation;
+            meta = w.meta;
+        }
         (Format::Raf, raf::candidates(src))
     } else if cr3::sniff(head) {
-        (Format::Cr3, cr3::candidates(src))
+        let (candidates, cmt) = cr3::walk(src);
+        let mut w = tiff::Walker::new(src);
+        for c in cmt {
+            let ifd = match c.n {
+                1 => tiff::Ifd::Main,
+                2 => tiff::Ifd::Exif,
+                4 => tiff::Ifd::Gps,
+                _ => continue,
+            };
+            w.run_ifd_at(c.tiff, ifd);
+        }
+        orientation = w.orientation;
+        meta = w.meta;
+        (Format::Cr3, candidates)
     } else if tiff::sniff(head) {
         let mut w = tiff::Walker::new(src);
         w.run();

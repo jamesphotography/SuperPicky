@@ -98,6 +98,14 @@ enum Kind {
     OlympusCameraSettings,
 }
 
+/// The kind of the first IFD of a standalone TIFF, for [`Walker::run_ifd_at`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ifd {
+    Main,
+    Exif,
+    Gps,
+}
+
 struct Entry {
     tag: u16,
     typ: u16,
@@ -154,6 +162,22 @@ impl<'a> Walker<'a> {
         let space = Space { base, endian };
         let first = endian.u32(&hdr[4..]) as u64;
         self.walk(space, first, Kind::Main);
+    }
+
+    /// Walks a standalone TIFF at `base` whose first IFD is of the given kind: Canon CR3 keeps
+    /// IFD0, the Exif IFD and the GPS IFD as separate TIFFs (`CMT1`, `CMT2`, `CMT4`).
+    pub fn run_ifd_at(&mut self, base: u64, ifd: Ifd) {
+        let mut hdr = [0u8; 8];
+        if self.src.read_at(base, &mut hdr).is_err() {
+            return;
+        }
+        let Some(endian) = Endian::from_marker(&hdr) else { return };
+        let kind = match ifd {
+            Ifd::Main => Kind::Main,
+            Ifd::Exif => Kind::Exif,
+            Ifd::Gps => Kind::Gps,
+        };
+        self.walk(Space { base, endian }, endian.u32(&hdr[4..]) as u64, kind);
     }
 
     fn walk(&mut self, space: Space, rel_off: u64, kind: Kind) {
