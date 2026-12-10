@@ -118,6 +118,9 @@ export const thumbUrl = (generation: number, idx: number, attempt: number) => {
   return convertFileSrc(`${generation}-${idx}`, "thumb") + (qs ? `?${qs}` : "");
 };
 
+/** A video's 12-frame skim strip: `thumb://localhost/<generation>-<idx>-strip`. */
+export const stripUrl = (generation: number, idx: number) => convertFileSrc(`${generation}-${idx}-strip`, "thumb");
+
 export const folderRoots = (showHidden: boolean) => invoke<FolderNode[]>("folder_roots", { showHidden });
 export const listFolders = (path: string, showHidden: boolean, light: boolean) =>
   invoke<FolderNode[]>("list_folders", { path, showHidden, light });

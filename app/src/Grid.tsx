@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Check, Crown, Feather, Film, Flag as FlagIcon, X } from "lucide-react";
 import clsx from "clsx";
-import { Entry, imageVersion, setVisible, thumbUrl, type AestheticsRecord, type SuperPickyRecord } from "./api";
+import { Entry, imageVersion, setVisible, stripUrl, thumbUrl, type AestheticsRecord, type SuperPickyRecord } from "./api";
+import { isStrip, SKIM_FRAMES, skimFrame, stripPosition } from "./skim";
 import { getMark, type Mark } from "./marks";
 import { pickModsOf, type PickMods } from "./selection";
 import { DRAG_MIME } from "./panels/FolderPanel";
@@ -215,6 +216,73 @@ export function ThumbImage({ generation, idx, onLoaded }: { generation: number; 
   );
 }
 
+/**
+ * A video's poster; while the pointer moves across it, the frame under the
+ * pointer from its 12-frame strip (fetched once, on first hover).
+ */
+function VideoSkim({ generation, idx, onLoaded }: { generation: number; idx: number; onLoaded?: (idx: number) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(false);
+  const [skim, setSkim] = useState<{ frame: number; l: number; t: number; w: number; h: number } | null>(null);
+  const requested = useRef(false);
+  useEffect(() => {
+    requested.current = false;
+    setReady(false);
+    setSkim(null);
+  }, [generation, idx]);
+  const request = () => {
+    if (requested.current) return;
+    requested.current = true;
+    const im = new Image();
+    im.onload = () => {
+      if (isStrip(im.naturalWidth, im.naturalHeight)) setReady(true);
+    };
+    im.onerror = () => {
+      requested.current = false; // cancelled or stale: try again on the next hover
+    };
+    im.src = stripUrl(generation, idx);
+  };
+  const move = (e: React.MouseEvent) => {
+    const img = box.current?.querySelector("img");
+    if (!img || !img.classList.contains("loaded")) return;
+    const r = img.getBoundingClientRect();
+    const frame = skimFrame(e.clientX - r.left, r.width);
+    setSkim((s) =>
+      s?.frame === frame ? s : { frame, l: img.offsetLeft, t: img.offsetTop, w: img.offsetWidth, h: img.offsetHeight },
+    );
+  };
+  return (
+    <div
+      ref={box}
+      className="grid-image relative"
+      onMouseEnter={(e) => {
+        request();
+        move(e);
+      }}
+      onMouseMove={move}
+      onMouseLeave={() => setSkim(null)}
+    >
+      <ThumbImage generation={generation} idx={idx} onLoaded={onLoaded} />
+      {ready && skim && (
+        <div
+          className="pointer-events-none absolute overflow-hidden rounded-[2px]"
+          style={{
+            left: skim.l,
+            top: skim.t,
+            width: skim.w,
+            height: skim.h,
+            backgroundImage: `url("${stripUrl(generation, idx)}")`,
+            backgroundSize: `${SKIM_FRAMES * 100}% 100%`,
+            backgroundPosition: stripPosition(skim.frame),
+          }}
+        >
+          <div className="absolute bottom-0 left-0 h-0.5 bg-accent" style={{ width: `${((skim.frame + 1) / SKIM_FRAMES) * 100}%` }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Round tick in the corner of a photo that is part of a multi-selection. */
 export function SelectTick({ small = false }: { small?: boolean }) {
   return (
@@ -248,9 +316,13 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
         }}
         onDoubleClick={(e) => !e.metaKey && !e.ctrlKey && !e.shiftKey && onOpen(idx)}
       >
-        <div className="grid-image">
-          <ThumbImage generation={generation} idx={idx} onLoaded={onLoaded} />
-        </div>
+        {entry.isVideo ? (
+          <VideoSkim generation={generation} idx={idx} onLoaded={onLoaded} />
+        ) : (
+          <div className="grid-image">
+            <ThumbImage generation={generation} idx={idx} onLoaded={onLoaded} />
+          </div>
+        )}
         {checked && <SelectTick />}
         {entry.isVideo && (
           <span

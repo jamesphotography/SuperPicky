@@ -34,12 +34,22 @@ const QUALITY: i32 = 80;
 const CACHE_BYTES: usize = 512 << 20;
 pub const DISK_CAP: u64 = 5 << 30;
 const DISK_WORKERS: usize = 2;
+/// Video frames come from AVFoundation/ffmpeg: slow, so on their own threads.
+const VIDEO_WORKERS: usize = 2;
 
 /// Shown for files that have no usable preview. A real image, so the front
 /// end can tell it apart from a cancelled request (which errors).
 const NO_PREVIEW_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200" viewBox="0 0 300 200"><rect width="300" height="200" fill="#2a2a2a"/><text x="150" y="105" fill="#888" font-family="sans-serif" font-size="18" text-anchor="middle">no preview</text></svg>"##;
 
-type Key = (u64, u32);
+/// What a `thumb://` request asks for: the grid thumbnail (a video's poster)
+/// or a video's 12-frame skim strip (`/<gen>-<idx>-strip`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Thumb,
+    Strip,
+}
+
+type Key = (u64, u32, Kind);
 
 struct Job {
     key: Key,
@@ -106,6 +116,8 @@ pub struct Thumbs {
     disk: OnceLock<DiskCache>,
     disk_stack: Mutex<Vec<Job>>,
     disk_ready: Condvar,
+    video_stack: Mutex<Vec<Job>>,
+    video_ready: Condvar,
     cache: Mutex<Cache>,
     stats: Mutex<Stats>,
 }
@@ -122,6 +134,8 @@ impl Thumbs {
             disk: OnceLock::new(),
             disk_stack: Mutex::new(Vec::new()),
             disk_ready: Condvar::new(),
+            video_stack: Mutex::new(Vec::new()),
+            video_ready: Condvar::new(),
             cache: Mutex::new(Cache { lru: LruCache::unbounded(), bytes: 0 }),
             stats: Mutex::new(Stats::default()),
         })
@@ -133,7 +147,7 @@ impl Thumbs {
 
     pub fn invalidate(&self, generation: u64, idx: u32) {
         let mut c = self.cache.lock().unwrap();
-        if let Some(old) = c.lru.pop(&(generation, idx)) {
+        if let Some(old) = c.lru.pop(&(generation, idx, Kind::Thumb)) {
             c.bytes = c.bytes.saturating_sub(old.len());
         }
     }
@@ -153,6 +167,13 @@ impl Thumbs {
                 .name(format!("thumb-disk-{i}"))
                 .spawn(move || me.disk_worker())
                 .expect("spawn thumbnail disk worker");
+        }
+        for i in 0..VIDEO_WORKERS {
+            let me = Arc::clone(self);
+            std::thread::Builder::new()
+                .name(format!("thumb-video-{i}"))
+                .spawn(move || me.video_worker())
+                .expect("spawn video frame worker");
         }
         self.stats.lock().unwrap().workers = n;
         n
@@ -234,11 +255,20 @@ impl Thumbs {
     }
 
     /// Disk cache key of a grid item with the given orientation override.
-    fn disk_key(&self, (generation, idx): Key, orientation: Option<u16>) -> Option<String> {
+    fn disk_key(&self, (generation, idx, kind): Key, orientation: Option<u16>) -> Option<String> {
         let folder = self.folder.read().unwrap();
         let f = folder.as_ref().filter(|f| f.generation == generation)?;
         let (size, mtime) = *f.stamps.get(idx as usize)?;
-        grid_key(f.paths.get(idx as usize)?, size, mtime, orientation)
+        let k = grid_key(f.paths.get(idx as usize)?, size, mtime, orientation)?;
+        Some(match kind {
+            Kind::Thumb => k,
+            Kind::Strip => k + "\0strip",
+        })
+    }
+
+    /// Goes to the video queue: a strip, or a video's poster.
+    fn is_video_job(&self, (generation, idx, kind): Key) -> bool {
+        kind == Kind::Strip || self.path(generation, idx).is_some_and(|p| crate::scanner::is_video_path(&p))
     }
 
     /// Installs a new folder listing and returns its generation.
@@ -307,8 +337,13 @@ impl Thumbs {
     }
 
     fn push_generate(&self, job: Job) {
-        self.stack.lock().unwrap().push(job);
-        self.ready.notify_one();
+        if self.is_video_job(job.key) {
+            self.video_stack.lock().unwrap().push(job);
+            self.video_ready.notify_one();
+        } else {
+            self.stack.lock().unwrap().push(job);
+            self.ready.notify_one();
+        }
     }
 
     fn disk_worker(&self) {
@@ -381,7 +416,7 @@ impl Thumbs {
     /// The item's path if `key` is from the current folder and still wanted;
     /// otherwise the response that ends the request (410 stale, 503 cancelled).
     fn check_current(&self, key: Key) -> Result<PathBuf, Response<Vec<u8>>> {
-        let (generation, idx) = key;
+        let (generation, idx, _) = key;
         let path = {
             let folder = self.folder.read().unwrap();
             match folder.as_ref() {
@@ -400,6 +435,32 @@ impl Thumbs {
         Ok(path)
     }
 
+    fn video_worker(&self) {
+        loop {
+            let job = {
+                let mut stack = self.video_stack.lock().unwrap();
+                loop {
+                    if let Some(j) = pop_video(&mut stack, |j: &Job| j.key.2 == Kind::Strip) {
+                        break j;
+                    }
+                    stack = self.video_ready.wait(stack).unwrap();
+                }
+            };
+            self.answer(job);
+        }
+    }
+
+    fn answer(&self, Job { key, responder }: Job) {
+        let resp = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run(key))) {
+            Ok(r) => r,
+            Err(_) => {
+                self.stats.lock().unwrap().failed += 1;
+                no_preview()
+            }
+        };
+        responder.respond(resp);
+    }
+
     fn worker(&self) {
         loop {
             let job = {
@@ -411,24 +472,19 @@ impl Thumbs {
                     stack = self.ready.wait(stack).unwrap();
                 }
             };
-            let Job { key, responder } = job;
-            let resp = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run(key))) {
-                Ok(r) => r,
-                Err(_) => {
-                    self.stats.lock().unwrap().failed += 1;
-                    no_preview()
-                }
-            };
-            responder.respond(resp);
+            self.answer(job);
         }
     }
 
     fn run(&self, key: Key) -> Response<Vec<u8>> {
-        let (generation, idx) = key;
+        let (generation, idx, kind) = key;
         let path = match self.check_current(key) {
             Ok(p) => p,
             Err(r) => return r,
         };
+        if kind == Kind::Strip && !crate::scanner::is_video_path(&path) {
+            return status(StatusCode::BAD_REQUEST);
+        }
         // Another worker may have finished the same key meanwhile (a retry
         // racing the original request).
         if let Some(bytes) = self.cache.lock().unwrap().lru.get(&key).cloned() {
@@ -445,7 +501,14 @@ impl Thumbs {
             return jpeg(bytes);
         }
         let t = Instant::now();
-        match make_item(&path, ori_override) {
+        let item = match kind {
+            Kind::Thumb => make_item(&path, ori_override),
+            Kind::Strip => match crate::video::strip(&path) {
+                Some(bytes) => MakeItem::Jpeg(bytes),
+                None => MakeItem::Svg(video_placeholder_svg(&path)),
+            },
+        };
+        match item {
             MakeItem::Jpeg(bytes) => {
                 let ms = t.elapsed().as_secs_f64() * 1000.0;
                 {
@@ -457,7 +520,8 @@ impl Thumbs {
                 if let Some(disk) = self.disk_for(generation)
                     && let Some(k) = self.disk_key(key, ori_override)
                 {
-                    let folder = path.parent().map(|d| d.to_string_lossy().into_owned());
+                    // Strips are extra files, not folder items: kept out of the tree's counts.
+                    let folder = (kind == Kind::Thumb).then(|| path.parent().map(|d| d.to_string_lossy().into_owned())).flatten();
                     disk.put_grouped(&k, folder.as_deref(), &bytes);
                 }
                 jpeg(bytes)
@@ -531,7 +595,10 @@ enum MakeItem {
 
 fn make_item(path: &Path, orientation_override: Option<u16>) -> MakeItem {
     if crate::scanner::is_video_path(path) {
-        return MakeItem::Svg(video_placeholder_svg(path));
+        return match crate::video::poster(path) {
+            Some(bytes) => MakeItem::Jpeg(bytes),
+            None => MakeItem::Svg(video_placeholder_svg(path)),
+        };
     }
     match make(path, orientation_override) {
         Some(bytes) => MakeItem::Jpeg(bytes),
@@ -553,10 +620,26 @@ pub(crate) fn make_sized(path: &Path, long_edge: u32, orientation_override: Opti
     Some(th.jpeg)
 }
 
-/// `/<generation>-<index>` → key.
+/// Next video job: the newest poster if any (posters are what an empty cell
+/// waits for), else the newest strip.
+fn pop_video<T>(jobs: &mut Vec<T>, is_strip: impl Fn(&T) -> bool) -> Option<T> {
+    match jobs.iter().rposition(|j| !is_strip(j)) {
+        Some(i) => Some(jobs.remove(i)),
+        None => jobs.pop(),
+    }
+}
+
+/// `/<generation>-<index>` → thumbnail key; `/<generation>-<index>-strip` → strip key.
 fn parse_key(path: &str) -> Option<Key> {
-    let (g, i) = path.trim_start_matches('/').split_once('-')?;
-    Some((g.parse().ok()?, i.parse().ok()?))
+    let mut parts = path.trim_start_matches('/').split('-');
+    let g = parts.next()?.parse().ok()?;
+    let i = parts.next()?.parse().ok()?;
+    let kind = match parts.next() {
+        None => Kind::Thumb,
+        Some("strip") => Kind::Strip,
+        Some(_) => return None,
+    };
+    parts.next().is_none().then_some((g, i, kind))
 }
 
 fn jpeg(bytes: Vec<u8>) -> Response<Vec<u8>> {
@@ -629,7 +712,7 @@ mod tests {
         let d = TempDir::new("thumb-mtime0");
         let (size, _) = stamp(&nef);
         let (t, _m, g) = with_disk(d.path(), vec![nef], vec![(size, 0)], true);
-        assert_eq!(t.run((g, 0)).status(), StatusCode::OK);
+        assert_eq!(t.run((g, 0, Kind::Thumb)).status(), StatusCode::OK);
         assert_eq!(t.disk_bytes(), 0);
     }
 
@@ -642,13 +725,13 @@ mod tests {
         let d = TempDir::new("thumb-disk");
         let st = stamp(&nef);
         let (t, _m, g) = with_disk(d.path(), vec![nef.clone()], vec![st], true);
-        assert!(matches!(t.disk_lookup((g, 0)), DiskOutcome::Miss));
-        let first = t.run((g, 0));
+        assert!(matches!(t.disk_lookup((g, 0, Kind::Thumb)), DiskOutcome::Miss));
+        let first = t.run((g, 0, Kind::Thumb));
         assert_eq!(first.status(), StatusCode::OK);
         assert!(t.disk_bytes() > 0);
         // A fresh process: empty memory, same cache folder.
         let (t2, _m2, g2) = with_disk(d.path(), vec![nef], vec![st], true);
-        match t2.disk_lookup((g2, 0)) {
+        match t2.disk_lookup((g2, 0, Kind::Thumb)) {
             DiskOutcome::Hit(r) => assert_eq!(r.body(), first.body()),
             _ => panic!("expected a disk hit"),
         }
@@ -661,12 +744,12 @@ mod tests {
         let d = TempDir::new("thumb-off");
         let st = stamp(&nef);
         let (t, _m, g) = with_disk(d.path(), vec![nef], vec![st], false);
-        assert_eq!(t.run((g, 0)).status(), StatusCode::OK);
+        assert_eq!(t.run((g, 0, Kind::Thumb)).status(), StatusCode::OK);
         assert_eq!(t.disk_bytes(), 0);
         // Enabling it later (drive measured slow) starts caching.
         t.set_disk_enabled(g, true);
         t.invalidate(g, 0);
-        assert_eq!(t.run((g, 0)).status(), StatusCode::OK);
+        assert_eq!(t.run((g, 0, Kind::Thumb)).status(), StatusCode::OK);
         assert!(t.disk_bytes() > 0);
     }
 
@@ -676,7 +759,7 @@ mod tests {
         let d = TempDir::new("thumb-rot");
         let st = stamp(&nef);
         let (t, _m, g) = with_disk(&d.path().join("c"), vec![nef.clone()], vec![st], true);
-        assert_eq!(t.run((g, 0)).status(), StatusCode::OK);
+        assert_eq!(t.run((g, 0, Kind::Thumb)).status(), StatusCode::OK);
         // Same file, now with a sidecar that rotates it.
         let xmp = d.path().join("rot.xmp");
         std::fs::write(
@@ -691,7 +774,7 @@ mod tests {
         marks.set_folder(g2, vec![nef], vec![Some(xmp)]);
         marks.load(g2).unwrap();
         assert_eq!(t2.orientation(g2, 0), Some(6));
-        assert!(matches!(t2.disk_lookup((g2, 0)), DiskOutcome::Miss));
+        assert!(matches!(t2.disk_lookup((g2, 0, Kind::Thumb)), DiskOutcome::Miss));
     }
 
     #[test]
@@ -711,12 +794,12 @@ mod tests {
         let g = t.set_folder(vec![nef.clone(), nef.clone()], vec![st, st], true);
         marks.set_folder(g, vec![nef.clone(), nef], vec![Some(xmp), None]);
         // Served before the marks loaded: camera orientation.
-        assert_eq!(t.run((g, 0)).status(), StatusCode::OK);
-        assert!(matches!(t.disk_lookup((g, 0)), DiskOutcome::Hit(_)));
+        assert_eq!(t.run((g, 0, Kind::Thumb)).status(), StatusCode::OK);
+        assert!(matches!(t.disk_lookup((g, 0, Kind::Thumb)), DiskOutcome::Hit(_)));
         marks.load(g).unwrap();
         assert_eq!(t.refresh_oriented(g), vec![0]);
         // The stale thumbnail is gone from memory, and the disk key now includes the rotation.
-        assert!(matches!(t.disk_lookup((g, 0)), DiskOutcome::Miss));
+        assert!(matches!(t.disk_lookup((g, 0, Kind::Thumb)), DiskOutcome::Miss));
     }
 
     #[test]
@@ -730,7 +813,7 @@ mod tests {
             panic!("poison stats");
         })
         .join();
-        assert!(matches!(t.guarded_disk_lookup((g, 0)), DiskOutcome::Miss));
+        assert!(matches!(t.guarded_disk_lookup((g, 0, Kind::Thumb)), DiskOutcome::Miss));
     }
 
     #[test]
@@ -742,7 +825,7 @@ mod tests {
         let bytes = vec![0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9];
         assert!(t.disk.get().unwrap().put(&k, &bytes));
         // A job that reached the generation stack (cache was off when queued) is served from disk.
-        let r = t.run((g, 0));
+        let r = t.run((g, 0, Kind::Thumb));
         assert_eq!(r.status(), StatusCode::OK);
         assert_eq!(r.body(), &bytes);
     }
@@ -755,7 +838,7 @@ mod tests {
         let k = grid_key(&p, 5, 5, None).unwrap();
         let disk = t.disk.get().unwrap();
         assert!(disk.put(&k, &[0xFF, 0xD8, 9, 0xFF, 0xD9]));
-        assert!(matches!(t.disk_lookup((g, 0)), DiskOutcome::Hit(_)));
+        assert!(matches!(t.disk_lookup((g, 0, Kind::Thumb)), DiskOutcome::Hit(_)));
         assert!(t.disk_pending() > 0);
         t.flush_disk();
         assert_eq!(t.disk_pending(), 0);
@@ -768,7 +851,7 @@ mod tests {
         let st = stamp(&nef);
         let other = PathBuf::from("/nope/elsewhere/x.nef");
         let (t, _m, g) = with_disk(d.path(), vec![nef.clone(), other], vec![st, (1, 1)], true);
-        assert_eq!(t.run((g, 0)).status(), StatusCode::OK);
+        assert_eq!(t.run((g, 0, Kind::Thumb)).status(), StatusCode::OK);
         let dir = nef.parent().unwrap().to_string_lossy().into_owned();
         let info = t.folder_cache(&[dir.clone(), "/nope/elsewhere".into()]);
         assert_eq!(info[0], FolderCache { cached: 1, total: Some(1) });
@@ -789,7 +872,7 @@ mod tests {
         std::fs::write(&bad, b"not a raw file").unwrap();
         let st = stamp(&bad);
         let (t, _m, g) = with_disk(&d.path().join("c"), vec![bad], vec![st], true);
-        let r = t.run((g, 0));
+        let r = t.run((g, 0, Kind::Thumb));
         assert_eq!(r.headers()[header::CONTENT_TYPE], "image/svg+xml");
         assert_eq!(t.disk_bytes(), 0);
     }
@@ -801,7 +884,7 @@ mod tests {
         let stamps = vec![(1, 1); 200];
         let (t, _m, g) = with_disk(d.path(), paths, stamps, true);
         t.set_wanted(g, 100, 110);
-        match t.disk_lookup((g, 0)) {
+        match t.disk_lookup((g, 0, Kind::Thumb)) {
             DiskOutcome::Cancelled(r) => assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE),
             _ => panic!("expected cancel"),
         }
@@ -809,19 +892,22 @@ mod tests {
 
     #[test]
     fn keys() {
-        assert_eq!(parse_key("/3-17"), Some((3, 17)));
-        assert_eq!(parse_key("3-17"), Some((3, 17)));
+        assert_eq!(parse_key("/3-17"), Some((3, 17, Kind::Thumb)));
+        assert_eq!(parse_key("3-17"), Some((3, 17, Kind::Thumb)));
+        assert_eq!(parse_key("/3-17-strip"), Some((3, 17, Kind::Strip)));
+        assert_eq!(parse_key("/3-17-x"), None);
+        assert_eq!(parse_key("/3-17-strip-1"), None);
         assert_eq!(parse_key("/3"), None);
         assert_eq!(parse_key("/a-1"), None);
         assert_eq!(parse_key("/1-99999999999"), None);
     }
 
     #[test]
-    fn video_short_circuits_without_opening_file() {
+    fn undecodable_video_gets_placeholder() {
         let dir = std::env::temp_dir().join(format!("bv-thumb-vid-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        // Even a real JPEG/NEF or garbage renamed to .mp4 must return the video SVG without decoding.
+        // A JPEG renamed to .mp4 is not a video: placeholder, never the photo path.
         let fake_mp4 = dir.join("clip.mp4");
         std::fs::write(&fake_mp4, [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F']).unwrap();
         let res = make_item(&fake_mp4, None);
@@ -834,5 +920,103 @@ mod tests {
             }
             other => panic!("expected video SVG placeholder, got {other:?}"),
         }
+    }
+
+    fn video_folder(dir: &Path, disk: bool) -> Option<(Arc<Thumbs>, u64, PathBuf)> {
+        let mp4 = crate::video::tests::test_video(dir, "clip.mp4", &[])?;
+        let st = stamp(&mp4);
+        let (t, _m, g) = with_disk(&dir.join("cache"), vec![mp4.clone()], vec![st], disk);
+        Some((t, g, mp4))
+    }
+
+    fn content_type(r: &Response<Vec<u8>>) -> &str {
+        r.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("")
+    }
+
+    #[test]
+    fn video_poster_is_jpeg() {
+        let d = TempDir::new("thumb-vposter");
+        let Some((t, g, _)) = video_folder(d.path(), false) else { return };
+        let r = t.run((g, 0, Kind::Thumb));
+        assert_eq!(content_type(&r), "image/jpeg");
+        let hdr = turbojpeg::read_header(r.body()).unwrap();
+        assert_eq!((hdr.width, hdr.height), (320, 240));
+    }
+
+    #[test]
+    fn video_strip_cached_on_slow_drive() {
+        let d = TempDir::new("thumb-vstrip");
+        let Some((t, g, mp4)) = video_folder(d.path(), true) else { return };
+        let r = t.run((g, 0, Kind::Strip));
+        assert_eq!(content_type(&r), "image/jpeg");
+        assert_eq!(turbojpeg::read_header(r.body()).unwrap().width, 12 * 320);
+        assert!(t.disk_bytes() > 0);
+        let (t2, _m, g2) = with_disk(&d.path().join("cache"), vec![mp4.clone()], vec![stamp(&mp4)], true);
+        // Strip and poster are different cache entries.
+        assert!(matches!(t2.disk_lookup((g2, 0, Kind::Thumb)), DiskOutcome::Miss));
+        match t2.disk_lookup((g2, 0, Kind::Strip)) {
+            DiskOutcome::Hit(h) => assert_eq!(h.body(), r.body()),
+            _ => panic!("expected strip disk hit"),
+        }
+    }
+
+    #[test]
+    fn broken_video_gets_placeholder() {
+        let d = TempDir::new("thumb-vbad");
+        let bad = d.path().join("bad.mov");
+        std::fs::write(&bad, b"not a movie at all").unwrap();
+        let st = stamp(&bad);
+        let (t, _m, g) = with_disk(&d.path().join("cache"), vec![bad], vec![st], true);
+        for kind in [Kind::Thumb, Kind::Strip] {
+            let r = t.run((g, 0, kind));
+            assert_eq!(content_type(&r), "image/svg+xml");
+        }
+        assert_eq!(t.disk_bytes(), 0);
+    }
+
+    #[test]
+    fn strip_of_a_photo_is_rejected() {
+        let d = TempDir::new("thumb-photo-strip");
+        let (t, _m, g) = with_disk(d.path(), vec![PathBuf::from("/nope/a.nef")], vec![(1, 1)], false);
+        assert_eq!(t.run((g, 0, Kind::Strip)).status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn strip_cancelled_outside_range() {
+        // A mouse sweep queues strips; once their cells scroll away they must not hold the video workers.
+        let d = TempDir::new("thumb-strip-range");
+        let paths: Vec<PathBuf> = (0..200).map(|i| PathBuf::from(format!("/nope/{i}.mov"))).collect();
+        let (t, _m, g) = with_disk(d.path(), paths, vec![(1, 1); 200], false);
+        t.set_wanted(g, 100, 110);
+        assert_eq!(t.check_current((g, 0, Kind::Strip)).unwrap_err().status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(t.check_current((g, 105, Kind::Strip)).is_ok());
+    }
+
+    #[test]
+    fn video_queue_takes_posters_before_strips() {
+        let mut q = vec![(1, 0, Kind::Thumb), (1, 1, Kind::Strip), (1, 2, Kind::Thumb), (1, 3, Kind::Strip)];
+        let order: Vec<_> = std::iter::from_fn(|| pop_video(&mut q, |k| k.2 == Kind::Strip)).collect();
+        assert_eq!(order, vec![(1, 2, Kind::Thumb), (1, 0, Kind::Thumb), (1, 3, Kind::Strip), (1, 1, Kind::Strip)]);
+    }
+
+    #[test]
+    fn strips_not_counted_as_folder_items() {
+        let d = TempDir::new("thumb-strip-count");
+        let Some((t, g, mp4)) = video_folder(d.path(), true) else { return };
+        assert_eq!(content_type(&t.run((g, 0, Kind::Strip))), "image/jpeg");
+        assert!(t.disk_bytes() > 0);
+        t.flush_disk();
+        let dir = mp4.parent().unwrap().to_string_lossy().into_owned();
+        assert_eq!(t.folder_cache(&[dir])[0].cached, 0);
+    }
+
+    #[test]
+    fn videos_use_their_own_queue() {
+        let d = TempDir::new("thumb-vqueue");
+        let paths = vec![PathBuf::from("/x/a.nef"), PathBuf::from("/x/b.MOV")];
+        let (t, _m, g) = with_disk(d.path(), paths, vec![(1, 1); 2], false);
+        assert!(!t.is_video_job((g, 0, Kind::Thumb)));
+        assert!(t.is_video_job((g, 1, Kind::Thumb)));
+        assert!(t.is_video_job((g, 1, Kind::Strip)));
     }
 }
