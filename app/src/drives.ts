@@ -153,10 +153,14 @@ export function driveRootOf(path: string, roots: FolderNode[] = knownRoots): Fol
 /** Grid thumbnails use the disk cache unless the drive measured at least `LIST_SLOW_MBPS`. */
 export const diskCacheForSpeed = (mbps: number | undefined): boolean => mbps === undefined || mbps < LIST_SLOW_MBPS;
 
-/** Disk cache choice for a folder: by its drive's last measured speed; unmeasured or unknown → cache. */
+/**
+ * Disk cache choice for a folder: by its drive's last measured speed; unmeasured → cache.
+ * Before the drive roots are known (a folder opened at launch) → no cache, so nothing is
+ * written for a fast drive; `useThumbDiskCache` turns it on once the roots arrive.
+ */
 export function thumbDiskCacheFor(path: string): boolean {
   const root = driveRootOf(path);
-  return diskCacheForSpeed(root ? getDrive(root.path).last?.mbps : undefined);
+  return root !== undefined && diskCacheForSpeed(getDrive(root.path).last?.mbps);
 }
 
 /** `thumbDiskCacheFor(path)`, re-rendering when drive roots or speeds arrive. */

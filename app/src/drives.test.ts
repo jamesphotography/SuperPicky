@@ -22,13 +22,16 @@ test("disk cache only below 500 MB/s or when not measured", () => {
   expect(diskCacheForSpeed(undefined)).toBe(true);
 });
 
-test("unmeasured drives and unknown paths use the disk cache", () => {
+test("unmeasured drives use the disk cache", () => {
   registerRoots([node("/", "system"), node("/Volumes/NAS", "network"), node("/Volumes/HDD", "volume")]);
   expect(thumbDiskCacheFor("/Volumes/NAS/2026/a")).toBe(true);
   expect(thumbDiskCacheFor("/Volumes/HDD/a")).toBe(true);
   expect(thumbDiskCacheFor("/Volumes/HDD")).toBe(true);
+});
+
+test("no disk cache until the drive roots are known", () => {
   registerRoots([]);
-  expect(thumbDiskCacheFor("/anywhere")).toBe(true);
+  expect(thumbDiskCacheFor("/Volumes/990PRO4TB/2026")).toBe(false);
 });
 
 test("registering drive roots notifies subscribers", () => {
