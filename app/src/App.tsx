@@ -79,7 +79,7 @@ import { all, contextPick, EMPTY, extendTo, onlyActive, prune, range, restorePos
 import type { PickMods } from "./Grid";
 import { RecentList, Welcome } from "./Welcome";
 import { StatsPage } from "./stats/StatsPage";
-import { thumbDiskCacheFor, useThumbDiskCache, within } from "./drives";
+import { captureReadNow, thumbDiskCacheFor, useThumbDiskCache, within } from "./drives";
 import { ThumbCacheSettings } from "./ThumbCacheSettings";
 import { refreshFolderCache } from "./folderCache";
 import { formatBytes, filterSendableIndices, initEditors, sendTo, useBatches, useSendProgress } from "./sendto";
@@ -292,9 +292,9 @@ export default function App() {
           setMarksNotice(null);
         }
         const gen = opened.generation;
-        // Fast drives: read capture times now. Slow drives: cached ones only (no
+        // Known-fast drives: read capture times now. Slow or not-yet-known drives: cached ones only (no
         // re-sort while browsing); the rest are read in the background for next time.
-        const slowDrive = thumbDiskCacheFor(path);
+        const slowDrive = !captureReadNow(path);
         void captureTimes(gen, !slowDrive)
           .then((taken) => {
             setFolder((cur) => {

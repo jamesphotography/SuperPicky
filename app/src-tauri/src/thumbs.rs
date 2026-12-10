@@ -118,6 +118,8 @@ pub struct Thumbs {
     disk_ready: Condvar,
     video_stack: Mutex<Vec<Job>>,
     video_ready: Condvar,
+    /// Last `thumb://` or `preview://` request: background readers wait for quiet.
+    last_activity: Mutex<Option<Instant>>,
     cache: Mutex<Cache>,
     stats: Mutex<Stats>,
 }
@@ -136,6 +138,7 @@ impl Thumbs {
             disk_ready: Condvar::new(),
             video_stack: Mutex::new(Vec::new()),
             video_ready: Condvar::new(),
+            last_activity: Mutex::new(None),
             cache: Mutex::new(Cache { lru: LruCache::unbounded(), bytes: 0 }),
             stats: Mutex::new(Stats::default()),
         })
@@ -317,6 +320,20 @@ impl Thumbs {
         self.folder.read().unwrap().as_ref().is_some_and(|f| f.generation == generation)
     }
 
+    /// An image request just arrived (thumbnails, or previews in loupe/compare).
+    pub fn note_activity(&self) {
+        *self.last_activity.lock().unwrap() = Some(Instant::now());
+    }
+
+    /// Nothing queued (generation, disk lookups, video frames) and no image request
+    /// for `d`: a background reader may use the drive.
+    pub fn quiet_for(&self, d: std::time::Duration) -> bool {
+        self.stack.lock().unwrap().is_empty()
+            && self.disk_stack.lock().unwrap().is_empty()
+            && self.video_stack.lock().unwrap().is_empty()
+            && self.last_activity.lock().unwrap().is_none_or(|t| t.elapsed() >= d)
+    }
+
     /// Thumbnails are waiting to be generated.
     pub fn busy(&self) -> bool {
         !self.stack.lock().unwrap().is_empty()
@@ -331,6 +348,7 @@ impl Thumbs {
 
     /// Protocol entry point. Must not block: answers from cache or queues.
     pub fn handle(&self, req: Request<Vec<u8>>, responder: UriSchemeResponder) {
+        self.note_activity();
         let Some(key) = parse_key(req.uri().path()) else {
             responder.respond(status(StatusCode::BAD_REQUEST));
             return;
@@ -1030,5 +1048,14 @@ mod tests {
         assert!(!t.is_video_job((g, 0, Kind::Thumb)));
         assert!(t.is_video_job((g, 1, Kind::Thumb)));
         assert!(t.is_video_job((g, 1, Kind::Strip)));
+    }
+
+    #[test]
+    fn quiet_only_after_requests_stop() {
+        let t = Thumbs::new(Arc::new(crate::marks::Store::default()));
+        assert!(t.quiet_for(std::time::Duration::ZERO));
+        t.note_activity();
+        assert!(!t.quiet_for(std::time::Duration::from_secs(5)));
+        assert!(t.quiet_for(std::time::Duration::ZERO));
     }
 }

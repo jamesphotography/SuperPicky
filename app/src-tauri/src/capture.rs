@@ -29,6 +29,8 @@ pub fn read_taken(path: &Path) -> Option<String> {
 /// Pause between background reads, so the drive stays responsive.
 const FILL_GAP: Duration = Duration::from_millis(5);
 const IDLE_POLL: Duration = Duration::from_millis(200);
+/// No image request for this long before a background read (grid, loupe and compare all count).
+const QUIET: Duration = Duration::from_secs(3);
 const READ_THREADS: usize = 8;
 
 impl Captures {
@@ -74,7 +76,7 @@ impl Captures {
     }
 
     /// Reads, one at a time, the capture times the cache lacks, while the thumbnail
-    /// queue is idle; stops when the folder changes. Used on slow drives.
+    /// queues are empty and no image was requested for `QUIET`; stops when the folder changes. Used on slow drives.
     pub fn fill_in_background(self: &Arc<Self>, generation: u64) {
         let me = Arc::clone(self);
         let _ = std::thread::Builder::new()
@@ -95,7 +97,7 @@ impl Captures {
                 continue;
             }
             if pace {
-                while self.thumbs.busy() {
+                while !self.thumbs.quiet_for(QUIET) {
                     if !self.thumbs.is_current(generation) {
                         return;
                     }

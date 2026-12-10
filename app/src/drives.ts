@@ -167,6 +167,14 @@ export function thumbDiskCacheFor(path: string): boolean {
   return mbps === undefined ? root.kind !== "system" : diskCacheForSpeed(mbps);
 }
 
+/**
+ * Read EXIF capture times for the whole folder right now: only on a drive known to
+ * be fast. Before the drive list arrives the folder may be on the NAS, so wait.
+ */
+export function captureReadNow(path: string): boolean {
+  return !!driveRootOf(path) && !thumbDiskCacheFor(path);
+}
+
 export type FolderSpeed = "fast" | "slow" | null;
 
 /** Fast = no disk cache needed; slow = cached; null = drive not known yet. */

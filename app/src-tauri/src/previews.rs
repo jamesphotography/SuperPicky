@@ -137,6 +137,7 @@ impl Previews {
 
     /// Protocol entry point. Must not block: answers from cache or queues.
     pub fn handle(&self, req: Request<Vec<u8>>, responder: UriSchemeResponder) {
+        self.thumbs.note_activity();
         let Some(key) = parse_key(req.uri().path()) else {
             responder.respond(status(StatusCode::BAD_REQUEST));
             return;
