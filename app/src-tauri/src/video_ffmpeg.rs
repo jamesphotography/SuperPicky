@@ -46,10 +46,46 @@ fn run(mut cmd: Command, timeout: Duration) -> Option<Vec<u8>> {
     (status?.success() && buf.len() as u64 <= MAX_OUTPUT).then_some(buf)
 }
 
+/// The only demuxer ffmpeg may use for this file: chosen by extension, never by
+/// content, so a playlist or concat script renamed to `.mts` is not followed.
+pub fn demuxer(path: &Path) -> Option<&'static str> {
+    if !path.is_absolute() {
+        return None;
+    }
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "mts" | "m2ts" => Some("mpegts"),
+        "mov" | "mp4" | "m4v" | "insv" => Some("mov"),
+        _ => None,
+    }
+}
+
+/// ffprobe arguments for `path`'s duration; `None` for files ffmpeg must not open.
+pub(crate) fn probe_args(path: &Path) -> Option<Vec<String>> {
+    let fmt = demuxer(path)?;
+    let mut a: Vec<String> = ["-v", "error", "-protocol_whitelist", "file", "-f", fmt].map(String::from).into();
+    a.extend(["-show_entries", "format=duration", "-of", "csv=p=0", "-i"].map(String::from));
+    a.push(path.to_string_lossy().into_owned());
+    Some(a)
+}
+
+/// ffmpeg arguments for one frame at `t` seconds, long edge at most `edge`, as JPEG on stdout.
+pub(crate) fn frame_args(path: &Path, t: f64, edge: u32) -> Option<Vec<String>> {
+    let fmt = demuxer(path)?;
+    let scale = format!(
+        "scale=w='min({edge},iw)':h='min({edge},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
+    );
+    let mut a: Vec<String> = ["-v", "error", "-nostdin", "-protocol_whitelist", "file", "-f", fmt, "-ss"].map(String::from).into();
+    a.push(format!("{:.3}", t.max(0.0)));
+    a.push("-i".into());
+    a.push(path.to_string_lossy().into_owned());
+    a.extend(["-frames:v", "1", "-vf", &scale, "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "3", "-"].map(String::from));
+    Some(a)
+}
+
 /// Seconds, from ffprobe.
 pub fn duration(path: &Path) -> Option<f64> {
     let mut cmd = Command::new(find_tool("ffprobe")?);
-    cmd.args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"]).arg(path);
+    cmd.args(probe_args(path)?);
     let out = run(cmd, TIMEOUT)?;
     let d: f64 = String::from_utf8(out).ok()?.trim().parse().ok()?;
     (d.is_finite() && d > 0.0).then_some(d)
@@ -62,16 +98,11 @@ pub fn grab(path: &Path, times: &[f64], edge: u32) -> Option<Vec<Frame>> {
 
 pub(crate) fn grab_with(path: &Path, times: &[f64], edge: u32, timeout: Duration) -> Option<Vec<Frame>> {
     let ffmpeg = find_tool("ffmpeg")?;
-    let scale = format!(
-        "scale=w='min({edge},iw)':h='min({edge},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
-    );
     times
         .iter()
-        .map(|t| {
+        .map(|&t| {
             let mut cmd = Command::new(&ffmpeg);
-            cmd.args(["-v", "error", "-nostdin", "-ss", &format!("{:.3}", t.max(0.0)), "-i"])
-                .arg(path)
-                .args(["-frames:v", "1", "-vf", &scale, "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "3", "-"]);
+            cmd.args(frame_args(path, t, edge)?);
             let jpeg = run(cmd, timeout)?;
             let img = turbojpeg::decompress(&jpeg, turbojpeg::PixelFormat::RGB).ok()?;
             Some(Frame { w: img.width as u32, h: img.height as u32, rgb: img.pixels })
@@ -97,10 +128,54 @@ mod tests {
     }
 
     #[test]
+    fn limited_range_source_grabs() {
+        let d = TempDir::new("ffmpeg-ts");
+        let Some(ts) = crate::video::tests::test_video(d.path(), "t.mts", &["-f", "mpegts"]) else { return };
+        assert_eq!(grab(&ts, &[0.5], 160).map(|f| f.len()), Some(1));
+    }
+
+    #[test]
     fn ffmpeg_timeout_returns_none() {
         let d = TempDir::new("ffmpeg-timeout");
         let Some(mp4) = crate::video::tests::test_video(d.path(), "t.mp4", &[]) else { return };
         assert!(grab_with(&mp4, &[0.5], 160, std::time::Duration::from_nanos(1)).is_none());
+    }
+
+    #[test]
+    fn playlist_disguised_as_video_is_not_followed() {
+        let d = TempDir::new("ffmpeg-hls");
+        let Some(seg) = crate::video::tests::test_video(d.path(), "real.ts", &[]) else { return };
+        // A concat script naming another local file: content auto-detection follows it.
+        let fake = d.path().join("fake.mts");
+        let name = seg.file_name().unwrap().to_string_lossy().into_owned();
+        std::fs::write(&fake, format!("ffconcat version 1.0\nfile {name}\n")).unwrap();
+        assert!(grab(&fake, &[0.5], 160).is_none());
+        assert!(duration(&fake).is_none());
+    }
+
+    #[test]
+    fn commands_pin_demuxer_and_protocol() {
+        let p = Path::new("/V/clip.MTS");
+        let a = frame_args(p, 1.0, 800).unwrap();
+        let i = a.iter().position(|x| x == "-i").unwrap();
+        let before = &a[..i];
+        assert!(before.windows(2).any(|w| w[0] == "-f" && w[1] == "mpegts"), "{a:?}");
+        assert!(before.windows(2).any(|w| w[0] == "-protocol_whitelist" && w[1] == "file"), "{a:?}");
+        assert_eq!(a[i + 1], "/V/clip.MTS");
+        let pa = probe_args(p).unwrap();
+        assert!(pa.windows(2).any(|w| w[0] == "-f" && w[1] == "mpegts"), "{pa:?}");
+        assert!(pa.windows(2).any(|w| w[0] == "-protocol_whitelist" && w[1] == "file"), "{pa:?}");
+        assert!(frame_args(Path::new("/V/x.nev"), 1.0, 800).is_none());
+        assert!(probe_args(Path::new("x.mp4")).is_none());
+    }
+
+    #[test]
+    fn demuxer_by_extension() {
+        assert_eq!(demuxer(Path::new("/a/b.MTS")), Some("mpegts"));
+        assert_eq!(demuxer(Path::new("/a/b.insv")), Some("mov"));
+        assert_eq!(demuxer(Path::new("/a/b.mp4")), Some("mov"));
+        assert_eq!(demuxer(Path::new("/a/b.nev")), None);
+        assert_eq!(demuxer(Path::new("relative.mp4")), None);
     }
 
     #[test]
