@@ -15,6 +15,7 @@
 - 原片只读：缓存只写 `app_cache_dir()/thumbs/`，查缓存不 stat、不打开原文件。
 - key = `绝对路径 + 文件大小 + mtime(ms) + 方向覆盖`，大小/mtime 用扫描结果（`scanner::Entry`）。
 - 上限 5 GB（`5 << 30`），超出按 `last_used` 删到 90%。
+- 多少天没看就删：选项 30 / 90 / 180 / 365 / 永不，默认 90；启动后后台清理一次、改设置时立即清理；只作用于网格缓存，鸟图缓存不按天数删。
 - 不缓存：no-preview SVG、视频占位 SVG、生成失败。
 - 盘测过且 ≥ 500 MB/s（`LIST_SLOW_MBPS`）→ 不读不写缓存；其余都缓存。
 - 写入：临时文件 + rename；失败只是不缓存，不报错给用户。
@@ -55,6 +56,7 @@
       pub fn evict(&self);
       pub fn clear(&self) -> std::io::Result<u64>;
       pub fn total_bytes(&self) -> u64;
+      pub fn purge_older_than(&self, days: u32) -> std::io::Result<u64>; // 删 last_used 早于 now - days 天的行和文件，返回释放字节；先 flush
   }
   ```
 - 语义照搬 `stats/thumbs.rs` 的 `read_cached` / `write_cached` / `evict` / `clear_cache` / `lru_batch` / `drop_rows`：命中时没有行就补一行（可被淘汰）；文件缺失或为空 → 删行、返回 None；`put` 后 `evict`；删文件时不持有连接锁。
@@ -67,6 +69,7 @@
   - `evicts_oldest_to_90_percent`：cap = 1000；依次 put 10 个 150 字节（每次之间用 SQL 把前面的 last_used 设成更早，或直接插行），结束后 `total_bytes() <= 900`，最后 put 的 key 仍在，最早的不在（文件也已删除）。
   - `hit_refreshes_last_used`：cap = 450，put a、b、c 各 150（a 最早），`get("a")` + `flush()`，再 put d → b 被淘汰，a 还在。
   - `clear_frees_all`：put 两个共 150 字节 → `clear()? == 150`，目录下没有 .jpg。
+  - `purge_older_than_days`：插入 a（last_used = 100 天前）、b（10 天前），各 150 字节且文件存在 → `purge_older_than(90)? == 150`，a 的行和文件都没了，b 还在；`purge_older_than(5)` 再删掉 b。
   - `path_layout_matches_bird_cache`：`path_of("k")` == `dir/<h[..2]>/<h>.jpg`，h 用 `xxh3_64`。
 
 - [ ] **Step 2: 运行确认失败**：`cargo test -p birdsville diskcache` → 编译失败（模块不存在）。
@@ -113,6 +116,7 @@
       pub fn set_disk_enabled(&self, generation: u64, enabled: bool);    // generation 不是当前的就忽略
       pub fn disk_bytes(&self) -> u64;
       pub fn clear_disk(&self) -> std::io::Result<u64>;
+      pub fn purge_disk_older_than(&self, days: u32) -> std::io::Result<u64>; // 未 attach 时 Ok(0)
   }
   // Stats 新增 pub disk_hits: u64
   ```
@@ -145,7 +149,8 @@
 **Interfaces:**
 - Consumes: Task 3 的 `set_disk_enabled`、`disk_bytes`、`clear_disk`、`Stats.disk_hits`。
 - Produces:
-  - Rust：`set_thumb_disk_cache(generation: u64, enabled: bool)`；`thumb_cache_size() -> u64`；`clear_thumb_cache() -> Result<u64, String>`（`spawn_blocking`）。
+  - Rust：`set_thumb_disk_cache(generation: u64, enabled: bool)`；`thumb_cache_size() -> u64`；`clear_thumb_cache() -> Result<u64, String>`、`purge_thumb_cache(days: u32) -> Result<u64, String>`（都用 `spawn_blocking`）。
+  - `settings.ts`：`thumbCacheMaxDays: number | null`（null = 永不），默认 90。
   - TS：`openFolder(path, recursive, showHidden, diskCache: boolean)`；`setThumbDiskCache(generation, enabled)`；`thumbCacheSize()`；`clearThumbCache()`。
   - `drives.ts`：`export function thumbDiskCacheFor(path: string): boolean` = 所在盘 `getDrive(root).last?.mbps` 存在且 ≥ `LIST_SLOW_MBPS` 时 false，其余 true（找不到所在盘也 true）。
 
@@ -155,6 +160,7 @@
   - `App.tsx` `load()`：`openFolder(path, rec, showHidden, thumbDiskCacheFor(path))`。
   - 订阅 drives 的 listeners（`useDrive(driveRootOf(folder.root)?.path ?? "")`）：当前文件夹打开后该盘结果变化 → `setThumbDiskCache(folder.generation, thumbDiskCacheFor(folder.root))`。
   - 设置面板"测量磁盘速度"开关下方：一行"缩略图缓存 {size}"（打开设置时 `thumbCacheSize()`，按 MB/GB 显示）+ 按钮"清空"，点击后 `clearThumbCache()` 并刷新数字。文案：zh-CN「缩略图缓存」「清空」「仅缓存读取速度低于 500 MB/s 的盘」；zh-TW「縮圖快取」「清空」「僅快取讀取速度低於 500 MB/s 的磁碟」；en "Thumbnail cache" "Clear" "Only for drives slower than 500 MB/s"。
+  - 同一区块加一个选择：「超过 [30 天 / 90 天 / 180 天 / 1 年 / 永不] 没看过的自动删除」（zh-TW「超過 … 沒看過的自動刪除」，en "Delete thumbnails not viewed for […]"，选项 en "30 days / 90 days / 180 days / 1 year / Never"）。App 启动时（`thumbCacheMaxDays` 非 null）调用一次 `purgeThumbCache(days)`；改设置时立即调用并刷新占用数字。
   - `DevHud` 显示 `diskHits`。
 - [ ] **Step 4**：`pnpm test` PASS；`pnpm exec tsc --noEmit` 无错；`cargo clippy --all-targets` 无警告。
 - [ ] **Step 5: 提交**：`git commit -m "feat(ui): thumbnail disk cache toggle by drive speed, settings size/clear"`
