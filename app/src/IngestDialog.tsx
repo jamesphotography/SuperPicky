@@ -31,9 +31,9 @@ import { DialogShell } from "./FileOpsDialogs";
 import { formatBytes, updateIngestPrefs, useIngestPrefs, useIngestProgress } from "./ingest";
 import { Button, ErrorBanner, SegmentedControl } from "./ui";
 import { DayPlaces } from "./metadata/DayPlacePicker";
-import { initialDayPlaces, needsPlace, type DayPlaceChoice } from "./metadata/dayPlaces";
+import { initialDayPlaces, needsPlace, resolveDayPlace, type DayPlaceChoice } from "./metadata/dayPlaces";
 import { PresetManager } from "./metadata/PresetManager";
-import { toMetaUpdate, toPlaceUpdate, useMetaPresets } from "./metadata/presets";
+import { getPlaces, toMetaUpdate, toPlaceUpdate, useMetaPresets } from "./metadata/presets";
 import { inputCls } from "./metadata/shared";
 
 interface Props {
@@ -105,12 +105,8 @@ export function IngestDialog({
       .then((res) => {
         if (scanSeq.current === seq) {
           setScan(res);
-          // Keep choices the user already made for the same dates.
-          setDayChoices((prev) => {
-            const next = initialDayPlaces(res.days);
-            for (const date of Object.keys(next)) if (prev[date]) next[date] = prev[date];
-            return next;
-          });
+          // Places are empty by default on every scan (never carried over from another card).
+          setDayChoices(initialDayPlaces(res.days));
           setScanning(false);
         }
       })
@@ -198,7 +194,8 @@ export function IngestDialog({
       const places: Record<string, PlaceUpdate> = {};
       for (const day of scan?.days ?? []) {
         if (!needsPlace(day)) continue;
-        const c = dayChoices[day.date];
+        const raw = dayChoices[day.date];
+        const c = raw && resolveDayPlace(raw, getPlaces());
         if (!c || c.kind === "none") continue;
         if (c.kind === "place") places[day.date] = toPlaceUpdate(c.place);
         else {

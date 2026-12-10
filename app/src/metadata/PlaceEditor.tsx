@@ -84,7 +84,7 @@ export function PlaceEditor({ value, onChange, onBlur, nameRef }: Props) {
     );
     const tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
-      attribution: "© OpenStreetMap",
+      attribution: "© OpenStreetMap contributors",
     });
     tiles.on("tileerror", () => setOffline(true));
     tiles.on("tileload", () => setOffline(false));

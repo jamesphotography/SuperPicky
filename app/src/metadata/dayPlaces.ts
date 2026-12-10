@@ -20,3 +20,10 @@ export function initialDayPlaces(days: DaySummary[]): Record<string, DayPlaceCho
   }
   return out;
 }
+
+/** Re-resolve a place choice against the current saved places (edits apply; deleted -> snapshot). */
+export function resolveDayPlace(choice: DayPlaceChoice, places: Place[]): DayPlaceChoice {
+  if (choice.kind !== "place") return choice;
+  const cur = places.find((p) => p.id === choice.place.id);
+  return cur ? { kind: "place", place: cur } : choice;
+}

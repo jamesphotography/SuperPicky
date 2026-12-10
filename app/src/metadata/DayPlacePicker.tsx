@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { DaySummary } from "../api";
-import { needsPlace, type DayPlaceChoice } from "./dayPlaces";
+import { needsPlace, resolveDayPlace, type DayPlaceChoice } from "./dayPlaces";
 import { NewPlaceDialog, PlaceManager } from "./PlaceManager";
 import { usePlaces, type Place } from "./presets";
 import { inputCls } from "./shared";
@@ -71,7 +71,7 @@ export function DayPlaces({ days, choices, disabled, onChoose, onSubOpen }: Prop
             </div>
           );
         }
-        const choice = choices[d.date];
+        const choice = choices[d.date] && resolveDayPlace(choices[d.date], places);
         const copy = choice?.kind === "place" && !places.some((p) => p.id === choice.place.id) ? choice.place : null;
         return (
           <div key={d.date} className="flex items-center gap-2 text-xs text-text-secondary">
