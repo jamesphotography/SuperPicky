@@ -331,7 +331,7 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
   - 未做：设置里缓存一行的截图（osascript 无按键权限，需用户手动看）；`BV_BENCH` 的 "grid undefined ms" 在首屏极快时出现，是原有计时竞争，不影响功能。
 - **视频封面帧 + 网格划过预览（2026-12-10，分支 `feat/video-skim`，待用户试用）**：设计 `docs/superpowers/specs/2026-12-10-video-poster-skim-design.md`，计划 `docs/superpowers/plans/2026-12-10-video-poster-skim.md`。
   - `video.rs` 取帧时间（封面 min(1 s, 时长/2)，12 帧取每段中点，异常时长按 1 s）、拼 12×1 条（每帧长边 320）；`video_mac.rs` AVFoundation（应用旋转，帧画进 8 位 sRGB 位图——Z9 10 位 HEVC 给的是 16 位半精度浮点像素）；`video_ffmpeg.rs` 回退（按扩展名固定 demuxer、只允许 file 协议、20 s 超时、输出 ≤ 32 MB）。
-  - `thumbs.rs`：视频封面和 `thumb://localhost/<gen>-<idx>-strip` 走独立 2 线程视频队列；条不按可见范围取消；慢盘缓存同规则，条的 key 加 `\0strip`；失败回占位图不缓存。
+  - `thumbs.rs`：视频封面和 `thumb://localhost/<gen>-<idx>-strip` 走独立 2 线程视频队列（排队时封面优先于条）；条和封面一样离开可见范围就取消；条不计入目录树的已缓存张数；慢盘缓存同规则，条的 key 加 `\0strip`；失败回占位图不缓存。
   - 前端 `src/skim.ts` + `Grid.tsx` `VideoSkim`：首次悬停请求条，鼠标横向位置选帧，底部 2 px 进度线；离开恢复封面。
   - 实测（release，990PRO Z9 4K HEVC）：封面约 33 ms，12 帧条约 0.4 s（修复前走 ffmpeg 回退是 1.5 s / 10 s）。截图确认 2026-10-26 两个 MOV 显示真实封面。划过预览需要用户手动试。
 - **下一步（新会话从这里接）**：用户试用视频划过预览，确认后合并 `feat/video-skim`。main 比 origin 超前若干提交，**未推送**（用户没要求推送）。
