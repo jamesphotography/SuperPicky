@@ -161,6 +161,19 @@ impl Thumbs {
         }
     }
 
+    /// Writes buffered disk-cache hit times (idle disk workers, app exit).
+    pub fn flush_disk(&self) {
+        if let Some(d) = self.disk.get() {
+            d.flush();
+        }
+    }
+
+    /// Disk-cache hits not yet written to its index.
+    #[cfg(test)]
+    pub fn disk_pending(&self) -> usize {
+        self.disk.get().map_or(0, DiskCache::pending)
+    }
+
     pub fn disk_bytes(&self) -> u64 {
         self.disk.get().map_or(0, DiskCache::total_bytes)
     }
@@ -266,6 +279,13 @@ impl Thumbs {
                 loop {
                     if let Some(j) = stack.pop() {
                         break j;
+                    }
+                    // Idle: write buffered hit times before sleeping.
+                    drop(stack);
+                    self.flush_disk();
+                    stack = self.disk_stack.lock().unwrap();
+                    if !stack.is_empty() {
+                        continue;
                     }
                     stack = self.disk_ready.wait(stack).unwrap();
                 }
@@ -376,8 +396,16 @@ impl Thumbs {
             return jpeg(bytes.as_ref().clone());
         }
 
-        let t = Instant::now();
         let ori_override = self.marks.orientation(generation, idx as usize);
+        // Queued while the disk cache was off (drive speed arrived later): try it now.
+        if let Some(disk) = self.disk_for(generation)
+            && let Some(bytes) = self.disk_key(key, ori_override).and_then(|k| disk.get(&k))
+        {
+            self.stats.lock().unwrap().disk_hits += 1;
+            self.insert(key, bytes.clone());
+            return jpeg(bytes);
+        }
+        let t = Instant::now();
         match make_item(&path, ori_override) {
             MakeItem::Jpeg(bytes) => {
                 let ms = t.elapsed().as_secs_f64() * 1000.0;
@@ -663,6 +691,34 @@ mod tests {
         })
         .join();
         assert!(matches!(t.guarded_disk_lookup((g, 0)), DiskOutcome::Miss));
+    }
+
+    #[test]
+    fn queued_job_reads_disk_before_generating() {
+        let d = TempDir::new("thumb-late");
+        let missing = PathBuf::from("/nope/late.nef");
+        let (t, _m, g) = with_disk(d.path(), vec![missing.clone()], vec![(5, 5)], true);
+        let k = grid_key(&missing, 5, 5, None).unwrap();
+        let bytes = vec![0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9];
+        assert!(t.disk.get().unwrap().put(&k, &bytes));
+        // A job that reached the generation stack (cache was off when queued) is served from disk.
+        let r = t.run((g, 0));
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.body(), &bytes);
+    }
+
+    #[test]
+    fn idle_flush_records_hits() {
+        let d = TempDir::new("thumb-idle");
+        let p = PathBuf::from("/nope/idle.nef");
+        let (t, _m, g) = with_disk(d.path(), vec![p.clone()], vec![(5, 5)], true);
+        let k = grid_key(&p, 5, 5, None).unwrap();
+        let disk = t.disk.get().unwrap();
+        assert!(disk.put(&k, &[0xFF, 0xD8, 9, 0xFF, 0xD9]));
+        assert!(matches!(t.disk_lookup((g, 0)), DiskOutcome::Hit(_)));
+        assert!(t.disk_pending() > 0);
+        t.flush_disk();
+        assert_eq!(t.disk_pending(), 0);
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! (a table in the stats catalog).
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -37,13 +38,26 @@ pub struct DiskCache {
     cap: u64,
     /// (key, bytes) hit since the last flush, and when that flush was.
     touched: Mutex<(Vec<(String, i64)>, Instant)>,
+    /// Sum of `bytes` in the index, kept up to date by `put` and `flush`; `None` = recount.
+    total: Mutex<Option<u64>>,
+    /// How many times the total was recounted with SUM (tests check puts avoid it).
+    sum_queries: AtomicU64,
 }
 
 impl DiskCache {
     /// `table` must exist with columns (`key_col` TEXT PRIMARY KEY, bytes INTEGER, last_used TEXT).
     pub fn new(db: Arc<dyn IndexDb>, table: &'static str, key_col: &'static str, dir: PathBuf, cap: u64) -> Self {
         let _ = std::fs::create_dir_all(&dir);
-        DiskCache { db, table, key_col, dir, cap, touched: Mutex::new((Vec::new(), Instant::now())) }
+        DiskCache {
+            db,
+            table,
+            key_col,
+            dir,
+            cap,
+            touched: Mutex::new((Vec::new(), Instant::now())),
+            total: Mutex::new(None),
+            sum_queries: AtomicU64::new(0),
+        }
     }
 
     /// A cache with its own index database, `dir/index.sqlite`.
@@ -61,6 +75,28 @@ impl DiskCache {
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
         self.db.conn().lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn total_lock(&self) -> MutexGuard<'_, Option<u64>> {
+        self.total.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Adds `delta` to the running total, if it is known.
+    fn adjust_total(&self, delta: i64) {
+        if let Some(t) = self.total_lock().as_mut() {
+            *t = t.saturating_add_signed(delta);
+        }
+    }
+
+    /// Hits not yet written to the index.
+    #[cfg(test)]
+    pub fn pending(&self) -> usize {
+        self.touched.lock().unwrap_or_else(|e| e.into_inner()).0.len()
+    }
+
+    fn old_bytes(conn: &Connection, table: &str, key_col: &str, key: &str) -> Option<i64> {
+        let sql = format!("SELECT bytes FROM {table} WHERE {key_col} = ?1");
+        conn.query_row(&sql, [key], |r| r.get(0)).ok()
     }
 
     pub fn path_of(&self, key: &str) -> PathBuf {
@@ -91,19 +127,27 @@ impl DiskCache {
             None => {
                 self.touched.lock().unwrap_or_else(|e| e.into_inner()).0.retain(|(k, _)| k != key);
                 let sql = format!("DELETE FROM {} WHERE {} = ?1", self.table, self.key_col);
-                let _ = self.lock().execute(&sql, [key]);
+                let conn = self.lock();
+                if let Some(old) = Self::old_bytes(&conn, self.table, self.key_col, key)
+                    && conn.execute(&sql, [key]).is_ok()
+                {
+                    drop(conn);
+                    self.adjust_total(-old);
+                }
                 None
             }
         }
     }
 
     /// Writes buffered hits: last_used = now; a file without a row becomes tracked.
+    /// Hits whose file has gone since (a `clear` in between) are dropped.
     pub fn flush(&self) {
-        let rows = {
+        let mut rows = {
             let mut t = self.touched.lock().unwrap_or_else(|e| e.into_inner());
             t.1 = Instant::now();
             std::mem::take(&mut t.0)
         };
+        rows.retain(|(k, _)| self.path_of(k).is_file());
         if rows.is_empty() {
             return;
         }
@@ -113,12 +157,22 @@ impl DiskCache {
             t = self.table,
             k = self.key_col
         );
-        let mut conn = self.lock();
-        let Ok(tx) = conn.transaction() else { return };
-        for (k, b) in &rows {
-            let _ = tx.execute(&sql, params![k, b]);
+        let mut added = 0i64;
+        {
+            let mut conn = self.lock();
+            let Ok(tx) = conn.transaction() else { return };
+            for (k, b) in &rows {
+                let known = Self::old_bytes(&tx, self.table, self.key_col, k).is_some();
+                if tx.execute(&sql, params![k, b]).is_ok() && !known {
+                    added += b;
+                }
+            }
+            if tx.commit().is_err() {
+                *self.total_lock() = None;
+                return;
+            }
         }
-        let _ = tx.commit();
+        self.adjust_total(added);
     }
 
     /// Stores `jpeg` under `key` (temp file + rename), then evicts if over the cap.
@@ -148,15 +202,29 @@ impl DiskCache {
             t = self.table,
             k = self.key_col
         );
-        let _ = self.lock().execute(&sql, params![key, jpeg.len() as i64]);
+        let delta = {
+            let conn = self.lock();
+            let old = Self::old_bytes(&conn, self.table, self.key_col, key).unwrap_or(0);
+            conn.execute(&sql, params![key, jpeg.len() as i64]).ok().map(|_| jpeg.len() as i64 - old)
+        };
+        match delta {
+            Some(d) => self.adjust_total(d),
+            None => *self.total_lock() = None,
+        }
         self.evict();
         true
     }
 
     pub fn total_bytes(&self) -> u64 {
         self.flush();
+        if let Some(t) = *self.total_lock() {
+            return t;
+        }
+        self.sum_queries.fetch_add(1, Ordering::Relaxed);
         let sql = format!("SELECT COALESCE(SUM(bytes),0) FROM {}", self.table);
-        self.lock().query_row(&sql, [], |r| r.get::<_, i64>(0)).unwrap_or(0).max(0) as u64
+        let t = self.lock().query_row(&sql, [], |r| r.get::<_, i64>(0)).unwrap_or(0).max(0) as u64;
+        *self.total_lock() = Some(t);
+        t
     }
 
     /// Over the cap → delete least-recently-used entries down to 90% of it.
@@ -201,13 +269,29 @@ impl DiskCache {
             let _ = std::fs::remove_file(self.path_of(key));
         }
         let _ = self.drop_rows(&victims);
+        *self.total_lock() = None;
     }
 
     /// Removes every entry; returns the bytes freed.
     pub fn clear(&self) -> std::io::Result<u64> {
         self.flush();
         let sql = format!("SELECT {}, bytes FROM {} LIMIT ?1", self.key_col, self.table);
-        self.remove_matching(&sql, params![BATCH], true)
+        let freed = self.remove_matching(&sql, params![BATCH], true);
+        self.remove_temp_files();
+        freed
+    }
+
+    /// Temp files left by a crash between write and rename (never tracked).
+    fn remove_temp_files(&self) {
+        let Ok(buckets) = std::fs::read_dir(&self.dir) else { return };
+        for b in buckets.flatten().filter(|b| b.file_type().is_ok_and(|t| t.is_dir())) {
+            let Ok(files) = std::fs::read_dir(b.path()) else { continue };
+            for f in files.flatten() {
+                if f.file_name().to_string_lossy().ends_with(".tmp") {
+                    let _ = std::fs::remove_file(f.path());
+                }
+            }
+        }
     }
 
     /// Removes entries not used for more than `days` days; returns the bytes freed.
@@ -224,6 +308,7 @@ impl DiskCache {
     /// until the selection is empty. A file that cannot be deleted stops the run
     /// with an error when `strict`; otherwise its row is dropped anyway.
     fn remove_matching(&self, sql: &str, args: impl rusqlite::Params + Clone, strict: bool) -> std::io::Result<u64> {
+        *self.total_lock() = None;
         let mut freed = 0;
         loop {
             let batch: Vec<(String, i64)> = {
@@ -329,6 +414,47 @@ mod tests {
         });
         let errored = rx.recv_timeout(Duration::from_secs(5)).expect("clear() must not loop forever");
         assert!(errored);
+    }
+
+    fn row_count(c: &DiskCache) -> i64 {
+        c.db.conn().lock().unwrap().query_row("SELECT COUNT(*) FROM thumb", [], |r| r.get(0)).unwrap()
+    }
+
+    fn sum_queries(c: &DiskCache) -> u64 {
+        c.sum_queries.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[test]
+    fn put_keeps_running_total_without_rescanning() {
+        let (_d, c) = cache(1 << 20);
+        assert!(c.put("a", &jpg(10)));
+        let before = sum_queries(&c);
+        assert!(c.put("b", &jpg(20)));
+        assert!(c.put("a", &jpg(30))); // replacing a key counts the new size only
+        assert_eq!(sum_queries(&c), before);
+        assert_eq!(c.total_bytes(), 24 + 34);
+    }
+
+    #[test]
+    fn flush_skips_hits_whose_file_is_gone() {
+        let (_d, c) = cache(1 << 20);
+        let p = c.path_of("u");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, jpg(6)).unwrap();
+        assert!(c.get("u").is_some()); // untracked: buffered for an upsert
+        std::fs::remove_file(&p).unwrap(); // e.g. clear() ran in between
+        c.flush();
+        assert_eq!(row_count(&c), 0);
+    }
+
+    #[test]
+    fn clear_removes_leftover_temp_files() {
+        let (_d, c) = cache(1 << 20);
+        assert!(c.put("a", &jpg(10)));
+        let tmp = c.path_of("a").parent().unwrap().join(".x.jpg.ThreadId(3).tmp");
+        std::fs::write(&tmp, b"partial").unwrap();
+        c.clear().unwrap();
+        assert!(!tmp.exists());
     }
 
     #[test]

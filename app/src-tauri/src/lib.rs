@@ -1220,6 +1220,7 @@ pub fn run() {
     let previews = Previews::new(Arc::clone(&thumbs));
     let previews_protocol = Arc::clone(&previews);
     let thumbs_for_drives = Arc::clone(&thumbs);
+    let thumbs_exit = Arc::clone(&thumbs);
     let sp_runner = Arc::new(superpicky_run::SuperPickyRunner::new());
     let sp_runner_exit = Arc::clone(&sp_runner);
     let ae_runner = Arc::new(aesthetics_run::AestheticsRunner::new());
@@ -1462,6 +1463,7 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(move |_app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                thumbs_exit.flush_disk();
                 sp_runner_exit.cancel_on_exit();
                 ae_runner_exit.cancel_on_exit();
                 pano_runner_exit.cancel_on_exit();

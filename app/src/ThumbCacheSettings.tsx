@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clearThumbCache, purgeThumbCache, thumbCacheSize } from "./api";
+import { formatBytes } from "./sendto";
 import { updateSettings, useSettings } from "./settings";
 import { Button } from "./ui/Button";
 
@@ -11,11 +12,6 @@ const AGES: { days: number | null; key: string }[] = [
   { days: 365, key: "settings.days365" },
   { days: null, key: "settings.never" },
 ];
-
-export function formatBytes(n: number): string {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
-  return `${Math.round(n / 1e6)} MB`;
-}
 
 /** Grid thumbnail disk cache: size, clear, and the not-viewed-for purge age. */
 export function ThumbCacheSettings() {
