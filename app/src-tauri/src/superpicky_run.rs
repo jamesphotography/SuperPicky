@@ -157,7 +157,7 @@ pub fn default_config() -> SuperPickyConfig {
     {
         let mut program = r"C:\Program Files\SuperPicky\SuperPicky.exe".to_string();
         if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
-            let user_install = PathBuf::from(local_app)
+            let user_install = std::path::PathBuf::from(local_app)
                 .join("Programs")
                 .join("SuperPicky")
                 .join("SuperPicky.exe");
