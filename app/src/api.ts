@@ -99,7 +99,7 @@ export const setVisible = (generation: number, first: number, last: number) =>
 export const thumbStats = () => invoke<ThumbStats>("thumb_stats");
 
 export const initialFolder = () =>
-  invoke<{ path: string; recursive: boolean; bench: boolean; loupe: "fit" | "full" | null; compare: boolean; pano: string | null } | null>("initial_folder");
+  invoke<{ path: string; recursive: boolean; bench: boolean; loupe: "fit" | "full" | null; compare: boolean; pano: string | null; ui_size: string | null; theme: string | null; panels: string | null } | null>("initial_folder");
 
 export const report = (line: string) => invoke<void>("report", { line });
 

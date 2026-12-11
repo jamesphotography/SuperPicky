@@ -2,6 +2,7 @@
 // © CyberTimon, AGPL-3.0.
 import clsx from "clsx";
 import type { ButtonHTMLAttributes, ComponentType } from "react";
+import { ICON } from "./Icon";
 
 type Variant = "primary" | "secondary" | "ghost";
 type Size = "sm" | "md";
@@ -9,7 +10,7 @@ type Size = "sm" | "md";
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
   size?: Size;
-  icon?: ComponentType<{ size?: number; className?: string }>;
+  icon?: ComponentType<{ size?: number | string; className?: string }>;
 }
 
 const VARIANTS: Record<Variant, string> = {
@@ -37,14 +38,14 @@ export function Button({ variant = "secondary", size = "md", icon: Icon, classNa
       )}
       {...props}
     >
-      {Icon && <Icon size={size === "sm" ? 14 : 16} className="shrink-0" />}
+      {Icon && <Icon size={size === "sm" ? ICON.sm : ICON.md} className="shrink-0" />}
       {children}
     </button>
   );
 }
 
 export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  icon: ComponentType<{ size?: number; className?: string }>;
+  icon: ComponentType<{ size?: number | string; className?: string }>;
   label: string;
   active?: boolean;
   size?: Size;
@@ -69,7 +70,7 @@ export function IconButton({ icon: Icon, label, active, size = "md", className, 
       )}
       {...props}
     >
-      <Icon size={size === "sm" ? 15 : 17} />
+      <Icon size={size === "sm" ? ICON.md : ICON.md} />
     </button>
   );
 }

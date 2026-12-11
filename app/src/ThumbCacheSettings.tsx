@@ -47,7 +47,7 @@ export function ThumbCacheSettings() {
           {t("settings.thumbCacheClear")}
         </Button>
       </div>
-      <span className="text-[11px] text-text-tertiary">{t("settings.thumbCacheHint")}</span>
+      <span className="text-xs text-text-tertiary">{t("settings.thumbCacheHint")}</span>
       <label className="flex items-center justify-between gap-2 text-xs text-text-secondary">
         {t("settings.thumbCacheMaxAge")}
         <select

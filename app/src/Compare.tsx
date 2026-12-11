@@ -93,16 +93,16 @@ export function Compare({ generation, entries, items, pair, active, onActivate, 
           }}
           reportRatio={side === active}
         >
-          <span className={side === active ? "font-semibold text-white" : "text-white/60"}>
+          <span className={clsx("shrink-0", side === active ? "font-semibold text-white" : "text-white/60")}>
             {side === 0 ? t("compare.select") : t("compare.candidate")}
           </span>
-          <span>{fileName(entries[idx])}</span>
+          <span className="min-w-0 truncate">{fileName(entries[idx])}</span>
           {entries[idx].hasDop && (
-            <span className="rounded bg-sky-500/30 px-1 py-px text-[10px] font-semibold leading-tight text-sky-200">
+            <span className="rounded bg-info/30 px-1 py-px text-2xs font-semibold leading-tight text-info">
               DOP
             </span>
           )}
-          {pos >= 0 && <span className="text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>}
+          {pos >= 0 && <span className="shrink-0 whitespace-nowrap text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>}
           <ZoomControls
             z={z}
             smartCenter={() => {

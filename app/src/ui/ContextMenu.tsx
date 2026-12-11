@@ -47,7 +47,7 @@ export function ContextMenu({ x, y, onClose, children }: Props) {
       ref={ref}
       style={{ left: pos.left, top: pos.top }}
       onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-50 min-w-[180px] rounded-lg border border-border-color bg-bg-secondary p-1 text-sm text-text-primary shadow-xl"
+      className="fixed z-50 min-w-[11.25rem] rounded-lg border border-border-color bg-bg-secondary p-1 text-sm text-text-primary shadow-xl"
     >
       {children}
     </div>

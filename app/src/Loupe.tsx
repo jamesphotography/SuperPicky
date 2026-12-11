@@ -7,6 +7,7 @@ import { FocusOverlay } from "./FocusOverlay";
 import { prefetchFocus, useFocusPoint } from "./focus";
 import type { Mark } from "./marks";
 import { anchorCenter, applyZoom, classifyWheel, wheelFactor } from "./wheelZoom";
+import { ICON } from "./ui";
 
 /**
  * Single-image view (Lightroom's Loupe, E), and the pieces the compare view
@@ -215,7 +216,7 @@ export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, child
         />
       )}
       {children && (
-        <div className="tabular pointer-events-none absolute bottom-2.5 left-2.5 flex items-center gap-2 rounded-md bg-black/55 px-2.5 py-1 text-xs text-white/90">
+        <div className="tabular pointer-events-none absolute bottom-2.5 left-2.5 flex max-w-[calc(100%-1.25rem)] items-center whitespace-nowrap gap-2 rounded-md bg-black/55 px-2.5 py-1 text-xs text-white/90">
           {children}
         </div>
       )}
@@ -229,8 +230,8 @@ export function MarkBadges({ mark }: { mark: Mark }) {
     <>
       {mark.rating > 0 && <span className="text-star">{"★".repeat(mark.rating)}</span>}
       {mark.label && <span className={`label-dot label-${mark.label}`} />}
-      {mark.flag === "pick" && <FlagIcon size={12} className="fill-pick text-pick" />}
-      {mark.flag === "reject" && <X size={13} strokeWidth={2.5} className="text-reject" />}
+      {mark.flag === "pick" && <FlagIcon size={ICON.sm} className="fill-pick text-pick" />}
+      {mark.flag === "reject" && <X size={ICON.sm} strokeWidth={2.5} className="text-reject" />}
     </>
   );
 }
@@ -252,12 +253,12 @@ export function ZoomControls({ z, smartCenter }: { z: ZoomState; smartCenter?: (
   const showCustomPct = !isFit && !is50 && !is100;
   const btnCls = (active: boolean) =>
     clsx(
-      "rounded px-1.5 py-0.5 text-[11px] leading-none transition-colors",
+      "whitespace-nowrap rounded px-1.5 py-0.5 text-xs leading-none transition-colors",
       active ? "bg-white/25 font-semibold text-white" : "text-white/60 hover:bg-white/10 hover:text-white",
     );
   return (
     <span
-      className="pointer-events-auto inline-flex items-center gap-0.5 rounded bg-white/10 p-0.5"
+      className="pointer-events-auto inline-flex shrink-0 items-center gap-0.5 rounded bg-white/10 p-0.5"
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
@@ -270,7 +271,7 @@ export function ZoomControls({ z, smartCenter }: { z: ZoomState; smartCenter?: (
       <button type="button" className={btnCls(is100)} onClick={() => pick(1)}>
         1:1
       </button>
-      {showCustomPct && <span className="px-1 text-[11px] font-semibold text-white">{pct}%</span>}
+      {showCustomPct && <span className="px-1 text-xs font-semibold text-white">{pct}%</span>}
     </span>
   );
 }
@@ -389,14 +390,14 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
               onClick={() => onOpenVideo(idx)}
               className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-bg-primary transition-opacity hover:opacity-90"
             >
-              <ExternalLink size={13} />
+              <ExternalLink size={ICON.sm} />
               <span>{t("video.openExternal")}</span>
             </button>
           )}
         </div>
         <div className="tabular pointer-events-none absolute bottom-2.5 left-2.5 flex items-center gap-2 rounded-md bg-black/55 px-2.5 py-1 text-xs text-white/90">
-          <span>{fileName(entries[idx])}</span>
-          <span className="text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>
+          <span className="min-w-0 truncate">{fileName(entries[idx])}</span>
+          <span className="shrink-0 whitespace-nowrap text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>
         </div>
       </div>
     );
@@ -414,13 +415,13 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
         hoverRef.current = c;
       }}
     >
-      <span>{fileName(entries[idx])}</span>
+      <span className="min-w-0 truncate">{fileName(entries[idx])}</span>
       {entries[idx].hasDop && (
-        <span className="rounded bg-sky-500/30 px-1 py-px text-[10px] font-semibold leading-tight text-sky-200">
+        <span className="rounded bg-info/30 px-1 py-px text-2xs font-semibold leading-tight text-info">
           DOP
         </span>
       )}
-      <span className="text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>
+      <span className="shrink-0 whitespace-nowrap text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>
       <ZoomControls
         z={z}
         smartCenter={() => {

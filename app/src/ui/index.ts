@@ -6,3 +6,4 @@ export { Kbd } from "./Kbd";
 export { Popover } from "./Popover";
 export { ContextMenu } from "./ContextMenu";
 export { ErrorBanner, type ErrorBannerProps } from "./ErrorBanner";
+export { ICON } from "./Icon";

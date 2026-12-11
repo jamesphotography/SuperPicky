@@ -48,9 +48,10 @@ import {
 } from "./api";
 import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
-import { getSettings, updateSettings, useSettings } from "./settings";
+import { exitFocus, inFocus, initialLayout, toggleFocus, togglePane, toggleSides } from "./panelLayout";
+import { getSettings, overrideSettingsForSession, updateSettings, useSettings, type Theme, type UiSize } from "./settings";
 import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, setMarksErrorHandler, toggleLabel, updateMark, useMarksVersion } from "./marks";
-import { Button, ErrorBanner, IconButton, Popover, SegmentedControl, Switch } from "./ui";
+import { Button, ErrorBanner, IconButton, Popover, SegmentedControl, Switch, ICON } from "./ui";
 import { Workspace } from "./Workspace";
 import { FolderPanel } from "./panels/FolderPanel";
 import {
@@ -143,7 +144,9 @@ export default function App() {
   const [spFilter, setSpFilter] = useState<SpFilter>(NO_SP_FILTER);
   const [aesthetics, setAesthetics] = useState<AestheticsFolder | null>(null);
   const [aeFilter, setAeFilter] = useState<AestheticsFilter>(NO_AE_FILTER);
-  const [panels, setPanels] = useState(true);
+  const [layout, setLayout] = useState(() => initialLayout(getSettings().panelLeft, getSettings().panelRight));
+  /** False when BV_PANELS set the layout for screenshots: don't save it. */
+  const savePanels = useRef(true);
   const [view, setView] = useState<"grid" | "loupe" | "compare">("grid");
   /** Home page shown over an open folder (header Home button); opening any folder leaves it. */
   const [home, setHome] = useState(false);
@@ -167,7 +170,6 @@ export default function App() {
     },
     [],
   );
-  const [filmstrip, setFilmstrip] = useState(true);
   const [zoom, setZoom] = useState<Zoom>("fit");
   /** Bench: resolves when the loupe shows a given entry. */
   const shownWaiter = useRef<{ idx: number; resolve: () => void } | null>(null);
@@ -409,6 +411,16 @@ export default function App() {
     void initialFolder().then((init) => {
       if (init) {
         benchMode.current = init.bench;
+        overrideSettingsForSession({
+          ...(init.ui_size ? { uiSize: init.ui_size as UiSize } : {}),
+          ...(init.theme ? { theme: init.theme as Theme } : {}),
+        });
+        // BV_PANELS: screenshot layouts for this run only (not saved).
+        if (init.panels) {
+          savePanels.current = false;
+          if (init.panels === "focus") setLayout(toggleFocus);
+          else setLayout((s) => ({ ...s, left: init.panels === "noright", right: init.panels === "noleft" }));
+        }
         setRecursive(init.recursive);
         if (init.loupe) {
           setView("loupe");
@@ -1281,12 +1293,13 @@ export default function App() {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "Tab") {
         e.preventDefault();
-        setPanels((v) => !v);
+        setLayout(e.shiftKey ? toggleFocus : toggleSides);
         return;
       }
-      if (e.key === "F6") {
+      if (e.key === "F6" || e.key === "F7" || e.key === "F8") {
         e.preventDefault();
-        setFilmstrip((v) => !v);
+        const which = e.key === "F6" ? "filmstrip" : e.key === "F7" ? "left" : "right";
+        setLayout((s) => togglePane(s, which));
         return;
       }
       // Default page: Enter continues with the last folder.
@@ -1400,12 +1413,24 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen]);
 
+  // Remember the left/right panel state (not focus mode, which is temporary).
+  useEffect(() => {
+    if (inFocus(layout) || !savePanels.current) return;
+    const cur = getSettings();
+    if (cur.panelLeft !== layout.left || cur.panelRight !== layout.right) {
+      updateSettings({ panelLeft: layout.left, panelRight: layout.right });
+    }
+  }, [layout]);
+
   const entry = folder && selected !== null ? folder.entries[selected] : null;
   const sendableCount = folder ? filterSendableIndices(targets(sel), folder.entries).length : 0;
 
   return (
     <div className={clsx("flex h-full flex-col gap-1.5 p-1.5", IS_MAC && "pt-1")}>
       {/* macOS: the title bar is hidden and the traffic lights sit over this bar. */}
+      {inFocus(layout) ? (
+        IS_MAC ? <div data-tauri-drag-region className="shrink-0" style={{ height: 28 }} /> : null
+      ) : (
       <header
         data-tauri-drag-region
         className={clsx("flex h-11 shrink-0 items-center gap-2 rounded-lg bg-bg-secondary px-2", IS_MAC && "pl-[78px]")}
@@ -1419,10 +1444,15 @@ export default function App() {
           active={!statsOpen && (home || !folder)}
           onClick={() => {
             setStatsOpen(false);
+            setLayout(exitFocus);
             setHome(true);
           }}
         />
-        <IconButton icon={Bird} label={t("toolbar.stats")} active={statsOpen} onClick={() => setStatsOpen((v) => !v)} />
+        <IconButton icon={Bird} label={t("toolbar.stats")} active={statsOpen} onClick={() => {
+            setLayout(exitFocus);
+            setStatsOpen((v) => !v);
+          }}
+        />
         <SegmentedControl
           className="ml-4 w-72"
           value={statsOpen ? ("" as typeof view) : view}
@@ -1451,7 +1481,7 @@ export default function App() {
               className="flex h-8 items-center gap-1.5 rounded-md bg-select/25 px-2.5 text-xs font-medium text-white transition-colors hover:bg-select/35"
               title={spRun.dir}
             >
-              <Sparkles size={14} className="animate-pulse text-select" />
+              <Sparkles size={ICON.sm} className="animate-pulse text-select" />
               <span className="tabular">
                 SuperPicky {spRun.total > 0 ? `${Math.min(100, Math.round((spRun.done / spRun.total) * 100))}%` : "…"}
               </span>
@@ -1464,9 +1494,9 @@ export default function App() {
               title={t("batches.title")}
               className="relative flex h-8 items-center gap-1.5 rounded-md bg-bg-tertiary px-2.5 text-xs font-medium text-text-primary transition-colors hover:bg-card-active"
             >
-              <Inbox size={15} />
+              <Inbox size={ICON.md} />
               <span>{t("batches.title")}</span>
-              <span className="tabular flex h-4 min-w-4 items-center justify-center rounded-full bg-select px-1 text-[11px] font-semibold text-white">
+              <span className="tabular flex h-4 min-w-4 items-center justify-center rounded-full bg-select px-1 text-xs font-semibold text-white">
                 {batches.length}
               </span>
             </button>
@@ -1584,6 +1614,17 @@ export default function App() {
                   onChange={(theme) => updateSettings({ theme })}
                 />
               </SettingRow>
+              <SettingRow label={t("settings.uiSize")}>
+                <SegmentedControl
+                  options={[
+                    { id: "standard", label: t("settings.uiSizeStandard") },
+                    { id: "large", label: t("settings.uiSizeLarge") },
+                    { id: "xlarge", label: t("settings.uiSizeXLarge") },
+                  ]}
+                  value={settings.uiSize}
+                  onChange={(uiSize) => updateSettings({ uiSize })}
+                />
+              </SettingRow>
               <Switch
                 checked={settings.showHidden}
                 onChange={(showHidden) => {
@@ -1622,6 +1663,7 @@ export default function App() {
           </Popover>
         </div>
       </header>
+      )}
 
       {error && (
         <ErrorBanner
@@ -1669,7 +1711,7 @@ export default function App() {
       )}
 
       {marksNotice && view !== "grid" && (
-        <div className="flex shrink-0 items-center justify-between gap-2 rounded-md bg-bg-secondary px-3 py-1.5 text-xs text-emerald-300">
+        <div className="flex shrink-0 items-center justify-between gap-2 rounded-md bg-bg-secondary px-3 py-1.5 text-xs text-success">
           <span>{marksNotice}</span>
           <IconButton icon={X} label={t("send.dismiss")} size="sm" onClick={() => setMarksNotice(null)} />
         </div>
@@ -1701,7 +1743,11 @@ export default function App() {
 
       <Workspace
         layout="lightroom"
-        showSides={panels && !statsOpen}
+        showLeft={layout.left && !statsOpen}
+        showRight={layout.right && !statsOpen}
+        handles={!inFocus(layout) && !statsOpen}
+        onToggleLeft={() => setLayout((s) => togglePane(s, "left"))}
+        onToggleRight={() => setLayout((s) => togglePane(s, "right"))}
         left={
           <FolderPanel
             showHidden={settings.showHidden}
@@ -1756,14 +1802,14 @@ export default function App() {
                   onActivate={(active) => active !== cmp.active && applyCmp({ ...cmp, active })}
                   zoom={zoom}
                   onZoom={setZoom}
-                  ownsThumbRange={!filmstrip}
+                  ownsThumbRange={!layout.filmstrip}
                   marksVersion={marksVersion + rotVersion}
                   onContext={onContext}
                   showFocusPoint={settings.showFocusPoint}
                   rotVersion={rotVersion}
                 />
               </div>
-              {filmstrip && (
+              {layout.filmstrip && (
                 <Filmstrip
                   generation={folder.generation}
                   entries={folder.entries}
@@ -1787,7 +1833,7 @@ export default function App() {
                   mark={selected !== null ? getMark(selected) : getMark(-1)}
                   zoom={zoom}
                   onZoom={setZoom}
-                  ownsThumbRange={!filmstrip}
+                  ownsThumbRange={!layout.filmstrip}
                   onShown={onLoupeShown}
                   onContext={onContext}
                   showFocusPoint={settings.showFocusPoint}
@@ -1795,7 +1841,7 @@ export default function App() {
                   onOpenVideo={openVideoExternal}
                 />
               </div>
-              {filmstrip && (
+              {layout.filmstrip && (
                 <Filmstrip
                   generation={folder.generation}
                   entries={folder.entries}
@@ -1886,7 +1932,7 @@ export default function App() {
         }
         overlay={settings.devHud ? <DevHud timing={timing} bench={bench} /> : null}
       />
-      {settings.shortcutBar && (
+      {settings.shortcutBar && !inFocus(layout) && (
         <ShortcutBar
           view={statsOpen ? (statsNewTab ? "statsNew" : "stats") : !folder || home ? "empty" : view === "compare" && !cmp ? "loupe" : view}
           canCompare={photoItemsCount >= 2}

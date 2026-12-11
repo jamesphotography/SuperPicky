@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Ban, ChevronDown, ChevronRight, Pencil, Undo2 } from "lucide-react";
 import clsx from "clsx";
-import { Button, ErrorBanner } from "../ui";
+import { Button, ErrorBanner, ICON } from "../ui";
 import type { Language } from "../i18n";
 import {
   formatShotDate,
@@ -269,7 +269,7 @@ export function SpeciesDetail({ classId, onBack, onOpenPhoto, onChanged, blocked
                     aria-expanded={open}
                     className="flex min-w-0 flex-1 items-center gap-3 text-left"
                   >
-                    {open ? <ChevronDown size={16} className="shrink-0" /> : <ChevronRight size={16} className="shrink-0" />}
+                    {open ? <ChevronDown size={ICON.md} className="shrink-0" /> : <ChevronRight size={ICON.md} className="shrink-0" />}
                     <BirdThumb id={r.bestPhotoId} className="h-12 w-16 shrink-0 rounded-sm" />
                     <span className="text-sm font-medium tabular-nums">{formatShotDate(r.day || null, lang)}</span>
                     <span className="truncate text-sm text-text-secondary">{place}</span>
@@ -304,7 +304,7 @@ export function SpeciesDetail({ classId, onBack, onOpenPhoto, onChanged, blocked
                   )}
                 </div>
                 {open && (
-                  <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2 border-t border-border-color pt-2">
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(8.75rem,1fr))] gap-2 border-t border-border-color pt-2">
                     {photos === null ? (
                       <p className="text-sm text-text-secondary">{t("stats.loading")}</p>
                     ) : (
@@ -323,7 +323,7 @@ export function SpeciesDetail({ classId, onBack, onOpenPhoto, onChanged, blocked
                           >
                             <BirdThumb id={p.photoId} className="size-full" />
                             {st === "missing" && (
-                              <span className="absolute inset-x-0 bottom-0 bg-black/60 px-1 py-0.5 text-center text-[10px] text-white">
+                              <span className="absolute inset-x-0 bottom-0 bg-black/60 px-1 py-0.5 text-center text-2xs text-white">
                                 {t("stats.detail.originalMissing")}
                               </span>
                             )}

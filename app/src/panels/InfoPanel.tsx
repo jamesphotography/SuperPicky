@@ -4,6 +4,7 @@ import { Check, Copy, Crown, Feather, Flag as FlagIcon, MapPin, Sparkles, X } fr
 import clsx from "clsx";
 import { fileInfo, imageVersion, openInMaps, thumbUrl, type AestheticsRecord, type Entry, type FileInfo, type SuperPickyRecord } from "../api";
 import { LABELS, toggleLabel, updateMark, type Mark } from "../marks";
+import { ICON } from "../ui";
 
 interface Props {
   generation: number;
@@ -139,7 +140,7 @@ export function InfoPanel({ generation, idx, entry, mark, sp, aesthetics, rotVer
                   updateMark(idx, { flag: mark.flag === "pick" ? null : "pick" });
                 }}
               >
-                <FlagIcon size={13} className={mark.flag === "pick" ? "fill-pick" : undefined} />
+                <FlagIcon size={ICON.sm} className={mark.flag === "pick" ? "fill-pick" : undefined} />
                 {t("info.pick")}
               </button>
               <button
@@ -155,7 +156,7 @@ export function InfoPanel({ generation, idx, entry, mark, sp, aesthetics, rotVer
                   updateMark(idx, { flag: mark.flag === "reject" ? null : "reject" });
                 }}
               >
-                <X size={14} />
+                <X size={ICON.sm} />
                 {t("info.reject")}
               </button>
             </div>
@@ -188,10 +189,10 @@ export function InfoPanel({ generation, idx, entry, mark, sp, aesthetics, rotVer
       {sp && <SuperPickyCard sp={sp} isEn={i18n.language === "en"} />}
       {aesthetics && <AestheticsCard ae={aesthetics} />}
 
-      <dl className="grid grid-cols-[64px_1fr] gap-x-2 gap-y-1.5 text-sm">
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-2 gap-y-1.5 text-sm">
         {rows.map(([k, v]) => (
           <div key={k} className="contents">
-            <dt className="text-text-tertiary">{k}</dt>
+            <dt className="whitespace-nowrap text-text-tertiary">{k}</dt>
             <dd className="m-0 min-w-0 truncate" title={v ?? undefined}>
               {v || <span className="text-text-tertiary">—</span>}
             </dd>
@@ -199,7 +200,7 @@ export function InfoPanel({ generation, idx, entry, mark, sp, aesthetics, rotVer
         ))}
         {hasGps && gpsDisplay && (
           <div className="contents">
-            <dt className="text-text-tertiary">{t("info.gps")}</dt>
+            <dt className="whitespace-nowrap text-text-tertiary">{t("info.gps")}</dt>
             <dd className="m-0 flex min-w-0 items-center gap-1">
               <button
                 type="button"
@@ -207,7 +208,7 @@ export function InfoPanel({ generation, idx, entry, mark, sp, aesthetics, rotVer
                 onClick={() => void openInMaps(info!.gpsLat!, info!.gpsLon!, name)}
                 className="flex min-w-0 flex-1 items-center gap-1 truncate text-left text-select hover:underline"
               >
-                <MapPin size={12} className="shrink-0" />
+                <MapPin size={ICON.sm} className="shrink-0" />
                 <span className="truncate tabular">
                   {gpsDisplay}
                   {gpsAltText ? ` · ${gpsAltText}` : ""}
@@ -219,7 +220,7 @@ export function InfoPanel({ generation, idx, entry, mark, sp, aesthetics, rotVer
                 onClick={copyGps}
                 className="shrink-0 rounded p-0.5 text-text-tertiary hover:bg-surface hover:text-text-primary"
               >
-                {gpsCopied ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+                {gpsCopied ? <Check size={ICON.sm} className="text-success" /> : <Copy size={ICON.sm} />}
               </button>
             </dd>
           </div>
@@ -297,9 +298,9 @@ function SuperPickyCard({ sp, isEn }: { sp: SuperPickyRecord; isEn: boolean }) {
   const aesthetic = sp.adjTopiq ?? sp.nimaScore;
   const focusColor =
     sp.focusStatus === "BEST"
-      ? "bg-emerald-500/20 text-emerald-300"
+      ? "bg-success/20 text-success"
       : sp.focusStatus === "GOOD"
-        ? "bg-sky-500/20 text-sky-300"
+        ? "bg-info/20 text-info"
         : sp.focusStatus
           ? "bg-reject/20 text-reject"
           : "";
@@ -325,13 +326,13 @@ function SuperPickyCard({ sp, isEn }: { sp: SuperPickyRecord; isEn: boolean }) {
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border-color bg-bg-primary/60 p-2.5 text-xs">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] font-semibold tracking-wider text-text-tertiary uppercase">SuperPicky</span>
+        <span className="text-2xs font-semibold tracking-wider text-text-tertiary uppercase">SuperPicky</span>
         {sp.iucn && (
           <span
             className={clsx(
-              "rounded px-1.5 py-px text-[10px] font-semibold",
+              "rounded px-1.5 py-px text-2xs font-semibold",
               ["CR", "EN", "VU"].some((c) => sp.iucn?.startsWith(c))
-                ? "bg-amber-500/20 text-amber-300"
+                ? "bg-warning/20 text-warning"
                 : "bg-bg-tertiary text-text-secondary",
             )}
           >
@@ -346,7 +347,7 @@ function SuperPickyCard({ sp, isEn }: { sp: SuperPickyRecord; isEn: boolean }) {
             {species}
           </span>
           {sp.speciesConf !== null && (
-            <span className="tabular shrink-0 text-[11px] text-text-tertiary">
+            <span className="tabular shrink-0 text-xs text-text-tertiary">
               {Math.round(sp.speciesConf <= 1 ? sp.speciesConf * 100 : sp.speciesConf)}%
             </span>
           )}
@@ -357,7 +358,7 @@ function SuperPickyCard({ sp, isEn }: { sp: SuperPickyRecord; isEn: boolean }) {
             {t("sp.candidatePrefix")} {altSpecies}
           </span>
           {sp.altConf !== null && (
-            <span className="tabular shrink-0 text-[11px] text-text-tertiary">
+            <span className="tabular shrink-0 text-xs text-text-tertiary">
               {Math.round(sp.altConf <= 1 ? sp.altConf * 100 : sp.altConf)}%
             </span>
           )}
@@ -368,26 +369,26 @@ function SuperPickyCard({ sp, isEn }: { sp: SuperPickyRecord; isEn: boolean }) {
 
       <div className="flex flex-wrap items-center gap-1.5">
         {sp.picked && (
-          <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-medium text-amber-300">
-            <Crown size={11} />
+          <span className="inline-flex items-center gap-1 rounded bg-warning/20 px-1.5 py-0.5 text-xs font-medium text-warning">
+            <Crown size={ICON.xs} />
             {t("sp.picked")}
           </span>
         )}
         {sp.isFlying && (
-          <span className="inline-flex items-center gap-1 rounded bg-sky-500/20 px-1.5 py-0.5 text-[11px] font-medium text-sky-300">
-            <Feather size={11} />
+          <span className="inline-flex items-center gap-1 rounded bg-info/20 px-1.5 py-0.5 text-xs font-medium text-info">
+            <Feather size={ICON.xs} />
             {t("sp.flying")}
           </span>
         )}
         {focusLabel && (
-          <span className={clsx("rounded px-1.5 py-0.5 text-[11px] font-medium", focusColor)}>
+          <span className={clsx("rounded px-1.5 py-0.5 text-xs font-medium", focusColor)}>
             {focusLabel}
           </span>
         )}
       </div>
 
       {metrics.length > 0 && (
-        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
           {metrics.map(([k, v]) => (
             <div key={k} className="flex items-baseline justify-between gap-1">
               <dt className="text-text-tertiary">{k}</dt>
@@ -398,7 +399,7 @@ function SuperPickyCard({ sp, isEn }: { sp: SuperPickyRecord; isEn: boolean }) {
       )}
 
       {sp.caption && (
-        <p className="m-0 border-t border-border-color pt-1.5 text-[11px] leading-relaxed text-text-secondary whitespace-pre-wrap">
+        <p className="m-0 border-t border-border-color pt-1.5 text-xs leading-relaxed text-text-secondary whitespace-pre-wrap">
           {sp.caption}
         </p>
       )}
@@ -407,10 +408,10 @@ function SuperPickyCard({ sp, isEn }: { sp: SuperPickyRecord; isEn: boolean }) {
 }
 
 const PROB_COLORS = [
-  "bg-emerald-400",
-  "bg-sky-400",
-  "bg-amber-400",
-  "bg-orange-400",
+  "bg-success",
+  "bg-info",
+  "bg-warning",
+  "bg-speed-orange",
   "bg-reject",
 ];
 
@@ -423,24 +424,24 @@ function AestheticsCard({ ae }: { ae: AestheticsRecord }) {
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border-color bg-bg-primary/60 p-2.5 text-xs">
       <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1 text-[10px] font-semibold tracking-wider text-amber-300 uppercase">
-          <Sparkles size={11} />
+        <span className="inline-flex items-center gap-1 text-2xs font-semibold tracking-wider text-warning uppercase">
+          <Sparkles size={ICON.xs} />
           {t("aesthetics.cardTitle")}
         </span>
       </div>
       <div className="grid grid-cols-2 gap-2">
         <div className="rounded bg-bg-secondary/70 px-2 py-1.5">
-          <div className="text-[10px] text-text-tertiary">{t("aesthetics.iaaLabel")}</div>
-          <div className={clsx("tabular text-base font-semibold", iaa >= 75 ? "text-amber-300" : "text-text-primary")}>
+          <div className="text-2xs text-text-tertiary">{t("aesthetics.iaaLabel")}</div>
+          <div className={clsx("tabular text-base font-semibold", iaa >= 75 ? "text-warning" : "text-text-primary")}>
             {iaa.toFixed(1)}
-            <span className="ml-0.5 text-[10px] font-normal text-text-tertiary">/ 100</span>
+            <span className="ml-0.5 text-2xs font-normal text-text-tertiary">/ 100</span>
           </div>
         </div>
         <div className="rounded bg-bg-secondary/70 px-2 py-1.5">
-          <div className="text-[10px] text-text-tertiary">{t("aesthetics.iqaLabel")}</div>
+          <div className="text-2xs text-text-tertiary">{t("aesthetics.iqaLabel")}</div>
           <div className="tabular text-base font-semibold text-text-primary">
             {iqa.toFixed(1)}
-            <span className="ml-0.5 text-[10px] font-normal text-text-tertiary">/ 100</span>
+            <span className="ml-0.5 text-2xs font-normal text-text-tertiary">/ 100</span>
           </div>
         </div>
       </div>
@@ -454,7 +455,7 @@ function AestheticsCard({ ae }: { ae: AestheticsRecord }) {
           <div key={i} className={PROB_COLORS[i]} style={{ width: `${Math.max(0, p * 100)}%` }} />
         ))}
       </div>
-      <div className="truncate font-mono text-[10px] text-text-tertiary" title={ae.modelId}>
+      <div className="truncate font-mono text-2xs text-text-tertiary" title={ae.modelId}>
         {ae.modelId}
       </div>
     </div>

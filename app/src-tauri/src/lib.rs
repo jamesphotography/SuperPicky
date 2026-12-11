@@ -351,6 +351,12 @@ struct Initial {
     compare: bool,
     /// `BV_PANO=1|preview`: select all photos and open the panorama dialog (for screenshots).
     pano: Option<String>,
+    /// `BV_UI_SIZE=standard|large|xlarge`: interface size for this run, not saved (for screenshots).
+    ui_size: Option<String>,
+    /// `BV_THEME=dark|grey`: theme for this run, not saved (for screenshots).
+    theme: Option<String>,
+    /// `BV_PANELS=noleft|noright|none|focus`: panel layout for this run, not saved (for screenshots).
+    panels: Option<String>,
 }
 
 /// Folder to open at launch, from `BV_OPEN` (+ `BV_RECURSIVE=1`), for
@@ -363,7 +369,10 @@ fn initial_folder() -> Option<Initial> {
     let loupe = std::env::var("BV_LOUPE").ok().filter(|v| v == "fit" || v == "full");
     let compare = std::env::var("BV_COMPARE").is_ok_and(|v| v == "1");
     let pano = std::env::var("BV_PANO").ok().filter(|v| v == "1" || v == "preview");
-    Some(Initial { path, recursive, bench, loupe, compare, pano })
+    let ui_size = std::env::var("BV_UI_SIZE").ok().filter(|v| matches!(v.as_str(), "standard" | "large" | "xlarge"));
+    let theme = std::env::var("BV_THEME").ok().filter(|v| v == "dark" || v == "grey");
+    let panels = std::env::var("BV_PANELS").ok().filter(|v| matches!(v.as_str(), "noleft" | "noright" | "none" | "focus"));
+    Some(Initial { path, recursive, bench, loupe, compare, pano, ui_size, theme, panels })
 }
 
 /// Prints a benchmark line from the front end to the terminal.

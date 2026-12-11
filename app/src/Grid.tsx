@@ -6,6 +6,7 @@ import clsx from "clsx";
 import { Entry, imageVersion, setVisible, stripUrl, thumbUrl, type AestheticsRecord, type SuperPickyRecord } from "./api";
 import { isStrip, SKIM_FRAMES, skimFrame, stripPosition } from "./skim";
 import { getMark, type Mark } from "./marks";
+import { ICON } from "./ui";
 import { pickModsOf, type PickMods } from "./selection";
 import { DRAG_MIME } from "./panels/FolderPanel";
 
@@ -287,7 +288,7 @@ function VideoSkim({ generation, idx, onLoaded }: { generation: number; idx: num
 export function SelectTick({ small = false }: { small?: boolean }) {
   return (
     <span className={clsx("select-tick", small && "small")}>
-      <Check size={small ? 8 : 11} strokeWidth={3.5} />
+      <Check size={small ? "0.5rem" : ICON.xs} strokeWidth={3.5} />
     </span>
   );
 }
@@ -332,19 +333,19 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
             )}
             aria-label="Video"
           >
-            <Film size={11} />
+            <Film size={ICON.xs} />
           </span>
         )}
         {sp && (sp.picked || sp.isFlying || sp.focusStatus) && (
           <div className="pointer-events-none absolute top-1.5 right-1.5 flex items-center gap-1">
             {sp.picked && (
-              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-black/65 text-amber-300" title="SuperPicky">
-                <Crown size={10} />
+              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-black/65 text-warning" title="SuperPicky">
+                <Crown size={ICON.xs} />
               </span>
             )}
             {sp.isFlying && (
-              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-black/65 text-sky-300" title="Flying">
-                <Feather size={10} />
+              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-black/65 text-info" title="Flying">
+                <Feather size={ICON.xs} />
               </span>
             )}
             {sp.focusStatus && (
@@ -352,9 +353,9 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
                 className={clsx(
                   "h-2 w-2 rounded-full ring-1 ring-black/70",
                   sp.focusStatus === "BEST"
-                    ? "bg-emerald-400"
+                    ? "bg-success"
                     : sp.focusStatus === "GOOD"
-                      ? "bg-sky-400"
+                      ? "bg-info"
                       : "bg-reject",
                 )}
                 title={`Focus: ${sp.focusStatus}`}
@@ -364,10 +365,10 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
         )}
         {ae && iaa100 !== null && iqa100 !== null && (
           <div
-            className="pointer-events-none absolute right-1.5 bottom-[26px] flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white/90"
+            className="pointer-events-none absolute right-1.5 bottom-[1.625rem] flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-2xs font-medium tabular-nums text-white/90"
             title={`${t("aesthetics.iaaLabel")}: ${(ae.iaaScore * 100).toFixed(1)} · ${t("aesthetics.iqaLabel")}: ${(ae.iqaScore * 100).toFixed(1)}`}
           >
-            <span className={iaa100 >= 75 ? "font-semibold text-amber-300" : undefined}>
+            <span className={iaa100 >= 75 ? "font-semibold text-warning" : undefined}>
               {t("aesthetics.gridIaaShort")} {iaa100}
             </span>
             <span className="text-white/40">·</span>
@@ -387,15 +388,15 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
           <span className="name">{stem}</span>
           {entry.hasDop && (
             <span
-              className="shrink-0 rounded bg-sky-500/20 px-1 py-px text-[10px] font-semibold leading-tight text-sky-300"
+              className="shrink-0 rounded bg-info/20 px-1 py-px text-2xs font-semibold leading-tight text-info"
               title="DxO (.dop)"
             >
               DOP
             </span>
           )}
           <span className="badge">{badge}</span>
-          {!entry.isVideo && mark.flag === "pick" && <FlagIcon size={12} className="shrink-0 fill-pick text-pick" />}
-          {!entry.isVideo && mark.flag === "reject" && <X size={13} strokeWidth={2.5} className="shrink-0 text-reject" />}
+          {!entry.isVideo && mark.flag === "pick" && <FlagIcon size={ICON.xs} className="shrink-0 fill-pick text-pick" />}
+          {!entry.isVideo && mark.flag === "reject" && <X size={ICON.xs} strokeWidth={2.5} className="shrink-0 text-reject" />}
         </div>
       </div>
     </div>

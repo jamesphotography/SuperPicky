@@ -29,7 +29,7 @@ import {
 } from "./api";
 import { DialogShell } from "./FileOpsDialogs";
 import { formatBytes, updateIngestPrefs, useIngestPrefs, useIngestProgress } from "./ingest";
-import { Button, ErrorBanner, SegmentedControl } from "./ui";
+import { Button, ErrorBanner, ICON, SegmentedControl } from "./ui";
 import { DayPlaces } from "./metadata/DayPlacePicker";
 import { initialDayPlaces, needsPlace, resolveDayPlace, type DayPlaceChoice } from "./metadata/dayPlaces";
 import { PresetManager } from "./metadata/PresetManager";
@@ -325,7 +325,7 @@ export function IngestDialog({
                       disabled={running}
                       onChange={() => toggleCard(c.path)}
                     />
-                    <HardDrive size={13} className="text-select" />
+                    <HardDrive size={ICON.sm} className="text-select" />
                     <span className="font-medium">{c.name}</span>
                     {c.totalBytes > 0 && (
                       <span className="text-text-tertiary">
@@ -341,15 +341,15 @@ export function IngestDialog({
                   title={dir}
                   className="flex items-center gap-1.5 rounded-md border border-select/60 bg-select/10 px-2.5 py-1.5 text-xs text-text-primary"
                 >
-                  <FolderOpen size={13} className="shrink-0 text-select" />
-                  <span className="max-w-[260px] truncate">{dir}</span>
+                  <FolderOpen size={ICON.sm} className="shrink-0 text-select" />
+                  <span className="max-w-[16.25rem] truncate">{dir}</span>
                   {!running && (
                     <button
                       type="button"
                       onClick={() => removeExtraDir(dir)}
                       className="text-text-tertiary hover:text-text-primary"
                     >
-                      <X size={12} />
+                      <X size={ICON.sm} />
                     </button>
                   )}
                 </div>
@@ -400,7 +400,7 @@ export function IngestDialog({
               </div>
 
               {scan.pairedJpeg.count > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
                   <span>
                     {t("ingest.pairedNotice", {
                       count: scan.pairedJpeg.count,
@@ -443,11 +443,11 @@ export function IngestDialog({
                     onClick={() => setShowIgnored((v) => !v)}
                     className="flex w-full items-center gap-1.5 text-left hover:text-text-secondary"
                   >
-                    {showIgnored ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                    {showIgnored ? <ChevronDown size={ICON.sm} /> : <ChevronRight size={ICON.sm} />}
                     <span>{t("ingest.ignoredSummary", { count: scan.ignoredCount })}</span>
                   </button>
                   {showIgnored && (
-                    <div className="mt-1.5 max-h-28 overflow-y-auto rounded bg-bg-primary/60 p-2 font-mono text-[11px] text-text-tertiary">
+                    <div className="mt-1.5 max-h-28 overflow-y-auto rounded bg-bg-primary/60 p-2 font-mono text-xs text-text-tertiary">
                       {scan.ignoredSamples.map((s, idx) => (
                         <div key={`${s}-${idx}`} className="truncate">
                           {s}
@@ -599,23 +599,23 @@ export function IngestDialog({
         {report && (
           <div className="flex flex-col gap-2 rounded-md border border-border-color bg-bg-secondary p-3 text-xs">
             {report.verifiedSafeToFormat ? (
-              <div className="flex items-center gap-2 font-medium text-emerald-400">
-                <ShieldCheck size={16} className="shrink-0" />
+              <div className="flex items-center gap-2 font-medium text-success">
+                <ShieldCheck size={ICON.md} className="shrink-0" />
                 <span>{t("ingest.safeToFormat")}</span>
               </div>
             ) : report.cancelled ? (
-              <div className="flex items-center gap-2 font-medium text-amber-300">
-                <AlertTriangle size={16} className="shrink-0" />
+              <div className="flex items-center gap-2 font-medium text-warning">
+                <AlertTriangle size={ICON.md} className="shrink-0" />
                 <span>{t("ingest.cancelled")}</span>
               </div>
             ) : report.failed.length > 0 ? (
               <div className="flex items-center gap-2 font-medium text-reject">
-                <AlertTriangle size={16} className="shrink-0" />
+                <AlertTriangle size={ICON.md} className="shrink-0" />
                 <span>{t("ingest.completedWithErrors", { count: report.failed.length })}</span>
               </div>
             ) : (
               <div className="flex items-center gap-2 font-medium text-text-primary">
-                <CheckCircle2 size={16} className="shrink-0 text-emerald-400" />
+                <CheckCircle2 size={ICON.md} className="shrink-0 text-success" />
                 <span>{t("ingest.completed")}</span>
               </div>
             )}
@@ -634,7 +634,7 @@ export function IngestDialog({
               </div>
             )}
             {report.gpsUnknown > 0 && (
-              <div className="text-amber-300">
+              <div className="text-warning">
                 {t("ingest.meta.gpsUnknownNote", { count: report.gpsUnknown })}
               </div>
             )}
@@ -645,11 +645,11 @@ export function IngestDialog({
                   onClick={() => setShowMetaFailed((v) => !v)}
                   className="flex items-center gap-1.5 text-left"
                 >
-                  {showMetaFailed ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  {showMetaFailed ? <ChevronDown size={ICON.sm} /> : <ChevronRight size={ICON.sm} />}
                   <span>{t("ingest.meta.metaFailed", { count: report.metaFailed.length })}</span>
                 </button>
                 {showMetaFailed && (
-                  <div className="mt-1 max-h-24 overflow-y-auto font-mono text-[11px]">
+                  <div className="mt-1 max-h-24 overflow-y-auto font-mono text-xs">
                     {report.metaFailed.map(([name, reason], i) => (
                       <div key={`${name}-${i}`}>
                         {name}: {reason}
@@ -665,7 +665,7 @@ export function IngestDialog({
                 compact
                 copyText={report.failed.map(([name, reason]) => `${name}: ${reason}`).join("\n")}
               >
-                <div className="max-h-24 overflow-y-auto font-mono text-[11px]">
+                <div className="max-h-24 overflow-y-auto font-mono text-xs">
                   {report.failed.map(([name, reason], i) => (
                     <div key={`${name}-${i}`}>
                       {name}: {reason}
@@ -717,7 +717,7 @@ export function IngestDialog({
                 {t("ingest.cancel")}
               </Button>
               {unsetDays > 0 && (
-                <span className="mr-auto text-xs text-amber-300">
+                <span className="mr-auto text-xs text-warning">
                   {t("ingest.meta.unsetDays", { count: unsetDays })}
                 </span>
               )}
@@ -771,7 +771,7 @@ function CatCard({
           <span>{title}</span>
         </div>
         {badge && (
-          <span className="rounded bg-bg-tertiary px-1.5 py-0.5 text-[10px] text-text-tertiary">
+          <span className="rounded bg-bg-tertiary px-1.5 py-0.5 text-2xs text-text-tertiary">
             {badge}
           </span>
         )}

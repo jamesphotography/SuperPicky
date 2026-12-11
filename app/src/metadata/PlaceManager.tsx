@@ -81,12 +81,12 @@ export function PlaceManager({ onClose }: { onClose: () => void }) {
               >
                 <div className="truncate">{p.name || t("ingest.meta.placeNew")}</div>
                 {p.lat !== null && p.lon !== null && (
-                  <div className="truncate text-[10px] text-text-tertiary">{formatCoords(p.lat, p.lon)}</div>
+                  <div className="truncate text-2xs text-text-tertiary">{formatCoords(p.lat, p.lon)}</div>
                 )}
               </button>
             ))}
           </div>
-          <div className="text-[11px] text-text-tertiary">{t("ingest.meta.deletedCopyNote")}</div>
+          <div className="text-xs text-text-tertiary">{t("ingest.meta.deletedCopyNote")}</div>
         </div>
         <div className="min-w-0 flex-1 overflow-y-auto pr-1">
           {draft && (

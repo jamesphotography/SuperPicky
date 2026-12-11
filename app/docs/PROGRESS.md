@@ -21,6 +21,30 @@ M1（布局、XMP、单张、胶片条、对比、多选、目录树）、M2（�
 
 ---
 
+## 进行中：界面字号 / 颜色 / 图标整理（分支 `feat/ui-type-scale`，未提交）
+
+spec `docs/superpowers/specs/2026-12-11-ui-type-scale-design.md`，plan `docs/superpowers/plans/2026-12-11-ui-type-scale.md`。
+
+- 字号 token 全部改 rem（2xs 11 / xs 12 / sm 13 / base 14 / md 15 / lg 17 / xl 21 px），默认整体大一档；去掉所有 `text-[Npx]`。
+- 设置里新增「界面大小」：标准 1 / 大 1.125 / 特大 1.25（`settings.uiSize`，`<html>` 根字号 = 16px × 系数；`uiScale()` / `useUiScale()` 给 JS 用）。照片区、缩略图请求尺寸、单张 100% 不受影响。胶片条高度、生涯列表卡片乘系数。
+- 颜色：补 `bg-tertiary`；暗色 `text-tertiary` 128；中灰面板加深（`bg-primary` 仍 112），文字提亮；新增语义色 `warning / success / info / danger`，tsx 里不再有原生色板名和 hex。
+- 图标：`src/ui/Icon.tsx` 的 `ICON`（xs/sm/md/lg/hero，rem 字符串）；评分一律 `★` 字符。
+- `src/styleGuard.test.ts` 防回退（含 Tailwind 任意值里的 px，圆角和 macOS 红绿灯留白 `pl-[78px]` 除外）。
+- 审核修正（2026-12-11）：对焦框颜色改用 `style`（SVG 属性不认 `var()`）；特大档筛选栏、单张/对比信息条、信息栏标签不再折行（`whitespace-nowrap`、筛选组可换行、信息条限宽、文件名截断）；新增截图用 `BV_UI_SIZE` / `BV_THEME`（只作用本次运行，不保存）。
+- 已截图验证：网格（暗色标准/大/特大、中灰标准/特大）、单张（暗色特大、中灰标准）、对比（暗色特大、中灰大）。特大档对比视图里文件名会被截没（宽度不够，位置/缩放按钮优先）。
+
+**待用户手动验收**：设置面板切换三档是否即时生效；导入对话框、鸟类统计（新鸟种 / 生涯列表）、各种对话框在特大档下是否有截断；中灰面板颜色是否满意。
+
+---
+
+## 面板开关与专注模式（分支 `feat/ui-type-scale`，未提交，待用户实测）
+
+- 按键：Tab 开关左右两栏（有一栏开着就都关，都关就都开）；Shift+Tab 专注模式（藏工具栏、两栏、快捷键栏、胶片条，macOS 顶部留 28px 拖动条）；F7 左栏、F8 右栏、F6 胶片条。输入框里不触发。
+- 记忆：左右栏状态存设置 `panelLeft`/`panelRight`（默认都开）；专注模式和胶片条不记忆。规则在 `src/panelLayout.ts`（有单测）。
+- 中间区域左右边缘有收起把手（hover 出现，专注模式和统计页不显示）；打开统计页或回首页自动退出专注模式。
+- 已截图验证（新增截图参数 `BV_PANELS=noleft|noright|none|focus`，只作用本次运行、不保存）：只关左栏、两栏都关、专注模式（网格、单张）。
+- 待用户实测：按键手感；边缘把手（hover 才出现，截图拍不到）；窄窗口下右侧把手是否挡网格滚动条。
+
 ## 已完成的工作
 
 ### 开发环境（M3 Max）

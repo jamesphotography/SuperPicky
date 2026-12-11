@@ -1,0 +1,28 @@
+import { describe, expect, it } from "vitest";
+import { UI_SCALE, getSettings, uiScale, uiScaleOf, updateSettings } from "./settings";
+
+describe("uiSize", () => {
+  it("has the three scales", () => {
+    expect(UI_SCALE).toEqual({ standard: 1, large: 1.125, xlarge: 1.25 });
+  });
+  it("maps sizes, falling back to 1 for invalid values", () => {
+    expect(uiScaleOf("large")).toBe(1.125);
+    expect(uiScaleOf(undefined)).toBe(1);
+    expect(uiScaleOf("huge")).toBe(1);
+  });
+  it("defaults to standard", () => {
+    expect(getSettings().uiSize).toBe("standard");
+  });
+  it("updates the current scale", () => {
+    updateSettings({ uiSize: "xlarge" });
+    expect(uiScale()).toBe(1.25);
+    updateSettings({ uiSize: "standard" });
+  });
+});
+
+describe("panel defaults", () => {
+  it("shows both side panels by default", () => {
+    expect(getSettings().panelLeft).toBe(true);
+    expect(getSettings().panelRight).toBe(true);
+  });
+});
