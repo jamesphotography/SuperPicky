@@ -24,23 +24,32 @@ permissions:
   contents: write
 
 jobs:
+  # A job-level `if` cannot read `matrix`, so the platform choice builds the matrix here.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.pick.outputs.include }}
+    steps:
+      - id: pick
+        shell: bash
+        env:
+          PLATFORM: ${{ github.event_name == 'workflow_dispatch' && inputs.platform || 'all' }}
+        run: |
+          mac='{"key":"mac","label":"macOS Apple Silicon","platform":"macos-15","args":"--target aarch64-apple-darwin --features vendor-turbojpeg","artifact_name":"birdsville-macos-arm64"}'
+          win='{"key":"windows","label":"Windows x64","platform":"windows-latest","args":"--target x86_64-pc-windows-msvc --features vendor-turbojpeg","artifact_name":"birdsville-windows-x64"}'
+          case "$PLATFORM" in
+            mac) echo "include=[$mac]" >> "$GITHUB_OUTPUT" ;;
+            windows) echo "include=[$win]" >> "$GITHUB_OUTPUT" ;;
+            *) echo "include=[$mac,$win]" >> "$GITHUB_OUTPUT" ;;
+          esac
+
   publish-tauri:
     name: Build (${{ matrix.label }})
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - key: mac
-            label: macOS Apple Silicon
-            platform: macos-15
-            args: "--target aarch64-apple-darwin --features vendor-turbojpeg"
-            artifact_name: birdsville-macos-arm64
-          - key: windows
-            label: Windows x64
-            platform: windows-latest
-            args: "--target x86_64-pc-windows-msvc --features vendor-turbojpeg"
-            artifact_name: birdsville-windows-x64
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == matrix.key }}
+        include: ${{ fromJSON(needs.plan.outputs.include) }}
     runs-on: ${{ matrix.platform }}
     env:
       TURBOJPEG_SOURCE: vendor
