@@ -1,21 +1,21 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-10（视频封面帧 + 网格划过预览用户试用通过，已合并到 main；网格缩略图磁盘缓存（⑥）+ 目录树缓存颜色，用户确认后已合并到 main；**下一步：视频封面帧**；CR3/RAF EXIF（路线图 ⑤）用户试用通过并合并到 main；导卡元数据预设（④）已合并到 main；**下一步：⑥ 缩略图磁盘缓存 + SQLite，开工前先问用户缓存范围**；导卡元数据预设（路线图 ④）用户实测通过，分支 `feat/ingest-metadata`；鸟类统计（含按鸟种确认改版）用户试用通过，`feat/bird-stats` 已合并到 main；鸟类统计试用反馈修改：扫描提示、原片删除排除、鸟裁剪缩略图、未识别页签、看大图、≤1 星免审、同种 ≥90% 自动确认；鸟类统计第一版完成，分支 `feat/bird-stats`，待用户试用；接片插件第一版完成；批次 1 SuperPicky 接入 `5caf8a1`；批次 2 按拍摄时间排序 + 外部 XMP 自动重读、批次 3 视频进网格、Q-ReAlign 美学打分、旋转竖拍单张视图修复已一并提交）
+> 最后更新：2026-12-11（整理：路线图批次 1–6 全部完成并已合并 main；当前分支 `fix/open-folder-view` 有 1 个未合并提交；下一步见「下一步」一节）
 
 ---
 
-## 当前状态：M1 进行中（布局、XMP、单张、胶片条、Finder 式目录树、对比、快捷键栏、最近文件夹已完成并提交）
-
-M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下方"以后再做"。
+## 当前状态：M0–M2 与路线图批次 1–6 已完成；剩余为压力测试、待用户实测项和暂缓项
 
 | 步骤 | 内容 | 状态 |
 |---|---|---|
 | 0 | 项目骨架：git、Cargo workspace、CLAUDE.md、.gitignore | ✅ 完成 |
 | 1 | 内嵌 JPEG 抽取库 `crates/bv-preview` + 命令行测速 | ✅ 完成 |
 | 2 | Tauri 最小原型：打开文件夹 → 虚拟滚动网格 → `thumb://` 加载缩略图 | ✅ 完成，三项指标均达标 |
-| 3 | 满卡混合文件夹压力测试，确认网格滚动 60 fps | ⏭ **下一步**（大部分已在第 2 步测过，见下） |
+| 3 | 满卡混合文件夹压力测试 | ⏭ 大部分已在第 2 步测过；剩余项见「以后再做」 |
 | 4 | raw-survey：批量统计更多机型的内嵌预览 | ⬜ 往后放（主力机型已覆盖） |
+
+M1（布局、XMP、单张、胶片条、对比、多选、目录树）、M2（发送到编辑器、文件管理、导卡、元数据预设）以及鸟类统计、接片、视频封面、磁盘缓存均已完成，见下方各节。
 
 **git**：已推送到 https://github.com/jamesphotography/birdsville（public，AGPL-3.0）。
 
@@ -250,7 +250,7 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
 - 复核修正：筛选态刷新后按 `items` 位置精准恢复选中（并退出对比视图）；子文件夹重命名/删除与复制到当前目录内均自动刷新；原生顶部「文件」菜单文字随语言切换同步更新；文件操作期间暂停打标记与旋转按键；`resolve_bundles` 发现过期 `generation` 时返回 `"folder changed"` 错误。
 - 待用户真机验证：`samples/fileops-test/` 副本测试拖拽、移动/复制/废纸篓与顶部「文件」菜单，以及在 NAS 上用空测试文件验证「无法恢复」二次确认框。
 
-### M2-B 相机存储卡导入（2026-12-08 完成，未提交，待用户试用与 Claude 审核）
+### M2-B 相机存储卡导入（2026-12-08 完成，已提交并合并；真实存储卡实测待用户有卡时再做）
 - 设计：`docs/superpowers/specs/2026-12-07-ingest-and-file-mgmt-design.md`（§3）；计划：`docs/superpowers/plans/2026-12-08-ingest.md`。
 - 后端：
   - `src-tauri/src/scanner.rs`：`EXTENSIONS` 与 `rank` 补齐 `hif`/`heif`（含 `recognises_heif` 测试），导进来的 HEIF 在网格中可见。
@@ -275,12 +275,12 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
 
 ## 下一步
 
-- **鸟类统计（2026-12-10 完成第一版，分支 `feat/bird-stats`，未合并，待用户试用）**：设计 `docs/superpowers/specs/2026-12-09-bird-stats-design.md`，计划 `docs/superpowers/plans/2026-12-09-bird-stats.md`。顶栏鸟图标 →「鸟类统计」页：添加图库根目录 → 手动「扫描」（不自动扫）汇总所有 `.superpicky/report.db` → 「待确认」逐组确认/改为…/排除（**只有确认过的鸟种才计入统计**，确认存在 Birdsville 自己的 `birdstats.sqlite`，SuperPicky 重跑不影响）→ 总览 / 生涯鸟种墙（No.N）/ 时间（年、月）/ 地区（国家→州省）/ 单种详情（撤销确认、双击跳原文件夹）。
+- **鸟类统计第一版（2026-12-10，已合并；其「待确认」逐张流程已被下面的「按鸟种确认」改版取代，下面两段中与此相关的条目仅作历史记录）**：设计 `docs/superpowers/specs/2026-12-09-bird-stats-design.md`，计划 `docs/superpowers/plans/2026-12-09-bird-stats.md`。顶栏鸟图标 →「鸟类统计」页：添加图库根目录 → 手动「扫描」（不自动扫）汇总所有 `.superpicky/report.db` → 「待确认」逐组确认/改为…/排除（**只有确认过的鸟种才计入统计**，确认存在 Birdsville 自己的 `birdstats.sqlite`，SuperPicky 重跑不影响）→ 总览 / 生涯鸟种墙（No.N）/ 时间（年、月）/ 地区（国家→州省）/ 单种详情（撤销确认、双击跳原文件夹）。
   - 后端 `src-tauri/src/stats/`：`catalog.rs`（库结构、卷标识、photo_key）· `refdata.rs`（`resources/species_ref.sqlite`：11,359 种、别名、科、稀有度、地区边界，由 `scripts/build_species_ref.py` 从慧眼观鸟数据生成）· `geo.rs`（GPS → 国家/州省，移植自慧眼观鸟）· `scan.rs`（只读：immutable 打开，WAL 新于 10 分钟算 busy 跳过，旧 WAL 复制到私有临时目录再读，读完复查有变化则 busy）· `confirm.rs`（待确认分组与决定；扫描只会在照片标识变化时迁移确认，从不新增/删除）· `query.rs`（生涯编号、年鸟、地区）· `thumbs.rs`（`birdthumb://`，320 px 缓存在 app 数据目录 `birdthumbs/`，上限 2 GB）· `commands.rs`。
   - 实测（990PRO `2026/`，临时库）：17 库 4,431 张 0.35 s；173 组中 157 组匹配到鸟种；全部确认后 101 种，统计查询 23 ms；原片目录 mtime/大小不变。约 1,000 张没有 GPS，地区里归入「未知」。
   - 开发用：`cargo test -p birdsville --lib real_library_smoke -- --ignored --nocapture` 与 `real_library_e2e`（真实库只读 + 临时库）。
   - 已知/以后：20 万张时单种详情约 0.5 s（可加预算的"首次"表）；时间页的月份列表只列生涯新种；v2：地区还缺哪些鸟、地图；界面尚未在真机上逐页看过（开发时屏幕锁定），需用户试用。
-- **鸟类统计试用反馈修改（2026-12-10，未提交，待用户试用）**：
+- **鸟类统计试用反馈修改（2026-12-10，已合并；逐张待确认/自动确认/未识别页签已被改版取代，仍有效的：扫描提示、原片删除排除、鸟裁剪缩略图、看大图、置信度换算、schema 升级）**：
   - 少审核（用户定的门槛）：≤1 星照片不进待确认，除非该鸟种既没有确认过、也没有未决定的 ≥2 星照片（这时整组照样进，标「仅低星」）；未识别的 ≤1 星照片不列出。已确认过（接受或改为）的鸟种，置信度 ≥ 90% 的未决定照片自动确认（`confirmation.source = 'auto'`），在每次确认/改为之后和扫描结束时运行；新页签「自动确认」可复查，只能排除或改为（恢复待确认会立刻又被自动确认）。按真实库估算：待确认 2410 → 约 1535，自动确认 158 张。
   - 扫描完成后显示提示条：新增 N 张待确认 →「去确认」按钮；同时说明有多少张原片已删除。
   - 原片已删除的照片（`sp_photo.file_missing`，每次扫描对在线根目录逐个检查）不进待确认、不计入任何统计；文件恢复后下次扫描自动回来。实测 990PRO `2026/` 有 527 张（主要是 `2026-10-11` 的 `0星_放弃`）。
@@ -297,7 +297,7 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
   - 计入 = `has_bird`、`present`、原片在，不设星级/置信度门槛。单种详情改为记录列表（日期 · 地区 · N 张），每条可 不算 / 改为；撤销确认撤销该种所有决定（含移入它的记录）。已排除的记录没有单独恢复入口（只能撤销整种）。
   - schema v4：升级时 `VACUUM INTO` 备份为 app 数据目录 `backup-v3-<日期>.sqlite`，**旧确认不迁移**（用户定），扫描数据与缩略图保留。
   - 后端 `counted.rs`/`records.rs`/`confirm.rs` 重写，114 个 stats 测试通过；前端 `NewSpeciesTab.tsx`，旧 `PendingQueue` 删除。
-- **当前**：批次 1–3 与 Q-ReAlign 美学打分（设计见 `docs/superpowers/specs/2026-12-09-qrealign-aesthetics-design.md`）均已提交。
+- 批次 1–3 与 Q-ReAlign 美学打分（设计见 `docs/superpowers/specs/2026-12-09-qrealign-aesthetics-design.md`）均已提交。
 - 修复（2026-12-09）：XMP 旋转成竖拍后单张视图默认仍按横图布局——`file_info` 现在优先返回 XMP 的 `tiff:Orientation`；`preview://` 的 "no preview" 占位响应加 `Cache-Control: no-store`，NAS 偶发读失败不再被 WebView 按 URL 缓存成永久无预览（`Z8A_9642.NEF` 案例；偶发失败的根因未定位，若再出现考虑给 NAS 读取加重试）。
 - **接片插件（2026-12-09 完成第一版，A 档）**：设计 `docs/superpowers/specs/2026-12-09-panorama-stitch-design.md`，计划 `docs/superpowers/plans/2026-12-09-panorama-stitch.md`。网格多选 ≥2 张 → 工具栏/右键「接片…」→ 5 预设 + 投影 + 6 开关 → 快速预览（内嵌 JPEG）/ 接片并保存（`CIRAWFilter` 16-bit → Hugin → 16-bit Linear DNG/TIFF，存原片旁 `*-Pano.dng`，不覆盖）。只支持 macOS，Hugin 由用户 `brew install hugin`。
   - 实测：法罗群岛 `_Z8L0570–0572`（XMP 竖拍旋转）预览 5 s、高清 8K 出图 17 s，结果与 Lightroom 接片一致；Z8 NEF 全尺寸解码 1.47 s/张。
@@ -336,23 +336,20 @@ M0 第 2 步完成；第 3 步的压力测试还有几项没做，已并入下�
   - 实测（release，990PRO Z9 4K HEVC）：封面约 33 ms，12 帧条约 0.4 s（修复前走 ffmpeg 回退是 1.5 s / 10 s）。截图确认 2026-10-26 两个 MOV 显示真实封面。划过预览需要用户手动试。
 - **单张/对比视图滚轮与捏合缩放（2026-12-10，用户试用通过，已合并到 main）**：设计 `docs/superpowers/specs/2026-12-10-loupe-wheel-zoom-design.md`。`src/wheelZoom.ts` 纯函数（区分捏合/鼠标/触控板，触控板一次滑动内 300 ms 锁定为触控板；鼠标每格 ×1.2；捏合连续；上限 300%，但从 Z 的智能放大继续放大不会变小；≤ 适合 → 回到适合）；`Loupe.tsx` `Frame` 非 passive 监听 `wheel` + WebKit `gesturestart/change/end`（WKWebView 的捏合可能走这条），以指针为锚点；放大时触控板双指平移；适合时滑动不处理（不翻页）；翻页带过去的比例不会小于新图的适合比例。缩放灵敏度、鼠标/触控板判别需用户试用确认。
 - **按拍摄时间排序：导出文件跟着原片（2026-12-10，用户试用通过，已合并到 main）**：设计 `docs/superpowers/specs/2026-12-10-capture-time-sort-design.md`。前端 `sortOrder.ts` `buildTimeKeys`：同目录主名以原片主名 + `-`/`_`/空格/`.` 开头的文件归到原片（取最短原片），用原片时间、紧跟其后；时间 = EXIF `DateTimeOriginal`（本地时区）否则 mtime。后端 `capture.rs`：快盘打开时并行读全部拍摄时间（不缓存）；慢盘只用 `app_cache_dir/capture.sqlite` 里的缓存（key 路径+大小+mtime），缩略图空闲时后台补读，下次打开生效。NAS `2025-02-25` 实测：`Z8A_8564` 的降噪 DNG/PSD 从最后移到原片后面。
-- **下一步（新会话从这里接）**：做 4（剩余压力测试）。机内星级（2）用户自己不用，暂缓。main 比 origin 超前若干提交，**未推送**（用户没要求推送）。
-- **按路线图后续顺序**（见 [docs/superpowers/plans/2026-12-09-roadmap.md](superpowers/plans/2026-12-09-roadmap.md)）：~~④ 导卡元数据预设~~（已完成，重命名模板不做）→ ~~⑤ CR3/RAF EXIF~~（已完成）→ ~~⑥ 缩略图磁盘缓存~~（已完成）。
-- ~~**M2-C**：XnView 式可切换布局~~：用户 2026-12-10 决定不做（意义不大）。缩略图也不再优化（不预热未访问的文件夹，用户认可现状）；视频不再加功能。（视频占位图标 + 双击系统播放器打开已在批次 3 完成。）
-- **视频封面帧（用户 2026-12-10 同意，排在 ⑥ 磁盘缓存之后）**：取 1 秒处一帧（短于 1 秒取中间），不取第一帧/随机帧；macOS AVFoundation（MOV/MP4/M4V），MTS/NEV 在装了 ffmpeg 时用 ffmpeg，否则保留占位图；走慢速队列，结果进磁盘缓存；只读视频文件。
-
-其他候选：
-1. **磁盘缓存 + SQLite**：缩略图落盘，再次打开同一文件夹（尤其大文件夹、网络盘）直接出图。**等两台 NAS 的测速数字出来再决定。**
-2. ~~**CR3 / RAF 的 EXIF**~~：已完成（2026-12-10）。
-3. ~~对比视图的 ↑/↓ 分工、快捷键栏、最近文件夹的反馈~~：用户确认没问题。
+- **下一步（新会话从这里接）**：
+  1. 分支 `fix/open-folder-view`（提交 `38aa5af`：从单张/对比视图打开另一个文件夹时回到网格）未合并到 main，待用户试用后合并。
+  2. 做「以后再做」里的剩余压力测试（冷缓存/慢存储、混合格式、竖拍样片、触控板与 120 Hz）。
+  3. 待用户实测：真实存储卡导入、接片保存→刷新→选中流程、滚轮缩放灵敏度、导卡关键词写入。
+  4. main 比 origin 超前若干提交，**未推送**（用户没要求推送）。
+- **路线图批次 1–6 全部完成**（见 [docs/superpowers/plans/2026-12-09-roadmap.md](superpowers/plans/2026-12-09-roadmap.md)）：SuperPicky 接入、按拍摄时间排序 + XMP 重读、视频进网格、导卡元数据预设（重命名模板不做）、CR3/RAF EXIF、缩略图磁盘缓存。
+- 用户已决定不做：M2-C XnView 式布局、机内星级（用户自己不用，暂缓）、缩略图预热、更多视频功能。视频封面帧和划过预览已完成（见上）。
 
 开发用环境变量汇总：`BV_OPEN=目录`、`BV_RECURSIVE=1`、`BV_BENCH=1`（打印网格滚动和单张翻页计时）、`BV_LOUPE=fit|full`、`BV_COMPARE=1`（启动即进入对应视图，截图用；osascript 没有发按键的权限）。截图：`screencapture -x -o -l<窗口号>`，窗口号用 CGWindowList 按 PID 查（不要截整屏）。注意：用 `BV_OPEN` 启动也会写入用户的"最近打开"列表。
 
 ## 以后再做
 
-- 单张视图：放大倍率选择（1:2、2:1 等）、滚轮缩放、富士/奥巴 100% 用 LibRaw 解码（决定 4）。
-- M1：磁盘缓存 + SQLite、目录树里的收藏夹和存储卡区块、对比视图（C）、XnView 式布局、相机机内评分（NEF 内嵌 XMP 的 Rating）。
-- 按拍摄时间排序的已知偏差：当前用 `Entry.mtime` 实现零额外 IO 排序，若原片曾被外部软件改写导致 mtime 变化，排序会随之变化（改 XMP 不影响）；后续磁盘缓存建立后可按 EXIF `DateTimeOriginal` 精排。
+- 单张视图：放大倍率选择（1:2、2:1 等）、富士/奥巴 100% 用 LibRaw 解码（决定 4；滚轮缩放已完成）。
+- 相机机内评分（NEF 内嵌 XMP 的 Rating，暂缓）。XnView 式布局已决定不做；磁盘缓存、收藏夹、存储卡区块、对比视图已完成。
 - M0 第 3 步剩余压力测试：
   1. 冷缓存 / 慢存储（读卡器，或请用户 `sudo purge` 后测）。
   2. 混合格式：raw.pixls 样片和 NEF 混在**副本**文件夹里；确认 `-Fill.dng` 显示 "no preview"。
