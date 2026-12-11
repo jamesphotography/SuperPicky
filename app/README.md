@@ -5,8 +5,10 @@ A fast, cross-platform RAW browser for bird and wildlife photographers — built
 
 快速、跨平台的 RAW 看图选片工具，为鸟类和野生动物摄影师打造：几千张连拍，打开即看，不用等 Lightroom 生成预览。
 
-> **Status: early development (milestone M0).** Not usable yet.
-> 开发初期（M0 技术验证），还不能日常使用。
+> **Status: in active development, usable for daily culling on macOS.** Windows builds are produced by CI but less tested.
+> 开发中，macOS 上已可日常选片使用；Windows 由 CI 打包，测试较少。
+
+📖 **使用帮助 / User guide (Chinese)：[`docs/使用帮助.md`](docs/使用帮助.md)**
 
 ## Why it's fast
 
