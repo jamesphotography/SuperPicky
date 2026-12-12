@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       platform:
-        description: "Which platform(s) to build (manual runs only; tag pushes always build all)"
+        description: "Which platform(s) to build (manual runs only; tag pushes build Windows only)"
         type: choice
         default: all
         required: false
@@ -25,6 +25,8 @@ permissions:
 
 jobs:
   # A job-level `if` cannot read `matrix`, so the platform choice builds the matrix here.
+  # Tag pushes build Windows only: the macOS DMG is signed and notarized locally and
+  # uploaded to the same draft release by hand.
   plan:
     runs-on: ubuntu-latest
     outputs:
@@ -33,7 +35,7 @@ jobs:
       - id: pick
         shell: bash
         env:
-          PLATFORM: ${{ github.event_name == 'workflow_dispatch' && inputs.platform || 'all' }}
+          PLATFORM: ${{ github.event_name == 'workflow_dispatch' && inputs.platform || 'windows' }}
         run: |
           mac='{"key":"mac","label":"macOS Apple Silicon","platform":"macos-15","args":"--target aarch64-apple-darwin --features vendor-turbojpeg","artifact_name":"birdsville-macos-arm64"}'
           win='{"key":"windows","label":"Windows x64","platform":"windows-latest","args":"--target x86_64-pc-windows-msvc --features vendor-turbojpeg","artifact_name":"birdsville-windows-x64"}'
@@ -102,7 +104,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Birdsville ${{ github.ref_name }}"
-          releaseBody: "See the assets below to download Birdsville for macOS or Windows."
+          releaseBody: "See the assets below to download Birdsville for macOS (Apple Silicon) or Windows (x64)."
           releaseDraft: true
           prerelease: ${{ contains(github.ref_name, '-RC') || contains(github.ref_name, '-rc') }}
           args: ${{ matrix.args }}
