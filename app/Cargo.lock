@@ -245,7 +245,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "birdsville"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "bv-preview",
@@ -371,7 +371,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "bv-preview"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "fast_image_resize",
@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "bv-xmp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "quick-xml",
  "serde",
