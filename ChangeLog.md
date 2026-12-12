@@ -1,245 +1,38 @@
 # SuperPicky 4.6.5
 
-This release makes "write inside RAW" actually work, reorganises Settings, adds
-Labs, and makes the results browser faster to work with: rate, select, delete and
-re-identify many photos at once.
+**What's new since 4.6.4:**
 
-## What's new since 4.6.4
+- **Faster on Windows**: decoding, detection and scoring now run side by side; CPU-only PCs gain the most
+- **More stable**: if the graphics card fails, culling carries on with the CPU; quitting on macOS no longer crashes; Reset never deletes photos by mistake
+- **Writing inside RAW files really works**: CR2, CR3, NEF, RAF, ARW and RW2 are written in place; a bad write falls back to an .xmp sidecar automatically
+- **Settings in four pages**: Common, Advanced, Labs and About, with one-click Restore Defaults
+- **Labs**: incremental culling, multi-folder culling, report and eBird export, video
+- **Smarter ratings**: out-of-focus shots get at most 2★; every species keeps at least one 2★ photo
+- **Results browser**: rate and re-identify many photos at once, drag to select, search by file name, faster deleting
+- **Choose which metadata fields are written**
+- **Starting a folder that was already culled asks first**, so your manual edits are not overwritten
+- **Fixes**: wrong results after Stop and Continue, burst photos not moving when re-rated, Sony bursts not grouped, and more
 
-1. **"Also write into proprietary RAW files" now really writes into them.** The
-   safety check compared file positions that ExifTool normally moves, so CR2, NEF
-   and RAF always fell back to an .xmp sidecar, CR3 did so at random, and Sony ARW
-   and Panasonic RW2 never worked (ARW still paid about 1 second per photo on
-   Windows for the attempt). The check now compares the image data itself in every
-   format, so a damaged write is always caught and the original is left untouched.
-   Titles, keywords, species changes and Reset go through the same check, and any
-   fallback is listed in the log. If you had this on, these files will now be
-   written for the first time. Thanks @yblpoi for the ARW measurements. (#165 #172)
-
-2. **ExifTool 13.66** (from 13.55), including ExifTool's own fix for written ARW
-   files in Sony Imaging Edge.
-
-3. **Settings in four pages: Common, Advanced, Labs, About.** Everyday options
-   (skill level, flight/burst detection, Bird ID region, folder layout) are on
-   Common; everything else is on Advanced in collapsible sections. Interface
-   language is changed only from the Settings menu. **About → Restore Defaults**
-   resets every setting (your language, anonymous-stats choice, recent folders and
-   window position are kept, and the old settings are backed up first).
-
-4. **Labs.** New and less-used features you switch on in **Settings → Labs**:
-   - **Incremental culling:** Start on a folder with new files processes only the
-     new ones and leaves earlier photos and your edits alone. (#161)
-   - **Multi-folder culling:** add several folders and cull them one after another.
-   - **Report and eBird export** are now hidden until switched on here, and
-     **video processing** has moved here (if you had it on, it stays on).
-
-5. **Starting a folder that was already culled asks first** (Cancel, View Results
-   or Reset & Re-cull, which asks a second time), instead of overwriting your
-   manual star and species changes. (#161)
-
-6. **Choose which metadata fields are written.** **Settings → Output → Fields to
-   Write** lists the 12 fields SuperPicky writes. **Lean** keeps just rating, flag,
-   caption, sharpness and aesthetics. Unticked fields are also left alone by Reset.
-   (#153)
-
-7. **Rating V2 changes.**
-   - Out-of-focus shots no longer get 3★: if the camera's focus point was outside
-     the bird and the head is not sharp enough to overrule it, the photo is capped
-     at 2★ and the caption says why (adjustable in Settings → Advanced → Rating).
-     (#158)
-   - Every identified species keeps at least one 2★ photo, so deleting 0★/1★ never
-     removes a species entirely.
-
-8. **Results browser.**
-   - Change stars for many ticked photos at once (number keys, Up/Down, right-click
-     **Set Rating**).
-   - **Re-identify several photos at once** from Change Bird Species; each photo is
-     identified on its own and nothing changes until you click Apply. (#163)
-   - Drag to select, Shift-selection that starts from the outlined photo, and
-     Shift+Left/Right.
-   - A re-rated photo leaves the Rating filter or moves in Rating sort when you move
-     on to another photo. (#167)
-   - Search by file name; file name and aperture in the info panel. (#166)
-   - Photos whose species came from the best frame of their burst say so. (#162)
-   - **Deleting:** much faster with a progress bar; choose Move to Trash or Delete
-     Permanently; deleting a collapsed burst deletes the whole burst.
-   - 100% zoom uses the large preview inside the RAW when the camera also saved a
-     small JPEG.
-
-9. **Faster culling on Windows.** Decoding, detection, keypoints and aesthetics run
-   side by side, and each photo's EXIF is read once. The contributor measured about
-   7-11% faster with an NVIDIA GPU and up to about 39% faster on CPU only; results
-   are unchanged. Thanks @yblpoi. (PR #174)
-
-10. **Sony bursts are grouped again**, using the camera's burst sequence number.
-    The log shows burst statistics. Thanks @lincleejun. (#168, PR #169)
-
-11. **Real place names are kept.** If a photo or its sidecar already has a real
-    City, State/Province or Country, SuperPicky no longer writes scores there, and
-    Reset leaves those fields alone.
-
-12. **Bird name search:** the first letters of a 4-letter code find it (`bcc` lists
-    Black-capped Chickadee); pinyin abbreviations match only in the Simplified
-    Chinese interface. (#155)
-
-13. **Command line.** `process --resume`, Ctrl+C to pause, and new `report`,
-    `export-ebird` and `video` commands (thanks @Bensonson, PR #170).
-    `SuperPicky --cli` runs the command line from the installed app, and
-    `process --jsonl` reports progress as JSON lines so companion apps can cull in
-    the background.
-
-## Fixes
-
-14. **"Continue" after stopping a cull gives the same results as an uninterrupted
-    run.** Photos analysed before Stop used to miss their final rating and stay in
-    the main folder.
-
-15. **Changing a rating moves burst photos too:** the whole burst folder follows the
-    highest rating left in the group. (#173)
-
-16. **The results browser no longer shows the previous folder** after you leave it
-    in full screen or compare view and open another folder. (#172)
-
-17. **Quitting no longer crashes on macOS**, and the Bird ID server and ExifTool no
-    longer keep running afterwards.
-
-18. **Reset is safer:** Reset, Batch Reset and the command line share one
-    implementation that never deletes a photo when a same-named file exists, only
-    removes empty folders, and does not follow symbolic links. Folders named with
-    older bird names are also restored.
-
-19. **GPU problems no longer stop a cull:** models load on the CPU first and fall
-    back to it if the graphics card fails; the log names the model.
-
-20. **A locked progress file (antivirus, OneDrive) no longer fails a photo on
-    Windows.** (#156)
-
-21. **Smaller fixes:** JPEG-only photos no longer report "a file with the same name
-    already exists" when you change their species (#171); the grid no longer goes
-    empty after re-identifying the last photo of a species (#157); portrait photos
-    stay upright in full screen (#164); photos without focus information are no
-    longer hidden by the focus filter (#159); Ctrl/Cmd+click after a single click
-    includes the first photo (#160); console text no longer turns centered after
-    switching folders (#175); progress dialogs are no longer squashed into a thin
-    line; the English start confirmation no longer shows "Australia - 整个国家".
-
-## Which installer?
-
-| Your computer | Download |
-|---|---|
-| Mac (Apple silicon) | `SuperPicky_v4.6.5_arm64_….dmg` |
-| Mac (Intel) | `SuperPicky_v4.6.5_x86_64_….dmg` (built separately, may appear a little later) |
-| Windows, no NVIDIA card (works on any PC) | `SuperPicky_Setup_Full_Win64_….exe` (CPU) |
-| Windows, NVIDIA GTX 9/10/16, RTX 20/30/40 | `SuperPicky_Setup_FullCUDA_Win64_….exe` (CUDA 11.8) |
-| Windows, NVIDIA RTX 50 (driver 580+) | `SuperPicky_Setup_FullCUDA13_Win64_….exe` **plus** both `….bin` files (CUDA 13) |
-
-The two CUDA installers replace each other; your settings are kept.
+Thanks to @al-caughey for extensive testing and feedback, and to @yblpoi, @lincleejun and @Bensonson for code contributions.
 
 ---
 
 # SuperPicky 4.6.5（中文）
 
-这一版让「写入 RAW 本体」真正可用，重新整理了设置，新增实验室，结果浏览器也更好用：
-可以一次给多张照片改星级、框选、删除和重新识别。
+**相比 4.6.4：**
 
-## 相比 4.6.4 的变化
+- **Windows 提速**：解码、检测、评分同时进行，只用 CPU 的电脑提速最明显
+- **稳定性增强**：显卡出错自动改用 CPU 继续，macOS 退出不再崩溃，重置不会误删照片
+- **RAW 本体写入真正可用**：CR2、CR3、NEF、RAF、ARW、RW2 都能写进原文件，写坏会自动退回边车文件
+- **设置分为四页**：常用、高级、实验室、关于，可一键恢复默认
+- **实验室**：增量选片、多目录选片、报告与 eBird 导出、视频
+- **评星更合理**：脱焦照片最多 2★；每种鸟至少留一张 2★
+- **结果浏览器**：多张一起改星级、重新识别，支持框选和文件名搜索，删除更快
+- **可选写入哪些元数据字段**
+- **已选过的目录再点开始会先确认**，不会覆盖你手改的结果
+- **修复**：停止后继续处理结果不对、改星级连拍不跟着移动、索尼连拍分不出组等
 
-1. **「同时写入专有 RAW 本体」现在真的会写进去。** 原来的安全校验比的是数据在文件里的
-   位置，而 ExifTool 写元数据时本来就会挪动它，于是 CR2、NEF、RAF 一直悄悄改写成 .xmp
-   边车，CR3 随机出现，索尼 ARW 和松下 RW2 从来没成功过（ARW 在 Windows 上每张还要白白
-   多花约 1 秒）。现在所有格式都直接比对图像数据本身，一旦写坏一定会被发现，原文件保持
-   不动。标题、关键字、改鸟种和重置也都经过同样的校验，改写边车时会在日志里列出。之前开过
-   这个开关的话，这些文件这次会第一次被真正写入。感谢 @yblpoi 的 ARW 实测。（#165 #172）
-
-2. **ExifTool 升级到 13.66**（原 13.55），包含 ExifTool 官方修复的「写过的 ARW 在 Sony
-   Imaging Edge 中打开不正常」问题。
-
-3. **设置整合为四页：常用、高级、实验室、关于。** 日常会改的（摄影水平、飞鸟/连拍检测、
-   识鸟地区、分类目录布局）都在「常用」；其余收在「高级」里，可以折叠。界面语言只在「设置」
-   菜单里切换。**关于 → 恢复默认设置**把所有设置恢复为初次安装时的值（界面语言、匿名统计
-   开关、最近打开的文件夹和窗口位置会保留，恢复前自动备份）。
-
-4. **实验室。** 新功能和不常用的功能，在 **设置 → 实验室** 里打开：
-   - **增量选片：** 对有新文件的目录点开始，只处理新文件，之前的照片和你的修改都不动。（#161）
-   - **多目录选鸟：** 一次加入多个文件夹，按顺序逐个处理。
-   - **生成报告和导出 eBird** 默认隐藏，需在这里打开；**视频处理**也移到了这里（原来开着的
-     会保持开启）。
-
-5. **已选过片的目录再点开始会先问一下**（取消、查看结果，或「重置并重选」，后者还会再确认
-   一次），不再直接覆盖你手动改过的星级和鸟种。（#161）
-
-6. **可以选择写入哪些元数据字段。** **设置 → 输出 → 写入哪些字段** 列出 SuperPicky 写进照片
-   的 12 个字段。「一键精简」只保留星级、旗标、题注、锐度和美学分。没勾选的字段重置时也不会
-   被清除。（#153）
-
-7. **V2 评星调整。**
-   - 脱焦照片不再拿 3★：相机对焦点在鸟外、鸟头又不够清晰到足以推翻时，最多给 2★，题注写明
-     原因（可在「设置 → 高级 → 评星」里调）。（#158）
-   - 每个识别出的鸟种至少留一张 2★，删 0★/1★ 时不会把这种鸟整个删掉。
-
-8. **结果浏览器。**
-   - 勾选多张后可以一起改星级（数字键、上下方向键、右键「设置星级」）。
-   - 改鸟种弹窗里可以**一次重新识别多张**：逐张识别、列出来核对，点「应用修改」才写入。（#163）
-   - 拖动框选；Shift 多选从带绿框的那张开始算；Shift+←/→ 逐张扩大或缩小选择。
-   - 改了星级的照片，切到别的照片时会离开星级筛选，或在按星级排序时挪到新位置。（#167）
-   - 可按文件名搜索；详情面板显示文件名和光圈。（#166）
-   - 鸟种来自同组最佳一帧的照片会标明「连拍统一自」。（#162）
-   - **删除：** 快得多并有进度条；可选「移到废纸篓」或「永久删除」；删除折叠的连拍会删整组。
-   - 相机同时存了小 JPEG 时，100% 放大改用 RAW 里内嵌的大图。
-
-9. **Windows 上选片更快。** 解码、鸟检测、关键点和美学评分改为同时进行，每张照片的 EXIF 只
-   读一次。贡献者实测：有 NVIDIA 显卡快约 7–11%，只用 CPU 最多快约 39%；选片结果不变。
-   感谢 @yblpoi。（PR #174）
-
-10. **索尼连拍重新能分组**，同时参考相机记录的连拍序号。日志里会写出连拍统计。感谢
-    @lincleejun。（#168，PR #169）
-
-11. **保留照片里的真实地名。** 照片或边车里已有真实的城市、省/州或国家时，不再往这些字段写
-    分数，重置也不会清掉它们。
-
-12. **鸟名搜索：** 输入 4 位代码的前几位就能找到（`bcc` 就能看到黑顶山雀）；拼音缩写只在
-    简体中文界面匹配。（#155）
-
-13. **命令行。** `process --resume` 续跑、Ctrl+C 暂停，新增 `report`、`export-ebird`、`video`
-    命令（感谢 @Bensonson，PR #170）。`SuperPicky --cli` 可以直接从安装好的软件运行命令行，
-    `process --jsonl` 以逐行 JSON 报告进度，配套软件可以借此在后台选片。
-
-## 修复
-
-14. **中途停止后「继续处理」，结果和一次处理完完全一致。** 以前停止前已分析过的鸟片拿不到
-    最终星级，还一直留在根目录。
-
-15. **改星级时连拍照片也会换目录：** 整个连拍文件夹按组里剩下的最高星级移动。（#173）
-
-16. **结果浏览器不再显示上一个目录**（在全屏或对比页离开后再打开另一个目录时）。（#172）
-
-17. **修正 macOS 退出时崩溃**，退出后识鸟服务和 ExifTool 也不再留在后台。
-
-18. **重置更安全：** 重置、批量重置和命令行改用同一套逻辑，目录里已有同名文件时不再删照片，
-    只删已经空了的文件夹，也不会顺着符号链接跑到照片目录外面。用旧鸟名建的文件夹也能复原。
-
-19. **显卡出问题不再中断选片：** 模型先在 CPU 上加载，显卡出错时退回 CPU，并在日志里写明是
-    哪个模型。
-
-20. **Windows 上进度文件被杀毒软件或 OneDrive 占用时，不再把照片判为失败。**（#156）
-
-21. **其他修复：** 纯 JPEG 照片改鸟种不再误报「目标目录已有同名文件」（#171）；把某鸟种的
-    最后一张改成别的鸟种后网格不再变空（#157）；竖拍照片全屏不再变成横的（#164）；没有
-    对焦信息的照片不再被对焦筛选挡掉（#159）；单击后再 Ctrl/Cmd+点击，第一张也算选中（#160）；
-    换目录后控制台文字不再变成居中（#175）；进度框不再被压成一条细线；中文界面「国家」统一
-    改为「国家/地区」。
-
-## 该下载哪个？
-
-| 你的电脑 | 下载 |
-|---|---|
-| Mac（Apple 芯片） | `SuperPicky_v4.6.5_arm64_….dmg` |
-| Mac（Intel） | `SuperPicky_v4.6.5_x86_64_….dmg`（单独构建，可能稍晚出现） |
-| Windows，没有 N 卡（任何电脑都能用） | `SuperPicky_Setup_Full_Win64_….exe`（CPU） |
-| Windows，NVIDIA GTX 9/10/16、RTX 20/30/40 | `SuperPicky_Setup_FullCUDA_Win64_….exe`（CUDA 11.8） |
-| Windows，NVIDIA RTX 50（驱动 580+） | `SuperPicky_Setup_FullCUDA13_Win64_….exe` **加上**两个 `….bin`（CUDA 13） |
-
-两个 CUDA 安装包会互相覆盖，设置会保留。国内下载慢可以用官网的大陆镜像。
+感谢 @al-caughey 的大量测试和反馈，感谢 @yblpoi、@lincleejun、@Bensonson 贡献代码。
 
 ---
 
