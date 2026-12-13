@@ -22,7 +22,7 @@ const MAX_WALK_DEPTH: usize = 8;
 const MAX_IGNORED_SAMPLES: usize = 200;
 
 const RAW_EXTS: &[&str] = &[
-    "nef", "nrw", "cr3", "cr2", "arw", "raf", "orf", "dng", "pef", "rw2",
+    "nef", "nrw", "cr3", "cr2", "arw", "raf", "orf", "dng", "pef", "rw2", "gpr",
 ];
 const JPEG_EXTS: &[&str] = &["jpg", "jpeg"];
 const HEIF_EXTS: &[&str] = &["hif", "heif"];
@@ -80,6 +80,33 @@ pub struct DaySummary {
     pub suggested: Option<(f64, f64)>,
 }
 
+#[derive(Clone, Debug)]
+pub struct RemoteFileRef {
+    pub device_id: String,
+    pub file_id: String,
+    pub file_name: String,
+    pub size: u64,
+    pub mtime_ms: u64,
+}
+
+#[derive(Clone, Debug)]
+pub enum SourceRef {
+    Local(PathBuf),
+    Remote(RemoteFileRef),
+}
+
+impl SourceRef {
+    pub fn file_name(&self) -> String {
+        match self {
+            SourceRef::Local(p) => p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            SourceRef::Remote(r) => r.file_name.clone(),
+        }
+    }
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ScannedFile {
@@ -97,6 +124,10 @@ pub struct ScannedFile {
     pub gps: GpsState,
     #[serde(skip)]
     pub gps_coord: Option<(f64, f64)>,
+    #[serde(skip)]
+    pub remote: Option<RemoteFileRef>,
+    #[serde(skip)]
+    pub remote_video_meta: Vec<RemoteFileRef>,
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
@@ -161,7 +192,8 @@ fn volume_space(_path: &Path) -> (u64, u64) {
     (0, 0)
 }
 
-/// Lists mounted removable/external volumes that look like camera or drone cards.
+/// Lists mounted removable/external volumes that look like camera or drone cards,
+/// plus direct-connected MTP/PTP cameras (GoPro, Osmo Pocket, etc.).
 pub fn detect_cards() -> Vec<CardInfo> {
     let mut out = Vec::new();
     for node in folders::roots(false) {
@@ -180,6 +212,15 @@ pub fn detect_cards() -> Vec<CardInfo> {
             total_bytes,
             free_bytes,
             markers,
+        });
+    }
+    for dev in crate::camera_device::list_devices() {
+        out.push(CardInfo {
+            name: dev.name,
+            path: dev.id,
+            total_bytes: 0,
+            free_bytes: 0,
+            markers: vec![dev.transport],
         });
     }
     out
@@ -377,22 +418,131 @@ struct Candidate {
     gps: GpsState,
     gps_coord: Option<(f64, f64)>,
     kind: CandidateKind,
+    remote: Option<RemoteFileRef>,
 }
 
-/// Scans one or more source roots (cards or folders) and classifies all files
-/// into 6 categories, pairing companion JPEGs across all sources and an optional
-/// destination directory.
+/// Scans one or more source roots (cards, folders, or direct camera devices) and
+/// classifies all files into 6 categories, pairing companion JPEGs across all
+/// sources and an optional destination directory.
+#[cfg(test)]
 pub fn scan_sources(
     sources: &[PathBuf],
     dest_root: Option<&Path>,
     date_layout: DateLayout,
 ) -> ScanResult {
+    scan_sources_result(sources, dest_root, date_layout, false).unwrap_or_default()
+}
+
+/// Fallible version of `scan_sources` used by Tauri commands so direct camera
+/// device errors (e.g. device busy or disconnected) surface cleanly to the UI.
+pub fn scan_sources_result(
+    sources: &[PathBuf],
+    dest_root: Option<&Path>,
+    date_layout: DateLayout,
+    force_refresh: bool,
+) -> Result<ScanResult, String> {
     let mut res = ScanResult::default();
     let mut candidates: Vec<Candidate> = Vec::new();
     let mut oris: HashMap<(PathBuf, String), PathBuf> = HashMap::new();
     let mut video_metas: HashMap<(PathBuf, String), Vec<PathBuf>> = HashMap::new();
+    let mut remote_video_metas: HashMap<(String, String, String), Vec<RemoteFileRef>> =
+        HashMap::new();
 
     for src in sources {
+        let src_str = src.to_string_lossy();
+        if crate::camera_device::is_device_source(&src_str) {
+            let dev_files = crate::camera_device::scan_device(&src_str, force_refresh)?;
+            for df in dev_files {
+                let rel = if df.rel_dir.is_empty() {
+                    df.file_name.clone()
+                } else {
+                    format!("{}/{}", df.rel_dir, df.file_name)
+                };
+                let in_ignored_dir = df.rel_dir.split('/').any(|seg| {
+                    !seg.is_empty()
+                        && (seg.starts_with('.')
+                            || IGNORED_DIRS.contains(&seg.to_ascii_lowercase().as_str()))
+                });
+                if in_ignored_dir || df.file_name.starts_with('.') {
+                    push_ignored(&mut res, rel);
+                    continue;
+                }
+                let p = Path::new(&df.file_name);
+                let ext = p
+                    .extension()
+                    .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                    .unwrap_or_default();
+                let stem_lower = p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_ascii_lowercase())
+                    .unwrap_or_default();
+
+                let rref = RemoteFileRef {
+                    device_id: df.device_id.clone(),
+                    file_id: df.file_id,
+                    file_name: df.file_name.clone(),
+                    size: df.size,
+                    mtime_ms: df.mtime_ms,
+                };
+
+                if ext == "srt" {
+                    remote_video_metas
+                        .entry((df.device_id, df.rel_dir, stem_lower))
+                        .or_default()
+                        .push(rref);
+                    continue;
+                }
+                if ext == "xml" {
+                    if let Some(clip_stem) = stem_lower.strip_suffix("m01")
+                        && !clip_stem.is_empty()
+                    {
+                        remote_video_metas
+                            .entry((df.device_id, df.rel_dir, clip_stem.to_string()))
+                            .or_default()
+                            .push(rref);
+                        continue;
+                    }
+                    push_ignored(&mut res, rel);
+                    continue;
+                }
+
+                let kind = if is_raw_ext(&ext) {
+                    CandidateKind::Raw
+                } else if JPEG_EXTS.contains(&ext.as_str()) {
+                    CandidateKind::Jpeg
+                } else if HEIF_EXTS.contains(&ext.as_str()) {
+                    CandidateKind::Heif
+                } else if crate::scanner::VIDEO_EXTENSIONS.contains(&ext.as_str()) {
+                    CandidateKind::Video
+                } else {
+                    push_ignored(&mut res, rel);
+                    continue;
+                };
+
+                let secs = if df.creation_secs > 0 {
+                    df.creation_secs
+                } else {
+                    (df.mtime_ms / 1000) as i64
+                };
+                let date = date_from_unix_secs(secs);
+
+                candidates.push(Candidate {
+                    path: PathBuf::from(&rel),
+                    dir: PathBuf::from(&df.rel_dir),
+                    file_name: df.file_name,
+                    stem_lower,
+                    ext,
+                    size: df.size,
+                    mtime_ms: df.mtime_ms,
+                    date,
+                    gps: GpsState::Unknown,
+                    gps_coord: None,
+                    kind,
+                    remote: Some(rref),
+                });
+            }
+            continue;
+        }
         if !src.is_dir() {
             continue;
         }
@@ -507,6 +657,7 @@ pub fn scan_sources(
                 gps,
                 gps_coord,
                 kind,
+                remote: None,
             });
         }
     }
@@ -552,21 +703,38 @@ pub fn scan_sources(
 
     // Attach companions & video_meta and classify every candidate.
     for c in candidates {
-        let mut companions = staging::sidecars_of(&c.path);
-        if c.ext == "orf"
-            && let Some(ori) = oris.remove(&(c.dir.clone(), c.stem_lower.clone())) {
-                companions.push(ori);
-            }
+        let is_remote = c.remote.is_some();
+        let mut companions = if is_remote {
+            Vec::new()
+        } else {
+            staging::sidecars_of(&c.path)
+        };
+        if !is_remote
+            && c.ext == "orf"
+            && let Some(ori) = oris.remove(&(c.dir.clone(), c.stem_lower.clone()))
+        {
+            companions.push(ori);
+        }
         companions.sort();
 
-        let vmeta = if matches!(c.kind, CandidateKind::Video) {
-            let mut v = video_metas
-                .remove(&(c.dir.clone(), c.stem_lower.clone()))
-                .unwrap_or_default();
-            v.sort();
-            v
+        let (vmeta, remote_vmeta) = if matches!(c.kind, CandidateKind::Video) {
+            if let Some(ref rf) = c.remote {
+                let rel_dir = c.dir.to_string_lossy().into_owned();
+                let mut rv = remote_video_metas
+                    .remove(&(rf.device_id.clone(), rel_dir, c.stem_lower.clone()))
+                    .unwrap_or_default();
+                rv.sort_by(|a, b| a.file_name.cmp(&b.file_name));
+                let paths: Vec<PathBuf> = rv.iter().map(|r| PathBuf::from(&r.file_name)).collect();
+                (paths, rv)
+            } else {
+                let mut v = video_metas
+                    .remove(&(c.dir.clone(), c.stem_lower.clone()))
+                    .unwrap_or_default();
+                v.sort();
+                (v, Vec::new())
+            }
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
 
         let comp_bytes: u64 = companions.iter().map(|p| file_size(p)).sum();
@@ -598,9 +766,16 @@ pub fn scan_sources(
             CandidateKind::Video => {
                 res.video.count += 1;
                 res.video.bytes = res.video.bytes.saturating_add(total_primary);
-                for vm in &vmeta {
-                    res.video_meta.count += 1;
-                    res.video_meta.bytes = res.video_meta.bytes.saturating_add(file_size(vm));
+                if is_remote {
+                    for rv in &remote_vmeta {
+                        res.video_meta.count += 1;
+                        res.video_meta.bytes = res.video_meta.bytes.saturating_add(rv.size);
+                    }
+                } else {
+                    for vm in &vmeta {
+                        res.video_meta.count += 1;
+                        res.video_meta.bytes = res.video_meta.bytes.saturating_add(file_size(vm));
+                    }
                 }
                 FileCategory::Video
             }
@@ -613,7 +788,7 @@ pub fn scan_sources(
             mtime_ms: c.mtime_ms,
             date: c.date,
             category,
-            gps: if c.gps != GpsState::Has && companion_xmp_has_gps(&companions) {
+            gps: if c.gps != GpsState::Has && !is_remote && companion_xmp_has_gps(&companions) {
                 GpsState::Has
             } else {
                 c.gps
@@ -621,6 +796,8 @@ pub fn scan_sources(
             gps_coord: c.gps_coord,
             companions,
             video_meta: vmeta,
+            remote: c.remote,
+            remote_video_meta: remote_vmeta,
         });
     }
 
@@ -653,6 +830,8 @@ pub fn scan_sources(
             gps_coord,
             companions,
             video_meta: Vec::new(),
+            remote: None,
+            remote_video_meta: Vec::new(),
         });
     }
 
@@ -666,11 +845,16 @@ pub fn scan_sources(
             push_ignored(&mut res, name);
         }
     }
+    for (_, rrefs) in remote_video_metas {
+        for r in rrefs {
+            push_ignored(&mut res, r.file_name);
+        }
+    }
 
     res.files
         .sort_by(|a, b| a.date.cmp(&b.date).then(a.file_name.cmp(&b.file_name)).then(a.path.cmp(&b.path)));
     res.days = summarize_days(&res.files);
-    res
+    Ok(res)
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -710,7 +894,7 @@ pub struct PlannedUnit {
     pub gps: GpsState,
     pub kind: UnitKind,
     /// `(src, primary_dst, optional_backup_dst)` for primary + all companions/video_meta.
-    pub files: Vec<(PathBuf, PathBuf, Option<PathBuf>)>,
+    pub files: Vec<(SourceRef, PathBuf, Option<PathBuf>)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -736,7 +920,7 @@ fn jpeg_same_ignoring_xmp(src: &Path, dst: &Path) -> bool {
     }
 }
 
-fn is_same_file(src: &Path, src_size: u64, src_mtime_ms: u64, dst: &Path) -> bool {
+fn is_same_file(src: &SourceRef, src_size: u64, src_mtime_ms: u64, dst: &Path) -> bool {
     let Ok(meta) = fs::metadata(dst) else { return false };
     if !meta.is_file() || mtime_ms(&meta).abs_diff(src_mtime_ms) > 2_000 {
         return false;
@@ -745,8 +929,12 @@ fn is_same_file(src: &Path, src_size: u64, src_mtime_ms: u64, dst: &Path) -> boo
         return true;
     }
     // JPEGs get metadata embedded after the copy, which changes their size:
-    // equal once the XMP segment is ignored.
-    (ext_is(dst, "jpg") || ext_is(dst, "jpeg")) && jpeg_same_ignoring_xmp(src, dst)
+    // equal once the XMP segment is ignored (local sources only).
+    if let SourceRef::Local(local_src) = src {
+        (ext_is(dst, "jpg") || ext_is(dst, "jpeg")) && jpeg_same_ignoring_xmp(local_src, dst)
+    } else {
+        false
+    }
 }
 
 fn suffixed_name(primary_name: &str, file_name: &str, suffix: Option<u32>) -> String {
@@ -828,9 +1016,14 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
 
         let base_dst = primary_dir.join(&f.file_name);
 
+        let primary_src = match &f.remote {
+            Some(rf) => SourceRef::Remote(rf.clone()),
+            None => SourceRef::Local(f.path.clone()),
+        };
+
         // Dedupe against existing destination file or identical file from another card (backup slot).
         if opts.skip_existing {
-            if is_same_file(&f.path, f.size, f.mtime_ms, &base_dst) {
+            if is_same_file(&primary_src, f.size, f.mtime_ms, &base_dst) {
                 plan.skipped_existing += 1;
                 continue;
             }
@@ -842,17 +1035,31 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
         }
 
         // Gather all source files in this unit: primary + companions + optional video_meta.
-        let mut src_list: Vec<(&Path, String, u64)> = Vec::new();
-        src_list.push((f.path.as_path(), f.file_name.clone(), f.size));
+        let mut src_list: Vec<(SourceRef, String, u64)> = Vec::new();
+        src_list.push((primary_src, f.file_name.clone(), f.size));
         for comp in &f.companions {
             if let Some(name) = comp.file_name() {
-                src_list.push((comp.as_path(), name.to_string_lossy().into_owned(), file_size(comp)));
+                src_list.push((
+                    SourceRef::Local(comp.clone()),
+                    name.to_string_lossy().into_owned(),
+                    file_size(comp),
+                ));
             }
         }
         if is_video && opts.include_video_meta {
-            for vm in &f.video_meta {
-                if let Some(name) = vm.file_name() {
-                    src_list.push((vm.as_path(), name.to_string_lossy().into_owned(), file_size(vm)));
+            if f.remote.is_some() {
+                for rv in &f.remote_video_meta {
+                    src_list.push((SourceRef::Remote(rv.clone()), rv.file_name.clone(), rv.size));
+                }
+            } else {
+                for vm in &f.video_meta {
+                    if let Some(name) = vm.file_name() {
+                        src_list.push((
+                            SourceRef::Local(vm.clone()),
+                            name.to_string_lossy().into_owned(),
+                            file_size(vm),
+                        ));
+                    }
                 }
             }
         }
@@ -916,7 +1123,7 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
                 reserved_all.insert(bd.clone());
             }
             unit_bytes = unit_bytes.saturating_add(sz);
-            unit_files.push((src.to_path_buf(), p_dst, b_dst));
+            unit_files.push((src, p_dst, b_dst));
         }
 
         plan.total_bytes = plan.total_bytes.saturating_add(unit_bytes);
@@ -1008,20 +1215,31 @@ pub(crate) fn temp_sibling_for(dst: &Path) -> io::Result<PathBuf> {
     Ok(parent.join(format!(".bv-tmp-{name}-{}-{seq}", std::process::id())))
 }
 
-/// Reads `src` once in 1 MiB chunks, writing simultaneously to `primary_dst`
-/// and optional `backup_dst` via `.bv-tmp-*` siblings while computing a
-/// streaming `xxh3` hash. Flushes, `sync_all`s, restores `mtime`, checks byte
-/// count, and atomically renames into place.
-fn copy_single_read_dual_write(
-    src: &Path,
+/// Reads `src` once (from local filesystem or direct camera device), writing
+/// simultaneously to `primary_dst` and optional `backup_dst` via `.bv-tmp-*`
+/// siblings while computing a streaming `xxh3` hash. Flushes, `sync_all`s,
+/// restores `mtime`, checks byte count, and atomically renames into place.
+fn copy_source_dual_write(
+    src: &SourceRef,
     primary_dst: &Path,
     backup_dst: Option<&Path>,
     cancel: &AtomicBool,
     on_chunk: &mut dyn FnMut(u64),
 ) -> io::Result<u64> {
-    let src_meta = fs::metadata(src)?;
-    let expected_size = src_meta.len();
-    let src_mtime = src_meta.modified().ok();
+    let (expected_size, src_mtime) = match src {
+        SourceRef::Local(p) => {
+            let meta = fs::metadata(p)?;
+            (meta.len(), meta.modified().ok())
+        }
+        SourceRef::Remote(rf) => {
+            let mt = if rf.mtime_ms > 0 {
+                Some(UNIX_EPOCH + std::time::Duration::from_millis(rf.mtime_ms))
+            } else {
+                None
+            };
+            (rf.size, mt)
+        }
+    };
 
     let primary_tmp = temp_sibling_for(primary_dst)?;
     let backup_tmp = match backup_dst {
@@ -1030,56 +1248,180 @@ fn copy_single_read_dual_write(
     };
 
     let res = (|| -> io::Result<u64> {
-        let mut reader = File::open(src)?;
-        let mut primary_file = File::create(&primary_tmp)?;
-        let mut backup_file = match backup_tmp.as_ref() {
-            Some(bt) => Some(File::create(bt)?),
-            None => None,
-        };
-
-        let mut buf = vec![0u8; COPY_BUF_LEN];
         let mut hasher = xxhash_rust::xxh3::Xxh3::new();
         let mut written = 0u64;
 
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
-            }
-            let n = reader.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            let chunk = &buf[..n];
-            hasher.update(chunk);
-            primary_file.write_all(chunk)?;
-            if let Some(bf) = backup_file.as_mut() {
-                bf.write_all(chunk)?;
-            }
-            written = written.saturating_add(n as u64);
-            on_chunk(n as u64);
-        }
+        match src {
+            SourceRef::Local(local_path) => {
+                let mut reader = File::open(local_path)?;
+                let mut primary_file = File::create(&primary_tmp)?;
+                let mut backup_file = match backup_tmp.as_ref() {
+                    Some(bt) => Some(File::create(bt)?),
+                    None => None,
+                };
 
-        if written != expected_size {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                format!("short copy: expected {expected_size} bytes, wrote {written}"),
-            ));
-        }
+                let mut buf = vec![0u8; COPY_BUF_LEN];
+                loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+                    }
+                    let n = reader.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    let chunk = &buf[..n];
+                    hasher.update(chunk);
+                    primary_file.write_all(chunk)?;
+                    if let Some(bf) = backup_file.as_mut() {
+                        bf.write_all(chunk)?;
+                    }
+                    written = written.saturating_add(n as u64);
+                    on_chunk(n as u64);
+                }
 
-        primary_file.flush()?;
-        primary_file.sync_all()?;
-        if let Some(mt) = src_mtime {
-            let _ = primary_file.set_modified(mt);
-        }
-        drop(primary_file);
+                if written != expected_size {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        format!("short copy: expected {expected_size} bytes, wrote {written}"),
+                    ));
+                }
 
-        if let Some(mut bf) = backup_file {
-            bf.flush()?;
-            bf.sync_all()?;
-            if let Some(mt) = src_mtime {
-                let _ = bf.set_modified(mt);
+                primary_file.flush()?;
+                primary_file.sync_all()?;
+                if let Some(mt) = src_mtime {
+                    let _ = primary_file.set_modified(mt);
+                }
+                drop(primary_file);
+
+                if let Some(mut bf) = backup_file {
+                    bf.flush()?;
+                    bf.sync_all()?;
+                    if let Some(mt) = src_mtime {
+                        let _ = bf.set_modified(mt);
+                    }
+                    drop(bf);
+                }
             }
-            drop(bf);
+            SourceRef::Remote(rf) => {
+                let mut primary_file = File::create(&primary_tmp)?;
+                let mut backup_file = match backup_tmp.as_ref() {
+                    Some(bt) => Some(File::create(bt)?),
+                    None => None,
+                };
+
+                let stream_res = crate::camera_device::read_file_stream(
+                    &rf.device_id,
+                    &rf.file_id,
+                    expected_size,
+                    cancel,
+                    &mut |chunk| {
+                        hasher.update(chunk);
+                        primary_file.write_all(chunk)?;
+                        if let Some(bf) = backup_file.as_mut() {
+                            bf.write_all(chunk)?;
+                        }
+                        written = written.saturating_add(chunk.len() as u64);
+                        on_chunk(chunk.len() as u64);
+                        Ok(())
+                    },
+                );
+
+                match stream_res {
+                    Ok(()) => {
+                        if written != expected_size {
+                            return Err(io::Error::new(
+                                io::ErrorKind::UnexpectedEof,
+                                format!(
+                                    "short copy: expected {expected_size} bytes, wrote {written}"
+                                ),
+                            ));
+                        }
+                        primary_file.flush()?;
+                        primary_file.sync_all()?;
+                        if let Some(mt) = src_mtime {
+                            let _ = primary_file.set_modified(mt);
+                        }
+                        drop(primary_file);
+
+                        if let Some(mut bf) = backup_file {
+                            bf.flush()?;
+                            bf.sync_all()?;
+                            if let Some(mt) = src_mtime {
+                                let _ = bf.set_modified(mt);
+                            }
+                            drop(bf);
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Unsupported && written == 0 => {
+                        // Firmware does not support partial reads; fall back to full
+                        // download directly into the destination temp sibling.
+                        drop(primary_file);
+                        let _ = fs::remove_file(&primary_tmp);
+
+                        let tmp_dir = primary_tmp.parent().ok_or_else(|| {
+                            io::Error::new(io::ErrorKind::InvalidInput, "temp path has no parent")
+                        })?;
+                        let tmp_name = primary_tmp
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| rf.file_name.clone());
+
+                        crate::camera_device::download_file_to(
+                            &rf.device_id,
+                            &rf.file_id,
+                            tmp_dir,
+                            &tmp_name,
+                            cancel,
+                        )?;
+
+                        // Hash the downloaded file and mirror to backup_tmp in a single pass.
+                        let mut reader = File::open(&primary_tmp)?;
+                        let mut buf = vec![0u8; COPY_BUF_LEN];
+                        loop {
+                            if cancel.load(Ordering::Relaxed) {
+                                return Err(io::Error::new(
+                                    io::ErrorKind::Interrupted,
+                                    "cancelled",
+                                ));
+                            }
+                            let n = reader.read(&mut buf)?;
+                            if n == 0 {
+                                break;
+                            }
+                            let chunk = &buf[..n];
+                            hasher.update(chunk);
+                            if let Some(bf) = backup_file.as_mut() {
+                                bf.write_all(chunk)?;
+                            }
+                            written = written.saturating_add(n as u64);
+                            on_chunk(n as u64);
+                        }
+                        if expected_size > 0 && written != expected_size {
+                            return Err(io::Error::new(
+                                io::ErrorKind::UnexpectedEof,
+                                format!(
+                                    "short download: expected {expected_size} bytes, got {written}"
+                                ),
+                            ));
+                        }
+                        if let Some(mt) = src_mtime {
+                            let _ = reader.set_modified(mt);
+                        }
+                        let _ = reader.sync_all();
+                        drop(reader);
+
+                        if let Some(mut bf) = backup_file {
+                            bf.flush()?;
+                            bf.sync_all()?;
+                            if let Some(mt) = src_mtime {
+                                let _ = bf.set_modified(mt);
+                            }
+                            drop(bf);
+                        }
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
         }
 
         if primary_dst.exists() {
@@ -1232,10 +1574,7 @@ pub fn run_ingest(
                 report.cancelled = true;
                 break 'units;
             }
-            let current_file = src
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
+            let current_file = src.file_name();
 
             progress(IngestProgress {
                 files_done,
@@ -1247,7 +1586,7 @@ pub fn run_ingest(
                 mbps: calc_mbps(bytes_done),
             });
 
-            let copy_res = copy_single_read_dual_write(
+            let copy_res = copy_source_dual_write(
                 src,
                 primary_dst,
                 backup_dst.as_deref(),
@@ -1333,8 +1672,13 @@ pub fn run_ingest(
     report
 }
 
-/// Safely ejects a mounted card volume (macOS: `diskutil eject`).
+/// Safely ejects a mounted card volume (macOS: `diskutil eject`) or closes
+/// the session of a direct-connected MTP/PTP camera device.
 pub fn eject_card(path: &Path) -> Result<(), String> {
+    let s = path.to_string_lossy();
+    if crate::camera_device::is_device_source(&s) {
+        return crate::camera_device::close_session(&s);
+    }
     #[cfg(target_os = "macos")]
     {
         let out = std::process::Command::new("diskutil")
@@ -1434,6 +1778,8 @@ mod tests {
                 video_meta: vec![],
                 gps,
                 gps_coord: c,
+                remote: None,
+                remote_video_meta: vec![],
             }
         }
         let files = vec![
@@ -1887,6 +2233,24 @@ mod tests {
             fs::read(photo_dir.join("DSC_0003-2.NEF")).unwrap(),
             b"nef-3-counter-reset-new-shot"
         );
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn gopro_gpr_raw_and_lrv_ignored() {
+        let dir = tmp("gopro");
+        let dcim = dir.join("DCIM").join("100GOPRO");
+        fs::create_dir_all(&dcim).unwrap();
+        fs::write(dcim.join("GX010001.MP4"), b"video").unwrap();
+        fs::write(dcim.join("GL010001.LRV"), b"low-res-proxy").unwrap();
+        fs::write(dcim.join("GX010001.THM"), b"thumb").unwrap();
+        fs::write(dcim.join("GOPR0002.GPR"), b"gopro-raw").unwrap();
+
+        let res = scan_sources(std::slice::from_ref(&dir), None, DateLayout::YearDay);
+        assert_eq!(res.video.count, 1);
+        assert_eq!(res.raw.count, 1);
+        assert_eq!(res.ignored_count, 2, "LRV + THM");
 
         fs::remove_dir_all(&dir).unwrap();
     }

@@ -111,6 +111,9 @@ pub struct Thumbs {
     marks: Arc<crate::marks::Store>,
     /// (generation, first, last) inclusive; requests outside it are cancelled.
     wanted: Mutex<(u64, u32, u32)>,
+    /// (generation, vis_first, vis_last) inclusive: strictly on-screen cells,
+    /// prioritised ahead of overscan rows in the worker queues.
+    viewport: Mutex<(u64, u32, u32)>,
     stack: Mutex<Vec<Job>>,
     ready: Condvar,
     disk: OnceLock<DiskCache>,
@@ -131,6 +134,7 @@ impl Thumbs {
             folder: RwLock::new(None),
             marks,
             wanted: Mutex::new((0, 0, u32::MAX)),
+            viewport: Mutex::new((0, 0, u32::MAX)),
             stack: Mutex::new(Vec::new()),
             ready: Condvar::new(),
             disk: OnceLock::new(),
@@ -285,6 +289,7 @@ impl Thumbs {
         let disk = AtomicBool::new(disk);
         *self.folder.write().unwrap() = Some(Arc::new(Folder { generation, paths, stamps, disk }));
         *self.wanted.lock().unwrap() = (generation, 0, u32::MAX);
+        *self.viewport.lock().unwrap() = (generation, 0, u32::MAX);
         // Old-folder thumbnails are useless now; free the memory.
         let mut c = self.cache.lock().unwrap();
         c.lru.clear();
@@ -295,10 +300,18 @@ impl Thumbs {
     /// Records the mounted range, widened by one range-length on each side:
     /// a newly mounted cell's request can reach a worker before the
     /// `set_visible` call that mounted it, and must not be cancelled for that.
+    #[cfg(test)]
     pub fn set_wanted(&self, generation: u64, first: u32, last: u32) {
+        self.set_wanted_with_viewport(generation, first, last, first, last);
+    }
+
+    /// Same as `set_wanted`, plus the strictly on-screen `[vis_first, vis_last]`
+    /// range so workers always finish visible cells before overscan rows.
+    pub fn set_wanted_with_viewport(&self, generation: u64, first: u32, last: u32, vis_first: u32, vis_last: u32) {
         let span = last.saturating_sub(first).saturating_add(1);
         *self.wanted.lock().unwrap() =
             (generation, first.saturating_sub(span), last.saturating_add(span));
+        *self.viewport.lock().unwrap() = (generation, vis_first, vis_last);
     }
 
     /// The file behind a grid index, if `generation` is still current.
@@ -381,7 +394,8 @@ impl Thumbs {
             let job = {
                 let mut stack = self.disk_stack.lock().unwrap();
                 loop {
-                    if let Some(j) = stack.pop() {
+                    let vp = *self.viewport.lock().unwrap();
+                    if let Some(j) = pop_prioritized(&mut stack, vp) {
                         break j;
                     }
                     // Idle: write buffered hit times before sleeping.
@@ -496,7 +510,8 @@ impl Thumbs {
             let job = {
                 let mut stack = self.stack.lock().unwrap();
                 loop {
-                    if let Some(j) = stack.pop() {
+                    let vp = *self.viewport.lock().unwrap();
+                    if let Some(j) = pop_prioritized(&mut stack, vp) {
                         break j;
                     }
                     stack = self.ready.wait(stack).unwrap();
@@ -648,6 +663,36 @@ pub(crate) fn make_sized(path: &Path, long_edge: u32, orientation_override: Opti
     let orientation = orientation_override.or(raw.info().orientation).unwrap_or(1);
     let th = bv_preview::thumb::make_thumbnail_oriented(&bytes, long_edge, QUALITY, orientation).ok()?;
     Some(th.jpeg)
+}
+
+/// Picks the next thumbnail job: strictly on-screen cells (lowest index first,
+/// so the visible viewport fills top-left to bottom-right) ahead of off-screen
+/// overscan rows (LIFO, so the most recently scrolled area is warmed first).
+fn pop_prioritized_by<T>(
+    jobs: &mut Vec<T>,
+    viewport: (u64, u32, u32),
+    key_of: impl Fn(&T) -> (u64, u32),
+) -> Option<T> {
+    let (vgen, vfirst, vlast) = viewport;
+    let mut best: Option<(usize, u32)> = None;
+    for (pos, j) in jobs.iter().enumerate() {
+        let (g, idx) = key_of(j);
+        if g == vgen
+            && idx >= vfirst
+            && idx <= vlast
+            && best.is_none_or(|(_, best_idx)| idx < best_idx)
+        {
+            best = Some((pos, idx));
+        }
+    }
+    match best {
+        Some((pos, _)) => Some(jobs.remove(pos)),
+        None => jobs.pop(),
+    }
+}
+
+fn pop_prioritized(jobs: &mut Vec<Job>, viewport: (u64, u32, u32)) -> Option<Job> {
+    pop_prioritized_by(jobs, viewport, |j| (j.key.0, j.key.1))
 }
 
 /// Next video job: the newest poster if any (posters are what an empty cell
@@ -1057,5 +1102,14 @@ mod tests {
         t.note_activity();
         assert!(!t.quiet_for(std::time::Duration::from_secs(5)));
         assert!(t.quiet_for(std::time::Duration::ZERO));
+    }
+
+    #[test]
+    fn viewport_jobs_pop_before_overscan() {
+        let mut q = vec![(1, 0), (1, 1), (1, 2), (1, 10), (1, 11), (0, 0)];
+        let vp = (1, 0, 2);
+        let order: Vec<_> = std::iter::from_fn(|| pop_prioritized_by(&mut q, vp, |&k| k)).collect();
+        // On-screen indices 0..=2 come first top-to-bottom; then off-screen LIFO.
+        assert_eq!(order, vec![(1, 0), (1, 1), (1, 2), (0, 0), (1, 11), (1, 10)]);
     }
 }

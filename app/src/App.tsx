@@ -50,7 +50,7 @@ import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
 import { exitFocus, inFocus, initialLayout, toggleFocus, togglePane, toggleSides } from "./panelLayout";
 import { getSettings, overrideSettingsForSession, updateSettings, useSettings, type Theme, type UiSize } from "./settings";
-import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, setMarksErrorHandler, toggleLabel, updateMark, useMarksVersion } from "./marks";
+import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, resetMarks, setMarksErrorHandler, toggleLabel, updateMark, useMarksVersion } from "./marks";
 import { Button, ErrorBanner, IconButton, Popover, SegmentedControl, Switch, ICON } from "./ui";
 import { Workspace } from "./Workspace";
 import { FolderPanel } from "./panels/FolderPanel";
@@ -244,6 +244,7 @@ export default function App() {
   const [marksNotice, setMarksNotice] = useState<string | null>(null);
   const lastMarksRefreshRef = useRef(0);
   const marksNoticeTimerRef = useRef<number | null>(null);
+  const heavyScanTimerRef = useRef<number | null>(null);
   const fileOpBusy = useRef(false);
   const pendingRestore = useRef<{ gen: number; pos: number } | null>(null);
   const [marksReadyGen, setMarksReadyGen] = useState(0);
@@ -297,18 +298,10 @@ export default function App() {
           setMarksNotice(null);
         }
         const gen = opened.generation;
-        // Known-fast drives: read capture times now. Slow or not-yet-known drives: cached ones only (no
-        // re-sort while browsing); the rest are read in the background for next time.
-        const slowDrive = !captureReadNow(path);
-        void captureTimes(gen, !slowDrive)
-          .then((taken) => {
-            setFolder((cur) => {
-              if (cur?.generation === gen) setCaptures({ gen, taken });
-              return cur;
-            });
-            if (slowDrive) void fillCaptureTimes(gen).catch(() => {});
-          })
-          .catch(() => {});
+        if (heavyScanTimerRef.current !== null) {
+          window.clearTimeout(heavyScanTimerRef.current);
+          heavyScanTimerRef.current = null;
+        }
         const rels = opened.entries.map((e) => e.rel);
         void loadSuperPicky(opened.root, rels)
           .then((res) => {
@@ -328,22 +321,48 @@ export default function App() {
           })
           .catch(() => {})
           .finally(() => setAeReadyGen(gen));
-        const marksStart = performance.now();
-        openMarks(opened.generation)
-          .then(async () => {
-            setMarksReadyGen(gen);
-            // Thumbnails served before the XMP rotations were known: ask again.
-            const rotated = await refreshOriented(gen).catch(() => [] as number[]);
-            if (rotated.length > 0) {
-              bumpImageVersions(gen, rotated);
-              setRotVersion((v) => v + 1);
-            }
-            if (benchMode.current) void report(`marks ${(performance.now() - marksStart).toFixed(0)} ms`);
-          })
-          .catch((e) => {
-            setMarksReadyGen(gen);
-            setError(String(e));
-          });
+        const startHeavyScans = () => {
+          if (folderRef.current?.generation !== gen) return;
+          // Known-fast drives: read capture times now. Slow or not-yet-known drives: cached ones only (no
+          // re-sort while browsing); the rest are read in the background for next time.
+          const slowDrive = !captureReadNow(path);
+          void captureTimes(gen, !slowDrive)
+            .then((taken) => {
+              setFolder((cur) => {
+                if (cur?.generation === gen) setCaptures({ gen, taken });
+                return cur;
+              });
+              if (slowDrive) void fillCaptureTimes(gen).catch(() => {});
+            })
+            .catch(() => {});
+          const marksStart = performance.now();
+          openMarks(gen)
+            .then(async () => {
+              setMarksReadyGen(gen);
+              // Thumbnails served before the XMP rotations were known: ask again.
+              const rotated = await refreshOriented(gen).catch(() => [] as number[]);
+              if (rotated.length > 0) {
+                bumpImageVersions(gen, rotated);
+                setRotVersion((v) => v + 1);
+              }
+              if (benchMode.current) void report(`marks ${(performance.now() - marksStart).toFixed(0)} ms`);
+            })
+            .catch((e) => {
+              setMarksReadyGen(gen);
+              setError(String(e));
+            });
+        };
+        // On large folders, give the first screen of thumbnails a 120 ms head
+        // start before opening hundreds/thousands of files for EXIF & XMP.
+        if (!opts?.refresh && opened.entries.length > 100) {
+          resetMarks(gen);
+          heavyScanTimerRef.current = window.setTimeout(() => {
+            heavyScanTimerRef.current = null;
+            startHeavyScans();
+          }, 120);
+        } else {
+          startHeavyScans();
+        }
         setTiming({ listMs: opened.listMs });
         requestAnimationFrame(() =>
           requestAnimationFrame(() => {

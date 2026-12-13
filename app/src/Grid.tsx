@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Check, Crown, Feather, Film, Flag as FlagIcon, X } from "lucide-react";
@@ -21,7 +21,12 @@ export function onPickDown(e: React.MouseEvent, fn: (mods: PickMods) => void) {
 }
 
 const OVERSCAN_ROWS = 3;
-const RETRY_MS = 150;
+/** Short backoff for 503-cancelled thumbnails so scroll-stop fills quickly. */
+const RETRY_DELAYS = [35, 90, 180];
+const retryFlushListeners = new Set<() => void>();
+function flushFailedThumbs() {
+  retryFlushListeners.forEach((fn) => fn());
+}
 
 interface GridProps {
   generation: number;
@@ -58,6 +63,12 @@ export function Grid(props: GridProps) {
   const { generation, entries, items, cellSize, scrollRef, selected, selectedPos, selection } = props;
   // `marksVersion` is not read: as a prop it re-renders the grid on mark changes.
   const { onPick, onContext, onOpen, onColumns, onThumbLoaded, onFirstScreen } = props;
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
+  const getDragIndices = useCallback((idx: number) => {
+    const s = selectionRef.current;
+    return s.has(idx) ? [...s].sort((a, b) => a - b) : [idx];
+  }, []);
   const [width, setWidth] = useState(0);
   const [height, setHeight] = useState(0);
 
@@ -108,6 +119,22 @@ export function Grid(props: GridProps) {
     onFirstScreen(Math.min(items.length, Math.ceil(height / cell) * cols));
   }, [generation, width, height, cell, cols, items.length, onFirstScreen]);
 
+  // Flush any 503-cancelled thumbnails as soon as scrolling settles.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    let timer: number | undefined;
+    const onScroll = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(flushFailedThumbs, 45);
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      window.clearTimeout(timer);
+    };
+  }, [scrollRef]);
+
   // Keep the selection on screen when it moves by keyboard.
   useEffect(() => {
     if (selectedPos >= 0) v.scrollToIndex(Math.floor(selectedPos / cols), { align: "auto" });
@@ -125,10 +152,27 @@ export function Grid(props: GridProps) {
     hi = Math.max(hi, items[p]);
   }
 
+  // Strictly on-screen rows (excluding overscan), so the backend finishes
+  // visible cells top-to-bottom before spending threads on off-screen overscan.
+  const scrollTop = scrollRef.current?.scrollTop ?? 0;
+  const visFirstRow = cell > 0 ? Math.max(firstRow, Math.floor(Math.max(0, scrollTop - 4) / cell)) : firstRow;
+  const visLastRow =
+    cell > 0 && height > 0
+      ? Math.min(lastRow, Math.floor((scrollTop + height) / cell))
+      : lastRow;
+  let visLo = Infinity;
+  let visHi = -1;
+  for (let p = visFirstRow * cols; p < Math.min(items.length, (visLastRow + 1) * cols); p++) {
+    visLo = Math.min(visLo, items[p]);
+    visHi = Math.max(visHi, items[p]);
+  }
+
   // Tell the backend what is mounted so it can drop work for cells that left.
   useLayoutEffect(() => {
-    if (hi >= lo) void setVisible(generation, lo, hi);
-  }, [generation, lo, hi]);
+    if (hi >= lo) {
+      void setVisible(generation, lo, hi, visHi >= visLo ? visLo : lo, visHi >= visLo ? visHi : hi);
+    }
+  }, [generation, lo, hi, visLo, visHi]);
 
   return (
     <div style={{ height: v.getTotalSize(), position: "relative", width: "100%" }}>
@@ -152,7 +196,7 @@ export function Grid(props: GridProps) {
               imgVer={imageVersion(generation, idx)}
               sp={props.spRecords?.[idx] ?? null}
               ae={props.aestheticsRecords?.[idx] ?? null}
-              dragIndices={selection.has(idx) ? [...selection].sort((a, b) => a - b) : [idx]}
+              getDragIndices={getDragIndices}
               onPick={onPick}
               onContext={onContext}
               onOpen={onOpen}
@@ -161,7 +205,7 @@ export function Grid(props: GridProps) {
           );
         }
         return (
-          <div key={row.key} className="grid-row" style={{ height: cell, transform: `translateY(${row.start}px)` }}>
+          <div key={row.key} className="grid-row" style={{ height: cell, transform: `translate3d(0, ${row.start}px, 0)` }}>
             {cells}
           </div>
         );
@@ -182,7 +226,7 @@ interface ThumbProps {
   imgVer: number;
   sp: SuperPickyRecord | null;
   ae: AestheticsRecord | null;
-  dragIndices: number[];
+  getDragIndices: (idx: number) => number[];
   onPick: (idx: number, mods: PickMods) => void;
   onContext: (idx: number, x: number, y: number) => void;
   onOpen: (idx: number) => void;
@@ -198,7 +242,28 @@ export function ThumbImage({ generation, idx, onLoaded }: { generation: number; 
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const failed = useRef(false);
+  const retries = useRef(0);
+  useEffect(() => {
+    setAttempt(0);
+    setLoaded(false);
+    failed.current = false;
+    retries.current = 0;
+    window.clearTimeout(timer.current);
+  }, [generation, idx]);
+  useEffect(() => {
+    const flush = () => {
+      if (!failed.current) return;
+      failed.current = false;
+      window.clearTimeout(timer.current);
+      setAttempt((a) => a + 1);
+    };
+    retryFlushListeners.add(flush);
+    return () => {
+      retryFlushListeners.delete(flush);
+      window.clearTimeout(timer.current);
+    };
+  }, []);
   return (
     <img
       src={thumbUrl(generation, idx, attempt)}
@@ -207,11 +272,20 @@ export function ThumbImage({ generation, idx, onLoaded }: { generation: number; 
       draggable={false}
       className={loaded ? "loaded" : undefined}
       onLoad={() => {
+        failed.current = false;
+        retries.current = 0;
         setLoaded(true);
         onLoaded?.(idx);
       }}
       onError={() => {
-        timer.current = window.setTimeout(() => setAttempt((a) => a + 1), RETRY_MS);
+        failed.current = true;
+        const delay = RETRY_DELAYS[Math.min(retries.current, RETRY_DELAYS.length - 1)];
+        retries.current++;
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => {
+          failed.current = false;
+          setAttempt((a) => a + 1);
+        }, delay);
       }}
     />
   );
@@ -293,7 +367,7 @@ export function SelectTick({ small = false }: { small?: boolean }) {
   );
 }
 
-const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, checked, imgVer: _imgVer, sp, ae, dragIndices, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
+const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, checked, imgVer: _imgVer, sp, ae, getDragIndices, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
   const { t } = useTranslation();
   const name = entry.rel.slice(entry.rel.lastIndexOf("/") + 1);
   const stem = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : name;
@@ -306,7 +380,7 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
         draggable
         onDragStart={(e) => {
           if (!selected && !checked) onPick(idx, { meta: false, shift: false });
-          e.dataTransfer.setData(DRAG_MIME, JSON.stringify(dragIndices));
+          e.dataTransfer.setData(DRAG_MIME, JSON.stringify(getDragIndices(idx)));
           e.dataTransfer.effectAllowed = "copyMove";
         }}
         className={clsx("grid-card", selected && "selected", checked && !selected && "in-selection", mark.flag === "reject" && "rejected")}

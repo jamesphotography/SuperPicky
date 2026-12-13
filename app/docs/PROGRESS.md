@@ -1,7 +1,7 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-11（整理：路线图批次 1–6 全部完成并已合并 main；无未合并分支；下一步见「下一步」一节）
+> 最后更新：2026-12-13（收口：`feat/ui-type-scale` 含界面字号/面板开关/专注模式、macOS 直连相机导入、显示丝滑度优化、clippy 清理，准备合并回 `main`）
 
 ---
 
@@ -21,7 +21,7 @@ M1（布局、XMP、单张、胶片条、对比、多选、目录树）、M2（�
 
 ---
 
-## 进行中：界面字号 / 颜色 / 图标整理（分支 `feat/ui-type-scale`，未提交）
+## 界面字号 / 颜色 / 图标整理（分支 `feat/ui-type-scale`，已提交）
 
 spec `docs/superpowers/specs/2026-12-11-ui-type-scale-design.md`，plan `docs/superpowers/plans/2026-12-11-ui-type-scale.md`。
 
@@ -37,7 +37,7 @@ spec `docs/superpowers/specs/2026-12-11-ui-type-scale-design.md`，plan `docs/su
 
 ---
 
-## 面板开关与专注模式（分支 `feat/ui-type-scale`，未提交，待用户实测）
+## 面板开关与专注模式（分支 `feat/ui-type-scale`，已提交）
 
 - 按键：Tab 开关左右两栏（有一栏开着就都关，都关就都开）；Shift+Tab 专注模式（藏工具栏、两栏、快捷键栏、胶片条，macOS 顶部留 28px 拖动条）；F7 左栏、F8 右栏、F6 胶片条。输入框里不触发。
 - 记忆：左右栏状态存设置 `panelLeft`/`panelRight`（默认都开）；专注模式和胶片条不记忆。规则在 `src/panelLayout.ts`（有单测）。
@@ -45,12 +45,25 @@ spec `docs/superpowers/specs/2026-12-11-ui-type-scale-design.md`，plan `docs/su
 - 已截图验证（新增截图参数 `BV_PANELS=noleft|noright|none|focus`，只作用本次运行、不保存）：只关左栏、两栏都关、专注模式（网格、单张）。
 - 待用户实测：按键手感；边缘把手（hover 才出现，截图拍不到）；窄窗口下右侧把手是否挡网格滚动条。
 
+---
+
+## 显示丝滑度优化（2026-12-13，用户试用满意）
+
+- **单张大图无闪烁**（`src/Loupe.tsx`、`src/panels/InfoPanel.tsx`）：`Viewer` 双缓冲（`held`/`cur` + `img.decode()`）消除翻页闪黑和糊一下；`warm()` 对最紧邻的 `+1`/`-1` 预解码；100% 全尺寸图等 `decoded()` 完再显；平移改 `transform: translate3d` + `will-change: transform`（保留精确 `width`/`height` 不牺牲 100% 锐度）；`InfoPanel` 直方图加 60 ms 防抖，长按连拍过图不卡主线程。
+- **千图首屏速度**（`src-tauri/src/thumbs.rs`、`src-tauri/src/lib.rs`、`src/Grid.tsx`、`src/App.tsx`、`src/marks.ts`）：`set_visible` 增加严格屏幕内区间 `[visFirst, visLast]`，`worker()` 和 `disk_worker()` 优先弹出视口内格子（左上→右下）再算 overscan（LIFO）；超过 100 项的大目录打开时立刻 `resetMarks(gen)` 并将全量 `captureTimes` / `openMarks` 错峰 120 ms，让首屏缩略图独占开场 I/O。
+- **网格滚动瀑布流**（`src/Grid.tsx`、`src/styles.css`）：`dragIndices` 改为稳定的 `getDragIndices` 回调修复 `React.memo(Thumb)` 被击穿；503 取消退避缩为 `35 → 90 → 180 ms` 且滚停 45 ms 立刻 flush 失败格子；`.grid-row` 用 `translate3d` + `contain: layout style`，缩略图淡入缩至 `75ms ease-out`。
+
+## macOS 直连相机导入（2026-12-12，待实机测通）
+
+- `src-tauri/src/camera_device.rs` + `src-tauri/src/camera_mac.rs`：通过 `ImageCaptureCore` 枚举并读取 USB 直连 MTP/PTP 相机（GoPro、DJI Osmo Pocket 等无 `/Volumes` 挂载点的设备），接入 `ingest.rs` 与 `IngestDialog.tsx`。Windows WPD 后端待后续补齐。
+
 ## 已完成的工作
 
 ### 开发环境（M3 Max）
 - Rust：用 Homebrew 的 `rustup`（keg-only 安装），PATH 已写入 `~/.zshrc`。**非交互 shell 要先执行** `export PATH=/opt/homebrew/opt/rustup/bin:$PATH`。Homebrew 的 `rust` 已取消链接（未卸载）。
 - Node：24.23.0 LTS（`node@24`），替换了 23.7.0（已取消链接）。另有 pnpm 10。
 - 原生依赖：`jpeg-turbo`（brew 安装，turbojpeg crate 通过 pkg-config 找到它），另外装了 `libraw` 0.21.4、`cmake`。
+- 构建产物（2026-12-12）：暂不打包 iOS/Android，`src-tauri` 的 `crate-type` 从 Tauri 模板默认的 `["staticlib","cdylib","rlib"]` 改为 `["rlib"]`，不再生成几百 MB 的 `libbirdsville_lib.a`/`.dylib`（桌面端用不到）。以后要打移动包时改回来即可。历史遗留的旧哈希目录已清理（`target/` 54 GB → 11 GB）；`cargo clean -p birdsville` 只删当前指纹对应的产物，改过 `Cargo.toml` 后旧目录成孤儿需手动删，日常可用 `cargo-sweep` 清。
 
 ### `crates/bv-preview`（纯 Rust 库，不依赖 Tauri）
 - 支持格式：NEF（含 HE / HE★）、CR3、ARW、RAF、ORF/ORI、DNG。不用第三方 RAW 库，全部自己解析。

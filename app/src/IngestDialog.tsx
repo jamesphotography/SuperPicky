@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
+  Camera,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -17,6 +18,7 @@ import {
 import clsx from "clsx";
 import {
   ingestCancel,
+  ingestCloseSessions,
   ingestEject,
   ingestScan,
   ingestStart,
@@ -121,6 +123,12 @@ export function IngestDialog({
   useEffect(() => {
     if (!running) rescan();
   }, [rescan, running]);
+
+  useEffect(() => {
+    return () => {
+      void ingestCloseSessions().catch(() => {});
+    };
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -309,6 +317,8 @@ export function IngestDialog({
             <div className="flex flex-wrap gap-1.5">
               {cards.map((c) => {
                 const checked = selectedCards.includes(c.path);
+                const isCamera = c.path.startsWith("ic://");
+                const DeviceIcon = isCamera ? Camera : HardDrive;
                 return (
                   <label
                     key={c.path}
@@ -325,12 +335,16 @@ export function IngestDialog({
                       disabled={running}
                       onChange={() => toggleCard(c.path)}
                     />
-                    <HardDrive size={ICON.sm} className="text-select" />
+                    <DeviceIcon size={ICON.sm} className="text-select" />
                     <span className="font-medium">{c.name}</span>
-                    {c.totalBytes > 0 && (
+                    {c.totalBytes > 0 ? (
                       <span className="text-text-tertiary">
                         ({formatBytes(Math.max(0, c.totalBytes - c.freeBytes))} / {formatBytes(c.totalBytes)})
                       </span>
+                    ) : (
+                      c.markers.length > 0 && (
+                        <span className="text-text-tertiary">({c.markers[0]})</span>
+                      )
                     )}
                   </label>
                 );

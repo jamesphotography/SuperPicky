@@ -238,51 +238,56 @@ function Histogram({ src }: { src: string }) {
 
   useEffect(() => {
     let live = true;
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.decoding = "async";
-    img.onload = () => {
-      if (!live || !canvas.current) return;
-      try {
-        const w = 240;
-        const h = Math.max(1, Math.round((img.height / img.width) * w));
-        const off = document.createElement("canvas");
-        off.width = w;
-        off.height = h;
-        const octx = off.getContext("2d", { willReadFrequently: true })!;
-        octx.drawImage(img, 0, 0, w, h);
-        const px = octx.getImageData(0, 0, w, h).data;
-        const bins = [new Uint32Array(64), new Uint32Array(64), new Uint32Array(64)];
-        for (let i = 0; i < px.length; i += 4) {
-          bins[0][px[i] >> 2]++;
-          bins[1][px[i + 1] >> 2]++;
-          bins[2][px[i + 2] >> 2]++;
+    // Debounce alongside EXIF so rapid arrow-key flipping doesn't churn
+    // Canvas pixel reads on every intermediate photo.
+    const timer = window.setTimeout(() => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.decoding = "async";
+      img.onload = () => {
+        if (!live || !canvas.current) return;
+        try {
+          const w = 240;
+          const h = Math.max(1, Math.round((img.height / img.width) * w));
+          const off = document.createElement("canvas");
+          off.width = w;
+          off.height = h;
+          const octx = off.getContext("2d", { willReadFrequently: true })!;
+          octx.drawImage(img, 0, 0, w, h);
+          const px = octx.getImageData(0, 0, w, h).data;
+          const bins = [new Uint32Array(64), new Uint32Array(64), new Uint32Array(64)];
+          for (let i = 0; i < px.length; i += 4) {
+            bins[0][px[i] >> 2]++;
+            bins[1][px[i + 1] >> 2]++;
+            bins[2][px[i + 2] >> 2]++;
+          }
+          // Scale to the 99th-percentile bin so one spike (sky) doesn't flatten the rest.
+          const all = [...bins[0], ...bins[1], ...bins[2]].sort((a, b) => a - b);
+          const peak = Math.max(1, all[Math.floor(all.length * 0.99)]);
+          const c = canvas.current;
+          const ctx = c.getContext("2d")!;
+          ctx.clearRect(0, 0, c.width, c.height);
+          ctx.globalCompositeOperation = "lighter";
+          const colors = ["rgba(230,70,70,0.75)", "rgba(70,200,90,0.75)", "rgba(70,110,240,0.75)"];
+          bins.forEach((b, ch) => {
+            ctx.fillStyle = colors[ch];
+            ctx.beginPath();
+            ctx.moveTo(0, c.height);
+            b.forEach((v, i) => ctx.lineTo((i / 63) * c.width, c.height - Math.min(1, v / peak) * (c.height - 2)));
+            ctx.lineTo(c.width, c.height);
+            ctx.closePath();
+            ctx.fill();
+          });
+          setOk(true);
+        } catch {
+          setOk(false); // tainted canvas or decode failure: hide the histogram
         }
-        // Scale to the 99th-percentile bin so one spike (sky) doesn't flatten the rest.
-        const all = [...bins[0], ...bins[1], ...bins[2]].sort((a, b) => a - b);
-        const peak = Math.max(1, all[Math.floor(all.length * 0.99)]);
-        const c = canvas.current;
-        const ctx = c.getContext("2d")!;
-        ctx.clearRect(0, 0, c.width, c.height);
-        ctx.globalCompositeOperation = "lighter";
-        const colors = ["rgba(230,70,70,0.75)", "rgba(70,200,90,0.75)", "rgba(70,110,240,0.75)"];
-        bins.forEach((b, ch) => {
-          ctx.fillStyle = colors[ch];
-          ctx.beginPath();
-          ctx.moveTo(0, c.height);
-          b.forEach((v, i) => ctx.lineTo((i / 63) * c.width, c.height - Math.min(1, v / peak) * (c.height - 2)));
-          ctx.lineTo(c.width, c.height);
-          ctx.closePath();
-          ctx.fill();
-        });
-        setOk(true);
-      } catch {
-        setOk(false); // tainted canvas or decode failure: hide the histogram
-      }
-    };
-    img.src = src;
+      };
+      img.src = src;
+    }, INFO_DELAY_MS);
     return () => {
       live = false;
+      window.clearTimeout(timer);
     };
   }, [src]);
 

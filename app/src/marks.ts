@@ -52,12 +52,22 @@ export function toggleLabel(idx: number, label: Label) {
   updateMark(idx, { label: getMark(idx).label === label ? null : label });
 }
 
-/** Starts a new folder: clears marks, then fills them from XMP. */
-export async function openMarks(gen: number) {
+/** Clears marks immediately when switching folders (before async XMP load). */
+export function resetMarks(gen: number) {
   marks = new Map();
   touched = new Set();
   generation = gen;
   emit();
+}
+
+/** Starts a new folder: clears marks, then fills them from XMP. */
+export async function openMarks(gen: number) {
+  if (generation !== gen) {
+    marks = new Map();
+    touched = new Set();
+    generation = gen;
+    emit();
+  }
   const stored = await loadMarks(gen);
   if (generation !== gen) return;
   stored.forEach((m, i) => {

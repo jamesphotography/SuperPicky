@@ -183,6 +183,7 @@
   left: 0;
   width: 100%;
   display: flex;
+  contain: layout style;
   will-change: transform;
 }
 
@@ -257,7 +258,7 @@
   object-fit: contain;
   border-radius: 2px;
   opacity: 0;
-  transition: opacity 120ms;
+  transition: opacity 75ms ease-out;
 }
 .grid-image img.loaded {
   opacity: 1;

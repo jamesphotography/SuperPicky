@@ -7,7 +7,7 @@ description = "Fast RAW browser for bird and wildlife photographers"
 
 [lib]
 name = "birdsville_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -31,7 +31,9 @@ turbojpeg = { version = "1.5.1", default-features = false, features = ["pkg-conf
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSObject", "NSString", "NSURL", "NSData"] }
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSObject", "NSString", "NSURL", "NSData", "NSArray", "NSDate", "NSDictionary", "NSError", "NSRunLoop", "NSValue"] }
+objc2-image-capture-core = { version = "0.3", default-features = false, features = ["std", "ICDeviceBrowser", "ICDevice", "ICCameraDevice", "ICCameraItem", "ICCameraFolder", "ICCameraFile", "ImageCaptureConstants", "block2", "libc"] }
 objc2-core-image = { version = "0.3", default-features = false, features = ["std", "CIContext", "CIFilter", "CIImage", "CIRAWFilter", "objc2-core-graphics", "objc2-core-foundation"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColorSpace", "CGImage", "CGDataProvider", "CGContext"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData"] }
