@@ -53,9 +53,11 @@ spec `docs/superpowers/specs/2026-12-11-ui-type-scale-design.md`，plan `docs/su
 - **千图首屏速度**（`src-tauri/src/thumbs.rs`、`src-tauri/src/lib.rs`、`src/Grid.tsx`、`src/App.tsx`、`src/marks.ts`）：`set_visible` 增加严格屏幕内区间 `[visFirst, visLast]`，`worker()` 和 `disk_worker()` 优先弹出视口内格子（左上→右下）再算 overscan（LIFO）；超过 100 项的大目录打开时立刻 `resetMarks(gen)` 并将全量 `captureTimes` / `openMarks` 错峰 120 ms，让首屏缩略图独占开场 I/O。
 - **网格滚动瀑布流**（`src/Grid.tsx`、`src/styles.css`）：`dragIndices` 改为稳定的 `getDragIndices` 回调修复 `React.memo(Thumb)` 被击穿；503 取消退避缩为 `35 → 90 → 180 ms` 且滚停 45 ms 立刻 flush 失败格子；`.grid-row` 用 `translate3d` + `contain: layout style`，缩略图淡入缩至 `75ms ease-out`。
 
-## macOS 直连相机导入（2026-12-12，待实机测通）
+## 直连相机导入（macOS + Windows WPD，2026-12-12 / 14）
 
-- `src-tauri/src/camera_device.rs` + `src-tauri/src/camera_mac.rs`：通过 `ImageCaptureCore` 枚举并读取 USB 直连 MTP/PTP 相机（GoPro、DJI Osmo Pocket 等无 `/Volumes` 挂载点的设备），接入 `ingest.rs` 与 `IngestDialog.tsx`。Windows WPD 后端待后续补齐。
+- `src-tauri/src/camera_device.rs`：跨平台抽象，统一支持 `ic://`（macOS）与 `wpd://`（Windows），含 WPD PnP 卷过滤、OLE/MTP 日期解析与路径拼接跨平台单元测试。
+- macOS：`src-tauri/src/camera_mac.rs`（`ImageCaptureCore`）枚举并读取 USB 直连 MTP/PTP 相机（GoPro、DJI Osmo Pocket 等无 `/Volumes` 挂载点的设备），待实机测通。
+- Windows：`src-tauri/src/camera_win.rs`（`windows 0.62` WPD `PortableDeviceApi`：`IPortableDeviceManager` 枚举、`IPortableDeviceContent` 递归扫描、`IPortableDeviceResources::GetStream` 分块流式读取与取消），待推送后由 `windows-latest` CI 编译验证与 Windows 真机实测。
 
 ## 导入预览与选择性导入（2026-12-14）
 

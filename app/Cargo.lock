@@ -271,6 +271,7 @@ dependencies = [
  "trash",
  "turbojpeg",
  "walkdir",
+ "windows",
  "xxhash-rust",
 ]
 

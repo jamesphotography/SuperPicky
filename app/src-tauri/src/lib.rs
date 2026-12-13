@@ -3,6 +3,8 @@ mod aesthetics_run;
 mod camera_device;
 #[cfg(target_os = "macos")]
 mod camera_mac;
+#[cfg(target_os = "windows")]
+mod camera_win;
 mod capture;
 mod diskcache;
 mod drives;

@@ -409,7 +409,7 @@ export function IngestDialog({
             <div className="flex flex-wrap gap-1.5">
               {cards.map((c) => {
                 const checked = selectedCards.includes(c.path);
-                const isCamera = c.path.startsWith("ic://");
+                const isCamera = c.path.startsWith("ic://") || c.path.startsWith("wpd://");
                 const DeviceIcon = isCamera ? Camera : HardDrive;
                 return (
                   <label
