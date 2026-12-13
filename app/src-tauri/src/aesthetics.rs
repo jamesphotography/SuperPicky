@@ -275,10 +275,9 @@ pub fn read_badge_status(db_path: &Path) -> Option<String> {
         "SELECT value FROM meta WHERE key = 'status'",
         [],
         |r| r.get::<_, String>(0),
-    ) {
-        if status == "done" || status == "partial" {
-            return Some(status);
-        }
+    ) && (status == "done" || status == "partial")
+    {
+        return Some(status);
     }
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM scores", [], |r| r.get(0))
