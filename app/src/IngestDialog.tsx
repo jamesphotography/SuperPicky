@@ -31,6 +31,17 @@ import {
 } from "./api";
 import { DialogShell } from "./FileOpsDialogs";
 import { formatBytes, updateIngestPrefs, useIngestPrefs, useIngestProgress } from "./ingest";
+import { IngestPreviewGrid } from "./IngestPreviewGrid";
+import {
+  activeDaysForSelection,
+  buildDateGroups,
+  selectOnlyLatestDate,
+  setGroupChecked,
+  setRangeChecked,
+  summarizeSelection,
+  togglePath,
+  type VisibleFile,
+} from "./ingestSelection";
 import { Button, ErrorBanner, ICON, SegmentedControl } from "./ui";
 import { DayPlaces } from "./metadata/DayPlacePicker";
 import { initialDayPlaces, needsPlace, resolveDayPlace, type DayPlaceChoice } from "./metadata/dayPlaces";
@@ -83,10 +94,13 @@ export function IngestDialog({
   const [dayChoices, setDayChoices] = useState<Record<string, DayPlaceChoice>>({});
   const [managePresets, setManagePresets] = useState(false);
   const [placeDialogOpen, setPlaceDialogOpen] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const [showMetaFailed, setShowMetaFailed] = useState(false);
+  const [excludedPaths, setExcludedPaths] = useState<Set<string>>(() => new Set());
+  const lastClickedRef = useRef<{ displayIdx: number; checked: boolean } | null>(null);
   const presets = useMetaPresets();
   const activePreset = presets.find((p) => p.id === prefs.metaPresetId) ?? null;
-  const subOpen = managePresets || placeDialogOpen;
+  const subOpen = managePresets || placeDialogOpen || lightboxOpen;
 
   const sources = useMemo(
     () => Array.from(new Set([...selectedCards, ...extraDirs])),
@@ -109,6 +123,9 @@ export function IngestDialog({
           setScan(res);
           // Places are empty by default on every scan (never carried over from another card).
           setDayChoices(initialDayPlaces(res.days));
+          // Fresh scan defaults to all selected.
+          setExcludedPaths(new Set());
+          lastClickedRef.current = null;
           setScanning(false);
         }
       })
@@ -233,6 +250,7 @@ export function IngestDialog({
         verifyVideos: prefs.verifyVideos,
         meta: activePreset ? toMetaUpdate(activePreset) : null,
         places,
+        selectedPaths: selection.selectedPaths,
       });
       setReport(rep);
     } catch (e) {
@@ -262,12 +280,63 @@ export function IngestDialog({
     }
   };
 
-  const totalSelectedCount = scan
-    ? (includeRaw ? scan.raw.count : 0) +
-      (includeStandaloneJpeg ? scan.standaloneJpeg.count : 0) +
-      (prefs.includePairedJpeg ? scan.pairedJpeg.count : 0) +
-      (includeVideo ? scan.video.count : 0)
-    : 0;
+  const { groups, ordered } = useMemo(
+    () =>
+      buildDateGroups(scan?.files ?? [], {
+        includeRaw,
+        includeStandaloneJpeg,
+        includePairedJpeg: prefs.includePairedJpeg,
+        includeVideo,
+      }),
+    [scan, includeRaw, includeStandaloneJpeg, prefs.includePairedJpeg, includeVideo],
+  );
+
+  const selection = useMemo(
+    () => summarizeSelection(ordered, excludedPaths),
+    [ordered, excludedPaths],
+  );
+
+  const activeDays = useMemo(
+    () => activeDaysForSelection(scan?.days ?? [], selection.selectedPhotoDates),
+    [scan, selection.selectedPhotoDates],
+  );
+
+  const handleToggleFile = useCallback(
+    (displayIdx: number, shift: boolean) => {
+      const target = ordered[displayIdx];
+      if (!target) return;
+      if (shift && lastClickedRef.current !== null) {
+        const { displayIdx: from, checked } = lastClickedRef.current;
+        setExcludedPaths((prev) => setRangeChecked(prev, ordered, from, displayIdx, checked));
+        lastClickedRef.current = { displayIdx, checked };
+        return;
+      }
+      setExcludedPaths((prev) => {
+        const res = togglePath(prev, target.file.path);
+        lastClickedRef.current = { displayIdx, checked: res.checked };
+        return res.next;
+      });
+    },
+    [ordered],
+  );
+
+  const handleToggleGroup = useCallback((items: VisibleFile[], checked: boolean) => {
+    setExcludedPaths((prev) => setGroupChecked(prev, items, checked));
+  }, []);
+
+  const handleSelectAll = useCallback(() => {
+    setExcludedPaths((prev) => setGroupChecked(prev, ordered, true));
+  }, [ordered]);
+
+  const handleSelectNone = useCallback(() => {
+    setExcludedPaths((prev) => setGroupChecked(prev, ordered, false));
+  }, [ordered]);
+
+  const handleSelectLatest = useCallback(() => {
+    setExcludedPaths((prev) => selectOnlyLatestDate(prev, groups));
+  }, [groups]);
+
+  const totalSelectedCount = selection.selectedCount;
 
   const canStart =
     !running &&
@@ -277,7 +346,7 @@ export function IngestDialog({
     totalSelectedCount > 0 &&
     (!prefs.backupEnabled || !!prefs.backupRoot);
 
-  const unsetDays = (scan?.days ?? []).filter(
+  const unsetDays = activeDays.filter(
     (d) => needsPlace(d) && (dayChoices[d.date]?.kind ?? "none") === "none",
   ).length;
 
@@ -290,9 +359,32 @@ export function IngestDialog({
     <DialogShell
       title={t("ingest.title")}
       onClose={() => !running && onClose()}
-      widthClass="max-w-3xl"
+      widthClass="max-w-[92vw] w-[72rem]"
     >
-      <div className="flex max-h-[78vh] flex-col gap-3.5 overflow-y-auto pr-0.5 text-sm">
+      <div className="flex h-[min(80vh,48rem)] flex-col gap-3 text-sm">
+        <div className="flex min-h-0 flex-1 gap-4">
+          {/* Left pane: thumbnail preview & selection */}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col rounded-lg border border-border-color bg-bg-primary/40 p-2.5">
+            <IngestPreviewGrid
+              scanId={scan?.scanId ?? 0}
+              scanning={scanning}
+              groups={groups}
+              ordered={ordered}
+              excluded={excludedPaths}
+              selectedCount={selection.selectedCount}
+              selectedBytes={selection.selectedBytes}
+              disabled={running}
+              onToggleFile={handleToggleFile}
+              onToggleGroup={handleToggleGroup}
+              onSelectAll={handleSelectAll}
+              onSelectNone={handleSelectNone}
+              onSelectLatest={handleSelectLatest}
+              onLightboxChange={setLightboxOpen}
+            />
+          </div>
+
+          {/* Right pane: sources, categories, destination, metadata & progress */}
+          <div className="flex w-[24rem] shrink-0 flex-col gap-3.5 overflow-y-auto pr-1">
         {/* 1. Sources */}
         <section className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
@@ -570,9 +662,9 @@ export function IngestDialog({
               <option value="__manage">{t("ingest.meta.managePresets")}</option>
             </select>
           </div>
-          {scan && scan.days.length > 0 && (
+          {activeDays.length > 0 && (
             <DayPlaces
-              days={scan.days}
+              days={activeDays}
               choices={dayChoices}
               disabled={running}
               onChoose={(date, choice) => setDayChoices((prev) => ({ ...prev, [date]: choice }))}
@@ -692,6 +784,8 @@ export function IngestDialog({
             {ejectMsg && <div className="text-text-secondary">{ejectMsg}</div>}
           </div>
         )}
+          </div>
+        </div>
 
         {/* Footer actions */}
         <div className="flex items-center justify-end gap-2 border-t border-border-color pt-3">

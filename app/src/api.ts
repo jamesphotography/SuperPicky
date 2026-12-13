@@ -439,7 +439,22 @@ export interface CategorySummary {
   bytes: number;
 }
 
+export type FileCategory = "raw" | "standaloneJpeg" | "pairedJpeg" | "video" | "metaSidecar" | "ignored";
+
+export interface ScannedFile {
+  path: string;
+  fileName: string;
+  size: number;
+  mtimeMs: number;
+  date: string;
+  category: FileCategory;
+  companions: string[];
+  videoMeta: string[];
+  gps: GpsState;
+}
+
 export interface ScanResult {
+  scanId: number;
   raw: CategorySummary;
   standaloneJpeg: CategorySummary;
   pairedJpeg: CategorySummary;
@@ -447,6 +462,7 @@ export interface ScanResult {
   videoMeta: CategorySummary;
   ignoredCount: number;
   ignoredSamples: string[];
+  files: ScannedFile[];
   days: DaySummary[];
 }
 
@@ -505,6 +521,8 @@ export interface IngestOptions {
   meta?: MetaUpdate | null;
   /** Keyed by YYYY-MM-DD; applied only to photos without GPS. */
   places?: Record<string, PlaceUpdate>;
+  /** Optional allow-list of `ScannedFile.path` strings selected by the user. */
+  selectedPaths?: string[];
 }
 
 export interface IngestProgress {
@@ -537,6 +555,12 @@ export const ingestScan = (
   destRoot: string | null,
   dateLayout: DateLayout,
 ) => invoke<ScanResult>("ingest_scan", { sources, destRoot, dateLayout });
+export const ingestSetVisible = (scanId: number, first: number, last: number) =>
+  invoke<void>("ingest_set_visible", { scanId, first, last });
+export const ingestThumbUrl = (scanId: number, idx: number, attempt = 0) =>
+  convertFileSrc(`${scanId}-${idx}`, "ingestthumb") + (attempt ? `?r=${attempt}` : "");
+export const ingestLargeUrl = (scanId: number, idx: number, attempt = 0) =>
+  convertFileSrc(`${scanId}-${idx}-lg`, "ingestthumb") + (attempt ? `?r=${attempt}` : "");
 export const ingestStart = (sources: string[], options: IngestOptions) =>
   invoke<IngestReport>("ingest_start", { sources, options });
 export const ingestCancel = () => invoke<void>("ingest_cancel");

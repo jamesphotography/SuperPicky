@@ -140,6 +140,8 @@ pub struct CategorySummary {
 #[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanResult {
+    /// Monotonic id registered in `IngestThumbs` for `ingestthumb://` URLs.
+    pub scan_id: u64,
     pub raw: CategorySummary,
     pub standalone_jpeg: CategorySummary,
     pub paired_jpeg: CategorySummary,
@@ -877,6 +879,10 @@ pub struct IngestOptions {
     /// Per-day (`YYYY-MM-DD`) place, applied only to photos without GPS.
     #[serde(default)]
     pub places: HashMap<String, bv_xmp::meta::PlaceUpdate>,
+    /// Optional allow-list of `ScannedFile.path` strings selected by the user.
+    /// `None` imports every file matching the enabled category switches.
+    #[serde(default)]
+    pub selected_paths: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -901,6 +907,8 @@ pub struct PlannedUnit {
 pub struct IngestPlan {
     pub units: Vec<PlannedUnit>,
     pub skipped_existing: usize,
+    /// Files matching enabled categories that the user manually unchecked.
+    pub unselected: usize,
     pub total_bytes: u64,
 }
 
@@ -994,6 +1002,10 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
     let mut plan = IngestPlan::default();
     let mut reserved_primary: HashMap<PathBuf, (u64, u64)> = HashMap::new();
     let mut reserved_all: HashSet<PathBuf> = HashSet::new();
+    let allow: Option<HashSet<&str>> = opts
+        .selected_paths
+        .as_ref()
+        .map(|paths| paths.iter().map(String::as_str).collect());
 
     for f in &scan.files {
         let include = match f.category {
@@ -1004,6 +1016,12 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
             FileCategory::MetaSidecar | FileCategory::Ignored => false,
         };
         if !include {
+            continue;
+        }
+        if let Some(ref set) = allow
+            && !set.contains(f.path.to_string_lossy().as_ref())
+        {
+            plan.unselected += 1;
             continue;
         }
 
@@ -1667,6 +1685,7 @@ pub fn run_ingest(
 
     report.verified_safe_to_format = !report.cancelled
         && report.failed.is_empty()
+        && plan.unselected == 0
         && all_required_verified
         && (report.imported == 0 || report.verified_files > 0);
     report
@@ -1981,6 +2000,7 @@ mod tests {
             verify_videos: false,
             meta: None,
             places: HashMap::new(),
+            selected_paths: None,
         };
         let plan = plan_ingest(&scan, &opts);
         fs::remove_dir_all(&dir).unwrap();
@@ -2031,6 +2051,7 @@ mod tests {
             verify_videos: false,
             meta: None,
             places: HashMap::new(),
+            selected_paths: None,
         };
         let plan = plan_ingest(&scan, &opts);
         let cancel = AtomicBool::new(false);
@@ -2102,6 +2123,7 @@ mod tests {
             verify_videos,
             meta: None,
             places: HashMap::new(),
+            selected_paths: None,
         };
 
         // 1. verify_videos = false -> video not verified
@@ -2178,6 +2200,7 @@ mod tests {
             verify_videos: false,
             meta: None,
             places: HashMap::new(),
+            selected_paths: None,
         };
 
         // 1. Scan classification check
@@ -2300,6 +2323,7 @@ mod tests {
             verify_videos: false,
             meta: Some(meta_preset()),
             places: HashMap::new(),
+            selected_paths: None,
         }
     }
 
@@ -2583,6 +2607,39 @@ mod tests {
         assert_eq!(r2.skipped_existing, 0);
         assert_eq!(r2.imported, 1);
         assert!(d.join("J_1-2.JPG").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn selected_paths_filters_plan_and_disables_safe_to_format() {
+        let dir = tmp("selected-paths");
+        let dcim = dir.join("card/DCIM/100TEST");
+        fs::create_dir_all(&dcim).unwrap();
+        let a = dcim.join("A.NEF");
+        let b = dcim.join("B.NEF");
+        fs::write(&a, b"raw-a-payload").unwrap();
+        fs::write(&b, b"raw-b-payload").unwrap();
+
+        let dest = dir.join("dest");
+        let scan = scan_sources(std::slice::from_ref(&dir.join("card")), None, DateLayout::Flat);
+        assert_eq!(scan.files.len(), 2);
+
+        let mut opts = meta_opts(&dest, None, false);
+        opts.selected_paths = Some(vec![a.to_string_lossy().into_owned()]);
+        let plan = plan_ingest(&scan, &opts);
+        assert_eq!(plan.units.len(), 1);
+        assert_eq!(plan.unselected, 1);
+
+        let cancel = AtomicBool::new(false);
+        let rep = run_ingest(&plan, &opts, &cancel, &mut |_| {});
+        assert_eq!(rep.imported, 1);
+        assert!(dest.join("A.NEF").is_file());
+        assert!(!dest.join("B.NEF").exists());
+        assert!(
+            !rep.verified_safe_to_format,
+            "partial import must never report safe-to-format"
+        );
+
         fs::remove_dir_all(&dir).unwrap();
     }
 }

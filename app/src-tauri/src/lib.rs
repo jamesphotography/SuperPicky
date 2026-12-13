@@ -12,6 +12,7 @@ mod focus;
 mod folders;
 mod ingest;
 mod ingest_meta;
+mod ingest_thumbs;
 mod marks;
 mod previews;
 mod scanner;
@@ -1006,14 +1007,28 @@ async fn ingest_scan(
     sources: Vec<String>,
     dest_root: Option<String>,
     date_layout: ingest::DateLayout,
+    ingest_thumbs: State<'_, Arc<ingest_thumbs::IngestThumbs>>,
 ) -> Result<ingest::ScanResult, String> {
+    let thumbs = Arc::clone(&ingest_thumbs);
     tauri::async_runtime::spawn_blocking(move || {
         let srcs: Vec<PathBuf> = sources.into_iter().map(PathBuf::from).collect();
         let dest = dest_root.filter(|s| !s.is_empty()).map(PathBuf::from);
-        ingest::scan_sources_result(&srcs, dest.as_deref(), date_layout, false)
+        let mut res = ingest::scan_sources_result(&srcs, dest.as_deref(), date_layout, false)?;
+        res.scan_id = thumbs.register_scan(&res.files);
+        Ok(res)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn ingest_set_visible(
+    scan_id: u64,
+    first: u32,
+    last: u32,
+    ingest_thumbs: State<'_, Arc<ingest_thumbs::IngestThumbs>>,
+) {
+    ingest_thumbs.set_wanted(scan_id, first, last);
 }
 
 #[tauri::command]
@@ -1068,8 +1083,9 @@ async fn ingest_eject(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn ingest_close_sessions() {
+fn ingest_close_sessions(ingest_thumbs: State<'_, Arc<ingest_thumbs::IngestThumbs>>) {
     camera_device::close_all_sessions();
+    ingest_thumbs.clear();
 }
 
 #[tauri::command]
@@ -1290,10 +1306,13 @@ pub fn run() {
     let pano_runner = Arc::new(pano::runner::PanoRunner::new());
     let pano_runner_exit = Arc::clone(&pano_runner);
     let pano_protocol = Arc::clone(&pano_runner);
+    let ingest_thumbs = ingest_thumbs::IngestThumbs::new();
+    let ingest_thumbs_protocol = Arc::clone(&ingest_thumbs);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(thumbs)
+        .manage(ingest_thumbs)
         .manage(pano_runner)
         .manage(previews)
         .manage(marks_store)
@@ -1420,6 +1439,9 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("pano", move |_ctx, request, responder| {
             responder.respond(pano_protocol.handle(request));
         })
+        .register_asynchronous_uri_scheme_protocol("ingestthumb", move |_ctx, request, responder| {
+            ingest_thumbs_protocol.handle(request, responder);
+        })
         .invoke_handler(tauri::generate_handler![
             open_folder,
             set_visible,
@@ -1481,6 +1503,7 @@ pub fn run() {
             paths_delete_permanently,
             ingest_cards,
             ingest_scan,
+            ingest_set_visible,
             ingest_start,
             ingest_cancel,
             ingest_eject,

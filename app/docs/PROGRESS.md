@@ -57,6 +57,11 @@ spec `docs/superpowers/specs/2026-12-11-ui-type-scale-design.md`，plan `docs/su
 
 - `src-tauri/src/camera_device.rs` + `src-tauri/src/camera_mac.rs`：通过 `ImageCaptureCore` 枚举并读取 USB 直连 MTP/PTP 相机（GoPro、DJI Osmo Pocket 等无 `/Volumes` 挂载点的设备），接入 `ingest.rs` 与 `IngestDialog.tsx`。Windows WPD 后端待后续补齐。
 
+## 导入预览与选择性导入（2026-12-14）
+
+- 后端：`ingest.rs` 新增可选 `selected_paths` 过滤与 `plan.unselected` 防误格式化守卫（部分导入时 `verified_safe_to_format` 强制为 `false`）；新增 `src-tauri/src/ingest_thumbs.rs`（`ingestthumb://`，独立 4 线程 + 128 MB 纯内存 LRU，支持 320 px 网格缩略图与 1600 px 灯箱大图，弹窗关闭即释放）。
+- 前端：`src/ingestSelection.ts`（+ 单测）、`src/IngestPreviewGrid.tsx`、`src/IngestDialog.tsx` 左右分栏宽弹窗：默认全选、最新日期在上、日期头三态复选框、单击/Shift 连选、双击或空格内置大图灯箱（预解码 `←`/`→` 翻页 + 直接切换勾选）、按日地点与导入计数实时联动。
+
 ## 已完成的工作
 
 ### 开发环境（M3 Max）
