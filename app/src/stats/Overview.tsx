@@ -80,7 +80,7 @@ export function Overview({ overview, onSpecies, onNewSpecies, active = true }: P
               >
                 <BirdThumb id={e.bestPhotoId} className="aspect-[4/3] w-full" />
                 <div className="flex flex-col gap-0.5 px-2.5 py-2">
-                  <span className="text-[11px] text-text-tertiary tabular-nums">No.{e.number}</span>
+                  <span className="text-xs text-text-tertiary tabular-nums">No.{e.number}</span>
                   <span className="truncate text-sm font-medium">{nameOf(e.classId)}</span>
                   <span className="text-xs text-text-secondary">{formatShotDate(e.firstShotAt, lang)}</span>
                 </div>

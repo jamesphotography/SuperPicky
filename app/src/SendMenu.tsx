@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronRight, Copy, FolderInput, FolderOpen, PanelsLeftRight, RotateCcw, RotateCw, Send, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { existingDirs, reveal, type Editor } from "./api";
-import { ContextMenu, Kbd } from "./ui";
+import { ContextMenu, Kbd, ICON } from "./ui";
 
 const IS_MAC = navigator.userAgent.includes("Mac");
 const MOD = IS_MAC ? "⌘" : "Ctrl+";
@@ -143,10 +143,10 @@ export function SendContextMenu({
           )}
         >
           <span className="flex items-center gap-2">
-            <Send size={14} className="text-text-secondary" />
+            <Send size={ICON.sm} className="text-text-secondary" />
             <span>{t("send.sendTo")}</span>
           </span>
-          <ChevronRight size={14} className="text-text-tertiary" />
+          <ChevronRight size={ICON.sm} className="text-text-tertiary" />
         </button>
         {canSend && subOpen && (
           <div
@@ -155,7 +155,7 @@ export function SendContextMenu({
               flipLeft ? "right-full pr-1" : "left-full pl-1",
             )}
           >
-            <div className="min-w-[200px] rounded-lg border border-border-color bg-bg-secondary p-1 shadow-xl">
+            <div className="min-w-[12.5rem] rounded-lg border border-border-color bg-bg-secondary p-1 shadow-xl">
               <EditorMenuList
                 editors={editors}
                 count={count}
@@ -177,7 +177,7 @@ export function SendContextMenu({
           }}
           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
         >
-          <PanelsLeftRight size={14} className="text-text-secondary" />
+          <PanelsLeftRight size={ICON.sm} className="text-text-secondary" />
           <span>{t("pano.menuItem")}</span>
         </button>
       )}
@@ -193,7 +193,7 @@ export function SendContextMenu({
             className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
           >
             <span className="flex items-center gap-2">
-              <RotateCcw size={14} className="text-text-secondary" />
+              <RotateCcw size={ICON.sm} className="text-text-secondary" />
               <span>{t("rotate.ccw")}</span>
             </span>
             <Kbd>{`${MOD}[`}</Kbd>
@@ -207,7 +207,7 @@ export function SendContextMenu({
             className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
           >
             <span className="flex items-center gap-2">
-              <RotateCw size={14} className="text-text-secondary" />
+              <RotateCw size={ICON.sm} className="text-text-secondary" />
               <span>{t("rotate.cw")}</span>
             </span>
             <Kbd>{`${MOD}]`}</Kbd>
@@ -226,7 +226,7 @@ export function SendContextMenu({
               }}
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
             >
-              <FolderInput size={14} className="text-text-secondary" />
+              <FolderInput size={ICON.sm} className="text-text-secondary" />
               <span>{t("fileops.moveTo")}</span>
             </button>
           )}
@@ -239,7 +239,7 @@ export function SendContextMenu({
               }}
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
             >
-              <Copy size={14} className="text-text-secondary" />
+              <Copy size={ICON.sm} className="text-text-secondary" />
               <span>{t("fileops.copyTo")}</span>
             </button>
           )}
@@ -252,7 +252,7 @@ export function SendContextMenu({
               }}
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-reject hover:bg-reject/15"
             >
-              <Trash2 size={14} />
+              <Trash2 size={ICON.sm} />
               <span>{t("fileops.moveToTrash")}</span>
             </button>
           )}
@@ -269,7 +269,7 @@ export function SendContextMenu({
             }}
             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
           >
-            <Copy size={14} className="text-text-secondary" />
+            <Copy size={ICON.sm} className="text-text-secondary" />
             <span>{paths.length > 1 ? t("send.copyPaths", { count: paths.length }) : t("send.copyPath")}</span>
           </button>
           {activePath && (
@@ -281,7 +281,7 @@ export function SendContextMenu({
               }}
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
             >
-              <FolderOpen size={14} className="text-text-secondary" />
+              <FolderOpen size={ICON.sm} className="text-text-secondary" />
               <span>{revealLabel}</span>
             </button>
           )}

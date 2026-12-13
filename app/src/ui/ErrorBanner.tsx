@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, Copy, X } from "lucide-react";
 import clsx from "clsx";
 import { IconButton } from "./Button";
+import { ICON } from "./Icon";
 
 async function copyTextToClipboard(text: string): Promise<void> {
   try {
@@ -66,7 +67,7 @@ export function ErrorBanner({
         className,
       )}
     >
-      <AlertTriangle size={compact ? 14 : 15} className="mt-0.5 shrink-0" />
+      <AlertTriangle size={compact ? ICON.sm : ICON.md} className="mt-0.5 shrink-0" />
       <div className="min-w-0 flex-1 select-text cursor-text break-words">
         {children ?? message}
       </div>
@@ -79,7 +80,7 @@ export function ErrorBanner({
             title={copied ? t("error.copied") : t("error.copy")}
             className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-xs font-medium text-reject/90 transition-colors hover:bg-reject/20 hover:text-reject"
           >
-            {copied ? <Check size={12} /> : <Copy size={12} />}
+            {copied ? <Check size={ICON.sm} /> : <Copy size={ICON.sm} />}
             <span>{copied ? t("error.copied") : t("error.copy")}</span>
           </button>
         )}

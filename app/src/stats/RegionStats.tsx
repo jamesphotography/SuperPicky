@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight } from "lucide-react";
-import { ErrorBanner } from "../ui";
+import { ErrorBanner, ICON } from "../ui";
 import type { Language } from "../i18n";
 import {
   speciesName,
@@ -116,7 +116,7 @@ export function RegionStats({
       <nav className="flex flex-wrap items-center gap-1 text-sm">
         {crumbs.map((c, i) => (
           <span key={i} className="flex items-center gap-1">
-            {i > 0 && <ChevronRight size={14} className="text-text-tertiary" />}
+            {i > 0 && <ChevronRight size={ICON.sm} className="text-text-tertiary" />}
             {c.go ? (
               <button type="button" className="text-accent hover:underline" onClick={() => {
                   pickSeq.current++;
@@ -175,7 +175,7 @@ export function RegionStats({
                 <span className="w-24 text-right text-accent tabular-nums">
                   {r.lifeNew > 0 ? t("stats.region.lifeNew", { count: r.lifeNew }) : ""}
                 </span>
-                <ChevronRight size={14} className="text-text-tertiary" />
+                <ChevronRight size={ICON.sm} className="text-text-tertiary" />
               </button>
             </li>
           ))}

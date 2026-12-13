@@ -93,13 +93,18 @@ export const refreshOriented = (generation: number) => invoke<number[]>("refresh
 export const clearThumbCache = () => invoke<number>("clear_thumb_cache");
 export const purgeThumbCache = (days: number) => invoke<number>("purge_thumb_cache", { days });
 
-export const setVisible = (generation: number, first: number, last: number) =>
-  invoke<void>("set_visible", { generation, first, last });
+export const setVisible = (
+  generation: number,
+  first: number,
+  last: number,
+  visFirst?: number,
+  visLast?: number,
+) => invoke<void>("set_visible", { generation, first, last, visFirst, visLast });
 
 export const thumbStats = () => invoke<ThumbStats>("thumb_stats");
 
 export const initialFolder = () =>
-  invoke<{ path: string; recursive: boolean; bench: boolean; loupe: "fit" | "full" | null; compare: boolean; pano: string | null } | null>("initial_folder");
+  invoke<{ path: string; recursive: boolean; bench: boolean; loupe: "fit" | "full" | null; compare: boolean; pano: string | null; ui_size: string | null; theme: string | null; panels: string | null } | null>("initial_folder");
 
 export const report = (line: string) => invoke<void>("report", { line });
 
@@ -536,6 +541,7 @@ export const ingestStart = (sources: string[], options: IngestOptions) =>
   invoke<IngestReport>("ingest_start", { sources, options });
 export const ingestCancel = () => invoke<void>("ingest_cancel");
 export const ingestEject = (path: string) => invoke<void>("ingest_eject", { path });
+export const ingestCloseSessions = () => invoke<void>("ingest_close_sessions");
 
 export interface SuperPickyConfig {
   program: string;

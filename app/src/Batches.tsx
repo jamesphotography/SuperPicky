@@ -13,7 +13,7 @@ import {
   type WriteReport,
 } from "./api";
 import { formatBytes, refreshBatches } from "./sendto";
-import { Button, ErrorBanner, IconButton } from "./ui";
+import { Button, ErrorBanner, IconButton, ICON } from "./ui";
 
 function formatTime(ms: number): string {
   if (!ms) return "—";
@@ -98,14 +98,14 @@ export function BatchesDialog({ batches, onClose, onWrittenBack }: Props) {
                   <div className="flex items-center gap-2">
                     <span className="truncate text-sm font-semibold text-text-primary">{b.name}</span>
                     {b.editor && (
-                      <span className="shrink-0 rounded bg-bg-tertiary px-1.5 py-0.5 text-[11px] text-text-secondary">
+                      <span className="shrink-0 rounded bg-bg-tertiary px-1.5 py-0.5 text-xs text-text-secondary">
                         {b.editor}
                       </span>
                     )}
                   </div>
                   {b.broken ? (
                     <div className="mt-1 flex items-center gap-1.5 text-xs text-reject">
-                      <AlertTriangle size={13} />
+                      <AlertTriangle size={ICON.sm} />
                       <span>{t("batches.broken")}</span>
                     </div>
                   ) : (
@@ -273,7 +273,7 @@ function WriteBackView({
             <div className="flex flex-col gap-1.5 rounded-md bg-pick/15 p-3 text-sm text-pick">
               {report.removed ? (
                 <div className="flex items-center gap-1.5 font-medium">
-                  <Check size={15} />
+                  <Check size={ICON.md} />
                   <span>{t("batches.reportDone", { count: report.written.length })}</span>
                 </div>
               ) : (
@@ -307,18 +307,18 @@ function WriteBackView({
                     <tr key={item.rel} className={clsx(item.done && "opacity-50")}>
                       <td className="px-3 py-2 align-top">
                         <div className="font-mono text-text-primary">{item.rel}</div>
-                        <div className="mt-0.5 text-[11px] text-text-tertiary">
+                        <div className="mt-0.5 text-xs text-text-tertiary">
                           {formatBytes(item.size)}
                           {item.done && ` · ${t("batches.done")}`}
                         </div>
                       </td>
                       <td className="px-1 py-2 align-top text-text-tertiary">
-                        <ArrowRight size={13} className="mt-0.5" />
+                        <ArrowRight size={ICON.sm} className="mt-0.5" />
                       </td>
                       <td className="px-3 py-2 align-top">
                         <div className="break-all font-mono text-text-secondary">{item.to}</div>
                         {conflict && !item.done && (
-                          <label className="mt-1 inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-amber-400">
+                          <label className="mt-1 inline-flex cursor-pointer items-center gap-1.5 text-xs text-warning">
                             <input
                               type="checkbox"
                               checked={overwrite.has(item.rel)}
@@ -380,7 +380,7 @@ function DiscardConfirm({
         <div className="text-text-secondary">{t("batches.discardBody")}</div>
         {batch.outputs > 0 && (
           <div className="flex items-center gap-2 rounded-md bg-reject/15 p-2.5 font-medium text-reject">
-            <AlertTriangle size={15} className="shrink-0" />
+            <AlertTriangle size={ICON.md} className="shrink-0" />
             <span>{t("batches.discardOutputsWarn", { count: batch.outputs })}</span>
           </div>
         )}

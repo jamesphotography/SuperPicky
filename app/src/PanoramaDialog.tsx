@@ -140,10 +140,10 @@ export function PanoramaDialog({ generation, indices, onClose, onSaved, autoPrev
     <DialogShell title={t("pano.title")} onClose={close} widthClass="max-w-4xl">
       {probeErr && <ErrorBanner message={probeErr} />}
       {toolchainMissing && probe ? (
-        <div className="flex flex-col gap-3 rounded border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-100">
+        <div className="flex flex-col gap-3 rounded border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
           <div className="font-medium">{t("pano.toolchain.title")}</div>
-          <p className="m-0 text-xs text-amber-200/90">{t("pano.toolchain.body")}</p>
-          <div className="text-[11px] text-amber-200/80">
+          <p className="m-0 text-xs text-warning/90">{t("pano.toolchain.body")}</p>
+          <div className="text-xs text-warning/80">
             {t("pano.toolchain.missing")}: <span className="font-mono">{probe.missing.join(", ")}</span>
           </div>
           <div className="flex items-center gap-2">
@@ -152,7 +152,7 @@ export function PanoramaDialog({ generation, indices, onClose, onSaved, autoPrev
               {copied ? t("error.copied") : t("pano.toolchain.copy")}
             </Button>
           </div>
-          <div className="text-[11px] text-amber-200/80">
+          <div className="text-xs text-warning/80">
             {t("pano.toolchain.site")} <span className="select-text font-mono underline">https://hugin.sourceforge.io</span>
           </div>
           <div className="flex justify-end gap-2">
@@ -169,7 +169,7 @@ export function PanoramaDialog({ generation, indices, onClose, onSaved, autoPrev
           <div className="flex min-h-0 gap-4">
             {/* Left: preview */}
             <div className="flex min-w-0 flex-1 flex-col gap-2">
-              <div className="relative flex h-[380px] items-center justify-center overflow-hidden rounded-md bg-bg-primary">
+              <div className="relative flex h-[23.75rem] items-center justify-center overflow-hidden rounded-md bg-bg-primary">
                 {preview ? (
                   <PreviewImage preview={preview} showCrop={!!options?.autoCrop} />
                 ) : (
@@ -191,12 +191,12 @@ export function PanoramaDialog({ generation, indices, onClose, onSaved, autoPrev
                   </div>
                 )}
                 {preview && (
-                  <span className="absolute left-2 top-2 rounded bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white">
+                  <span className="absolute left-2 top-2 rounded bg-black/60 px-2 py-0.5 text-xs font-medium text-white">
                     {t(`pano.layout.${preview.layout}`)}
                   </span>
                 )}
               </div>
-              <div className="text-[11px] text-text-tertiary">{t(preview ? "pano.previewNote" : "pano.previewHint")}</div>
+              <div className="text-xs text-text-tertiary">{t(preview ? "pano.previewNote" : "pano.previewHint")}</div>
             </div>
 
             {/* Right: settings */}
@@ -265,7 +265,7 @@ export function PanoramaDialog({ generation, indices, onClose, onSaved, autoPrev
                         { id: "full", label: t("pano.resolutions.full") },
                       ]}
                     />
-                    <div className="mt-1 text-[11px] leading-snug text-text-tertiary">{t("pano.resolutionHint")}</div>
+                    <div className="mt-1 text-xs leading-snug text-text-tertiary">{t("pano.resolutionHint")}</div>
                   </Section>
 
                   <Section label={t("pano.format")}>
@@ -277,7 +277,7 @@ export function PanoramaDialog({ generation, indices, onClose, onSaved, autoPrev
                         { id: "tiff", label: "TIFF" },
                       ]}
                     />
-                    <div className="mt-1 text-[11px] leading-snug text-text-tertiary">{t("pano.formatHint", { ext })}</div>
+                    <div className="mt-1 text-xs leading-snug text-text-tertiary">{t("pano.formatHint", { ext })}</div>
                   </Section>
                 </>
               )}
@@ -295,7 +295,7 @@ export function PanoramaDialog({ generation, indices, onClose, onSaved, autoPrev
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-bg-primary">
                 <div
-                  className="h-full bg-amber-400 transition-all duration-150"
+                  className="h-full bg-warning transition-all duration-150"
                   style={{ width: `${Math.min(100, Math.round((progress?.fraction ?? 0.03) * 100))}%` }}
                 />
               </div>
@@ -330,7 +330,7 @@ export function PanoramaDialog({ generation, indices, onClose, onSaved, autoPrev
 function Section({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-text-tertiary">{label}</div>
+      <div className="text-xs font-semibold uppercase tracking-wide text-text-tertiary">{label}</div>
       {children}
     </div>
   );
@@ -342,7 +342,7 @@ function PreviewImage({ preview, showCrop }: { preview: Preview; showCrop: boole
   const pct = (v: number) => `${(v * 100).toFixed(3)}%`;
   return (
     <div className="relative inline-block max-h-full max-w-full">
-      <img src={preview.url} alt="" draggable={false} className="block max-h-[380px] max-w-full" />
+      <img src={preview.url} alt="" draggable={false} className="block max-h-[23.75rem] max-w-full" />
       {showCrop && (
         <div
           className="pointer-events-none absolute border border-white/70"

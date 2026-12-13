@@ -5,6 +5,8 @@ import clsx from "clsx";
 import { imageVersion, setVisible, type Entry } from "./api";
 import { onPickDown, SelectTick, ThumbImage, type PickMods } from "./Grid";
 import { getMark, type Mark } from "./marks";
+import { ICON } from "./ui";
+import { useUiScale } from "./settings";
 
 /**
  * Lightroom-style filmstrip under the single-image view: one virtualized row
@@ -12,8 +14,8 @@ import { getMark, type Mark } from "./marks";
  * while shown, so the thumbnail pool works on what the strip shows.
  */
 
+/** Base height at the standard interface size; multiplied by the interface scale. */
 export const FILMSTRIP_HEIGHT = 96;
-const CELL = FILMSTRIP_HEIGHT - 8;
 const OVERSCAN = 8;
 /** Thumbnails the loupe uses as placeholders while its preview loads. */
 const NEIGHBOURS = 2;
@@ -38,15 +40,21 @@ const NONE: ReadonlySet<number> = new Set();
 
 export function Filmstrip({ generation, entries, items, pos, partnerPos = -1, selection = NONE, onSelect, onContext }: Props) {
   const ref = useRef<HTMLDivElement>(null);
+  const height = Math.round(FILMSTRIP_HEIGHT * useUiScale());
+  const cell = height - 8;
   const v = useVirtualizer({
     horizontal: true,
     count: items.length,
     getScrollElement: () => ref.current,
-    estimateSize: () => CELL,
+    estimateSize: () => cell,
     paddingStart: 4,
     paddingEnd: 4,
     overscan: OVERSCAN,
   });
+
+  useLayoutEffect(() => {
+    v.measure();
+  }, [cell, v]);
 
   useLayoutEffect(() => {
     if (pos >= 0) v.scrollToIndex(pos, { align: "center" });
@@ -83,7 +91,7 @@ export function Filmstrip({ generation, entries, items, pos, partnerPos = -1, se
     <div
       ref={ref}
       className="shrink-0 overflow-x-auto overflow-y-hidden border-t border-border-color [contain:strict] [scrollbar-width:thin]"
-      style={{ height: FILMSTRIP_HEIGHT }}
+      style={{ height }}
     >
       <div style={{ width: v.getTotalSize(), height: "100%", position: "relative" }}>
         {cols.map((c) => {
@@ -95,6 +103,7 @@ export function Filmstrip({ generation, entries, items, pos, partnerPos = -1, se
               idx={idx}
               entry={entries[idx]}
               start={c.start}
+              size={cell}
               mark={getMark(idx)}
               selected={c.index === pos}
               partner={c.index === partnerPos}
@@ -115,6 +124,7 @@ interface CellProps {
   idx: number;
   entry: Entry;
   start: number;
+  size: number;
   mark: Mark;
   selected: boolean;
   partner: boolean;
@@ -124,9 +134,9 @@ interface CellProps {
   onContext?: (idx: number, x: number, y: number) => void;
 }
 
-const FilmCell = memo(function FilmCell({ generation, idx, entry, start, mark, selected, partner, checked, imgVer: _imgVer, onSelect, onContext }: CellProps) {
+const FilmCell = memo(function FilmCell({ generation, idx, entry, start, size, mark, selected, partner, checked, imgVer: _imgVer, onSelect, onContext }: CellProps) {
   return (
-    <div className="film-cell" style={{ width: CELL, transform: `translateX(${start}px)` }} title={entry.rel}>
+    <div className="film-cell" style={{ width: size, transform: `translateX(${start}px)` }} title={entry.rel}>
       <div
         className={clsx(
           "film-card",
@@ -151,7 +161,7 @@ const FilmCell = memo(function FilmCell({ generation, idx, entry, start, mark, s
             )}
             aria-label="Video"
           >
-            <Film size={9} />
+            <Film size={ICON.xs} />
           </span>
         )}
         {!entry.isVideo && (mark.rating > 0 || mark.label) && (
@@ -160,11 +170,11 @@ const FilmCell = memo(function FilmCell({ generation, idx, entry, start, mark, s
             {mark.label && <span className={`label-dot label-${mark.label}`} />}
           </div>
         )}
-        {!entry.isVideo && mark.flag === "pick" && <FlagIcon size={11} className="film-flag fill-pick text-pick" />}
-        {!entry.isVideo && mark.flag === "reject" && <X size={12} strokeWidth={2.5} className="film-flag text-reject" />}
+        {!entry.isVideo && mark.flag === "pick" && <FlagIcon size={ICON.xs} className="film-flag fill-pick text-pick" />}
+        {!entry.isVideo && mark.flag === "reject" && <X size={ICON.xs} strokeWidth={2.5} className="film-flag text-reject" />}
         {entry.hasDop && (
           <span
-            className="pointer-events-none absolute right-1 bottom-1 rounded bg-sky-600/85 px-1 text-[9px] font-semibold leading-tight text-white"
+            className="pointer-events-none absolute right-1 bottom-1 rounded bg-info/85 px-1 text-2xs font-semibold leading-tight text-bg-primary"
             title="DxO (.dop)"
           >
             DOP

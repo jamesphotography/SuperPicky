@@ -7,6 +7,7 @@ import { FocusOverlay } from "./FocusOverlay";
 import { prefetchFocus, useFocusPoint } from "./focus";
 import type { Mark } from "./marks";
 import { anchorCenter, applyZoom, classifyWheel, wheelFactor } from "./wheelZoom";
+import { ICON } from "./ui";
 
 /**
  * Single-image view (Lightroom's Loupe, E), and the pieces the compare view
@@ -48,6 +49,14 @@ const PREFETCH = [1, -1, 2, -2];
 const RETRY_MS = 150;
 const DRAG_THRESHOLD = 3;
 const ANIM_MS = 160;
+/** How long a flip waits for the sharp preview before showing the thumbnail. */
+const THUMB_REVEAL_MS = 120;
+
+interface Shown {
+  key: string;
+  generation: number;
+  idx: number;
+}
 
 /** Centre on one axis kept so the image covers the view (or centred when it is smaller). */
 function clampAxisAt(c: number, view: number, size: number, s: number) {
@@ -60,12 +69,23 @@ function previewSize(box: { w: number; h: number }, dpr: number) {
   return Math.min(16384, Math.max(1024, Math.ceil((Math.max(box.w, box.h) * dpr) / 512) * 512));
 }
 
+/** Resolves once the image is decoded (or decoding failed: show it anyway). */
+function decoded(img: HTMLImageElement): Promise<void> {
+  return img.decode().catch(() => {});
+}
+
+/** How many immediate neighbours (+1, -1) to pre-decode into bitmaps during prefetch. */
+const DECODE_WARM = 2;
+
 /** Starts loading previews into the WebView/backend caches. Keep the result alive. */
 export function warm(urls: string[]): HTMLImageElement[] {
-  return urls.map((url) => {
+  return urls.map((url, i) => {
     const img = new Image();
     img.decoding = "async";
     img.src = url;
+    // Pre-decode the immediate next/prev frames so flipping paints in 0 ms
+    // without waiting for JPEG decoding on the critical path.
+    if (i < DECODE_WARM) void img.decode().catch(() => {});
     return img;
   });
 }
@@ -181,6 +201,45 @@ export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, child
   }, []);
   const size = previewSize(box, dpr);
   const loaded = useCallback((i: number) => onScreenLoaded?.(i, size), [onScreenLoaded, size]);
+
+  // Double buffering: when the image changes, the last frame that was on
+  // screen stays visible underneath until the new one can paint without a
+  // blank or a blurry step, so flipping never flashes the background.
+  const key = `${generation}-${idx}-${imageVersion(generation, idx)}`;
+  const [cur, setCur] = useState<Shown>({ key, generation, idx });
+  const [held, setHeld] = useState<Shown | null>(null);
+  /** Key of the frame that is (or may be) visible. */
+  const [shownKey, setShownKey] = useState<string | null>(null);
+  /** When the held frame started covering for newer ones. */
+  const heldSince = useRef(0);
+  if (cur.key !== key) {
+    const leaving = shownKey === cur.key ? cur : held;
+    if (leaving !== held) heldSince.current = performance.now();
+    setHeld(leaving);
+    setCur({ key, generation, idx });
+  }
+  const covering = held !== null && held.key !== key && shownKey !== key;
+  if (held !== null && !covering) setHeld(null);
+  const revealTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(revealTimer.current), [key]);
+  const onPaintable = useCallback(
+    (level: "thumb" | "screen") => {
+      if (level === "screen") {
+        setShownKey(key);
+        return;
+      }
+      // Only the thumbnail so far: wait briefly for the sharp preview (usually
+      // prefetched), but while a key is held down the thumbnails must show.
+      const wait = THUMB_REVEAL_MS - (performance.now() - heldSince.current);
+      if (wait <= 0) setShownKey(key);
+      else {
+        window.clearTimeout(revealTimer.current);
+        revealTimer.current = window.setTimeout(() => setShownKey(key), wait);
+      }
+    },
+    [key],
+  );
+  const noop = useCallback(() => {}, []);
   return (
     <div
       ref={ref}
@@ -194,28 +253,36 @@ export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, child
           : undefined
       }
     >
-      {box.w > 0 && (
-        <Frame
-          key={`${generation}-${idx}-${imageVersion(generation, idx)}`}
-          generation={generation}
-          idx={idx}
-          size={size}
-          box={box}
-          dpr={dpr}
-          zoom={z.zoom}
-          center={z.center}
-          animate={z.animate}
-          onCenter={z.setCenter}
-          onZoom={z.changeZoom}
-          onScreenLoaded={loaded}
-          onFullLoaded={onFullLoaded}
-          focus={focus}
-          onHoverImage={onHoverImage}
-          onRatio={reportRatio ? z.reportRatio : undefined}
-        />
-      )}
+      {box.w > 0 &&
+        (covering && held ? [held, cur] : [cur]).map((f) => {
+          const live = f.key === key;
+          // Keyed siblings in one list, so the outgoing frame keeps its loaded
+          // images when it moves from "current" to "held".
+          return (
+            <div key={f.key} className={clsx("absolute inset-0", live && covering && "opacity-0")}>
+              <Frame
+                generation={f.generation}
+                idx={f.idx}
+                size={size}
+                box={box}
+                dpr={dpr}
+                zoom={z.zoom}
+                center={z.center}
+                animate={live && z.animate}
+                onCenter={live ? z.setCenter : noop}
+                onZoom={live ? z.changeZoom : noop}
+                onScreenLoaded={live ? loaded : noop}
+                onFullLoaded={live ? onFullLoaded : undefined}
+                onPaintable={live ? onPaintable : undefined}
+                focus={live ? focus : null}
+                onHoverImage={live ? onHoverImage : undefined}
+                onRatio={live && reportRatio ? z.reportRatio : undefined}
+              />
+            </div>
+          );
+        })}
       {children && (
-        <div className="tabular pointer-events-none absolute bottom-2.5 left-2.5 flex items-center gap-2 rounded-md bg-black/55 px-2.5 py-1 text-xs text-white/90">
+        <div className="tabular pointer-events-none absolute bottom-2.5 left-2.5 flex max-w-[calc(100%-1.25rem)] items-center whitespace-nowrap gap-2 rounded-md bg-black/55 px-2.5 py-1 text-xs text-white/90">
           {children}
         </div>
       )}
@@ -229,8 +296,8 @@ export function MarkBadges({ mark }: { mark: Mark }) {
     <>
       {mark.rating > 0 && <span className="text-star">{"★".repeat(mark.rating)}</span>}
       {mark.label && <span className={`label-dot label-${mark.label}`} />}
-      {mark.flag === "pick" && <FlagIcon size={12} className="fill-pick text-pick" />}
-      {mark.flag === "reject" && <X size={13} strokeWidth={2.5} className="text-reject" />}
+      {mark.flag === "pick" && <FlagIcon size={ICON.sm} className="fill-pick text-pick" />}
+      {mark.flag === "reject" && <X size={ICON.sm} strokeWidth={2.5} className="text-reject" />}
     </>
   );
 }
@@ -252,12 +319,12 @@ export function ZoomControls({ z, smartCenter }: { z: ZoomState; smartCenter?: (
   const showCustomPct = !isFit && !is50 && !is100;
   const btnCls = (active: boolean) =>
     clsx(
-      "rounded px-1.5 py-0.5 text-[11px] leading-none transition-colors",
+      "whitespace-nowrap rounded px-1.5 py-0.5 text-xs leading-none transition-colors",
       active ? "bg-white/25 font-semibold text-white" : "text-white/60 hover:bg-white/10 hover:text-white",
     );
   return (
     <span
-      className="pointer-events-auto inline-flex items-center gap-0.5 rounded bg-white/10 p-0.5"
+      className="pointer-events-auto inline-flex shrink-0 items-center gap-0.5 rounded bg-white/10 p-0.5"
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
@@ -270,7 +337,7 @@ export function ZoomControls({ z, smartCenter }: { z: ZoomState; smartCenter?: (
       <button type="button" className={btnCls(is100)} onClick={() => pick(1)}>
         1:1
       </button>
-      {showCustomPct && <span className="px-1 text-[11px] font-semibold text-white">{pct}%</span>}
+      {showCustomPct && <span className="px-1 text-xs font-semibold text-white">{pct}%</span>}
     </span>
   );
 }
@@ -389,14 +456,14 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
               onClick={() => onOpenVideo(idx)}
               className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-bg-primary transition-opacity hover:opacity-90"
             >
-              <ExternalLink size={13} />
+              <ExternalLink size={ICON.sm} />
               <span>{t("video.openExternal")}</span>
             </button>
           )}
         </div>
         <div className="tabular pointer-events-none absolute bottom-2.5 left-2.5 flex items-center gap-2 rounded-md bg-black/55 px-2.5 py-1 text-xs text-white/90">
-          <span>{fileName(entries[idx])}</span>
-          <span className="text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>
+          <span className="min-w-0 truncate">{fileName(entries[idx])}</span>
+          <span className="shrink-0 whitespace-nowrap text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>
         </div>
       </div>
     );
@@ -414,13 +481,13 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
         hoverRef.current = c;
       }}
     >
-      <span>{fileName(entries[idx])}</span>
+      <span className="min-w-0 truncate">{fileName(entries[idx])}</span>
       {entries[idx].hasDop && (
-        <span className="rounded bg-sky-500/30 px-1 py-px text-[10px] font-semibold leading-tight text-sky-200">
+        <span className="rounded bg-info/30 px-1 py-px text-2xs font-semibold leading-tight text-info">
           DOP
         </span>
       )}
-      <span className="text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>
+      <span className="shrink-0 whitespace-nowrap text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>
       <ZoomControls
         z={z}
         smartCenter={() => {
@@ -447,13 +514,15 @@ interface FrameProps {
   onZoom: (z: Zoom, c?: Center, opts?: { animate?: boolean }) => void;
   onScreenLoaded: (idx: number) => void;
   onFullLoaded?: (idx: number) => void;
+  /** The thumbnail, then the screen preview, is decoded and can paint. */
+  onPaintable?: (level: "thumb" | "screen") => void;
   focus?: FocusInfo | null;
   onHoverImage?: (c: Center | null) => void;
   onRatio?: (r: number) => void;
 }
 
 /** One image; remounted per entry so load state never leaks between frames. */
-function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCenter, onZoom, onScreenLoaded, onFullLoaded, focus, onHoverImage, onRatio }: FrameProps) {
+function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCenter, onZoom, onScreenLoaded, onFullLoaded, onPaintable, focus, onHoverImage, onRatio }: FrameProps) {
   const { t } = useTranslation();
   /** Full-resolution size (upright), from the file header. */
   const [full, setFull] = useState<{ w: number; h: number } | null>(null);
@@ -705,16 +774,26 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
       onPointerLeave={() => onHoverImage?.(null)}
     >
       <div
-        className="absolute"
+        className="absolute top-0 left-0"
         style={{
-          left,
-          top,
           width: W * s,
           height: H * s,
-          transition: animate ? `all ${ANIM_MS}ms ease-out` : undefined,
+          transform: `translate3d(${left}px, ${top}px, 0)`,
+          willChange: "transform",
+          transition: animate ? `transform ${ANIM_MS}ms ease-out, width ${ANIM_MS}ms ease-out, height ${ANIM_MS}ms ease-out` : undefined,
         }}
       >
-        <img src={thumbUrl(generation, idx, 0)} alt="" draggable={false} className={layer} onLoad={(e) => noteNatural(e.currentTarget)} />
+        <img
+          src={thumbUrl(generation, idx, 0)}
+          alt=""
+          draggable={false}
+          className={layer}
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            noteNatural(img);
+            void decoded(img).then(() => onPaintable?.("thumb"));
+          }}
+        />
         <img
           src={previewUrl(generation, idx, size, attempt.screen)}
           alt=""
@@ -722,9 +801,14 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
           decoding="async"
           className={clsx(layer, !screenOk && "opacity-0")}
           onLoad={(e) => {
-            noteNatural(e.currentTarget);
-            setScreenOk(true);
-            onScreenLoaded(idx);
+            const img = e.currentTarget;
+            noteNatural(img);
+            // Reveal only once decoded, so the layer never paints empty for a frame.
+            void decoded(img).then(() => {
+              setScreenOk(true);
+              onPaintable?.("screen");
+              onScreenLoaded(idx);
+            });
           }}
           onError={() => retry("screen")}
         />
@@ -740,8 +824,11 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
               if (img.naturalWidth > 0 && (!full || full.w !== img.naturalWidth)) {
                 setFull({ w: img.naturalWidth, h: img.naturalHeight });
               }
-              setFullOk(true);
-              onFullLoaded?.(idx);
+              // Decode the 8K full-size JPEG off the paint path before revealing.
+              void decoded(img).then(() => {
+                setFullOk(true);
+                onFullLoaded?.(idx);
+              });
             }}
             onError={() => retry("full")}
           />

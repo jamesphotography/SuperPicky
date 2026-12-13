@@ -11,7 +11,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
     <label className="flex flex-col gap-1 text-xs text-text-secondary">
       <span>{label}</span>
       {children}
-      {hint && <span className="text-[11px] text-text-tertiary">{hint}</span>}
+      {hint && <span className="text-xs text-text-tertiary">{hint}</span>}
     </label>
   );
 }

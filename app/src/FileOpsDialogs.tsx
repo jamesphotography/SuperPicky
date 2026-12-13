@@ -6,7 +6,7 @@ import clsx from "clsx";
 import type { ConflictPolicy, PartialTrashFailure } from "./api";
 import { useFavorites } from "./favorites";
 import { useRecent } from "./recent";
-import { Button, ErrorBanner, IconButton } from "./ui";
+import { Button, ErrorBanner, IconButton, ICON } from "./ui";
 
 export function MoveCopyDialog({
   mode,
@@ -94,9 +94,9 @@ export function MoveCopyDialog({
                 )}
               >
                 {item.fav ? (
-                  <Star size={12} className="shrink-0 fill-amber-400 text-amber-400" />
+                  <Star size={ICON.sm} className="shrink-0 fill-star text-star" />
                 ) : (
-                  <FolderOpen size={12} className="shrink-0 text-text-tertiary" />
+                  <FolderOpen size={ICON.sm} className="shrink-0 text-text-tertiary" />
                 )}
                 <span className="shrink-0 font-medium">{item.name}</span>
                 <span className="min-w-0 flex-1 truncate text-text-tertiary">{item.path}</span>
@@ -203,7 +203,7 @@ export function PermanentDeletePhotosDialog({
           {failures.map((f) => (
             <li key={f.label}>
               <div className="text-text-primary">{f.label}</div>
-              <div className="text-[11px] text-text-tertiary">{f.error}</div>
+              <div className="text-xs text-text-tertiary">{f.error}</div>
             </li>
           ))}
         </ul>

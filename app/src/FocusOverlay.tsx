@@ -69,7 +69,7 @@ function BoxShape({ box, width, height }: { box: FocusBox; width: number; height
   }
 
   const isEye = box.kind === "eye";
-  const color = isEye ? "#38bdf8" : box.focused ? "#22c55e" : "#f59e0b";
+  const color = isEye ? "var(--color-info)" : box.focused ? "var(--color-success)" : "var(--color-warning)";
   const strokeW = isEye ? 1.5 : 2;
   const haloW = strokeW + 2;
   const dash = !isEye && !box.focused ? "4 3" : undefined;
@@ -96,11 +96,11 @@ function BoxShape({ box, width, height }: { box: FocusBox; width: number; height
   return (
     <g strokeLinecap="square" strokeLinejoin="miter" fill="none">
       <path d={corners} stroke="rgba(0,0,0,0.65)" strokeWidth={haloW} strokeDasharray={dash} />
-      <path d={corners} stroke={color} strokeWidth={strokeW} strokeDasharray={dash} />
+      <path d={corners} style={{ stroke: color }} strokeWidth={strokeW} strokeDasharray={dash} />
       {!isEye && (
         <>
           <path d={cross} stroke="rgba(0,0,0,0.65)" strokeWidth={2.5} />
-          <path d={cross} stroke={color} strokeWidth={1.25} />
+          <path d={cross} style={{ stroke: color }} strokeWidth={1.25} />
         </>
       )}
     </g>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Ban, Check, ChevronDown, ChevronRight, Maximize2, Pencil, Undo2 } from "lucide-react";
 import clsx from "clsx";
-import { Button, ErrorBanner } from "../ui";
+import { Button, ErrorBanner, ICON } from "../ui";
 import type { Language } from "../i18n";
 import { SpeciesPicker } from "./SpeciesPicker";
 import { PhotoLightbox } from "./PhotoLightbox";
@@ -239,7 +239,7 @@ export function NewSpeciesTab({ onChanged, blocked = false, dataVersion = 0 }: P
       ) : cards.length === 0 ? (
         <p className="text-sm text-text-secondary">{t("stats.new.empty")}</p>
       ) : (
-        <ul ref={gridRef} className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3">
+        <ul ref={gridRef} className="grid grid-cols-[repeat(auto-fill,minmax(16.25rem,1fr))] gap-3">
           {shown.map((c, i) => {
             const { title, sub } = nameOf(c);
             const alt = altText(c);
@@ -270,7 +270,7 @@ export function NewSpeciesTab({ onChanged, blocked = false, dataVersion = 0 }: P
                 >
                   <BirdThumb id={c.bestPhotoId} className="size-full" />
                   <Maximize2
-                    size={14}
+                    size={ICON.sm}
                     className="absolute top-2 right-2 text-white opacity-0 drop-shadow transition-opacity group-hover:opacity-80"
                   />
                 </button>
@@ -343,7 +343,7 @@ export function NewSpeciesTab({ onChanged, blocked = false, dataVersion = 0 }: P
                 onClick={() => setRejectedOpen((o) => !o)}
                 className="flex items-center gap-1 self-start text-sm text-text-secondary hover:text-text-primary"
               >
-                {rejectedOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                {rejectedOpen ? <ChevronDown size={ICON.md} /> : <ChevronRight size={ICON.md} />}
                 {t("stats.new.rejected", { count: rejected.length })}
               </button>
               {rejectedOpen && (

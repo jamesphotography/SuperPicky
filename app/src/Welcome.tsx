@@ -4,7 +4,7 @@ import { Folder, FolderOpen, History, Images, X } from "lucide-react";
 import clsx from "clsx";
 import { existingDirs, type FolderKind } from "./api";
 import { clearRecent, removeRecent, type Recent } from "./recent";
-import { Button, Kbd } from "./ui";
+import { Button, Kbd, ICON } from "./ui";
 
 /** Default page: open a folder, continue the last one, or pick a recent one. */
 
@@ -85,7 +85,7 @@ export function RecentList({ recent, onOpen, compact }: ListProps) {
                 ok ? "hover:bg-surface" : "cursor-not-allowed opacity-45",
               )}
             >
-              <Folder size={compact ? 14 : 16} strokeWidth={1.75} className="shrink-0 text-text-tertiary" />
+              <Folder size={compact ? ICON.sm : ICON.md} className="shrink-0 text-text-tertiary" />
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-sm text-text-primary">{nameOf(r)}</span>
                 <span className="truncate text-2xs text-text-tertiary">
@@ -102,7 +102,7 @@ export function RecentList({ recent, onOpen, compact }: ListProps) {
               onClick={() => removeRecent(r.path)}
               className="absolute top-1/2 right-1.5 hidden -translate-y-1/2 rounded-sm p-0.5 text-text-tertiary group-hover:block hover:bg-card-active hover:text-text-primary"
             >
-              <X size={13} />
+              <X size={ICON.sm} />
             </button>
           </li>
         );
@@ -128,7 +128,7 @@ export function Welcome({ recent, onOpen, onPick }: Props) {
   return (
     <div className="flex h-full flex-col items-center overflow-y-auto px-6 py-[8vh]">
       <div className="flex w-full max-w-lg flex-col items-center gap-3 text-center">
-        <Images size={44} strokeWidth={1.25} className="text-text-tertiary" />
+        <Images size={ICON.hero} strokeWidth={1.5} className="text-text-tertiary" />
         <div className="text-lg font-semibold">{t("empty.title")}</div>
         <div className="text-sm text-text-secondary">{t("empty.hint")}</div>
         <Button variant="primary" icon={FolderOpen} className="mt-2" onClick={onPick}>
@@ -150,7 +150,7 @@ export function Welcome({ recent, onOpen, onPick }: Props) {
                 lastOk ? "hover:border-accent/60 hover:bg-card-active" : "cursor-not-allowed opacity-45",
               )}
             >
-              <History size={20} strokeWidth={1.75} className="shrink-0 text-text-secondary" />
+              <History size={ICON.lg} className="shrink-0 text-text-secondary" />
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-md font-semibold">{nameOf(last)}</span>
                 <span className="truncate text-xs text-text-tertiary">

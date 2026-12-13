@@ -1,6 +1,6 @@
 // Small pieces shared by the statistics views: species-info cache, thumbnail, badges, stars.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ImageOff, Star } from "lucide-react";
+import { ImageOff } from "lucide-react";
 import clsx from "clsx";
 import {
   birdThumbUrl,
@@ -10,6 +10,7 @@ import {
   type RegionName,
   type SpeciesInfo,
 } from "./statsApi";
+import { ICON } from "../ui";
 
 /** Species infos are static reference data: one cache for all views. */
 const infoCache = new Map<number, SpeciesInfo>();
@@ -97,7 +98,7 @@ export function BirdThumb({ id, className }: { id: number | null | undefined; cl
   if (!id || failed) {
     return (
       <div className={clsx("flex items-center justify-center bg-surface text-text-tertiary", className)}>
-        <ImageOff size={16} />
+        <ImageOff size={ICON.md} />
       </div>
     );
   }
@@ -123,9 +124,9 @@ export function SpeciesBadges({ info }: { info: SpeciesInfo }) {
       {info.iucn && (
         <span
           className={clsx(
-            "rounded px-1.5 py-px text-[10px] font-semibold",
+            "rounded px-1.5 py-px text-2xs font-semibold",
             ["CR", "EN", "VU"].some((c) => info.iucn?.startsWith(c))
-              ? "bg-amber-500/20 text-amber-300"
+              ? "bg-warning/20 text-warning"
               : "bg-bg-tertiary text-text-secondary",
           )}
         >
@@ -133,7 +134,7 @@ export function SpeciesBadges({ info }: { info: SpeciesInfo }) {
         </span>
       )}
       {info.gbifRarity !== null && (
-        <span className="rounded bg-bg-tertiary px-1.5 py-px text-[10px] font-semibold text-text-secondary tabular-nums">
+        <span className="rounded bg-bg-tertiary px-1.5 py-px text-2xs font-semibold text-text-secondary tabular-nums">
           R {info.gbifRarity.toFixed(1)}
         </span>
       )}
@@ -144,9 +145,9 @@ export function SpeciesBadges({ info }: { info: SpeciesInfo }) {
 export function Stars({ n }: { n: number | null }) {
   if (!n || n <= 0) return null;
   return (
-    <span className="inline-flex items-center gap-0.5 text-xs text-amber-300 tabular-nums">
+    <span className="inline-flex items-center gap-0.5 text-xs text-star tabular-nums">
       {n}
-      <Star size={11} className="fill-current" />
+      <span aria-hidden>★</span>
     </span>
   );
 }

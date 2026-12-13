@@ -7,7 +7,7 @@ import { toggleFolderCompleted, useCompletedFolders } from "../completedFolders"
 import { LABELS, type Label } from "../marks";
 import type { MediaFilter } from "../mediaFilter";
 import type { SortOrder } from "../sortOrder";
-import { Slider, Switch } from "../ui";
+import { Slider, Switch, ICON } from "../ui";
 
 export type FlagFilter = "all" | "pick" | "unflagged" | "reject";
 export type SpFocusFilter = "all" | "BEST" | "GOOD" | "BAD";
@@ -148,7 +148,7 @@ export function GridPanel(p: Props) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border-color px-3.5 py-2">
+      <div className="flex shrink-0 flex-wrap items-center whitespace-nowrap gap-x-4 gap-y-2 border-b border-border-color px-3.5 py-2">
         <div className="flex min-w-0 items-baseline gap-2" title={folder.root}>
           <span className="truncate text-md font-semibold">{folderName}</span>
           <span className="tabular shrink-0 text-sm text-text-secondary">
@@ -162,7 +162,7 @@ export function GridPanel(p: Props) {
             onClick={p.onOpenBatches}
             className="flex items-center gap-1 rounded-full bg-select/20 px-2.5 py-0.5 text-xs font-medium text-text-primary hover:bg-select/30"
           >
-            <Inbox size={12} />
+            <Inbox size={ICON.sm} />
             <span>{t("batches.pendingHint", { count: p.pendingBatches })}</span>
           </button>
         ) : null}
@@ -175,11 +175,11 @@ export function GridPanel(p: Props) {
           className={clsx(
             "flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors",
             isCompleted
-              ? "bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30"
+              ? "bg-success/20 text-success hover:bg-success/30"
               : "border border-border-color text-text-secondary hover:bg-surface hover:text-text-primary",
           )}
         >
-          <CheckCircle2 size={12} className={isCompleted ? "text-emerald-400" : "text-text-tertiary"} />
+          <CheckCircle2 size={ICON.sm} className={isCompleted ? "text-success" : "text-text-tertiary"} />
           <span>{isCompleted ? t("folders.doneBadge") : t("folders.markDoneShort")}</span>
         </button>
         {p.onRunSuperPicky && (
@@ -193,7 +193,7 @@ export function GridPanel(p: Props) {
                 : "border border-border-color text-text-secondary hover:bg-surface hover:text-text-primary",
             )}
           >
-            <Sparkles size={12} className={p.spRunning ? "animate-pulse text-select" : "text-select"} />
+            <Sparkles size={ICON.sm} className={p.spRunning ? "animate-pulse text-select" : "text-select"} />
             <span>
               {p.spRunning && p.spProgressPct !== undefined
                 ? `${t("spRun.gridBtn")} ${p.spProgressPct}%`
@@ -208,11 +208,11 @@ export function GridPanel(p: Props) {
             className={clsx(
               "flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors",
               p.aeRunning
-                ? "bg-amber-500/25 text-amber-100 hover:bg-amber-500/35"
+                ? "bg-warning/25 text-warning hover:bg-warning/35"
                 : "border border-border-color text-text-secondary hover:bg-surface hover:text-text-primary",
             )}
           >
-            <Sparkles size={12} className={p.aeRunning ? "animate-pulse text-amber-400" : "text-amber-400"} />
+            <Sparkles size={ICON.sm} className={p.aeRunning ? "animate-pulse text-warning" : "text-warning"} />
             <span>
               {p.aeRunning && p.aeProgressPct !== undefined
                 ? `${t("aesthetics.gridBtn")} ${p.aeProgressPct}%`
@@ -221,7 +221,7 @@ export function GridPanel(p: Props) {
           </button>
         )}
 
-        <div className="ml-auto flex items-center gap-3 text-xs text-text-secondary">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2 text-xs text-text-secondary">
           <span>{t("filter.title")}</span>
           <div className="flex rounded-md bg-bg-primary p-0.5" role="group" aria-label={t("filter.media.all")}>
             {(["all", "photos", "videos"] as MediaFilter[]).map((m) => (
@@ -254,9 +254,9 @@ export function GridPanel(p: Props) {
             ))}
           </div>
           <div className="flex rounded-md bg-bg-primary p-0.5">
-            {flagBtn("pick", <FlagIcon size={12} />, t("filter.picks"))}
+            {flagBtn("pick", <FlagIcon size={ICON.sm} />, t("filter.picks"))}
             {flagBtn("unflagged", t("filter.unflaggedShort"), t("filter.unflagged"))}
-            {flagBtn("reject", <X size={13} />, t("filter.rejects"))}
+            {flagBtn("reject", <X size={ICON.sm} />, t("filter.rejects"))}
           </div>
           <div className="flex gap-1" role="group" aria-label={t("info.label")}>
             {LABELS.map((l) => {
@@ -298,8 +298,8 @@ export function GridPanel(p: Props) {
 
       {p.sp && p.spFilter && p.onSpFilter && (
         <div className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-border-color bg-bg-primary/40 px-3.5 py-1.5 text-xs text-text-secondary">
-          <span className="inline-flex items-center gap-1 font-semibold text-emerald-400" title={p.sp.dbPath}>
-            <Sparkles size={12} />
+          <span className="inline-flex items-center gap-1 font-semibold text-success" title={p.sp.dbPath}>
+            <Sparkles size={ICON.sm} />
             SuperPicky
             <span className="tabular font-normal text-text-tertiary">({p.sp.matched})</span>
           </span>
@@ -308,7 +308,7 @@ export function GridPanel(p: Props) {
             <select
               value={p.spFilter.species ?? ""}
               onChange={(e) => p.onSpFilter!({ ...p.spFilter!, species: e.target.value || null })}
-              className="h-6 max-w-[180px] rounded bg-bg-secondary px-1.5 text-xs text-text-primary outline-none ring-1 ring-border-color focus:ring-accent"
+              className="h-6 max-w-[11.25rem] rounded bg-bg-secondary px-1.5 text-xs text-text-primary outline-none ring-1 ring-border-color focus:ring-accent"
             >
               <option value="">{t("sp.allSpecies")}</option>
               {p.spSpecies.map(([name, cnt]) => (
@@ -325,10 +325,10 @@ export function GridPanel(p: Props) {
             onClick={() => p.onSpFilter!({ ...p.spFilter!, pickedOnly: !p.spFilter!.pickedOnly })}
             className={clsx(
               "inline-flex h-6 items-center gap-1 rounded px-2 transition-colors",
-              p.spFilter.pickedOnly ? "bg-amber-500/20 text-amber-300" : "bg-bg-secondary text-text-secondary hover:text-text-primary",
+              p.spFilter.pickedOnly ? "bg-warning/20 text-warning" : "bg-bg-secondary text-text-secondary hover:text-text-primary",
             )}
           >
-            <Crown size={11} />
+            <Crown size={ICON.xs} />
             <span>{t("sp.picked")}</span>
           </button>
 
@@ -343,10 +343,10 @@ export function GridPanel(p: Props) {
             }
             className={clsx(
               "inline-flex h-6 items-center gap-1 rounded px-2 transition-colors",
-              p.spFilter.flying === "flying" ? "bg-sky-500/20 text-sky-300" : "bg-bg-secondary text-text-secondary hover:text-text-primary",
+              p.spFilter.flying === "flying" ? "bg-info/20 text-info" : "bg-bg-secondary text-text-secondary hover:text-text-primary",
             )}
           >
-            <Feather size={11} />
+            <Feather size={ICON.xs} />
             <span>{t("sp.flying")}</span>
           </button>
 
@@ -357,7 +357,7 @@ export function GridPanel(p: Props) {
                 type="button"
                 onClick={() => p.onSpFilter!({ ...p.spFilter!, focus: fk })}
                 className={clsx(
-                  "h-5 rounded-sm px-1.5 text-[11px] transition-colors",
+                  "h-5 rounded-sm px-1.5 text-xs transition-colors",
                   p.spFilter!.focus === fk ? "bg-card-active text-text-primary" : "text-text-tertiary hover:text-text-primary",
                 )}
               >
@@ -379,7 +379,7 @@ export function GridPanel(p: Props) {
                 type="button"
                 onClick={() => p.onSpFilter!({ ...p.spFilter!, bird: bk })}
                 className={clsx(
-                  "h-5 rounded-sm px-1.5 text-[11px] transition-colors",
+                  "h-5 rounded-sm px-1.5 text-xs transition-colors",
                   p.spFilter!.bird === bk ? "bg-card-active text-text-primary" : "text-text-tertiary hover:text-text-primary",
                 )}
               >
@@ -416,8 +416,8 @@ export function GridPanel(p: Props) {
 
       {p.aesthetics && p.aeFilter && p.onAeFilter && (
         <div className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-border-color bg-bg-primary/40 px-3.5 py-1.5 text-xs text-text-secondary">
-          <span className="inline-flex items-center gap-1 font-semibold text-amber-400" title={p.aesthetics.dbPath}>
-            <Sparkles size={12} />
+          <span className="inline-flex items-center gap-1 font-semibold text-warning" title={p.aesthetics.dbPath}>
+            <Sparkles size={ICON.sm} />
             Q-ReAlign
             <span className="tabular font-normal text-text-tertiary">({p.aesthetics.matched})</span>
           </span>
@@ -446,7 +446,7 @@ export function GridPanel(p: Props) {
                     })
                   }
                   className={clsx(
-                    "h-5 rounded-sm px-1.5 text-[11px] transition-colors",
+                    "h-5 rounded-sm px-1.5 text-xs transition-colors",
                     active ? "bg-card-active text-text-primary" : "text-text-tertiary hover:text-text-primary",
                   )}
                 >
@@ -515,7 +515,7 @@ export function GridPanel(p: Props) {
         <span>{t("status.rated", { count: p.counts.rated })}</span>
         <span className="text-pick">{t("status.picks", { count: p.counts.picks })}</span>
         <span className="text-reject">{t("status.rejects", { count: p.counts.rejects })}</span>
-        {p.statusNotice && <span className="text-emerald-400">{p.statusNotice}</span>}
+        {p.statusNotice && <span className="text-success">{p.statusNotice}</span>}
         <Slider
           className="ml-auto w-32"
           label={t("toolbar.thumbSize")}

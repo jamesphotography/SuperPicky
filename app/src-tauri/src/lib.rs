@@ -1,5 +1,8 @@
 mod aesthetics;
 mod aesthetics_run;
+mod camera_device;
+#[cfg(target_os = "macos")]
+mod camera_mac;
 mod capture;
 mod diskcache;
 mod drives;
@@ -114,8 +117,21 @@ async fn marks_refresh_changed(
 
 /// The grid reports which item indices are mounted (including overscan).
 #[tauri::command]
-fn set_visible(generation: u64, first: u32, last: u32, thumbs: State<'_, Arc<Thumbs>>) {
-    thumbs.set_wanted(generation, first, last);
+fn set_visible(
+    generation: u64,
+    first: u32,
+    last: u32,
+    vis_first: Option<u32>,
+    vis_last: Option<u32>,
+    thumbs: State<'_, Arc<Thumbs>>,
+) {
+    thumbs.set_wanted_with_viewport(
+        generation,
+        first,
+        last,
+        vis_first.unwrap_or(first),
+        vis_last.unwrap_or(last),
+    );
 }
 
 /// The loupe reports the entry it shows plus the neighbours it prefetches.
@@ -351,6 +367,12 @@ struct Initial {
     compare: bool,
     /// `BV_PANO=1|preview`: select all photos and open the panorama dialog (for screenshots).
     pano: Option<String>,
+    /// `BV_UI_SIZE=standard|large|xlarge`: interface size for this run, not saved (for screenshots).
+    ui_size: Option<String>,
+    /// `BV_THEME=dark|grey`: theme for this run, not saved (for screenshots).
+    theme: Option<String>,
+    /// `BV_PANELS=noleft|noright|none|focus`: panel layout for this run, not saved (for screenshots).
+    panels: Option<String>,
 }
 
 /// Folder to open at launch, from `BV_OPEN` (+ `BV_RECURSIVE=1`), for
@@ -363,7 +385,10 @@ fn initial_folder() -> Option<Initial> {
     let loupe = std::env::var("BV_LOUPE").ok().filter(|v| v == "fit" || v == "full");
     let compare = std::env::var("BV_COMPARE").is_ok_and(|v| v == "1");
     let pano = std::env::var("BV_PANO").ok().filter(|v| v == "1" || v == "preview");
-    Some(Initial { path, recursive, bench, loupe, compare, pano })
+    let ui_size = std::env::var("BV_UI_SIZE").ok().filter(|v| matches!(v.as_str(), "standard" | "large" | "xlarge"));
+    let theme = std::env::var("BV_THEME").ok().filter(|v| v == "dark" || v == "grey");
+    let panels = std::env::var("BV_PANELS").ok().filter(|v| matches!(v.as_str(), "noleft" | "noright" | "none" | "focus"));
+    Some(Initial { path, recursive, bench, loupe, compare, pano, ui_size, theme, panels })
 }
 
 /// Prints a benchmark line from the front end to the terminal.
@@ -985,10 +1010,10 @@ async fn ingest_scan(
     tauri::async_runtime::spawn_blocking(move || {
         let srcs: Vec<PathBuf> = sources.into_iter().map(PathBuf::from).collect();
         let dest = dest_root.filter(|s| !s.is_empty()).map(PathBuf::from);
-        ingest::scan_sources(&srcs, dest.as_deref(), date_layout)
+        ingest::scan_sources_result(&srcs, dest.as_deref(), date_layout, false)
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1007,7 +1032,7 @@ async fn ingest_start(
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = IngestGuard(Arc::clone(&state));
         let srcs: Vec<PathBuf> = sources.into_iter().map(PathBuf::from).collect();
-        let scan = ingest::scan_sources(&srcs, Some(&options.dest_root), options.date_layout);
+        let scan = ingest::scan_sources_result(&srcs, Some(&options.dest_root), options.date_layout, false)?;
         let plan = ingest::plan_ingest(&scan, &options);
         ingest::check_space(&plan, &options)?;
 
@@ -1040,6 +1065,11 @@ async fn ingest_eject(path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || ingest::eject_card(std::path::Path::new(&path)))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn ingest_close_sessions() {
+    camera_device::close_all_sessions();
 }
 
 #[tauri::command]
@@ -1288,6 +1318,7 @@ pub fn run() {
                 .expect("in-memory capture-time store");
             app.manage(captures);
             app.manage(drives::Drives::new(app.handle().clone(), thumbs_for_drives));
+            camera_device::init();
             {
                 use tauri::path::BaseDirectory;
                 let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("birdsville"));
@@ -1453,6 +1484,7 @@ pub fn run() {
             ingest_start,
             ingest_cancel,
             ingest_eject,
+            ingest_close_sessions,
             superpicky_default_config,
             superpicky_probe,
             superpicky_open_download,

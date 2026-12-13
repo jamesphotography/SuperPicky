@@ -142,7 +142,7 @@ export function TimeStats({
               {yh > 0 && <rect x={x} y={CHART_H - yh} width={BAR_W} height={yh} rx={3} className="fill-accent/30" />}
               {lh > 0 && <rect x={x} y={CHART_H - lh} width={BAR_W} height={lh} rx={3} className="fill-accent" />}
               {b.yearNew > 0 && (
-                <text x={x + BAR_W / 2} y={CHART_H - yh - 4} textAnchor="middle" className="fill-text-secondary text-[10px]">
+                <text x={x + BAR_W / 2} y={CHART_H - yh - 4} textAnchor="middle" className="fill-text-secondary text-2xs">
                   {b.yearNew}
                 </text>
               )}
@@ -150,7 +150,7 @@ export function TimeStats({
                 x={x + BAR_W / 2}
                 y={CHART_H + 14}
                 textAnchor="middle"
-                className={clsx("text-[10px]", b.month === month ? "fill-text-primary font-semibold" : "fill-text-tertiary")}
+                className={clsx("text-2xs", b.month === month ? "fill-text-primary font-semibold" : "fill-text-tertiary")}
               >
                 {b.month}
               </text>
@@ -194,7 +194,7 @@ export function TimeStats({
                           className="flex items-center gap-3 rounded-lg bg-bg-secondary p-1.5 pr-3 text-left transition-colors hover:bg-card-active"
                         >
                           <BirdThumb id={e.bestPhotoId} className="h-10 w-14 shrink-0 rounded" />
-                          <span className="text-[11px] text-text-tertiary tabular-nums">No.{e.number}</span>
+                          <span className="text-xs text-text-tertiary tabular-nums">No.{e.number}</span>
                           <span className="min-w-0 flex-1 truncate text-sm">{info ? speciesName(info, lang) : "…"}</span>
                           <span className="text-xs text-text-secondary">{formatShotDate(e.firstShotAt, lang)}</span>
                         </button>

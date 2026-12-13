@@ -92,7 +92,7 @@ import {
   useCompletedFolders,
 } from "../completedFolders";
 import { resolveStagingDir } from "../sendto";
-import { Button, ContextMenu, ErrorBanner } from "../ui";
+import { Button, ContextMenu, ErrorBanner, ICON } from "../ui";
 import { DialogShell } from "../FileOpsDialogs";
 import { useAgo } from "../Welcome";
 
@@ -781,14 +781,14 @@ export function FolderPanel({
                     dropping && "ring-2 ring-select bg-select/15 text-text-primary",
                   )}
                 >
-                  <Star size={13} className="shrink-0 fill-amber-400 text-amber-400" />
+                  <Star size={ICON.sm} className="shrink-0 fill-star text-star" />
                   <span className="min-w-0 flex-1 truncate">{fav.name}</span>
                   {dropping ? (
-                    <span className="shrink-0 text-[10px] font-medium text-select">
+                    <span className="shrink-0 text-2xs font-medium text-select">
                       {dragTarget.copy ? t("fileops.dropCopy") : t("fileops.dropMove")}
                     </span>
                   ) : completedFolders.has(normPath(fav.path)) ? (
-                    <CheckCircle2 size={13} className="shrink-0 text-emerald-400" aria-label={t("folders.doneBadge")} />
+                    <CheckCircle2 size={ICON.sm} className="shrink-0 text-success" aria-label={t("folders.doneBadge")} />
                   ) : null}
                 </div>
               );
@@ -816,17 +816,17 @@ export function FolderPanel({
                   className="flex flex-col gap-1 rounded-md bg-surface/60 px-2 py-1.5 text-sm"
                 >
                   <div className="flex items-center gap-1.5">
-                    <HardDrive size={13} className="shrink-0 text-select" />
+                    <HardDrive size={ICON.sm} className="shrink-0 text-select" />
                     <span className="min-w-0 flex-1 truncate font-medium text-text-primary">{card.name}</span>
                   </div>
-                  <div className="flex items-center justify-between gap-1 text-[11px] text-text-tertiary">
+                  <div className="flex items-center justify-between gap-1 text-xs text-text-tertiary">
                     <span className="truncate">{cap}</span>
                     <div className="flex shrink-0 items-center gap-1">
                       {onIngestCard && (
                         <button
                           type="button"
                           onClick={() => onIngestCard(card.path)}
-                          className="rounded bg-select/20 px-1.5 py-0.5 text-[11px] font-medium text-select hover:bg-select/30"
+                          className="rounded bg-select/20 px-1.5 py-0.5 text-xs font-medium text-select hover:bg-select/30"
                         >
                           {t("ingest.importBtn")}
                         </button>
@@ -835,7 +835,7 @@ export function FolderPanel({
                         <button
                           type="button"
                           onClick={() => onEjectCard(card.path)}
-                          className="rounded px-1.5 py-0.5 text-[11px] text-text-secondary hover:bg-card-active hover:text-text-primary"
+                          className="rounded px-1.5 py-0.5 text-xs text-text-secondary hover:bg-card-active hover:text-text-primary"
                         >
                           {t("ingest.ejectBtn")}
                         </button>
@@ -856,7 +856,7 @@ export function FolderPanel({
           aria-pressed={onlyUnfinished}
           onClick={() => setOnlyUnfinished((v) => !v)}
           className={clsx(
-            "rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors",
+            "rounded-full px-2 py-0.5 text-xs font-medium transition-colors",
             onlyUnfinished
               ? "bg-select/20 text-select hover:bg-select/30"
               : "text-text-tertiary hover:bg-surface hover:text-text-primary",
@@ -1076,8 +1076,8 @@ export function FolderPanel({
         >
           <div className="flex flex-col gap-3 text-sm">
             {(dialog.kind === "rename" || dialog.kind === "trash" || dialog.kind === "moveConfirm") && dialog.batches.length > 0 && (
-              <div className="flex items-start gap-2 rounded-md bg-amber-500/15 p-2.5 text-xs text-amber-300">
-                <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+              <div className="flex items-start gap-2 rounded-md bg-warning/15 p-2.5 text-xs text-warning">
+                <AlertTriangle size={ICON.sm} className="mt-0.5 shrink-0" />
                 <span>{t("fileops.affectedBatchesWarn", { count: dialog.batches.length, names: dialog.batches.join(", ") })}</span>
               </div>
             )}
@@ -1126,9 +1126,9 @@ export function FolderPanel({
                 </p>
 
                 {dialog.preflight.targetExists && (
-                  <div className="flex flex-col gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 p-2.5 text-xs">
-                    <div className="flex items-start gap-2 font-medium text-amber-300">
-                      <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                  <div className="flex flex-col gap-2 rounded-md border border-warning/35 bg-warning/10 p-2.5 text-xs">
+                    <div className="flex items-start gap-2 font-medium text-warning">
+                      <AlertTriangle size={ICON.sm} className="mt-0.5 shrink-0" />
                       <span>
                         {dialog.preflight.targetIsDir
                           ? t("fileops.conflictExistsDir", { count: dialog.preflight.targetFileCount.toLocaleString() })
@@ -1152,13 +1152,13 @@ export function FolderPanel({
                           />
                           <span className="flex flex-col gap-0.5">
                             <span className="font-medium">{t("fileops.conflictMerge")}</span>
-                            <span className="text-[11px] text-text-secondary">{t("fileops.conflictMergeDesc")}</span>
+                            <span className="text-xs text-text-secondary">{t("fileops.conflictMergeDesc")}</span>
                           </span>
                         </label>
                       )}
 
                       {dialog.strategy === "merge" && dialog.preflight.targetIsDir && (
-                        <div className="ml-5 flex flex-col gap-1 rounded border border-border-color bg-bg-primary/70 p-2 text-[11px] text-text-secondary">
+                        <div className="ml-5 flex flex-col gap-1 rounded border border-border-color bg-bg-primary/70 p-2 text-xs text-text-secondary">
                           <span className="font-medium text-text-primary">{t("fileops.conflictMergeFilePolicy")}</span>
                           <label className="inline-flex cursor-pointer items-center gap-1.5">
                             <input
@@ -1208,7 +1208,7 @@ export function FolderPanel({
                                 name: baseNameOf(dialog.preflight.suggestedRenameDest),
                               })}
                             </span>
-                            <span className="text-[11px] text-text-secondary">
+                            <span className="text-xs text-text-secondary">
                               {t("fileops.conflictRenameFolderDesc")}
                             </span>
                           </span>
@@ -1228,8 +1228,8 @@ export function FolderPanel({
                           }
                         />
                         <span className="flex flex-col gap-0.5">
-                          <span className="font-medium text-red-400">{t("fileops.conflictReplace")}</span>
-                          <span className="text-[11px] text-text-secondary">
+                          <span className="font-medium text-danger">{t("fileops.conflictReplace")}</span>
+                          <span className="text-xs text-text-secondary">
                             {t("fileops.conflictReplaceDesc")}
                           </span>
                         </span>
@@ -1242,7 +1242,7 @@ export function FolderPanel({
                   <p className="m-0 text-xs leading-relaxed text-text-tertiary">{t("fileops.moveFolderSameNote")}</p>
                 ) : (
                   <div className="flex items-start gap-2 rounded-md bg-select/15 p-2.5 text-xs text-text-primary">
-                    <AlertTriangle size={14} className="mt-0.5 shrink-0 text-select" />
+                    <AlertTriangle size={ICON.sm} className="mt-0.5 shrink-0 text-select" />
                     <span className="leading-relaxed">{t("fileops.moveFolderCrossNote")}</span>
                   </div>
                 )}
@@ -1276,7 +1276,7 @@ export function FolderPanel({
                     />
                   </div>
                   {p?.currentFile && (
-                    <div className="truncate font-mono text-[11px] text-text-tertiary" title={p.currentFile}>
+                    <div className="truncate font-mono text-xs text-text-tertiary" title={p.currentFile}>
                       {p.currentFile}
                     </div>
                   )}
@@ -1287,8 +1287,8 @@ export function FolderPanel({
 
             {dialog.kind === "moveVerifyDelete" && (
               <div className="flex flex-col gap-2.5">
-                <div className="flex items-start gap-2 rounded-md bg-emerald-500/15 p-2.5 text-xs text-emerald-300">
-                  <CheckCircle2 size={15} className="mt-0.5 shrink-0" />
+                <div className="flex items-start gap-2 rounded-md bg-success/15 p-2.5 text-xs text-success">
+                  <CheckCircle2 size={ICON.md} className="mt-0.5 shrink-0" />
                   <div className="flex flex-col gap-0.5">
                     <span className="font-semibold">{t("fileops.moveVerifiedTitle")}</span>
                     <span>
@@ -1311,8 +1311,8 @@ export function FolderPanel({
                   </div>
                 </div>
                 {dialog.report.skippedFiles > 0 && (
-                  <div className="flex items-start gap-2 rounded-md bg-amber-500/15 p-2.5 text-xs text-amber-300">
-                    <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                  <div className="flex items-start gap-2 rounded-md bg-warning/15 p-2.5 text-xs text-warning">
+                    <AlertTriangle size={ICON.sm} className="mt-0.5 shrink-0" />
                     <span>
                       {t("fileops.moveVerifiedSkippedWarn", { count: dialog.report.skippedFiles.toLocaleString() })}
                     </span>
@@ -1434,7 +1434,7 @@ function MenuBtn({
         disabled ? "cursor-not-allowed text-text-tertiary opacity-45" : "text-text-primary hover:bg-bg-tertiary",
       )}
     >
-      <Icon size={14} className="text-text-secondary" />
+      <Icon size={ICON.sm} className="text-text-secondary" />
       <span>{label}</span>
     </button>
   );
@@ -1542,27 +1542,26 @@ const FolderRow = memo(function FolderRow({
           onToggle(node);
         }}
       >
-        <ChevronRight size={13} className={clsx("transition-transform duration-150", open && "rotate-90")} />
+        <ChevronRight size={ICON.sm} className={clsx("transition-transform duration-150", open && "rotate-90")} />
       </button>
       <Icon
-        size={15}
-        strokeWidth={1.75}
+        size={ICON.sm}
         // Fast drive: the drive speed dot's blue.
         color={cacheState === "fast" ? TIER_COLOR.blue : undefined}
-        className={clsx("shrink-0", cacheState === "cached" && "text-lime-400")}
+        className={clsx("shrink-0", cacheState === "cached" && "text-success")}
       />
       <span className={clsx("min-w-0 flex-1 truncate", completed && !active && "text-text-tertiary")}>
         {name}
       </span>
       {dropHint ? (
-        <span className="shrink-0 text-[10px] font-medium text-select">
+        <span className="shrink-0 text-2xs font-medium text-select">
           {dropHint === "copy" ? t("fileops.dropCopy") : t("fileops.dropMove")}
         </span>
       ) : (
         <>
           {node.hasSuperpicky && (
             <span title={t("spRun.folderProcessedBadge")} className="inline-flex shrink-0 items-center">
-              <Bird size={13} className="text-emerald-400" aria-label={t("spRun.folderProcessedBadge")} />
+              <Bird size={ICON.sm} className="text-success" aria-label={t("spRun.folderProcessedBadge")} />
             </span>
           )}
           {node.aestheticsStatus && (
@@ -1571,16 +1570,16 @@ const FolderRow = memo(function FolderRow({
               className="inline-flex shrink-0 items-center"
             >
               <Sparkles
-                size={13}
-                className={node.aestheticsStatus === "done" ? "text-amber-400" : "text-amber-400/50"}
+                size={ICON.sm}
+                className={node.aestheticsStatus === "done" ? "text-warning" : "text-warning/50"}
                 aria-label={node.aestheticsStatus === "done" ? t("aesthetics.badgeDone") : t("aesthetics.badgePartial")}
               />
             </span>
           )}
           {completed && (
             <CheckCircle2
-              size={13}
-              className="shrink-0 text-emerald-400"
+              size={ICON.sm}
+              className="shrink-0 text-success"
               aria-label={t("folders.doneBadge")}
             />
           )}

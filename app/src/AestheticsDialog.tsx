@@ -10,7 +10,7 @@ import {
 } from "./api";
 import { DialogShell } from "./FileOpsDialogs";
 import { updateSettings, useSettings } from "./settings";
-import { Button, ErrorBanner, Switch } from "./ui";
+import { Button, ErrorBanner, Switch, ICON } from "./ui";
 
 export interface AestheticsRunState {
   dir: string;
@@ -167,7 +167,7 @@ export function AestheticsDialog({
           <div className="mt-0.5 truncate font-medium text-text-primary" title={dir}>
             {folderName}
           </div>
-          <div className="truncate text-[11px] text-text-tertiary">{dir}</div>
+          <div className="truncate text-xs text-text-tertiary">{dir}</div>
         </div>
 
         {launchError && <ErrorBanner message={launchError} />}
@@ -185,7 +185,7 @@ export function AestheticsDialog({
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-bg-primary">
               <div
-                className="h-full bg-amber-400 transition-all duration-150"
+                className="h-full bg-warning transition-all duration-150"
                 style={{
                   width:
                     runState.total > 0
@@ -195,7 +195,7 @@ export function AestheticsDialog({
               />
             </div>
             {runState.current && (
-              <div className="truncate text-[11px] text-text-tertiary" title={runState.current}>
+              <div className="truncate text-xs text-text-tertiary" title={runState.current}>
                 {runState.current}
               </div>
             )}
@@ -206,9 +206,9 @@ export function AestheticsDialog({
           <div className="flex flex-col gap-2 text-xs">
             <div className="flex items-center gap-2 text-sm font-medium text-text-primary">
               {outcome.status === "ok" ? (
-                <CheckCircle2 size={16} className="text-emerald-400" />
+                <CheckCircle2 size={ICON.md} className="text-success" />
               ) : (
-                <XCircle size={16} className={outcome.status === "partial" || outcome.status === "cancelled" ? "text-amber-400" : "text-reject"} />
+                <XCircle size={ICON.md} className={outcome.status === "partial" || outcome.status === "cancelled" ? "text-warning" : "text-reject"} />
               )}
               <span>
                 {t("aesthetics.summary", {
@@ -220,7 +220,7 @@ export function AestheticsDialog({
             </div>
             {outcome.error && <ErrorBanner message={outcome.error} />}
             {outcome.unloaded && (
-              <div className="text-[11px] text-text-secondary">{t("aesthetics.unloadedOk")}</div>
+              <div className="text-xs text-text-secondary">{t("aesthetics.unloadedOk")}</div>
             )}
           </div>
         )}
@@ -229,7 +229,7 @@ export function AestheticsDialog({
           <>
             {probing ? (
               <div className="flex items-center gap-2 text-xs text-text-secondary">
-                <RefreshCw size={13} className="animate-spin" />
+                <RefreshCw size={ICON.sm} className="animate-spin" />
                 <span>{t("aesthetics.probing")}</span>
               </div>
             ) : probeErr ? (
@@ -237,7 +237,7 @@ export function AestheticsDialog({
             ) : probe && !probe.ok ? (
               <div className="flex flex-col gap-2 rounded border border-reject/40 bg-reject/10 p-2.5 text-xs text-reject">
                 <div>{t("aesthetics.omlxOffline")}</div>
-                {probe.error && <div className="break-all font-mono text-[11px] opacity-80">{probe.error}</div>}
+                {probe.error && <div className="break-all font-mono text-xs opacity-80">{probe.error}</div>}
                 <div>
                   <Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => runProbe()}>
                     {t("aesthetics.retry")}
@@ -245,7 +245,7 @@ export function AestheticsDialog({
                 </div>
               </div>
             ) : probe && !probe.modelAvailable ? (
-              <div className="flex flex-col gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-200">
+              <div className="flex flex-col gap-2 rounded border border-warning/40 bg-warning/10 p-2.5 text-xs text-warning">
                 <div>{t("aesthetics.modelMissing", { model: settings.aestheticsModelId })}</div>
                 <div>
                   <Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => runProbe()}>
@@ -266,15 +266,15 @@ export function AestheticsDialog({
                   })}
                 </div>
                 {effectivePending > 0 ? (
-                  <div className="mt-1 text-[11px] text-amber-300">
+                  <div className="mt-1 text-xs text-warning">
                     {t("aesthetics.etaEstimate", { time: formatDuration(effectiveEta) })}
                   </div>
                 ) : probe.totalImages > 0 ? (
-                  <div className="mt-1 text-[11px] text-emerald-300">{t("aesthetics.alreadyDoneHint")}</div>
+                  <div className="mt-1 text-xs text-success">{t("aesthetics.alreadyDoneHint")}</div>
                 ) : null}
                 {effectivePending > 200 && (
-                  <div className="mt-1.5 flex items-start gap-1.5 text-[11px] text-amber-300">
-                    <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                  <div className="mt-1.5 flex items-start gap-1.5 text-xs text-warning">
+                    <AlertTriangle size={ICON.sm} className="mt-0.5 shrink-0" />
                     <span>{t("aesthetics.largeBatchWarn")}</span>
                   </div>
                 )}
@@ -287,9 +287,9 @@ export function AestheticsDialog({
             </div>
 
             {hasOtherLoaded && effectivePending > 0 && probe && (
-              <div className="flex flex-col gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-100">
+              <div className="flex flex-col gap-2 rounded border border-warning/40 bg-warning/10 p-2.5 text-xs text-warning">
                 <div>{t("aesthetics.otherModelsWarn", { target: settings.aestheticsModelId })}</div>
-                <ul className="m-0 list-disc pl-4 font-mono text-[11px] text-amber-200">
+                <ul className="m-0 list-disc pl-4 font-mono text-xs text-warning">
                   {probe.otherLoadedModels.map((m) => (
                     <li key={m.id}>
                       {m.id} ({m.memoryGb.toFixed(1)} GB)
@@ -304,7 +304,7 @@ export function AestheticsDialog({
                   />
                   <span>{t("aesthetics.confirmUnloadOther")}</span>
                 </label>
-                <label className="flex cursor-pointer items-center gap-2 text-[11px] text-amber-200/80">
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-warning/80">
                   <input
                     type="checkbox"
                     checked={rememberAutoUnload}
@@ -315,7 +315,7 @@ export function AestheticsDialog({
               </div>
             )}
 
-            <p className="m-0 text-[11px] leading-relaxed text-text-tertiary">
+            <p className="m-0 text-xs leading-relaxed text-text-tertiary">
               {t("aesthetics.dbOnlyNote")}
             </p>
           </>

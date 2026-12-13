@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Check, Crown, Feather, Film, Flag as FlagIcon, X } from "lucide-react";
@@ -6,6 +6,7 @@ import clsx from "clsx";
 import { Entry, imageVersion, setVisible, stripUrl, thumbUrl, type AestheticsRecord, type SuperPickyRecord } from "./api";
 import { isStrip, SKIM_FRAMES, skimFrame, stripPosition } from "./skim";
 import { getMark, type Mark } from "./marks";
+import { ICON } from "./ui";
 import { pickModsOf, type PickMods } from "./selection";
 import { DRAG_MIME } from "./panels/FolderPanel";
 
@@ -20,7 +21,12 @@ export function onPickDown(e: React.MouseEvent, fn: (mods: PickMods) => void) {
 }
 
 const OVERSCAN_ROWS = 3;
-const RETRY_MS = 150;
+/** Short backoff for 503-cancelled thumbnails so scroll-stop fills quickly. */
+const RETRY_DELAYS = [35, 90, 180];
+const retryFlushListeners = new Set<() => void>();
+function flushFailedThumbs() {
+  retryFlushListeners.forEach((fn) => fn());
+}
 
 interface GridProps {
   generation: number;
@@ -57,6 +63,12 @@ export function Grid(props: GridProps) {
   const { generation, entries, items, cellSize, scrollRef, selected, selectedPos, selection } = props;
   // `marksVersion` is not read: as a prop it re-renders the grid on mark changes.
   const { onPick, onContext, onOpen, onColumns, onThumbLoaded, onFirstScreen } = props;
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
+  const getDragIndices = useCallback((idx: number) => {
+    const s = selectionRef.current;
+    return s.has(idx) ? [...s].sort((a, b) => a - b) : [idx];
+  }, []);
   const [width, setWidth] = useState(0);
   const [height, setHeight] = useState(0);
 
@@ -107,6 +119,22 @@ export function Grid(props: GridProps) {
     onFirstScreen(Math.min(items.length, Math.ceil(height / cell) * cols));
   }, [generation, width, height, cell, cols, items.length, onFirstScreen]);
 
+  // Flush any 503-cancelled thumbnails as soon as scrolling settles.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    let timer: number | undefined;
+    const onScroll = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(flushFailedThumbs, 45);
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      window.clearTimeout(timer);
+    };
+  }, [scrollRef]);
+
   // Keep the selection on screen when it moves by keyboard.
   useEffect(() => {
     if (selectedPos >= 0) v.scrollToIndex(Math.floor(selectedPos / cols), { align: "auto" });
@@ -124,10 +152,27 @@ export function Grid(props: GridProps) {
     hi = Math.max(hi, items[p]);
   }
 
+  // Strictly on-screen rows (excluding overscan), so the backend finishes
+  // visible cells top-to-bottom before spending threads on off-screen overscan.
+  const scrollTop = scrollRef.current?.scrollTop ?? 0;
+  const visFirstRow = cell > 0 ? Math.max(firstRow, Math.floor(Math.max(0, scrollTop - 4) / cell)) : firstRow;
+  const visLastRow =
+    cell > 0 && height > 0
+      ? Math.min(lastRow, Math.floor((scrollTop + height) / cell))
+      : lastRow;
+  let visLo = Infinity;
+  let visHi = -1;
+  for (let p = visFirstRow * cols; p < Math.min(items.length, (visLastRow + 1) * cols); p++) {
+    visLo = Math.min(visLo, items[p]);
+    visHi = Math.max(visHi, items[p]);
+  }
+
   // Tell the backend what is mounted so it can drop work for cells that left.
   useLayoutEffect(() => {
-    if (hi >= lo) void setVisible(generation, lo, hi);
-  }, [generation, lo, hi]);
+    if (hi >= lo) {
+      void setVisible(generation, lo, hi, visHi >= visLo ? visLo : lo, visHi >= visLo ? visHi : hi);
+    }
+  }, [generation, lo, hi, visLo, visHi]);
 
   return (
     <div style={{ height: v.getTotalSize(), position: "relative", width: "100%" }}>
@@ -151,7 +196,7 @@ export function Grid(props: GridProps) {
               imgVer={imageVersion(generation, idx)}
               sp={props.spRecords?.[idx] ?? null}
               ae={props.aestheticsRecords?.[idx] ?? null}
-              dragIndices={selection.has(idx) ? [...selection].sort((a, b) => a - b) : [idx]}
+              getDragIndices={getDragIndices}
               onPick={onPick}
               onContext={onContext}
               onOpen={onOpen}
@@ -160,7 +205,7 @@ export function Grid(props: GridProps) {
           );
         }
         return (
-          <div key={row.key} className="grid-row" style={{ height: cell, transform: `translateY(${row.start}px)` }}>
+          <div key={row.key} className="grid-row" style={{ height: cell, transform: `translate3d(0, ${row.start}px, 0)` }}>
             {cells}
           </div>
         );
@@ -181,7 +226,7 @@ interface ThumbProps {
   imgVer: number;
   sp: SuperPickyRecord | null;
   ae: AestheticsRecord | null;
-  dragIndices: number[];
+  getDragIndices: (idx: number) => number[];
   onPick: (idx: number, mods: PickMods) => void;
   onContext: (idx: number, x: number, y: number) => void;
   onOpen: (idx: number) => void;
@@ -197,7 +242,28 @@ export function ThumbImage({ generation, idx, onLoaded }: { generation: number; 
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const failed = useRef(false);
+  const retries = useRef(0);
+  useEffect(() => {
+    setAttempt(0);
+    setLoaded(false);
+    failed.current = false;
+    retries.current = 0;
+    window.clearTimeout(timer.current);
+  }, [generation, idx]);
+  useEffect(() => {
+    const flush = () => {
+      if (!failed.current) return;
+      failed.current = false;
+      window.clearTimeout(timer.current);
+      setAttempt((a) => a + 1);
+    };
+    retryFlushListeners.add(flush);
+    return () => {
+      retryFlushListeners.delete(flush);
+      window.clearTimeout(timer.current);
+    };
+  }, []);
   return (
     <img
       src={thumbUrl(generation, idx, attempt)}
@@ -206,11 +272,20 @@ export function ThumbImage({ generation, idx, onLoaded }: { generation: number; 
       draggable={false}
       className={loaded ? "loaded" : undefined}
       onLoad={() => {
+        failed.current = false;
+        retries.current = 0;
         setLoaded(true);
         onLoaded?.(idx);
       }}
       onError={() => {
-        timer.current = window.setTimeout(() => setAttempt((a) => a + 1), RETRY_MS);
+        failed.current = true;
+        const delay = RETRY_DELAYS[Math.min(retries.current, RETRY_DELAYS.length - 1)];
+        retries.current++;
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => {
+          failed.current = false;
+          setAttempt((a) => a + 1);
+        }, delay);
       }}
     />
   );
@@ -287,12 +362,12 @@ function VideoSkim({ generation, idx, onLoaded }: { generation: number; idx: num
 export function SelectTick({ small = false }: { small?: boolean }) {
   return (
     <span className={clsx("select-tick", small && "small")}>
-      <Check size={small ? 8 : 11} strokeWidth={3.5} />
+      <Check size={small ? "0.5rem" : ICON.xs} strokeWidth={3.5} />
     </span>
   );
 }
 
-const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, checked, imgVer: _imgVer, sp, ae, dragIndices, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
+const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, checked, imgVer: _imgVer, sp, ae, getDragIndices, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
   const { t } = useTranslation();
   const name = entry.rel.slice(entry.rel.lastIndexOf("/") + 1);
   const stem = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : name;
@@ -305,7 +380,7 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
         draggable
         onDragStart={(e) => {
           if (!selected && !checked) onPick(idx, { meta: false, shift: false });
-          e.dataTransfer.setData(DRAG_MIME, JSON.stringify(dragIndices));
+          e.dataTransfer.setData(DRAG_MIME, JSON.stringify(getDragIndices(idx)));
           e.dataTransfer.effectAllowed = "copyMove";
         }}
         className={clsx("grid-card", selected && "selected", checked && !selected && "in-selection", mark.flag === "reject" && "rejected")}
@@ -332,19 +407,19 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
             )}
             aria-label="Video"
           >
-            <Film size={11} />
+            <Film size={ICON.xs} />
           </span>
         )}
         {sp && (sp.picked || sp.isFlying || sp.focusStatus) && (
           <div className="pointer-events-none absolute top-1.5 right-1.5 flex items-center gap-1">
             {sp.picked && (
-              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-black/65 text-amber-300" title="SuperPicky">
-                <Crown size={10} />
+              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-black/65 text-warning" title="SuperPicky">
+                <Crown size={ICON.xs} />
               </span>
             )}
             {sp.isFlying && (
-              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-black/65 text-sky-300" title="Flying">
-                <Feather size={10} />
+              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-black/65 text-info" title="Flying">
+                <Feather size={ICON.xs} />
               </span>
             )}
             {sp.focusStatus && (
@@ -352,9 +427,9 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
                 className={clsx(
                   "h-2 w-2 rounded-full ring-1 ring-black/70",
                   sp.focusStatus === "BEST"
-                    ? "bg-emerald-400"
+                    ? "bg-success"
                     : sp.focusStatus === "GOOD"
-                      ? "bg-sky-400"
+                      ? "bg-info"
                       : "bg-reject",
                 )}
                 title={`Focus: ${sp.focusStatus}`}
@@ -364,10 +439,10 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
         )}
         {ae && iaa100 !== null && iqa100 !== null && (
           <div
-            className="pointer-events-none absolute right-1.5 bottom-[26px] flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white/90"
+            className="pointer-events-none absolute right-1.5 bottom-[1.625rem] flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-2xs font-medium tabular-nums text-white/90"
             title={`${t("aesthetics.iaaLabel")}: ${(ae.iaaScore * 100).toFixed(1)} · ${t("aesthetics.iqaLabel")}: ${(ae.iqaScore * 100).toFixed(1)}`}
           >
-            <span className={iaa100 >= 75 ? "font-semibold text-amber-300" : undefined}>
+            <span className={iaa100 >= 75 ? "font-semibold text-warning" : undefined}>
               {t("aesthetics.gridIaaShort")} {iaa100}
             </span>
             <span className="text-white/40">·</span>
@@ -387,15 +462,15 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
           <span className="name">{stem}</span>
           {entry.hasDop && (
             <span
-              className="shrink-0 rounded bg-sky-500/20 px-1 py-px text-[10px] font-semibold leading-tight text-sky-300"
+              className="shrink-0 rounded bg-info/20 px-1 py-px text-2xs font-semibold leading-tight text-info"
               title="DxO (.dop)"
             >
               DOP
             </span>
           )}
           <span className="badge">{badge}</span>
-          {!entry.isVideo && mark.flag === "pick" && <FlagIcon size={12} className="shrink-0 fill-pick text-pick" />}
-          {!entry.isVideo && mark.flag === "reject" && <X size={13} strokeWidth={2.5} className="shrink-0 text-reject" />}
+          {!entry.isVideo && mark.flag === "pick" && <FlagIcon size={ICON.xs} className="shrink-0 fill-pick text-pick" />}
+          {!entry.isVideo && mark.flag === "reject" && <X size={ICON.xs} strokeWidth={2.5} className="shrink-0 text-reject" />}
         </div>
       </div>
     </div>

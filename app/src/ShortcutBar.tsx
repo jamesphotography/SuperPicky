@@ -41,6 +41,8 @@ const ITEMS: Record<View, Item[]> = {
     [[`${MOD}O`], "openFolder"],
     [["Enter"], "continueLast", "recent"],
     [["Tab"], "panels"],
+    [["⇧Tab"], "focusMode"],
+    [["F7", "F8"], "leftRightPanel"],
   ],
   grid: [
     [["←", "→", "↑", "↓"], "move", "items"],
@@ -54,6 +56,8 @@ const ITEMS: Record<View, Item[]> = {
     [["C"], "compare", "compare"],
     ...MARKS,
     [["Tab"], "panels"],
+    [["⇧Tab"], "focusMode"],
+    [["F7", "F8"], "leftRightPanel"],
     [[`${MOD}O`], "openFolder"],
   ],
   loupe: [
@@ -70,6 +74,8 @@ const ITEMS: Record<View, Item[]> = {
     [["C"], "compare", "compare"],
     [["F6"], "filmstrip"],
     [["Tab"], "panels"],
+    [["⇧Tab"], "focusMode"],
+    [["F7", "F8"], "leftRightPanel"],
   ],
   compare: [
     [["←", "→"], "candidate"],

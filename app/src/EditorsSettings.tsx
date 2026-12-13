@@ -14,7 +14,7 @@ import {
 import { refreshBatches, resolveStagingDir } from "./sendto";
 import { updateSettings, useSettings, type StagingMode } from "./settings";
 import { getSuperPickyConfig } from "./superpickyRunner";
-import { Button, IconButton, SegmentedControl, Switch } from "./ui";
+import { Button, IconButton, SegmentedControl, Switch, ICON } from "./ui";
 
 export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) {
   const { t } = useTranslation();
@@ -179,12 +179,12 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
                     <button
                       type="button"
                       onClick={() => void pickApp(i)}
-                      className="text-left text-[11px] text-reject hover:underline"
+                      className="text-left text-xs text-reject hover:underline"
                     >
                       {t("settings.editorMissingRepick")}
                     </button>
                   ) : (
-                    <span className="truncate text-[11px] text-text-tertiary" title={ed.path}>
+                    <span className="truncate text-xs text-text-tertiary" title={ed.path}>
                       {ed.path}
                     </span>
                   )}
@@ -213,7 +213,7 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
           </Button>
         </div>
         {pendingBatches > 0 && (
-          <span className="text-[11px] text-text-tertiary">{t("settings.stagingDirLocked")}</span>
+          <span className="text-xs text-text-tertiary">{t("settings.stagingDirLocked")}</span>
         )}
       </div>
 
@@ -233,7 +233,7 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
       <div className="mt-1 flex flex-col gap-1.5 border-t border-border-color pt-3">
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-1 text-xs font-medium text-text-secondary">
-            <Sparkles size={12} className="text-select" />
+            <Sparkles size={ICON.sm} className="text-select" />
             {t("settings.superpicky")}
           </span>
           <Button
@@ -273,30 +273,30 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
             setSpProbe(null);
             setSpProbeErr(null);
           }}
-          className="rounded bg-bg-primary/60 px-2 py-1 font-mono text-[11px] text-text-secondary outline-none focus:ring-1 focus:ring-accent"
+          className="rounded bg-bg-primary/60 px-2 py-1 font-mono text-xs text-text-secondary outline-none focus:ring-1 focus:ring-accent"
           title={t("settings.superpickyArgsHint")}
         />
         {spProbe?.status === "ready" && (
-          <span className="flex items-center gap-1 text-[11px] text-emerald-300">
-            <CheckCircle2 size={12} />
+          <span className="flex items-center gap-1 text-xs text-success">
+            <CheckCircle2 size={ICON.sm} />
             SuperPicky {spProbe.version} (API v{spProbe.api})
           </span>
         )}
         {spProbe?.status === "notInstalled" && (
-          <span className="break-all text-[11px] text-reject">{t("spRun.notInstalledTitle")}</span>
+          <span className="break-all text-xs text-reject">{t("spRun.notInstalledTitle")}</span>
         )}
         {spProbe?.status === "needsUpgrade" && (
-          <span className="break-all text-[11px] text-amber-300">{t("spRun.needsUpgradeTitle")}</span>
+          <span className="break-all text-xs text-warning">{t("spRun.needsUpgradeTitle")}</span>
         )}
         {spProbeErr && (
-          <span className="break-all text-[11px] text-reject">{spProbeErr}</span>
+          <span className="break-all text-xs text-reject">{spProbeErr}</span>
         )}
       </div>
 
       <div className="mt-1 flex flex-col gap-1.5 border-t border-border-color pt-3">
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-1 text-xs font-medium text-text-secondary">
-            <Sparkles size={12} className="text-amber-400" />
+            <Sparkles size={ICON.sm} className="text-warning" />
             {t("aesthetics.settingsTitle")}
           </span>
           <Button
@@ -318,7 +318,7 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
             {aeUnloading ? t("aesthetics.unloadingNow") : t("aesthetics.unloadNow")}
           </Button>
         </div>
-        <label className="flex flex-col gap-0.5 text-[11px] text-text-tertiary">
+        <label className="flex flex-col gap-0.5 text-xs text-text-tertiary">
           <span>{t("aesthetics.settingsUrl")}</span>
           <input
             type="text"
@@ -327,7 +327,7 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
             className="rounded bg-bg-primary/60 px-2 py-1 font-mono text-xs text-text-primary outline-none focus:ring-1 focus:ring-accent"
           />
         </label>
-        <label className="flex flex-col gap-0.5 text-[11px] text-text-tertiary">
+        <label className="flex flex-col gap-0.5 text-xs text-text-tertiary">
           <span>{t("aesthetics.settingsModel")}</span>
           <input
             type="text"
@@ -341,7 +341,7 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
           onChange={(v) => updateSettings({ aestheticsAutoUnloadOther: v })}
           label={t("aesthetics.settingsAutoUnload")}
         />
-        {aeUnloadMsg && <span className="break-all text-[11px] text-text-secondary">{aeUnloadMsg}</span>}
+        {aeUnloadMsg && <span className="break-all text-xs text-text-secondary">{aeUnloadMsg}</span>}
       </div>
     </div>
   );

@@ -20,7 +20,7 @@ export function hasCoords(d: PlaceDraft): d is Place {
 
 const PIN = L.divIcon({
   className: "",
-  html: '<div style="width:16px;height:16px;border-radius:50% 50% 50% 0;background:#ef4444;border:2px solid #fff;transform:rotate(-45deg);box-shadow:0 1px 4px rgba(0,0,0,.6)"></div>',
+  html: '<div style="width:16px;height:16px;border-radius:50% 50% 50% 0;background:var(--color-danger);border:2px solid white;transform:rotate(-45deg);box-shadow:0 1px 4px rgba(0,0,0,.6)"></div>',
   iconSize: [16, 16],
   iconAnchor: [3, 18],
 });
@@ -187,12 +187,12 @@ export function PlaceEditor({ value, onChange, onBlur, nameRef, nameOptional }: 
       <div className="relative">
         <div ref={boxRef} className="h-56 w-full overflow-hidden rounded-md border border-border-color" />
         {offline && (
-          <div className="pointer-events-none absolute inset-x-0 top-2 z-[1000] mx-auto w-fit rounded bg-black/70 px-2 py-1 text-xs text-amber-200">
+          <div className="pointer-events-none absolute inset-x-0 top-2 z-[1000] mx-auto w-fit rounded bg-black/70 px-2 py-1 text-xs text-warning">
             {t("ingest.meta.mapOffline")}
           </div>
         )}
       </div>
-      <div className="text-[11px] text-text-tertiary">
+      <div className="text-xs text-text-tertiary">
         {value.lat !== null && value.lon !== null
           ? `${t("ingest.meta.coords")}: ${formatCoords(value.lat, value.lon)}`
           : t("ingest.meta.pickOnMap")}

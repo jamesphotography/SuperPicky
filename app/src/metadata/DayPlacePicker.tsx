@@ -102,7 +102,7 @@ export function DayPlaces({ days, choices, disabled, onChoose, onSubOpen }: Prop
               <option value={MANAGE}>{t("ingest.meta.managePlaces")}</option>
             </select>
             {choice?.kind === "suggested" && (
-              <span className="shrink-0 text-[11px] text-text-tertiary">{t("ingest.meta.fromPhotos")}</span>
+              <span className="shrink-0 text-xs text-text-tertiary">{t("ingest.meta.fromPhotos")}</span>
             )}
           </div>
         );

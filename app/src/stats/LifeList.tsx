@@ -2,15 +2,17 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Search } from "lucide-react";
-import { ErrorBanner, SegmentedControl } from "../ui";
+import { useUiScale } from "../settings";
+import { ErrorBanner, SegmentedControl, ICON } from "../ui";
 import type { Language } from "../i18n";
 import { formatShotDate, speciesName, statsLifeList, type LifeEntry, statsErrorText } from "./statsApi";
 import { filterLifeList, regionLabel, sortLifeList, type LifeSort } from "./statsView";
 import { BirdThumb, SpeciesBadges, Stars, placeLabel, useRegionNames, useSpeciesInfos, useThumbsWanted } from "./statsShared";
 
 const MIN_CARD = 200;
-const GAP = 12;
-const CARD_H = 268;
+/** Base sizes at the standard interface size; multiplied by the interface scale. */
+const BASE_GAP = 12;
+const BASE_CARD_H = 268;
 
 /** 生涯鸟种: a virtualised wall of cards, one per confirmed species. */
 export function LifeList({
@@ -75,6 +77,9 @@ export function LifeList({
     };
   }, [active]);
 
+  const scale = useUiScale();
+  const GAP = Math.round(BASE_GAP * scale);
+  const CARD_H = Math.round(BASE_CARD_H * scale);
   const cols = Math.max(1, Math.floor((width + GAP) / (MIN_CARD + GAP)));
   const rowCount = Math.ceil(shown.length / cols);
   const v = useVirtualizer({
@@ -83,6 +88,9 @@ export function LifeList({
     estimateSize: () => CARD_H + GAP,
     overscan: 3,
   });
+  useLayoutEffect(() => {
+    v.measure();
+  }, [CARD_H, GAP, v]);
   const rows = v.getVirtualItems();
   const visibleIds: number[] = [];
   for (const r of rows) {
@@ -103,7 +111,7 @@ export function LifeList({
       <div className="flex flex-wrap items-center gap-3">
         <SegmentedControl className="w-full max-w-md" value={sort} onChange={setSort} options={sorts} />
         <label className="relative flex items-center">
-          <Search size={14} className="pointer-events-none absolute left-2 text-text-tertiary" />
+          <Search size={ICON.sm} className="pointer-events-none absolute left-2 text-text-tertiary" />
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -144,7 +152,7 @@ export function LifeList({
                       <BirdThumb id={e.bestPhotoId} className="h-32 w-full shrink-0" />
                       <div className="flex min-w-0 flex-col gap-0.5 px-2.5 py-2">
                         <div className="flex items-center gap-1.5">
-                          <span className="text-[11px] text-text-tertiary tabular-nums">No.{e.number}</span>
+                          <span className="text-xs text-text-tertiary tabular-nums">No.{e.number}</span>
                           <Stars n={e.bestRating} />
                           <div className="flex-1" />
                           {info && <SpeciesBadges info={info} />}

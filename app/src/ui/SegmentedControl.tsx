@@ -3,11 +3,12 @@
 // sliding indicator instead of framer-motion.
 import clsx from "clsx";
 import type { ComponentType } from "react";
+import { ICON } from "./Icon";
 
 export interface SegmentedOption<T extends string> {
   id: T;
   label: string;
-  icon?: ComponentType<{ size?: number; className?: string }>;
+  icon?: ComponentType<{ size?: number | string; className?: string }>;
   disabled?: boolean;
 }
 
@@ -44,12 +45,12 @@ export function SegmentedControl<T extends string>({ options, value, onChange, i
             disabled={o.disabled}
             onClick={() => onChange(o.id)}
             className={clsx(
-              "relative z-10 flex h-7 min-w-0 flex-1 items-center justify-center gap-1.5 px-2.5 text-sm font-medium transition-colors",
+              "relative z-10 flex h-7 min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap px-2.5 text-sm font-medium transition-colors",
               "disabled:cursor-not-allowed disabled:opacity-40",
               selected ? "text-text-primary" : "text-text-secondary hover:text-text-primary",
             )}
           >
-            {Icon && <Icon size={15} className="shrink-0" />}
+            {Icon && <Icon size={ICON.md} className="shrink-0" />}
             {!iconOnly && <span className="truncate">{o.label}</span>}
           </button>
         );

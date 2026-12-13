@@ -277,16 +277,16 @@ impl AestheticsRunner {
                 let (hash, size) = content_hash(&item.path)
                     .map_err(|e| format!("hash {}: {e}", item.path.display()))?;
                 if !options.force && existing.contains_key(&hash) {
-                    if existing.get(&hash).map(String::as_str) != Some(item.filename.as_str()) {
-                        if let Some(conn) = dir_conns.get(folder_dir) {
-                            let _ = update_filename(
-                                conn,
-                                &hash,
-                                &cfg.model_id,
-                                PROMPT_VER,
-                                &item.filename,
-                            );
-                        }
+                    if existing.get(&hash).map(String::as_str) != Some(item.filename.as_str())
+                        && let Some(conn) = dir_conns.get(folder_dir)
+                    {
+                        let _ = update_filename(
+                            conn,
+                            &hash,
+                            &cfg.model_id,
+                            PROMPT_VER,
+                            &item.filename,
+                        );
                     }
                     skipped += 1;
                     dir_skipped += 1;
@@ -598,7 +598,7 @@ fn scan_images_by_dir(
 ) -> Result<BTreeMap<PathBuf, Vec<ImageItem>>, String> {
     let listing = scanner::list(root, recursive, false).map_err(|e| e.to_string())?;
     let mut by_dir: BTreeMap<PathBuf, Vec<ImageItem>> = BTreeMap::new();
-    for (entry, path) in listing.entries.into_iter().zip(listing.paths.into_iter()) {
+    for (entry, path) in listing.entries.into_iter().zip(listing.paths) {
         if entry.is_video {
             continue;
         }
@@ -622,23 +622,21 @@ pub fn probe(cfg: &AestheticsConfig, dir: &Path, recursive: bool) -> AestheticsP
     let mut total_images = 0usize;
     let mut already_scored = 0usize;
 
-    if dir.is_dir() {
-        if let Ok(by_dir) = scan_images_by_dir(dir, recursive) {
-            folder_count = by_dir.len();
-            for (folder_dir, items) in by_dir {
-                total_images += items.len();
-                if db_path_for(&folder_dir).is_file() {
-                    if let Ok(conn) = open_or_init_db(&folder_dir) {
-                        if let Ok(existing) = read_existing_hashes(&conn, &cfg.model_id, PROMPT_VER)
-                        {
-                            for item in items {
-                                if let Ok((h, _)) = content_hash(&item.path) {
-                                    if existing.contains_key(&h) {
-                                        already_scored += 1;
-                                    }
-                                }
-                            }
-                        }
+    if dir.is_dir()
+        && let Ok(by_dir) = scan_images_by_dir(dir, recursive)
+    {
+        folder_count = by_dir.len();
+        for (folder_dir, items) in by_dir {
+            total_images += items.len();
+            if db_path_for(&folder_dir).is_file()
+                && let Ok(conn) = open_or_init_db(&folder_dir)
+                && let Ok(existing) = read_existing_hashes(&conn, &cfg.model_id, PROMPT_VER)
+            {
+                for item in items {
+                    if let Ok((h, _)) = content_hash(&item.path)
+                        && existing.contains_key(&h)
+                    {
+                        already_scored += 1;
                     }
                 }
             }
@@ -810,10 +808,10 @@ pub fn parse_level_logprobs(top: &[TopLogprobWire]) -> Result<([f64; 5], f64), S
     let mut best = [f64::NEG_INFINITY; 5];
     for item in top {
         let norm = item.token.trim().to_ascii_lowercase();
-        if let Some(idx) = LEVELS.iter().position(|lvl| *lvl == norm) {
-            if item.logprob > best[idx] {
-                best[idx] = item.logprob;
-            }
+        if let Some(idx) = LEVELS.iter().position(|lvl| *lvl == norm)
+            && item.logprob > best[idx]
+        {
+            best[idx] = item.logprob;
         }
     }
     let raw: [f64; 5] = std::array::from_fn(|i| {
@@ -936,20 +934,20 @@ pub fn extract_scoring_jpeg(path: &Path) -> Result<Vec<u8>, String> {
         .smallest_at_least(MAX_SIDE)
         .or_else(|| preview.info().largest());
 
-    if let Some(img) = candidate {
-        if img.long_edge() >= MIN_EMBEDDED_LONG_EDGE {
-            let bytes = preview
-                .read(img)
-                .map_err(|e| format!("read preview {}: {e}", path.display()))?;
-            let thumb = bv_preview::thumb::make_preview_oriented(
-                &bytes,
-                MAX_SIDE,
-                JPEG_QUALITY,
-                orientation,
-            )
-            .map_err(|e| format!("orient preview {}: {e}", path.display()))?;
-            return Ok(thumb.jpeg);
-        }
+    if let Some(img) = candidate
+        && img.long_edge() >= MIN_EMBEDDED_LONG_EDGE
+    {
+        let bytes = preview
+            .read(img)
+            .map_err(|e| format!("read preview {}: {e}", path.display()))?;
+        let thumb = bv_preview::thumb::make_preview_oriented(
+            &bytes,
+            MAX_SIDE,
+            JPEG_QUALITY,
+            orientation,
+        )
+        .map_err(|e| format!("orient preview {}: {e}", path.display()))?;
+        return Ok(thumb.jpeg);
     }
 
     let decoded = bv_preview::raw_decode::decode_raw_to_jpeg(path, JPEG_QUALITY, None)
@@ -1019,7 +1017,9 @@ mod tests {
         fs::read(p).expect("sample jpeg exists")
     }
 
-    fn spawn_mock_omlx(fail_on_chat_call: Option<usize>) -> (String, Arc<Mutex<Vec<(String, String)>>>, std::thread::JoinHandle<()>) {
+    type MockOmlx = (String, Arc<Mutex<Vec<(String, String)>>>, std::thread::JoinHandle<()>);
+
+    fn spawn_mock_omlx(fail_on_chat_call: Option<usize>) -> MockOmlx {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let base_url = format!("http://{addr}");
@@ -1040,23 +1040,23 @@ mod tests {
                         break;
                     }
                     raw.extend_from_slice(&buf[..n]);
-                    if header_end.is_none() {
-                        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
-                            header_end = Some(pos + 4);
-                            let hdr = String::from_utf8_lossy(&raw[..pos]);
-                            for line in hdr.lines() {
-                                if let Some((k, v)) = line.split_once(':') {
-                                    if k.eq_ignore_ascii_case("content-length") {
-                                        content_len = v.trim().parse().unwrap_or(0);
-                                    }
-                                }
+                    if header_end.is_none()
+                        && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        header_end = Some(pos + 4);
+                        let hdr = String::from_utf8_lossy(&raw[..pos]);
+                        for line in hdr.lines() {
+                            if let Some((k, v)) = line.split_once(':')
+                                && k.eq_ignore_ascii_case("content-length")
+                            {
+                                content_len = v.trim().parse().unwrap_or(0);
                             }
                         }
                     }
-                    if let Some(end) = header_end {
-                        if raw.len() >= end + content_len {
-                            break;
-                        }
+                    if let Some(end) = header_end
+                        && raw.len() >= end + content_len
+                    {
+                        break;
                     }
                 }
 

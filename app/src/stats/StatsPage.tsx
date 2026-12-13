@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ArrowRight, CheckCircle2, FolderPlus, Play, Square, Trash2, X } from "lucide-react";
 import clsx from "clsx";
 import { formatBytes } from "../ingest";
-import { Button, ErrorBanner, IconButton, SegmentedControl } from "../ui";
+import { Button, ErrorBanner, IconButton, SegmentedControl, ICON } from "../ui";
 import { Overview as OverviewView } from "./Overview";
 import { NewSpeciesTab } from "./NewSpeciesTab";
 import { LifeList } from "./LifeList";
@@ -260,7 +260,7 @@ export function StatsPage({ onOpenPhoto, onClose, onNewTab, blocked }: Props) {
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
       {report && !scanning && (
         <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-pick/15 px-3 py-2 text-sm">
-          <CheckCircle2 size={15} className="shrink-0 text-pick" />
+          <CheckCircle2 size={ICON.md} className="shrink-0 text-pick" />
           <span className="font-medium">
             {report.newSpeciesAdded > 0
               ? t("stats.report.found", { count: report.newSpeciesAdded })

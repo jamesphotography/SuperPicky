@@ -14,7 +14,7 @@ import {
 import { DialogShell } from "./FileOpsDialogs";
 import { updateSettings, useSettings } from "./settings";
 import { getSuperPickyConfig } from "./superpickyRunner";
-import { Button, ErrorBanner, SegmentedControl, Switch } from "./ui";
+import { Button, ErrorBanner, SegmentedControl, Switch, ICON } from "./ui";
 
 export interface SuperPickyRunState {
   dir: string;
@@ -193,7 +193,7 @@ export function SuperPickyDialog({
           <div className="flex flex-col gap-2.5">
             <div className="flex items-center justify-between text-xs text-text-secondary">
               <span className="flex items-center gap-1.5 font-medium text-text-primary">
-                <Sparkles size={13} className="animate-pulse text-select" />
+                <Sparkles size={ICON.sm} className="animate-pulse text-select" />
                 {stageLabel(runState.stage) || t("spRun.stage.scan")}
               </span>
               <span className="tabular">
@@ -209,12 +209,12 @@ export function SuperPickyDialog({
               />
             </div>
             {runState.current && (
-              <div className="truncate font-mono text-[11px] text-text-tertiary" title={runState.current}>
+              <div className="truncate font-mono text-xs text-text-tertiary" title={runState.current}>
                 {runState.current}
               </div>
             )}
             {runState.warnings > 0 && (
-              <div className="text-[11px] text-amber-300">
+              <div className="text-xs text-warning">
                 {t("spRun.warningsCount", { count: runState.warnings })}
               </div>
             )}
@@ -235,19 +235,19 @@ export function SuperPickyDialog({
             <div className="flex items-center gap-2 text-sm font-medium">
               {outcome.status === "ok" && (
                 <>
-                  <CheckCircle2 size={16} className="text-emerald-400" />
-                  <span className="text-emerald-300">{t("spRun.statusOk")}</span>
+                  <CheckCircle2 size={ICON.md} className="text-success" />
+                  <span className="text-success">{t("spRun.statusOk")}</span>
                 </>
               )}
               {outcome.status === "paused" && (
                 <>
-                  <PauseCircle size={16} className="text-amber-300" />
-                  <span className="text-amber-200">{t("spRun.statusPaused")}</span>
+                  <PauseCircle size={ICON.md} className="text-warning" />
+                  <span className="text-warning">{t("spRun.statusPaused")}</span>
                 </>
               )}
               {outcome.status !== "ok" && outcome.status !== "paused" && (
                 <>
-                  <XCircle size={16} className="text-reject" />
+                  <XCircle size={ICON.md} className="text-reject" />
                   <span className="text-reject">
                     {outcome.forceKilled ? t("spRun.statusForceKilled") : t("spRun.statusFailed")}
                   </span>
@@ -265,7 +265,7 @@ export function SuperPickyDialog({
                 </div>
                 <div>
                   <div className="text-text-tertiary">{t("spRun.sumPicked")}</div>
-                  <div className="tabular text-sm font-semibold text-emerald-300">
+                  <div className="tabular text-sm font-semibold text-success">
                     {outcome.summary.picked ?? "—"}
                   </div>
                 </div>
@@ -286,7 +286,7 @@ export function SuperPickyDialog({
 
             {outcome.status !== "ok" && outcome.stderrTail && (
               <ErrorBanner copyText={outcome.stderrTail}>
-                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px]">
+                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-xs">
                   {outcome.stderrTail}
                 </pre>
               </ErrorBanner>
@@ -333,8 +333,8 @@ export function SuperPickyDialog({
                 </div>
               </div>
             ) : probe?.status === "needsUpgrade" ? (
-              <div className="flex flex-col gap-2.5 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
-                <div className="font-medium text-amber-200">{t("spRun.needsUpgradeTitle")}</div>
+              <div className="flex flex-col gap-2.5 rounded-md border border-warning/40 bg-warning/10 p-3 text-xs">
+                <div className="font-medium text-warning">{t("spRun.needsUpgradeTitle")}</div>
                 <p className="m-0 text-text-secondary">{t("spRun.needsUpgradeBody")}</p>
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   <Button size="sm" variant="primary" icon={Download} onClick={() => void superpickyOpenDownload()}>
@@ -350,8 +350,8 @@ export function SuperPickyDialog({
               </div>
             ) : probe?.status === "ready" ? (
               <div className="flex items-center justify-between text-xs text-text-secondary">
-                <span className="flex items-center gap-1.5 text-emerald-300">
-                  <CheckCircle2 size={13} />
+                <span className="flex items-center gap-1.5 text-success">
+                  <CheckCircle2 size={ICON.sm} />
                   SuperPicky {probe.version} (API v{probe.api})
                 </span>
                 <button
@@ -367,22 +367,22 @@ export function SuperPickyDialog({
             {launchError && <ErrorBanner compact message={launchError} />}
             {resetErr && <ErrorBanner compact message={resetErr} />}
             {resetDone && (
-              <div className="flex items-center gap-1.5 rounded-md bg-emerald-500/15 px-3 py-2 text-xs text-emerald-300">
-                <CheckCircle2 size={14} />
+              <div className="flex items-center gap-1.5 rounded-md bg-success/15 px-3 py-2 text-xs text-success">
+                <CheckCircle2 size={ICON.sm} />
                 <span>{t("spRun.resetDone")}</span>
               </div>
             )}
 
             {hasReportDb && !resetDone && (
-              <div className="flex flex-col gap-2 rounded-md border border-emerald-500/35 bg-emerald-500/10 p-2.5 text-xs">
-                <div className="flex items-center gap-1.5 font-medium text-emerald-300">
-                  <Bird size={14} />
+              <div className="flex flex-col gap-2 rounded-md border border-success/35 bg-success/10 p-2.5 text-xs">
+                <div className="flex items-center gap-1.5 font-medium text-success">
+                  <Bird size={ICON.sm} />
                   <span>{t("spRun.alreadyProcessedTitle")}</span>
                 </div>
                 <p className="m-0 text-text-secondary">{t("spRun.alreadyProcessedBody")}</p>
                 {resetConfirm ? (
                   <div className="flex flex-col gap-2 rounded bg-bg-primary/60 p-2">
-                    <span className="text-amber-200">
+                    <span className="text-warning">
                       {resetConfirm === "resetAndRun"
                         ? t("spRun.confirmResetAndRun")
                         : t("spRun.confirmResetOnly")}
@@ -468,7 +468,7 @@ export function SuperPickyDialog({
                   label={t("spRun.optOrganize")}
                 />
                 {organize && (
-                  <span className="pl-9 text-[11px] text-amber-300">{t("spRun.optOrganizeWarn")}</span>
+                  <span className="pl-9 text-xs text-warning">{t("spRun.optOrganizeWarn")}</span>
                 )}
               </div>
 
@@ -503,7 +503,7 @@ export function SuperPickyDialog({
               )}
             </div>
 
-            <p className="m-0 text-[11px] text-text-tertiary">{t("spRun.metadataNote")}</p>
+            <p className="m-0 text-xs text-text-tertiary">{t("spRun.metadataNote")}</p>
 
             <div className="flex justify-end gap-2 pt-1">
               <Button variant="ghost" onClick={onClose}>
