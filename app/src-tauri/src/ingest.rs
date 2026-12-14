@@ -2624,8 +2624,16 @@ mod tests {
         let scan = scan_sources(std::slice::from_ref(&dir.join("card")), None, DateLayout::Flat);
         assert_eq!(scan.files.len(), 2);
 
+        let picked_a = scan
+            .files
+            .iter()
+            .find(|f| f.file_name.eq_ignore_ascii_case("A.NEF"))
+            .expect("A.NEF scanned")
+            .path
+            .to_string_lossy()
+            .into_owned();
         let mut opts = meta_opts(&dest, None, false);
-        opts.selected_paths = Some(vec![a.to_string_lossy().into_owned()]);
+        opts.selected_paths = Some(vec![picked_a]);
         let plan = plan_ingest(&scan, &opts);
         assert_eq!(plan.units.len(), 1);
         assert_eq!(plan.unselected, 1);
