@@ -1,5 +1,6 @@
 //! Hugin toolchain detection and probing for panorama stitching.
 
+#[cfg(unix)]
 use std::fs;
 use std::path::{Path, PathBuf};
 

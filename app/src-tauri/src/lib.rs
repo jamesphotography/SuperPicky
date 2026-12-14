@@ -37,7 +37,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem, Submenu, SubmenuBuilder};
+#[cfg(target_os = "macos")]
+use tauri::menu::PredefinedMenuItem;
+use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder, Submenu, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, State, Wry};
 
 use previews::Previews;
@@ -1391,6 +1393,7 @@ pub fn run() {
                 .close_window()
                 .build()?;
 
+            #[allow(unused_mut)]
             let mut menu_builder = MenuBuilder::new(app);
             #[cfg(target_os = "macos")]
             {

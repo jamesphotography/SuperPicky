@@ -1014,7 +1014,21 @@ mod tests {
     fn sample_jpeg_bytes() -> Vec<u8> {
         let p = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../samples/xmp-test/_Z9W2376.jpg");
-        fs::read(p).expect("sample jpeg exists")
+        if let Ok(bytes) = fs::read(p) {
+            return bytes;
+        }
+        // Synthetic 16x16 RGB JPEG so CI (where gitignored `samples/` is absent) runs cleanly.
+        let pixels = vec![128u8; 16 * 16 * 3];
+        let img = turbojpeg::Image {
+            pixels: pixels.as_slice(),
+            width: 16,
+            pitch: 16 * 3,
+            height: 16,
+            format: turbojpeg::PixelFormat::RGB,
+        };
+        turbojpeg::compress(img, 85, turbojpeg::Subsamp::Sub2x2)
+            .expect("compress synthetic jpeg")
+            .to_vec()
     }
 
     type MockOmlx = (String, Arc<Mutex<Vec<(String, String)>>>, std::thread::JoinHandle<()>);

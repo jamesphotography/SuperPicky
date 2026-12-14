@@ -296,6 +296,7 @@ impl ScratchDir {
         let mut last = std::io::Error::other("no scratch dir");
         for _ in 0..8 {
             let dir = base.join(format!("bv-scan-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+            #[allow(unused_mut)]
             let mut b = std::fs::DirBuilder::new();
             #[cfg(unix)]
             std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);

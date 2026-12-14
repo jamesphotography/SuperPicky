@@ -351,6 +351,7 @@ pub fn affected_batches(workspace: &Path, folder: &Path) -> Vec<String> {
 }
 
 fn os_trash_paths(paths: &[PathBuf]) -> Result<(), String> {
+    #[allow(unused_mut)]
     let mut ctx = trash::TrashContext::new();
     #[cfg(target_os = "macos")]
     {

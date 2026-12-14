@@ -224,7 +224,7 @@ fn read_date_prop_secs(vals: &IPortableDeviceValues, key: *const PROPERTYKEY) ->
 
 fn enum_children(content: &IPortableDeviceContent, parent_id: PCWSTR) -> Vec<String> {
     let Ok(enumerator): Result<IEnumPortableDeviceObjectIDs, _> =
-        unsafe { content.EnumObjects(0, parent_id, None) }
+        (unsafe { content.EnumObjects(0, parent_id, None) })
     else {
         return Vec::new();
     };

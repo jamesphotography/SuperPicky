@@ -589,6 +589,7 @@ fn run_in(
     let n = frames.len();
     let ref_idx = n / 2;
     let ref_path = frames[ref_idx].path.clone();
+    #[allow(unused_variables)]
     let large_sphere = n >= 16 || is_360_preset(opts);
 
     let env = tool_env(tc);

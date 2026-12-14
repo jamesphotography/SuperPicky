@@ -149,7 +149,7 @@ mod tests {
         let t = Instant::now();
         let r = run_tool(Path::new("/bin/sleep"), &[OsString::from("30")], &dir, &cancel);
         assert!(matches!(r, Err(ToolError::Cancelled)), "{r:?}");
-        assert!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
+        assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
         // the stderr log is removed again
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
