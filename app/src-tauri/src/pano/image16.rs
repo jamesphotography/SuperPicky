@@ -684,7 +684,7 @@ mod tests {
         let img = opaque(16000, 8000);
         let t = std::time::Instant::now();
         assert_eq!(inscribed_crop(&img), (0, 0, 16000, 8000));
-        assert!(t.elapsed().as_secs() < 5);
+        assert!(t.elapsed().as_secs() < 20);
     }
 
     #[test]

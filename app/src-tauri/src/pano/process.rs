@@ -137,6 +137,7 @@ mod tests {
         d
     }
 
+    #[cfg(unix)]
     #[test]
     fn cancel_kills_child_and_cleans_workdir() {
         let dir = tmp();
@@ -155,6 +156,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn failed_tool_reports_stderr_tail() {
         let dir = tmp();

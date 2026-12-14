@@ -13,7 +13,10 @@ const MAX_OUTPUT: u64 = 32 << 20;
 /// Homebrew's folders, then the absolute entries of `path_var` (a relative
 /// entry such as `.` would run whatever `ffmpeg` sits in the working folder).
 fn tool_dirs(path_var: Option<std::ffi::OsString>) -> Vec<PathBuf> {
+    #[cfg(unix)]
     let mut dirs: Vec<PathBuf> = vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()];
+    #[cfg(not(unix))]
+    let mut dirs: Vec<PathBuf> = Vec::new();
     if let Some(p) = path_var {
         dirs.extend(std::env::split_paths(&p).filter(|d| d.is_absolute()));
     }
@@ -160,9 +163,11 @@ mod tests {
 
     #[test]
     fn relative_path_entries_are_not_searched() {
-        let dirs = tool_dirs(Some(std::ffi::OsString::from(".:bin:/usr/bin")));
+        let abs = if cfg!(windows) { PathBuf::from(r"C:\Windows\System32") } else { PathBuf::from("/usr/bin") };
+        let joined = std::env::join_paths([Path::new("."), Path::new("bin"), abs.as_path()]).unwrap();
+        let dirs = tool_dirs(Some(joined));
         assert!(dirs.iter().all(|d| d.is_absolute()), "{dirs:?}");
-        assert!(dirs.contains(&PathBuf::from("/usr/bin")));
+        assert!(dirs.contains(&abs));
     }
 
     #[test]
@@ -186,26 +191,35 @@ mod tests {
 
     #[test]
     fn commands_pin_demuxer_and_protocol() {
-        let p = Path::new("/V/clip.MTS");
+        let clip = if cfg!(windows) { r"C:\V\clip.MTS" } else { "/V/clip.MTS" };
+        let nef = if cfg!(windows) { r"C:\V\x.nev" } else { "/V/x.nev" };
+        let p = Path::new(clip);
         let a = frame_args(p, 1.0, 800).unwrap();
         let i = a.iter().position(|x| x == "-i").unwrap();
         let before = &a[..i];
         assert!(before.windows(2).any(|w| w[0] == "-f" && w[1] == "mpegts"), "{a:?}");
         assert!(before.windows(2).any(|w| w[0] == "-protocol_whitelist" && w[1] == "file"), "{a:?}");
-        assert_eq!(a[i + 1], "/V/clip.MTS");
+        assert_eq!(a[i + 1], clip);
         let pa = probe_args(p).unwrap();
         assert!(pa.windows(2).any(|w| w[0] == "-f" && w[1] == "mpegts"), "{pa:?}");
         assert!(pa.windows(2).any(|w| w[0] == "-protocol_whitelist" && w[1] == "file"), "{pa:?}");
-        assert!(frame_args(Path::new("/V/x.nev"), 1.0, 800).is_none());
+        assert!(frame_args(Path::new(nef), 1.0, 800).is_none());
         assert!(probe_args(Path::new("x.mp4")).is_none());
     }
 
     #[test]
     fn demuxer_by_extension() {
-        assert_eq!(demuxer(Path::new("/a/b.MTS")), Some("mpegts"));
-        assert_eq!(demuxer(Path::new("/a/b.insv")), Some("mov"));
-        assert_eq!(demuxer(Path::new("/a/b.mp4")), Some("mov"));
-        assert_eq!(demuxer(Path::new("/a/b.nev")), None);
+        let p = |name: &str| {
+            if cfg!(windows) {
+                PathBuf::from(format!(r"C:\a\{name}"))
+            } else {
+                PathBuf::from(format!("/a/{name}"))
+            }
+        };
+        assert_eq!(demuxer(&p("b.MTS")), Some("mpegts"));
+        assert_eq!(demuxer(&p("b.insv")), Some("mov"));
+        assert_eq!(demuxer(&p("b.mp4")), Some("mov"));
+        assert_eq!(demuxer(&p("b.nev")), None);
         assert_eq!(demuxer(Path::new("relative.mp4")), None);
     }
 

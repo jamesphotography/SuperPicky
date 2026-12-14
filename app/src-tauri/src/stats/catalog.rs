@@ -197,11 +197,25 @@ fn backup_v3(conn: &Connection, db_path: &Path) -> rusqlite::Result<()> {
 }
 
 /// `file:` URI for `path` with the given query (e.g. `mode=ro&immutable=1`).
+///
+/// Strips Windows verbatim prefixes (`\\?\` and `\\?\UNC\`) before building
+/// the URI so `fs::canonicalize` paths on Windows open cleanly in SQLite.
 pub fn sqlite_uri(path: &Path, query: &str) -> String {
-    let raw = path.to_string_lossy().replace('\\', "/");
-    let mut out = String::with_capacity(raw.len() + 16 + query.len());
+    let raw = path.to_string_lossy();
+    let stripped = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!("//{}", rest.replace('\\', "/"))
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.replace('\\', "/")
+    } else {
+        raw.replace('\\', "/")
+    };
+    let mut out = String::with_capacity(stripped.len() + 16 + query.len());
     out.push_str("file:");
-    for c in raw.chars() {
+    // Windows drive-letter paths (e.g. "C:/...") need a leading slash in SQLite URIs.
+    if stripped.as_bytes().get(1) == Some(&b':') {
+        out.push('/');
+    }
+    for c in stripped.chars() {
         match c {
             '?' => out.push_str("%3F"),
             '#' => out.push_str("%23"),
@@ -745,5 +759,21 @@ mod tests {
         let xml = "<dict><key>VolumeName</key><string>X</string><key>VolumeUUID</key>\n\t<string>ABC-123</string></dict>";
         assert_eq!(plist_string(xml, "VolumeUUID").as_deref(), Some("ABC-123"));
         assert_eq!(plist_string(xml, "Missing"), None);
+    }
+
+    #[test]
+    fn sqlite_uri_handles_windows_verbatim_and_special_chars() {
+        assert_eq!(
+            sqlite_uri(Path::new(r"\\?\C:\Users\a#1\b?.db"), "mode=ro"),
+            "file:/C:/Users/a%231/b%3F.db?mode=ro"
+        );
+        assert_eq!(
+            sqlite_uri(Path::new(r"\\?\UNC\nas\share\a.db"), "mode=ro"),
+            "file://nas/share/a.db?mode=ro"
+        );
+        assert_eq!(
+            sqlite_uri(Path::new("/tmp/a%20b.db"), "mode=ro"),
+            "file:/tmp/a%2520b.db?mode=ro"
+        );
     }
 }
