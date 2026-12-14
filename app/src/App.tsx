@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Bird, Columns2, Copy, Crosshair, Download, FolderOpen, History, House, Inbox, LayoutGrid, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Sparkles, Square, X } from "lucide-react";
+import { Bird, Columns2, Copy, Crosshair, Download, FolderOpen, History, House, Inbox, LayoutGrid, Maximize2, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Sparkles, Square, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
 import {
@@ -148,6 +149,65 @@ export default function App() {
   /** False when BV_PANELS set the layout for screenshots: don't save it. */
   const savePanels = useRef(true);
   const [view, setView] = useState<"grid" | "loupe" | "compare">("grid");
+  /** True immersive system-fullscreen photo viewing (`F` key, Lightroom-style). */
+  const [fullscreen, setFullscreen] = useState(false);
+  const fullscreenRef = useRef(false);
+  fullscreenRef.current = fullscreen;
+  const fullscreenPrevView = useRef<"grid" | "loupe" | "compare" | null>(null);
+  const fullscreenEnteredAt = useRef(0);
+
+  const exitFullscreen = useCallback(() => {
+    if (!fullscreenRef.current) return;
+    fullscreenRef.current = false;
+    setFullscreen(false);
+    if (fullscreenPrevView.current === "grid") {
+      setView("grid");
+    }
+    fullscreenPrevView.current = null;
+    void getCurrentWindow().setFullscreen(false).catch(() => {});
+  }, []);
+
+  const enterFullscreen = useCallback(
+    (curView: "grid" | "loupe" | "compare", fallbackIdx: number | null) => {
+      if (curView === "grid") {
+        if (fallbackIdx === null) return;
+        setSelected(fallbackIdx);
+        setView("loupe");
+      }
+      fullscreenPrevView.current = curView;
+      fullscreenEnteredAt.current = performance.now();
+      fullscreenRef.current = true;
+      setFullscreen(true);
+      void getCurrentWindow().setFullscreen(true).catch(() => {});
+    },
+    [setSelected],
+  );
+
+  // Sync if the user leaves native OS fullscreen via the macOS menu bar / green button.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void getCurrentWindow()
+      .onResized(() => {
+        if (!fullscreenRef.current) return;
+        if (performance.now() - fullscreenEnteredAt.current < 600) return;
+        void getCurrentWindow()
+          .isFullscreen()
+          .then((fs) => {
+            if (!fs && fullscreenRef.current) {
+              fullscreenRef.current = false;
+              setFullscreen(false);
+              if (fullscreenPrevView.current === "grid") setView("grid");
+              fullscreenPrevView.current = null;
+            }
+          })
+          .catch(() => {});
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => unlisten?.();
+  }, []);
   /** Home page shown over an open folder (header Home button); opening any folder leaves it. */
   const [home, setHome] = useState(false);
   /** Bird statistics page shown in the main area; opening any folder leaves it. */
@@ -1331,6 +1391,22 @@ export default function App() {
       }
       if (items.length === 0) return;
       const key = e.key.toLowerCase();
+      if (key === "escape" && fullscreenRef.current) {
+        e.preventDefault();
+        exitFullscreen();
+        return;
+      }
+      if (key === "f") {
+        e.preventDefault();
+        if (fullscreenRef.current) {
+          exitFullscreen();
+        } else {
+          const idx = selected ?? items[0];
+          if (view === "grid" && (idx === undefined || folder.entries[idx]?.isVideo)) return;
+          enterFullscreen(view, idx ?? null);
+        }
+        return;
+      }
       if (key === "c") {
         e.preventDefault();
         enterCompare();
@@ -1338,10 +1414,14 @@ export default function App() {
       }
       if (key === "g" || (key === "escape" && view !== "grid")) {
         e.preventDefault();
+        if (fullscreenRef.current) {
+          fullscreenPrevView.current = null;
+          exitFullscreen();
+        }
         setView("grid");
         return;
       }
-      if (key === "f" && view !== "grid") {
+      if (key === "a" && view !== "grid") {
         e.preventDefault();
         updateSettings({ showFocusPoint: !getSettings().showFocusPoint });
         return;
@@ -1445,9 +1525,9 @@ export default function App() {
   const sendableCount = folder ? filterSendableIndices(targets(sel), folder.entries).length : 0;
 
   return (
-    <div className={clsx("flex h-full flex-col gap-1.5 p-1.5", IS_MAC && "pt-1")}>
+    <div className={clsx("flex h-full flex-col", fullscreen ? "gap-0 p-0" : clsx("gap-1.5 p-1.5", IS_MAC && "pt-1"))}>
       {/* macOS: the title bar is hidden and the traffic lights sit over this bar. */}
-      {inFocus(layout) ? (
+      {fullscreen ? null : inFocus(layout) ? (
         IS_MAC ? <div data-tauri-drag-region className="shrink-0" style={{ height: 28 }} /> : null
       ) : (
       <header
@@ -1521,12 +1601,20 @@ export default function App() {
             </button>
           )}
           {folder && view !== "grid" && (
-            <IconButton
-              icon={Crosshair}
-              label={`${t("settings.showFocusPoint")} (F)`}
-              active={settings.showFocusPoint}
-              onClick={() => updateSettings({ showFocusPoint: !settings.showFocusPoint })}
-            />
+            <>
+              <IconButton
+                icon={Crosshair}
+                label={`${t("settings.showFocusPoint")} (A)`}
+                active={settings.showFocusPoint}
+                onClick={() => updateSettings({ showFocusPoint: !settings.showFocusPoint })}
+              />
+              <IconButton
+                icon={Maximize2}
+                label={`${t("keys.fullscreen")} (F)`}
+                active={fullscreen}
+                onClick={() => (fullscreen ? exitFullscreen() : enterFullscreen(view, selected ?? items[0] ?? null))}
+              />
+            </>
           )}
           {folder && sendableCount > 0 && (
             <>
@@ -1669,6 +1757,11 @@ export default function App() {
                 onChange={(shortcutBar) => updateSettings({ shortcutBar })}
                 label={t("settings.shortcutBar")}
               />
+              <Switch
+                checked={settings.showToolbarLabels}
+                onChange={(showToolbarLabels) => updateSettings({ showToolbarLabels })}
+                label={t("settings.showToolbarLabels")}
+              />
               <div className="h-px bg-border-color" />
               <EditorsSettings pendingBatches={batches.length} />
               <div className="h-px bg-border-color" />
@@ -1762,9 +1855,9 @@ export default function App() {
 
       <Workspace
         layout="lightroom"
-        showLeft={layout.left && !statsOpen}
-        showRight={layout.right && !statsOpen}
-        handles={!inFocus(layout) && !statsOpen}
+        showLeft={!fullscreen && layout.left && !statsOpen}
+        showRight={!fullscreen && layout.right && !statsOpen}
+        handles={!fullscreen && !inFocus(layout) && !statsOpen}
         onToggleLeft={() => setLayout((s) => togglePane(s, "left"))}
         onToggleRight={() => setLayout((s) => togglePane(s, "right"))}
         left={
@@ -1821,14 +1914,14 @@ export default function App() {
                   onActivate={(active) => active !== cmp.active && applyCmp({ ...cmp, active })}
                   zoom={zoom}
                   onZoom={setZoom}
-                  ownsThumbRange={!layout.filmstrip}
+                  ownsThumbRange={fullscreen || !layout.filmstrip}
                   marksVersion={marksVersion + rotVersion}
                   onContext={onContext}
                   showFocusPoint={settings.showFocusPoint}
                   rotVersion={rotVersion}
                 />
               </div>
-              {layout.filmstrip && (
+              {!fullscreen && layout.filmstrip && (
                 <Filmstrip
                   generation={folder.generation}
                   entries={folder.entries}
@@ -1852,7 +1945,7 @@ export default function App() {
                   mark={selected !== null ? getMark(selected) : getMark(-1)}
                   zoom={zoom}
                   onZoom={setZoom}
-                  ownsThumbRange={!layout.filmstrip}
+                  ownsThumbRange={fullscreen || !layout.filmstrip}
                   onShown={onLoupeShown}
                   onContext={onContext}
                   showFocusPoint={settings.showFocusPoint}
@@ -1860,7 +1953,7 @@ export default function App() {
                   onOpenVideo={openVideoExternal}
                 />
               </div>
-              {layout.filmstrip && (
+              {!fullscreen && layout.filmstrip && (
                 <Filmstrip
                   generation={folder.generation}
                   entries={folder.entries}
@@ -1951,7 +2044,7 @@ export default function App() {
         }
         overlay={settings.devHud ? <DevHud timing={timing} bench={bench} /> : null}
       />
-      {settings.shortcutBar && !inFocus(layout) && (
+      {!fullscreen && settings.shortcutBar && !inFocus(layout) && (
         <ShortcutBar
           view={statsOpen ? (statsNewTab ? "statsNew" : "stats") : !folder || home ? "empty" : view === "compare" && !cmp ? "loupe" : view}
           canCompare={photoItemsCount >= 2}

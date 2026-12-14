@@ -15,6 +15,8 @@ export interface Settings {
   showHidden: boolean;
   /** Bottom bar with the current view's shortcuts. */
   shortcutBar: boolean;
+  /** Show text labels underneath toolbar action icons in the grid header. */
+  showToolbarLabels: boolean;
   /** Left (folders) and right (info) panels; remembered between launches. */
   panelLeft: boolean;
   panelRight: boolean;
@@ -50,6 +52,7 @@ const DEFAULTS: Settings = {
   devHud: false,
   showHidden: false,
   shortcutBar: true,
+  showToolbarLabels: false,
   panelLeft: true,
   panelRight: true,
   driveSpeed: true,

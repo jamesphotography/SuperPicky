@@ -1,13 +1,30 @@
 import { useTranslation } from "react-i18next";
-import { CheckCircle2, Crown, Feather, Flag as FlagIcon, Image, Inbox, Sparkles, X } from "lucide-react";
+import {
+  Bird,
+  CheckCircle2,
+  Crown,
+  Feather,
+  Film,
+  Flag as FlagIcon,
+  FolderTree,
+  Image,
+  Inbox,
+  LayoutGrid,
+  Minus,
+  RotateCcw,
+  Sparkles,
+  WandSparkles,
+  X,
+} from "lucide-react";
 import clsx from "clsx";
 import { Grid, type PickMods } from "../Grid";
 import type { AestheticsFolder, Opened, SuperPickyFolder } from "../api";
 import { toggleFolderCompleted, useCompletedFolders } from "../completedFolders";
 import { LABELS, type Label } from "../marks";
 import type { MediaFilter } from "../mediaFilter";
+import { useSettings } from "../settings";
 import type { SortOrder } from "../sortOrder";
-import { Slider, Switch, ICON } from "../ui";
+import { Slider, ICON } from "../ui";
 
 export type FlagFilter = "all" | "pick" | "unflagged" | "reject";
 export type SpFocusFilter = "all" | "BEST" | "GOOD" | "BAD";
@@ -123,6 +140,7 @@ interface Props {
 export function GridPanel(p: Props) {
   const { t } = useTranslation();
   const { folder, filter, onFilter } = p;
+  const { showToolbarLabels } = useSettings();
   const completedFolders = useCompletedFolders();
   const normRoot = folder.root.replace(/[\\/]+$/, "") || (folder.root.includes("\\") ? "\\" : "/");
   const isCompleted = completedFolders.has(normRoot);
@@ -130,112 +148,159 @@ export function GridPanel(p: Props) {
     ? t(`folders.${folder.kind}`)
     : (folder.root.split(/[\\/]/).filter(Boolean).pop() ?? folder.root);
   const paired = folder.entries.some((e) => e.sidecars.length > 0);
+  const folderTitle = paired
+    ? `${folder.root} · ${t("grid.items", { count: folder.entries.length })} · ${t("grid.paired")}`
+    : `${folder.root} · ${t("grid.items", { count: folder.entries.length })}`;
 
-  const flagBtn = (id: FlagFilter, label: React.ReactNode, title: string) => (
+  const flagBtn = (id: FlagFilter, icon: React.ReactNode, shortLabel: string, title: string) => (
     <button
       type="button"
       title={title}
+      aria-label={title}
       aria-pressed={filter.flag === id}
       onClick={() => onFilter({ ...filter, flag: filter.flag === id ? "all" : id })}
       className={clsx(
-        "flex h-6 items-center gap-1 rounded-sm px-2 text-xs transition-colors",
+        "flex items-center justify-center rounded-sm transition-colors",
+        showToolbarLabels ? "flex-col gap-0.5 px-1.5 py-0.5" : "h-6 w-6",
         filter.flag === id ? "bg-card-active text-text-primary" : "text-text-secondary hover:text-text-primary",
       )}
     >
-      {label}
+      {icon}
+      {showToolbarLabels && <span className="text-2xs leading-none">{shortLabel}</span>}
     </button>
   );
 
+  const actionBtn = ({
+    icon,
+    label,
+    title,
+    active,
+    activeCls,
+    badge,
+    onClick,
+  }: {
+    icon: React.ReactNode;
+    label: string;
+    title: string;
+    active?: boolean;
+    activeCls?: string;
+    badge?: string;
+    onClick: () => void;
+  }) => (
+    <button
+      type="button"
+      title={title}
+      aria-label={title}
+      aria-pressed={active}
+      onClick={onClick}
+      className={clsx(
+        "flex shrink-0 items-center justify-center rounded-md transition-colors",
+        showToolbarLabels ? "flex-col gap-0.5 px-1.5 py-0.5" : "h-7 min-w-7 gap-1 px-1.5",
+        active
+          ? (activeCls ?? "bg-card-active text-text-primary")
+          : "text-text-secondary hover:bg-surface hover:text-text-primary",
+      )}
+    >
+      <span className="flex items-center gap-1">
+        {icon}
+        {badge && <span className="tabular text-2xs font-medium leading-none">{badge}</span>}
+      </span>
+      {showToolbarLabels && <span className="text-2xs leading-none">{label}</span>}
+    </button>
+  );
+
+  const mediaIcons: Record<MediaFilter, React.ReactNode> = {
+    all: <LayoutGrid size={ICON.sm} />,
+    photos: <Image size={ICON.sm} />,
+    videos: <Film size={ICON.sm} />,
+  };
+
   return (
     <div className="flex h-full flex-col">
-      <div className="flex shrink-0 flex-wrap items-center whitespace-nowrap gap-x-4 gap-y-2 border-b border-border-color px-3.5 py-2">
-        <div className="flex min-w-0 items-baseline gap-2" title={folder.root}>
-          <span className="truncate text-md font-semibold">{folderName}</span>
-          <span className="tabular shrink-0 text-sm text-text-secondary">
-            {t("grid.items", { count: folder.entries.length })}
-            {paired && ` · ${t("grid.paired")}`}
+      <div className="flex shrink-0 flex-wrap items-center whitespace-nowrap gap-x-2.5 gap-y-1.5 border-b border-border-color px-3 py-1.5">
+        {/* Left: folder title + compact count + icon-first folder actions */}
+        <div className="flex min-w-0 items-baseline gap-1.5" title={folderTitle}>
+          <span className="max-w-[12rem] truncate text-md font-semibold">{folderName}</span>
+          <span className="tabular shrink-0 text-xs text-text-tertiary">
+            {folder.entries.length}
           </span>
         </div>
-        {p.pendingBatches && p.pendingBatches > 0 && p.onOpenBatches ? (
-          <button
-            type="button"
-            onClick={p.onOpenBatches}
-            className="flex items-center gap-1 rounded-full bg-select/20 px-2.5 py-0.5 text-xs font-medium text-text-primary hover:bg-select/30"
-          >
-            <Inbox size={ICON.sm} />
-            <span>{t("batches.pendingHint", { count: p.pendingBatches })}</span>
-          </button>
-        ) : null}
-        <Switch checked={p.recursive} onChange={p.onRecursive} label={t("toolbar.subfolders")} />
-        <button
-          type="button"
-          aria-pressed={isCompleted}
-          title={isCompleted ? t("folders.unmarkDone") : t("folders.markDone")}
-          onClick={() => toggleFolderCompleted(folder.root)}
-          className={clsx(
-            "flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors",
-            isCompleted
-              ? "bg-success/20 text-success hover:bg-success/30"
-              : "border border-border-color text-text-secondary hover:bg-surface hover:text-text-primary",
-          )}
-        >
-          <CheckCircle2 size={ICON.sm} className={isCompleted ? "text-success" : "text-text-tertiary"} />
-          <span>{isCompleted ? t("folders.doneBadge") : t("folders.markDoneShort")}</span>
-        </button>
-        {p.onRunSuperPicky && (
-          <button
-            type="button"
-            onClick={p.onRunSuperPicky}
-            className={clsx(
-              "flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors",
-              p.spRunning
-                ? "bg-select/25 text-white hover:bg-select/35"
-                : "border border-border-color text-text-secondary hover:bg-surface hover:text-text-primary",
-            )}
-          >
-            <Sparkles size={ICON.sm} className={p.spRunning ? "animate-pulse text-select" : "text-select"} />
-            <span>
-              {p.spRunning && p.spProgressPct !== undefined
-                ? `${t("spRun.gridBtn")} ${p.spProgressPct}%`
-                : t("spRun.gridBtn")}
-            </span>
-          </button>
-        )}
-        {p.onRunAesthetics && (
-          <button
-            type="button"
-            onClick={p.onRunAesthetics}
-            className={clsx(
-              "flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors",
-              p.aeRunning
-                ? "bg-warning/25 text-warning hover:bg-warning/35"
-                : "border border-border-color text-text-secondary hover:bg-surface hover:text-text-primary",
-            )}
-          >
-            <Sparkles size={ICON.sm} className={p.aeRunning ? "animate-pulse text-warning" : "text-warning"} />
-            <span>
-              {p.aeRunning && p.aeProgressPct !== undefined
-                ? `${t("aesthetics.gridBtn")} ${p.aeProgressPct}%`
-                : t("aesthetics.gridBtn")}
-            </span>
-          </button>
-        )}
 
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2 text-xs text-text-secondary">
-          <span>{t("filter.title")}</span>
+        <div className="flex items-center gap-0.5">
+          {p.pendingBatches && p.pendingBatches > 0 && p.onOpenBatches
+            ? actionBtn({
+                icon: <Inbox size={ICON.sm} className="text-select" />,
+                label: t("batches.pendingHint", { count: p.pendingBatches }),
+                title: t("batches.pendingHint", { count: p.pendingBatches }),
+                active: true,
+                activeCls: "bg-select/20 text-text-primary hover:bg-select/30",
+                badge: String(p.pendingBatches),
+                onClick: p.onOpenBatches,
+              })
+            : null}
+          {actionBtn({
+            icon: <FolderTree size={ICON.sm} />,
+            label: t("toolbar.subfolders"),
+            title: t("toolbar.subfolders"),
+            active: p.recursive,
+            activeCls: "bg-select/20 text-select hover:bg-select/30",
+            onClick: () => p.onRecursive(!p.recursive),
+          })}
+          {actionBtn({
+            icon: <CheckCircle2 size={ICON.sm} className={isCompleted ? "text-success" : undefined} />,
+            label: isCompleted ? t("folders.doneBadge") : t("folders.markDoneShort"),
+            title: isCompleted ? t("folders.unmarkDone") : t("folders.markDone"),
+            active: isCompleted,
+            activeCls: "bg-success/20 text-success hover:bg-success/30",
+            onClick: () => toggleFolderCompleted(folder.root),
+          })}
+          {p.onRunSuperPicky &&
+            actionBtn({
+              icon: <Bird size={ICON.sm} className={p.spRunning ? "animate-pulse text-select" : "text-select"} />,
+              label: t("spRun.gridBtn"),
+              title:
+                p.spRunning && p.spProgressPct !== undefined
+                  ? `${t("spRun.gridBtn")} ${p.spProgressPct}%`
+                  : t("spRun.gridBtn"),
+              active: p.spRunning,
+              activeCls: "bg-select/25 text-white hover:bg-select/35",
+              badge: p.spRunning && p.spProgressPct !== undefined ? `${p.spProgressPct}%` : undefined,
+              onClick: p.onRunSuperPicky,
+            })}
+          {p.onRunAesthetics &&
+            actionBtn({
+              icon: <WandSparkles size={ICON.sm} className={p.aeRunning ? "animate-pulse text-warning" : "text-warning"} />,
+              label: t("aesthetics.gridBtn"),
+              title:
+                p.aeRunning && p.aeProgressPct !== undefined
+                  ? `${t("aesthetics.gridBtn")} ${p.aeProgressPct}%`
+                  : t("aesthetics.gridBtn"),
+              active: p.aeRunning,
+              activeCls: "bg-warning/25 text-warning hover:bg-warning/35",
+              badge: p.aeRunning && p.aeProgressPct !== undefined ? `${p.aeProgressPct}%` : undefined,
+              onClick: p.onRunAesthetics,
+            })}
+        </div>
+
+        {/* Right: compact media, rating, flag, colour label filters + sort */}
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1.5 text-xs text-text-secondary">
           <div className="flex rounded-md bg-bg-primary p-0.5" role="group" aria-label={t("filter.media.all")}>
             {(["all", "photos", "videos"] as MediaFilter[]).map((m) => (
               <button
                 key={m}
                 type="button"
+                title={t(`filter.media.${m}`)}
+                aria-label={t(`filter.media.${m}`)}
                 aria-pressed={filter.media === m}
                 onClick={() => onFilter({ ...filter, media: m })}
                 className={clsx(
-                  "flex h-6 items-center rounded-sm px-2 text-xs transition-colors",
+                  "flex items-center justify-center rounded-sm transition-colors",
+                  showToolbarLabels ? "flex-col gap-0.5 px-1.5 py-0.5" : "h-6 w-6",
                   filter.media === m ? "bg-card-active text-text-primary" : "text-text-secondary hover:text-text-primary",
                 )}
               >
-                {t(`filter.media.${m}`)}
+                {mediaIcons[m]}
+                {showToolbarLabels && <span className="text-2xs leading-none">{t(`filter.media.${m}`)}</span>}
               </button>
             ))}
           </div>
@@ -254,9 +319,9 @@ export function GridPanel(p: Props) {
             ))}
           </div>
           <div className="flex rounded-md bg-bg-primary p-0.5">
-            {flagBtn("pick", <FlagIcon size={ICON.sm} />, t("filter.picks"))}
-            {flagBtn("unflagged", t("filter.unflaggedShort"), t("filter.unflagged"))}
-            {flagBtn("reject", <X size={ICON.sm} />, t("filter.rejects"))}
+            {flagBtn("pick", <FlagIcon size={ICON.sm} />, t("info.pick"), t("filter.picks"))}
+            {flagBtn("unflagged", <Minus size={ICON.sm} />, t("filter.unflaggedShort"), t("filter.unflagged"))}
+            {flagBtn("reject", <X size={ICON.sm} />, t("info.reject"), t("filter.rejects"))}
           </div>
           <div className="flex gap-1" role="group" aria-label={t("info.label")}>
             {LABELS.map((l) => {
@@ -276,8 +341,15 @@ export function GridPanel(p: Props) {
             })}
           </div>
           {isFiltering(filter) && (
-            <button type="button" className="text-text-secondary underline-offset-2 hover:underline" onClick={() => onFilter(NO_FILTER)}>
-              {t("filter.clear")}
+            <button
+              type="button"
+              title={t("filter.clear")}
+              aria-label={t("filter.clear")}
+              className="flex h-6 items-center gap-1 rounded px-1.5 text-text-secondary hover:bg-surface hover:text-text-primary"
+              onClick={() => onFilter(NO_FILTER)}
+            >
+              <RotateCcw size={ICON.xs} />
+              {showToolbarLabels && <span className="text-2xs">{t("filter.clear")}</span>}
             </button>
           )}
           <select
