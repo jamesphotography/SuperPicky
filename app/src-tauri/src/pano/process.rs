@@ -129,6 +129,7 @@ fn read_tail(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::time::Instant;
 
     fn tmp() -> std::path::PathBuf {

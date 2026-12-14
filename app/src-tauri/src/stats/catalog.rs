@@ -417,6 +417,7 @@ fn disk_uuid(_mount: &Path) -> Option<String> {
 }
 
 /// `<key>K</key>` followed by `<string>V</string>` in an XML plist.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn plist_string(xml: &str, key: &str) -> Option<String> {
     let after = &xml[xml.find(&format!("<key>{key}</key>"))?..];
     let start = after.find("<string>")? + "<string>".len();

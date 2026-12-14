@@ -290,6 +290,7 @@ pub struct DriveEvent {
 }
 
 /// `<key>SolidState</key><true/>` in `diskutil info -plist` output.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn parse_solid_state(plist: &str) -> Option<bool> {
     let rest = &plist[plist.find("<key>SolidState</key>")? + "<key>SolidState</key>".len()..];
     let rest = rest.trim_start();

@@ -216,6 +216,7 @@ fn is_360_preset(opts: &Options) -> bool {
 }
 
 /// Longest side of the full-size decode (PhotoPicky `effectiveMaxSide`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn effective_max_side(res: Resolution, large_sphere: bool) -> Option<u32> {
     match (res, large_sphere) {
         (Resolution::Fast4K, true) => Some(1200),

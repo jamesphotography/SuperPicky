@@ -117,6 +117,7 @@ pub fn write_tiff_rgb16(img: &Rgb16, path: &Path) -> io::Result<()> {
 
 /// Area-averaged 8-bit JPEG (quality 90) with the long side at most `max_long`.
 /// Returns the written size.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn write_jpeg_proxy(img: &Rgb16, max_long: u32, path: &Path) -> io::Result<(u32, u32)> {
     check_len(img)?;
     let (sw, sh) = (img.width as u64, img.height as u64);
