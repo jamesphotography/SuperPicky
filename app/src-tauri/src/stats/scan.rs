@@ -856,7 +856,7 @@ mod tests {
         assert!(!truncated && !incomplete);
         let names: Vec<String> = found
             .iter()
-            .map(|p| p.strip_prefix(t.path()).unwrap().to_string_lossy().into_owned())
+            .map(|p| p.strip_prefix(t.path()).unwrap().to_string_lossy().replace('\\', "/"))
             .collect();
         assert_eq!(names, vec!["a/.superpicky/report.db", "a/b/.superpicky/report.db"]);
     }
@@ -964,8 +964,13 @@ mod tests {
             let m = e.metadata().unwrap();
             if m.is_dir() {
                 snapshot(&e.path(), out);
+                // NTFS can defer updating a directory's mtime after recent child writes;
+                // still record the directory path to catch created/removed entries, and
+                // check exact mtime + size on every file.
+                out.push((e.path(), std::time::UNIX_EPOCH, 0));
+            } else {
+                out.push((e.path(), m.modified().unwrap(), m.len()));
             }
-            out.push((e.path(), m.modified().unwrap(), m.len()));
         }
         out.sort();
     }
@@ -1290,7 +1295,7 @@ mod tests {
         let cat = Catalog::open_test();
         let rep = run(&cat, &[t.path()]);
         assert_eq!(rep.unreadable.len(), 1, "{rep:?}");
-        assert!(rep.unreadable[0].ends_with("/bad"));
+        assert!(rep.unreadable[0].replace('\\', "/").ends_with("/bad"));
         assert_eq!((rep.imported, rep.photos), (1, 1));
     }
 

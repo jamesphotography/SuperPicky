@@ -527,7 +527,9 @@ mod tests {
     #[test]
     fn ref_path_with_uri_chars() {
         let tmp = TempDir::new("refuri");
-        let dir = tmp.path().join("a#b?c%d");
+        // NTFS forbids `?` in filenames; test `#` and `%` on Windows and all three on Unix.
+        let name = if cfg!(windows) { "a#b%c" } else { "a#b?c%d" };
+        let dir = tmp.path().join(name);
         std::fs::create_dir_all(&dir).unwrap();
         let ref_path = dir.join("species_ref.sqlite");
         {
