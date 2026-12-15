@@ -31,6 +31,8 @@ export interface Settings {
   thumbCacheMaxDays: number | null;
   /** Overlay camera AF focus point in loupe and compare views (F). */
   showFocusPoint: boolean;
+  /** Overlay highlight (red) and shadow (blue) clipping warnings in loupe and compare views (J). */
+  showClipping: boolean;
   /** Show the bird's-eye navigator (docked in the left panel or floating when zoomed). */
   showNavigator: boolean;
   /** EXIF info HUD overlay in single-photo (Loupe) view, cycled with I. */
@@ -73,6 +75,7 @@ const DEFAULTS: Settings = {
   driveSpeed: true,
   thumbCacheMaxDays: 90,
   showFocusPoint: true,
+  showClipping: false,
   showNavigator: true,
   infoOverlay: "off",
   burstStackEnabled: false,

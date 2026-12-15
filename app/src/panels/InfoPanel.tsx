@@ -8,7 +8,6 @@ import {
   metaReadBatch,
   openInMaps,
   searchSpeciesRef,
-  thumbUrl,
   type AestheticsRecord,
   type BatchMetaSummary,
   type Entry,
@@ -16,6 +15,7 @@ import {
   type SpeciesRefInfo,
   type SuperPickyRecord,
 } from "../api";
+import { Histogram, type ClippingHover } from "../HistogramPanel";
 import {
   DEFAULT_SP_SYNC_OPTIONS,
   buildSuperPickyPatch,
@@ -37,6 +37,9 @@ interface Props {
   marksLocked?: boolean;
   onMarksLocked?: () => void;
   onOpenExifEditor?: () => void;
+  clippingEnabled?: boolean;
+  onToggleClipping?: () => void;
+  onHoverClipping?: (mode: ClippingHover) => void;
 }
 
 /** Wait this long after the selection settles before reading EXIF. */
@@ -58,7 +61,21 @@ function formatEv(ev: number | null | undefined): string | null {
   return `${rounded > 0 ? "+" : ""}${rounded.toFixed(1)} EV`;
 }
 
-export function InfoPanel({ generation, idx, entry, mark, sp, aesthetics, rotVersion = 0, marksLocked = false, onMarksLocked, onOpenExifEditor }: Props) {
+export function InfoPanel({
+  generation,
+  idx,
+  entry,
+  mark,
+  sp,
+  aesthetics,
+  rotVersion = 0,
+  marksLocked = false,
+  onMarksLocked,
+  onOpenExifEditor,
+  clippingEnabled = false,
+  onToggleClipping,
+  onHoverClipping,
+}: Props) {
   const { t, i18n } = useTranslation();
   const [info, setInfo] = useState<FileInfo | null>(null);
   const [gpsCopied, setGpsCopied] = useState(false);
@@ -204,7 +221,16 @@ export function InfoPanel({ generation, idx, entry, mark, sp, aesthetics, rotVer
 
   return (
     <div className="flex h-full flex-col gap-3 overflow-y-auto p-3">
-      {!entry.isVideo && <Histogram src={thumbUrl(generation, idx, 0)} />}
+      {!entry.isVideo && (
+        <Histogram
+          generation={generation}
+          idx={idx}
+          rotVersion={rotVersion}
+          clippingEnabled={clippingEnabled}
+          onToggleClipping={onToggleClipping ?? (() => {})}
+          onHoverClipping={onHoverClipping}
+        />
+      )}
 
       <div className="min-w-0 space-y-1">
         <div className="truncate text-md font-semibold" title={entry.rel}>
@@ -387,69 +413,6 @@ export function InfoPanel({ generation, idx, entry, mark, sp, aesthetics, rotVer
 }
 
 /** RGB histogram of the grid thumbnail, drawn Lightroom-style (additive). */
-function Histogram({ src }: { src: string }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [ok, setOk] = useState(true);
-
-  useEffect(() => {
-    let live = true;
-    // Debounce alongside EXIF so rapid arrow-key flipping doesn't churn
-    // Canvas pixel reads on every intermediate photo.
-    const timer = window.setTimeout(() => {
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.decoding = "async";
-      img.onload = () => {
-        if (!live || !canvas.current) return;
-        try {
-          const w = 240;
-          const h = Math.max(1, Math.round((img.height / img.width) * w));
-          const off = document.createElement("canvas");
-          off.width = w;
-          off.height = h;
-          const octx = off.getContext("2d", { willReadFrequently: true })!;
-          octx.drawImage(img, 0, 0, w, h);
-          const px = octx.getImageData(0, 0, w, h).data;
-          const bins = [new Uint32Array(64), new Uint32Array(64), new Uint32Array(64)];
-          for (let i = 0; i < px.length; i += 4) {
-            bins[0][px[i] >> 2]++;
-            bins[1][px[i + 1] >> 2]++;
-            bins[2][px[i + 2] >> 2]++;
-          }
-          // Scale to the 99th-percentile bin so one spike (sky) doesn't flatten the rest.
-          const all = [...bins[0], ...bins[1], ...bins[2]].sort((a, b) => a - b);
-          const peak = Math.max(1, all[Math.floor(all.length * 0.99)]);
-          const c = canvas.current;
-          const ctx = c.getContext("2d")!;
-          ctx.clearRect(0, 0, c.width, c.height);
-          ctx.globalCompositeOperation = "lighter";
-          const colors = ["rgba(230,70,70,0.75)", "rgba(70,200,90,0.75)", "rgba(70,110,240,0.75)"];
-          bins.forEach((b, ch) => {
-            ctx.fillStyle = colors[ch];
-            ctx.beginPath();
-            ctx.moveTo(0, c.height);
-            b.forEach((v, i) => ctx.lineTo((i / 63) * c.width, c.height - Math.min(1, v / peak) * (c.height - 2)));
-            ctx.lineTo(c.width, c.height);
-            ctx.closePath();
-            ctx.fill();
-          });
-          setOk(true);
-        } catch {
-          setOk(false); // tainted canvas or decode failure: hide the histogram
-        }
-      };
-      img.src = src;
-    }, INFO_DELAY_MS);
-    return () => {
-      live = false;
-      window.clearTimeout(timer);
-    };
-  }, [src]);
-
-  if (!ok) return null;
-  return <canvas ref={canvas} width={480} height={112} className="h-14 w-full rounded-md bg-bg-primary" aria-hidden />;
-}
-
 function SuperPickyCard({ sp, isEn }: { sp: SuperPickyRecord; isEn: boolean }) {
   const { t } = useTranslation();
   const species = isEn ? sp.speciesEn || sp.speciesCn : sp.speciesCn || sp.speciesEn;

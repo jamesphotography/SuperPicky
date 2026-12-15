@@ -1133,5 +1133,18 @@
     "menuCompare": "焦點多圖對比此連拍組 ({{count}} 張)",
     "menuKeepCover": "僅保留目前封面，其餘 {{count}} 張標廢",
     "rejectedOthers": "已將連拍組其餘 {{count}} 張標為廢片"
+  },
+  "histogram": {
+    "lumaShort": "亮",
+    "toggleRgb": "切換 RGB 三色通道",
+    "toggleLuma": "切換亮度（灰階）直方圖",
+    "toggleR": "切換紅色通道 (R)",
+    "toggleG": "切換綠色通道 (G)",
+    "toggleB": "切換藍色通道 (B)",
+    "clippingToggle": "高光/陰影溢出警示",
+    "shadowTip": "陰影欠曝 {{pct}}% · 懸停預覽 / 點擊或按 J 開關",
+    "shadowTipEmpty": "陰影欠曝警示 · 懸停預覽 / 點擊或按 J 開關",
+    "highlightTip": "高光過曝 {{pct}}% · 懸停預覽 / 點擊或按 J 開關",
+    "highlightTipEmpty": "高光過曝警示 · 懸停預覽 / 點擊或按 J 開關"
   }
 }

@@ -52,6 +52,8 @@ interface Props {
   marksVersion: number;
   onContext?: (idx: number, x: number, y: number) => void;
   showFocusPoint: boolean;
+  clipHighlights?: boolean;
+  clipShadows?: boolean;
   rotVersion?: number;
   panRef?: React.MutableRefObject<((c: Center) => void) | null>;
   zoomRef?: React.MutableRefObject<((z: Zoom, c?: Center) => void) | null>;
@@ -72,6 +74,8 @@ export function Compare({
   ownsThumbRange,
   onContext,
   showFocusPoint,
+  clipHighlights = false,
+  clipShadows = false,
   rotVersion = 0,
   panRef,
   zoomRef,
@@ -215,6 +219,8 @@ export function Compare({
           onScreenLoaded={onScreenLoaded}
           onContext={onContext}
           focus={showFocusPoint ? focus : null}
+          clipHighlights={clipHighlights}
+          clipShadows={clipShadows}
           onHoverImage={(c) => {
             hoverRef.current = c;
           }}

@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Bird, Columns2, Compass, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, Inbox, Info, LayoutGrid, Maximize2, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Search, Send, Settings2, Sparkles, Square, Tag, X } from "lucide-react";
+import { Bird, Columns2, Compass, Contrast, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, Inbox, Info, LayoutGrid, Maximize2, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Search, Send, Settings2, Sparkles, Square, Tag, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
 import {
@@ -75,6 +75,7 @@ import {
   type SpFilter,
 } from "./panels/GridPanel";
 import { InfoPanel } from "./panels/InfoPanel";
+import type { ClippingHover } from "./HistogramPanel";
 import { FULL_VIEWPORT, Loupe, type Center, type ViewportRect, type Zoom } from "./Loupe";
 import { Navigator } from "./Navigator";
 import { Filmstrip } from "./Filmstrip";
@@ -118,6 +119,7 @@ import {
   type BurstStack,
 } from "./burstStack";
 import { matchesMedia } from "./mediaFilter";
+import { shortcutKey } from "./shortcutKey";
 
 const IS_MAC = navigator.userAgent.includes("Mac");
 
@@ -337,6 +339,7 @@ export default function App() {
   const [renameDialog, setRenameDialog] = useState<{ generation: number; indices: number[] } | null>(null);
   const [exportDialog, setExportDialog] = useState<{ generation: number; indices: number[] } | null>(null);
   const [metaFilterOpen, setMetaFilterOpen] = useState(false);
+  const [clipHover, setClipHover] = useState<ClippingHover>(null);
   const [metaFilter, setMetaFilter] = useState<MetadataFilterState>(EMPTY_META_FILTER);
   const [metaIndex, setMetaIndex] = useState<{ gen: number; items: FilterMetaItem[] } | null>(null);
   const [metaIndexLoading, setMetaIndexLoading] = useState(false);
@@ -1577,11 +1580,12 @@ export default function App() {
       if (ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
+      const key = shortcutKey(e);
       if (statsOpen) {
         if (appDialogOpen) return;
         // An open popover (Settings, Send…) takes this Esc for itself.
         if (document.querySelector("[data-popover-open]")) return;
-        if (e.key === "Escape" && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (key === "escape" && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.altKey) {
           e.preventDefault();
           setStatsOpen(false);
         }
@@ -1590,17 +1594,17 @@ export default function App() {
       // Home page over an open folder: Enter continues with the first recent folder, Esc goes back.
       if (home && folder) {
         if (e.metaKey || e.ctrlKey || e.altKey) return;
-        if (e.key === "Enter" && recent.length > 0) {
+        if (key === "enter" && recent.length > 0) {
           e.preventDefault();
           openRecent(recent[0]);
-        } else if (e.key === "Escape") {
+        } else if (key === "escape") {
           e.preventDefault();
           setHome(false);
         }
         return;
       }
       // ⇧⌘E Quick Export; ⌘E first editor, ⌘⌥E second editor. (⌘O is handled via the native File menu.)
-      if ((e.metaKey || e.ctrlKey) && folder && e.key.toLowerCase() === "e") {
+      if ((e.metaKey || e.ctrlKey) && folder && key === "e") {
         if (e.shiftKey && !e.altKey) {
           const idxs = targets(sel);
           if (idxs.length > 0) {
@@ -1616,7 +1620,7 @@ export default function App() {
         return;
       }
       // ⌘I open EXIF / Metadata editor for current selection.
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && folder && e.key.toLowerCase() === "i") {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && folder && key === "i") {
         const idxs = targets(sel);
         if (idxs.length > 0) {
           e.preventDefault();
@@ -1633,7 +1637,7 @@ export default function App() {
         return;
       }
       // ⌘F toggle Lightroom-style 4-column Metadata Filter dropdown.
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && folder && e.key.toLowerCase() === "f") {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && folder && key === "f") {
         e.preventDefault();
         setMetaFilterOpen((open) => {
           const next = !open;
@@ -1645,8 +1649,8 @@ export default function App() {
       // ⇧⌘R / Ctrl+Shift+R or F2: open Batch Rename for current selection.
       if (
         folder &&
-        (((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "r") ||
-          (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key === "F2"))
+        (((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && key === "r") ||
+          (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && key === "f2"))
       ) {
         const idxs = targets(sel);
         if (idxs.length > 0) {
@@ -1656,47 +1660,45 @@ export default function App() {
         return;
       }
       // ⌘[ rotate CCW, ⌘] rotate CW.
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && folder && (e.key === "[" || e.key === "]")) {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && folder && (key === "[" || key === "]")) {
         e.preventDefault();
-        if (!fileOpBusy.current) void handleRotate(e.key === "]" ? 1 : -1);
+        if (!fileOpBusy.current) void handleRotate(key === "]" ? 1 : -1);
         return;
       }
       // ⌘A select all, ⌘D keep only the current photo (grid and single view).
       if ((e.metaKey || e.ctrlKey) && !e.altKey && folder && view !== "compare") {
-        const k = e.key.toLowerCase();
-        if (k === "a" && items.length > 0) {
+        if (key === "a" && items.length > 0) {
           e.preventDefault();
           setSel((s) => all(s, items));
           return;
         }
-        if (k === "d") {
+        if (key === "d") {
           e.preventDefault();
           setSel(onlyActive);
           return;
         }
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "Tab") {
+      if (key === "tab") {
         e.preventDefault();
         setLayout(e.shiftKey ? toggleFocus : toggleSides);
         return;
       }
-      if (e.key === "F6" || e.key === "F7" || e.key === "F8") {
+      if (key === "f6" || key === "f7" || key === "f8") {
         e.preventDefault();
-        const which = e.key === "F6" ? "filmstrip" : e.key === "F7" ? "left" : "right";
+        const which = key === "f6" ? "filmstrip" : key === "f7" ? "left" : "right";
         setLayout((s) => togglePane(s, which));
         return;
       }
       // Default page: Enter continues with the last folder.
       if (!folder) {
-        if (e.key === "Enter" && recent.length > 0) {
+        if (key === "enter" && recent.length > 0) {
           e.preventDefault();
           openRecent(recent[0]);
         }
         return;
       }
       if (items.length === 0) return;
-      const key = e.key.toLowerCase();
       if (key === "escape" && fullscreenRef.current) {
         e.preventDefault();
         exitFullscreen();
@@ -1730,6 +1732,11 @@ export default function App() {
       if (key === "a" && view !== "grid") {
         e.preventDefault();
         updateSettings({ showFocusPoint: !getSettings().showFocusPoint });
+        return;
+      }
+      if (key === "j" && view !== "grid") {
+        e.preventDefault();
+        updateSettings({ showClipping: !getSettings().showClipping });
         return;
       }
       if (key === "i" && view === "loupe") {
@@ -1811,7 +1818,7 @@ export default function App() {
         case "End": return move(items.length - 1);
       }
       if (selected === null || fileOpBusy.current) return;
-      const k = e.key.toLowerCase();
+      const k = key;
       const isMarkKey = (k >= "0" && k <= "9") || k === "p" || k === "x" || k === "u";
       if (isMarkKey && spMarksLocked) {
         e.preventDefault();
@@ -1935,6 +1942,12 @@ export default function App() {
                 label={`${t("settings.showFocusPoint")} (A)`}
                 active={settings.showFocusPoint}
                 onClick={() => updateSettings({ showFocusPoint: !settings.showFocusPoint })}
+              />
+              <IconButton
+                icon={Contrast}
+                label={`${t("histogram.clippingToggle")} (J)`}
+                active={settings.showClipping}
+                onClick={() => updateSettings({ showClipping: !settings.showClipping })}
               />
               {view === "loupe" && (
                 <IconButton
@@ -2332,6 +2345,8 @@ export default function App() {
                   marksVersion={marksVersion + rotVersion}
                   onContext={onContext}
                   showFocusPoint={settings.showFocusPoint}
+                  clipHighlights={settings.showClipping || clipHover === "highlights"}
+                  clipShadows={settings.showClipping || clipHover === "shadows"}
                   rotVersion={rotVersion}
                   panRef={navPanRef}
                   zoomRef={navZoomRef}
@@ -2388,6 +2403,8 @@ export default function App() {
                   onShown={onLoupeShown}
                   onContext={onContext}
                   showFocusPoint={settings.showFocusPoint}
+                  clipHighlights={settings.showClipping || clipHover === "highlights"}
+                  clipShadows={settings.showClipping || clipHover === "shadows"}
                   infoOverlay={settings.infoOverlay}
                   sp={sp && selected !== null ? (sp.records[selected] ?? null) : null}
                   rotVersion={rotVersion}
@@ -2537,6 +2554,9 @@ export default function App() {
             rotVersion={rotVersion}
             marksLocked={spMarksLocked}
             onMarksLocked={notifySpMarksLocked}
+            clippingEnabled={settings.showClipping}
+            onToggleClipping={() => updateSettings({ showClipping: !settings.showClipping })}
+            onHoverClipping={setClipHover}
             onOpenExifEditor={
               folder && targets(sel).length > 0
                 ? () => setExifDialog({ generation: folder.generation, indices: targets(sel) })

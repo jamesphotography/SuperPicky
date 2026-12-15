@@ -1239,5 +1239,18 @@
     "menuCompare": "Focus-compare this burst ({{count}} frames)",
     "menuKeepCover": "Keep cover, reject other {{count}} frames",
     "rejectedOthers": "Rejected {{count}} other frames in burst stack"
+  },
+  "histogram": {
+    "lumaShort": "L",
+    "toggleRgb": "Toggle RGB channels",
+    "toggleLuma": "Toggle Luminance (grayscale) histogram",
+    "toggleR": "Toggle Red channel",
+    "toggleG": "Toggle Green channel",
+    "toggleB": "Toggle Blue channel",
+    "clippingToggle": "Highlight / Shadow Clipping",
+    "shadowTip": "Shadow clipping {{pct}}% · Hover to preview / Click or J to toggle",
+    "shadowTipEmpty": "Shadow clipping warning · Hover to preview / Click or J to toggle",
+    "highlightTip": "Highlight clipping {{pct}}% · Hover to preview / Click or J to toggle",
+    "highlightTipEmpty": "Highlight clipping warning · Hover to preview / Click or J to toggle"
   }
 }

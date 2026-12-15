@@ -4,10 +4,12 @@ import { ExternalLink, Flag as FlagIcon, X } from "lucide-react";
 import clsx from "clsx";
 import { fileInfo, imageVersion, previewUrl, setPreviewWanted, setVisible, thumbUrl, type Entry, type FileInfo, type FocusInfo, type SuperPickyRecord } from "./api";
 import { FocusOverlay } from "./FocusOverlay";
+import { ClippingOverlay } from "./ClippingOverlay";
 import { prefetchFocus, useFocusPoint } from "./focus";
 import type { Mark } from "./marks";
 import type { InfoOverlayMode } from "./settings";
 import { anchorCenter, applyZoom, classifyWheel, wheelFactor } from "./wheelZoom";
+import { shortcutKey } from "./shortcutKey";
 import { ICON } from "./ui";
 
 /**
@@ -134,26 +136,27 @@ export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void, smartCenter?: () 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
+      const key = shortcutKey(e);
       const mod = e.metaKey || e.ctrlKey;
       if (mod && !e.altKey) {
-        if (e.key === "=" || e.key === "+") {
+        if (key === "=" || key === "+") {
           e.preventDefault();
           const target = stepZoom(ratioRef.current, 1);
           changeZoom(target, zoom === "fit" ? (smartRef.current?.() ?? { x: 0.5, y: 0.5 }) : undefined);
           return;
         }
-        if (e.key === "-" || e.key === "_") {
+        if (key === "-" || key === "_") {
           e.preventDefault();
           const target = stepZoom(ratioRef.current, -1);
           changeZoom(target, zoom === "fit" ? (smartRef.current?.() ?? { x: 0.5, y: 0.5 }) : undefined);
           return;
         }
-        if (e.key === "0") {
+        if (key === "0") {
           e.preventDefault();
           changeZoom("fit");
           return;
         }
-        if (e.key === "1") {
+        if (key === "1") {
           e.preventDefault();
           changeZoom(1, zoom === "fit" ? (smartRef.current?.() ?? { x: 0.5, y: 0.5 }) : undefined);
           return;
@@ -161,7 +164,7 @@ export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void, smartCenter?: () 
         return;
       }
       if (e.altKey) return;
-      if (e.key === "z" || e.key === "Z" || e.key === " ") {
+      if (key === "z" || key === " ") {
         e.preventDefault();
         if (zoom === "fit") {
           changeZoom("full", smartRef.current?.() ?? { x: 0.5, y: 0.5 });
@@ -202,10 +205,14 @@ interface ViewerProps {
   topRight?: ReactNode;
   /** Optional floating overlay at top-left (e.g. EXIF info HUD). */
   topLeft?: ReactNode;
+  /** Highlight (red) clipping overlay (J). */
+  clipHighlights?: boolean;
+  /** Shadow (blue) clipping overlay (J). */
+  clipShadows?: boolean;
 }
 
 /** One zoomable image filling its box. */
-export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, children, className, onContext, focus, onHoverImage, reportRatio = true, onViewport, topRight, topLeft }: ViewerProps) {
+export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, children, className, onContext, focus, onHoverImage, reportRatio = true, onViewport, topRight, topLeft, clipHighlights = false, clipShadows = false }: ViewerProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const dpr = window.devicePixelRatio || 1;
@@ -293,6 +300,8 @@ export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, child
                 onFullLoaded={live ? onFullLoaded : undefined}
                 onPaintable={live ? onPaintable : undefined}
                 focus={live ? focus : null}
+                clipHighlights={live && clipHighlights}
+                clipShadows={live && clipShadows}
                 onHoverImage={live ? onHoverImage : undefined}
                 onRatio={live && reportRatio ? z.reportRatio : undefined}
                 onViewport={live && reportRatio ? onViewport : undefined}
@@ -382,6 +391,8 @@ interface Props {
   onShown?: (idx: number) => void;
   onContext?: (idx: number, x: number, y: number) => void;
   showFocusPoint: boolean;
+  clipHighlights?: boolean;
+  clipShadows?: boolean;
   /** Bumped when an entry is rotated so Frame and focus point reload. */
   rotVersion?: number;
   /** Opens a video entry with the OS default player. */
@@ -624,7 +635,7 @@ function LoupeInfoHud({
   );
 }
 
-export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, onContext, showFocusPoint, rotVersion = 0, onOpenVideo, panRef, zoomRef, onViewport, floatingNav, infoOverlay = "off", sp = null }: Props) {
+export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, onContext, showFocusPoint, clipHighlights = false, clipShadows = false, rotVersion = 0, onOpenVideo, panRef, zoomRef, onViewport, floatingNav, infoOverlay = "off", sp = null }: Props) {
   const { t } = useTranslation();
   const idx = pos >= 0 ? items[pos] : null;
   const isVideo = idx !== null && !!entries[idx]?.isVideo;
@@ -742,6 +753,8 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
       onFullLoaded={onFullLoaded}
       onContext={onContext}
       focus={showFocusPoint ? focus : null}
+      clipHighlights={clipHighlights}
+      clipShadows={clipShadows}
       onHoverImage={(c) => {
         hoverRef.current = c;
       }}
@@ -795,13 +808,15 @@ interface FrameProps {
   /** The thumbnail, then the screen preview, is decoded and can paint. */
   onPaintable?: (level: "thumb" | "screen") => void;
   focus?: FocusInfo | null;
+  clipHighlights?: boolean;
+  clipShadows?: boolean;
   onHoverImage?: (c: Center | null) => void;
   onRatio?: (r: number) => void;
   onViewport?: (vp: ViewportRect) => void;
 }
 
 /** One image; remounted per entry so load state never leaks between frames. */
-function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCenter, onZoom, onScreenLoaded, onFullLoaded, onPaintable, focus, onHoverImage, onRatio, onViewport }: FrameProps) {
+function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCenter, onZoom, onScreenLoaded, onFullLoaded, onPaintable, focus, clipHighlights = false, clipShadows = false, onHoverImage, onRatio, onViewport }: FrameProps) {
   const { t } = useTranslation();
   /** Full-resolution size (upright), from the file header. */
   const [full, setFull] = useState<{ w: number; h: number } | null>(null);
@@ -1144,6 +1159,13 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
               });
             }}
             onError={() => retry("full")}
+          />
+        )}
+        {(clipHighlights || clipShadows) && (
+          <ClippingOverlay
+            src={screenOk ? previewUrl(generation, idx, size, attempt.screen) : thumbUrl(generation, idx, 0)}
+            highlights={clipHighlights}
+            shadows={clipShadows}
           />
         )}
         {focus && <FocusOverlay info={focus} width={W} height={H} />}
