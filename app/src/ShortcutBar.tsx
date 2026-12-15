@@ -66,6 +66,7 @@ const ITEMS: Record<View, Item[]> = {
     [["←", "→"], "flip", "items"],
     [["@click", "Z", "Space"], "zoom", "items"],
     [["F"], "fullscreen", "items"],
+    [["I"], "infoOverlay", "items"],
     [["A"], "focusPoint", "items"],
     [["@pinch", "@wheel"], "zoomFree", "items"],
     [["@drag", "@twoFinger"], "pan", "items"],

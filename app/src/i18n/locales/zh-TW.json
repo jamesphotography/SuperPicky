@@ -71,7 +71,12 @@
   },
   "loupe": {
     "fit": "符合視窗",
-    "loadingHd": "正在解碼高畫質原圖…"
+    "loadingHd": "正在解碼高畫質原圖…",
+    "infoOverlay": {
+      "off": "關閉",
+      "compact": "精簡",
+      "detail": "詳細"
+    }
   },
   "video": {
     "openExternal": "用系統播放器開啟"
@@ -245,6 +250,7 @@
     "sendTo": "傳送到編輯器",
     "editMeta": "編輯中繼資料",
     "focusPoint": "對焦點",
+    "infoOverlay": "參數浮層",
     "rotate": "旋轉",
     "rightClick": "右鍵",
     "menu": "選單",

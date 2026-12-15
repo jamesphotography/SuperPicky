@@ -72,7 +72,12 @@
   },
   "loupe": {
     "fit": "Fit",
-    "loadingHd": "Decoding full-res RAW…"
+    "loadingHd": "Decoding full-res RAW…",
+    "infoOverlay": {
+      "off": "Off",
+      "compact": "Compact",
+      "detail": "Detail"
+    }
   },
   "video": {
     "openExternal": "Open in system player"
@@ -254,6 +259,7 @@
     "sendTo": "Send to editor",
     "editMeta": "Edit metadata",
     "focusPoint": "Focus point",
+    "infoOverlay": "Info overlay",
     "rotate": "Rotate",
     "rightClick": "Right-click",
     "menu": "Menu",

@@ -2,10 +2,11 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { useTranslation } from "react-i18next";
 import { ExternalLink, Flag as FlagIcon, X } from "lucide-react";
 import clsx from "clsx";
-import { fileInfo, imageVersion, previewUrl, setPreviewWanted, setVisible, thumbUrl, type Entry, type FocusInfo } from "./api";
+import { fileInfo, imageVersion, previewUrl, setPreviewWanted, setVisible, thumbUrl, type Entry, type FileInfo, type FocusInfo, type SuperPickyRecord } from "./api";
 import { FocusOverlay } from "./FocusOverlay";
 import { prefetchFocus, useFocusPoint } from "./focus";
 import type { Mark } from "./marks";
+import type { InfoOverlayMode } from "./settings";
 import { anchorCenter, applyZoom, classifyWheel, wheelFactor } from "./wheelZoom";
 import { ICON } from "./ui";
 
@@ -199,10 +200,12 @@ interface ViewerProps {
   onViewport?: (vp: ViewportRect) => void;
   /** Optional floating overlay inside the viewer (e.g. floating navigator). */
   topRight?: ReactNode;
+  /** Optional floating overlay at top-left (e.g. EXIF info HUD). */
+  topLeft?: ReactNode;
 }
 
 /** One zoomable image filling its box. */
-export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, children, className, onContext, focus, onHoverImage, reportRatio = true, onViewport, topRight }: ViewerProps) {
+export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, children, className, onContext, focus, onHoverImage, reportRatio = true, onViewport, topRight, topLeft }: ViewerProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const dpr = window.devicePixelRatio || 1;
@@ -297,6 +300,7 @@ export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, child
             </div>
           );
         })}
+      {topLeft}
       {topRight}
       {children && (
         <div className="tabular pointer-events-none absolute bottom-2.5 left-2.5 flex max-w-[calc(100%-1.25rem)] items-center whitespace-nowrap gap-2 rounded-md bg-black/55 px-2.5 py-1 text-xs text-white/90">
@@ -388,9 +392,239 @@ interface Props {
   zoomRef?: React.MutableRefObject<((z: Zoom, c?: Center) => void) | null>;
   onViewport?: (vp: ViewportRect) => void;
   floatingNav?: ReactNode;
+  /** Top-left EXIF info HUD mode (cycled with I). */
+  infoOverlay?: InfoOverlayMode;
+  /** Optional SuperPicky record for the current photo (shown in info HUD when present). */
+  sp?: SuperPickyRecord | null;
 }
 
-export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, onContext, showFocusPoint, rotVersion = 0, onOpenVideo, panRef, zoomRef, onViewport, floatingNav }: Props) {
+const hudInfoCache = new Map<string, FileInfo>();
+const HUD_CACHE_MAX = 64;
+
+function formatHudBytes(bytes: number | null | undefined): string | null {
+  if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return null;
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+function formatHudEv(ev: number | null | undefined): string | null {
+  if (ev == null || !Number.isFinite(ev)) return null;
+  const r = Math.round(ev * 10) / 10;
+  if (r === 0) return null;
+  return `${r > 0 ? "+" : ""}${r.toFixed(1)} EV`;
+}
+
+function LoupeInfoHud({
+  generation,
+  idx,
+  entry,
+  mode,
+  sp,
+}: {
+  generation: number;
+  idx: number;
+  entry: Entry;
+  mode: Exclude<InfoOverlayMode, "off">;
+  sp?: SuperPickyRecord | null;
+}) {
+  const { t, i18n } = useTranslation();
+  const key = `${generation}-${idx}`;
+  const [info, setInfo] = useState<FileInfo | null>(() => hudInfoCache.get(key) ?? null);
+
+  useEffect(() => {
+    const cached = hudInfoCache.get(key);
+    if (cached) {
+      setInfo(cached);
+      return;
+    }
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void fileInfo(generation, idx)
+        .then((res) => {
+          if (hudInfoCache.size >= HUD_CACHE_MAX) {
+            const first = hudInfoCache.keys().next().value;
+            if (first !== undefined) hudInfoCache.delete(first);
+          }
+          hudInfoCache.set(key, res);
+          if (live) setInfo(res);
+        })
+        .catch(() => {});
+    }, 40);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [generation, idx, key]);
+
+  const name = fileName(entry);
+  const sizeText = formatHudBytes(info?.fileSize ?? entry.size);
+  const formatText = [entry.ext, ...entry.sidecars].map((e) => e.toUpperCase()).join(" + ");
+  const dimsText =
+    info?.width && info?.height
+      ? `${info.width}×${info.height} (${((info.width * info.height) / 1_000_000).toFixed(1)} MP)`
+      : null;
+
+  const evText = formatHudEv(info?.exposureBias);
+  const focalText = info?.focalLength
+    ? (() => {
+        const fl = Math.round(info.focalLength);
+        return info.focal35mm && info.focal35mm !== fl
+          ? `${fl} mm (${t("info.eq35", { mm: info.focal35mm })})`
+          : `${fl} mm`;
+      })()
+    : null;
+
+  const expParts = [
+    info?.exposure && `${info.exposure} s`,
+    info?.fNumber && `f/${+info.fNumber.toFixed(1)}`,
+    info?.iso && `ISO ${info.iso}`,
+    evText,
+  ].filter(Boolean);
+
+  const camera = [
+    info?.make && !info.model?.startsWith(info.make.split(" ")[0]) ? info.make.split(" ")[0] : null,
+    info?.model,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const species = sp
+    ? (i18n.language === "en" ? sp.speciesEn || sp.speciesCn : sp.speciesCn || sp.speciesEn)
+    : null;
+
+  const expProgramMap: Record<number, string> = {
+    1: t("info.expProg.manual"),
+    2: t("info.expProg.program"),
+    3: t("info.expProg.aperture"),
+    4: t("info.expProg.shutter"),
+    5: t("info.expProg.creative"),
+    6: t("info.expProg.action"),
+    7: t("info.expProg.portrait"),
+    8: t("info.expProg.landscape"),
+  };
+  const meteringMap: Record<number, string> = {
+    1: t("info.metering.average"),
+    2: t("info.metering.center"),
+    3: t("info.metering.spot"),
+    4: t("info.metering.multiSpot"),
+    5: t("info.metering.pattern"),
+    6: t("info.metering.partial"),
+  };
+  const modeText = [
+    info?.exposureProgram != null ? expProgramMap[info.exposureProgram] : null,
+    info?.meteringMode != null ? meteringMap[info.meteringMode] : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const dot = <span className="text-white/35">·</span>;
+
+  return (
+    <div className="tabular pointer-events-none absolute top-3 left-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-col gap-1 rounded-lg bg-black/65 px-3.5 py-2 text-base leading-snug text-white/95 backdrop-blur-sm">
+      {mode === "compact" ? (
+        <div className="flex items-center gap-2 whitespace-nowrap truncate">
+          <span className="font-semibold text-white">{name}</span>
+          {expParts.length > 0 && (
+            <>
+              {dot}
+              <span>{expParts.join(" · ")}</span>
+            </>
+          )}
+          {focalText && (
+            <>
+              {dot}
+              <span className="text-white/85">{focalText}</span>
+            </>
+          )}
+          {dimsText && (
+            <>
+              {dot}
+              <span className="text-white/75">{dimsText}</span>
+            </>
+          )}
+          {sizeText && (
+            <>
+              {dot}
+              <span className="text-white/75">{sizeText}</span>
+            </>
+          )}
+          {species && (
+            <>
+              {dot}
+              <span className="font-medium text-star">{species}</span>
+            </>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="flex items-center gap-2 whitespace-nowrap truncate">
+            <span className="font-semibold text-white">{name}</span>
+            {dimsText && (
+              <>
+                {dot}
+                <span className="text-white/85">{dimsText}</span>
+              </>
+            )}
+            {sizeText && (
+              <>
+                {dot}
+                <span className="text-white/85">{sizeText}</span>
+              </>
+            )}
+            {dot}
+            <span className="text-white/65">{formatText}</span>
+            {info?.taken && (
+              <>
+                {dot}
+                <span className="text-white/75">{info.taken}</span>
+              </>
+            )}
+          </div>
+          <div className="flex items-center gap-2 whitespace-nowrap truncate text-sm text-white/85">
+            {camera && <span className="text-white/90">{camera}</span>}
+            {info?.lens && (
+              <>
+                {camera && dot}
+                <span>{info.lens}</span>
+              </>
+            )}
+            {focalText && (
+              <>
+                {(camera || info?.lens) && dot}
+                <span className="text-white">{focalText}</span>
+              </>
+            )}
+            {expParts.length > 0 && (
+              <>
+                {(camera || info?.lens || focalText) && dot}
+                <span className="text-white">{expParts.join(" · ")}</span>
+              </>
+            )}
+            {modeText && (
+              <>
+                {dot}
+                <span className="text-white/70">{modeText}</span>
+              </>
+            )}
+            {species && (
+              <>
+                {dot}
+                <span className="font-medium text-star">
+                  {species}
+                  {sp?.isFlying ? ` · ${t("sp.flying")}` : ""}
+                </span>
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, onContext, showFocusPoint, rotVersion = 0, onOpenVideo, panRef, zoomRef, onViewport, floatingNav, infoOverlay = "off", sp = null }: Props) {
   const { t } = useTranslation();
   const idx = pos >= 0 ? items[pos] : null;
   const isVideo = idx !== null && !!entries[idx]?.isVideo;
@@ -512,6 +746,17 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
         hoverRef.current = c;
       }}
       onViewport={onViewport}
+      topLeft={
+        infoOverlay !== "off" ? (
+          <LoupeInfoHud
+            generation={generation}
+            idx={idx}
+            entry={entries[idx]}
+            mode={infoOverlay}
+            sp={sp}
+          />
+        ) : null
+      }
       topRight={floatingNav}
     >
       <span className="min-w-0 truncate">{fileName(entries[idx])}</span>

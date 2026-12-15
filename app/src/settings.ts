@@ -5,6 +5,11 @@ export type Theme = "dark" | "grey";
 export type UiSize = "standard" | "large" | "xlarge";
 export const UI_SCALE: Record<UiSize, number> = { standard: 1, large: 1.125, xlarge: 1.25 };
 export type StagingMode = "auto" | "always" | "never";
+export type InfoOverlayMode = "off" | "compact" | "detail";
+
+export function cycleInfoOverlay(mode: InfoOverlayMode): InfoOverlayMode {
+  return mode === "off" ? "compact" : mode === "compact" ? "detail" : "off";
+}
 
 export interface Settings {
   theme: Theme;
@@ -28,6 +33,8 @@ export interface Settings {
   showFocusPoint: boolean;
   /** Show the bird's-eye navigator (docked in the left panel or floating when zoomed). */
   showNavigator: boolean;
+  /** EXIF info HUD overlay in single-photo (Loupe) view, cycled with I. */
+  infoOverlay: InfoOverlayMode;
   /** null = first launch, populated from editorDefaults() once and persisted. */
   editors: Editor[] | null;
   /** null = defaultStagingDir() (~/Pictures/Birdsville). */
@@ -61,6 +68,7 @@ const DEFAULTS: Settings = {
   thumbCacheMaxDays: 90,
   showFocusPoint: true,
   showNavigator: true,
+  infoOverlay: "off",
   editors: null,
   stagingDir: null,
   stagingMode: "auto",

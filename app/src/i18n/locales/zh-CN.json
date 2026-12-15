@@ -71,7 +71,12 @@
   },
   "loupe": {
     "fit": "适合窗口",
-    "loadingHd": "正在解码高清原图…"
+    "loadingHd": "正在解码高清原图…",
+    "infoOverlay": {
+      "off": "关闭",
+      "compact": "精简",
+      "detail": "详细"
+    }
   },
   "video": {
     "openExternal": "用系统播放器打开"
@@ -245,6 +250,7 @@
     "sendTo": "发送到编辑器",
     "editMeta": "编辑元数据",
     "focusPoint": "对焦点",
+    "infoOverlay": "参数浮层",
     "rotate": "旋转",
     "rightClick": "右键",
     "menu": "菜单",

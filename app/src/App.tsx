@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Bird, Columns2, Compass, Copy, Crosshair, Download, FolderOpen, History, House, Inbox, LayoutGrid, Maximize2, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Sparkles, Square, Tag, X } from "lucide-react";
+import { Bird, Columns2, Compass, Copy, Crosshair, Download, FolderOpen, History, House, Inbox, Info, LayoutGrid, Maximize2, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Sparkles, Square, Tag, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
 import {
@@ -51,7 +51,7 @@ import {
 import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
 import { exitFocus, inFocus, initialLayout, toggleFocus, togglePane, toggleSides } from "./panelLayout";
-import { getSettings, overrideSettingsForSession, updateSettings, useSettings, type Theme, type UiSize } from "./settings";
+import { cycleInfoOverlay, getSettings, overrideSettingsForSession, updateSettings, useSettings, type Theme, type UiSize } from "./settings";
 import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, resetMarks, setMarksErrorHandler, toggleLabel, updateMark, useMarksVersion } from "./marks";
 import { Button, ErrorBanner, IconButton, Popover, SegmentedControl, Switch, ICON } from "./ui";
 import { Workspace } from "./Workspace";
@@ -1463,6 +1463,11 @@ export default function App() {
         updateSettings({ showFocusPoint: !getSettings().showFocusPoint });
         return;
       }
+      if (key === "i" && view === "loupe") {
+        e.preventDefault();
+        updateSettings({ infoOverlay: cycleInfoOverlay(getSettings().infoOverlay) });
+        return;
+      }
       if (key === "enter" && view === "grid") {
         e.preventDefault();
         const idx = selected ?? items[0];
@@ -1645,6 +1650,14 @@ export default function App() {
                 active={settings.showFocusPoint}
                 onClick={() => updateSettings({ showFocusPoint: !settings.showFocusPoint })}
               />
+              {view === "loupe" && (
+                <IconButton
+                  icon={Info}
+                  label={`${t("keys.infoOverlay")} (I · ${t(`loupe.infoOverlay.${settings.infoOverlay}`)})`}
+                  active={settings.infoOverlay !== "off"}
+                  onClick={() => updateSettings({ infoOverlay: cycleInfoOverlay(getSettings().infoOverlay) })}
+                />
+              )}
               <IconButton
                 icon={Compass}
                 label={t("settings.showNavigator")}
@@ -2046,6 +2059,8 @@ export default function App() {
                   onShown={onLoupeShown}
                   onContext={onContext}
                   showFocusPoint={settings.showFocusPoint}
+                  infoOverlay={settings.infoOverlay}
+                  sp={sp && selected !== null ? (sp.records[selected] ?? null) : null}
                   rotVersion={rotVersion}
                   onOpenVideo={openVideoExternal}
                   panRef={navPanRef}
