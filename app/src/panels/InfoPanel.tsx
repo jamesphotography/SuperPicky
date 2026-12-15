@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Copy, Crown, Feather, Flag as FlagIcon, MapPin, Sparkles, X } from "lucide-react";
 import clsx from "clsx";
-import { fileInfo, imageVersion, openInMaps, thumbUrl, type AestheticsRecord, type Entry, type FileInfo, type SuperPickyRecord } from "../api";
+import { fileInfo, openInMaps, thumbUrl, type AestheticsRecord, type Entry, type FileInfo, type SuperPickyRecord } from "../api";
 import { LABELS, toggleLabel, updateMark, type Mark } from "../marks";
 import { ICON } from "../ui";
 
@@ -21,7 +21,7 @@ interface Props {
 /** Wait this long after the selection settles before reading EXIF. */
 const INFO_DELAY_MS = 60;
 
-export function InfoPanel({ generation, idx, entry, mark, sp, aesthetics, rotVersion = 0, marksLocked = false, onMarksLocked }: Props) {
+export function InfoPanel({ generation, idx, entry, mark, sp, aesthetics, rotVersion: _rotVersion = 0, marksLocked = false, onMarksLocked }: Props) {
   const { t, i18n } = useTranslation();
   const [info, setInfo] = useState<FileInfo | null>(null);
   const [gpsCopied, setGpsCopied] = useState(false);
@@ -84,15 +84,6 @@ export function InfoPanel({ generation, idx, entry, mark, sp, aesthetics, rotVer
 
   return (
     <div className="flex h-full flex-col gap-3 overflow-y-auto p-3">
-      <div className="flex aspect-[3/2] items-center justify-center overflow-hidden rounded-md bg-bg-primary">
-        <img
-          key={`${generation}-${idx}-${rotVersion}-${imageVersion(generation, idx)}`}
-          src={thumbUrl(generation, idx, 0)}
-          alt=""
-          draggable={false}
-          className="max-h-full max-w-full object-contain"
-        />
-      </div>
       {!entry.isVideo && <Histogram src={thumbUrl(generation, idx, 0)} />}
 
       <div className="min-w-0">

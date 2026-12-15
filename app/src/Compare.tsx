@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import clsx from "clsx";
 import { previewUrl, setPreviewWanted, setVisible, type Entry, type FocusInfo } from "./api";
-import { MarkBadges, Viewer, ZoomControls, fileName, useZoom, warm, type Center, type Zoom } from "./Loupe";
+import { MarkBadges, Viewer, ZoomControls, fileName, useZoom, warm, type Center, type ViewportRect, type Zoom } from "./Loupe";
 import { prefetchFocus, useFocusPoint } from "./focus";
 import { getMark } from "./marks";
 
@@ -35,9 +35,13 @@ interface Props {
   onContext?: (idx: number, x: number, y: number) => void;
   showFocusPoint: boolean;
   rotVersion?: number;
+  panRef?: React.MutableRefObject<((c: Center) => void) | null>;
+  zoomRef?: React.MutableRefObject<((z: Zoom, c?: Center) => void) | null>;
+  onViewport?: (vp: ViewportRect) => void;
+  floatingNav?: ReactNode;
 }
 
-export function Compare({ generation, entries, items, pair, active, onActivate, zoom, onZoom, ownsThumbRange, onContext, showFocusPoint, rotVersion = 0 }: Props) {
+export function Compare({ generation, entries, items, pair, active, onActivate, zoom, onZoom, ownsThumbRange, onContext, showFocusPoint, rotVersion = 0, panRef, zoomRef, onViewport, floatingNav }: Props) {
   const { t } = useTranslation();
   const [a, b] = pair;
   const focusA = useFocusPoint(generation, a, showFocusPoint, rotVersion);
@@ -50,6 +54,14 @@ export function Compare({ generation, entries, items, pair, active, onActivate, 
     if (f) return { x: f.x, y: f.y };
     return hoverRef.current ?? { x: 0.5, y: 0.5 };
   });
+  useEffect(() => {
+    if (panRef) panRef.current = z.setCenter;
+    if (zoomRef) zoomRef.current = (nz, c) => z.changeZoom(nz, c);
+    return () => {
+      if (panRef) panRef.current = null;
+      if (zoomRef) zoomRef.current = null;
+    };
+  }, [panRef, zoomRef, z.setCenter, z.changeZoom]);
 
   // The candidate is what moves: prefetch around it (skipping videos).
   const neighbours = useCallback(() => {
@@ -92,6 +104,8 @@ export function Compare({ generation, entries, items, pair, active, onActivate, 
             hoverRef.current = c;
           }}
           reportRatio={side === active}
+          onViewport={side === active ? onViewport : undefined}
+          topRight={side === 1 ? floatingNav : undefined}
         >
           <span className={clsx("shrink-0", side === active ? "font-semibold text-white" : "text-white/60")}>
             {side === 0 ? t("compare.select") : t("compare.candidate")}

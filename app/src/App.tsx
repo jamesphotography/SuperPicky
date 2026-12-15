@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Bird, Columns2, Copy, Crosshair, Download, FolderOpen, History, House, Inbox, LayoutGrid, Maximize2, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Sparkles, Square, X } from "lucide-react";
+import { Bird, Columns2, Compass, Copy, Crosshair, Download, FolderOpen, History, House, Inbox, LayoutGrid, Maximize2, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Sparkles, Square, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
 import {
@@ -69,7 +69,8 @@ import {
   type SpFilter,
 } from "./panels/GridPanel";
 import { InfoPanel } from "./panels/InfoPanel";
-import { Loupe, type Zoom } from "./Loupe";
+import { FULL_VIEWPORT, Loupe, type Center, type ViewportRect, type Zoom } from "./Loupe";
+import { Navigator } from "./Navigator";
 import { Filmstrip } from "./Filmstrip";
 import { Compare, type Side } from "./Compare";
 import { ShortcutBar } from "./ShortcutBar";
@@ -149,6 +150,27 @@ export default function App() {
   /** False when BV_PANELS set the layout for screenshots: don't save it. */
   const savePanels = useRef(true);
   const [view, setView] = useState<"grid" | "loupe" | "compare">("grid");
+  const [navViewport, setNavViewport] = useState<ViewportRect>(FULL_VIEWPORT);
+  const navPanRef = useRef<((c: Center) => void) | null>(null);
+  const navZoomRef = useRef<((z: Zoom, c?: Center) => void) | null>(null);
+  const handleNavViewport = useCallback((vp: ViewportRect) => {
+    setNavViewport((prev) =>
+      prev.canPan === vp.canPan &&
+      Math.abs(prev.x - vp.x) < 0.001 &&
+      Math.abs(prev.y - vp.y) < 0.001 &&
+      Math.abs(prev.w - vp.w) < 0.001 &&
+      Math.abs(prev.h - vp.h) < 0.001
+        ? prev
+        : vp,
+    );
+  }, []);
+  const handleNavPan = useCallback((c: Center) => {
+    navPanRef.current?.(c);
+  }, []);
+  const handleNavZoom = useCallback((nz: Zoom, c?: Center) => {
+    if (navZoomRef.current) navZoomRef.current(nz, c);
+    else setZoom(nz);
+  }, []);
   /** True immersive system-fullscreen photo viewing (`F` key, Lightroom-style). */
   const [fullscreen, setFullscreen] = useState(false);
   const fullscreenRef = useRef(false);
@@ -1609,6 +1631,12 @@ export default function App() {
                 onClick={() => updateSettings({ showFocusPoint: !settings.showFocusPoint })}
               />
               <IconButton
+                icon={Compass}
+                label={t("settings.showNavigator")}
+                active={settings.showNavigator}
+                onClick={() => updateSettings({ showNavigator: !settings.showNavigator })}
+              />
+              <IconButton
                 icon={Maximize2}
                 label={`${t("keys.fullscreen")} (F)`}
                 active={fullscreen}
@@ -1751,6 +1779,11 @@ export default function App() {
                 checked={settings.showFocusPoint}
                 onChange={(showFocusPoint) => updateSettings({ showFocusPoint })}
                 label={t("settings.showFocusPoint")}
+              />
+              <Switch
+                checked={settings.showNavigator}
+                onChange={(showNavigator) => updateSettings({ showNavigator })}
+                label={t("settings.showNavigator")}
               />
               <Switch
                 checked={settings.shortcutBar}
@@ -1896,6 +1929,26 @@ export default function App() {
             }}
             onDropPhotos={(indices, dest, mode) => void runMoveOrCopy(mode, indices, dest, "rename")}
             onRunSuperPicky={openSuperPickyFor}
+            topSlot={
+              settings.showNavigator &&
+              folder &&
+              !home &&
+              view !== "grid" &&
+              selected !== null &&
+              !folder.entries[selected]?.isVideo ? (
+                <Navigator
+                  variant="docked"
+                  generation={folder.generation}
+                  idx={selected}
+                  rotVersion={rotVersion}
+                  viewport={navViewport}
+                  zoom={zoom}
+                  onPan={handleNavPan}
+                  onZoom={handleNavZoom}
+                  onClose={() => updateSettings({ showNavigator: false })}
+                />
+              ) : null
+            }
             onRunAesthetics={openAestheticsFor}
           />
         }
@@ -1919,6 +1972,27 @@ export default function App() {
                   onContext={onContext}
                   showFocusPoint={settings.showFocusPoint}
                   rotVersion={rotVersion}
+                  panRef={navPanRef}
+                  zoomRef={navZoomRef}
+                  onViewport={handleNavViewport}
+                  floatingNav={
+                    settings.showNavigator &&
+                    (fullscreen || !layout.left) &&
+                    navViewport.canPan &&
+                    selected !== null &&
+                    !folder.entries[selected]?.isVideo ? (
+                      <Navigator
+                        variant="floating"
+                        generation={folder.generation}
+                        idx={selected}
+                        rotVersion={rotVersion}
+                        viewport={navViewport}
+                        onPan={handleNavPan}
+                        onZoom={handleNavZoom}
+                        onClose={() => updateSettings({ showNavigator: false })}
+                      />
+                    ) : null
+                  }
                 />
               </div>
               {!fullscreen && layout.filmstrip && (
@@ -1951,6 +2025,27 @@ export default function App() {
                   showFocusPoint={settings.showFocusPoint}
                   rotVersion={rotVersion}
                   onOpenVideo={openVideoExternal}
+                  panRef={navPanRef}
+                  zoomRef={navZoomRef}
+                  onViewport={handleNavViewport}
+                  floatingNav={
+                    settings.showNavigator &&
+                    (fullscreen || !layout.left) &&
+                    navViewport.canPan &&
+                    selected !== null &&
+                    !folder.entries[selected]?.isVideo ? (
+                      <Navigator
+                        variant="floating"
+                        generation={folder.generation}
+                        idx={selected}
+                        rotVersion={rotVersion}
+                        viewport={navViewport}
+                        onPan={handleNavPan}
+                        onZoom={handleNavZoom}
+                        onClose={() => updateSettings({ showNavigator: false })}
+                      />
+                    ) : null
+                  }
                 />
               </div>
               {!fullscreen && layout.filmstrip && (

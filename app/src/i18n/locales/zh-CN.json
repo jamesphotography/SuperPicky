@@ -26,6 +26,7 @@
     "showHidden": "显示隐藏文件夹",
     "shortcutBar": "底部显示快捷键",
     "showToolbarLabels": "工具栏图标下显示文字",
+    "showNavigator": "显示鹰眼导航器",
     "driveSpeed": "测量磁盘速度",
     "thumbCache": "缩略图缓存",
     "thumbCacheClear": "清空",
@@ -63,6 +64,10 @@
     "saveFailed": "保存标记失败：{{detail}}",
     "copy": "复制",
     "copied": "已复制"
+  },
+  "navigator": {
+    "title": "导航器",
+    "close": "关闭鹰眼导航器"
   },
   "loupe": {
     "fit": "适合窗口",

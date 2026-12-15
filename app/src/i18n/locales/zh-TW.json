@@ -26,6 +26,7 @@
     "showHidden": "顯示隱藏資料夾",
     "shortcutBar": "底部顯示快速鍵",
     "showToolbarLabels": "工具列圖示下顯示文字",
+    "showNavigator": "顯示鷹眼導覽器",
     "driveSpeed": "測量磁碟速度",
     "thumbCache": "縮圖快取",
     "thumbCacheClear": "清空",
@@ -63,6 +64,10 @@
     "saveFailed": "儲存標記失敗：{{detail}}",
     "copy": "複製",
     "copied": "已複製"
+  },
+  "navigator": {
+    "title": "導覽器",
+    "close": "關閉鷹眼導覽器"
   },
   "loupe": {
     "fit": "符合視窗",

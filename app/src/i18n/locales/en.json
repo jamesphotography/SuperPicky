@@ -27,6 +27,7 @@
     "showHidden": "Show hidden folders",
     "shortcutBar": "Show shortcuts at the bottom",
     "showToolbarLabels": "Show labels under toolbar icons",
+    "showNavigator": "Show navigator minimap",
     "driveSpeed": "Measure drive speed",
     "thumbCache": "Thumbnail cache",
     "thumbCacheClear": "Clear",
@@ -64,6 +65,10 @@
     "saveFailed": "Could not save marks: {{detail}}",
     "copy": "Copy",
     "copied": "Copied"
+  },
+  "navigator": {
+    "title": "Navigator",
+    "close": "Hide navigator"
   },
   "loupe": {
     "fit": "Fit",

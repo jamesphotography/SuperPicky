@@ -26,6 +26,8 @@ export interface Settings {
   thumbCacheMaxDays: number | null;
   /** Overlay camera AF focus point in loupe and compare views (F). */
   showFocusPoint: boolean;
+  /** Show the bird's-eye navigator (docked in the left panel or floating when zoomed). */
+  showNavigator: boolean;
   /** null = first launch, populated from editorDefaults() once and persisted. */
   editors: Editor[] | null;
   /** null = defaultStagingDir() (~/Pictures/Birdsville). */
@@ -58,6 +60,7 @@ const DEFAULTS: Settings = {
   driveSpeed: true,
   thumbCacheMaxDays: 90,
   showFocusPoint: true,
+  showNavigator: true,
   editors: null,
   stagingDir: null,
   stagingMode: "auto",

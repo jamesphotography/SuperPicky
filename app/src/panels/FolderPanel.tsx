@@ -139,6 +139,8 @@ interface Props {
   onDropPhotos?: (indices: number[], dest: string, mode: "move" | "copy") => void;
   onRunSuperPicky?: (path: string) => void;
   onRunAesthetics?: (path: string) => void;
+  /** Optional widget docked at the very top (e.g. Lightroom-style Navigator). */
+  topSlot?: React.ReactNode;
 }
 
 type FolderDialog =
@@ -176,6 +178,7 @@ export function FolderPanel({
   onDropPhotos,
   onRunSuperPicky,
   onRunAesthetics,
+  topSlot,
 }: Props) {
   const { t } = useTranslation();
   const [roots, setRoots] = useState<FolderNode[]>([]);
@@ -752,6 +755,7 @@ export function FolderPanel({
 
   return (
     <div className="flex h-full flex-col">
+      {topSlot && <div className="shrink-0 px-2.5 pt-2.5">{topSlot}</div>}
       {visibleFavorites.length > 0 && (
         <div className="shrink-0 border-b border-border-color pb-1.5">
           <div className="px-3 pt-2.5 pb-1 text-xs font-semibold tracking-wide text-text-tertiary">

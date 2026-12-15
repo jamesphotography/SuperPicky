@@ -25,6 +25,17 @@ import { ICON } from "./ui";
 
 export type Zoom = "fit" | "full" | number;
 
+/** Normalized `[0, 1]` visible slice of the image, for the bird's-eye navigator. */
+export interface ViewportRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  canPan: boolean;
+}
+
+export const FULL_VIEWPORT: ViewportRect = Object.freeze({ x: 0, y: 0, w: 1, h: 1, canPan: false });
+
 /** Explicit zoom steps (relative to 1:1 physical pixels): 25% .. 300%. */
 export const ZOOM_STEPS = [0.25, 0.5, 1, 1.5, 2, 3] as const;
 
@@ -184,10 +195,14 @@ interface ViewerProps {
   onHoverImage?: (c: Center | null) => void;
   /** Whether this Viewer reports its effective zoom ratio to `z` (default true). */
   reportRatio?: boolean;
+  /** Reports the normalized visible viewport rect (for the bird's-eye navigator). */
+  onViewport?: (vp: ViewportRect) => void;
+  /** Optional floating overlay inside the viewer (e.g. floating navigator). */
+  topRight?: ReactNode;
 }
 
 /** One zoomable image filling its box. */
-export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, children, className, onContext, focus, onHoverImage, reportRatio = true }: ViewerProps) {
+export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, children, className, onContext, focus, onHoverImage, reportRatio = true, onViewport, topRight }: ViewerProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const dpr = window.devicePixelRatio || 1;
@@ -277,10 +292,12 @@ export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, child
                 focus={live ? focus : null}
                 onHoverImage={live ? onHoverImage : undefined}
                 onRatio={live && reportRatio ? z.reportRatio : undefined}
+                onViewport={live && reportRatio ? onViewport : undefined}
               />
             </div>
           );
         })}
+      {topRight}
       {children && (
         <div className="tabular pointer-events-none absolute bottom-2.5 left-2.5 flex max-w-[calc(100%-1.25rem)] items-center whitespace-nowrap gap-2 rounded-md bg-black/55 px-2.5 py-1 text-xs text-white/90">
           {children}
@@ -365,9 +382,15 @@ interface Props {
   rotVersion?: number;
   /** Opens a video entry with the OS default player. */
   onOpenVideo?: (idx: number) => void;
+  /** Exposes `setCenter` so an external Navigator can pan this viewer directly. */
+  panRef?: React.MutableRefObject<((c: Center) => void) | null>;
+  /** Exposes `changeZoom` so an external Navigator can jump zoom presets. */
+  zoomRef?: React.MutableRefObject<((z: Zoom, c?: Center) => void) | null>;
+  onViewport?: (vp: ViewportRect) => void;
+  floatingNav?: ReactNode;
 }
 
-export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, onContext, showFocusPoint, rotVersion = 0, onOpenVideo }: Props) {
+export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, onContext, showFocusPoint, rotVersion = 0, onOpenVideo, panRef, zoomRef, onViewport, floatingNav }: Props) {
   const { t } = useTranslation();
   const idx = pos >= 0 ? items[pos] : null;
   const isVideo = idx !== null && !!entries[idx]?.isVideo;
@@ -380,6 +403,14 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
     if (f) return { x: f.x, y: f.y };
     return hoverRef.current ?? { x: 0.5, y: 0.5 };
   });
+  useEffect(() => {
+    if (panRef) panRef.current = z.setCenter;
+    if (zoomRef) zoomRef.current = (nz, c) => z.changeZoom(nz, c);
+    return () => {
+      if (panRef) panRef.current = null;
+      if (zoomRef) zoomRef.current = null;
+    };
+  }, [panRef, zoomRef, z.setCenter, z.changeZoom]);
 
   // Tell the preview pool what we want (the filmstrip keeps the thumbnail
   // pool's range, neighbours included), then warm the neighbours.
@@ -480,6 +511,8 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
       onHoverImage={(c) => {
         hoverRef.current = c;
       }}
+      onViewport={onViewport}
+      topRight={floatingNav}
     >
       <span className="min-w-0 truncate">{fileName(entries[idx])}</span>
       {entries[idx].hasDop && (
@@ -519,10 +552,11 @@ interface FrameProps {
   focus?: FocusInfo | null;
   onHoverImage?: (c: Center | null) => void;
   onRatio?: (r: number) => void;
+  onViewport?: (vp: ViewportRect) => void;
 }
 
 /** One image; remounted per entry so load state never leaks between frames. */
-function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCenter, onZoom, onScreenLoaded, onFullLoaded, onPaintable, focus, onHoverImage, onRatio }: FrameProps) {
+function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCenter, onZoom, onScreenLoaded, onFullLoaded, onPaintable, focus, onHoverImage, onRatio, onViewport }: FrameProps) {
   const { t } = useTranslation();
   /** Full-resolution size (upright), from the file header. */
   const [full, setFull] = useState<{ w: number; h: number } | null>(null);
@@ -633,6 +667,40 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
   useEffect(() => {
     if (computedRatio !== null) onRatio?.(computedRatio);
   }, [onRatio, computedRatio]);
+
+  const computedViewport: ViewportRect | null = (() => {
+    if (!dims || box.w <= 0 || box.h <= 0) return null;
+    const fs = Math.min(box.w / dims.w, box.h / dims.h);
+    const sfs = Math.max(oneToOneScale, fs * 2);
+    const sc = zoom === "fit" ? fs : zoom === "full" ? sfs : Math.max(fs, zoom * oneToOneScale);
+    const canP = dims.w * sc > box.w + 1 || dims.h * sc > box.h + 1;
+    if (!canP) return FULL_VIEWPORT;
+    const vw = Math.min(1, box.w / (dims.w * sc));
+    const vh = Math.min(1, box.h / (dims.h * sc));
+    const cax = (c: number, view: number, sz: number) => {
+      const half = view / (2 * sz * sc);
+      return half >= 0.5 ? 0.5 : Math.min(1 - half, Math.max(half, c));
+    };
+    const cx0 = cax(center.x, box.w, dims.w);
+    const cy0 = cax(center.y, box.h, dims.h);
+    return {
+      x: Math.max(0, Math.min(1 - vw, cx0 - vw / 2)),
+      y: Math.max(0, Math.min(1 - vh, cy0 - vh / 2)),
+      w: vw,
+      h: vh,
+      canPan: true,
+    };
+  })();
+  useEffect(() => {
+    if (computedViewport) onViewport?.(computedViewport);
+  }, [
+    onViewport,
+    computedViewport?.x,
+    computedViewport?.y,
+    computedViewport?.w,
+    computedViewport?.h,
+    computedViewport?.canPan,
+  ]);
 
   if (!dims) {
     // Nothing known yet: load the thumbnail invisibly to learn the aspect.
