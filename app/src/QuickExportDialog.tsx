@@ -2,11 +2,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
 import {
+  ArrowLeftRight,
   Check,
+  ChevronLeft,
+  ChevronRight,
+  Crop,
   FolderOpen,
   ImageDown,
   Pencil,
   Plus,
+  RotateCcw,
   ShieldCheck,
   Trash2,
   Type,
@@ -50,12 +55,26 @@ import {
   type WatermarkFont,
   type WatermarkPreset,
 } from "./export/watermarks";
+import {
+  ASPECT_RATIO_PRESETS,
+  IDENTITY_CROP,
+  MAX_STRAIGHTEN_DEG,
+  clampStraightenDeg,
+  croppedDimensions,
+  fitRectToAspect,
+  inscribedScale,
+  isIdentityCrop,
+  resolveAspectRatio,
+  type AspectRatioId,
+  type CropSpec,
+} from "./export/cropMath";
+import { CropOverlay } from "./export/CropOverlay";
 import { DialogShell } from "./FileOpsDialogs";
 import { useEscape } from "./metadata/shared";
 import { Button, ICON } from "./ui";
 
 const FIELD_CLS =
-  "rounded-lg border border-border-color bg-bg-primary px-3 py-1.5 text-sm text-text-primary placeholder:text-text-tertiary focus:border-accent focus:outline-none";
+  "rounded-md border border-border-color bg-bg-primary px-2.5 py-1.5 text-sm text-text-primary placeholder:text-text-tertiary focus:border-accent focus:outline-none";
 
 const NINE_GRID: WatermarkPosition[] = [
   "topLeft",
@@ -101,7 +120,15 @@ export function QuickExportDialog({
   const [prefs, setPrefs] = useState<QuickExportPrefs>(loadQuickExportPrefs);
   const [editingWm, setEditingWm] = useState(false);
 
+  const [previewPos, setPreviewPos] = useState(0);
+  const [crops, setCrops] = useState<Record<number, CropSpec>>({});
+  const [cropOpen, setCropOpen] = useState(false);
+  const [aspectId, setAspectId] = useState<AspectRatioId>("original");
+  const [aspectFlipped, setAspectFlipped] = useState(false);
+  const [straightening, setStraightening] = useState(false);
+
   const [sampleInfo, setSampleInfo] = useState<FileInfo | null>(null);
+  const [sampleNatural, setSampleNatural] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [systemFonts, setSystemFonts] = useState<string[]>([]);
   const [fontDropdownOpen, setFontDropdownOpen] = useState(false);
   const [running, setRunning] = useState(false);
@@ -111,7 +138,18 @@ export function QuickExportDialog({
 
   const wmTextRef = useRef<HTMLTextAreaElement>(null);
   const previewImgRef = useRef<HTMLImageElement>(null);
+  const splitRef = useRef<HTMLDivElement>(null);
   const [previewBox, setPreviewBox] = useState({ w: 0, h: 0 });
+  const [leftPct, setLeftPct] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem("bv.quickExportSplit"));
+      if (Number.isFinite(saved) && saved >= 24 && saved <= 58) return saved;
+    } catch {
+      // ignore
+    }
+    return 36;
+  });
+  const splitDragRef = useRef<{ pointerId: number; startX: number; startPct: number; totalW: number } | null>(null);
 
   useEscape(() => {
     if (!running) onClose();
@@ -140,8 +178,55 @@ export function QuickExportDialog({
     () => indices.filter((i) => !entries[i]?.isVideo),
     [indices, entries],
   );
-  const sampleIdx = photoIndices[0] ?? null;
+  const safePreviewPos = Math.min(previewPos, Math.max(0, photoIndices.length - 1));
+  const sampleIdx = photoIndices[safePreviewPos] ?? null;
   const skippedVideos = indices.length - photoIndices.length;
+
+  const currentCrop: CropSpec = (sampleIdx !== null ? crops[sampleIdx] : null) ?? IDENTITY_CROP;
+  const currentCropped = !isIdentityCrop(currentCrop);
+  const photoW = sampleInfo?.width ?? sampleNatural.w;
+  const photoH = sampleInfo?.height ?? sampleNatural.h;
+  const lockedAspect = useMemo(
+    () => resolveAspectRatio(aspectId, photoW || 3, photoH || 2, aspectFlipped),
+    [aspectId, photoW, photoH, aspectFlipped],
+  );
+  const croppedPx = useMemo(
+    () => croppedDimensions(photoW, photoH, currentCrop),
+    [photoW, photoH, currentCrop],
+  );
+  const exportPx = useMemo(() => {
+    const targetLong = resolveTargetLongEdge(prefs);
+    const cw = croppedPx.w;
+    const ch = croppedPx.h;
+    if (cw <= 0 || ch <= 0) return { w: 0, h: 0 };
+    const long = Math.max(cw, ch);
+    if (!targetLong || long <= targetLong) return { w: cw, h: ch };
+    const s = targetLong / long;
+    return { w: Math.max(1, Math.round(cw * s)), h: Math.max(1, Math.round(ch * s)) };
+  }, [croppedPx, prefs]);
+
+  const setCurrentCrop = (next: CropSpec) => {
+    if (sampleIdx === null) return;
+    setCrops((prev) => {
+      if (isIdentityCrop(next)) {
+        if (!(sampleIdx in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[sampleIdx];
+        return copy;
+      }
+      return { ...prev, [sampleIdx]: next };
+    });
+  };
+
+  const applyAspectPreset = (id: AspectRatioId, flipped: boolean) => {
+    setAspectId(id);
+    setAspectFlipped(flipped);
+    setCropOpen(true);
+    const ratio = resolveAspectRatio(id, photoW || 3, photoH || 2, flipped);
+    if (ratio !== null) {
+      setCurrentCrop(fitRectToAspect(currentCrop, ratio, photoW || 3, photoH || 2));
+    }
+  };
 
   // Load installed system fonts once when watermark editor is opened
   useEffect(() => {
@@ -328,6 +413,12 @@ export function QuickExportDialog({
         }
       }
 
+      const perItemCrops: Record<number, CropSpec> = {};
+      for (const idx of photoIndices) {
+        const c = crops[idx];
+        if (c && !isIdentityCrop(c)) perItemCrops[idx] = c;
+      }
+
       const res = await quickExportStart({
         generation,
         indices: photoIndices,
@@ -338,6 +429,7 @@ export function QuickExportDialog({
         conflictMode: prefs.conflictMode,
         watermark: sharedStamp,
         perItemWatermarks,
+        perItemCrops: Object.keys(perItemCrops).length > 0 ? perItemCrops : undefined,
       });
       setReport(res);
     } catch (e) {
@@ -351,8 +443,10 @@ export function QuickExportDialog({
     if (!activeWatermark || previewBox.w === 0 || previewBox.h === 0) return null;
     const text = resolveWatermarkText(activeWatermark.text, sampleContext);
     if (!text) return null;
-    const longEdge = Math.max(previewBox.w, previewBox.h);
-    const shortEdge = Math.min(previewBox.w, previewBox.h);
+    const effW = previewBox.w * currentCrop.w;
+    const effH = previewBox.h * currentCrop.h;
+    const longEdge = Math.max(effW, effH);
+    const shortEdge = Math.min(effW, effH);
     const fontSize = Math.max(4, (longEdge * activeWatermark.sizePct) / 100);
     const margin = (shortEdge * activeWatermark.marginPct) / 100;
 
@@ -397,7 +491,7 @@ export function QuickExportDialog({
       transform: `${translate} scale(${activeWatermark.scaleX}, ${activeWatermark.scaleY})`.trim(),
     };
     return { text, style, color: activeWatermark.color };
-  }, [activeWatermark, previewBox, sampleContext]);
+  }, [activeWatermark, previewBox, sampleContext, currentCrop.w, currentCrop.h]);
 
   return (
       <DialogShell
@@ -405,22 +499,26 @@ export function QuickExportDialog({
         onClose={() => {
           if (!running) onClose();
         }}
-        widthClass="max-w-4xl"
+        widthClass="max-w-5xl"
         expandable
+        defaultExpanded
       >
-        <div className="flex min-h-0 flex-1 flex-col gap-4 text-sm text-text-primary">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 text-sm text-text-primary">
         {photoIndices.length === 0 ? (
           <div className="py-16 text-center text-text-tertiary">
             {t("quickExport.noPhotos")}
           </div>
         ) : (
-          <div className="grid flex-1 min-h-0 grid-cols-1 md:grid-cols-[1.2fr_1fr] gap-4 overflow-hidden">
+          <div ref={splitRef} className="flex flex-1 min-h-0 flex-col md:flex-row overflow-hidden">
             {/* Left pane: Export & Watermark configuration */}
-            <div className="overflow-y-auto pr-1.5 space-y-4">
+            <div
+              className="overflow-y-auto pr-2 space-y-3.5 shrink-0"
+              style={{ width: `${leftPct}%` }}
+            >
               {/* Size & Quality */}
-              <div className="rounded-xl border border-border-color bg-bg-primary/60 p-4 space-y-3">
+              <div className="border-b border-border-color pb-4 space-y-3">
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-sm font-semibold text-text-primary">
+                  <span className="text-sm font-semibold tracking-wide text-text-primary">
                     {t("quickExport.sectionSize")}
                   </span>
                   <span className="text-xs text-text-tertiary">
@@ -434,10 +532,10 @@ export function QuickExportDialog({
                       type="button"
                       onClick={() => setPrefs((p) => ({ ...p, sizePreset: sp.id }))}
                       className={clsx(
-                        "rounded-md px-2.5 py-1 text-xs transition-colors",
+                        "rounded px-2.5 py-1 text-xs transition-colors",
                         prefs.sizePreset === sp.id
-                          ? "bg-select text-text-primary font-medium"
-                          : "border border-border-color bg-bg-secondary text-text-secondary hover:text-text-primary",
+                          ? "bg-accent text-button-text font-medium"
+                          : "border border-border-color bg-bg-primary/60 text-text-secondary hover:border-text-tertiary hover:text-text-primary",
                       )}
                     >
                       {sp.labelKey ? t(sp.labelKey) : sp.label}
@@ -485,9 +583,9 @@ export function QuickExportDialog({
               </div>
 
               {/* Privacy / Metadata & Output Folder */}
-              <div className="rounded-xl border border-border-color bg-bg-primary/60 p-4 space-y-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-text-primary">
-                  <ShieldCheck size={ICON.sm} className="text-success" />
+              <div className="border-b border-border-color pb-4 space-y-3">
+                <div className="flex items-center gap-2 text-sm font-semibold tracking-wide text-text-primary">
+                  <ShieldCheck size={ICON.sm} className="text-text-secondary" />
                   <span>{t("quickExport.sectionPrivacy")}</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -564,7 +662,7 @@ export function QuickExportDialog({
               </div>
 
               {/* Text Watermark (Create / Edit / Delete + LR-style Typography & EXIF Tokens) */}
-              <div className="rounded-xl border border-border-color bg-bg-primary/60 p-4 space-y-3">
+              <div className="pb-2 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <label className="flex items-center gap-2 font-semibold text-text-primary cursor-pointer select-none">
                     <input
@@ -594,8 +692,8 @@ export function QuickExportDialog({
                         className={clsx(
                           "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors",
                           editingWm
-                            ? "border-accent bg-select text-text-primary font-medium"
-                            : "border-border-color bg-bg-secondary text-text-secondary hover:bg-surface hover:text-text-primary",
+                            ? "border-accent bg-accent text-button-text font-medium"
+                            : "border-border-color bg-bg-primary/60 text-text-secondary hover:border-text-tertiary hover:text-text-primary",
                         )}
                       >
                         <Pencil size={ICON.xs} />
@@ -744,7 +842,7 @@ export function QuickExportDialog({
                                   className={clsx(
                                     "h-5 w-6 rounded-sm transition-colors",
                                     activeWatermark.position === pos
-                                      ? "bg-select"
+                                      ? "bg-accent"
                                       : "bg-surface hover:bg-card-active",
                                   )}
                                 />
@@ -760,8 +858,8 @@ export function QuickExportDialog({
                                 className={clsx(
                                   "rounded-md border px-2 py-1",
                                   activeWatermark.color === "white"
-                                    ? "border-accent bg-select text-text-primary font-medium"
-                                    : "border-border-color bg-bg-secondary",
+                                    ? "border-accent bg-accent text-button-text font-medium"
+                                    : "border-border-color bg-bg-primary/60",
                                 )}
                               >
                                 {t("quickExport.wmWhite")}
@@ -772,8 +870,8 @@ export function QuickExportDialog({
                                 className={clsx(
                                   "rounded-md border px-2 py-1",
                                   activeWatermark.color === "black"
-                                    ? "border-accent bg-select text-text-primary font-medium"
-                                    : "border-border-color bg-bg-secondary",
+                                    ? "border-accent bg-accent text-button-text font-medium"
+                                    : "border-border-color bg-bg-primary/60",
                                 )}
                               >
                                 {t("quickExport.wmBlack")}
@@ -784,8 +882,8 @@ export function QuickExportDialog({
                                 className={clsx(
                                   "rounded-md border px-2 py-1 font-bold",
                                   activeWatermark.bold
-                                    ? "border-accent bg-select text-text-primary"
-                                    : "border-border-color bg-bg-secondary",
+                                    ? "border-accent bg-accent text-button-text"
+                                    : "border-border-color bg-bg-primary/60",
                                 )}
                               >
                                 B
@@ -796,8 +894,8 @@ export function QuickExportDialog({
                                 className={clsx(
                                   "rounded-md border px-2 py-1 italic",
                                   activeWatermark.italic
-                                    ? "border-accent bg-select text-text-primary"
-                                    : "border-border-color bg-bg-secondary",
+                                    ? "border-accent bg-accent text-button-text"
+                                    : "border-border-color bg-bg-primary/60",
                                 )}
                               >
                                 I
@@ -957,38 +1055,234 @@ export function QuickExportDialog({
               </div>
             </div>
 
-            {/* Right pane: Live WYSIWYG Preview & Status */}
-            <div className="flex flex-col gap-3 min-h-0">
-              <div className="flex flex-1 min-h-60 items-center justify-center overflow-hidden rounded-xl border border-border-color bg-bg-primary p-3">
-                {sampleIdx !== null && (
-                  <div className="relative inline-flex max-h-full max-w-full items-center justify-center">
-                    <img
-                      ref={previewImgRef}
-                      src={previewUrl(generation, sampleIdx, 1024)}
-                      alt=""
-                      onLoad={(e) => {
-                        const img = e.currentTarget;
-                        setPreviewBox({ w: img.clientWidth, h: img.clientHeight });
-                      }}
-                      className="max-h-full max-w-full rounded object-contain select-none"
-                      draggable={false}
-                    />
-                    {previewOverlayStyle && (
-                      <div
-                        style={previewOverlayStyle.style}
-                        className={clsx(
-                          "pointer-events-none select-none",
-                          previewOverlayStyle.color === "black" ? "text-black" : "text-white",
-                        )}
+            {/* Draggable vertical divider */}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              onPointerDown={(e) => {
+                if (e.button !== 0 || !splitRef.current) return;
+                const totalW = splitRef.current.clientWidth;
+                if (totalW <= 0) return;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                splitDragRef.current = { pointerId: e.pointerId, startX: e.clientX, startPct: leftPct, totalW };
+              }}
+              onPointerMove={(e) => {
+                const d = splitDragRef.current;
+                if (!d || d.pointerId !== e.pointerId) return;
+                const next = Math.max(24, Math.min(58, d.startPct + ((e.clientX - d.startX) / d.totalW) * 100));
+                setLeftPct(next);
+              }}
+              onPointerUp={(e) => {
+                const d = splitDragRef.current;
+                if (!d || d.pointerId !== e.pointerId) return;
+                splitDragRef.current = null;
+                try {
+                  localStorage.setItem("bv.quickExportSplit", String(Math.round(leftPct)));
+                } catch {
+                  // ignore
+                }
+              }}
+              onPointerCancel={() => {
+                splitDragRef.current = null;
+              }}
+              className="hidden md:flex w-3 shrink-0 cursor-col-resize items-center justify-center group select-none"
+            >
+              <div className="h-12 w-0.5 rounded-full bg-border-color transition-colors group-hover:bg-text-secondary" />
+            </div>
+
+            {/* Right pane: Live WYSIWYG Preview, Crop & Straighten, Status */}
+            <div className="flex flex-1 min-w-0 flex-col gap-2.5 min-h-0">
+              <div className="relative flex flex-1 min-h-60 items-center justify-center overflow-hidden rounded-md border border-border-color bg-bg-primary p-1.5">
+                {sampleIdx !== null && (() => {
+                  const rotScale =
+                    currentCrop.angleDeg !== 0 && (photoW > 0 || previewBox.w > 0)
+                      ? 1 / inscribedScale(photoW || previewBox.w, photoH || previewBox.h, currentCrop.angleDeg)
+                      : 1;
+                  const wmNode = previewOverlayStyle ? (
+                    <div
+                      style={previewOverlayStyle.style}
+                      className={clsx(
+                        "pointer-events-none select-none",
+                        previewOverlayStyle.color === "black" ? "text-black" : "text-white",
+                      )}
+                    >
+                      {previewOverlayStyle.text}
+                    </div>
+                  ) : null;
+                  return (
+                    <div className="relative inline-flex max-h-full max-w-full items-center justify-center overflow-hidden rounded">
+                      <img
+                        ref={previewImgRef}
+                        src={previewUrl(generation, sampleIdx, 1024)}
+                        alt=""
+                        onLoad={(e) => {
+                          const img = e.currentTarget;
+                          setPreviewBox({ w: img.clientWidth, h: img.clientHeight });
+                          if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                            setSampleNatural({ w: img.naturalWidth, h: img.naturalHeight });
+                          }
+                        }}
+                        style={
+                          currentCrop.angleDeg !== 0
+                            ? { transform: `rotate(${currentCrop.angleDeg}deg) scale(${rotScale})` }
+                            : undefined
+                        }
+                        className="max-h-full max-w-full object-contain select-none"
+                        draggable={false}
+                      />
+                      {cropOpen || currentCropped ? (
+                        <CropOverlay
+                          crop={currentCrop}
+                          aspectRatio={lockedAspect}
+                          photoW={photoW || previewBox.w || 3}
+                          photoH={photoH || previewBox.h || 2}
+                          showFineGrid={straightening}
+                          watermarkOverlay={wmNode}
+                          onChange={(next) => {
+                            if (!cropOpen) setCropOpen(true);
+                            setCurrentCrop(next);
+                          }}
+                        />
+                      ) : (
+                        wmNode
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Crop & Straighten Controls */}
+              <div className="rounded-md border border-border-color bg-bg-primary/50 p-3 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCropOpen((v) => !v)}
+                      className={clsx(
+                        "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors",
+                        cropOpen || currentCropped
+                          ? "bg-accent text-button-text"
+                          : "border border-border-color bg-bg-secondary text-text-secondary hover:text-text-primary",
+                      )}
+                    >
+                      <Crop size={ICON.xs} />
+                      <span>{t("quickExport.cropToggle")}</span>
+                    </button>
+                    {exportPx.w > 0 && (
+                      <span className="tabular text-2xs text-text-tertiary">
+                        {currentCropped
+                          ? `${croppedPx.w}×${croppedPx.h} → ${exportPx.w}×${exportPx.h}`
+                          : `${exportPx.w}×${exportPx.h}`}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {currentCropped && (
+                      <button
+                        type="button"
+                        onClick={() => setCurrentCrop(IDENTITY_CROP)}
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-text-secondary hover:bg-surface hover:text-text-primary"
                       >
-                        {previewOverlayStyle.text}
+                        <RotateCcw size={ICON.xs} />
+                        <span>{t("quickExport.cropReset")}</span>
+                      </button>
+                    )}
+                    {photoIndices.length > 1 && (
+                      <div className="flex items-center gap-1 rounded border border-border-color bg-bg-secondary px-1 py-0.5">
+                        <button
+                          type="button"
+                          disabled={safePreviewPos <= 0}
+                          onClick={() => setPreviewPos((p) => Math.max(0, p - 1))}
+                          className="rounded p-0.5 text-text-secondary hover:text-text-primary disabled:opacity-30"
+                        >
+                          <ChevronLeft size={ICON.xs} />
+                        </button>
+                        <span className="tabular px-1 text-2xs text-text-primary">
+                          {safePreviewPos + 1} / {photoIndices.length}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={safePreviewPos >= photoIndices.length - 1}
+                          onClick={() => setPreviewPos((p) => Math.min(photoIndices.length - 1, p + 1))}
+                          className="rounded p-0.5 text-text-secondary hover:text-text-primary disabled:opacity-30"
+                        >
+                          <ChevronRight size={ICON.xs} />
+                        </button>
                       </div>
                     )}
+                  </div>
+                </div>
+
+                {cropOpen && (
+                  <div className="space-y-2 border-t border-border-color pt-2">
+                    <div className="flex flex-wrap items-center gap-1">
+                      {ASPECT_RATIO_PRESETS.map((ap) => (
+                        <button
+                          key={ap.id}
+                          type="button"
+                          onClick={() => applyAspectPreset(ap.id, aspectFlipped)}
+                          className={clsx(
+                            "rounded px-2 py-0.5 text-2xs transition-colors",
+                            aspectId === ap.id
+                              ? "bg-accent font-medium text-button-text"
+                              : "border border-border-color bg-bg-secondary text-text-secondary hover:text-text-primary",
+                          )}
+                        >
+                          {ap.id === "original"
+                            ? t("quickExport.ratioOriginal")
+                            : ap.id === "free"
+                              ? t("quickExport.ratioFree")
+                              : ap.id}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        disabled={aspectId === "free" || aspectId === "1:1"}
+                        title={t("quickExport.cropFlip")}
+                        onClick={() => applyAspectPreset(aspectId, !aspectFlipped)}
+                        className="inline-flex items-center gap-1 rounded border border-border-color bg-bg-secondary px-2 py-0.5 text-2xs text-text-secondary hover:text-text-primary disabled:opacity-35"
+                      >
+                        <ArrowLeftRight size={ICON.xs} />
+                        <span>{t("quickExport.cropFlipShort")}</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2.5">
+                      <span className="shrink-0 text-2xs text-text-secondary">
+                        {t("quickExport.straightenLabel")}
+                      </span>
+                      <input
+                        type="range"
+                        min={-MAX_STRAIGHTEN_DEG}
+                        max={MAX_STRAIGHTEN_DEG}
+                        step={0.1}
+                        value={currentCrop.angleDeg}
+                        onPointerDown={() => setStraightening(true)}
+                        onPointerUp={() => setStraightening(false)}
+                        onPointerCancel={() => setStraightening(false)}
+                        onBlur={() => setStraightening(false)}
+                        onChange={(e) =>
+                          setCurrentCrop({
+                            ...currentCrop,
+                            angleDeg: clampStraightenDeg(Number(e.target.value)),
+                          })
+                        }
+                        className="flex-1 accent-select"
+                      />
+                      <button
+                        type="button"
+                        title={t("quickExport.straightenReset")}
+                        onClick={() => setCurrentCrop({ ...currentCrop, angleDeg: 0 })}
+                        className="tabular w-12 rounded bg-bg-secondary px-1.5 py-0.5 text-right font-mono text-2xs text-text-primary hover:bg-surface"
+                      >
+                        {currentCrop.angleDeg > 0 ? `+${currentCrop.angleDeg.toFixed(1)}°` : `${currentCrop.angleDeg.toFixed(1)}°`}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
 
-              <div className="rounded-xl border border-border-color bg-bg-primary/60 p-3.5 space-y-2 text-xs text-text-secondary">
+              <div className="rounded-md border border-border-color bg-bg-primary/50 px-3 py-2.5 space-y-2 text-xs text-text-secondary">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-text-primary">
                     {t("quickExport.summaryPhotos", { count: photoIndices.length })}
@@ -1012,7 +1306,7 @@ export function QuickExportDialog({
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-bg-secondary">
                       <div
-                        className="h-full bg-select transition-all"
+                        className="h-full bg-accent transition-all"
                         style={{
                           width: `${progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0}%`,
                         }}
@@ -1035,7 +1329,7 @@ export function QuickExportDialog({
                       <button
                         type="button"
                         onClick={() => void reveal(report.outputDir)}
-                        className="inline-flex items-center gap-1 rounded-md bg-select px-2.5 py-1 text-xs font-medium text-white hover:opacity-90"
+                        className="inline-flex items-center gap-1 rounded bg-accent px-2.5 py-1 text-xs font-medium text-button-text hover:opacity-90"
                       >
                         <FolderOpen size={ICON.xs} />
                         {t("quickExport.revealOutput")}

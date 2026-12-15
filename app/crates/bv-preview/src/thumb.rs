@@ -117,6 +117,35 @@ pub fn encode_rgb_jpeg(pixels: &[u8], width: u32, height: u32, quality: i32) -> 
     Ok(jpeg)
 }
 
+/// Downscales tightly packed RGB pixels so the longer edge is at most `max_long_edge`
+/// (never upscales). Uses SIMD Catmull-Rom filtering.
+pub fn downscale_rgb(
+    pixels: Vec<u8>,
+    width: u32,
+    height: u32,
+    max_long_edge: u32,
+) -> Result<(Vec<u8>, u32, u32), ThumbError> {
+    let long = width.max(height);
+    if max_long_edge == 0 || max_long_edge == u32::MAX || long <= max_long_edge {
+        return Ok((pixels, width, height));
+    }
+    let scale = max_long_edge as f64 / long as f64;
+    let dw = ((width as f64) * scale).round().max(1.0) as u32;
+    let dh = ((height as f64) * scale).round().max(1.0) as u32;
+    if (dw, dh) == (width, height) {
+        return Ok((pixels, width, height));
+    }
+    let src = fr::images::Image::from_vec_u8(width, height, pixels, fr::PixelType::U8x3)
+        .map_err(|e| ThumbError::Resize(e.to_string()))?;
+    let mut dst = fr::images::Image::new(dw, dh, fr::PixelType::U8x3);
+    let opts = fr::ResizeOptions::new()
+        .resize_alg(fr::ResizeAlg::Convolution(fr::FilterType::CatmullRom));
+    fr::Resizer::new()
+        .resize(&src, &mut dst, &opts)
+        .map_err(|e| ThumbError::Resize(e.to_string()))?;
+    Ok((dst.into_vec(), dw, dh))
+}
+
 /// Applies the same size checks a decode would, without decoding: for
 /// handing a JPEG straight to a WebView. Returns (width, height).
 pub fn check_source(jpeg: &[u8]) -> Result<(u32, u32), ThumbError> {

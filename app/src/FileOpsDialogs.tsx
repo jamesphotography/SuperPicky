@@ -225,6 +225,7 @@ export function DialogShell({
   onClose,
   widthClass,
   expandable = false,
+  defaultExpanded = false,
   children,
 }: {
   title: string;
@@ -232,17 +233,19 @@ export function DialogShell({
   widthClass: string;
   /** Allow toggling between default modal size and full-window size. */
   expandable?: boolean;
+  /** Open directly in full-window size when `expandable` is true. */
+  defaultExpanded?: boolean;
   children: React.ReactNode;
 }) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(expandable && defaultExpanded);
   return (
     <div
       role="dialog"
       aria-modal="true"
       className={clsx(
-        "fixed inset-0 z-50 flex items-center justify-center bg-black/60 transition-[padding] duration-150",
-        expanded ? "p-2.5" : "p-4",
+        "fixed inset-0 z-50 flex items-center justify-center bg-black/72 backdrop-blur-xs transition-[padding] duration-150",
+        expanded ? "p-2" : "p-4",
       )}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -250,15 +253,15 @@ export function DialogShell({
     >
       <div
         className={clsx(
-          "flex w-full flex-col gap-3 rounded-xl border border-border-color bg-bg-secondary p-4 shadow-2xl",
-          expanded ? "h-full max-w-none" : clsx(expandable && "max-h-[88vh]", widthClass),
+          "flex w-full flex-col overflow-hidden rounded-lg border border-white/10 bg-bg-secondary shadow-2xl",
+          expanded ? "h-full max-w-none" : clsx(expandable && "max-h-[90vh]", widthClass),
         )}
       >
         <div
-          className="flex shrink-0 items-center justify-between gap-2 select-none"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-border-color bg-bg-primary/50 px-4 py-2.5 select-none"
           onDoubleClick={expandable ? () => setExpanded((v) => !v) : undefined}
         >
-          <h2 className="truncate text-md font-semibold text-text-primary">{title}</h2>
+          <h2 className="truncate text-base font-semibold tracking-tight text-text-primary">{title}</h2>
           <div className="flex items-center gap-1">
             {expandable && (
               <IconButton
@@ -272,9 +275,9 @@ export function DialogShell({
           </div>
         </div>
         {expandable ? (
-          <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+          <div className="flex min-h-0 flex-1 flex-col p-4">{children}</div>
         ) : (
-          children
+          <div className="p-4">{children}</div>
         )}
       </div>
     </div>

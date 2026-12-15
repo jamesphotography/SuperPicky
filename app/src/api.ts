@@ -996,6 +996,14 @@ export interface WatermarkStampPayload {
   rgbaBase64: string;
 }
 
+export interface CropSpecPayload {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  angleDeg: number;
+}
+
 export interface QuickExportRequest {
   generation: number;
   indices: number[];
@@ -1006,6 +1014,7 @@ export interface QuickExportRequest {
   conflictMode: ExportConflictMode;
   watermark: WatermarkStampPayload | null;
   perItemWatermarks?: Record<number, WatermarkStampPayload>;
+  perItemCrops?: Record<number, CropSpecPayload>;
 }
 
 export interface QuickExportProgress {

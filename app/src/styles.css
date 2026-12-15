@@ -51,13 +51,13 @@
   --font-sans: var(--font-ui);
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-  --text-2xs: 0.6875rem;
-  --text-xs: 0.75rem;
-  --text-sm: 0.8125rem;
-  --text-base: 0.875rem;
-  --text-md: 0.9375rem;
-  --text-lg: 1.0625rem;
-  --text-xl: 1.3125rem;
+  --text-2xs: 0.75rem;
+  --text-xs: 0.8125rem;
+  --text-sm: 0.875rem;
+  --text-base: 0.9375rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
 
   --radius-sm: 4px;
   --radius-md: 8px;
@@ -141,22 +141,98 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* Global darkroom range sliders: 2px hairline track + crisp 12px matte thumb. */
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 2px;
+    border-radius: 9999px;
+    background: var(--color-border-color);
+    cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 2px;
+    border-radius: 9999px;
+    background: var(--color-border-color);
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 12px;
+    height: 12px;
+    margin-top: -5px;
+    border-radius: 9999px;
+    background: var(--color-accent);
+    border: 1.5px solid var(--color-bg-primary);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+    transition: transform 120ms ease, background-color 120ms ease;
+  }
+  input[type="range"]:hover::-webkit-slider-thumb {
+    transform: scale(1.15);
+  }
+  input[type="range"]:active::-webkit-slider-thumb {
+    transform: scale(1.22);
+  }
+
+  /* Global darkroom checkboxes: crisp monochrome square instead of OS bright-blue box. */
+  input[type="checkbox"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    border-radius: 3px;
+    border: 1px solid var(--color-text-tertiary);
+    background-color: var(--color-bg-primary);
+    cursor: pointer;
+    display: inline-grid;
+    place-content: center;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+  input[type="checkbox"]:hover {
+    border-color: var(--color-text-primary);
+  }
+  input[type="checkbox"]:checked {
+    background-color: var(--color-accent);
+    border-color: var(--color-accent);
+  }
+  input[type="checkbox"]:checked::after {
+    content: "";
+    width: 8px;
+    height: 5px;
+    border-left: 1.8px solid var(--color-button-text);
+    border-bottom: 1.8px solid var(--color-button-text);
+    transform: rotate(-45deg) translateY(-1px);
+  }
+
+  /* Global darkroom selects: flat matte surface with subtle hairline chevron. */
+  select {
+    -webkit-appearance: none;
+    appearance: none;
+    background-image: linear-gradient(45deg, transparent 50%, var(--color-text-secondary) 50%),
+      linear-gradient(135deg, var(--color-text-secondary) 50%, transparent 50%);
+    background-position: calc(100% - 12px) 50%, calc(100% - 7px) 50%;
+    background-size: 5px 5px, 5px 5px;
+    background-repeat: no-repeat;
+    padding-right: 1.75rem;
+  }
+
   ::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
+    width: 7px;
+    height: 7px;
   }
   ::-webkit-scrollbar-track,
   ::-webkit-scrollbar-corner {
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background-color: var(--color-text-tertiary);
-    border-radius: 10px;
-    border: 2px solid transparent;
+    background-color: rgba(160, 160, 160, 0.35);
+    border-radius: 9999px;
+    border: 1.5px solid transparent;
     background-clip: padding-box;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background-color: var(--color-text-secondary);
+    background-color: rgba(200, 200, 200, 0.55);
   }
 }
 

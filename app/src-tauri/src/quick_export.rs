@@ -64,6 +64,27 @@ pub struct WatermarkStamp {
     pub rgba_base64: String,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CropSpec {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    #[serde(default)]
+    pub angle_deg: f64,
+}
+
+impl CropSpec {
+    fn is_identity(&self) -> bool {
+        self.x.abs() < 1e-4
+            && self.y.abs() < 1e-4
+            && (self.w - 1.0).abs() < 1e-4
+            && (self.h - 1.0).abs() < 1e-4
+            && self.angle_deg.abs() < 0.05
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickExportRequest {
@@ -84,6 +105,9 @@ pub struct QuickExportRequest {
     /// Optional per-photo watermark stamps keyed by entry index (when template uses EXIF/species tokens).
     #[serde(default)]
     pub per_item_watermarks: HashMap<u32, WatermarkStamp>,
+    /// Optional per-photo non-destructive crop & straighten specs keyed by entry index.
+    #[serde(default)]
+    pub per_item_crops: HashMap<u32, CropSpec>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -466,12 +490,112 @@ fn inject_app1_after_soi(jpeg: &[u8], payload: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Exact inscribed scale `k` (0 < k <= 1) of the largest concentric rectangle with the
+/// same aspect ratio as `(w, h)` fitting inside the photo rotated by `angle_deg`.
+/// Mirrors `inscribedScale` in `src/export/cropMath.ts`.
+fn inscribed_scale(w: f64, h: f64, angle_deg: f64) -> f64 {
+    let a = angle_deg.abs().to_radians();
+    if a < 1e-6 || w <= 0.0 || h <= 0.0 {
+        return 1.0;
+    }
+    let (sin, cos) = a.sin_cos();
+    let kw = w / (w * cos + h * sin);
+    let kh = h / (w * sin + h * cos);
+    kw.min(kh).clamp(0.05, 1.0)
+}
+
+/// Applies non-destructive crop and optional clockwise straighten rotation (`-15..+15°`)
+/// in a single pass with zero black corners.
+fn crop_and_straighten_rgb(src: &[u8], sw: u32, sh: u32, crop: CropSpec) -> (Vec<u8>, u32, u32) {
+    let x = crop.x.clamp(0.0, 0.99);
+    let y = crop.y.clamp(0.0, 0.99);
+    let cw_frac = crop.w.clamp(0.01, 1.0 - x);
+    let ch_frac = crop.h.clamp(0.01, 1.0 - y);
+    let angle = crop.angle_deg.clamp(-15.0, 15.0);
+
+    if angle.abs() < 0.05 {
+        let sx = ((x * sw as f64).round() as u32).min(sw.saturating_sub(1));
+        let sy = ((y * sh as f64).round() as u32).min(sh.saturating_sub(1));
+        let out_w = ((cw_frac * sw as f64).round() as u32).clamp(1, sw - sx);
+        let out_h = ((ch_frac * sh as f64).round() as u32).clamp(1, sh - sy);
+        let mut out = vec![0u8; (out_w as usize) * (out_h as usize) * 3];
+        let src_stride = (sw as usize) * 3;
+        let dst_stride = (out_w as usize) * 3;
+        let sx_bytes = (sx as usize) * 3;
+        for row in 0..out_h as usize {
+            let s_off = (sy as usize + row) * src_stride + sx_bytes;
+            let d_off = row * dst_stride;
+            out[d_off..d_off + dst_stride].copy_from_slice(&src[s_off..s_off + dst_stride]);
+        }
+        return (out, out_w, out_h);
+    }
+
+    let fw = sw as f64;
+    let fh = sh as f64;
+    let k = inscribed_scale(fw, fh, angle);
+    let safe_w = fw * k;
+    let safe_h = fh * k;
+    let out_w = (safe_w * cw_frac).round().max(1.0) as u32;
+    let out_h = (safe_h * ch_frac).round().max(1.0) as u32;
+
+    let cx = fw * 0.5;
+    let cy = fh * 0.5;
+    let safe_left = cx - safe_w * 0.5;
+    let safe_top = cy - safe_h * 0.5;
+    let crop_left = safe_left + x * safe_w;
+    let crop_top = safe_top + y * safe_h;
+    let step_x = (cw_frac * safe_w) / (out_w as f64);
+    let step_y = (ch_frac * safe_h) / (out_h as f64);
+
+    // Clockwise rotation in screen coords (+Y down): inverse maps (dx, dy) -> (dx*cos + dy*sin, -dx*sin + dy*cos).
+    let (sin_t, cos_t) = angle.to_radians().sin_cos();
+    let max_x = (sw - 1) as f64;
+    let max_y = (sh - 1) as f64;
+    let src_w_usize = sw as usize;
+
+    let mut out = vec![0u8; (out_w as usize) * (out_h as usize) * 3];
+    for oy in 0..out_h {
+        let dy = (crop_top + (oy as f64 + 0.5) * step_y) - cy;
+        let row_off = (oy as usize) * (out_w as usize) * 3;
+        for ox in 0..out_w {
+            let dx = (crop_left + (ox as f64 + 0.5) * step_x) - cx;
+            let sx_f = (cx + dx * cos_t + dy * sin_t - 0.5).clamp(0.0, max_x);
+            let sy_f = (cy - dx * sin_t + dy * cos_t - 0.5).clamp(0.0, max_y);
+            let x0 = sx_f.floor() as usize;
+            let y0 = sy_f.floor() as usize;
+            let x1 = (x0 + 1).min(src_w_usize - 1);
+            let y1 = (y0 + 1).min(sh as usize - 1);
+            let fx = sx_f - x0 as f64;
+            let fy = sy_f - y0 as f64;
+            let w00 = (1.0 - fx) * (1.0 - fy);
+            let w10 = fx * (1.0 - fy);
+            let w01 = (1.0 - fx) * fy;
+            let w11 = fx * fy;
+
+            let i00 = (y0 * src_w_usize + x0) * 3;
+            let i10 = (y0 * src_w_usize + x1) * 3;
+            let i01 = (y1 * src_w_usize + x0) * 3;
+            let i11 = (y1 * src_w_usize + x1) * 3;
+            let di = row_off + (ox as usize) * 3;
+            for c in 0..3 {
+                let v = src[i00 + c] as f64 * w00
+                    + src[i10 + c] as f64 * w10
+                    + src[i01 + c] as f64 * w01
+                    + src[i11 + c] as f64 * w11;
+                out[di + c] = v.round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    (out, out_w, out_h)
+}
+
 fn export_one(
     src_path: &Path,
     known_xmp: Option<&Path>,
     xmp_orientation: Option<u16>,
     params: &ExportParams<'_>,
     override_stamp: Option<&DecodedStamp>,
+    crop: Option<CropSpec>,
 ) -> Result<bool, String> {
     let stem = src_path
         .file_stem()
@@ -487,8 +611,16 @@ fn export_one(
     let largest = info.largest().ok_or("no embedded JPEG preview found")?;
     let src_jpeg = raw.read(largest).map_err(|e| format!("read preview failed: {e}"))?;
 
-    let (mut rgb, w, h) = bv_preview::thumb::decode_preview_oriented(&src_jpeg, params.max_long_edge, orientation)
-        .map_err(|e| format!("decode/resize failed: {e}"))?;
+    let (mut rgb, w, h) = if let Some(c) = crop.filter(|c| !c.is_identity()) {
+        let (full_rgb, fw, fh) = bv_preview::thumb::decode_preview_oriented(&src_jpeg, u32::MAX, orientation)
+            .map_err(|e| format!("decode failed: {e}"))?;
+        let (cropped_rgb, cw, ch) = crop_and_straighten_rgb(&full_rgb, fw, fh, c);
+        bv_preview::thumb::downscale_rgb(cropped_rgb, cw, ch, params.max_long_edge)
+            .map_err(|e| format!("resize failed: {e}"))?
+    } else {
+        bv_preview::thumb::decode_preview_oriented(&src_jpeg, params.max_long_edge, orientation)
+            .map_err(|e| format!("decode/resize failed: {e}"))?
+    };
 
     if let Some(st) = override_stamp.or(params.stamp) {
         apply_watermark(&mut rgb, w, h, st);
@@ -739,7 +871,8 @@ pub async fn quick_export_start(
 
             let xmp_ori = thumbs.orientation(req.generation, idx as u32);
             let item_stamp = per_item_stamps.get(&(idx as u32));
-            match export_one(&path, known_xmp.as_deref(), xmp_ori, &params, item_stamp) {
+            let item_crop = req.per_item_crops.get(&(idx as u32)).copied();
+            match export_one(&path, known_xmp.as_deref(), xmp_ori, &params, item_stamp, item_crop) {
                 Ok(true) => report.exported += 1,
                 Ok(false) => report.skipped += 1,
                 Err(msg) => report.failed.push((file_name, msg)),
@@ -809,5 +942,36 @@ mod tests {
             Some(dir.join("bird.jpg"))
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn crop_and_straighten_dimensions_and_pixels() {
+        // 100x60 uniform RGB image (200, 100, 50)
+        let mut src = vec![0u8; 100 * 60 * 3];
+        for px in src.as_chunks_mut::<3>().0 {
+            px[0] = 200;
+            px[1] = 100;
+            px[2] = 50;
+        }
+        // Pure crop (0°): center 50% x 50% -> 50x30
+        let (out, w, h) = crop_and_straighten_rgb(
+            &src,
+            100,
+            60,
+            CropSpec { x: 0.25, y: 0.25, w: 0.5, h: 0.5, angle_deg: 0.0 },
+        );
+        assert_eq!((w, h), (50, 30));
+        assert_eq!(&out[0..3], &[200, 100, 50]);
+
+        // Straighten 5°: inscribed with zero black corners, all pixels stay (200, 100, 50)
+        let (rot, rw, rh) = crop_and_straighten_rgb(
+            &src,
+            100,
+            60,
+            CropSpec { x: 0.0, y: 0.0, w: 1.0, h: 1.0, angle_deg: 5.0 },
+        );
+        assert!(rw > 70 && rw < 100);
+        assert!(rh > 40 && rh < 60);
+        assert!(rot.as_chunks::<3>().0.iter().all(|p| *p == [200, 100, 50]));
     }
 }
