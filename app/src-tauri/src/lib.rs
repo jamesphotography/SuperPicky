@@ -20,6 +20,7 @@ mod ingest_thumbs;
 mod marks;
 mod meta_editor;
 mod previews;
+mod quick_export;
 mod scanner;
 mod staging;
 mod stats;
@@ -1617,7 +1618,10 @@ pub fn run() {
             exiftool::exiftool_inspect,
             batch_rename::rename_read_tokens,
             batch_rename::rename_apply,
-            batch_rename::rename_undo
+            batch_rename::rename_undo,
+            quick_export::quick_export_start,
+            quick_export::quick_export_cancel,
+            quick_export::list_system_fonts
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

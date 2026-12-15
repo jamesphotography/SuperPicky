@@ -343,8 +343,9 @@ export function ExifEditorDialog({
           if (!applying) onClose();
         }}
         widthClass="max-w-3xl"
+        expandable
       >
-        <div className="flex max-h-[80vh] flex-col gap-5 text-sm text-text-primary">
+        <div className="flex min-h-0 flex-1 flex-col gap-5 text-sm text-text-primary">
           {/* Header bar: selection badge + spacious tab switcher */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-color pb-3.5">
             <div className="flex items-center gap-2.5 min-w-0">

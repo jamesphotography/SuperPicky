@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { FolderOpen, Star, Trash2, X } from "lucide-react";
+import { FolderOpen, Maximize2, Minimize2, Star, Trash2, X } from "lucide-react";
 import clsx from "clsx";
 import type { ConflictPolicy, PartialTrashFailure } from "./api";
 import { useFavorites } from "./favorites";
@@ -224,19 +224,26 @@ export function DialogShell({
   title,
   onClose,
   widthClass,
+  expandable = false,
   children,
 }: {
   title: string;
   onClose: () => void;
   widthClass: string;
+  /** Allow toggling between default modal size and full-window size. */
+  expandable?: boolean;
   children: React.ReactNode;
 }) {
   const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
   return (
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className={clsx(
+        "fixed inset-0 z-50 flex items-center justify-center bg-black/60 transition-[padding] duration-150",
+        expanded ? "p-2.5" : "p-4",
+      )}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -244,14 +251,31 @@ export function DialogShell({
       <div
         className={clsx(
           "flex w-full flex-col gap-3 rounded-xl border border-border-color bg-bg-secondary p-4 shadow-2xl",
-          widthClass,
+          expanded ? "h-full max-w-none" : clsx(expandable && "max-h-[88vh]", widthClass),
         )}
       >
-        <div className="flex items-center justify-between gap-2">
+        <div
+          className="flex shrink-0 items-center justify-between gap-2 select-none"
+          onDoubleClick={expandable ? () => setExpanded((v) => !v) : undefined}
+        >
           <h2 className="truncate text-md font-semibold text-text-primary">{title}</h2>
-          <IconButton icon={X} label={t("batches.close")} size="sm" onClick={onClose} />
+          <div className="flex items-center gap-1">
+            {expandable && (
+              <IconButton
+                icon={expanded ? Minimize2 : Maximize2}
+                label={expanded ? t("dialog.restore") : t("dialog.maximize")}
+                size="sm"
+                onClick={() => setExpanded((v) => !v)}
+              />
+            )}
+            <IconButton icon={X} label={t("batches.close")} size="sm" onClick={onClose} />
+          </div>
         </div>
-        {children}
+        {expandable ? (
+          <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+        ) : (
+          children
+        )}
       </div>
     </div>
   );

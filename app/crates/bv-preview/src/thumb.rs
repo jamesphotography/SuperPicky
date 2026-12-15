@@ -92,6 +92,31 @@ pub fn make_preview_oriented(
     scaled_oriented(jpeg, target, quality, orientation, MAX_PREVIEW_DECODE_BYTES)
 }
 
+/// Decodes, downscales (never upscales), and orients a JPEG into tightly packed RGB pixels.
+/// Pass `target = u32::MAX` to keep the full source resolution.
+pub fn decode_preview_oriented(
+    jpeg: &[u8],
+    target: u32,
+    orientation: u16,
+) -> Result<(Vec<u8>, u32, u32), ThumbError> {
+    decode_scaled_oriented(jpeg, target, orientation, MAX_PREVIEW_DECODE_BYTES)
+}
+
+/// Encodes tightly packed RGB pixels into a JPEG at `quality` (1–100).
+pub fn encode_rgb_jpeg(pixels: &[u8], width: u32, height: u32, quality: i32) -> Result<Vec<u8>, ThumbError> {
+    let mut comp = Compressor::new()?;
+    comp.set_quality(quality.clamp(1, 100))?;
+    comp.set_subsamp(Subsamp::Sub2x2)?;
+    let jpeg = comp.compress_to_vec(Image {
+        pixels,
+        width: width as usize,
+        pitch: width as usize * 3,
+        height: height as usize,
+        format: PixelFormat::RGB,
+    })?;
+    Ok(jpeg)
+}
+
 /// Applies the same size checks a decode would, without decoding: for
 /// handing a JPEG straight to a WebView. Returns (width, height).
 pub fn check_source(jpeg: &[u8]) -> Result<(u32, u32), ThumbError> {
@@ -118,13 +143,12 @@ fn checked_header(dec: &mut Decompressor, jpeg: &[u8]) -> Result<(DecompressHead
     Ok((header, buffered))
 }
 
-fn scaled_oriented(
+fn decode_scaled_oriented(
     jpeg: &[u8],
     target: u32,
-    quality: i32,
     orientation: u16,
     max_decode_bytes: usize,
-) -> Result<Thumbnail, ThumbError> {
+) -> Result<(Vec<u8>, u32, u32), ThumbError> {
     let mut dec = Decompressor::new()?;
     let (header, buffered) = checked_header(&mut dec, jpeg)?;
     let _serial = if buffered {
@@ -170,18 +194,18 @@ fn scaled_oriented(
     };
 
     let (out_pixels, dw, dh) = orient(out_pixels, dw as usize, dh as usize, orientation);
-    let (dw, dh) = (dw as u32, dh as u32);
+    Ok((out_pixels, dw as u32, dh as u32))
+}
 
-    let mut comp = Compressor::new()?;
-    comp.set_quality(quality)?;
-    comp.set_subsamp(Subsamp::Sub2x2)?;
-    let jpeg = comp.compress_to_vec(Image {
-        pixels: out_pixels.as_slice(),
-        width: dw as usize,
-        pitch: dw as usize * 3,
-        height: dh as usize,
-        format: PixelFormat::RGB,
-    })?;
+fn scaled_oriented(
+    jpeg: &[u8],
+    target: u32,
+    quality: i32,
+    orientation: u16,
+    max_decode_bytes: usize,
+) -> Result<Thumbnail, ThumbError> {
+    let (out_pixels, dw, dh) = decode_scaled_oriented(jpeg, target, orientation, max_decode_bytes)?;
+    let jpeg = encode_rgb_jpeg(&out_pixels, dw, dh, quality)?;
     Ok(Thumbnail { jpeg, width: dw, height: dh })
 }
 

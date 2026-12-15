@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Copy, FolderInput, FolderOpen, PanelsLeftRight, Pencil, RotateCcw, RotateCw, Send, Tag, Trash2 } from "lucide-react";
+import { ChevronRight, Copy, FolderInput, FolderOpen, ImageDown, PanelsLeftRight, Pencil, RotateCcw, RotateCw, Send, Tag, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { existingDirs, reveal, type Editor } from "./api";
 import { ContextMenu, Kbd, ICON } from "./ui";
@@ -91,6 +91,7 @@ export function SendContextMenu({
   paths,
   activePath,
   onPick,
+  onExport,
   onEditMeta,
   onRename,
   onRotate,
@@ -111,6 +112,7 @@ export function SendContextMenu({
   /** Full path of the right-clicked / active photo (for Reveal). */
   activePath: string | null;
   onPick: (editor: Editor) => void;
+  onExport?: () => void;
   onEditMeta?: () => void;
   onRename?: () => void;
   onRotate?: (deltaCw: 1 | -1) => void;
@@ -172,6 +174,22 @@ export function SendContextMenu({
           </div>
         )}
       </div>
+      {onExport && (
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onExport();
+          }}
+          className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+        >
+          <span className="flex items-center gap-2">
+            <ImageDown size={ICON.sm} className="text-text-secondary" />
+            <span>{t("quickExport.menuItem")}</span>
+          </span>
+          <Kbd>{`${MOD}⇧E`}</Kbd>
+        </button>
+      )}
       {onEditMeta && (
         <button
           type="button"

@@ -962,3 +962,64 @@ export const renameApply = (generation: number, items: RenameApplyItem[]) =>
 
 export const renameUndo = (pairs: [string, string][]) =>
   invoke<number>("rename_undo", { pairs });
+
+// ---- Quick Export & Text Watermark ----
+
+export type WatermarkPosition =
+  | "topLeft"
+  | "topCenter"
+  | "topRight"
+  | "midLeft"
+  | "center"
+  | "midRight"
+  | "bottomLeft"
+  | "bottomCenter"
+  | "bottomRight";
+
+export type ExportMetadataMode = "stripGps" | "keepAll" | "stripAll";
+export type ExportConflictMode = "autoSuffix" | "overwrite" | "skip";
+
+export interface WatermarkStampPayload {
+  width: number;
+  height: number;
+  baseLongEdge: number;
+  position: WatermarkPosition;
+  marginPct: number;
+  rgbaBase64: string;
+}
+
+export interface QuickExportRequest {
+  generation: number;
+  indices: number[];
+  outputDir: string;
+  maxLongEdge: number | null;
+  quality: number;
+  metadataMode: ExportMetadataMode;
+  conflictMode: ExportConflictMode;
+  watermark: WatermarkStampPayload | null;
+  perItemWatermarks?: Record<number, WatermarkStampPayload>;
+}
+
+export interface QuickExportProgress {
+  done: number;
+  total: number;
+  currentFile: string;
+}
+
+export interface QuickExportReport {
+  exported: number;
+  skipped: number;
+  cancelled: boolean;
+  outputDir: string;
+  failed: [string, string][];
+}
+
+export const quickExportStart = (req: QuickExportRequest) =>
+  invoke<QuickExportReport>("quick_export_start", { req });
+
+export const quickExportCancel = () => invoke<boolean>("quick_export_cancel");
+
+export const listSystemFonts = () => invoke<string[]>("list_system_fonts");
+
+export const onQuickExportProgress = (cb: (p: QuickExportProgress) => void): Promise<UnlistenFn> =>
+  listen<QuickExportProgress>("quick-export-progress", ({ payload }) => cb(payload));

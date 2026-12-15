@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Bird, Columns2, Compass, Copy, Crosshair, Download, FolderOpen, History, House, Inbox, Info, LayoutGrid, Maximize2, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Sparkles, Square, Tag, X } from "lucide-react";
+import { Bird, Columns2, Compass, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, Inbox, Info, LayoutGrid, Maximize2, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Sparkles, Square, Tag, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
 import {
@@ -99,6 +99,7 @@ import { SuperPickyDialog, applySuperPickyEvent, type SuperPickyRunState } from 
 import { PanoramaDialog } from "./PanoramaDialog";
 import { ExifEditorDialog } from "./ExifEditorDialog";
 import { BatchRenameDialog } from "./BatchRenameDialog";
+import { QuickExportDialog } from "./QuickExportDialog";
 import { canStitch } from "./pano";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "./AestheticsDialog";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
@@ -320,6 +321,7 @@ export default function App() {
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const [exifDialog, setExifDialog] = useState<{ generation: number; indices: number[] } | null>(null);
   const [renameDialog, setRenameDialog] = useState<{ generation: number; indices: number[] } | null>(null);
+  const [exportDialog, setExportDialog] = useState<{ generation: number; indices: number[] } | null>(null);
   const [renameUndoBanner, setRenameUndoBanner] = useState<{
     entries: number;
     files: number;
@@ -1350,12 +1352,13 @@ export default function App() {
     fileOpDialog !== null ||
     exifDialog !== null ||
     renameDialog !== null ||
+    exportDialog !== null ||
     batchesOpen;
 
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
+      if (ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       if (statsOpen) {
@@ -1380,8 +1383,16 @@ export default function App() {
         }
         return;
       }
-      // ⌘E first editor, ⌘⌥E second editor. (⌘O is handled via the native File menu.)
+      // ⇧⌘E Quick Export; ⌘E first editor, ⌘⌥E second editor. (⌘O is handled via the native File menu.)
       if ((e.metaKey || e.ctrlKey) && folder && e.key.toLowerCase() === "e") {
+        if (e.shiftKey && !e.altKey) {
+          const idxs = targets(sel);
+          if (idxs.length > 0) {
+            e.preventDefault();
+            setExportDialog({ generation: folder.generation, indices: idxs });
+          }
+          return;
+        }
         e.preventDefault();
         const eds = getSettings().editors ?? [];
         const ed = eds[e.altKey ? 1 : 0];
@@ -1576,7 +1587,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {
@@ -1709,6 +1720,15 @@ export default function App() {
                 onClick={() => void handleRotate(1)}
               />
             </>
+          )}
+          {folder && targets(sel).length > 0 && (
+            <IconButton
+              icon={ImageDown}
+              label={t("quickExport.toolbarBtn")}
+              active={exportDialog !== null}
+              disabled={sendableCount === 0}
+              onClick={() => setExportDialog({ generation: folder.generation, indices: targets(sel) })}
+            />
           )}
           {folder && targets(sel).length > 0 && (
             <IconButton
@@ -2232,6 +2252,7 @@ export default function App() {
             paths={paths}
             activePath={activePath}
             onPick={(ed) => void handleSend(ed)}
+            onExport={sendable.length > 0 ? () => setExportDialog({ generation: folder.generation, indices: idxs }) : undefined}
             onEditMeta={() => setExifDialog({ generation: folder.generation, indices: idxs })}
             onRename={() => setRenameDialog({ generation: folder.generation, indices: idxs })}
             onRotate={sendable.length > 0 ? (d) => void handleRotate(d, sendable) : undefined}
@@ -2305,6 +2326,16 @@ export default function App() {
               );
             }
           }}
+        />
+      )}
+      {exportDialog && folder && exportDialog.generation === folder.generation && (
+        <QuickExportDialog
+          generation={exportDialog.generation}
+          folderRoot={folder.root}
+          indices={exportDialog.indices}
+          entries={folder.entries}
+          spRecords={sp?.records ?? null}
+          onClose={() => setExportDialog(null)}
         />
       )}
       {renameUndoBanner && folder && (

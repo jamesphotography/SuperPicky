@@ -200,8 +200,9 @@ export function BatchRenameDialog({
         if (!applying) onClose();
       }}
       widthClass="max-w-4xl"
+      expandable
     >
-      <div className="flex max-h-[82vh] flex-col gap-4 text-sm text-text-primary">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 text-sm text-text-primary">
         {/* Template & Preset Bar */}
         <div className="rounded-xl border border-border-color bg-bg-primary/60 p-4 space-y-3">
           <div className="flex flex-wrap items-center gap-3">
