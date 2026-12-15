@@ -86,6 +86,8 @@ pub fn gps_coord(deg: f64, pos: char, neg: char) -> String {
 type Key = (&'static str, &'static str);
 
 const SUBJECT: Key = (NS_DC, "subject");
+const TITLE: Key = (NS_DC, "title");
+const DESCRIPTION: Key = (NS_DC, "description");
 const CREATOR: Key = (NS_DC, "creator");
 const RIGHTS: Key = (NS_DC, "rights");
 const CREDIT: Key = (NS_PS, "Credit");
@@ -111,10 +113,10 @@ const GPS_ALT_REF: Key = (NS_EXIF, "GPSAltitudeRef");
 
 const CONTACT_FIELDS: [Key; 5] = [CI_EMAIL, CI_URL, CI_TEL, CI_CITY, CI_CTRY];
 
-const TRACKED: [Key; 23] = [
-    SUBJECT, CREATOR, RIGHTS, CREDIT, CITY, STATE, COUNTRY, MARKED, WEB_STATEMENT, USAGE_TERMS, LOCATION,
-    COUNTRY_CODE, CONTACT, CI_EMAIL, CI_URL, CI_TEL, CI_CITY, CI_CTRY, GPS_VERSION, GPS_LAT, GPS_LON, GPS_ALT,
-    GPS_ALT_REF,
+const TRACKED: [Key; 25] = [
+    SUBJECT, TITLE, DESCRIPTION, CREATOR, RIGHTS, CREDIT, CITY, STATE, COUNTRY, MARKED, WEB_STATEMENT, USAGE_TERMS,
+    LOCATION, COUNTRY_CODE, CONTACT, CI_EMAIL, CI_URL, CI_TEL, CI_CITY, CI_CTRY, GPS_VERSION, GPS_LAT, GPS_LON,
+    GPS_ALT, GPS_ALT_REF,
 ];
 
 fn preferred_prefix(ns: &str) -> &'static str {
@@ -278,6 +280,8 @@ pub fn has_gps(xml: &str) -> bool {
 struct Plan {
     /// Simple properties, written as attributes of the first `rdf:Description`.
     attrs: Vec<(Key, String)>,
+    title: Option<String>,
+    description: Option<String>,
     creator: Option<String>,
     rights: Option<String>,
     usage_terms: Option<String>,
@@ -296,6 +300,8 @@ struct Plan {
 impl Plan {
     fn is_empty(&self) -> bool {
         self.attrs.is_empty()
+            && self.title.is_none()
+            && self.description.is_none()
             && self.creator.is_none()
             && self.rights.is_none()
             && self.usage_terms.is_none()
@@ -303,6 +309,7 @@ impl Plan {
             && self.add_subject.is_empty()
             && self.new_contact.is_empty()
             && self.add_contact.is_empty()
+            && self.drop.is_empty()
     }
 }
 
@@ -444,6 +451,12 @@ fn first_description(
         let inner: String = items.iter().map(|t| li(&rdf, lang, t)).collect();
         kids.push_str(&format!("<{el}><{c}>{inner}</{c}></{el}>"));
     };
+    if let Some(t) = &pl.title {
+        list(&mut kids, TITLE, "Alt", &[t], true);
+    }
+    if let Some(t) = &pl.description {
+        list(&mut kids, DESCRIPTION, "Alt", &[t], true);
+    }
     if let Some(t) = &pl.creator {
         list(&mut kids, CREATOR, "Seq", &[t], false);
     }
@@ -520,6 +533,10 @@ pub fn merge_meta(existing: Option<&str>, meta: Option<&MetaUpdate>, place: Opti
     if pl.is_empty() {
         return Ok(xml.to_string());
     }
+    apply_plan(xml, &pl)
+}
+
+fn apply_plan(xml: &str, pl: &Plan) -> Result<String> {
     let declared = declarations(xml)?;
     let mut r = NsReader::from_str(xml);
     let mut w = Writer::new(Vec::with_capacity(xml.len() + 1024));
@@ -550,14 +567,14 @@ pub fn merge_meta(existing: Option<&str>, meta: Option<&MetaUpdate>, place: Opti
             Event::Start(_) if key.is_some_and(|k| pl.drop.contains(&k)) => skip = 1,
             Event::Empty(_) if key.is_some_and(|k| pl.drop.contains(&k)) => {}
             Event::Start(e) if desc && !placed => {
-                let (out, kids) = first_description(&r, &e, &pl, &declared);
+                let (out, kids) = first_description(&r, &e, pl, &declared);
                 placed = true;
                 write(&mut w, Event::Start(out))?;
                 raw(&mut w, &kids);
                 depth += 1;
             }
             Event::Empty(e) if desc && !placed => {
-                let (out, kids) = first_description(&r, &e, &pl, &declared);
+                let (out, kids) = first_description(&r, &e, pl, &declared);
                 placed = true;
                 if kids.is_empty() {
                     write(&mut w, Event::Empty(out))?;
@@ -609,7 +626,7 @@ pub fn merge_meta(existing: Option<&str>, meta: Option<&MetaUpdate>, place: Opti
                     // rdf:RDF without any Description: add one.
                     let start = BytesStart::new(qname(&rdf_prefix, "Description"))
                         .with_attributes([(qname(&rdf_prefix, "about").as_str(), "")]);
-                    let (out, kids) = first_description(&r, &start, &pl, &declared);
+                    let (out, kids) = first_description(&r, &start, pl, &declared);
                     placed = true;
                     write(&mut w, Event::Start(out))?;
                     raw(&mut w, &kids);
@@ -649,6 +666,352 @@ pub fn merge_meta(existing: Option<&str>, meta: Option<&MetaUpdate>, place: Opti
         return Err(Error::TooLarge);
     }
     String::from_utf8(w.into_inner()).map_err(|e| Error::Xml(e.to_string()))
+}
+
+/// Editable XMP metadata fields read back from a sidecar or JPEG APP1 packet.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadMeta {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub creator: Option<String>,
+    pub credit: Option<String>,
+    pub rights: Option<String>,
+    pub keywords: Vec<String>,
+    pub location: Option<String>,
+    pub city: Option<String>,
+    pub state: Option<String>,
+    pub country: Option<String>,
+    pub country_code: Option<String>,
+    pub has_gps: bool,
+}
+
+/// Reads common editable IPTC/XMP fields from an XMP packet.
+pub fn read_meta(xml: &str) -> Result<ReadMeta> {
+    if xml.len() > MAX_PACKET {
+        return Err(Error::TooLarge);
+    }
+    let mut out = ReadMeta::default();
+    let mut r = NsReader::from_str(xml);
+    let mut stack: Vec<(Option<Key>, String)> = Vec::new();
+    let mut in_subject = 0usize;
+    let mut li_buf: Option<String> = None;
+
+    let set_simple = |out: &mut ReadMeta, k: Key, val: &str| {
+        let v = val.trim();
+        if v.is_empty() {
+            return;
+        }
+        match k {
+            TITLE if out.title.is_none() => out.title = Some(v.to_string()),
+            DESCRIPTION if out.description.is_none() => out.description = Some(v.to_string()),
+            CREATOR if out.creator.is_none() => out.creator = Some(v.to_string()),
+            CREDIT if out.credit.is_none() => out.credit = Some(v.to_string()),
+            RIGHTS if out.rights.is_none() => out.rights = Some(v.to_string()),
+            LOCATION if out.location.is_none() => out.location = Some(v.to_string()),
+            CITY if out.city.is_none() => out.city = Some(v.to_string()),
+            STATE if out.state.is_none() => out.state = Some(v.to_string()),
+            COUNTRY if out.country.is_none() => out.country = Some(v.to_string()),
+            COUNTRY_CODE if out.country_code.is_none() => out.country_code = Some(v.to_string()),
+            GPS_LAT => out.has_gps = true,
+            _ => {}
+        }
+    };
+
+    let read_attrs = |r: &NsReader<&[u8]>, e: &BytesStart, out: &mut ReadMeta| {
+        for a in e.attributes().flatten() {
+            let (ns, local) = r.resolver().resolve_attribute(a.key);
+            if let Some(k) = tracked(ns_id(&ns), local.as_ref())
+                && let Ok(v) = a.normalized_value(XML10)
+            {
+                set_simple(out, k, &v);
+            }
+        }
+    };
+
+    loop {
+        let (ns, ev) = r.read_resolved_event().map_err(|e| Error::Xml(e.to_string()))?;
+        let ns = ns_id(&ns);
+        let mut text = String::new();
+        match ev {
+            Event::Start(e) => {
+                read_attrs(&r, &e, &mut out);
+                let local = e.local_name();
+                let key = tracked(ns, local.as_ref());
+                if key == Some(SUBJECT) {
+                    in_subject += 1;
+                }
+                if in_subject > 0 && is_rdf(ns, local.as_ref(), "li") {
+                    li_buf = Some(String::new());
+                }
+                stack.push((key, String::new()));
+            }
+            Event::Empty(e) => {
+                read_attrs(&r, &e, &mut out);
+            }
+            Event::Text(t) => text = t.xml_content(XML10).into_owned(),
+            Event::CData(c) => text = c.into_inner().into_owned(),
+            Event::GeneralRef(g) => match g.resolve_char_ref() {
+                Ok(Some(c)) => text.push(c),
+                _ => text.push_str(unescape_entity(&g.into_inner())),
+            },
+            Event::End(e) => {
+                let (key, buf) = stack.pop().ok_or_else(|| Error::Xml("unbalanced end tag".into()))?;
+                if let Some(k) = key {
+                    if k == SUBJECT {
+                        in_subject -= 1;
+                    } else {
+                        set_simple(&mut out, k, &buf);
+                    }
+                }
+                if is_rdf(ns, e.local_name().as_ref(), "li")
+                    && let Some(item) = li_buf.take()
+                {
+                    let trimmed = item.trim();
+                    if !trimmed.is_empty() && !out.keywords.iter().any(|x| x == trimmed) {
+                        out.keywords.push(trimmed.to_string());
+                    }
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        if !text.is_empty() {
+            if let Some(buf) = &mut li_buf {
+                buf.push_str(&text);
+            }
+            for (k, buf) in &mut stack {
+                if k.is_some() && *k != Some(SUBJECT) {
+                    buf.push_str(&text);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(tag = "mode", content = "items", rename_all = "camelCase")]
+pub enum KeywordsPatch {
+    Append(Vec<String>),
+    Remove(Vec<String>),
+    Replace(Vec<String>),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(tag = "mode", rename_all = "camelCase")]
+pub enum PlacePatch {
+    #[default]
+    Keep,
+    Set {
+        place: PlaceUpdate,
+        #[serde(default)]
+        overwrite: bool,
+    },
+    Clear,
+}
+
+/// Interactive editor patch applied to one photo's XMP packet.
+/// `None` leaves the existing value untouched; `Some("")` clears it.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EditorPatch {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub keywords: Option<KeywordsPatch>,
+    pub preset: Option<MetaUpdate>,
+    pub overwrite_preset: bool,
+    pub place: PlacePatch,
+}
+
+const GPS_AND_PLACE_KEYS: [Key; 10] = [
+    GPS_VERSION,
+    GPS_LAT,
+    GPS_LON,
+    GPS_ALT,
+    GPS_ALT_REF,
+    LOCATION,
+    CITY,
+    STATE,
+    COUNTRY,
+    COUNTRY_CODE,
+];
+
+/// Applies an interactive `EditorPatch` to `existing` (or a new XMP packet),
+/// preserving all untouched marks (rating/flag/label/orientation) and unknown tags.
+pub fn apply_editor_patch(existing: Option<&str>, patch: &EditorPatch) -> Result<String> {
+    let xml = existing.filter(|s| !s.trim().is_empty()).unwrap_or(SKELETON);
+    let sc = scan(xml)?;
+    if !sc.saw_rdf {
+        return Err(Error::NotXmp);
+    }
+
+    let mut pl = Plan::default();
+
+    // 1. Title & Description (explicit overwrite or clear)
+    if let Some(ref t) = patch.title {
+        pl.drop.insert(TITLE);
+        let trimmed = t.trim();
+        if !trimmed.is_empty() {
+            pl.title = Some(trimmed.to_string());
+        }
+    }
+    if let Some(ref d) = patch.description {
+        pl.drop.insert(DESCRIPTION);
+        let trimmed = d.trim();
+        if !trimmed.is_empty() {
+            pl.description = Some(trimmed.to_string());
+        }
+    }
+
+    // 2. Keywords (append / remove / replace)
+    if let Some(ref kp) = patch.keywords {
+        let norm = |list: &[String]| -> Vec<String> {
+            let mut out = Vec::new();
+            for s in list {
+                let t = s.trim();
+                if !t.is_empty() && !out.iter().any(|x| x == t) {
+                    out.push(t.to_string());
+                }
+            }
+            out.truncate(MAX_KEYWORDS);
+            out
+        };
+        let final_kw: Vec<String> = match kp {
+            KeywordsPatch::Append(add) => {
+                let mut cur = sc.subject_items.clone();
+                for s in norm(add) {
+                    if !cur.iter().any(|x| x == &s) {
+                        cur.push(s);
+                    }
+                }
+                cur.truncate(MAX_KEYWORDS);
+                cur
+            }
+            KeywordsPatch::Remove(rem) => {
+                let drop_set: HashSet<String> = norm(rem).into_iter().collect();
+                sc.subject_items
+                    .iter()
+                    .filter(|x| !drop_set.contains(*x))
+                    .cloned()
+                    .collect()
+            }
+            KeywordsPatch::Replace(rep) => norm(rep),
+        };
+        if final_kw != sc.subject_items {
+            pl.drop.insert(SUBJECT);
+            pl.new_subject = final_kw;
+        }
+    }
+
+    // 3. Preset fields (creator / credit / rights / webStatement / usageTerms / contact / preset keywords)
+    if let Some(ref m) = patch.preset {
+        let should_write = |k: Key| patch.overwrite_preset || !sc.present.contains(&k);
+        for (k, val) in [
+            (CREDIT, clean(&m.credit)),
+            (WEB_STATEMENT, clean(&m.web_statement)),
+        ] {
+            if let Some(v) = val.filter(|_| should_write(k)) {
+                pl.drop.insert(k);
+                pl.attrs.push((k, v));
+            }
+        }
+        if let Some(r) = clean(&m.rights).filter(|_| should_write(RIGHTS)) {
+            pl.drop.insert(RIGHTS);
+            pl.drop.insert(MARKED);
+            pl.rights = Some(r);
+            pl.attrs.push((MARKED, "True".to_string()));
+        }
+        if let Some(c) = clean(&m.creator).filter(|_| should_write(CREATOR)) {
+            pl.drop.insert(CREATOR);
+            pl.creator = Some(c);
+        }
+        if let Some(u) = clean(&m.usage_terms).filter(|_| should_write(USAGE_TERMS)) {
+            pl.drop.insert(USAGE_TERMS);
+            pl.usage_terms = Some(u);
+        }
+        let contact_pairs: Vec<(Key, String)> = [
+            (CI_EMAIL, clean(&m.contact.email)),
+            (CI_URL, clean(&m.contact.url)),
+            (CI_TEL, clean(&m.contact.phone)),
+            (CI_CITY, clean(&m.contact.city)),
+            (CI_CTRY, clean(&m.contact.country)),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| v.map(|s| (k, s)))
+        .collect();
+        if !contact_pairs.is_empty() && should_write(CONTACT) {
+            pl.drop.insert(CONTACT);
+            pl.new_contact = contact_pairs;
+        }
+        if !m.keywords.is_empty() && patch.keywords.is_none() {
+            let mut cur = sc.subject_items.clone();
+            let mut changed = false;
+            for s in &m.keywords {
+                let t = s.trim();
+                if !t.is_empty() && !cur.iter().any(|x| x == t) {
+                    cur.push(t.to_string());
+                    changed = true;
+                }
+            }
+            if changed {
+                cur.truncate(MAX_KEYWORDS);
+                pl.drop.insert(SUBJECT);
+                pl.new_subject = cur;
+            }
+        }
+    }
+
+    // 4. Place / GPS (keep / set / clear)
+    match &patch.place {
+        PlacePatch::Keep => {}
+        PlacePatch::Clear => {
+            for k in GPS_AND_PLACE_KEYS {
+                if sc.present.contains(&k) {
+                    pl.drop.insert(k);
+                }
+            }
+        }
+        PlacePatch::Set { place, overwrite } => {
+            let ok = place.lat.is_finite()
+                && place.lon.is_finite()
+                && (-90.0..=90.0).contains(&place.lat)
+                && (-180.0..=180.0).contains(&place.lon)
+                && place.alt.is_none_or(f64::is_finite);
+            if !ok {
+                return Err(Error::Xml("invalid coordinates".into()));
+            }
+            if *overwrite || !sc.present.contains(&GPS_LAT) {
+                for k in GPS_AND_PLACE_KEYS {
+                    pl.drop.insert(k);
+                }
+                pl.attrs.push((GPS_VERSION, "2.2.0.0".to_string()));
+                pl.attrs.push((GPS_LAT, gps_coord(place.lat, 'N', 'S')));
+                pl.attrs.push((GPS_LON, gps_coord(place.lon, 'E', 'W')));
+                if let Some(alt) = place.alt {
+                    let frac = (alt.abs() * 100.0).round() as u64;
+                    pl.attrs.push((GPS_ALT, format!("{frac}/100")));
+                    pl.attrs.push((GPS_ALT_REF, if alt < 0.0 { "1" } else { "0" }.to_string()));
+                }
+                for (k, v) in [
+                    (LOCATION, clean(&place.location)),
+                    (CITY, clean(&place.city)),
+                    (STATE, clean(&place.state)),
+                    (COUNTRY, clean(&place.country)),
+                    (COUNTRY_CODE, clean(&place.country_code)),
+                ] {
+                    if let Some(v) = v {
+                        pl.attrs.push((k, v));
+                    }
+                }
+            }
+        }
+    }
+
+    if pl.is_empty() {
+        return Ok(xml.to_string());
+    }
+    apply_plan(xml, &pl)
 }
 
 #[cfg(test)]
@@ -959,5 +1322,58 @@ mod tests {
             n += 1;
         }
         eprintln!("checked {n} sidecars");
+    }
+
+    #[test]
+    fn editor_patch_round_trips_title_desc_keywords_and_gps() {
+        let base = crate::merge(
+            None,
+            &crate::Update {
+                rating: 4,
+                label: Some("Blue".into()),
+                pick: 1,
+                orientation: None,
+            },
+        )
+        .unwrap();
+
+        let xml1 = apply_editor_patch(
+            Some(&base),
+            &EditorPatch {
+                title: Some("紫冠细尾鹩莺".into()),
+                description: Some("Morning light".into()),
+                keywords: Some(KeywordsPatch::Append(vec!["鸟类".into(), "Flight".into()])),
+                place: PlacePatch::Set {
+                    place: place(),
+                    overwrite: true,
+                },
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let m1 = read_meta(&xml1).unwrap();
+        assert_eq!(m1.title.as_deref(), Some("紫冠细尾鹩莺"));
+        assert_eq!(m1.description.as_deref(), Some("Morning light"));
+        assert_eq!(m1.keywords, vec!["鸟类", "Flight"]);
+        assert!(m1.has_gps);
+        assert_eq!(crate::read(&xml1).rating, Some(4));
+
+        // Remove one keyword, clear title & GPS.
+        let xml2 = apply_editor_patch(
+            Some(&xml1),
+            &EditorPatch {
+                title: Some(String::new()),
+                keywords: Some(KeywordsPatch::Remove(vec!["Flight".into()])),
+                place: PlacePatch::Clear,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let m2 = read_meta(&xml2).unwrap();
+        assert_eq!(m2.title, None);
+        assert_eq!(m2.description.as_deref(), Some("Morning light"));
+        assert_eq!(m2.keywords, vec!["鸟类"]);
+        assert!(!m2.has_gps);
+        assert_eq!(crate::read(&xml2).rating, Some(4));
     }
 }

@@ -117,6 +117,49 @@ impl Store {
         f.xmp.get(idx)?.clone()
     }
 
+    /// Snapshot `(index, primary_path, known_xmp)` for a batch of indices in `generation`.
+    pub fn entries_snapshot(
+        &self,
+        generation: u64,
+        indices: &[u32],
+    ) -> Result<Vec<(usize, PathBuf, Option<PathBuf>)>, String> {
+        let f = self.folder.lock().unwrap();
+        let f = f.as_ref().filter(|f| f.generation == generation).ok_or("folder changed")?;
+        let mut out = Vec::with_capacity(indices.len());
+        for &raw_idx in indices {
+            let idx = raw_idx as usize;
+            let path = f.paths.get(idx).cloned().ok_or("bad index")?;
+            let xmp = f.xmp.get(idx).cloned().flatten();
+            out.push((idx, path, xmp));
+        }
+        Ok(out)
+    }
+
+    /// Serializes XMP writes with mark/orientation saves so read-modify-write never interleaves.
+    pub fn with_write_lock<T>(&self, f: impl FnOnce() -> T) -> T {
+        let _w = self.write.lock().unwrap();
+        f()
+    }
+
+    /// Updates cached sidecar path and file stamp after an external XMP write.
+    pub fn record_xmp_write(&self, generation: u64, index: usize, sidecar: Option<PathBuf>, stamp_path: &Path) {
+        let new_stamp = file_stamp(stamp_path);
+        let mut f = self.folder.lock().unwrap();
+        if let Some(f) = f.as_mut().filter(|f| f.generation == generation) {
+            if let Some(sc) = sidecar
+                && let Some(slot) = f.xmp.get_mut(index)
+            {
+                *slot = Some(sc);
+            }
+            if let Some(sslot) = f.stamps.get_mut(index) {
+                *sslot = new_stamp;
+            }
+            if let Some(wslot) = f.written.get_mut(index) {
+                *wslot = true;
+            }
+        }
+    }
+
     pub fn orientation(&self, generation: u64, idx: usize) -> Option<u16> {
         let f = self.folder.lock().unwrap();
         let f = f.as_ref().filter(|f| f.generation == generation)?;

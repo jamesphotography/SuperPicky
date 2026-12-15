@@ -40,10 +40,18 @@ const TAG_MAKE: u16 = 0x010F;
 const TAG_MODEL: u16 = 0x0110;
 const TAG_EXPOSURE_TIME: u16 = 0x829A;
 const TAG_F_NUMBER: u16 = 0x829D;
+const TAG_EXPOSURE_PROGRAM: u16 = 0x8822;
 const TAG_ISO: u16 = 0x8827;
 const TAG_DATE_TIME_ORIGINAL: u16 = 0x9003;
+const TAG_EXPOSURE_BIAS: u16 = 0x9204;
+const TAG_METERING_MODE: u16 = 0x9207;
+const TAG_FLASH: u16 = 0x9209;
 const TAG_FOCAL_LENGTH: u16 = 0x920A;
+const TAG_SUBSEC_TIME_ORIGINAL: u16 = 0x9291;
+const TAG_COLOR_SPACE: u16 = 0xA001;
+const TAG_WHITE_BALANCE: u16 = 0xA403;
 const TAG_FOCAL_35MM: u16 = 0xA405;
+const TAG_BODY_SERIAL: u16 = 0xA431;
 const TAG_LENS_MODEL: u16 = 0xA434;
 /// Longest ASCII value we keep (camera and lens names are far shorter).
 const MAX_ASCII: u32 = 128;
@@ -279,6 +287,18 @@ impl<'a> Walker<'a> {
         (d != 0).then_some((n, d))
     }
 
+    /// The first signed SRATIONAL as (numerator, denominator).
+    fn srational(&self, space: Space, e: &Entry) -> Option<(i32, i32)> {
+        if e.typ != 10 || e.count == 0 {
+            return None;
+        }
+        let off = space.base + space.endian.u32(&e.raw) as u64;
+        let mut b = [0u8; 8];
+        self.src.read_at(off, &mut b).ok()?;
+        let (n, d) = (space.endian.u32(&b) as i32, space.endian.u32(&b[4..]) as i32);
+        (d != 0).then_some((n, d))
+    }
+
     /// Reads 3 unsigned RATIONALs (degrees, minutes, seconds) and converts to decimal degrees.
     fn gps_dms(&self, space: Space, e: &Entry) -> Option<f64> {
         if e.typ != 5 || e.count < 3 {
@@ -411,12 +431,32 @@ impl<'a> Walker<'a> {
                 (Kind::Main, TAG_MODEL) if self.main_index == 0 => self.meta.model = self.ascii(space, e),
                 (Kind::Exif, TAG_EXPOSURE_TIME) => self.meta.exposure = self.rational(space, e),
                 (Kind::Exif, TAG_F_NUMBER) => self.meta.f_number = self.rational(space, e),
+                (Kind::Exif, TAG_EXPOSURE_PROGRAM) => {
+                    self.meta.exposure_program = self.first(space, e).and_then(|v| u16::try_from(v).ok());
+                }
+                (Kind::Exif, TAG_EXPOSURE_BIAS) => self.meta.exposure_bias = self.srational(space, e),
+                (Kind::Exif, TAG_METERING_MODE) => {
+                    self.meta.metering_mode = self.first(space, e).and_then(|v| u16::try_from(v).ok());
+                }
+                (Kind::Exif, TAG_FLASH) => {
+                    self.meta.flash = self.first(space, e).and_then(|v| u16::try_from(v).ok());
+                }
                 (Kind::Exif, TAG_FOCAL_LENGTH) => self.meta.focal_length = self.rational(space, e),
                 (Kind::Exif, TAG_FOCAL_35MM) => {
                     self.meta.focal_35mm = self.first(space, e).and_then(|v| u16::try_from(v).ok()).filter(|&v| v > 0);
                 }
                 (Kind::Exif, TAG_ISO) => self.meta.iso = self.first(space, e).map(|v| v as u32),
                 (Kind::Exif, TAG_DATE_TIME_ORIGINAL) => self.meta.taken = self.ascii(space, e),
+                (Kind::Exif, TAG_SUBSEC_TIME_ORIGINAL) => {
+                    self.meta.subsec_original = self.ascii(space, e);
+                }
+                (Kind::Exif, TAG_COLOR_SPACE) => {
+                    self.meta.color_space = self.first(space, e).and_then(|v| u16::try_from(v).ok());
+                }
+                (Kind::Exif, TAG_WHITE_BALANCE) => {
+                    self.meta.white_balance = self.first(space, e).and_then(|v| u16::try_from(v).ok());
+                }
+                (Kind::Exif, TAG_BODY_SERIAL) => self.meta.body_serial = self.ascii(space, e),
                 (Kind::Exif, TAG_LENS_MODEL) => self.meta.lens = self.ascii(space, e),
                 (Kind::Main | Kind::Sub, TAG_SUB_IFDS) => {
                     children.extend(self.values(space, e).into_iter().map(|v| (v, Kind::Sub)));

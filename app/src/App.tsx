@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Bird, Columns2, Compass, Copy, Crosshair, Download, FolderOpen, History, House, Inbox, LayoutGrid, Maximize2, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Sparkles, Square, X } from "lucide-react";
+import { Bird, Columns2, Compass, Copy, Crosshair, Download, FolderOpen, History, House, Inbox, LayoutGrid, Maximize2, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Sparkles, Square, Tag, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
 import {
@@ -42,6 +42,7 @@ import {
   type AestheticsRunOptions,
   type ConflictPolicy,
   type Editor,
+  type MetaApplyResult,
   type PartialTrashFailure,
   type SuperPickyEvent,
   type SuperPickyFolder,
@@ -94,6 +95,7 @@ import { replacePathPrefix } from "./favorites";
 import { invalidateFocus } from "./focus";
 import { SuperPickyDialog, applySuperPickyEvent, type SuperPickyRunState } from "./SuperPickyDialog";
 import { PanoramaDialog } from "./PanoramaDialog";
+import { ExifEditorDialog } from "./ExifEditorDialog";
 import { canStitch } from "./pano";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "./AestheticsDialog";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
@@ -313,6 +315,7 @@ export default function App() {
   const recursiveRef = useRef(recursive);
   recursiveRef.current = recursive;
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const [exifDialog, setExifDialog] = useState<{ generation: number; indices: number[] } | null>(null);
   const [sendBanner, setSendBanner] = useState<{ batchPath: string; editor: string; copied?: boolean } | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const [treeVersion, setTreeVersion] = useState(0);
@@ -372,6 +375,7 @@ export default function App() {
           addRecent(opened.root, rec, opened.kind);
         }
         setFolder(opened);
+        folderRef.current = opened;
         setSp(null);
         setAesthetics(null);
         if (!opts?.refresh) {
@@ -434,10 +438,11 @@ export default function App() {
               setError(String(e));
             });
         };
+        // Always bind marks store to the new generation immediately before any user click.
+        resetMarks(gen);
         // On large folders, give the first screen of thumbnails a 120 ms head
         // start before opening hundreds/thousands of files for EXIF & XMP.
         if (!opts?.refresh && opened.entries.length > 100) {
-          resetMarks(gen);
           heavyScanTimerRef.current = window.setTimeout(() => {
             heavyScanTimerRef.current = null;
             startHeavyScans();
@@ -1333,12 +1338,13 @@ export default function App() {
     (spDialogDir !== null && !spRun?.minimized) ||
     (aeDialogDir !== null && !aeRun?.minimized) ||
     fileOpDialog !== null ||
+    exifDialog !== null ||
     batchesOpen;
 
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (ingestSources !== null || panoDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
+      if (ingestSources !== null || panoDialog !== null || exifDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       if (statsOpen) {
@@ -1369,6 +1375,15 @@ export default function App() {
         const eds = getSettings().editors ?? [];
         const ed = eds[e.altKey ? 1 : 0];
         if (ed) void handleSend(ed);
+        return;
+      }
+      // ⌘I open EXIF / Metadata editor for current selection.
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && folder && e.key.toLowerCase() === "i") {
+        const idxs = targets(sel);
+        if (idxs.length > 0) {
+          e.preventDefault();
+          setExifDialog({ generation: folder.generation, indices: idxs });
+        }
         return;
       }
       // ⌘[ rotate CCW, ⌘] rotate CW.
@@ -1532,7 +1547,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {
@@ -1657,6 +1672,14 @@ export default function App() {
                 onClick={() => void handleRotate(1)}
               />
             </>
+          )}
+          {folder && targets(sel).length > 0 && (
+            <IconButton
+              icon={Tag}
+              label={t("exifEditor.toolbarBtn")}
+              active={exifDialog !== null}
+              onClick={() => setExifDialog({ generation: folder.generation, indices: targets(sel) })}
+            />
           )}
           {folder && targets(sel).length > 0 && (
             <Popover
@@ -2135,6 +2158,11 @@ export default function App() {
             rotVersion={rotVersion}
             marksLocked={spMarksLocked}
             onMarksLocked={notifySpMarksLocked}
+            onOpenExifEditor={
+              folder && targets(sel).length > 0
+                ? () => setExifDialog({ generation: folder.generation, indices: targets(sel) })
+                : undefined
+            }
           />
         }
         overlay={settings.devHud ? <DevHud timing={timing} bench={bench} /> : null}
@@ -2165,6 +2193,7 @@ export default function App() {
             paths={paths}
             activePath={activePath}
             onPick={(ed) => void handleSend(ed)}
+            onEditMeta={() => setExifDialog({ generation: folder.generation, indices: idxs })}
             onRotate={sendable.length > 0 ? (d) => void handleRotate(d, sendable) : undefined}
             onMove={() => setFileOpDialog({ kind: "move", indices: idxs })}
             onCopy={() => setFileOpDialog({ kind: "copy", indices: idxs })}
@@ -2185,6 +2214,28 @@ export default function App() {
           autoPreview={panoDialog.autoPreview}
           onClose={() => setPanoDialog(null)}
           onSaved={handlePanoSaved}
+        />
+      )}
+      {exifDialog && folder && exifDialog.generation === folder.generation && (
+        <ExifEditorDialog
+          generation={exifDialog.generation}
+          indices={exifDialog.indices}
+          entryNames={exifDialog.indices.map((i) => {
+            const rel = folder.entries[i]?.rel;
+            return rel ? (rel.split(/[\\/]/).pop() ?? rel) : `#${i + 1}`;
+          })}
+          spRecords={sp?.records ?? null}
+          onClose={() => setExifDialog(null)}
+          onApplied={(res: MetaApplyResult) => {
+            setRotVersion((v) => v + 1);
+            if (res.failed.length > 0) {
+              setFileOpNotice(
+                t("exifEditor.appliedPartial", { written: res.written, failed: res.failed.length }),
+              );
+            } else if (res.written > 0) {
+              setFileOpNotice(t("exifEditor.appliedToast", { count: res.written }));
+            }
+          }}
         />
       )}
       {fileOpDialog && folder && fileOpDialog.kind === "move" && (

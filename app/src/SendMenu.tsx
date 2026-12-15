@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Copy, FolderInput, FolderOpen, PanelsLeftRight, RotateCcw, RotateCw, Send, Trash2 } from "lucide-react";
+import { ChevronRight, Copy, FolderInput, FolderOpen, PanelsLeftRight, RotateCcw, RotateCw, Send, Tag, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { existingDirs, reveal, type Editor } from "./api";
 import { ContextMenu, Kbd, ICON } from "./ui";
@@ -91,6 +91,7 @@ export function SendContextMenu({
   paths,
   activePath,
   onPick,
+  onEditMeta,
   onRotate,
   onMove,
   onCopy,
@@ -109,6 +110,7 @@ export function SendContextMenu({
   /** Full path of the right-clicked / active photo (for Reveal). */
   activePath: string | null;
   onPick: (editor: Editor) => void;
+  onEditMeta?: () => void;
   onRotate?: (deltaCw: 1 | -1) => void;
   onMove?: () => void;
   onCopy?: () => void;
@@ -168,6 +170,22 @@ export function SendContextMenu({
           </div>
         )}
       </div>
+      {onEditMeta && (
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onEditMeta();
+          }}
+          className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+        >
+          <span className="flex items-center gap-2">
+            <Tag size={ICON.sm} className="text-text-secondary" />
+            <span>{t("exifEditor.menuItem")}</span>
+          </span>
+          <Kbd>{`${MOD}I`}</Kbd>
+        </button>
+      )}
       {onStitch && (
         <button
           type="button"

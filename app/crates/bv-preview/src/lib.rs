@@ -118,8 +118,24 @@ pub struct Meta {
     /// EXIF FocalLengthIn35mmFilm, in mm (0 = unknown is dropped).
     pub focal_35mm: Option<u16>,
     pub iso: Option<u32>,
+    /// EXIF ExposureBiasValue (EV), signed rational (numerator, denominator).
+    pub exposure_bias: Option<(i32, i32)>,
+    /// EXIF ExposureProgram (1=M, 2=P, 3=A/Av, 4=S/Tv, …).
+    pub exposure_program: Option<u16>,
+    /// EXIF MeteringMode (1=Avg, 2=Center, 3=Spot, 5=Matrix/Pattern, 6=Partial).
+    pub metering_mode: Option<u16>,
+    /// EXIF WhiteBalance (0=Auto, 1=Manual).
+    pub white_balance: Option<u16>,
+    /// EXIF Flash bitfield (bit 0 = flash fired).
+    pub flash: Option<u16>,
+    /// EXIF ColorSpace (1=sRGB, 65535=Uncalibrated/Adobe RGB).
+    pub color_space: Option<u16>,
     /// EXIF DateTimeOriginal, "YYYY:MM:DD HH:MM:SS".
     pub taken: Option<String>,
+    /// EXIF SubSecTimeOriginal (digits after decimal point, e.g. "42").
+    pub subsec_original: Option<String>,
+    /// EXIF BodySerialNumber.
+    pub body_serial: Option<String>,
     /// Signed decimal latitude (WGS-84; negative = South).
     pub gps_lat: Option<f64>,
     /// Signed decimal longitude (WGS-84; negative = West).

@@ -16,6 +16,7 @@ mod ingest;
 mod ingest_meta;
 mod ingest_thumbs;
 mod marks;
+mod meta_editor;
 mod previews;
 mod scanner;
 mod staging;
@@ -193,6 +194,8 @@ async fn list_folders(path: String, show_hidden: bool, light: bool) -> Result<Ve
 #[serde(rename_all = "camelCase")]
 struct FileInfo {
     path: String,
+    /// Size of the primary file on disk, in bytes.
+    file_size: Option<u64>,
     /// Size of the largest embedded preview (the full sensor size for most
     /// bodies), not of the RAW data.
     width: Option<u32>,
@@ -205,9 +208,23 @@ struct FileInfo {
     exposure: Option<String>,
     f_number: Option<f64>,
     focal_length: Option<f64>,
+    focal_35mm: Option<u16>,
     iso: Option<u32>,
-    /// "YYYY-MM-DD HH:MM:SS"
+    /// Exposure compensation in EV (e.g. -0.7, +1.0).
+    exposure_bias: Option<f64>,
+    /// EXIF ExposureProgram code (1=M, 2=P, 3=A, 4=S, …).
+    exposure_program: Option<u16>,
+    /// EXIF MeteringMode code (1=Avg, 2=Center, 3=Spot, 5=Pattern, 6=Partial).
+    metering_mode: Option<u16>,
+    /// EXIF WhiteBalance code (0=Auto, 1=Manual).
+    white_balance: Option<u16>,
+    /// Whether flash fired (derived from EXIF Flash bit 0).
+    flash_fired: Option<bool>,
+    /// EXIF ColorSpace code (1=sRGB, 65535=Uncalibrated/Adobe RGB).
+    color_space: Option<u16>,
+    /// "YYYY-MM-DD HH:MM:SS" (with optional ".ss" subsecond).
     taken: Option<String>,
+    body_serial: Option<String>,
     gps_lat: Option<f64>,
     gps_lon: Option<f64>,
     gps_alt: Option<f64>,
@@ -217,9 +234,11 @@ struct FileInfo {
 #[tauri::command]
 async fn file_info(generation: u64, index: u32, thumbs: State<'_, Arc<Thumbs>>) -> Result<FileInfo, String> {
     let path = thumbs.path(generation, index).ok_or("stale")?;
+    let file_size = std::fs::metadata(&path).ok().map(|m| m.len());
     if scanner::is_video_path(&path) {
         return Ok(FileInfo {
             path: path.to_string_lossy().into_owned(),
+            file_size,
             width: None,
             height: None,
             orientation: None,
@@ -229,8 +248,16 @@ async fn file_info(generation: u64, index: u32, thumbs: State<'_, Arc<Thumbs>>) 
             exposure: None,
             f_number: None,
             focal_length: None,
+            focal_35mm: None,
             iso: None,
+            exposure_bias: None,
+            exposure_program: None,
+            metering_mode: None,
+            white_balance: None,
+            flash_fired: None,
+            color_space: None,
             taken: None,
+            body_serial: None,
             gps_lat: None,
             gps_lon: None,
             gps_alt: None,
@@ -245,8 +272,22 @@ async fn file_info(generation: u64, index: u32, thumbs: State<'_, Arc<Thumbs>>) 
         let m = info.meta.clone();
         let largest = info.largest();
         let ratio = |r: Option<(u32, u32)>| r.map(|(n, d)| n as f64 / d as f64);
+        let taken = m.taken.map(|t| {
+            let base = t.replacen(':', "-", 2);
+            if let Some(sub) = m.subsec_original.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                format!("{base}.{sub}")
+            } else {
+                base
+            }
+        });
+        let exposure_bias = m
+            .exposure_bias
+            .filter(|&(_, d)| d != 0)
+            .map(|(n, d)| n as f64 / d as f64)
+            .filter(|v| v.is_finite());
         Ok(FileInfo {
             path: path.to_string_lossy().into_owned(),
+            file_size,
             width: largest.map(|i| i.width),
             height: largest.map(|i| i.height),
             orientation: xmp_orientation.or(info.orientation),
@@ -256,8 +297,16 @@ async fn file_info(generation: u64, index: u32, thumbs: State<'_, Arc<Thumbs>>) 
             exposure: m.exposure.map(|(n, d)| format_exposure(n, d)),
             f_number: ratio(m.f_number),
             focal_length: ratio(m.focal_length),
+            focal_35mm: m.focal_35mm,
             iso: m.iso,
-            taken: m.taken.map(|t| t.replacen(':', "-", 2)),
+            exposure_bias,
+            exposure_program: m.exposure_program,
+            metering_mode: m.metering_mode,
+            white_balance: m.white_balance,
+            flash_fired: m.flash.map(|f| (f & 1) != 0),
+            color_space: m.color_space,
+            taken,
+            body_serial: m.body_serial,
             gps_lat: m.gps_lat,
             gps_lon: m.gps_lon,
             gps_alt: m.gps_alt,
@@ -1559,7 +1608,9 @@ pub fn run() {
             stats::commands::stats_thumbs_wanted,
             stats::commands::stats_clear_thumb_cache,
             stats::commands::stats_ref_meta,
-            stats::commands::stats_photo_location
+            stats::commands::stats_photo_location,
+            meta_editor::meta_read_batch,
+            meta_editor::meta_apply_xmp
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -44,6 +44,7 @@ export function updateMark(idx: number, patch: Partial<Mark>) {
   touched.add(idx);
   emit();
   const gen = generation;
+  if (gen < 0) return;
   queue = queue.then(() => saveMark(gen, idx, next)).catch((e) => onError(String(e)));
 }
 

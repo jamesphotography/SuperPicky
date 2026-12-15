@@ -34,6 +34,7 @@ export interface FolderNode {
 
 export interface FileInfo {
   path: string;
+  fileSize: number | null;
   width: number | null;
   height: number | null;
   orientation: number | null;
@@ -43,8 +44,16 @@ export interface FileInfo {
   exposure: string | null;
   fNumber: number | null;
   focalLength: number | null;
+  focal35mm: number | null;
   iso: number | null;
+  exposureBias: number | null;
+  exposureProgram: number | null;
+  meteringMode: number | null;
+  whiteBalance: number | null;
+  flashFired: boolean | null;
+  colorSpace: number | null;
   taken: string | null;
+  bodySerial: string | null;
   gpsLat: number | null;
   gpsLon: number | null;
   gpsAlt: number | null;
@@ -768,3 +777,91 @@ export const onPanoProgress = (cb: (p: PanoProgress) => void): Promise<UnlistenF
 
 export const locatePoint = (lat: number, lon: number) =>
   invoke<{ countryCode: string | null; country: string | null; state: string | null }>("locate_point", { lat, lon });
+
+// ---- EXIF / XMP Metadata Editor (Phase 1) ----
+
+export interface SpeciesRefInfo {
+  classId: number;
+  en: string;
+  zh: string | null;
+  zhTw: string | null;
+  sci: string | null;
+  familySci: string | null;
+  familyZh: string | null;
+  familyEn: string | null;
+  genus: string | null;
+}
+
+export const searchSpeciesRef = (q: string) =>
+  invoke<SpeciesRefInfo[]>("stats_search_species", { q });
+
+export type KeywordsPatch =
+  | { mode: "append"; items: string[] }
+  | { mode: "remove"; items: string[] }
+  | { mode: "replace"; items: string[] };
+
+export type PlacePatch =
+  | { mode: "keep" }
+  | { mode: "set"; place: PlaceUpdate; overwrite: boolean }
+  | { mode: "clear" };
+
+export interface EditorPatch {
+  title?: string | null;
+  description?: string | null;
+  keywords?: KeywordsPatch | null;
+  preset?: MetaUpdate | null;
+  overwritePreset?: boolean;
+  place?: PlacePatch;
+}
+
+export interface BatchMetaSummary {
+  total: number;
+  editable: number;
+  title: string | null;
+  titleMixed: boolean;
+  description: string | null;
+  descriptionMixed: boolean;
+  keywordsCommon: string[];
+  keywordsAny: string[];
+  creator: string | null;
+  creatorMixed: boolean;
+  credit: string | null;
+  creditMixed: boolean;
+  rights: string | null;
+  rightsMixed: boolean;
+  location: string | null;
+  city: string | null;
+  state: string | null;
+  country: string | null;
+  hasGpsCount: number;
+}
+
+export interface MetaPatchItem {
+  index: number;
+  patch: EditorPatch;
+}
+
+export interface MetaApplyRequest {
+  generation: number;
+  indices?: number[];
+  patch?: EditorPatch | null;
+  perItem?: MetaPatchItem[];
+}
+
+export interface MetaApplyError {
+  index: number;
+  path: string;
+  message: string;
+}
+
+export interface MetaApplyResult {
+  written: number;
+  skipped: number;
+  failed: MetaApplyError[];
+}
+
+export const metaReadBatch = (generation: number, indices: number[]) =>
+  invoke<BatchMetaSummary>("meta_read_batch", { generation, indices });
+
+export const metaApplyXmp = (req: MetaApplyRequest) =>
+  invoke<MetaApplyResult>("meta_apply_xmp", { req });

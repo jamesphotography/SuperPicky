@@ -13,7 +13,10 @@ mod jpeg;
 pub mod meta;
 
 pub use jpeg::{MAX_JPEG_PACKET, embed_in_jpeg, jpeg_xmp_packet, without_xmp};
-pub use meta::{ContactInfo, MetaUpdate, PlaceUpdate, gps_coord, has_gps, merge_meta};
+pub use meta::{
+    ContactInfo, EditorPatch, KeywordsPatch, MetaUpdate, PlacePatch, PlaceUpdate, ReadMeta,
+    apply_editor_patch, gps_coord, has_gps, merge_meta, read_meta,
+};
 
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
