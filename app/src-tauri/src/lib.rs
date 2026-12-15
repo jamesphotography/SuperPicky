@@ -84,6 +84,40 @@ async fn open_folder(
     Ok(Opened { generation, root: path, kind, entries: listing.entries, list_ms: t.elapsed().as_secs_f64() * 1000.0 })
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenedCollection {
+    opened: Opened,
+    missing: usize,
+}
+
+#[tauri::command]
+async fn open_collection(
+    id: String,
+    paths: Vec<String>,
+    disk_cache: bool,
+    thumbs: State<'_, Arc<Thumbs>>,
+    store: State<'_, Arc<marks::Store>>,
+) -> Result<OpenedCollection, String> {
+    let t = Instant::now();
+    let (listing, missing) = tauri::async_runtime::spawn_blocking(move || scanner::list_paths(&paths))
+        .await
+        .map_err(|e| e.to_string())?;
+    let stamps = listing.entries.iter().map(|e| (e.size, e.mtime)).collect();
+    let generation = thumbs.set_folder(listing.paths.clone(), stamps, disk_cache);
+    store.set_folder(generation, listing.paths, listing.xmp);
+    Ok(OpenedCollection {
+        opened: Opened {
+            generation,
+            root: format!("collection://{id}"),
+            kind: None,
+            entries: listing.entries,
+            list_ms: t.elapsed().as_secs_f64() * 1000.0,
+        },
+        missing,
+    })
+}
+
 /// Ratings, flags and labels from each entry's XMP (sidecar or embedded).
 #[tauri::command]
 async fn load_marks(generation: u64, store: State<'_, Arc<marks::Store>>) -> Result<Vec<Option<marks::Mark>>, String> {
@@ -1502,6 +1536,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_folder,
+            open_collection,
             set_visible,
             thumb_stats,
             set_thumb_disk_cache,

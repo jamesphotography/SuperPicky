@@ -1,10 +1,20 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { X } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import clsx from "clsx";
 import { imageVersion, thumbUrl } from "./api";
 import type { Center, ViewportRect, Zoom } from "./Loupe";
 import { ICON } from "./ui";
+
+const NAV_COLLAPSED_KEY = "bv.navCollapsed";
+
+function loadNavCollapsed(): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(NAV_COLLAPSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 interface Props {
   generation: number;
@@ -38,6 +48,18 @@ export function Navigator({
   const { t } = useTranslation();
   const imgBoxRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef<number | null>(null);
+  const [collapsed, setCollapsed] = useState<boolean>(() => loadNavCollapsed());
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(NAV_COLLAPSED_KEY, next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const panToClient = (clientX: number, clientY: number, zoomIfFit: boolean) => {
     const el = imgBoxRef.current;
@@ -158,11 +180,17 @@ export function Navigator({
     );
 
   return (
-    <div className="flex shrink-0 flex-col gap-1.5 border-b border-border-color pb-2.5">
+    <div className={clsx("flex shrink-0 flex-col border-b border-border-color", collapsed ? "pb-1.5" : "gap-1.5 pb-2.5")}>
       <div className="flex items-center justify-between gap-1">
-        <span className="text-xs font-semibold tracking-wide text-text-tertiary">
-          {t("navigator.title")}
-        </span>
+        <button
+          type="button"
+          onClick={toggleCollapsed}
+          aria-expanded={!collapsed}
+          className="flex min-w-0 items-center gap-1 rounded py-0.5 text-left text-xs font-semibold tracking-wide text-text-tertiary hover:text-text-primary"
+        >
+          <ChevronRight size={ICON.xs} className={clsx("shrink-0 transition-transform", !collapsed && "rotate-90")} />
+          <span className="truncate">{t("navigator.title")}</span>
+        </button>
         <div className="flex items-center gap-0.5">
           {onZoom && (
             <>
@@ -177,18 +205,9 @@ export function Navigator({
               </button>
             </>
           )}
-          <button
-            type="button"
-            title={t("navigator.close")}
-            aria-label={t("navigator.close")}
-            onClick={onClose}
-            className="ml-0.5 rounded p-0.5 text-text-tertiary hover:bg-surface hover:text-text-primary"
-          >
-            <X size={ICON.xs} />
-          </button>
         </div>
       </div>
-      {previewStage}
+      {!collapsed && previewStage}
     </div>
   );
 }

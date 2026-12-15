@@ -147,6 +147,10 @@ interface Props {
   burstControl?: Omit<BurstStackControlProps, "showLabel">;
   stackTiles?: readonly StackedTile[] | null;
   onToggleStack?: (stackId: string) => void;
+  /** Override display name & hide folder-only controls when viewing a virtual collection. */
+  collectionTitle?: string | null;
+  /** Entry indices currently in the Quick Collection (B). */
+  inQuickCollection?: ReadonlySet<number>;
 }
 
 export function GridPanel(p: Props) {
@@ -156,13 +160,18 @@ export function GridPanel(p: Props) {
   const completedFolders = useCompletedFolders();
   const normRoot = folder.root.replace(/[\\/]+$/, "") || (folder.root.includes("\\") ? "\\" : "/");
   const isCompleted = completedFolders.has(normRoot);
-  const folderName = folder.kind
-    ? t(`folders.${folder.kind}`)
-    : (folder.root.split(/[\\/]/).filter(Boolean).pop() ?? folder.root);
+  const isCollection = Boolean(p.collectionTitle);
+  const folderName = p.collectionTitle
+    ? p.collectionTitle
+    : folder.kind
+      ? t(`folders.${folder.kind}`)
+      : (folder.root.split(/[\\/]/).filter(Boolean).pop() ?? folder.root);
   const paired = folder.entries.some((e) => e.sidecars.length > 0);
-  const folderTitle = paired
-    ? `${folder.root} · ${t("grid.items", { count: folder.entries.length })} · ${t("grid.paired")}`
-    : `${folder.root} · ${t("grid.items", { count: folder.entries.length })}`;
+  const folderTitle = isCollection
+    ? `${folderName} · ${t("grid.items", { count: folder.entries.length })}`
+    : paired
+      ? `${folder.root} · ${t("grid.items", { count: folder.entries.length })} · ${t("grid.paired")}`
+      : `${folder.root} · ${t("grid.items", { count: folder.entries.length })}`;
 
   const flagBtn = (id: FlagFilter, icon: React.ReactNode, shortLabel: string, title: string) => (
     <button
@@ -250,22 +259,24 @@ export function GridPanel(p: Props) {
                 onClick: p.onOpenBatches,
               })
             : null}
-          {actionBtn({
-            icon: <FolderTree size={ICON.sm} />,
-            label: t("toolbar.subfolders"),
-            title: t("toolbar.subfolders"),
-            active: p.recursive,
-            activeCls: "bg-select/20 text-select hover:bg-select/30",
-            onClick: () => p.onRecursive(!p.recursive),
-          })}
-          {actionBtn({
-            icon: <CheckCircle2 size={ICON.sm} className={isCompleted ? "text-success" : undefined} />,
-            label: isCompleted ? t("folders.doneBadge") : t("folders.markDoneShort"),
-            title: isCompleted ? t("folders.unmarkDone") : t("folders.markDone"),
-            active: isCompleted,
-            activeCls: "bg-success/20 text-success hover:bg-success/30",
-            onClick: () => toggleFolderCompleted(folder.root),
-          })}
+          {!isCollection &&
+            actionBtn({
+              icon: <FolderTree size={ICON.sm} />,
+              label: t("toolbar.subfolders"),
+              title: t("toolbar.subfolders"),
+              active: p.recursive,
+              activeCls: "bg-select/20 text-select hover:bg-select/30",
+              onClick: () => p.onRecursive(!p.recursive),
+            })}
+          {!isCollection &&
+            actionBtn({
+              icon: <CheckCircle2 size={ICON.sm} className={isCompleted ? "text-success" : undefined} />,
+              label: isCompleted ? t("folders.doneBadge") : t("folders.markDoneShort"),
+              title: isCompleted ? t("folders.unmarkDone") : t("folders.markDone"),
+              active: isCompleted,
+              activeCls: "bg-success/20 text-success hover:bg-success/30",
+              onClick: () => toggleFolderCompleted(folder.root),
+            })}
           {p.onToggleMetaFilter &&
             actionBtn({
               icon: (
@@ -601,6 +612,7 @@ export function GridPanel(p: Props) {
           aestheticsRecords={p.aesthetics?.records ?? null}
           stackTiles={p.stackTiles}
           onToggleStack={p.onToggleStack}
+          inQuickCollection={p.inQuickCollection}
           onThumbLoaded={p.onThumbLoaded}
           onFirstScreen={p.onFirstScreen}
         />

@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Check, Crown, Feather, Film, Flag as FlagIcon, Layers, X } from "lucide-react";
+import { Bookmark, Check, Crown, Feather, Film, Flag as FlagIcon, Layers, X } from "lucide-react";
 import clsx from "clsx";
 import { Entry, imageVersion, setVisible, stripUrl, thumbUrl, type AestheticsRecord, type SuperPickyRecord } from "./api";
 import type { StackedTile } from "./burstStack";
@@ -58,6 +58,8 @@ interface GridProps {
   stackTiles?: readonly StackedTile[] | null;
   /** Toggle expand/collapse for a burst stack. */
   onToggleStack?: (stackId: string) => void;
+  /** Entry indices currently in the Quick Collection (B). */
+  inQuickCollection?: ReadonlySet<number>;
   /** Called once per index the first time its thumbnail is shown. */
   onThumbLoaded: (idx: number) => void;
   /** Called on first layout of a folder with how many cells fill the viewport. */
@@ -203,6 +205,7 @@ export function Grid(props: GridProps) {
               ae={props.aestheticsRecords?.[idx] ?? null}
               stackTile={props.stackTiles?.[p] ?? null}
               onToggleStack={props.onToggleStack}
+              inQuick={Boolean(props.inQuickCollection?.has(idx))}
               getDragIndices={getDragIndices}
               onPick={onPick}
               onContext={onContext}
@@ -235,6 +238,7 @@ interface ThumbProps {
   ae: AestheticsRecord | null;
   stackTile: StackedTile | null;
   onToggleStack?: (stackId: string) => void;
+  inQuick: boolean;
   getDragIndices: (idx: number) => number[];
   onPick: (idx: number, mods: PickMods) => void;
   onContext: (idx: number, x: number, y: number) => void;
@@ -376,7 +380,7 @@ export function SelectTick({ small = false }: { small?: boolean }) {
   );
 }
 
-const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, checked, imgVer: _imgVer, sp, ae, stackTile, onToggleStack, getDragIndices, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
+const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, checked, imgVer: _imgVer, sp, ae, stackTile, onToggleStack, inQuick, getDragIndices, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
   const { t } = useTranslation();
   const name = entry.rel.slice(entry.rel.lastIndexOf("/") + 1);
   const stem = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : name;
@@ -536,6 +540,11 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
             </span>
           )}
           <span className="badge">{badge}</span>
+          {inQuick && (
+            <span title={t("collections.quick")}>
+              <Bookmark size={ICON.xs} className="shrink-0 fill-warning text-warning" />
+            </span>
+          )}
           {!entry.isVideo && mark.flag === "pick" && <FlagIcon size={ICON.xs} className="shrink-0 fill-pick text-pick" />}
           {!entry.isVideo && mark.flag === "reject" && <X size={ICON.xs} strokeWidth={2.5} className="shrink-0 text-reject" />}
         </div>

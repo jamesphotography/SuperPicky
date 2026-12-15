@@ -17,6 +17,7 @@ import {
   loadAesthetics,
   loadSuperPicky,
   openDefault,
+  openCollection,
   openFolder,
   captureTimes,
   fillCaptureTimes,
@@ -120,6 +121,21 @@ import {
 } from "./burstStack";
 import { matchesMedia } from "./mediaFilter";
 import { shortcutKey } from "./shortcutKey";
+import { CollectionsSection } from "./CollectionsSection";
+import {
+  addToNamedCollection,
+  addToQuickCollection,
+  collectionIdOfRoot,
+  fullPathOfEntry,
+  getCollectionName,
+  getCollectionPaths,
+  isCollectionRoot,
+  QUICK_COLLECTION_ID,
+  removeFromNamedCollection,
+  removeFromQuickCollection,
+  toggleQuickCollection,
+  useCollections,
+} from "./collections";
 
 const IS_MAC = navigator.userAgent.includes("Mac");
 
@@ -340,6 +356,13 @@ export default function App() {
   const [exportDialog, setExportDialog] = useState<{ generation: number; indices: number[] } | null>(null);
   const [metaFilterOpen, setMetaFilterOpen] = useState(false);
   const [clipHover, setClipHover] = useState<ClippingHover>(null);
+  const collections = useCollections();
+  const activeCollectionId = collectionIdOfRoot(folder?.root);
+  const activeCollectionTitle = useMemo(() => {
+    if (!activeCollectionId) return null;
+    if (activeCollectionId === QUICK_COLLECTION_ID) return t("collections.quick");
+    return getCollectionName(activeCollectionId) ?? t("collections.title");
+  }, [activeCollectionId, collections, t]);
   const [metaFilter, setMetaFilter] = useState<MetadataFilterState>(EMPTY_META_FILTER);
   const [metaIndex, setMetaIndex] = useState<{ gen: number; items: FilterMetaItem[] } | null>(null);
   const [metaIndexLoading, setMetaIndexLoading] = useState(false);
@@ -511,6 +534,86 @@ export default function App() {
     },
     [load],
   );
+
+  /** Opens the Quick Collection or a saved Named Collection as a virtual cross-folder view. */
+  const openCollectionById = useCallback(
+    async (id: string, opts?: { refresh?: boolean; keepPos?: number }) => {
+      try {
+        setError(null);
+        setHome(false);
+        setStatsOpen(false);
+        if (heavyScanTimerRef.current !== null) {
+          window.clearTimeout(heavyScanTimerRef.current);
+          heavyScanTimerRef.current = null;
+        }
+        await flushMarks();
+        const paths = getCollectionPaths(id);
+        const { opened, missing } = await openCollection(id, paths, false);
+        const gen = opened.generation;
+        folderRef.current = opened;
+        resetMarks(gen);
+        setFolder(opened);
+        setCaptures(null);
+        setSp(null);
+        setAesthetics(null);
+        setMetaIndex(null);
+        setDistancesLoadedGen(-1);
+        setSpReadyGen(gen);
+        setAeReadyGen(gen);
+        if (opts?.refresh) {
+          pendingRestore.current = { gen, pos: opts.keepPos ?? 0 };
+        } else {
+          setCmp(null);
+          setZoom("fit");
+          setFilter(NO_FILTER);
+          setSpFilter(NO_SP_FILTER);
+          setAeFilter(NO_AE_FILTER);
+          setMetaFilter(EMPTY_META_FILTER);
+          setSel(opened.entries.length > 0 ? single(0) : EMPTY);
+          setView("grid");
+        }
+        if (missing > 0) {
+          setFileOpNotice(t("collections.missingNotice", { count: missing }));
+        }
+        capturesFullGenRef.current = gen;
+        void captureTimes(gen, true)
+          .then((taken) => {
+            setFolder((cur) => {
+              if (cur?.generation === gen) setCaptures({ gen, taken });
+              return cur;
+            });
+          })
+          .catch(() => {});
+        void openMarks(gen)
+          .then(async () => {
+            setMarksReadyGen(gen);
+            const rotated = await refreshOriented(gen).catch(() => [] as number[]);
+            if (rotated.length > 0) {
+              bumpImageVersions(gen, rotated);
+              setRotVersion((v) => v + 1);
+            }
+          })
+          .catch((e) => {
+            setMarksReadyGen(gen);
+            setError(String(e));
+          });
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [t],
+  );
+
+  // Entry indices in the current folder that belong to the Quick Collection (for Grid bookmark badge).
+  const inQuickCollection = useMemo(() => {
+    const out = new Set<number>();
+    if (!folder || collections.quick.length === 0) return out;
+    const quickSet = new Set(collections.quick);
+    folder.entries.forEach((e, i) => {
+      if (quickSet.has(fullPathOfEntry(folder.root, e.rel))) out.add(i);
+    });
+    return out;
+  }, [folder, collections.quick]);
 
   /** Statistics page → browser: open the photo's folder and select the file once listed. */
   const openStatsPhoto = useCallback(
@@ -930,6 +1033,28 @@ export default function App() {
   }, [folder, marksVersion]);
 
   const selectedPos = useMemo(() => (selected === null ? -1 : items.indexOf(selected)), [items, selected]);
+
+  const handleToggleQuickForSelection = useCallback(
+    (explicitIndices?: number[]) => {
+      if (!folder) return;
+      const idxs = explicitIndices ?? (view === "grid" ? targets(sel) : selected !== null ? [selected] : []);
+      const paths = idxs
+        .map((i) => folder.entries[i])
+        .filter((e): e is NonNullable<typeof e> => Boolean(e))
+        .map((e) => fullPathOfEntry(folder.root, e.rel));
+      if (paths.length === 0) return;
+      const { added, removed } = toggleQuickCollection(paths);
+      if (added > 0) {
+        setFileOpNotice(t("collections.addedQuick", { count: added }));
+      } else if (removed > 0) {
+        setFileOpNotice(t("collections.removedQuick", { count: removed }));
+        if (activeCollectionId === QUICK_COLLECTION_ID) {
+          void openCollectionById(QUICK_COLLECTION_ID, { refresh: true, keepPos: Math.max(0, selectedPos) });
+        }
+      }
+    },
+    [folder, view, sel, selected, activeCollectionId, openCollectionById, selectedPos, t],
+  );
 
   // After a refresh reload, restore selection by position inside the filtered `items` list once marks are loaded.
   useEffect(() => {
@@ -1739,6 +1864,11 @@ export default function App() {
         updateSettings({ showClipping: !getSettings().showClipping });
         return;
       }
+      if (key === "b") {
+        e.preventDefault();
+        handleToggleQuickForSelection();
+        return;
+      }
       if (key === "i" && view === "loupe") {
         e.preventDefault();
         updateSettings({ infoOverlay: cycleInfoOverlay(getSettings().infoOverlay) });
@@ -2303,7 +2433,6 @@ export default function App() {
             onDropPhotos={(indices, dest, mode) => void runMoveOrCopy(mode, indices, dest, "rename")}
             onRunSuperPicky={openSuperPickyFor}
             topSlot={
-              settings.showNavigator &&
               folder &&
               !home &&
               view !== "grid" &&
@@ -2321,6 +2450,50 @@ export default function App() {
                   onClose={() => updateSettings({ showNavigator: false })}
                 />
               ) : null
+            }
+            collectionsSlot={
+              <CollectionsSection
+                activeCollectionId={activeCollectionId}
+                selectedPaths={
+                  folder
+                    ? targets(sel)
+                        .map((i) => folder.entries[i])
+                        .filter((e): e is NonNullable<typeof e> => Boolean(e))
+                        .map((e) => fullPathOfEntry(folder.root, e.rel))
+                    : []
+                }
+                onOpenCollection={(id) => void openCollectionById(id)}
+                onDropPhotos={(colId, indices) => {
+                  if (!folder) return;
+                  const paths = indices
+                    .map((i) => folder.entries[i])
+                    .filter((e): e is NonNullable<typeof e> => Boolean(e))
+                    .map((e) => fullPathOfEntry(folder.root, e.rel));
+                  if (paths.length === 0) return;
+                  const added =
+                    colId === QUICK_COLLECTION_ID
+                      ? addToQuickCollection(paths)
+                      : addToNamedCollection(colId, paths);
+                  if (added > 0) {
+                    const label =
+                      colId === QUICK_COLLECTION_ID
+                        ? t("collections.quick")
+                        : (getCollectionName(colId) ?? t("collections.title"));
+                    setFileOpNotice(t("collections.addedToNamed", { count: added, name: label }));
+                    if (activeCollectionId === colId) {
+                      void openCollectionById(colId, { refresh: true, keepPos: Math.max(0, selectedPos) });
+                    }
+                  }
+                }}
+                onCollectionDeleted={(id) => {
+                  if (activeCollectionId === id) {
+                    setFolder(null);
+                    setSel(EMPTY);
+                    setCmp(null);
+                    setView("grid");
+                  }
+                }}
+              />
             }
             onRunAesthetics={openAestheticsFor}
           />
@@ -2521,6 +2694,8 @@ export default function App() {
               }}
               stackTiles={stackedTiles}
               onToggleStack={toggleStack}
+              collectionTitle={activeCollectionTitle}
+              inQuickCollection={inQuickCollection}
               metaFilterSlot={
                 metaFilterOpen ? (
                   <MetadataFilterBar
@@ -2575,14 +2750,15 @@ export default function App() {
         />
       )}
       {ctxMenu && folder && (() => {
-        const sep = folder.root.includes("\\") ? "\\" : "/";
-        const base = folder.root.endsWith("/") || folder.root.endsWith("\\") ? folder.root.slice(0, -1) : folder.root;
-        const fullOf = (idx: number) => `${base}${sep}${folder.entries[idx].rel}`;
+        const fullOf = (idx: number) => fullPathOfEntry(folder.root, folder.entries[idx].rel);
         const idxs = targets(sel);
         const sendable = filterSendableIndices(idxs, folder.entries);
         const paths = idxs.filter((i) => folder.entries[i]).map(fullOf);
         const activePath = selected !== null && folder.entries[selected] ? fullOf(selected) : paths[0] ?? null;
         const activeStack = selected !== null ? stackByMember.get(selected) ?? null : null;
+        const quickSet = new Set(collections.quick);
+        const allInQuick = paths.length > 0 && paths.every((p) => quickSet.has(p));
+        const isCol = isCollectionRoot(folder.root);
         return (
           <SendContextMenu
             x={ctxMenu.x}
@@ -2592,6 +2768,41 @@ export default function App() {
             canSend={sendable.length > 0}
             paths={paths}
             activePath={activePath}
+            collectionMenu={
+              paths.length > 0
+                ? {
+                    inQuick: allInQuick,
+                    onToggleQuick: () => handleToggleQuickForSelection(idxs),
+                    named: collections.named.map((c) => ({ id: c.id, name: c.name })),
+                    onAddToNamed: (colId) => {
+                      const added = addToNamedCollection(colId, paths);
+                      if (added > 0) {
+                        const label = getCollectionName(colId) ?? t("collections.title");
+                        setFileOpNotice(t("collections.addedToNamed", { count: added, name: label }));
+                        if (activeCollectionId === colId) {
+                          void openCollectionById(colId, { refresh: true, keepPos: Math.max(0, selectedPos) });
+                        }
+                      }
+                    },
+                    onRemoveFromCurrent:
+                      isCol && activeCollectionId
+                        ? () => {
+                            const removed =
+                              activeCollectionId === QUICK_COLLECTION_ID
+                                ? removeFromQuickCollection(paths)
+                                : removeFromNamedCollection(activeCollectionId, paths);
+                            if (removed > 0) {
+                              setFileOpNotice(t("collections.removedCurrent", { count: removed }));
+                              void openCollectionById(activeCollectionId, {
+                                refresh: true,
+                                keepPos: Math.max(0, selectedPos),
+                              });
+                            }
+                          }
+                        : undefined,
+                  }
+                : undefined
+            }
             burstStack={
               activeStack
                 ? {

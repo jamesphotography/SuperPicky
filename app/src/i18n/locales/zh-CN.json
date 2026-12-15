@@ -1216,5 +1216,31 @@
     "shadowTipEmpty": "阴影欠曝警示 · 悬停预览 / 点击或按 J 开关",
     "highlightTip": "高光过曝 {{pct}}% · 悬停预览 / 点击或按 J 开关",
     "highlightTipEmpty": "高光过曝警示 · 悬停预览 / 点击或按 J 开关"
+  },
+  "collections": {
+    "title": "收藏夹",
+    "quick": "快速收藏夹",
+    "newNamed": "新建收藏夹",
+    "saveQuick": "保存为定制收藏夹…",
+    "saveQuickTitle": "保存快速收藏夹",
+    "saveQuickDesc": "将快速收藏夹中的 {{count}} 张照片保存为新的定制收藏夹。",
+    "namePlaceholder": "输入收藏夹名称，例如：澳洲精选、朋友圈 9 图…",
+    "clearAfterSave": "保存后清空快速收藏夹",
+    "includeSelected": "包含当前选中的 {{count}} 张照片",
+    "removeSelectedFromQuick": "同时从快速收藏夹中移出",
+    "saveBtn": "保存",
+    "cancel": "取消",
+    "clearQuick": "清空快速收藏夹",
+    "rename": "重命名收藏夹",
+    "delete": "删除收藏夹",
+    "menuAddQuick": "加入快速收藏夹",
+    "menuRemoveQuick": "移出快速收藏夹",
+    "menuAddToNamed": "添加到收藏夹",
+    "menuRemoveCurrent": "从此收藏夹移出",
+    "addedQuick": "已加入快速收藏夹（{{count}} 张）",
+    "removedQuick": "已从快速收藏夹移出（{{count}} 张）",
+    "addedToNamed": "已添加到「{{name}}」（{{count}} 张）",
+    "removedCurrent": "已从当前收藏夹移出（{{count}} 张）",
+    "missingNotice": "收藏夹中有 {{count}} 张原片离线或已移动，已跳过"
   }
 }

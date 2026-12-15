@@ -83,6 +83,14 @@ export interface ThumbStats {
 export const openFolder = (path: string, recursive: boolean, showHidden: boolean, diskCache: boolean) =>
   invoke<Opened>("open_folder", { path, recursive, showHidden, diskCache });
 
+export interface OpenedCollection {
+  opened: Opened;
+  missing: number;
+}
+
+export const openCollection = (id: string, paths: string[], diskCache: boolean) =>
+  invoke<OpenedCollection>("open_collection", { id, paths, diskCache });
+
 export const setThumbDiskCache = (generation: number, enabled: boolean) =>
   invoke<void>("set_thumb_disk_cache", { generation, enabled });
 export const thumbCacheSize = () => invoke<number>("thumb_cache_size");

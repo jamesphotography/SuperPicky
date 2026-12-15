@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CheckSquare, ChevronRight, Columns2, Copy, FolderInput, FolderOpen, ImageDown, Layers, PanelsLeftRight, Pencil, RotateCcw, RotateCw, Send, Tag, Trash2, XCircle } from "lucide-react";
+import { Bookmark, BookmarkCheck, BookmarkMinus, CheckSquare, ChevronRight, Columns2, Copy, FolderInput, FolderOpen, ImageDown, Layers, PanelsLeftRight, Pencil, RotateCcw, RotateCw, Send, Tag, Trash2, XCircle } from "lucide-react";
 import clsx from "clsx";
 import { existingDirs, reveal, type Editor } from "./api";
 import { ContextMenu, Kbd, ICON } from "./ui";
@@ -100,6 +100,7 @@ export function SendContextMenu({
   onTrash,
   onStitch,
   burstStack,
+  collectionMenu,
   onClose,
 }: {
   x: number;
@@ -132,10 +133,19 @@ export function SendContextMenu({
     onCompare: () => void;
     onKeepCoverRejectOthers?: () => void;
   };
+  /** Collection actions (Quick Collection toggle, add to named collections, remove from current collection). */
+  collectionMenu?: {
+    inQuick: boolean;
+    onToggleQuick: () => void;
+    named: { id: string; name: string }[];
+    onAddToNamed: (id: string) => void;
+    onRemoveFromCurrent?: () => void;
+  };
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   const [subOpen, setSubOpen] = useState(false);
+  const [colSubOpen, setColSubOpen] = useState(false);
   const flipLeft = x + 380 > window.innerWidth;
   const revealLabel = IS_MAC ? t("send.reveal") : t("send.revealExplorer");
 
@@ -194,6 +204,90 @@ export function SendContextMenu({
             >
               <XCircle size={ICON.sm} className="text-reject" />
               <span>{t("burstStack.menuKeepCover", { count: burstStack.count - 1 })}</span>
+            </button>
+          )}
+          <div className="my-1 border-t border-border-color" />
+        </>
+      )}
+      {collectionMenu && (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              collectionMenu.onToggleQuick();
+            }}
+            className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+          >
+            <span className="flex items-center gap-2">
+              <Bookmark
+                size={ICON.sm}
+                className={collectionMenu.inQuick ? "fill-warning text-warning" : "text-warning"}
+              />
+              <span>
+                {collectionMenu.inQuick ? t("collections.menuRemoveQuick") : t("collections.menuAddQuick")}
+              </span>
+            </span>
+            <Kbd>B</Kbd>
+          </button>
+          {collectionMenu.named.length > 0 && (
+            <div
+              className="relative"
+              onMouseEnter={() => setColSubOpen(true)}
+              onMouseLeave={() => setColSubOpen(false)}
+            >
+              <button
+                type="button"
+                onClick={() => setColSubOpen((v) => !v)}
+                className={clsx(
+                  "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm",
+                  colSubOpen ? "bg-bg-tertiary text-text-primary" : "text-text-primary hover:bg-bg-tertiary",
+                )}
+              >
+                <span className="flex items-center gap-2">
+                  <BookmarkCheck size={ICON.sm} className="text-select" />
+                  <span>{t("collections.menuAddToNamed")}</span>
+                </span>
+                <ChevronRight size={ICON.sm} className="text-text-tertiary" />
+              </button>
+              {colSubOpen && (
+                <div
+                  className={clsx(
+                    "absolute top-0 z-50",
+                    flipLeft ? "right-full pr-1" : "left-full pl-1",
+                  )}
+                >
+                  <div className="min-w-[11rem] rounded-lg border border-border-color bg-bg-secondary p-1 shadow-xl">
+                    {collectionMenu.named.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          collectionMenu.onAddToNamed(c.id);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+                      >
+                        <BookmarkCheck size={ICON.xs} className="shrink-0 text-select" />
+                        <span className="truncate">{c.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {collectionMenu.onRemoveFromCurrent && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                collectionMenu.onRemoveFromCurrent!();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-reject hover:bg-bg-tertiary"
+            >
+              <BookmarkMinus size={ICON.sm} />
+              <span>{t("collections.menuRemoveCurrent")}</span>
             </button>
           )}
           <div className="my-1 border-t border-border-color" />

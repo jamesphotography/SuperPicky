@@ -235,6 +235,93 @@ pub fn list(root: &Path, recursive: bool, show_hidden: bool) -> std::io::Result<
     Ok(Listing { entries, paths, xmp })
 }
 
+/// Lists an explicit ordered set of absolute file paths (used for virtual collections
+/// spanning multiple folders). Missing/offline files are counted in the returned `missing`
+/// total and skipped without failing the whole collection.
+pub fn list_paths(raw_paths: &[String]) -> (Listing, usize) {
+    let mut seen = HashSet::new();
+    let mut entries = Vec::new();
+    let mut paths = Vec::new();
+    let mut xmp = Vec::new();
+    let mut missing = 0usize;
+
+    for raw in raw_paths {
+        let p = PathBuf::from(raw);
+        let norm = raw.replace('\\', "/");
+        if !seen.insert(norm.clone()) {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(&p) else {
+            missing += 1;
+            continue;
+        };
+        if !meta.is_file() {
+            missing += 1;
+            continue;
+        }
+        let Some(ext) = p.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()) else {
+            missing += 1;
+            continue;
+        };
+        let is_video = is_video_ext(&ext);
+        if !is_video && (!is_image_ext(&ext) || matches!(ext.as_str(), "hif" | "heif")) {
+            missing += 1;
+            continue;
+        }
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis() as u64);
+
+        let mut sidecars = Vec::new();
+        let mut has_dop = false;
+        let mut xmp_path = None;
+        if !is_video
+            && let (Some(parent), Some(stem_os), Some(name_os)) = (p.parent(), p.file_stem(), p.file_name())
+        {
+            let stem_str = stem_os.to_string_lossy();
+            let name_str = name_os.to_string_lossy();
+            // Check common sidecar extensions alongside the primary file.
+            for cand in ["xmp", "XMP"] {
+                let xp = parent.join(format!("{stem_str}.{cand}"));
+                if xp.is_file() {
+                    xmp_path = Some(xp);
+                    break;
+                }
+            }
+            for cand in ["dop", "DOP"] {
+                if parent.join(format!("{name_str}.{cand}")).is_file() {
+                    has_dop = true;
+                    break;
+                }
+            }
+            if rank(&ext) < 2 {
+                for cand in ["jpg", "JPG", "jpeg", "JPEG"] {
+                    if parent.join(format!("{stem_str}.{cand}")).is_file() {
+                        sidecars.push(cand.to_ascii_lowercase());
+                        break;
+                    }
+                }
+            }
+        }
+
+        entries.push(Entry {
+            rel: norm,
+            size: meta.len(),
+            mtime,
+            ext,
+            sidecars,
+            has_dop,
+            is_video,
+        });
+        paths.push(p);
+        xmp.push(xmp_path);
+    }
+
+    (Listing { entries, paths, xmp }, missing)
+}
+
 /// `dir/name.ext` → `dir/name` (the directory stays part of the key).
 fn stem(rel: &str) -> &str {
     match rel.rfind('.') {

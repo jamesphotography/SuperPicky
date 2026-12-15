@@ -1146,5 +1146,31 @@
     "shadowTipEmpty": "陰影欠曝警示 · 懸停預覽 / 點擊或按 J 開關",
     "highlightTip": "高光過曝 {{pct}}% · 懸停預覽 / 點擊或按 J 開關",
     "highlightTipEmpty": "高光過曝警示 · 懸停預覽 / 點擊或按 J 開關"
+  },
+  "collections": {
+    "title": "收藏夾",
+    "quick": "快速收藏夾",
+    "newNamed": "新增收藏夾",
+    "saveQuick": "儲存為自訂收藏夾…",
+    "saveQuickTitle": "儲存快速收藏夾",
+    "saveQuickDesc": "將快速收藏夾中的 {{count}} 張照片儲存為新的自訂收藏夾。",
+    "namePlaceholder": "輸入收藏夾名稱，例如：澳洲精選、社群 9 圖…",
+    "clearAfterSave": "儲存後清空快速收藏夾",
+    "includeSelected": "包含目前選取的 {{count}} 張照片",
+    "removeSelectedFromQuick": "同時從快速收藏夾中移出",
+    "saveBtn": "儲存",
+    "cancel": "取消",
+    "clearQuick": "清空快速收藏夾",
+    "rename": "重新命名收藏夾",
+    "delete": "刪除收藏夾",
+    "menuAddQuick": "加入快速收藏夾",
+    "menuRemoveQuick": "移出快速收藏夾",
+    "menuAddToNamed": "加入收藏夾",
+    "menuRemoveCurrent": "從此收藏夾移出",
+    "addedQuick": "已加入快速收藏夾（{{count}} 張）",
+    "removedQuick": "已從快速收藏夾移出（{{count}} 張）",
+    "addedToNamed": "已加入「{{name}}」（{{count}} 張）",
+    "removedCurrent": "已從目前收藏夾移出（{{count}} 張）",
+    "missingNotice": "收藏夾中有 {{count}} 張原片離線或已移動，已略過"
   }
 }
