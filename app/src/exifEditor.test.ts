@@ -5,6 +5,7 @@ import {
   buildSuperPickyPatch,
   buildSuperPickyPerItemPatches,
   countSyncableSuperPicky,
+  filterInspectFields,
   isPatchEmpty,
   mergeEditorPatches,
   parseKeywordsInput,
@@ -124,5 +125,32 @@ describe("exifEditor pure helpers", () => {
       overwritePreset: undefined,
       place: undefined,
     });
+  });
+
+  it("filters ExifTool inspect fields by group and case-insensitive search query", () => {
+    const groups = [
+      {
+        name: "EXIF",
+        fields: [
+          { group: "EXIF", tag: "Model", value: "NIKON Z 9" },
+          { group: "EXIF", tag: "ISO", value: "800" },
+        ],
+      },
+      {
+        name: "MakerNotes",
+        fields: [
+          { group: "MakerNotes", tag: "ShutterCount", value: "42190" },
+          { group: "MakerNotes", tag: "FocusDistance", value: "14.20 m" },
+        ],
+      },
+    ];
+    expect(filterInspectFields(groups, "ALL", "")).toHaveLength(4);
+    expect(filterInspectFields(groups, "MakerNotes", "")).toHaveLength(2);
+    expect(filterInspectFields(groups, "ALL", "shutter")).toEqual([
+      { group: "MakerNotes", tag: "ShutterCount", value: "42190" },
+    ]);
+    expect(filterInspectFields(groups, "EXIF", "z 9")).toEqual([
+      { group: "EXIF", tag: "Model", value: "NIKON Z 9" },
+    ]);
   });
 });

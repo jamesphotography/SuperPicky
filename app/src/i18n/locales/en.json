@@ -1019,9 +1019,36 @@
     "clearGpsHint": "Removes latitude, longitude, altitude, and country/state/city/location tags from XMP to protect sensitive birding spots. RAW originals are never modified.",
     "safetyNote": "RAW writes .xmp sidecars only; standalone JPEGs embed APP1 atomically without touching ratings/flags",
     "cancel": "Cancel",
+    "close": "Close",
     "apply": "Apply",
     "applying": "Applying…",
     "appliedToast": "Updated metadata for {{count}} photo(s)",
-    "appliedPartial": "Updated {{written}} photo(s); {{failed}} failed"
+    "appliedPartial": "Updated {{written}} photo(s); {{failed}} failed",
+    "tabInspect": "Full EXIF",
+    "inspectLoading": "Reading all metadata via ExifTool…",
+    "exiftoolMissingTitle": "ExifTool not found",
+    "exiftoolMissingDesc": "Full EXIF & MakerNotes inspection (shutter count, focus distance, AF/subject detection, etc.) uses the open-source ExifTool CLI (read-only; originals are never modified). Install it and click Retry below:",
+    "copy": "Copy",
+    "retryProbe": "Retry",
+    "inspectPhoto": "Inspect photo",
+    "totalTags": "{{count}} metadata tags",
+    "copyJson": "Copy JSON",
+    "highlightsTitle": "Camera & MakerNotes Highlights",
+    "clickToCopy": "Click to copy",
+    "inspectSearchPlaceholder": "Filter tag name or value (e.g. Shutter, Focus, AF, Lens, VR…)",
+    "groupAll": "All",
+    "inspectNoMatch": "No matching EXIF tags",
+    "hl": {
+      "shutterCount": "Shutter count",
+      "focusDistance": "Focus distance",
+      "afMode": "AF mode",
+      "afArea": "AF area",
+      "subjectDetect": "Subject detect",
+      "stabilization": "Stabilization",
+      "shutterMode": "Shutter type",
+      "driveMode": "Drive mode",
+      "lensId": "Lens ID",
+      "cameraTemp": "Camera temp"
+    }
   }
 }

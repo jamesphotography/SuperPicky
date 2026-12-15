@@ -9,6 +9,7 @@ mod capture;
 mod diskcache;
 mod drives;
 mod editors;
+mod exiftool;
 mod fileops;
 mod focus;
 mod folders;
@@ -1610,7 +1611,9 @@ pub fn run() {
             stats::commands::stats_ref_meta,
             stats::commands::stats_photo_location,
             meta_editor::meta_read_batch,
-            meta_editor::meta_apply_xmp
+            meta_editor::meta_apply_xmp,
+            exiftool::exiftool_probe,
+            exiftool::exiftool_inspect
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

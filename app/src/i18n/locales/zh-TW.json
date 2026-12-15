@@ -912,9 +912,36 @@
     "clearGpsHint": "將移除 XMP 中的經緯度、海拔及國家/省/市/地點欄位，保護鳥點隱私。RAW 原檔不會被修改。",
     "safetyNote": "RAW 僅寫 .xmp 伴隨檔，獨立 JPEG 原子寫入 APP1，絕不破壞星等/旗標",
     "cancel": "取消",
+    "close": "關閉",
     "apply": "套用寫入",
     "applying": "寫入中…",
     "appliedToast": "已更新 {{count}} 張照片的中繼資料",
-    "appliedPartial": "已更新 {{written}} 張，{{failed}} 張寫入失敗"
+    "appliedPartial": "已更新 {{written}} 張，{{failed}} 張寫入失敗",
+    "tabInspect": "完整 EXIF",
+    "inspectLoading": "正在用 ExifTool 讀取全部欄位…",
+    "exiftoolMissingTitle": "未偵測到 ExifTool",
+    "exiftoolMissingDesc": "完整 EXIF / MakerNotes（快門次數、對焦距離、追焦模式等）檢視仰賴開源工具 ExifTool。安裝後點擊下方「重新偵測」即可立即使用（純唯讀，絕不修改原檔）：",
+    "copy": "複製",
+    "retryProbe": "重新偵測",
+    "inspectPhoto": "檢視照片",
+    "totalTags": "共讀取 {{count}} 個欄位",
+    "copyJson": "複製 JSON",
+    "highlightsTitle": "拍攝與機身亮點（MakerNotes）",
+    "clickToCopy": "點擊複製",
+    "inspectSearchPlaceholder": "搜尋欄位名或值（如 Shutter、Focus、AF、Lens、VR…）",
+    "groupAll": "全部",
+    "inspectNoMatch": "沒有符合的 EXIF 欄位",
+    "hl": {
+      "shutterCount": "快門次數",
+      "focusDistance": "對焦距離",
+      "afMode": "對焦模式",
+      "afArea": "對焦區域",
+      "subjectDetect": "主體辨識",
+      "stabilization": "防手震狀態",
+      "shutterMode": "快門類型",
+      "driveMode": "連拍 / 驅動",
+      "lensId": "鏡頭辨識",
+      "cameraTemp": "機身溫度"
+    }
   }
 }

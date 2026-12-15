@@ -1,5 +1,7 @@
 import type {
   EditorPatch,
+  ExifField,
+  ExifGroup,
   KeywordsPatch,
   MetaPatchItem,
   SpeciesRefInfo,
@@ -197,4 +199,28 @@ export function countSyncableSuperPicky(
     }
   }
   return n;
+}
+
+/** Filters ExifTool grouped fields by selected group ("ALL" or group name) and search query. */
+export function filterInspectFields(
+  groups: ExifGroup[],
+  activeGroup: string,
+  rawQuery: string,
+): ExifField[] {
+  const q = rawQuery.trim().toLowerCase();
+  const out: ExifField[] = [];
+  for (const g of groups) {
+    if (activeGroup !== "ALL" && g.name !== activeGroup) continue;
+    for (const f of g.fields) {
+      if (
+        !q ||
+        f.tag.toLowerCase().includes(q) ||
+        f.value.toLowerCase().includes(q) ||
+        f.group.toLowerCase().includes(q)
+      ) {
+        out.push(f);
+      }
+    }
+  }
+  return out;
 }

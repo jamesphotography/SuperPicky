@@ -982,9 +982,36 @@
     "clearGpsHint": "将移除 XMP 中的经纬度、海拔及国家/省/市/地点字段，保护鸟点隐私。RAW 原片不会被修改。",
     "safetyNote": "RAW 仅写 .xmp 伴随文件，独立 JPEG 原子写入 APP1，绝不破坏星标/旗标",
     "cancel": "取消",
+    "close": "关闭",
     "apply": "应用写入",
     "applying": "写入中…",
     "appliedToast": "已更新 {{count}} 张照片的元数据",
-    "appliedPartial": "已更新 {{written}} 张，{{failed}} 张写入失败"
+    "appliedPartial": "已更新 {{written}} 张，{{failed}} 张写入失败",
+    "tabInspect": "完整 EXIF",
+    "inspectLoading": "正在用 ExifTool 读取全部字段…",
+    "exiftoolMissingTitle": "未检测到 ExifTool",
+    "exiftoolMissingDesc": "完整 EXIF / MakerNotes（快门次数、对焦距离、追焦模式等）检视依赖开源工具 ExifTool。安装后点击下方「重新检测」即可立即使用（纯只读，绝不修改原片）：",
+    "copy": "复制",
+    "retryProbe": "重新检测",
+    "inspectPhoto": "检视照片",
+    "totalTags": "共读取 {{count}} 个字段",
+    "copyJson": "复制 JSON",
+    "highlightsTitle": "拍摄与机身亮点（MakerNotes）",
+    "clickToCopy": "点击复制",
+    "inspectSearchPlaceholder": "搜索字段名或值（如 Shutter、Focus、AF、Lens、VR…）",
+    "groupAll": "全部",
+    "inspectNoMatch": "没有匹配的 EXIF 字段",
+    "hl": {
+      "shutterCount": "快门次数",
+      "focusDistance": "对焦距离",
+      "afMode": "对焦模式",
+      "afArea": "对焦区域",
+      "subjectDetect": "主体识别",
+      "stabilization": "防抖状态",
+      "shutterMode": "快门类型",
+      "driveMode": "连拍 / 驱动",
+      "lensId": "镜头识别",
+      "cameraTemp": "机身温度"
+    }
   }
 }

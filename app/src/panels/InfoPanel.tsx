@@ -102,9 +102,7 @@ export function InfoPanel({ generation, idx, entry, mark, sp, aesthetics, rotVer
 
   const name = entry.rel.slice(entry.rel.lastIndexOf("/") + 1);
   const sizeText = formatFileSize(info?.fileSize ?? entry.size);
-  const files = [[entry.ext, ...entry.sidecars].map((e) => e.toUpperCase()).join(" + "), sizeText]
-    .filter(Boolean)
-    .join(" · ");
+  const formatText = [entry.ext, ...entry.sidecars].map((e) => e.toUpperCase()).join(" + ");
   const camera = [info?.make && !info.model?.startsWith(info.make.split(" ")[0]) ? info.make.split(" ")[0] : null, info?.model]
     .filter(Boolean)
     .join(" ");
@@ -127,17 +125,8 @@ export function InfoPanel({ generation, idx, entry, mark, sp, aesthetics, rotVer
     .join(" · ");
   const dimsText =
     info?.width && info?.height
-      ? `${info.width} × ${info.height} · ${((info.width * info.height) / 1_000_000).toFixed(1)} MP`
+      ? `${info.width} × ${info.height} (${((info.width * info.height) / 1_000_000).toFixed(1)} MP)`
       : null;
-  const rows: [string, string | null | undefined][] = [
-    [t("info.camera"), camera],
-    [t("info.lens"), info?.lens],
-    [t("info.focal"), focalText],
-    [t("info.exposure"), exposure],
-    [t("info.taken"), info?.taken],
-    [t("info.size"), dimsText],
-    [t("info.files"), files],
-  ];
 
   const expProgramMap: Record<number, string> = {
     1: t("info.expProg.manual"),
@@ -157,6 +146,21 @@ export function InfoPanel({ generation, idx, entry, mark, sp, aesthetics, rotVer
     5: t("info.metering.pattern"),
     6: t("info.metering.partial"),
   };
+  const expProgramText =
+    info?.exposureProgram != null ? expProgramMap[info.exposureProgram] ?? null : null;
+  const meteringText =
+    info?.meteringMode != null ? meteringMap[info.meteringMode] ?? null : null;
+  const shootingModeText = [expProgramText, meteringText].filter(Boolean).join(" · ") || null;
+
+  const rows: [string, string | null | undefined][] = [
+    [t("info.camera"), camera],
+    [t("info.lens"), info?.lens],
+    [t("info.focal"), focalText],
+    [t("info.exposure"), exposure],
+    ...(shootingModeText ? [[t("info.expProgramLabel"), shootingModeText] as [string, string]] : []),
+    [t("info.taken"), info?.taken],
+  ];
+
   const colorSpaceText =
     info?.colorSpace === 1
       ? "sRGB"
@@ -164,12 +168,6 @@ export function InfoPanel({ generation, idx, entry, mark, sp, aesthetics, rotVer
         ? t("info.colorUncalibrated")
         : null;
   const extraRows: [string, string][] = [];
-  if (info?.exposureProgram != null && expProgramMap[info.exposureProgram]) {
-    extraRows.push([t("info.expProgramLabel"), expProgramMap[info.exposureProgram]]);
-  }
-  if (info?.meteringMode != null && meteringMap[info.meteringMode]) {
-    extraRows.push([t("info.meteringLabel"), meteringMap[info.meteringMode]]);
-  }
   if (info?.whiteBalance === 0 || info?.whiteBalance === 1) {
     extraRows.push([
       t("info.wbLabel"),
@@ -208,13 +206,20 @@ export function InfoPanel({ generation, idx, entry, mark, sp, aesthetics, rotVer
     <div className="flex h-full flex-col gap-3 overflow-y-auto p-3">
       {!entry.isVideo && <Histogram src={thumbUrl(generation, idx, 0)} />}
 
-      <div className="min-w-0">
+      <div className="min-w-0 space-y-1">
         <div className="truncate text-md font-semibold" title={entry.rel}>
           {name}
         </div>
-        <div className="truncate text-xs text-text-secondary" title={entry.rel}>
-          {entry.rel.includes("/") ? entry.rel.slice(0, entry.rel.lastIndexOf("/")) : t("info.inFolder")}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-text-secondary tabular">
+          {dimsText && <span>{dimsText}</span>}
+          {sizeText && <span>{sizeText}</span>}
+          <span className="text-text-tertiary">{formatText}</span>
         </div>
+        {entry.rel.includes("/") && (
+          <div className="truncate text-2xs text-text-tertiary" title={entry.rel}>
+            {entry.rel.slice(0, entry.rel.lastIndexOf("/"))}
+          </div>
+        )}
       </div>
 
       {!entry.isVideo && (

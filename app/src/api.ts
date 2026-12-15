@@ -865,3 +865,50 @@ export const metaReadBatch = (generation: number, indices: number[]) =>
 
 export const metaApplyXmp = (req: MetaApplyRequest) =>
   invoke<MetaApplyResult>("meta_apply_xmp", { req });
+
+// ---- ExifTool Full Inspector (Phase 2) ----
+
+export interface ExifToolStatus {
+  available: boolean;
+  path: string | null;
+  version: string | null;
+}
+
+export interface ExifField {
+  group: string;
+  tag: string;
+  value: string;
+}
+
+export interface ExifHighlight {
+  key: string;
+  group: string;
+  tag: string;
+  value: string;
+}
+
+export interface ExifGroup {
+  name: string;
+  fields: ExifField[];
+}
+
+export interface ExifInspectResult {
+  path: string;
+  totalTags: number;
+  highlights: ExifHighlight[];
+  groups: ExifGroup[];
+}
+
+export const exiftoolProbe = (customPath?: string | null) =>
+  invoke<ExifToolStatus>("exiftool_probe", { customPath: customPath ?? null });
+
+export const exiftoolInspect = (
+  generation: number,
+  index: number,
+  customPath?: string | null,
+) =>
+  invoke<ExifInspectResult>("exiftool_inspect", {
+    generation,
+    index,
+    customPath: customPath ?? null,
+  });

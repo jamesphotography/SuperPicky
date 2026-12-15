@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bird, Check, MapPin, Search, ShieldAlert, Sparkles, Tag, Trash2 } from "lucide-react";
+import { Bird, Check, FileSearch, MapPin, Search, ShieldAlert, Sparkles, Tag, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import {
   metaApplyXmp,
@@ -14,6 +14,7 @@ import {
   type SuperPickyRecord,
 } from "./api";
 import { DialogShell } from "./FileOpsDialogs";
+import { ExifInspectorTab } from "./ExifInspectorTab";
 import { PlaceEditor, hasCoords, type PlaceDraft } from "./metadata/PlaceEditor";
 import { PresetManager } from "./metadata/PresetManager";
 import {
@@ -48,7 +49,7 @@ export interface ExifEditorDialogProps {
   onApplied: (result: MetaApplyResult) => void;
 }
 
-type TabId = "general" | "place";
+type TabId = "general" | "place" | "inspect";
 type PlaceMode = "keep" | "set" | "clear";
 
 const EMPTY_PLACE: PlaceDraft = {
@@ -388,6 +389,19 @@ export function ExifEditorDialog({
                   </span>
                 )}
               </button>
+              <button
+                type="button"
+                onClick={() => setTab("inspect")}
+                className={clsx(
+                  "flex items-center gap-2 rounded-md px-3.5 py-1.5 text-sm transition-colors",
+                  tab === "inspect"
+                    ? "bg-select text-text-primary font-medium"
+                    : "text-text-secondary hover:text-text-primary",
+                )}
+              >
+                <FileSearch size={ICON.sm} />
+                {t("exifEditor.tabInspect")}
+              </button>
             </div>
           </div>
 
@@ -397,7 +411,15 @@ export function ExifEditorDialog({
             </div>
           )}
 
-          {loading ? (
+          {tab === "inspect" ? (
+            <div className="flex-1 overflow-y-auto pr-2">
+              <ExifInspectorTab
+                generation={generation}
+                indices={indices}
+                entryNames={entryNames}
+              />
+            </div>
+          ) : loading ? (
             <div className="py-16 text-center text-sm text-text-tertiary">
               {t("exifEditor.loading")}
             </div>
@@ -870,16 +892,18 @@ export function ExifEditorDialog({
             </div>
             <div className="flex items-center gap-2.5">
               <Button variant="ghost" onClick={onClose} disabled={applying}>
-                {t("exifEditor.cancel")}
+                {tab === "inspect" ? t("exifEditor.close") : t("exifEditor.cancel")}
               </Button>
-              <Button
-                variant="primary"
-                onClick={() => void handleApply()}
-                disabled={!canApply}
-              >
-                <Check size={ICON.sm} />
-                {applying ? t("exifEditor.applying") : t("exifEditor.apply")}
-              </Button>
+              {tab !== "inspect" && (
+                <Button
+                  variant="primary"
+                  onClick={() => void handleApply()}
+                  disabled={!canApply}
+                >
+                  <Check size={ICON.sm} />
+                  {applying ? t("exifEditor.applying") : t("exifEditor.apply")}
+                </Button>
+              )}
             </div>
           </div>
         </div>
