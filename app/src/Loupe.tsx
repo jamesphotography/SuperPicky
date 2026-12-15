@@ -1087,13 +1087,13 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
       onPointerLeave={() => onHoverImage?.(null)}
     >
       <div
-        className="absolute top-0 left-0"
+        className="absolute top-0 left-0 origin-top-left"
         style={{
-          width: W * s,
-          height: H * s,
-          transform: `translate3d(${left}px, ${top}px, 0)`,
+          width: W,
+          height: H,
+          transform: `translate3d(${left}px, ${top}px, 0) scale(${s})`,
           willChange: "transform",
-          transition: animate ? `transform ${ANIM_MS}ms ease-out, width ${ANIM_MS}ms ease-out, height ${ANIM_MS}ms ease-out` : undefined,
+          transition: animate ? `transform ${ANIM_MS}ms cubic-bezier(0.2, 0, 0, 1)` : undefined,
         }}
       >
         <img
@@ -1146,7 +1146,7 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
             onError={() => retry("full")}
           />
         )}
-        {focus && <FocusOverlay info={focus} width={W * s} height={H * s} />}
+        {focus && <FocusOverlay info={focus} width={W} height={H} />}
       </div>
       {showHdHint && (
         <div className="pointer-events-none absolute top-2.5 right-2.5 flex items-center gap-1.5 rounded-md bg-black/65 px-2.5 py-1 text-xs text-white/90">

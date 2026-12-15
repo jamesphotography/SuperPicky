@@ -210,7 +210,13 @@
   },
   "compare": {
     "select": "选择",
-    "candidate": "候选"
+    "candidate": "候选",
+    "countBadge": "对比 {{count}} 张",
+    "alignFocusOn": "按对焦点对齐",
+    "alignFocusOff": "按画面坐标对齐",
+    "alignFocusHint": "开启后每张图以各自相机的对焦点为中心，拖拽时相对同步平移",
+    "recenterFocus": "归位到焦点",
+    "removePane": "移出对比"
   },
   "keys": {
     "backToBrowser": "返回",

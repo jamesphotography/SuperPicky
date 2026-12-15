@@ -210,7 +210,13 @@
   },
   "compare": {
     "select": "選擇",
-    "candidate": "候選"
+    "candidate": "候選",
+    "countBadge": "對比 {{count}} 張",
+    "alignFocusOn": "依對焦點對齊",
+    "alignFocusOff": "依畫面座標對齊",
+    "alignFocusHint": "開啟後每張圖以各自相機的對焦點為中心，拖曳時相對同步平移",
+    "recenterFocus": "歸位到焦點",
+    "removePane": "移出對比"
   },
   "keys": {
     "backToBrowser": "返回",

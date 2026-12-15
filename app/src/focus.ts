@@ -86,3 +86,38 @@ export function useFocusPoint(generation: number, idx: number | null, enabled: b
 
   return info;
 }
+
+/** Loads focus points for a small list of indices (e.g. 2–6 compare panes) in parallel. */
+export function useFocusPoints(
+  generation: number,
+  indices: number[],
+  enabled: boolean,
+  revision = 0,
+): (FocusInfo | null)[] {
+  const key = indices.join(",");
+  const [infos, setInfos] = useState<(FocusInfo | null)[]>(() =>
+    enabled ? indices.map((i) => getCachedFocus(generation, i) ?? null) : indices.map(() => null),
+  );
+
+  useEffect(() => {
+    if (!enabled) {
+      setInfos(indices.map(() => null));
+      return;
+    }
+    const initial = indices.map((i) => getCachedFocus(generation, i) ?? null);
+    setInfos(initial);
+    const missing = indices.filter((i) => getCachedFocus(generation, i) === undefined);
+    if (missing.length === 0) return;
+
+    let live = true;
+    void Promise.all(indices.map((i) => loadFocus(generation, i))).then((res) => {
+      if (live) setInfos(res);
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [generation, key, enabled, revision]);
+
+  return infos;
+}

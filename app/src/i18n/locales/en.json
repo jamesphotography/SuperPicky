@@ -219,7 +219,13 @@
   },
   "compare": {
     "select": "Select",
-    "candidate": "Candidate"
+    "candidate": "Candidate",
+    "countBadge": "Comparing {{count}}",
+    "alignFocusOn": "Align to AF focus",
+    "alignFocusOff": "Same coordinates",
+    "alignFocusHint": "Centers each pane on its own camera AF focus point; dragging pans all panes by the same relative offset",
+    "recenterFocus": "Recenter on focus",
+    "removePane": "Remove from compare"
   },
   "keys": {
     "backToBrowser": "Back",

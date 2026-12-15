@@ -52,6 +52,7 @@ function BoxShape({ box, width, height }: { box: FocusBox; width: number; height
           stroke="rgba(0,0,0,0.55)"
           strokeWidth={2.5}
           strokeDasharray="5 4"
+          vectorEffect="non-scaling-stroke"
         />
         <rect
           x={x0}
@@ -63,6 +64,7 @@ function BoxShape({ box, width, height }: { box: FocusBox; width: number; height
           stroke="rgba(255,255,255,0.78)"
           strokeWidth={1.25}
           strokeDasharray="5 4"
+          vectorEffect="non-scaling-stroke"
         />
       </g>
     );
@@ -95,12 +97,12 @@ function BoxShape({ box, width, height }: { box: FocusBox; width: number; height
 
   return (
     <g strokeLinecap="square" strokeLinejoin="miter" fill="none">
-      <path d={corners} stroke="rgba(0,0,0,0.65)" strokeWidth={haloW} strokeDasharray={dash} />
-      <path d={corners} style={{ stroke: color }} strokeWidth={strokeW} strokeDasharray={dash} />
+      <path d={corners} stroke="rgba(0,0,0,0.65)" strokeWidth={haloW} strokeDasharray={dash} vectorEffect="non-scaling-stroke" />
+      <path d={corners} style={{ stroke: color }} strokeWidth={strokeW} strokeDasharray={dash} vectorEffect="non-scaling-stroke" />
       {!isEye && (
         <>
-          <path d={cross} stroke="rgba(0,0,0,0.65)" strokeWidth={2.5} />
-          <path d={cross} style={{ stroke: color }} strokeWidth={1.25} />
+          <path d={cross} stroke="rgba(0,0,0,0.65)" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
+          <path d={cross} style={{ stroke: color }} strokeWidth={1.25} vectorEffect="non-scaling-stroke" />
         </>
       )}
     </g>

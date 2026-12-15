@@ -75,7 +75,8 @@ import { InfoPanel } from "./panels/InfoPanel";
 import { FULL_VIEWPORT, Loupe, type Center, type ViewportRect, type Zoom } from "./Loupe";
 import { Navigator } from "./Navigator";
 import { Filmstrip } from "./Filmstrip";
-import { Compare, type Side } from "./Compare";
+import { Compare } from "./Compare";
+import { buildCompareIndices, removeCompareSlot, type CompareState } from "./compareMath";
 import { ShortcutBar } from "./ShortcutBar";
 import { addRecent, useRecent, type Recent } from "./recent";
 import { getSavedRecursive, resolveRecursiveFor, setSavedRecursive } from "./recursivePrefs";
@@ -244,20 +245,19 @@ export default function App() {
   const statsOpenRef = useRef(false);
   statsOpenRef.current = statsOpen;
   /**
-   * Compare view: select (left), candidate (right) and the active side.
-   * `selected` always mirrors the active one, so the info panel, marks keys
+   * Compare view: 2 to 6 photos compared side by side, plus the active slot.
+   * `selected` always mirrors `indices[active]`, so the info panel, marks keys
    * and filmstrip work unchanged.
    */
-  const [cmp, setCmp] = useState<{ sel: number; cand: number; active: Side } | null>(null);
-  const applyCmp = useCallback(
-    (c: { sel: number; cand: number; active: Side }) => {
-      setCmp(c);
-      // Keep the multi-selection: leaving compare returns to it.
-      const idx = c.active === 0 ? c.sel : c.cand;
+  const [cmp, setCmp] = useState<CompareState | null>(null);
+  const applyCmp = useCallback((c: CompareState) => {
+    const active = Math.max(0, Math.min(c.active, c.indices.length - 1));
+    setCmp({ indices: c.indices, active });
+    const idx = c.indices[active];
+    if (idx !== undefined) {
       setSel((s) => setActive(s, idx));
-    },
-    [],
-  );
+    }
+  }, []);
   const [zoom, setZoom] = useState<Zoom>("fit");
   /** Bench: resolves when the loupe shows a given entry. */
   const shownWaiter = useRef<{ idx: number; resolve: () => void } | null>(null);
@@ -1315,27 +1315,35 @@ export default function App() {
     }
   });
 
-  /** C: the current photo becomes the select, the next photo the candidate (videos ignored). */
+  /** C: compares 2–6 selected photos (or current + next), defaulting to 1:1 focus-aligned zoom. */
   const enterCompare = useCallback(() => {
     if (!folder) return;
     const photos = items.filter((i) => !folder.entries[i]?.isVideo);
-    if (photos.length < 2) return;
-    const selectedIsPhoto = selected !== null && items.includes(selected) && !folder.entries[selected]?.isVideo;
-    const first = selectedIsPhoto ? selected : photos[0];
-    // Exactly two selected photos: compare those two.
-    const selectedPhotos = [...sel.set].filter((i) => items.includes(i) && !folder.entries[i]?.isVideo);
-    const other = sel.set.size === 2 && selectedPhotos.length === 2 ? selectedPhotos.find((i) => i !== first) : undefined;
-    const cand = other ?? step(first, 1, -1) ?? step(first, -1, -1);
-    if (cand === undefined) return;
-    applyCmp({ sel: first, cand, active: 0 });
+    const chosen = buildCompareIndices(photos, sel.set, selected, (from, dir) => step(from, dir, -1));
+    if (!chosen) return;
+    const activeSlot = selected !== null ? Math.max(0, chosen.indexOf(selected)) : 0;
+    applyCmp({ indices: chosen, active: activeSlot });
+    // Default to identical 1:1 scale so each pane immediately frames its own AF focus point.
+    setZoom((z) => (z === "fit" ? 1 : z));
     setView("compare");
   }, [folder, items, selected, sel, step, applyCmp]);
 
-  /** Filmstrip click in compare: the select activates it, any other photo becomes the candidate. */
+  /** Filmstrip click in compare: activates an already-open pane, or swaps the candidate / active pane. */
   const onCompareFilm = useCallback(
     (idx: number) => {
       if (!cmp || folder?.entries[idx]?.isVideo) return;
-      applyCmp(idx === cmp.sel ? { ...cmp, active: 0 } : { ...cmp, cand: idx, active: 1 });
+      const existing = cmp.indices.indexOf(idx);
+      if (existing >= 0) {
+        applyCmp({ ...cmp, active: existing });
+        return;
+      }
+      if (cmp.indices.length === 2) {
+        applyCmp({ indices: [cmp.indices[0], idx], active: 1 });
+      } else {
+        const next = [...cmp.indices];
+        next[cmp.active] = idx;
+        applyCmp({ indices: next, active: cmp.active });
+      }
     },
     [cmp, folder, applyCmp],
   );
@@ -1521,26 +1529,43 @@ export default function App() {
         return;
       }
       if (view === "compare" && cmp) {
-        const { sel, cand } = cmp;
-        const to = (c: number | undefined) => {
-          e.preventDefault();
-          if (c !== undefined) applyCmp({ sel, cand: c, active: 1 });
-        };
-        switch (e.key) {
-          case "ArrowRight": return to(step(cand, 1, sel));
-          case "ArrowLeft": return to(step(cand, -1, sel));
-          case "Home": return to(items.find((i) => i !== sel && !folder.entries[i]?.isVideo));
-          case "End": return to([...items].reverse().find((i) => i !== sel && !folder.entries[i]?.isVideo));
-          case "ArrowUp": {
-            // Make select: the candidate wins, the next frame is the new candidate.
+        if (cmp.indices.length === 2) {
+          const [selIdx, candIdx] = cmp.indices;
+          const to = (c: number | undefined) => {
             e.preventDefault();
-            const next = step(cand, 1, -1) ?? step(cand, -1, -1);
-            if (next !== undefined) applyCmp({ sel: cand, cand: next, active: 1 });
-            return;
+            if (c !== undefined) applyCmp({ indices: [selIdx, c], active: 1 });
+          };
+          switch (e.key) {
+            case "ArrowRight": return to(step(candIdx, 1, selIdx));
+            case "ArrowLeft": return to(step(candIdx, -1, selIdx));
+            case "Home": return to(items.find((i) => i !== selIdx && !folder.entries[i]?.isVideo));
+            case "End": return to([...items].reverse().find((i) => i !== selIdx && !folder.entries[i]?.isVideo));
+            case "ArrowUp": {
+              // Make select: the candidate wins, the next frame is the new candidate.
+              e.preventDefault();
+              const next = step(candIdx, 1, -1) ?? step(candIdx, -1, -1);
+              if (next !== undefined) applyCmp({ indices: [candIdx, next], active: 1 });
+              return;
+            }
+            case "ArrowDown":
+              e.preventDefault();
+              return applyCmp({ indices: [candIdx, selIdx], active: cmp.active === 0 ? 1 : 0 });
           }
-          case "ArrowDown":
-            e.preventDefault();
-            return applyCmp({ sel: cand, cand: sel, active: cmp.active === 0 ? 1 : 0 });
+        } else {
+          // 3–6 photo multi-compare: arrows switch active pane; Backspace/Delete drops active pane.
+          const n = cmp.indices.length;
+          switch (e.key) {
+            case "ArrowRight":
+              e.preventDefault();
+              return applyCmp({ ...cmp, active: (cmp.active + 1) % n });
+            case "ArrowLeft":
+              e.preventDefault();
+              return applyCmp({ ...cmp, active: (cmp.active - 1 + n) % n });
+            case "Backspace":
+            case "Delete":
+              e.preventDefault();
+              return applyCmp(removeCompareSlot(cmp, cmp.active));
+          }
         }
       }
       const pos = Math.max(0, selectedPos);
@@ -2042,9 +2067,10 @@ export default function App() {
                   generation={folder.generation}
                   entries={folder.entries}
                   items={items}
-                  pair={[cmp.sel, cmp.cand]}
+                  indices={cmp.indices}
                   active={cmp.active}
                   onActivate={(active) => active !== cmp.active && applyCmp({ ...cmp, active })}
+                  onRemove={(slot) => applyCmp(removeCompareSlot(cmp, slot))}
                   zoom={zoom}
                   onZoom={setZoom}
                   ownsThumbRange={fullscreen || !layout.filmstrip}
@@ -2081,7 +2107,11 @@ export default function App() {
                   entries={folder.entries}
                   items={items}
                   pos={selectedPos}
-                  partnerPos={items.indexOf(cmp.active === 0 ? cmp.cand : cmp.sel)}
+                  partnerPos={
+                    cmp.indices.length === 2
+                      ? items.indexOf(cmp.active === 0 ? cmp.indices[1] : cmp.indices[0])
+                      : -1
+                  }
                   onSelect={(idx) => onCompareFilm(idx)}
                   onContext={onContext}
                   marksVersion={marksVersion + rotVersion}
