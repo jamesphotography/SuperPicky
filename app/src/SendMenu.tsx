@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Copy, FolderInput, FolderOpen, ImageDown, PanelsLeftRight, Pencil, RotateCcw, RotateCw, Send, Tag, Trash2 } from "lucide-react";
+import { CheckSquare, ChevronRight, Columns2, Copy, FolderInput, FolderOpen, ImageDown, Layers, PanelsLeftRight, Pencil, RotateCcw, RotateCw, Send, Tag, Trash2, XCircle } from "lucide-react";
 import clsx from "clsx";
 import { existingDirs, reveal, type Editor } from "./api";
 import { ContextMenu, Kbd, ICON } from "./ui";
@@ -99,6 +99,7 @@ export function SendContextMenu({
   onCopy,
   onTrash,
   onStitch,
+  burstStack,
   onClose,
 }: {
   x: number;
@@ -121,6 +122,16 @@ export function SendContextMenu({
   onTrash?: () => void;
   /** Set when the selection can be stitched into a panorama. */
   onStitch?: () => void;
+  /** Set when the right-clicked photo belongs to an active burst stack. */
+  burstStack?: {
+    count: number;
+    compareCount: number;
+    expanded: boolean;
+    onToggleExpand: () => void;
+    onSelectAll: () => void;
+    onCompare: () => void;
+    onKeepCoverRejectOthers?: () => void;
+  };
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -130,6 +141,64 @@ export function SendContextMenu({
 
   return (
     <ContextMenu x={x} y={y} onClose={onClose}>
+      {burstStack && (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              burstStack.onToggleExpand();
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+          >
+            <Layers size={ICON.sm} className="text-select" />
+            <span>
+              {burstStack.expanded
+                ? t("burstStack.menuCollapse", { count: burstStack.count })
+                : t("burstStack.menuExpand", { count: burstStack.count })}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              burstStack.onSelectAll();
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+          >
+            <CheckSquare size={ICON.sm} className="text-select" />
+            <span>{t("burstStack.menuSelectAll", { count: burstStack.count })}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              burstStack.onCompare();
+            }}
+            className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+          >
+            <span className="flex items-center gap-2">
+              <Columns2 size={ICON.sm} className="text-select" />
+              <span>{t("burstStack.menuCompare", { count: burstStack.compareCount })}</span>
+            </span>
+            <Kbd>C</Kbd>
+          </button>
+          {burstStack.onKeepCoverRejectOthers && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                burstStack.onKeepCoverRejectOthers!();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+            >
+              <XCircle size={ICON.sm} className="text-reject" />
+              <span>{t("burstStack.menuKeepCover", { count: burstStack.count - 1 })}</span>
+            </button>
+          )}
+          <div className="my-1 border-t border-border-color" />
+        </>
+      )}
       <div
         className="relative"
         onMouseEnter={() => canSend && setSubOpen(true)}

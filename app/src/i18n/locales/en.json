@@ -1215,5 +1215,29 @@
       "format": "Format",
       "gps": "GPS"
     }
+  },
+  "burstStack": {
+    "button": "Burst Stack",
+    "tooltip": "Burst Stack (⌥S): group consecutive high-speed burst shots by millisecond EXIF time",
+    "enabled": "Group bursts into stacks",
+    "fpsLabel": "Burst rate",
+    "fpsUnit": "fps",
+    "gapHint": "Gap ≤ {{ms}} ms",
+    "minCountLabel": "Min frames",
+    "minCountUnit": "frames",
+    "summary": "{{groups}} burst stacks ({{photos}} photos)",
+    "none": "No burst stacks detected at current threshold",
+    "loading": "Reading millisecond capture times…",
+    "expandAll": "Expand all",
+    "collapseAll": "Collapse all",
+    "reset": "Reset defaults",
+    "badgeTitle": "Burst stack: {{count}} frames (~{{fps}} fps) · Click to expand/collapse",
+    "expandedPos": "Burst {{pos}}/{{total}} · Click to collapse",
+    "menuExpand": "Expand burst stack ({{count}} frames)",
+    "menuCollapse": "Collapse burst stack ({{count}} frames)",
+    "menuSelectAll": "Select all in burst stack ({{count}} frames)",
+    "menuCompare": "Focus-compare this burst ({{count}} frames)",
+    "menuKeepCover": "Keep cover, reject other {{count}} frames",
+    "rejectedOthers": "Rejected {{count}} other frames in burst stack"
   }
 }

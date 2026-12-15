@@ -35,6 +35,12 @@ export interface Settings {
   showNavigator: boolean;
   /** EXIF info HUD overlay in single-photo (Loupe) view, cycled with I. */
   infoOverlay: InfoOverlayMode;
+  /** Group consecutive high-speed burst shots into stacks in Grid view. */
+  burstStackEnabled: boolean;
+  /** Minimum frames per second to detect a burst (3..30, default 10). */
+  burstFps: number;
+  /** Minimum consecutive frames required to form a burst stack (2..10, default 4). */
+  burstMinCount: number;
   /** null = first launch, populated from editorDefaults() once and persisted. */
   editors: Editor[] | null;
   /** null = defaultStagingDir() (~/Pictures/Birdsville). */
@@ -69,6 +75,9 @@ const DEFAULTS: Settings = {
   showFocusPoint: true,
   showNavigator: true,
   infoOverlay: "off",
+  burstStackEnabled: false,
+  burstFps: 10,
+  burstMinCount: 4,
   editors: null,
   stagingDir: null,
   stagingMode: "auto",

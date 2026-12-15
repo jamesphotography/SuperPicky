@@ -1179,5 +1179,29 @@
       "format": "文件格式",
       "gps": "GPS 位置"
     }
+  },
+  "burstStack": {
+    "button": "连拍叠堆",
+    "tooltip": "连拍叠堆 (⌥S)：按毫秒拍摄时间聚合连拍组",
+    "enabled": "开启连拍叠堆",
+    "fpsLabel": "连拍速度",
+    "fpsUnit": "张/秒",
+    "gapHint": "帧间隔 ≤ {{ms}} ms",
+    "minCountLabel": "最少张数",
+    "minCountUnit": "张",
+    "summary": "已识别 {{groups}} 组连拍（共 {{photos}} 张）",
+    "none": "当前条件下未检测到连拍组",
+    "loading": "正在读取毫秒拍摄时间…",
+    "expandAll": "全部展开",
+    "collapseAll": "全部折叠",
+    "reset": "恢复默认",
+    "badgeTitle": "连拍组：{{count}} 张（约 {{fps}} fps）· 点击展开/折叠",
+    "expandedPos": "连拍 {{pos}}/{{total}} · 点击折叠",
+    "menuExpand": "展开连拍组 ({{count}} 张)",
+    "menuCollapse": "折叠连拍组 ({{count}} 张)",
+    "menuSelectAll": "选中此连拍组全部 ({{count}} 张)",
+    "menuCompare": "焦点多图对比此连拍组 ({{count}} 张)",
+    "menuKeepCover": "仅保留当前封面，其余 {{count}} 张标废",
+    "rejectedOthers": "已将连拍组其余 {{count}} 张标为废片"
   }
 }

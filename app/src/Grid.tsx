@@ -1,9 +1,10 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Check, Crown, Feather, Film, Flag as FlagIcon, X } from "lucide-react";
+import { Check, Crown, Feather, Film, Flag as FlagIcon, Layers, X } from "lucide-react";
 import clsx from "clsx";
 import { Entry, imageVersion, setVisible, stripUrl, thumbUrl, type AestheticsRecord, type SuperPickyRecord } from "./api";
+import type { StackedTile } from "./burstStack";
 import { isStrip, SKIM_FRAMES, skimFrame, stripPosition } from "./skim";
 import { getMark, type Mark } from "./marks";
 import { ICON } from "./ui";
@@ -53,6 +54,10 @@ interface GridProps {
   spRecords?: (SuperPickyRecord | null)[] | null;
   /** Optional Q-ReAlign aesthetics records aligned to `entries`. */
   aestheticsRecords?: (AestheticsRecord | null)[] | null;
+  /** Optional burst-stack tile metadata aligned 1:1 with `items`. */
+  stackTiles?: readonly StackedTile[] | null;
+  /** Toggle expand/collapse for a burst stack. */
+  onToggleStack?: (stackId: string) => void;
   /** Called once per index the first time its thumbnail is shown. */
   onThumbLoaded: (idx: number) => void;
   /** Called on first layout of a folder with how many cells fill the viewport. */
@@ -196,6 +201,8 @@ export function Grid(props: GridProps) {
               imgVer={imageVersion(generation, idx)}
               sp={props.spRecords?.[idx] ?? null}
               ae={props.aestheticsRecords?.[idx] ?? null}
+              stackTile={props.stackTiles?.[p] ?? null}
+              onToggleStack={props.onToggleStack}
               getDragIndices={getDragIndices}
               onPick={onPick}
               onContext={onContext}
@@ -226,6 +233,8 @@ interface ThumbProps {
   imgVer: number;
   sp: SuperPickyRecord | null;
   ae: AestheticsRecord | null;
+  stackTile: StackedTile | null;
+  onToggleStack?: (stackId: string) => void;
   getDragIndices: (idx: number) => number[];
   onPick: (idx: number, mods: PickMods) => void;
   onContext: (idx: number, x: number, y: number) => void;
@@ -367,15 +376,28 @@ export function SelectTick({ small = false }: { small?: boolean }) {
   );
 }
 
-const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, checked, imgVer: _imgVer, sp, ae, getDragIndices, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
+const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, checked, imgVer: _imgVer, sp, ae, stackTile, onToggleStack, getDragIndices, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
   const { t } = useTranslation();
   const name = entry.rel.slice(entry.rel.lastIndexOf("/") + 1);
   const stem = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : name;
   const badge = [entry.ext, ...entry.sidecars].map((e) => e.toUpperCase()).join("+");
   const iaa100 = ae ? Math.round(ae.iaaScore * 100) : null;
   const iqa100 = ae ? Math.round(ae.iqaScore * 100) : null;
+  const stack = stackTile?.stack ?? null;
+  const isExpandedStack = Boolean(stack && stackTile?.expanded);
+  const isFirstInStack = isExpandedStack && stackTile?.stackPos === 0;
+  const isLastInStack = isExpandedStack && stack !== null && stackTile?.stackPos === stack.members.length - 1;
   return (
-    <div className="grid-cell" style={{ width: size, height: size }} title={entry.rel}>
+    <div
+      className={clsx(
+        "grid-cell",
+        isExpandedStack && "bg-select/15",
+        isFirstInStack && "rounded-l-lg border-l-2 border-select",
+        isLastInStack && "rounded-r-lg border-r-2 border-select",
+      )}
+      style={{ width: size, height: size }}
+      title={entry.rel}
+    >
       <div
         draggable
         onDragStart={(e) => {
@@ -383,7 +405,13 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
           e.dataTransfer.setData(DRAG_MIME, JSON.stringify(getDragIndices(idx)));
           e.dataTransfer.effectAllowed = "copyMove";
         }}
-        className={clsx("grid-card", selected && "selected", checked && !selected && "in-selection", mark.flag === "reject" && "rejected")}
+        className={clsx(
+          "grid-card",
+          selected && "selected",
+          checked && !selected && "in-selection",
+          mark.flag === "reject" && "rejected",
+          stack && !selected && (isExpandedStack ? "ring-2 ring-select/75" : "ring-1 ring-warning/60"),
+        )}
         onMouseDown={(e) => onPickDown(e, (m) => onPick(idx, m))}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -398,7 +426,46 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
             <ThumbImage generation={generation} idx={idx} onLoaded={onLoaded} />
           </div>
         )}
+        {isExpandedStack && (
+          <div
+            className={clsx(
+              "pointer-events-none absolute inset-x-0 top-0 z-10 h-1",
+              stackTile?.isCover ? "bg-warning" : "bg-select",
+            )}
+          />
+        )}
         {checked && <SelectTick />}
+        {stack && (
+          <button
+            type="button"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleStack?.(stack.id);
+            }}
+            title={
+              stackTile?.expanded
+                ? t("burstStack.expandedPos", { pos: stackTile.stackPos + 1, total: stack.members.length })
+                : t("burstStack.badgeTitle", { count: stack.members.length, fps: stack.approxFps })
+            }
+            className={clsx(
+              "tabular absolute top-1.5 z-10 flex h-5 items-center gap-1 rounded px-1.5 text-2xs font-semibold leading-none transition-colors",
+              checked ? "left-7" : "left-1.5",
+              stackTile?.expanded
+                ? stackTile.isCover
+                  ? "bg-warning text-black hover:bg-warning/85"
+                  : "bg-select text-white hover:bg-select/85"
+                : "border border-warning/60 bg-black/85 text-warning hover:bg-warning hover:text-black",
+            )}
+          >
+            <Layers size={ICON.xs} />
+            <span>
+              {stackTile?.expanded
+                ? `${stackTile.stackPos + 1}/${stack.members.length}`
+                : `×${stack.members.length}`}
+            </span>
+          </button>
+        )}
         {entry.isVideo && (
           <span
             className={clsx(

@@ -18,6 +18,8 @@ import {
   X,
 } from "lucide-react";
 import clsx from "clsx";
+import { BurstStackButton, type BurstStackControlProps } from "../BurstStackPopover";
+import type { StackedTile } from "../burstStack";
 import { Grid, type PickMods } from "../Grid";
 import type { AestheticsFolder, Opened, SuperPickyFolder } from "../api";
 import { toggleFolderCompleted, useCompletedFolders } from "../completedFolders";
@@ -141,6 +143,10 @@ interface Props {
   metaFilterActive?: boolean;
   onToggleMetaFilter?: () => void;
   metaFilterSlot?: React.ReactNode;
+  /** Native burst-stack controls & per-tile metadata. */
+  burstControl?: Omit<BurstStackControlProps, "showLabel">;
+  stackTiles?: readonly StackedTile[] | null;
+  onToggleStack?: (stackId: string) => void;
 }
 
 export function GridPanel(p: Props) {
@@ -275,6 +281,7 @@ export function GridPanel(p: Props) {
               badge: p.metaFilterActive ? String(p.items.length) : undefined,
               onClick: p.onToggleMetaFilter,
             })}
+          {p.burstControl && <BurstStackButton {...p.burstControl} showLabel={showToolbarLabels} />}
           {p.onRunSuperPicky &&
             actionBtn({
               icon: <Bird size={ICON.sm} className={p.spRunning ? "animate-pulse text-select" : "text-select"} />,
@@ -592,6 +599,8 @@ export function GridPanel(p: Props) {
           marksVersion={p.marksVersion}
           spRecords={p.sp?.records ?? null}
           aestheticsRecords={p.aesthetics?.records ?? null}
+          stackTiles={p.stackTiles}
+          onToggleStack={p.onToggleStack}
           onThumbLoaded={p.onThumbLoaded}
           onFirstScreen={p.onFirstScreen}
         />

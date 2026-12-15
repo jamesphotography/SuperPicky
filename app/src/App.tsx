@@ -111,6 +111,12 @@ import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from 
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
 import { viewAfterOpen } from "./openView";
 import { buildTimeKeys, compareEntryIndices, loadSortOrder, saveSortOrder, type SortOrder } from "./sortOrder";
+import {
+  buildStackedTiles,
+  detectBurstStacks,
+  pickStackCompareIndices,
+  type BurstStack,
+} from "./burstStack";
 import { matchesMedia } from "./mediaFilter";
 
 const IS_MAC = navigator.userAgent.includes("Mac");
@@ -150,6 +156,9 @@ export default function App() {
   const [sortOrder, setSortOrderState] = useState<SortOrder>(() => loadSortOrder());
   /** EXIF capture times of the open folder (by generation). */
   const [captures, setCaptures] = useState<{ gen: number; taken: (string | null)[] } | null>(null);
+  const [capturesReading, setCapturesReading] = useState(false);
+  const capturesFullGenRef = useRef(-1);
+  const [expandedStacks, setExpandedStacks] = useState<Set<string>>(() => new Set());
   const setSortOrder = useCallback((order: SortOrder) => {
     setSortOrderState(order);
     saveSortOrder(order);
@@ -438,6 +447,7 @@ export default function App() {
           // Known-fast drives: read capture times now. Slow or not-yet-known drives: cached ones only (no
           // re-sort while browsing); the rest are read in the background for next time.
           const slowDrive = !captureReadNow(path);
+          if (!slowDrive) capturesFullGenRef.current = gen;
           void captureTimes(gen, !slowDrive)
             .then((taken) => {
               setFolder((cur) => {
@@ -653,7 +663,7 @@ export default function App() {
     [folder, captures],
   );
   // The filtered & sorted view: indices into folder.entries.
-  const items = useMemo(() => {
+  const baseItems = useMemo(() => {
     if (!folder) return [];
     const all = folder.entries.map((_, i) => i);
     const hasFilter = isFiltering(filter);
@@ -733,6 +743,130 @@ export default function App() {
     return filtered;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- marksVersion invalidates getMark
   }, [folder, filter, sortOrder, timeKeys, sp, spFilter, aesthetics, aeFilter, metaFilter, metaIndex, marksVersion, i18n.language]);
+
+  // Reset expanded stack IDs when switching folders.
+  const folderGen = folder?.generation ?? -1;
+  useEffect(() => {
+    setExpandedStacks(new Set());
+  }, [folderGen]);
+
+  // When burst stacking is enabled on a slow drive where EXIF capture times were only
+  // partially cached, read subsecond timestamps on demand once per folder generation.
+  useEffect(() => {
+    if (!folder || !settings.burstStackEnabled) return;
+    const gen = folder.generation;
+    if (capturesFullGenRef.current === gen) return;
+    capturesFullGenRef.current = gen;
+    let live = true;
+    setCapturesReading(true);
+    void captureTimes(gen, true)
+      .then((taken) => {
+        if (!live) return;
+        setFolder((cur) => {
+          if (cur?.generation === gen) setCaptures({ gen, taken });
+          return cur;
+        });
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (live) setCapturesReading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [folder, settings.burstStackEnabled]);
+
+  // Native Birdsville burst stacks (pure EXIF millisecond timestamps, works across subfolders).
+  const burstStacks = useMemo<BurstStack[]>(() => {
+    if (!folder || !settings.burstStackEnabled) return [];
+    const activeTaken = captures?.gen === folder.generation ? captures.taken : null;
+    if (!activeTaken) return [];
+    const burstEntries = folder.entries.map((e) => ({ rel: e.rel, kind: e.isVideo ? "video" : "image" }));
+    return detectBurstStacks(
+      baseItems,
+      burstEntries,
+      activeTaken,
+      (idx) => {
+        const m = getMark(idx);
+        const r = sp?.records[idx];
+        const sharpness = r ? (r.adjSharpness ?? r.headSharp ?? null) : null;
+        return {
+          rating: m.rating,
+          pick: m.flag === "pick" ? 1 : m.flag === "reject" ? -1 : 0,
+          sharpness,
+        };
+      },
+      { fps: settings.burstFps, minCount: settings.burstMinCount },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- marksVersion invalidates getMark
+  }, [folder, settings.burstStackEnabled, settings.burstFps, settings.burstMinCount, captures, baseItems, marksVersion, sp]);
+
+  const stackByMember = useMemo(() => {
+    const map = new Map<number, BurstStack>();
+    for (const st of burstStacks) {
+      for (const m of st.members) map.set(m, st);
+    }
+    return map;
+  }, [burstStacks]);
+
+  const stackedTiles = useMemo(
+    () =>
+      settings.burstStackEnabled && burstStacks.length > 0
+        ? buildStackedTiles(baseItems, burstStacks, expandedStacks)
+        : null,
+    [settings.burstStackEnabled, burstStacks, baseItems, expandedStacks],
+  );
+
+  const items = useMemo(
+    () => (stackedTiles ? stackedTiles.map((t) => t.index) : baseItems),
+    [stackedTiles, baseItems],
+  );
+
+  const stackedPhotoCount = useMemo(
+    () => burstStacks.reduce((sum, st) => sum + st.members.length, 0),
+    [burstStacks],
+  );
+
+  const selectStackAll = useCallback((st: BurstStack) => {
+    setExpandedStacks((prev) => {
+      if (prev.has(st.id)) return prev;
+      const next = new Set(prev);
+      next.add(st.id);
+      return next;
+    });
+    setSel({ active: st.coverIndex, anchor: st.members[0] ?? st.coverIndex, set: new Set(st.members) });
+  }, []);
+
+  const toggleStack = useCallback(
+    (stackId: string) => {
+      const st = burstStacks.find((s) => s.id === stackId);
+      const willExpand = !expandedStacks.has(stackId);
+      setExpandedStacks((prev) => {
+        const next = new Set(prev);
+        if (next.has(stackId)) next.delete(stackId);
+        else next.add(stackId);
+        return next;
+      });
+      if (st) {
+        if (willExpand) {
+          // Expanding a burst stack selects all its frames by default so the user
+          // can immediately see the exact group span, press C to compare, or batch-mark.
+          setSel({ active: st.coverIndex, anchor: st.members[0] ?? st.coverIndex, set: new Set(st.members) });
+        } else {
+          setSel(single(st.coverIndex));
+        }
+      }
+    },
+    [burstStacks, expandedStacks],
+  );
+
+  const expandAllStacks = useCallback(() => {
+    setExpandedStacks(new Set(burstStacks.map((st) => st.id)));
+  }, [burstStacks]);
+
+  const collapseAllStacks = useCallback(() => {
+    setExpandedStacks(new Set());
+  }, []);
 
   // Lazy-build the per-folder EXIF/XMP filter index when the Metadata Filter bar opens.
   useEffect(() => {
@@ -1379,9 +1513,19 @@ export default function App() {
     }
   });
 
-  /** C: compares 2–6 selected photos (or current + next), defaulting to 1:1 focus-aligned zoom. */
+  /** C: compares 2–6 selected photos (or a collapsed burst stack, or current + next), defaulting to 1:1 focus-aligned zoom. */
   const enterCompare = useCallback(() => {
     if (!folder) return;
+    if (sel.set.size <= 1 && selected !== null) {
+      const st = stackByMember.get(selected);
+      if (st && !expandedStacks.has(st.id)) {
+        const chosen = pickStackCompareIndices(st, 6);
+        applyCmp({ indices: chosen, active: 0 });
+        setZoom((z) => (z === "fit" ? 1 : z));
+        setView("compare");
+        return;
+      }
+    }
     const photos = items.filter((i) => !folder.entries[i]?.isVideo);
     const chosen = buildCompareIndices(photos, sel.set, selected, (from, dir) => step(from, dir, -1));
     if (!chosen) return;
@@ -1390,7 +1534,7 @@ export default function App() {
     // Default to identical 1:1 scale so each pane immediately frames its own AF focus point.
     setZoom((z) => (z === "fit" ? 1 : z));
     setView("compare");
-  }, [folder, items, selected, sel, step, applyCmp]);
+  }, [folder, items, selected, sel, step, applyCmp, stackByMember, expandedStacks]);
 
   /** Filmstrip click in compare: activates an already-open pane, or swaps the candidate / active pane. */
   const onCompareFilm = useCallback(
@@ -1478,6 +1622,14 @@ export default function App() {
           e.preventDefault();
           setExifDialog({ generation: folder.generation, indices: idxs });
         }
+        return;
+      }
+      // ⌥S toggle native Burst Stacking in Grid view.
+      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && folder && e.code === "KeyS") {
+        e.preventDefault();
+        const next = !settings.burstStackEnabled;
+        updateSettings({ burstStackEnabled: next });
+        if (next && view !== "grid") setView("grid");
         return;
       }
       // ⌘F toggle Lightroom-style 4-column Metadata Filter dropdown.
@@ -2337,6 +2489,21 @@ export default function App() {
               metaFilterOpen={metaFilterOpen}
               metaFilterActive={isMetaFilterActive(metaFilter)}
               onToggleMetaFilter={() => setMetaFilterOpen((v) => !v)}
+              burstControl={{
+                enabled: settings.burstStackEnabled,
+                fps: settings.burstFps,
+                minCount: settings.burstMinCount,
+                stackCount: burstStacks.length,
+                stackedPhotoCount,
+                loading: capturesReading,
+                onToggleEnabled: (enabled) => updateSettings({ burstStackEnabled: enabled }),
+                onChangeFps: (burstFps) => updateSettings({ burstFps }),
+                onChangeMinCount: (burstMinCount) => updateSettings({ burstMinCount }),
+                onExpandAll: expandAllStacks,
+                onCollapseAll: collapseAllStacks,
+              }}
+              stackTiles={stackedTiles}
+              onToggleStack={toggleStack}
               metaFilterSlot={
                 metaFilterOpen ? (
                   <MetadataFilterBar
@@ -2395,6 +2562,7 @@ export default function App() {
         const sendable = filterSendableIndices(idxs, folder.entries);
         const paths = idxs.filter((i) => folder.entries[i]).map(fullOf);
         const activePath = selected !== null && folder.entries[selected] ? fullOf(selected) : paths[0] ?? null;
+        const activeStack = selected !== null ? stackByMember.get(selected) ?? null : null;
         return (
           <SendContextMenu
             x={ctxMenu.x}
@@ -2404,6 +2572,30 @@ export default function App() {
             canSend={sendable.length > 0}
             paths={paths}
             activePath={activePath}
+            burstStack={
+              activeStack
+                ? {
+                    count: activeStack.members.length,
+                    compareCount: Math.min(6, activeStack.members.length),
+                    expanded: expandedStacks.has(activeStack.id),
+                    onToggleExpand: () => toggleStack(activeStack.id),
+                    onSelectAll: () => selectStackAll(activeStack),
+                    onCompare: () => {
+                      const chosen = pickStackCompareIndices(activeStack, 6);
+                      applyCmp({ indices: chosen, active: 0 });
+                      setZoom((z) => (z === "fit" ? 1 : z));
+                      setView("compare");
+                    },
+                    onKeepCoverRejectOthers: spMarksLocked
+                      ? undefined
+                      : () => {
+                          const others = activeStack.members.filter((m) => m !== activeStack.coverIndex);
+                          for (const m of others) updateMark(m, { flag: "reject" });
+                          setFileOpNotice(t("burstStack.rejectedOthers", { count: others.length }));
+                        },
+                  }
+                : undefined
+            }
             onPick={(ed) => void handleSend(ed)}
             onExport={sendable.length > 0 ? () => setExportDialog({ generation: folder.generation, indices: idxs }) : undefined}
             onEditMeta={() => setExifDialog({ generation: folder.generation, indices: idxs })}

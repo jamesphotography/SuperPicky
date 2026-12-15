@@ -16,14 +16,43 @@ pub struct Captures {
     thumbs: Arc<Thumbs>,
 }
 
-/// EXIF DateTimeOriginal, "YYYY:MM:DD HH:MM:SS"; None for videos, unreadable or undated files.
+/// Normalizes EXIF `SubSecTimeOriginal` (e.g. `"5"` -> `"500"`, `"04"` -> `"040"`,
+/// `"123456"` -> `"123"`) to a 3-digit millisecond string.
+pub(crate) fn normalize_subsec(sub: &str) -> Option<String> {
+    let digits: String = sub.trim().chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return None;
+    }
+    let mut ms = String::with_capacity(3);
+    for (i, ch) in digits.chars().enumerate() {
+        if i >= 3 {
+            break;
+        }
+        ms.push(ch);
+    }
+    while ms.len() < 3 {
+        ms.push('0');
+    }
+    Some(ms)
+}
+
+/// EXIF DateTimeOriginal, `"YYYY:MM:DD HH:MM:SS"` or `"YYYY:MM:DD HH:MM:SS.fff"`
+/// when `SubSecTimeOriginal` is present; None for videos, unreadable or undated files.
 pub fn read_taken(path: &Path) -> Option<String> {
     if crate::scanner::is_video_path(path) {
         return None;
     }
     let raw = bv_preview::RawFile::open(path).ok()?;
-    let t = raw.info().meta.taken.clone()?;
-    (t.len() == 19 && t.is_ascii()).then_some(t)
+    let meta = &raw.info().meta;
+    let t = meta.taken.as_deref()?;
+    if t.len() != 19 || !t.is_ascii() {
+        return None;
+    }
+    if let Some(ms) = meta.subsec_original.as_deref().and_then(normalize_subsec) {
+        Some(format!("{t}.{ms}"))
+    } else {
+        Some(t.to_string())
+    }
 }
 
 /// Pause between background reads, so the drive stays responsive.
@@ -41,19 +70,19 @@ impl Captures {
         let conn = Connection::open(db)?;
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
-             CREATE TABLE IF NOT EXISTS taken(key TEXT PRIMARY KEY, taken TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS taken_ms(key TEXT PRIMARY KEY, taken TEXT NOT NULL);",
         )?;
         Ok(Arc::new(Self { db: Mutex::new(conn), thumbs }))
     }
 
     fn cached(&self, key: &str) -> Option<String> {
         let db = self.db.lock().unwrap();
-        db.query_row("SELECT taken FROM taken WHERE key = ?1", [key], |r| r.get(0)).ok()
+        db.query_row("SELECT taken FROM taken_ms WHERE key = ?1", [key], |r| r.get(0)).ok()
     }
 
     fn put(&self, key: &str, taken: &str) {
         let db = self.db.lock().unwrap();
-        let _ = db.execute("INSERT OR REPLACE INTO taken(key, taken) VALUES (?1, ?2)", [key, taken]);
+        let _ = db.execute("INSERT OR REPLACE INTO taken_ms(key, taken) VALUES (?1, ?2)", [key, taken]);
     }
 
     /// Capture time per item of `generation` (None: unknown). `read`: read every
@@ -150,8 +179,22 @@ mod tests {
     fn reads_taken_from_sample() {
         let Some(nef) = sample_nef() else { return };
         let t = read_taken(&nef).expect("taken");
-        assert_eq!(t.len(), 19, "{t}");
+        assert!(t.len() == 19 || t.len() == 23, "{t}");
         assert_eq!(&t[4..5], ":");
+        if t.len() == 23 {
+            assert_eq!(&t[19..20], ".");
+        }
+    }
+
+    #[test]
+    fn normalizes_subsec_variants() {
+        assert_eq!(normalize_subsec("5").as_deref(), Some("500"));
+        assert_eq!(normalize_subsec("04").as_deref(), Some("040"));
+        assert_eq!(normalize_subsec("045").as_deref(), Some("045"));
+        assert_eq!(normalize_subsec("123456").as_deref(), Some("123"));
+        assert_eq!(normalize_subsec(" 78 \0").as_deref(), Some("780"));
+        assert_eq!(normalize_subsec(""), None);
+        assert_eq!(normalize_subsec("   "), None);
     }
 
     #[test]

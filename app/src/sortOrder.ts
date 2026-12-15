@@ -38,13 +38,15 @@ function compareRel(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** EXIF "YYYY:MM:DD HH:MM:SS" (no zone) as local-time milliseconds; null if unusable. */
+/** EXIF "YYYY:MM:DD HH:MM:SS" or "YYYY:MM:DD HH:MM:SS.fff" (no zone) as local-time milliseconds; null if unusable. */
 export function parseTaken(taken: string | null | undefined): number | null {
-  const m = taken ? /^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})/.exec(taken) : null;
+  const m = taken ? /^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?/.exec(taken) : null;
   if (!m) return null;
-  const [y, mo, d, h, mi, se] = m.slice(1).map(Number);
+  const [y, mo, d, h, mi, se] = m.slice(1, 7).map(Number);
   if (y < 1900 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 60) return null;
-  const t = new Date(y, mo - 1, d, h, mi, se).getTime();
+  const sub = m[7];
+  const ms = sub ? Number(sub.slice(0, 3).padEnd(3, "0")) : 0;
+  const t = new Date(y, mo - 1, d, h, mi, se, ms).getTime();
   return Number.isFinite(t) ? t : null;
 }
 
