@@ -8,6 +8,7 @@ import {
   Flag as FlagIcon,
   FolderTree,
   Image,
+  Search,
   Inbox,
   LayoutGrid,
   Minus,
@@ -135,6 +136,11 @@ interface Props {
   aeProgressPct?: number;
   /** Transient status-bar notice (e.g. externally reloaded XMP marks). */
   statusNotice?: string | null;
+  /** Lightroom-style 4-column metadata filter toggle + dropdown slot. */
+  metaFilterOpen?: boolean;
+  metaFilterActive?: boolean;
+  onToggleMetaFilter?: () => void;
+  metaFilterSlot?: React.ReactNode;
 }
 
 export function GridPanel(p: Props) {
@@ -254,6 +260,21 @@ export function GridPanel(p: Props) {
             activeCls: "bg-success/20 text-success hover:bg-success/30",
             onClick: () => toggleFolderCompleted(folder.root),
           })}
+          {p.onToggleMetaFilter &&
+            actionBtn({
+              icon: (
+                <Search
+                  size={ICON.sm}
+                  className={p.metaFilterOpen || p.metaFilterActive ? "text-select" : undefined}
+                />
+              ),
+              label: t("keys.metaFilter"),
+              title: t("metaFilter.toolbarBtn"),
+              active: Boolean(p.metaFilterOpen || p.metaFilterActive),
+              activeCls: "bg-select/20 text-select hover:bg-select/30",
+              badge: p.metaFilterActive ? String(p.items.length) : undefined,
+              onClick: p.onToggleMetaFilter,
+            })}
           {p.onRunSuperPicky &&
             actionBtn({
               icon: <Bird size={ICON.sm} className={p.spRunning ? "animate-pulse text-select" : "text-select"} />,
@@ -551,6 +572,8 @@ export function GridPanel(p: Props) {
           </div>
         </div>
       )}
+
+      {p.metaFilterSlot}
 
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto [contain:strict]" ref={p.scrollRef}>
         <Grid

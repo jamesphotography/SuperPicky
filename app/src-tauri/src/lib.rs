@@ -12,6 +12,7 @@ mod drives;
 mod editors;
 mod exiftool;
 mod fileops;
+mod filter_index;
 mod focus;
 mod folders;
 mod ingest;
@@ -1621,7 +1622,9 @@ pub fn run() {
             batch_rename::rename_undo,
             quick_export::quick_export_start,
             quick_export::quick_export_cancel,
-            quick_export::list_system_fonts
+            quick_export::list_system_fonts,
+            filter_index::folder_filter_index,
+            filter_index::folder_fill_focus_distances
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -250,6 +250,7 @@
     "continueLast": "打开上次的文件夹",
     "multiSelect": "多选",
     "selectAll": "全选",
+    "metaFilter": "元数据筛选",
     "deselect": "取消多选",
     "cmdClick": "⌘ 单击",
     "shiftClick": "Shift 单击",
@@ -563,6 +564,7 @@
     "openDest": "打开目标文件夹",
     "start": "开始导入（{{count}} 项）",
     "selectAll": "全选",
+    "metaFilter": "元数据筛选",
     "selectNone": "取消全选",
     "selectLatestDay": "仅选最新一天",
     "selectedSummary": "已选 {{selected}} / {{total}} 项 · {{size}}",
@@ -1146,5 +1148,36 @@
   "dialog": {
     "maximize": "最大化到全窗口",
     "restore": "还原弹窗尺寸"
+  },
+  "metaFilter": {
+    "toolbarBtn": "元数据分栏筛选 (⌘F)",
+    "searchPlaceholder": "搜索文件名、鸟种、关键词、机身或镜头…",
+    "indexing": "正在索引 EXIF / 元数据…",
+    "matched": "匹配 {{matched}} / {{total}} 张",
+    "reset": "重置筛选",
+    "collapse": "收起",
+    "clear": "清除",
+    "all": "全部",
+    "unknown": "未知 / 无",
+    "gpsYes": "有 GPS",
+    "gpsNo": "无 GPS",
+    "video": "视频",
+    "distanceNeedExiftool": "当前相机未写入标准对焦距离，可用 ExifTool 批量读取 MakerNotes",
+    "loadDistances": "读取对焦距离",
+    "loadingDistances": "读取中…",
+    "customDistanceStops": "自定义距离分档（单位：米）",
+    "applyStops": "应用",
+    "defaultStops": "默认",
+    "dim": {
+      "camera": "相机机身",
+      "lens": "镜头",
+      "focal": "焦距",
+      "aperture": "光圈",
+      "iso": "ISO",
+      "distance": "对焦距离",
+      "species": "鸟种 / 标题",
+      "format": "文件格式",
+      "gps": "GPS 位置"
+    }
   }
 }

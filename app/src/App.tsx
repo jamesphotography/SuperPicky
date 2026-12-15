@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Bird, Columns2, Compass, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, Inbox, Info, LayoutGrid, Maximize2, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Send, Settings2, Sparkles, Square, Tag, X } from "lucide-react";
+import { Bird, Columns2, Compass, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, Inbox, Info, LayoutGrid, Maximize2, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Search, Send, Settings2, Sparkles, Square, Tag, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
 import {
@@ -20,6 +20,8 @@ import {
   openFolder,
   captureTimes,
   fillCaptureTimes,
+  folderFillFocusDistances,
+  folderFilterIndex,
   purgeThumbCache,
   refreshOriented,
   setThumbDiskCache,
@@ -43,6 +45,7 @@ import {
   type AestheticsRunOptions,
   type ConflictPolicy,
   type Editor,
+  type FilterMetaItem,
   type MetaApplyResult,
   type PartialTrashFailure,
   type RenameReport,
@@ -101,6 +104,8 @@ import { PanoramaDialog } from "./PanoramaDialog";
 import { ExifEditorDialog } from "./ExifEditorDialog";
 import { BatchRenameDialog } from "./BatchRenameDialog";
 import { QuickExportDialog } from "./QuickExportDialog";
+import { MetadataFilterBar } from "./MetadataFilterBar";
+import { EMPTY_META_FILTER, isMetaFilterActive, matchesMetaFilter, type MetadataFilterState } from "./metadataFilter";
 import { canStitch } from "./pano";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "./AestheticsDialog";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
@@ -322,6 +327,12 @@ export default function App() {
   const [exifDialog, setExifDialog] = useState<{ generation: number; indices: number[] } | null>(null);
   const [renameDialog, setRenameDialog] = useState<{ generation: number; indices: number[] } | null>(null);
   const [exportDialog, setExportDialog] = useState<{ generation: number; indices: number[] } | null>(null);
+  const [metaFilterOpen, setMetaFilterOpen] = useState(false);
+  const [metaFilter, setMetaFilter] = useState<MetadataFilterState>(EMPTY_META_FILTER);
+  const [metaIndex, setMetaIndex] = useState<{ gen: number; items: FilterMetaItem[] } | null>(null);
+  const [metaIndexLoading, setMetaIndexLoading] = useState(false);
+  const [loadingDistances, setLoadingDistances] = useState(false);
+  const [distancesLoadedGen, setDistancesLoadedGen] = useState(0);
   const [renameUndoBanner, setRenameUndoBanner] = useState<{
     entries: number;
     files: number;
@@ -393,6 +404,9 @@ export default function App() {
         if (!opts?.refresh) {
           setSpFilter(NO_SP_FILTER);
           setAeFilter(NO_AE_FILTER);
+          setMetaFilter(EMPTY_META_FILTER);
+          setMetaIndex(null);
+          setDistancesLoadedGen(0);
           setMarksNotice(null);
         }
         const gen = opened.generation;
@@ -645,10 +659,15 @@ export default function App() {
     const hasFilter = isFiltering(filter);
     const useSp = !!sp && (isSpFiltering(spFilter) || spFilter.sort !== "name");
     const useAe = !!aesthetics && (isAeFiltering(aeFilter) || aeFilter.sort !== "none");
-    if (!hasFilter && !useSp && !useAe && sortOrder === "name") return all;
+    const useMeta = isMetaFilterActive(metaFilter);
+    if (!hasFilter && !useSp && !useAe && !useMeta && sortOrder === "name") return all;
+    const activeMetaList = metaIndex && metaIndex.gen === folder.generation ? metaIndex.items : null;
     const isEn = i18n.language === "en";
     const filtered = all.filter((i) => {
       const e = folder.entries[i];
+      if (useMeta && !matchesMetaFilter(metaFilter, e, activeMetaList?.[i] ?? null, sp?.records[i] ?? null, isEn)) {
+        return false;
+      }
       if (!matchesMedia(e, filter.media)) return false;
       if (filter.minRating > 0 || filter.flag !== "all" || filter.labels.length > 0) {
         const m = getMark(i);
@@ -713,7 +732,52 @@ export default function App() {
     }
     return filtered;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- marksVersion invalidates getMark
-  }, [folder, filter, sortOrder, timeKeys, sp, spFilter, aesthetics, aeFilter, marksVersion, i18n.language]);
+  }, [folder, filter, sortOrder, timeKeys, sp, spFilter, aesthetics, aeFilter, metaFilter, metaIndex, marksVersion, i18n.language]);
+
+  // Lazy-build the per-folder EXIF/XMP filter index when the Metadata Filter bar opens.
+  useEffect(() => {
+    if (!folder || (!metaFilterOpen && !isMetaFilterActive(metaFilter))) return;
+    const gen = folder.generation;
+    if (metaIndex && metaIndex.gen === gen) return;
+    let live = true;
+    setMetaIndexLoading(true);
+    void folderFilterIndex(gen, folder.entries.length)
+      .then((res) => {
+        if (live) {
+          setMetaIndex({ gen, items: res });
+          setMetaIndexLoading(false);
+        }
+      })
+      .catch(() => {
+        if (live) setMetaIndexLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [folder, metaFilterOpen, metaFilter, metaIndex]);
+
+  const handleLoadFocusDistances = useCallback(async () => {
+    if (!folder || loadingDistances) return;
+    const gen = folder.generation;
+    setLoadingDistances(true);
+    try {
+      const dists = await folderFillFocusDistances(gen, folder.entries.length);
+      setMetaIndex((cur) => {
+        if (!cur || cur.gen !== gen) return cur;
+        return {
+          gen,
+          items: cur.items.map((it, idx) =>
+            dists[idx] != null ? { ...it, focusDistanceM: dists[idx] } : it,
+          ),
+        };
+      });
+      setDistancesLoadedGen(gen);
+    } catch (e) {
+      setFileOpNotice(String(e));
+    } finally {
+      setLoadingDistances(false);
+    }
+  }, [folder, loadingDistances]);
 
   const counts = useMemo<Counts>(() => {
     const c = { rated: 0, picks: 0, rejects: 0 };
@@ -1416,6 +1480,16 @@ export default function App() {
         }
         return;
       }
+      // ⌘F toggle Lightroom-style 4-column Metadata Filter dropdown.
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && folder && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setMetaFilterOpen((open) => {
+          const next = !open;
+          if (next && view !== "grid") setView("grid");
+          return next;
+        });
+        return;
+      }
       // ⇧⌘R / Ctrl+Shift+R or F2: open Batch Rename for current selection.
       if (
         folder &&
@@ -1745,6 +1819,35 @@ export default function App() {
                 onClick={() => void handleRotate(1)}
               />
             </>
+          )}
+          {folder && (
+            <div className="flex items-center gap-1">
+              <IconButton
+                icon={Search}
+                label={t("metaFilter.toolbarBtn")}
+                active={metaFilterOpen || isMetaFilterActive(metaFilter)}
+                onClick={() => {
+                  setMetaFilterOpen((open) => {
+                    const next = !open;
+                    if (next && view !== "grid") setView("grid");
+                    return next;
+                  });
+                }}
+              />
+              {!metaFilterOpen && isMetaFilterActive(metaFilter) && (
+                <button
+                  type="button"
+                  onClick={() => setMetaFilter(EMPTY_META_FILTER)}
+                  title={t("metaFilter.reset")}
+                  className="inline-flex items-center gap-1 rounded-md bg-select/20 px-2 py-1 text-xs font-medium text-text-primary hover:bg-select/30 transition-colors tabular"
+                >
+                  <span>
+                    {items.length}/{folder.entries.length}
+                  </span>
+                  <X size={ICON.xs} />
+                </button>
+              )}
+            </div>
           )}
           {folder && targets(sel).length > 0 && (
             <IconButton
@@ -2230,6 +2333,26 @@ export default function App() {
               aeRunning={Boolean(aeRun?.running && isPathUnderRunningSuperPicky(folder.root, aeRun.dir))}
               aeProgressPct={
                 aeRun && aeRun.total > 0 ? Math.min(100, Math.round((aeRun.done / aeRun.total) * 100)) : undefined
+              }
+              metaFilterOpen={metaFilterOpen}
+              metaFilterActive={isMetaFilterActive(metaFilter)}
+              onToggleMetaFilter={() => setMetaFilterOpen((v) => !v)}
+              metaFilterSlot={
+                metaFilterOpen ? (
+                  <MetadataFilterBar
+                    entries={folder.entries}
+                    metaList={metaIndex && metaIndex.gen === folder.generation ? metaIndex.items : null}
+                    loading={metaIndexLoading}
+                    spRecords={sp?.records ?? null}
+                    value={metaFilter}
+                    onChange={setMetaFilter}
+                    matchedCount={items.length}
+                    onClose={() => setMetaFilterOpen(false)}
+                    onLoadFocusDistances={handleLoadFocusDistances}
+                    loadingDistances={loadingDistances}
+                    distancesLoaded={distancesLoadedGen === folder.generation}
+                  />
+                ) : null
               }
             />
           ) : (

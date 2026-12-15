@@ -49,6 +49,7 @@ const ITEMS: Record<View, Item[]> = {
     [["Enter", "@doubleClick"], "loupe", "items"],
     [["@cmdClick", "@shiftClick"], "multiSelect", "items"],
     [[`${MOD}A`], "selectAll", "items"],
+    [[`${MOD}F`], "metaFilter", "items"],
     [[`${MOD}D`], "deselect", "items"],
     [[`${MOD}E`, `${MOD}⌥E`], "sendTo", "items"],
     [[`${MOD}⇧E`], "quickExport", "items"],

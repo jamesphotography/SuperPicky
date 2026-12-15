@@ -1021,5 +1021,25 @@ export const quickExportCancel = () => invoke<boolean>("quick_export_cancel");
 
 export const listSystemFonts = () => invoke<string[]>("list_system_fonts");
 
+// ---- Metadata Column Filter Index ----
+
+export interface FilterMetaItem {
+  camera: string | null;
+  lens: string | null;
+  focalLength: number | null;
+  fNumber: number | null;
+  iso: number | null;
+  focusDistanceM: number | null;
+  hasGps: boolean;
+  title: string | null;
+  keywords: string[];
+}
+
+export const folderFilterIndex = (generation: number, count: number) =>
+  invoke<FilterMetaItem[]>("folder_filter_index", { generation, count });
+
+export const folderFillFocusDistances = (generation: number, count: number) =>
+  invoke<(number | null)[]>("folder_fill_focus_distances", { generation, count });
+
 export const onQuickExportProgress = (cb: (p: QuickExportProgress) => void): Promise<UnlistenFn> =>
   listen<QuickExportProgress>("quick-export-progress", ({ payload }) => cb(payload));

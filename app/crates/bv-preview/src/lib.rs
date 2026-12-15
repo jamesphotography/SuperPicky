@@ -130,6 +130,8 @@ pub struct Meta {
     pub flash: Option<u16>,
     /// EXIF ColorSpace (1=sRGB, 65535=Uncalibrated/Adobe RGB).
     pub color_space: Option<u16>,
+    /// EXIF SubjectDistance (0x9206), in meters as (numerator, denominator).
+    pub subject_distance: Option<(u32, u32)>,
     /// EXIF DateTimeOriginal, "YYYY:MM:DD HH:MM:SS".
     pub taken: Option<String>,
     /// EXIF SubSecTimeOriginal (digits after decimal point, e.g. "42").

@@ -259,6 +259,7 @@
     "continueLast": "Open last folder",
     "multiSelect": "Multi-select",
     "selectAll": "Select all",
+    "metaFilter": "Metadata filter",
     "deselect": "Deselect",
     "cmdClick": "⌘ click",
     "shiftClick": "Shift click",
@@ -1183,5 +1184,36 @@
   "dialog": {
     "maximize": "Expand to full window",
     "restore": "Restore dialog size"
+  },
+  "metaFilter": {
+    "toolbarBtn": "Metadata Filter (⌘F)",
+    "searchPlaceholder": "Search filename, species, keywords, camera, or lens…",
+    "indexing": "Indexing EXIF / metadata…",
+    "matched": "{{matched}} / {{total}} matched",
+    "reset": "Reset",
+    "collapse": "Hide",
+    "clear": "Clear",
+    "all": "All",
+    "unknown": "Unknown / None",
+    "gpsYes": "With GPS",
+    "gpsNo": "No GPS",
+    "video": "Video",
+    "distanceNeedExiftool": "Standard EXIF distance missing; read MakerNotes via ExifTool?",
+    "loadDistances": "Read Focus Distance",
+    "loadingDistances": "Reading…",
+    "customDistanceStops": "Customize distance breakpoints (meters)",
+    "applyStops": "Apply",
+    "defaultStops": "Default",
+    "dim": {
+      "camera": "Camera",
+      "lens": "Lens",
+      "focal": "Focal Length",
+      "aperture": "Aperture",
+      "iso": "ISO",
+      "distance": "Focus Distance",
+      "species": "Species / Title",
+      "format": "Format",
+      "gps": "GPS"
+    }
   }
 }

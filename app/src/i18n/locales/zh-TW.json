@@ -250,6 +250,7 @@
     "continueLast": "開啟上次的資料夾",
     "multiSelect": "多選",
     "selectAll": "全選",
+    "metaFilter": "中繼資料篩選",
     "deselect": "取消多選",
     "cmdClick": "⌘ 點按",
     "shiftClick": "Shift 點按",
@@ -563,6 +564,7 @@
     "openDest": "開啟目標資料夾",
     "start": "開始匯入（{{count}} 項）",
     "selectAll": "全選",
+    "metaFilter": "中繼資料篩選",
     "selectNone": "取消全選",
     "selectLatestDay": "僅選最新一天",
     "selectedSummary": "已選 {{selected}} / {{total}} 項 · {{size}}",
@@ -1076,5 +1078,36 @@
   "dialog": {
     "maximize": "最大化到全視窗",
     "restore": "還原視窗尺寸"
+  },
+  "metaFilter": {
+    "toolbarBtn": "中繼資料分欄篩選 (⌘F)",
+    "searchPlaceholder": "搜尋檔名、鳥種、關鍵字、機身或鏡頭…",
+    "indexing": "正在索引 EXIF / 中繼資料…",
+    "matched": "符合 {{matched}} / {{total}} 張",
+    "reset": "重設篩選",
+    "collapse": "收起",
+    "clear": "清除",
+    "all": "全部",
+    "unknown": "未知 / 無",
+    "gpsYes": "有 GPS",
+    "gpsNo": "無 GPS",
+    "video": "影片",
+    "distanceNeedExiftool": "目前相機未寫入標準對焦距離，可用 ExifTool 批次讀取 MakerNotes",
+    "loadDistances": "讀取對焦距離",
+    "loadingDistances": "讀取中…",
+    "customDistanceStops": "自訂距離分檔（單位：公尺）",
+    "applyStops": "套用",
+    "defaultStops": "預設",
+    "dim": {
+      "camera": "相機機身",
+      "lens": "鏡頭",
+      "focal": "焦距",
+      "aperture": "光圈",
+      "iso": "ISO",
+      "distance": "對焦距離",
+      "species": "鳥種 / 標題",
+      "format": "檔案格式",
+      "gps": "GPS 位置"
+    }
   }
 }

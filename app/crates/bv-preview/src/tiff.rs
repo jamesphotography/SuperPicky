@@ -44,6 +44,7 @@ const TAG_EXPOSURE_PROGRAM: u16 = 0x8822;
 const TAG_ISO: u16 = 0x8827;
 const TAG_DATE_TIME_ORIGINAL: u16 = 0x9003;
 const TAG_EXPOSURE_BIAS: u16 = 0x9204;
+const TAG_SUBJECT_DISTANCE: u16 = 0x9206;
 const TAG_METERING_MODE: u16 = 0x9207;
 const TAG_FLASH: u16 = 0x9209;
 const TAG_FOCAL_LENGTH: u16 = 0x920A;
@@ -435,6 +436,9 @@ impl<'a> Walker<'a> {
                     self.meta.exposure_program = self.first(space, e).and_then(|v| u16::try_from(v).ok());
                 }
                 (Kind::Exif, TAG_EXPOSURE_BIAS) => self.meta.exposure_bias = self.srational(space, e),
+                (Kind::Exif, TAG_SUBJECT_DISTANCE) => {
+                    self.meta.subject_distance = self.rational(space, e);
+                }
                 (Kind::Exif, TAG_METERING_MODE) => {
                     self.meta.metering_mode = self.first(space, e).and_then(|v| u16::try_from(v).ok());
                 }
