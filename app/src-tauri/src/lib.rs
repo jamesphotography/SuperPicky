@@ -1,5 +1,6 @@
 mod aesthetics;
 mod aesthetics_run;
+mod batch_rename;
 mod camera_device;
 #[cfg(target_os = "macos")]
 mod camera_mac;
@@ -1613,7 +1614,10 @@ pub fn run() {
             meta_editor::meta_read_batch,
             meta_editor::meta_apply_xmp,
             exiftool::exiftool_probe,
-            exiftool::exiftool_inspect
+            exiftool::exiftool_inspect,
+            batch_rename::rename_read_tokens,
+            batch_rename::rename_apply,
+            batch_rename::rename_undo
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

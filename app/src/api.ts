@@ -912,3 +912,53 @@ export const exiftoolInspect = (
     index,
     customPath: customPath ?? null,
   });
+
+// ---- Batch Rename ----
+
+export type ExtCase = "keep" | "lower" | "upper";
+
+export interface RenameTokenItem {
+  index: number;
+  dir: string;
+  fileName: string;
+  stem: string;
+  ext: string;
+  companions: string[];
+  taken: string | null;
+  camera: string | null;
+  lens: string | null;
+  focalLength: number | null;
+  iso: number | null;
+  fNumber: number | null;
+  exposure: string | null;
+  xmpTitle: string | null;
+}
+
+export interface RenameTokensResponse {
+  items: RenameTokenItem[];
+  existingByDir: Record<string, string[]>;
+}
+
+export interface RenameApplyItem {
+  index: number;
+  pairedExts: string[];
+  newStem: string;
+  extCase: ExtCase;
+}
+
+export interface RenameReport {
+  renamedEntries: number;
+  renamedFiles: number;
+  skipped: number;
+  failed: [string, string][];
+  undoPairs: [string, string][];
+}
+
+export const renameReadTokens = (generation: number, items: [number, string[]][]) =>
+  invoke<RenameTokensResponse>("rename_read_tokens", { generation, items });
+
+export const renameApply = (generation: number, items: RenameApplyItem[]) =>
+  invoke<RenameReport>("rename_apply", { generation, items });
+
+export const renameUndo = (pairs: [string, string][]) =>
+  invoke<number>("rename_undo", { pairs });

@@ -27,6 +27,7 @@ import {
   photosCopy,
   photosMove,
   photosTrash,
+  renameUndo,
   report,
   reveal,
   rotateEntries,
@@ -44,6 +45,7 @@ import {
   type Editor,
   type MetaApplyResult,
   type PartialTrashFailure,
+  type RenameReport,
   type SuperPickyEvent,
   type SuperPickyFolder,
   type SuperPickyRunOptions,
@@ -96,6 +98,7 @@ import { invalidateFocus } from "./focus";
 import { SuperPickyDialog, applySuperPickyEvent, type SuperPickyRunState } from "./SuperPickyDialog";
 import { PanoramaDialog } from "./PanoramaDialog";
 import { ExifEditorDialog } from "./ExifEditorDialog";
+import { BatchRenameDialog } from "./BatchRenameDialog";
 import { canStitch } from "./pano";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "./AestheticsDialog";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
@@ -316,6 +319,13 @@ export default function App() {
   recursiveRef.current = recursive;
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const [exifDialog, setExifDialog] = useState<{ generation: number; indices: number[] } | null>(null);
+  const [renameDialog, setRenameDialog] = useState<{ generation: number; indices: number[] } | null>(null);
+  const [renameUndoBanner, setRenameUndoBanner] = useState<{
+    entries: number;
+    files: number;
+    pairs: [string, string][];
+    busy?: boolean;
+  } | null>(null);
   const [sendBanner, setSendBanner] = useState<{ batchPath: string; editor: string; copied?: boolean } | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const [treeVersion, setTreeVersion] = useState(0);
@@ -1339,12 +1349,13 @@ export default function App() {
     (aeDialogDir !== null && !aeRun?.minimized) ||
     fileOpDialog !== null ||
     exifDialog !== null ||
+    renameDialog !== null ||
     batchesOpen;
 
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (ingestSources !== null || panoDialog !== null || exifDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
+      if (ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       if (statsOpen) {
@@ -1383,6 +1394,19 @@ export default function App() {
         if (idxs.length > 0) {
           e.preventDefault();
           setExifDialog({ generation: folder.generation, indices: idxs });
+        }
+        return;
+      }
+      // ⇧⌘R / Ctrl+Shift+R or F2: open Batch Rename for current selection.
+      if (
+        folder &&
+        (((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "r") ||
+          (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key === "F2"))
+      ) {
+        const idxs = targets(sel);
+        if (idxs.length > 0) {
+          e.preventDefault();
+          setRenameDialog({ generation: folder.generation, indices: idxs });
         }
         return;
       }
@@ -1552,7 +1576,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {
@@ -2209,6 +2233,7 @@ export default function App() {
             activePath={activePath}
             onPick={(ed) => void handleSend(ed)}
             onEditMeta={() => setExifDialog({ generation: folder.generation, indices: idxs })}
+            onRename={() => setRenameDialog({ generation: folder.generation, indices: idxs })}
             onRotate={sendable.length > 0 ? (d) => void handleRotate(d, sendable) : undefined}
             onMove={() => setFileOpDialog({ kind: "move", indices: idxs })}
             onCopy={() => setFileOpDialog({ kind: "copy", indices: idxs })}
@@ -2252,6 +2277,74 @@ export default function App() {
             }
           }}
         />
+      )}
+      {renameDialog && folder && renameDialog.generation === folder.generation && (
+        <BatchRenameDialog
+          generation={renameDialog.generation}
+          indices={renameDialog.indices}
+          entries={folder.entries}
+          spRecords={sp?.records ?? null}
+          onClose={() => setRenameDialog(null)}
+          onRenamed={(report: RenameReport) => {
+            if (report.renamedEntries > 0) {
+              void load(folder.root, recursive, { refresh: true, keepPos: selectedPos });
+              if (report.undoPairs.length > 0) {
+                setRenameUndoBanner({
+                  entries: report.renamedEntries,
+                  files: report.renamedFiles,
+                  pairs: report.undoPairs,
+                });
+              }
+            }
+            if (report.failed.length > 0) {
+              setFileOpNotice(
+                t("batchRename.appliedPartial", {
+                  renamed: report.renamedEntries,
+                  failed: report.failed.length,
+                }),
+              );
+            }
+          }}
+        />
+      )}
+      {renameUndoBanner && folder && (
+        <div className="fixed bottom-10 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-border-color bg-bg-secondary px-4 py-2.5 text-sm text-text-primary shadow-lg">
+          <span>
+            {t("batchRename.doneBanner", {
+              entries: renameUndoBanner.entries,
+              files: renameUndoBanner.files,
+            })}
+          </span>
+          <button
+            type="button"
+            disabled={renameUndoBanner.busy}
+            onClick={() => {
+              const pairs = renameUndoBanner.pairs;
+              setRenameUndoBanner((b) => (b ? { ...b, busy: true } : null));
+              void renameUndo(pairs)
+                .then(() => {
+                  setRenameUndoBanner(null);
+                  setFileOpNotice(t("batchRename.undoneToast"));
+                  void load(folder.root, recursive, { refresh: true, keepPos: selectedPos });
+                })
+                .catch((e) => {
+                  setRenameUndoBanner(null);
+                  setError(String(e));
+                });
+            }}
+            className="rounded-md bg-select px-2.5 py-1 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
+          >
+            {t("batchRename.undoBtn")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setRenameUndoBanner(null)}
+            className="rounded p-1 text-text-tertiary hover:bg-surface hover:text-text-primary"
+            aria-label={t("exifEditor.close")}
+          >
+            <X size={ICON.sm} />
+          </button>
+        </div>
       )}
       {fileOpDialog && folder && fileOpDialog.kind === "move" && (
         <MoveCopyDialog
