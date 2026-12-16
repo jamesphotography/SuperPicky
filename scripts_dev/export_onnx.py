@@ -5,7 +5,7 @@
 Export SuperPicky's PyTorch models to ONNX (SuperPicky 5 line 1; a dev tool, not shipped).
 
 用法 / Usage:
-    python3 -m scripts_dev.export_onnx {birdtrace|keypoint|flight|topiq} [--out models/<文件名>.onnx]
+    python3 -m scripts_dev.export_onnx {birdtrace|keypoint|flight|topiq|yolo} [--out models/<文件名>.onnx]
 
 导出规范（每个模型都遵守，原因见 docs/plans/2026-12-12-superpicky5-roadmap.md §3.3 与 core/onnx_runtime.py）：
 1. 输入尺寸固定（batch=1），不导出动态维度——2026-03 那版用了动态维度和 CoreML 默认的 NeuralNetwork 格式，
@@ -105,13 +105,30 @@ def export_and_check(model, example: np.ndarray, out_path: str, input_name: str,
         if worst > tolerance:
             raise SystemExit("差值超出容差，未写文件 / difference above tolerance, nothing written")
 
-        key = cache_key_for(proto.SerializeToString(), out_path)
-        entry = proto.metadata_props.add()
-        entry.key, entry.value = "CACHE_KEY", key
-        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-        partial = out_path + ".partial"
-        onnx.save_model(proto, partial)
-        os.replace(partial, out_path)
+        _write_with_cache_key(proto, out_path)
+
+
+def _write_with_cache_key(proto, out_path: str) -> None:
+    """
+    写入 CACHE_KEY 元数据后原子写到目标路径（先写 .partial 再改名）。已有 CACHE_KEY 会被替换。
+    Embed CACHE_KEY and write atomically (.partial then rename); an existing CACHE_KEY is replaced.
+
+    参数 / Parameters:
+        proto (onnx.ModelProto): 模型 / Model.
+        out_path (str): 目标路径 / Target path.
+    """
+    import onnx  # noqa: PLC0415
+
+    kept = [p for p in proto.metadata_props if p.key != "CACHE_KEY"]
+    del proto.metadata_props[:]
+    proto.metadata_props.extend(kept)
+    key = cache_key_for(proto.SerializeToString(), out_path)
+    entry = proto.metadata_props.add()
+    entry.key, entry.value = "CACHE_KEY", key
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    partial = out_path + ".partial"
+    onnx.save_model(proto, partial)
+    os.replace(partial, out_path)
     size_mb = os.path.getsize(out_path) / 1e6
     print(f"已写入 / wrote {out_path}（{size_mb:.1f} MB，CACHE_KEY={key}）")
 
@@ -261,12 +278,70 @@ def export_topiq(out_path: str) -> None:
                      postprocess=_explicit_avgpool_pads)
 
 
+def export_yolo(out_path: str) -> None:
+    """
+    YOLO11-seg：用 ultralytics 自带的导出器导出**动态尺寸**（batch/height/width）的原始头（不含 NMS，
+    NMS 与掩码由 core.yolo_onnx 用 numpy 做）。动态尺寸是因为线上对 .pt 走 rect 推理，输入尺寸随长宽比变；
+    运行时每种尺寸各固化一份（core.onnx_runtime.fix_dimensions），速度与静态导出相同。
+    比对口径：在 448×640 与 704×1024 两种尺寸上与 PyTorch 比，框坐标（像素）最大差 ≤ 0.05，
+    类别分、掩码系数与原型最大差 ≤ 1e-3。
+    YOLO11-seg: ultralytics' own exporter, dynamic batch/height/width, raw head without NMS (NMS and
+    masks are done in numpy by core.yolo_onnx). Dynamic because the release runs .pt models with rect
+    inference; each size is fixed at runtime. Check at 448x640 and 704x1024: boxes within 0.05 px,
+    scores / coefficients / protos within 1e-3.
+
+    参数 / Parameters:
+        out_path (str): 输出路径 / Output path.
+    """
+    import shutil  # noqa: PLC0415
+
+    os.environ.setdefault("YOLO_AUTOINSTALL", "False")
+    os.environ.setdefault("YOLO_OFFLINE", "True")
+    import onnx  # noqa: PLC0415
+    import onnxruntime as ort  # noqa: PLC0415
+    import torch  # noqa: PLC0415
+    from ultralytics import YOLO  # noqa: PLC0415
+
+    from config import config  # noqa: PLC0415
+
+    pt_path = os.path.abspath(config.ai.get_model_path())
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_pt = os.path.join(tmp, os.path.basename(pt_path))
+        shutil.copy2(pt_path, tmp_pt)  # 导出器把 .onnx 写在 .pt 旁边 / the exporter writes next to the .pt
+        raw = YOLO(tmp_pt).export(format="onnx", dynamic=True, simplify=False, opset=OPSET, nms=False, half=False)
+        proto = onnx.load(raw)
+        onnx.checker.check_model(proto)
+
+        net = YOLO(pt_path).model.float().eval()
+        sess = ort.InferenceSession(raw, providers=["CPUExecutionProvider"])
+        rng = np.random.default_rng(0)
+        worst_box = worst_rest = 0.0
+        for h, w in ((448, 640), (704, 1024)):
+            x = rng.random((1, 3, h, w), dtype=np.float32)
+            with torch.no_grad():
+                ref = net(torch.from_numpy(x))
+            # ultralytics 8.4 推理模式输出 ((预测, 原型), 各中间量) / eval output: ((preds, protos), extras)
+            refs = [ref[0][0].numpy(), ref[0][1].numpy()]
+            got = sess.run(None, {sess.get_inputs()[0].name: x})
+            # 前 4 行是像素坐标（到 1024），其余是 0-1 分数、掩码系数与原型，分开比
+            # Rows 0-3 are pixel coordinates (up to 1024); the rest are scores, coefficients and protos
+            worst_box = max(worst_box, float(np.abs(refs[0][:, :4] - got[0][:, :4]).max()))
+            worst_rest = max(worst_rest, float(np.abs(refs[0][:, 4:] - got[0][:, 4:]).max()),
+                             float(np.abs(refs[1] - got[1]).max()))
+        print(f"PyTorch vs ONNX(CPU) 最大差 / max diff: 框 / boxes {worst_box:.3e} px（容差 0.05）, "
+              f"其余 / rest {worst_rest:.3e}（容差 1e-3）")
+        if worst_box > 0.05 or worst_rest > 1e-3:
+            raise SystemExit("差值超出容差，未写文件 / difference above tolerance, nothing written")
+        _write_with_cache_key(proto, out_path)
+
+
 # 子命令 → (导出函数, 默认输出文件名) / Subcommand to (export function, default output file).
 EXPORTERS: Dict[str, Tuple[Callable[[str], None], str]] = {
     "birdtrace": (export_birdtrace, "birdtrace_fastvit_ma36_10k.onnx"),
     "keypoint": (export_keypoint, "cub200_keypoint_resnet50_slim.onnx"),
     "flight": (export_flight, "superFlier_efficientnet.onnx"),
     "topiq": (export_topiq, "cfanet_iaa_ava_res50.onnx"),
+    "yolo": (export_yolo, "yolo11l-seg.onnx"),
 }
 
 

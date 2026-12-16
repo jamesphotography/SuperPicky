@@ -30,6 +30,7 @@ from typing import Callable, List, Literal, Optional, Tuple
 import cv2
 import numpy as np
 
+from core.yolo_onnx import run_yolo
 from core.bird_classifier_base import (
     BirdClassifier,
     FlightClassifier,
@@ -326,9 +327,9 @@ class VideoAnalyzer:
 
                 # YOLO 推理 / YOLO inference
                 yolo_start = time.perf_counter()
-                results = self.yolo_model(
+                det = run_yolo(
+                    self.yolo_model,
                     frame,
-                    verbose=False,
                     conf=self.yolo_threshold,
                     classes=[COCO_BIRD_CLASS_ID],
                 )
@@ -337,24 +338,21 @@ class VideoAnalyzer:
                 # 提取结果 / Extract detection results
                 # V4.3 Phase 2: 同时记录 max_conf 鸟的 bbox（供后处理鸟种/飞行识别）
                 # Phase 2: also save bbox of the max-conf bird (for downstream species/flight ID).
-                boxes = results[0].boxes
+                # run_yolo 已转成 numpy 并释放了 GPU 张量 / run_yolo already returns numpy
                 max_bbox: Optional[Tuple[int, int, int, int]] = None
-                if boxes is not None and len(boxes) > 0:
-                    confs = boxes.conf.cpu().numpy()
+                if len(det) > 0:
+                    confs = det.conf
                     bird_count = int(len(confs))
                     has_bird = True
                     max_idx = int(confs.argmax())
                     max_conf = float(confs[max_idx])
-                    xyxy = boxes.xyxy.cpu().numpy()
-                    x1, y1, x2, y2 = xyxy[max_idx]
+                    x1, y1, x2, y2 = det.xyxy[max_idx]
                     max_bbox = (int(x1), int(y1), int(x2), int(y2))
                 else:
                     bird_count = 0
                     has_bird = False
                     max_conf = 0.0
-
-                # 立即释放 GPU 张量 / Free GPU tensors immediately
-                del results
+                del det
 
                 frame_dets.append(FrameDetection(
                     timestamp_sec=float(t_sec),

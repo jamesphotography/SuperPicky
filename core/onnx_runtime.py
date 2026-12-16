@@ -33,6 +33,7 @@ from __future__ import annotations
 import os
 import shutil
 import sys
+import tempfile
 import threading
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple, Union
@@ -192,13 +193,16 @@ def _prepare_cache_dir(model_path: str, key: str) -> Path:
     return target
 
 
-def accelerated_providers(model_path: str) -> List[ProviderSpec]:
+def accelerated_providers(model_path: str, cache_tag: Optional[str] = None) -> List[ProviderSpec]:
     """
     当前平台可用的加速后端（不含 CPU）；没有加速后端时返回空列表。
     Accelerated providers for this platform (CPU excluded); empty when none are available.
+    cache_tag 用于同一个模型文件按不同固定尺寸建的会话：各自用 <缓存目录>/<cache_tag> 子目录，编译结果互不覆盖。
+    cache_tag separates sessions built from one file at different fixed shapes (one cache subfolder each).
 
     参数 / Parameters:
         model_path (str): .onnx 路径，用于决定 CoreML 缓存 / Model path, used for the CoreML cache.
+        cache_tag (Optional[str]): 缓存子目录名（只含字母数字和 x）/ Cache subfolder name.
 
     返回 / Returns:
         List[ProviderSpec]
@@ -214,7 +218,11 @@ def accelerated_providers(model_path: str) -> List[ProviderSpec]:
         }
         key = read_cache_key(model_path)
         if key:
-            opts["ModelCacheDirectory"] = str(_prepare_cache_dir(model_path, key))
+            cache_dir = _prepare_cache_dir(model_path, key)
+            if cache_tag:
+                cache_dir = cache_dir / cache_tag
+                cache_dir.mkdir(parents=True, exist_ok=True)
+            opts["ModelCacheDirectory"] = str(cache_dir)
         return [("CoreMLExecutionProvider", opts)]
     if "DmlExecutionProvider" in available:
         return ["DmlExecutionProvider"]
@@ -238,7 +246,38 @@ def _session_options(providers: Sequence[ProviderSpec]):
     return so
 
 
-def create_session(model_path: str, component: str, warmup_input: Optional[np.ndarray] = None):
+def fix_dimensions(model_path: str, dims: Dict[str, int]) -> bytes:
+    """
+    把动态维度模型按给定尺寸「固化」：维度定死后做一遍 ORT 基础优化（常量折叠等），返回序列化后的模型。
+    YOLO 只发一个动态尺寸的 .onnx，每种输入尺寸各固化一份：直接在会话里覆盖维度，CoreML 上要 20.6 ms/张，
+    先固化再建会话是 13.8 ms，与导出静态尺寸模型一样快。基础优化与后端无关，固化结果 CoreML/DirectML/CPU 都能用。
+    Fix a dynamic-shape model to the given sizes and run ORT's basic (provider-independent) optimisations,
+    returning the serialized model. Overriding dims in the session alone runs at 20.6 ms on CoreML; fixing
+    first gives 13.8 ms, as fast as a statically exported model.
+
+    参数 / Parameters:
+        model_path (str): 动态维度 .onnx / Dynamic-shape model.
+        dims (Dict[str, int]): 维度名 → 尺寸，如 {"batch": 1, "height": 448, "width": 640} / Dim name to size.
+
+    返回 / Returns:
+        bytes: 固化后的模型（保留原元数据，含 CACHE_KEY）/ Fixed model, metadata (CACHE_KEY) preserved.
+    """
+    import onnxruntime as ort  # noqa: PLC0415
+
+    so = ort.SessionOptions()
+    for name, size in dims.items():
+        so.add_free_dimension_override_by_name(name, int(size))
+    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+    with tempfile.TemporaryDirectory(prefix="sp_onnx_fix_") as tmp:
+        out = os.path.join(tmp, "fixed.onnx")
+        so.optimized_model_filepath = out
+        ort.InferenceSession(model_path, so, providers=["CPUExecutionProvider"])
+        with open(out, "rb") as fh:
+            return fh.read()
+
+
+def create_session(model_path: str, component: str, warmup_input: Optional[np.ndarray] = None,
+                   fixed_dims: Optional[Dict[str, int]] = None, cpu_only: bool = False):
     """
     建推理会话：先试加速后端并预热一次，失败（建会话或预热）就退回 CPU，并打印点名该模型的日志。
     Create a session: try the accelerated provider and warm it up once; on any failure fall back
@@ -249,6 +288,9 @@ def create_session(model_path: str, component: str, warmup_input: Optional[np.nd
         component (str): 日志里的模型名，如 "BirdTrace" / Component name for logs, e.g. "BirdTrace".
         warmup_input (Optional[np.ndarray]): 预热输入；给了就跑一次，提前暴露加速后端的运行期错误 /
             Warm-up input; when given, one run surfaces accelerator runtime errors up front.
+        fixed_dims (Optional[Dict[str, int]]): 动态维度模型要固化成的尺寸（见 fix_dimensions）；
+            每种尺寸的 CoreML 编译缓存放在各自子目录 / Sizes to fix a dynamic model to; one cache subfolder each.
+        cpu_only (bool): 只建 CPU 会话（加速后端推理出错后重试用）/ CPU session only (retry after accelerator errors).
 
     返回 / Returns:
         Tuple[onnxruntime.InferenceSession, str]: 会话与实际使用的后端名 / Session and active provider.
@@ -262,11 +304,17 @@ def create_session(model_path: str, component: str, warmup_input: Optional[np.nd
     if not os.path.isfile(model_path):
         raise FileNotFoundError(f"{component}: 缺少 ONNX 模型 / missing ONNX model: {model_path}")
 
-    accel = accelerated_providers(model_path)
+    source = model_path
+    cache_tag = None
+    if fixed_dims:
+        source = fix_dimensions(model_path, fixed_dims)
+        cache_tag = "x".join(str(int(v)) for v in fixed_dims.values())
+
+    accel = [] if cpu_only else accelerated_providers(model_path, cache_tag)
     if accel:
         providers = accel + ["CPUExecutionProvider"]
         try:
-            sess = ort.InferenceSession(model_path, sess_options=_session_options(providers), providers=providers)
+            sess = ort.InferenceSession(source, sess_options=_session_options(providers), providers=providers)
             if warmup_input is not None:
                 sess.run(None, {sess.get_inputs()[0].name: warmup_input})
             active = sess.get_providers()[0]
@@ -276,7 +324,7 @@ def create_session(model_path: str, component: str, warmup_input: Optional[np.nd
             name = accel[0] if isinstance(accel[0], str) else accel[0][0]
             print(f"[{component}] {name} 初始化失败，改用 CPU / {name} init failed, falling back to CPU: {e}")
 
-    sess = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
+    sess = ort.InferenceSession(source, providers=["CPUExecutionProvider"])
     if warmup_input is not None:
         sess.run(None, {sess.get_inputs()[0].name: warmup_input})
     print(f"[{component}] ONNX Runtime 后端 / provider: CPUExecutionProvider")

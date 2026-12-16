@@ -6,6 +6,7 @@ core.onnx_runtime 推理后端单测 / Tests for the ONNX Runtime backend.
 Builds a tiny model (Y = X + 1) with onnx.helper, so no real model file is needed.
 """
 import os
+import sys
 
 import numpy as np
 import pytest
@@ -113,7 +114,7 @@ def test_windows_prefers_directml(monkeypatch, tmp_path):
 def test_accelerator_failure_falls_back_to_cpu(tmp_path, monkeypatch, capsys):
     """加速后端建会话失败 → 退回 CPU，日志点名模型 / Accelerator failure falls back to CPU, naming the model."""
     path = _tiny_model(str(tmp_path / "t.onnx"))
-    monkeypatch.setattr(orx, "accelerated_providers", lambda p: ["NoSuchExecutionProvider"])
+    monkeypatch.setattr(orx, "accelerated_providers", lambda p, tag=None: ["NoSuchExecutionProvider"])
     sess, provider = orx.create_session(path, "Tiny", np.zeros((1, 3), np.float32))
     assert provider == "CPUExecutionProvider"
     out = capsys.readouterr().out
@@ -132,3 +133,66 @@ def test_conftest_redirects_cache_root():
     root = str(orx.coreml_cache_root())
     assert "Application Support" not in root and "AppData" not in root
     assert os.path.basename(root) == "onnx_cache"
+
+
+def _dynamic_model(path: str) -> str:
+    """
+    写一个动态尺寸的 Y = X + 1 模型（维度名 batch/width），带 CACHE_KEY /
+    Write a dynamic-shape Y = X + 1 model (dims batch/width) with a CACHE_KEY.
+    """
+    from onnx import TensorProto, helper, save_model
+
+    one = helper.make_tensor("one", TensorProto.FLOAT, [1], [1.0])
+    graph = helper.make_graph(
+        [helper.make_node("Add", ["X", "one"], ["Y"])], "dyn",
+        [helper.make_tensor_value_info("X", TensorProto.FLOAT, ["batch", "width"])],
+        [helper.make_tensor_value_info("Y", TensorProto.FLOAT, ["batch", "width"])],
+        initializer=[one],
+    )
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
+    model.ir_version = 8
+    entry = model.metadata_props.add()
+    entry.key, entry.value = "CACHE_KEY", "dyn0123"
+    save_model(model, path)
+    return path
+
+
+def test_fix_dimensions_makes_static_and_keeps_cache_key(tmp_path):
+    """固化后输入维度是定值、CACHE_KEY 保留、结果不变 /
+    Fixed model has static input dims, keeps CACHE_KEY and gives the same result."""
+    import onnx
+    import onnxruntime as ort
+
+    path = _dynamic_model(str(tmp_path / "d.onnx"))
+    fixed = orx.fix_dimensions(path, {"batch": 1, "width": 5})
+    proto = onnx.load_from_string(fixed)
+    dims = [d.dim_value for d in proto.graph.input[0].type.tensor_type.shape.dim]
+    assert dims == [1, 5]
+    assert {p.key: p.value for p in proto.metadata_props}["CACHE_KEY"] == "dyn0123"
+    sess = ort.InferenceSession(fixed, providers=["CPUExecutionProvider"])
+    np.testing.assert_allclose(sess.run(None, {"X": np.zeros((1, 5), np.float32)})[0], 1.0)
+
+
+def test_create_session_fixed_dims_cpu_only_and_cache_tag(tmp_path, monkeypatch):
+    """fixed_dims 按尺寸建会话；cpu_only 不碰加速后端；cache_tag 由尺寸拼成 /
+    fixed_dims builds a per-size session; cpu_only skips accelerators; cache_tag is built from the sizes."""
+    path = _dynamic_model(str(tmp_path / "d.onnx"))
+    tags = []
+    monkeypatch.setattr(orx, "accelerated_providers", lambda p, tag=None: tags.append(tag) or [])
+    sess, provider = orx.create_session(path, "Dyn", np.zeros((1, 4), np.float32), fixed_dims={"batch": 1, "width": 4})
+    assert provider == "CPUExecutionProvider" and tags == ["1x4"]
+    assert sess.get_inputs()[0].shape == [1, 4]
+    orx.create_session(path, "Dyn", fixed_dims={"batch": 1, "width": 4}, cpu_only=True)
+    assert tags == ["1x4"]  # cpu_only 时没有再查加速后端 / not consulted again with cpu_only
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="CoreML 只在 macOS / CoreML is macOS-only")
+def test_cache_tag_gives_per_shape_subfolder(tmp_path):
+    """同一模型不同尺寸的 CoreML 缓存放在各自子目录 / Each fixed size gets its own CoreML cache subfolder."""
+    path = _dynamic_model(str(tmp_path / "d.onnx"))
+    provs = orx.accelerated_providers(path, "1x4")
+    if not provs:
+        pytest.skip("本机 onnxruntime 没有 CoreML / no CoreML provider here")
+    cache_dir = provs[0][1]["ModelCacheDirectory"]
+    assert cache_dir.endswith(os.path.join("dyn0123", "1x4")) and os.path.isdir(cache_dir)
+

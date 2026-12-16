@@ -236,10 +236,10 @@ def _detect_birds(image_bgr: np.ndarray) -> List[Tuple[Box, float]]:
     sy = oh / dh if dh else 1.0
     _log(f"检测用缩放图 {dw}x{dh}(原图 {ow}x{oh},还原比例 {sx:.3f}x{sy:.3f})")
 
-    results = model(det_img, device=get_best_device().type)
-    boxes = results[0].boxes.xyxy.cpu().numpy()
-    confs = results[0].boxes.conf.cpu().numpy()
-    clss = results[0].boxes.cls.cpu().numpy()
+    from core.yolo_onnx import run_yolo  # noqa: PLC0415
+
+    det = run_yolo(model, det_img, device=get_best_device().type)
+    boxes, confs, clss = det.xyxy, det.conf, det.cls
     # 诊断:打印全部原始检测(类别+置信度),便于判断"漏鸟"是类别错/置信低/还是真没检出
     # Diagnostic: dump every raw detection (class+conf).
     bird_cls = config.ai.BIRD_CLASS_ID

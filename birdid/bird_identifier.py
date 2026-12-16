@@ -10,7 +10,7 @@ and compatibility with offline resource paths.
 
 __version__ = "1.0.0"
 
-import torch
+import importlib.util
 import numpy as np
 from PIL import Image, ImageEnhance, ImageFilter
 from PIL.ExifTags import TAGS, GPSTAGS
@@ -29,7 +29,6 @@ from config import (
     get_runtime_meipass,
 )
 
-CLASSIFIER_DEVICE = torch.device(str(get_best_device()))
 
 RESAMPLING_LANCZOS = Image.Resampling.LANCZOS
 
@@ -83,18 +82,6 @@ def _locate_gps(lat: float, lon: float) -> Tuple[Optional[str], Optional[str]]:
     except Exception:  # noqa: BLE001
         return None, None
 
-try:
-    from ultralytics import YOLO
-
-    YOLO_AVAILABLE = True
-    # ultralytics 导入时会全局 cv2.setNumThreads(0)，立即恢复线程池
-    # ultralytics globally disables the cv2 thread pool at import; restore it
-    from config import ensure_cv2_thread_pool
-
-    ensure_cv2_thread_pool()
-except ImportError:
-    YOLO = cast(Any, None)
-    YOLO_AVAILABLE = False
 
 BIRDID_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -190,6 +177,28 @@ BIRDTRACE_WEIGHTS_PATH = get_project_path("models/birdtrace_fastvit_ma36_10k.saf
 # SuperPicky 5：有这个文件且 onnxruntime 可用就走 ONNX（见 birdid.birdtrace_classifier.use_onnx）
 # SuperPicky 5: used instead of the safetensors when present and onnxruntime is usable.
 BIRDTRACE_ONNX_PATH = get_project_path("models/birdtrace_fastvit_ma36_10k.onnx")
+
+
+def _yolo_available() -> bool:
+    """
+    YOLO 检测能不能用：同名 .onnx 可用（ONNX Runtime），或装了 ultralytics 且有 .pt。只查不导入。
+    Whether YOLO detection is usable: the sibling .onnx (ONNX Runtime), or ultralytics plus the .pt.
+    Checks only; nothing heavy is imported.
+
+    返回 / Returns:
+        bool
+    """
+    from core.onnx_runtime import onnx_model_usable  # noqa: PLC0415
+    from core.yolo_onnx import yolo_onnx_path  # noqa: PLC0415
+
+    if onnx_model_usable(yolo_onnx_path(YOLO_MODEL_PATH)):
+        return True
+    return os.path.exists(YOLO_MODEL_PATH) and importlib.util.find_spec("ultralytics") is not None
+
+
+# SuperPicky 5 前这里在导入时就 import ultralytics；现在只判断可用性，模型在 YOLOBirdDetector 里按需加载。
+# Before SuperPicky 5 this imported ultralytics at import time; now it only checks availability.
+YOLO_AVAILABLE = _yolo_available()
 BIRDTRACE_CLASS_MAP_PATH = get_birdid_path("data/birdtrace_class_map.json")
 
 
@@ -247,11 +256,7 @@ def get_yolo_detector():
     registry = get_lazy_registry()
     return registry.get_or_create(
         "birdid.yolo_detector",
-        lambda: (
-            YOLOBirdDetector(YOLO_MODEL_PATH)
-            if os.path.exists(YOLO_MODEL_PATH)
-            else None
-        ),
+        lambda: YOLOBirdDetector(YOLO_MODEL_PATH),
     )
 
 
@@ -265,13 +270,14 @@ class YOLOBirdDetector:
             model_path = YOLO_MODEL_PATH
 
         model_path = os.path.abspath(model_path)
-        if not os.path.exists(model_path):
-            self.model = None
-            return
-
         try:
-            self.model = YOLO(model_path)
-        except Exception as e:
+            # .onnx 可用走 ONNX Runtime，否则 ultralytics 加载 .pt；两种都没有抛 FileNotFoundError
+            # ONNX Runtime when the .onnx is usable, else ultralytics; FileNotFoundError when neither exists
+            from core.yolo_onnx import load_yolo  # noqa: PLC0415
+
+            self.model = load_yolo(model_path)
+        except Exception as e:  # noqa: BLE001
+            print(f"[YOLO] 识鸟用的检测模型加载失败 / detector load failed: {e}")
             self.model = None
 
     def detect_and_crop_bird(
@@ -329,24 +335,20 @@ class YOLOBirdDetector:
             # get_best_device() policy (e.g. Intel Mac forced to CPU) instead of
             # silently falling back to ultralytics' own default device selection,
             # which could diverge from the main picking pipeline.
-            results = self.model(img_array, conf=confidence_threshold, imgsz=1024, device=CLASSIFIER_DEVICE.type)
+            from core.yolo_onnx import run_yolo  # noqa: PLC0415
+
+            det = run_yolo(self.model, img_array, imgsz=1024, conf=confidence_threshold,
+                           device=get_best_device().type)
 
             detections = []
-            for result in results:
-                boxes = result.boxes
-                if boxes is not None:
-                    for box in boxes:
-                        x1, y1, x2, y2 = box.xyxy[0].cpu().numpy()
-                        confidence = box.conf[0].cpu().numpy()
-                        class_id = int(box.cls[0].cpu().numpy())
-
-                        if class_id == 14:
-                            detections.append(
-                                {
-                                    "bbox": [int(x1), int(y1), int(x2), int(y2)],
-                                    "confidence": float(confidence),
-                                }
-                            )
+            for (x1, y1, x2, y2), confidence, class_id in zip(det.xyxy, det.conf, det.cls):
+                if int(class_id) == 14:
+                    detections.append(
+                        {
+                            "bbox": [int(x1), int(y1), int(x2), int(y2)],
+                            "confidence": float(confidence),
+                        }
+                    )
 
             if not detections:
                 return None, "未检测到鸟类"

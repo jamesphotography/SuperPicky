@@ -13,14 +13,20 @@ os.environ.setdefault('YOLO_AUTOINSTALL', 'False')
 import time
 import cv2
 import numpy as np
-from ultralytics import YOLO
 from typing import Optional
+# SuperPicky 5：YOLO 经 core.yolo_onnx 加载与推理——有 models/yolo11l-seg.onnx 时走 ONNX Runtime，
+# 否则走 ultralytics（.pt）；两种后端都返回同样的 numpy 结果（Detections）。
+# SuperPicky 5: YOLO is loaded and run through core.yolo_onnx (ONNX Runtime when the .onnx exists,
+# ultralytics otherwise); both return the same numpy Detections.
+from core.yolo_onnx import OnnxYolo, load_yolo, run_yolo
 from tools.utils import log_message
 from tools.report_db import format_bird_bbox
 from config import config, get_lazy_registry, ensure_cv2_thread_pool
 
-# ultralytics 导入时会全局 cv2.setNumThreads(0)，立即恢复线程池
-# ultralytics globally disables the cv2 thread pool at import; restore it
+# ultralytics 导入时会全局 cv2.setNumThreads(0)；它现在在 load_yolo 里按需导入，那里会恢复线程池。
+# 这里仍调用一次，防止别的模块先导入了 ultralytics。
+# ultralytics (now imported lazily in load_yolo, which restores the pool) disables the cv2 thread pool
+# at import; still call this once in case another module imported it first.
 ensure_cv2_thread_pool()
 # V3.2: 移除未使用的 sharpness 计算器导入
 from iqa_scorer import get_iqa_scorer
@@ -30,11 +36,18 @@ from tools.i18n import get_i18n
 
 
 def load_yolo_model(log_callback=None):
-    """加载 YOLO 模型（使用最佳计算设备）"""
+    """
+    加载 YOLO 模型：同名 .onnx 可用时走 ONNX Runtime，否则用 ultralytics 加载 .pt（使用最佳计算设备）。
+    Load YOLO: ONNX Runtime when the sibling .onnx is usable, otherwise ultralytics with the .pt.
+
+    异常 / Raises:
+        FileNotFoundError: .onnx 与 .pt 都不存在 / Neither model file exists.
+    """
     model_path = os.path.abspath(config.ai.get_model_path())
-    if not os.path.exists(model_path):
-        raise FileNotFoundError(f"YOLO model file not found: {model_path}")
-    model = YOLO(str(model_path))
+    model = load_yolo(str(model_path))
+    if isinstance(model, OnnxYolo):
+        # ONNX 会话按输入尺寸在首次推理时建，届时会打印实际后端 / sessions (and provider logs) come on first use
+        return model
 
     # 使用统一的设备检测逻辑
     try:
@@ -185,23 +198,17 @@ def _rescue_scan(model, image: np.ndarray, accept_conf: float,
     try:
         from config import get_best_device
         device = get_best_device()
-        results = model(image, imgsz=config.ai.RESCUE_IMGSZ,
-                        conf=config.ai.RESCUE_CONF, device=device.type,
-                        verbose=False)
+        det = run_yolo(model, image, imgsz=config.ai.RESCUE_IMGSZ,
+                       conf=config.ai.RESCUE_CONF, device=device.type)
     except Exception:
         return None
 
-    boxes = results[0].boxes
-    if boxes is None or len(boxes) == 0:
-        del results
+    if len(det) == 0:
         return None
-    confs = boxes.conf.cpu().numpy()
-    clss = boxes.cls.cpu().numpy().astype(int)
-    xyxy = boxes.xyxy.cpu().numpy()
-    masks_np = None
-    if getattr(results[0], "masks", None) is not None:
-        masks_np = results[0].masks.data.cpu().numpy()
-    del results
+    confs = det.conf
+    clss = det.cls.astype(int)
+    xyxy = det.xyxy
+    masks_np = det.masks
 
     def _mask_of(i: int):
         if masks_np is not None and i < len(masks_np):
@@ -321,8 +328,8 @@ def detect_and_draw_birds(
         from config import get_best_device
         device = get_best_device()
 
-        # 使用最佳设备进行推理
-        results = model(image, device=device.type, verbose=False)
+        # 使用最佳设备进行推理 / infer on the best device
+        det = run_yolo(model, image, device=device.type)
     except Exception as device_error:
         # 设备推理失败，清理 GPU 显存后降级到 CPU
         t = i18n.t if i18n else get_i18n().t
@@ -336,7 +343,7 @@ def detect_and_draw_birds(
         except Exception:
             pass
         try:
-            results = model(image, device='cpu', verbose=False)
+            det = run_yolo(model, image, device='cpu')
         except Exception as cpu_error:
             log_message(t("ai.ai_inference_failed", error=cpu_error), dir)
             # 返回"无鸟"结果（V3.1）
@@ -365,17 +372,13 @@ def detect_and_draw_birds(
 
     # Step 3: 解析检测结果（立即提取为 numpy，释放 GPU tensor）
     step_start = time.time()
-    detections = results[0].boxes.xyxy.cpu().numpy()
-    confidences = results[0].boxes.conf.cpu().numpy()
-    class_ids = results[0].boxes.cls.cpu().numpy()
-
-    # 获取掩码数据（如果是分割模型）
-    masks = None
-    if hasattr(results[0], 'masks') and results[0].masks is not None:
-        masks = results[0].masks.data.cpu().numpy()
-
-    # 数据已转为 numpy，立即释放 YOLO results（含 GPU tensor），避免长批次显存堆积
-    del results
+    # run_yolo 已转成 numpy 并释放了 GPU 张量 / run_yolo already converted to numpy and freed GPU tensors
+    detections = det.xyxy
+    confidences = det.conf
+    class_ids = det.cls
+    # 掩码（分割模型），尺寸是网络输入尺寸，下面会 resize 到图像尺寸 / masks at the network input size
+    masks = det.masks
+    del det
 
     # V4.2: 收集所有检测到的鸟
     all_birds = []
