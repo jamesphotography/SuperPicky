@@ -259,7 +259,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           # Artifacts keep sub-folders (Windows: msi/, nsis/): upload the files, not the folders.
-          mapfile -t files < <(find dist -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.exe' \))
+          files=()
+          while IFS= read -r f; do files+=("$f"); done < <(find dist -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.exe' \))
           printf '%s\n' "${files[@]}"
           if [ "${#files[@]}" -eq 0 ]; then
             echo "::error::no installers found"
