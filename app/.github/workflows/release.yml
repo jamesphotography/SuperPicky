@@ -258,11 +258,17 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          ls -l dist
+          # Artifacts keep sub-folders (Windows: msi/, nsis/): upload the files, not the folders.
+          mapfile -t files < <(find dist -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.exe' \))
+          printf '%s\n' "${files[@]}"
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::no installers found"
+            exit 1
+          fi
           if ! gh release view "$TAG" > /dev/null 2>&1; then
             pre=""
             case "$TAG" in *-rc*|*-RC*) pre="--prerelease" ;; esac
             gh release create "$TAG" --draft $pre --title "Birdsville $TAG" \
               --notes "See the assets below to download Birdsville for macOS (Apple Silicon) or Windows (x64)."
           fi
-          gh release upload "$TAG" dist/* --clobber
+          gh release upload "$TAG" "${files[@]}" --clobber
