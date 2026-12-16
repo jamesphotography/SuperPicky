@@ -62,6 +62,12 @@
   "error": {
     "openFailed": "无法打开文件夹：{{detail}}",
     "saveFailed": "保存标记失败：{{detail}}",
+    "marksLoadFailed": "无法读取评分和标记（XMP）：{{detail}}",
+    "openExternalFailed": "无法用默认应用打开：{{detail}}",
+    "rotateFailed": "旋转失败：{{detail}}",
+    "renameUndoFailed": "撤销改名失败：{{detail}}",
+    "superpickyDbUnreadable": "无法读取 SuperPicky 结果数据库（可能已损坏、正被使用或版本不支持），SuperPicky 数据未显示：{{detail}}",
+    "aestheticsDbUnreadable": "无法读取美学评分数据库（可能已损坏或正被使用），评分未显示：{{detail}}",
     "copy": "复制",
     "copied": "已复制"
   },
@@ -549,6 +555,7 @@
     "phaseCopying": "正在复制",
     "phaseVerifying": "正在校验",
     "safeToFormat": "已校验，可以格式化存储卡",
+    "unverifiedNotSafe": "已复制，但有 {{count}} 个文件未读回校验（视频未校验），暂不要格式化存储卡",
     "cancelled": "导入已取消，未完成的临时文件已清理",
     "completed": "导入完成",
     "completedWithErrors": "导入完成，但有 {{count}} 个文件失败",

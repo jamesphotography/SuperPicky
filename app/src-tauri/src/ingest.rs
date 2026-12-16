@@ -1188,6 +1188,9 @@ pub struct IngestReport {
     pub imported: usize,
     pub skipped_existing: usize,
     pub verified_files: usize,
+    /// Files copied without a read-back check (e.g. videos with "verify videos" off).
+    /// Any of these keeps `verified_safe_to_format` false.
+    pub unverified_files: usize,
     pub failed: Vec<(String, String)>,
     pub cancelled: bool,
     pub verified_safe_to_format: bool,
@@ -1672,6 +1675,8 @@ pub fn run_ingest(
                         continue;
                     }
                 }
+            } else {
+                report.unverified_files += 1;
             }
 
             files_done += 1;
@@ -1687,7 +1692,8 @@ pub fn run_ingest(
         && report.failed.is_empty()
         && plan.unselected == 0
         && all_required_verified
-        && (report.imported == 0 || report.verified_files > 0);
+        // Every copied file was read back: one verified file must not vouch for others.
+        && report.unverified_files == 0;
     report
 }
 
@@ -2098,6 +2104,44 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A card with verified photos and unverified videos is not "safe to format":
+    /// one verified photo must not vouch for videos that were never read back.
+    #[test]
+    fn mixed_card_with_unverified_videos_is_not_safe_to_format() {
+        let dir = tmp("mixed-unverified");
+        let card = dir.join("card/DCIM/100NIKON");
+        fs::create_dir_all(&card).unwrap();
+        fs::write(card.join("DSC_0001.NEF"), b"nef-1-data").unwrap();
+        fs::write(card.join("DSC_0002.MOV"), vec![0x42u8; 32 * 1024]).unwrap();
+
+        let scan = scan_sources(&[dir.join("card")], None, DateLayout::Day);
+        let opts = IngestOptions {
+            dest_root: dir.join("dest"),
+            backup_root: None,
+            date_layout: DateLayout::Day,
+            include_raw: true,
+            include_standalone_jpeg: true,
+            include_paired_jpeg: false,
+            include_video: true,
+            include_video_meta: false,
+            skip_existing: true,
+            verify_photos: true,
+            verify_videos: false,
+            meta: None,
+            places: HashMap::new(),
+            selected_paths: None,
+        };
+        let plan = plan_ingest(&scan, &opts);
+        let r = run_ingest(&plan, &opts, &AtomicBool::new(false), &mut |_| {});
+        assert_eq!(r.imported, 2);
+        assert_eq!(r.verified_files, 1);
+        assert_eq!(r.unverified_files, 1);
+        assert!(r.failed.is_empty());
+        assert!(!r.verified_safe_to_format);
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn video_verify_respects_flag_and_cancel_cleans_tmp() {
         let dir = tmp("video-cancel");
@@ -2132,6 +2176,8 @@ mod tests {
         let r1 = run_ingest(&plan1, &opts1, &AtomicBool::new(false), &mut |_| {});
         assert_eq!(r1.imported, 1);
         assert_eq!(r1.verified_files, 0);
+        assert_eq!(r1.unverified_files, 1);
+        assert!(!r1.verified_safe_to_format, "an unverified video must not be reported safe to format");
 
         // 2. verify_videos = true -> video verified
         let opts2 = mk_opts(dest2.clone(), true);
@@ -2139,6 +2185,7 @@ mod tests {
         let r2 = run_ingest(&plan2, &opts2, &AtomicBool::new(false), &mut |_| {});
         assert_eq!(r2.imported, 1);
         assert_eq!(r2.verified_files, 1);
+        assert_eq!(r2.unverified_files, 0);
         assert!(r2.verified_safe_to_format);
 
         // 3. cancelled before start -> no .bv-tmp-* left behind, verified_safe_to_format == false
@@ -2218,7 +2265,8 @@ mod tests {
         assert_eq!(r1.imported, 5, "3 NEF + 1 standalone JPG + 1 MP4");
         assert_eq!(r1.skipped_existing, 0);
         assert!(r1.failed.is_empty());
-        assert!(r1.verified_safe_to_format);
+        assert_eq!(r1.unverified_files, 1, "the MP4 is copied without read-back (verify_videos off)");
+        assert!(!r1.verified_safe_to_format, "unverified video: not safe to format");
 
         let date = &scan1.files[0].date;
         let year = &date[0..4];

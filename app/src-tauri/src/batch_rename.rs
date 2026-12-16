@@ -168,6 +168,42 @@ fn is_valid_stem(stem: &str) -> bool {
     !s.chars().any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control())
 }
 
+/// Renames `src` to `dst`, failing with `AlreadyExists` instead of replacing a file
+/// at `dst` (`fs::rename` silently replaces it). Atomic where the OS offers it
+/// (macOS `renamex_np(RENAME_EXCL)`, Linux `renameat2(RENAME_NOREPLACE)`); where the
+/// file system does not support it (some network shares, Windows) it checks first.
+fn rename_noreplace(src: &Path, dst: &Path) -> std::io::Result<()> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(std::io::Error::other);
+        let (from, to) = (c(src)?, c(dst)?);
+        // SAFETY: both are valid NUL-terminated paths that outlive the call.
+        #[cfg(target_os = "macos")]
+        let rc = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+        #[cfg(target_os = "linux")]
+        let rc = unsafe {
+            libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE)
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        match e.raw_os_error() {
+            Some(libc::ENOTSUP) | Some(libc::EINVAL) | Some(libc::ENOSYS) => {} // not supported here: fall back
+            _ => return Err(e),
+        }
+    }
+    if fs::symlink_metadata(dst).is_ok() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("{} already exists", dst.display()),
+        ));
+    }
+    fs::rename(src, dst)
+}
+
 /// Two-phase atomic rename of `(src, dst)` pairs so chained renames (`A→B, B→C`)
 /// and case-only renames on case-insensitive filesystems (`img→IMG`) never collide.
 pub fn apply_rename_pairs(pairs: &[(PathBuf, PathBuf)]) -> Result<Vec<(String, String)>, String> {
@@ -198,7 +234,7 @@ pub fn apply_rename_pairs(pairs: &[(PathBuf, PathBuf)]) -> Result<Vec<(String, S
     let mut done: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(staged.len());
     for idx in 0..staged.len() {
         let (_, ref tmp, ref dst) = staged[idx];
-        if let Err(e) = fs::rename(tmp, dst) {
+        if let Err(e) = rename_noreplace(tmp, dst) {
             // Roll back finalized files to original sources
             for (orig, final_dst) in done.into_iter().rev() {
                 let _ = fs::rename(&final_dst, &orig);
@@ -525,6 +561,39 @@ mod tests {
             companion_new_name("DSC_0001", "DSC_0001.NEF.dop", "20260614_001", ExtCase::Lower).as_deref(),
             Some("20260614_001.nef.dop")
         );
+    }
+
+    /// The last step never replaces a file: if a target exists (outside the batch,
+    /// or appeared since planning) the whole batch rolls back and both files survive.
+    #[test]
+    fn two_phase_rename_never_overwrites_an_existing_target() {
+        let dir = std::env::temp_dir().join(format!("bv-batch-rename-noclobber-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("A.NEF");
+        let b = dir.join("B.NEF");
+        let c = dir.join("C.NEF");
+        fs::write(&a, b"content-A").unwrap();
+        fs::write(&b, b"content-B").unwrap();
+        fs::write(&c, b"content-C").unwrap();
+
+        // C -> D is fine, A -> B would clobber B (not part of the batch).
+        let pairs = vec![(c.clone(), dir.join("D.NEF")), (a.clone(), b.clone())];
+        assert!(apply_rename_pairs(&pairs).is_err());
+        assert_eq!(fs::read(&a).unwrap(), b"content-A");
+        assert_eq!(fs::read(&b).unwrap(), b"content-B");
+        assert_eq!(fs::read(&c).unwrap(), b"content-C", "earlier renames rolled back");
+        assert!(!dir.join("D.NEF").exists());
+        let names: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(names.len(), 3, "no staged temp files left: {names:?}");
+
+        // Case-only rename (img -> IMG) still works on case-insensitive volumes.
+        let lower = dir.join("img.nef");
+        fs::write(&lower, b"x").unwrap();
+        apply_rename_pairs(&[(lower.clone(), dir.join("IMG.nef"))]).unwrap();
+        assert!(fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name() == "IMG.nef"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -43,6 +43,8 @@ pub struct AestheticsFolder {
     pub matched: usize,
     /// Aligned 1-to-1 with the folder's entries.
     pub records: Vec<Option<AestheticsRecord>>,
+    /// Score databases that exist but could not be read (corrupt, locked, other schema).
+    pub unreadable: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -429,6 +431,7 @@ pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<AestheticsFolder>
     let mut first_db: Option<PathBuf> = None;
     let mut first_status: Option<String> = None;
     let mut db_count = 0usize;
+    let mut unreadable: Vec<String> = Vec::new();
     let mut records = Vec::with_capacity(rels.len());
 
     for rel in rels {
@@ -449,6 +452,8 @@ pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<AestheticsFolder>
                         first_status = db.status.clone();
                     }
                     db_count += 1;
+                } else {
+                    unreadable.push(db_path.to_string_lossy().into_owned());
                 }
                 res
             });
@@ -469,17 +474,15 @@ pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<AestheticsFolder>
 
     if matched == 0 {
         let direct = root_db.as_ref().and_then(|p| p.parent()).and_then(Path::parent) == Some(root);
-        if !direct {
-            return None;
-        }
-        let db = root_db?;
-        let status = read_badge_status(&db);
-        return Some(AestheticsFolder {
-            db_path: db.to_string_lossy().into_owned(),
-            status,
-            matched: 0,
-            records,
-        });
+        let (db_path, status) = match root_db.filter(|_| direct) {
+            Some(db) => {
+                let status = read_badge_status(&db);
+                (db.to_string_lossy().into_owned(), status)
+            }
+            // No usable DB here, but some exist and failed: say so rather than show nothing.
+            None => (unreadable.first()?.clone(), None),
+        };
+        return Some(AestheticsFolder { db_path, status, matched: 0, records, unreadable });
     }
 
     let (db_label, status) = if db_count > 1 {
@@ -496,6 +499,7 @@ pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<AestheticsFolder>
         status,
         matched,
         records,
+        unreadable,
     })
 }
 
@@ -510,6 +514,20 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// An aesthetics DB that exists but cannot be read is reported, not silently "no data".
+    #[test]
+    fn unreadable_db_is_reported() {
+        let dir = temp_dir("bad-db");
+        let db = db_path_for(&dir);
+        std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+        std::fs::write(&db, b"this is not a sqlite database, just garbage bytes").unwrap();
+
+        let folder = load_for_folder(&dir, &["DSC_0001.NEF".to_string()]).expect("reported, not None");
+        assert_eq!(folder.matched, 0);
+        assert_eq!(folder.unreadable, vec![db.to_string_lossy().into_owned()]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn sample_write(hash: &str, filename: &str, iaa: f64, iqa: f64, scored_at: i64) -> ScoreWrite {

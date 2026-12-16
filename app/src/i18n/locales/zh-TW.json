@@ -62,6 +62,12 @@
   "error": {
     "openFailed": "無法開啟資料夾：{{detail}}",
     "saveFailed": "儲存標記失敗：{{detail}}",
+    "marksLoadFailed": "無法讀取評分和標記（XMP）：{{detail}}",
+    "openExternalFailed": "無法用預設應用程式開啟：{{detail}}",
+    "rotateFailed": "旋轉失敗：{{detail}}",
+    "renameUndoFailed": "復原重新命名失敗：{{detail}}",
+    "superpickyDbUnreadable": "無法讀取 SuperPicky 結果資料庫（可能已損毀、正被使用或版本不支援），SuperPicky 資料未顯示：{{detail}}",
+    "aestheticsDbUnreadable": "無法讀取美學評分資料庫（可能已損毀或正被使用），評分未顯示：{{detail}}",
     "copy": "複製",
     "copied": "已複製"
   },
@@ -549,6 +555,7 @@
     "phaseCopying": "正在複製",
     "phaseVerifying": "正在校驗",
     "safeToFormat": "已校驗，可以格式化記憶卡",
+    "unverifiedNotSafe": "已複製，但有 {{count}} 個檔案未讀回校驗（影片未校驗），暫勿格式化記憶卡",
     "cancelled": "匯入已取消，未完成的暫存檔已清理",
     "completed": "匯入完成",
     "completedWithErrors": "匯入完成，但有 {{count}} 個檔案失敗",

@@ -8,15 +8,25 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Mutex;
-use std::time::UNIX_EPOCH;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use lru::LruCache;
 use serde::Serialize;
 use serde_json::Value;
 
 const CACHE_CAP: usize = 512;
+
+/// Longest wait for one file's answer. Past it the worker is killed (a hung
+/// exiftool would otherwise hold the lock and stall every later request).
+#[cfg(not(test))]
+const QUERY_TIMEOUT: Duration = Duration::from_secs(15);
+#[cfg(test)]
+const QUERY_TIMEOUT: Duration = Duration::from_secs(1);
+/// Bound on one answer's text; the tags we ask for are a few KB.
+const MAX_REPLY: usize = 1 << 20;
 
 const TAGS: &[&str] = &[
     "Make",
@@ -93,8 +103,23 @@ pub struct FocusInfo {
 struct ExifToolProc {
     child: Child,
     stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    /// Lines of exiftool's stdout, read on a helper thread so a reply can time out.
+    lines: Receiver<String>,
     seq: u64,
+}
+
+/// `path` as one line of exiftool's `-@` argument stream, or `None` if it cannot
+/// be passed safely. The stream is newline-separated, so a CR/LF in a file name
+/// would start new arguments (`-Comment=…`, `-overwrite_original`, other files):
+/// a crafted name could make exiftool rewrite, rename or delete originals.
+/// Non-UTF-8 names are refused too (a lossy conversion names a different file),
+/// and so is anything not absolute (a leading `-` reads as an option).
+fn argfile_line(path: &Path) -> Option<&str> {
+    let s = path.to_str()?;
+    if s.contains(['\n', '\r']) || s.starts_with('-') || !path.is_absolute() {
+        return None;
+    }
+    Some(s)
 }
 
 impl ExifToolProc {
@@ -107,10 +132,31 @@ impl ExifToolProc {
             .spawn()?;
         let stdin = child.stdin.take().ok_or_else(|| std::io::Error::other("missing stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| std::io::Error::other("missing stdout"))?;
-        Ok(Self { child, stdin, stdout: BufReader::new(stdout), seq: 0 })
+        let (tx, lines) = mpsc::channel();
+        let reader = std::thread::Builder::new().name("exiftool-focus-reader".into()).spawn(move || {
+            let mut stdout = BufReader::new(stdout);
+            loop {
+                let mut line = String::new();
+                match stdout.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        if tx.send(line).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        if let Err(e) = reader {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(e);
+        }
+        Ok(Self { child, stdin, lines, seq: 0 })
     }
 
-    fn query(&mut self, path: &Path) -> std::io::Result<Option<serde_json::Map<String, Value>>> {
+    /// `path` must come from `argfile_line`.
+    fn query(&mut self, path: &str) -> std::io::Result<Option<serde_json::Map<String, Value>>> {
         self.seq += 1;
         let sentinel = format!("{{ready{}}}", self.seq);
         writeln!(self.stdin, "-j")?;
@@ -120,20 +166,28 @@ impl ExifToolProc {
         for tag in TAGS {
             writeln!(self.stdin, "-{tag}")?;
         }
-        writeln!(self.stdin, "{}", path.to_string_lossy())?;
+        writeln!(self.stdin, "{path}")?;
         writeln!(self.stdin, "-execute{}", self.seq)?;
         self.stdin.flush()?;
 
+        let deadline = Instant::now() + QUERY_TIMEOUT;
         let mut buf = String::new();
-        let mut line = String::new();
         loop {
-            line.clear();
-            let n = self.stdout.read_line(&mut line)?;
-            if n == 0 {
-                return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "exiftool exited"));
-            }
+            let wait = deadline.saturating_duration_since(Instant::now());
+            let line = match self.lines.recv_timeout(wait) {
+                Ok(l) => l,
+                Err(RecvTimeoutError::Timeout) => {
+                    return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "exiftool timed out"));
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "exiftool exited"));
+                }
+            };
             if line.trim_end_matches(&['\r', '\n'][..]) == sentinel {
                 break;
+            }
+            if buf.len() + line.len() > MAX_REPLY {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "exiftool reply too large"));
             }
             buf.push_str(&line);
         }
@@ -143,6 +197,12 @@ impl ExifToolProc {
         }
         let parsed: Value = serde_json::from_str(trimmed).map_err(std::io::Error::other)?;
         Ok(parsed.as_array().and_then(|a| a.first()).and_then(Value::as_object).cloned())
+    }
+
+    /// Ends a worker that is stuck or out of step with its replies.
+    fn kill(mut self) {
+        let _ = self.child.kill();
+        // Drop then closes stdin and reaps the (now dead) child without blocking.
     }
 }
 
@@ -210,18 +270,46 @@ impl FocusStore {
             return hit.clone();
         }
 
+        // A name exiftool cannot take safely has no focus point (cached like any miss).
+        let Some(arg) = argfile_line(path) else {
+            self.cache.lock().unwrap().put(key, None);
+            return None;
+        };
+
         let map = {
             let mut guard = self.proc.lock().unwrap();
             if guard.is_none() {
                 *guard = ExifToolProc::spawn(bin).ok();
             }
-            let res = guard.as_mut().map(|p| p.query(path));
+            let res = guard.as_mut().map(|p| p.query(arg));
             match res {
                 Some(Ok(m)) => m,
+                Some(Err(e)) if e.kind() == std::io::ErrorKind::TimedOut => {
+                    // Stuck on this file: kill the worker (the next request starts a fresh one)
+                    // and remember the miss, so the same file cannot stall us twice.
+                    if let Some(p) = guard.take() {
+                        p.kill();
+                    }
+                    drop(guard);
+                    self.cache.lock().unwrap().put(key, None);
+                    return None;
+                }
                 Some(Err(_)) => {
-                    // Restart once on broken pipe / crash.
+                    // Restart once on broken pipe / crash / garbled reply.
+                    if let Some(p) = guard.take() {
+                        p.kill();
+                    }
                     *guard = ExifToolProc::spawn(bin).ok();
-                    guard.as_mut().and_then(|p| p.query(path).ok())?
+                    match guard.as_mut().map(|p| p.query(arg)) {
+                        Some(Ok(m)) => m,
+                        Some(Err(_)) => {
+                            if let Some(p) = guard.take() {
+                                p.kill();
+                            }
+                            return None;
+                        }
+                        None => return None,
+                    }
                 }
                 None => return None,
             }
@@ -580,6 +668,76 @@ fn parse_panasonic(map: &serde_json::Map<String, Value>, orientation: i64) -> Op
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A file name with newlines must not smuggle exiftool options into the
+    /// `-stay_open` argument stream (which would let it rewrite a sibling original).
+    #[test]
+    fn newline_in_file_name_cannot_inject_exiftool_options() {
+        let store = FocusStore::new();
+        if store.bin.is_none() {
+            eprintln!("skip: exiftool not installed");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("bv-focus-inject-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let jpeg = bv_preview::thumb::encode_rgb_jpeg(&[128u8; 8 * 8 * 3], 8, 8, 80).unwrap();
+        let victim = dir.join("victim.jpg");
+        fs::write(&victim, &jpeg).unwrap();
+        let evil = dir.join("victim.jpg\n-Comment=pwned\n-overwrite_original\nz");
+        fs::write(&evil, &jpeg).unwrap();
+
+        let _ = store.detect(&evil, None);
+
+        assert_eq!(fs::read(&victim).unwrap(), jpeg, "sibling original was rewritten");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A hung exiftool must not block forever: the request times out, the worker
+    /// is killed, and the miss is cached so the file cannot stall us again.
+    #[cfg(unix)]
+    #[test]
+    fn hung_exiftool_times_out_and_is_killed() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("bv-focus-hang-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("exiftool");
+        fs::write(&fake, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        let photo = dir.join("a.jpg");
+        fs::write(&photo, b"x").unwrap();
+        let store = FocusStore {
+            bin: Some(fake),
+            proc: Mutex::new(None),
+            cache: Mutex::new(LruCache::new(NonZeroUsize::new(CACHE_CAP).unwrap())),
+        };
+
+        let t = Instant::now();
+        assert_eq!(store.detect(&photo, None), None);
+        assert!(t.elapsed() < Duration::from_secs(5), "took {:?}", t.elapsed());
+        assert!(store.proc.lock().unwrap().is_none(), "stuck worker was dropped");
+        let t = Instant::now();
+        assert_eq!(store.detect(&photo, None), None);
+        assert!(t.elapsed() < Duration::from_millis(500), "second ask answered from cache");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn argfile_line_rejects_unsafe_paths() {
+        assert_eq!(argfile_line(Path::new("/Volumes/Card/DSC_0001.NEF")), Some("/Volumes/Card/DSC_0001.NEF"));
+        assert_eq!(argfile_line(Path::new("/a/鸟 1.NEF")), Some("/a/鸟 1.NEF"));
+        assert_eq!(argfile_line(Path::new("/a/x\n-Comment=x")), None);
+        assert_eq!(argfile_line(Path::new("/a/x\r-Comment=x")), None);
+        assert_eq!(argfile_line(Path::new("-Comment=x")), None);
+        assert_eq!(argfile_line(Path::new("relative.NEF")), None);
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let bad = std::ffi::OsStr::from_bytes(b"/a/\xff.NEF");
+            assert_eq!(argfile_line(Path::new(bad)), None, "lossy UTF-8 would name another file");
+        }
+    }
 
     #[test]
     fn orient_rotates_coords_and_swaps_box_dimensions() {

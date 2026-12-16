@@ -175,9 +175,52 @@ fn copy_bundle_pairs(pairs: &[(PathBuf, PathBuf)]) -> io::Result<()> {
     Ok(())
 }
 
-/// Cross-device move: copy & verify the entire bundle first; only remove sources once every file succeeded.
+/// Cross-device move: copy the entire bundle and read every copy back (uncached)
+/// against the source's xxh3; only then remove the sources.
 pub(crate) fn move_bundle_via_copy(pairs: &[(PathBuf, PathBuf)]) -> io::Result<()> {
-    copy_bundle_pairs(pairs)?;
+    let read_back = |p: &Path| hash_file_xxh3(p, &AtomicBool::new(false), &mut |_| {}).map(|(_, h)| h);
+    move_bundle_via_copy_with(pairs, &read_back)
+}
+
+/// `move_bundle_via_copy` with the read-back hash supplied (tests inject a corrupt one).
+fn move_bundle_via_copy_with(pairs: &[(PathBuf, PathBuf)], read_back: &dyn Fn(&Path) -> io::Result<u64>) -> io::Result<()> {
+    let mut created: Vec<&Path> = Vec::with_capacity(pairs.len());
+    let res = (|| -> io::Result<()> {
+        for (src, dst) in pairs {
+            // Copy to a unique hidden sibling (create_new), verify it, then rename into
+            // place: a crash never leaves a half-written file under the real name.
+            let tmp = crate::ingest::temp_sibling_for(dst)?;
+            let one = (|| -> io::Result<()> {
+                let (_, src_hash) = copy_file_xxh3(src, &tmp, &AtomicBool::new(false), &mut |_| {})?;
+                if read_back(&tmp)? != src_hash {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("verify failed for {}: copy differs from the original", dst.display()),
+                    ));
+                }
+                // Planning checked the name was free; refuse one that appeared since.
+                if fs::symlink_metadata(dst).is_ok() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        format!("destination already exists: {}", dst.display()),
+                    ));
+                }
+                fs::rename(&tmp, dst)
+            })();
+            if let Err(e) = one {
+                let _ = fs::remove_file(&tmp);
+                return Err(e);
+            }
+            created.push(dst.as_path());
+        }
+        Ok(())
+    })();
+    if let Err(e) = res {
+        for p in created {
+            let _ = fs::remove_file(p);
+        }
+        return Err(e);
+    }
     for (src, _) in pairs {
         fs::remove_file(src)?;
     }
@@ -419,11 +462,88 @@ pub fn delete_paths_permanently(paths: &[PathBuf]) -> OpReport {
 }
 
 pub fn trash_folder(folder: &Path) -> Result<(), String> {
+    guard_deletable_folder(folder).map_err(|e| e.to_string())?;
     os_trash_paths(&[folder.to_path_buf()])
 }
 
 pub fn delete_folder_permanently(folder: &Path) -> io::Result<()> {
+    guard_deletable_folder(folder)?;
     fs::remove_dir_all(folder)
+}
+
+/// Folders that are never trashed or deleted whatever the front end asks:
+/// the system's own and the user's standard ones (the photo folders inside them are fine).
+const PROTECTED_EXACT: &[&str] = &[
+    "/", "/Users", "/Volumes", "/private", "/private/var", "/private/tmp", "/tmp", "/var", "/opt", "/cores", "/Network",
+    "/home", "/mnt", "/media", "/root", "/srv",
+];
+/// System trees: refused together with everything inside them.
+const PROTECTED_TREES: &[&str] =
+    &["/System", "/Library", "/Applications", "/bin", "/sbin", "/usr", "/etc", "/private/etc", "/dev", "/boot", "/proc"];
+/// The user's standard folders (direct children of home).
+const HOME_STANDARD: &[&str] =
+    &["Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Library", "Applications", "Public", "Sites"];
+
+/// Why `path` must not be deleted, judged on the path text alone (`None`: an ordinary folder).
+fn protected_folder_reason(path: &Path, home: Option<&Path>) -> Option<&'static str> {
+    use std::path::Component;
+    if !path.is_absolute() {
+        return Some("not an absolute path");
+    }
+    if path.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir)) {
+        return Some("path contains . or ..");
+    }
+    if path.parent().is_none() {
+        return Some("a drive or volume root");
+    }
+    if PROTECTED_EXACT.iter().any(|p| path == Path::new(p)) || PROTECTED_TREES.iter().any(|p| path.starts_with(p)) {
+        return Some("a system folder");
+    }
+    if let Some(home) = home {
+        if path == home || home.starts_with(path) {
+            return Some("the home folder or one that contains it");
+        }
+        if path.parent() == Some(home)
+            && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| HOME_STANDARD.iter().any(|s| s.eq_ignore_ascii_case(n)))
+        {
+            return Some("a standard folder of the home folder");
+        }
+    }
+    None
+}
+
+/// Checks a folder before trash / permanent delete. The front end confirms first;
+/// this is the backstop if it ever passes a wrong path: no system or standard
+/// folders (also through symlinked parents), no volume roots, no symlinks.
+fn guard_deletable_folder(path: &Path) -> io::Result<()> {
+    let refuse = |why: &str| io::Error::new(io::ErrorKind::PermissionDenied, format!("refusing to delete {}: {why}", path.display()));
+    let home = crate::folders::home();
+    let home_real = home.as_deref().and_then(|h| fs::canonicalize(h).ok());
+    if let Some(why) = protected_folder_reason(path, home.as_deref()) {
+        return Err(refuse(why));
+    }
+    let meta = fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() {
+        return Err(refuse("it is a symbolic link"));
+    }
+    if !meta.is_dir() {
+        return Err(refuse("not a folder"));
+    }
+    // The same rules on the real location (a symlinked or firmlinked parent).
+    let parent = path.parent().ok_or_else(|| refuse("a drive or volume root"))?;
+    let parent_real = fs::canonicalize(parent)?;
+    let real = parent_real.join(path.file_name().ok_or_else(|| refuse("no folder name"))?);
+    if let Some(why) = protected_folder_reason(&real, home_real.as_deref()) {
+        return Err(refuse(why));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if fs::metadata(&parent_real)?.dev() != meta.dev() {
+            return Err(refuse("the root of a volume"));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -1590,6 +1710,90 @@ mod tests {
         assert!(!dst.join("A.NEF").exists());
         assert!(nef.is_file() && xmp.is_file());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A cross-device move deletes the originals only after every copy reads back
+    /// with the source's xxh3: a corrupted copy of the same size keeps the sources.
+    #[test]
+    fn move_via_copy_keeps_sources_when_read_back_mismatches() {
+        let dir = tmp("move-readback");
+        let src = dir.join("src");
+        let dst = dir.join("dst");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        let nef = src.join("A.NEF");
+        let xmp = src.join("A.xmp");
+        fs::write(&nef, b"raw-data").unwrap();
+        fs::write(&xmp, b"xmp").unwrap();
+        let pairs = vec![(nef.clone(), dst.join("A.NEF")), (xmp.clone(), dst.join("A.xmp"))];
+
+        // Simulate the destination returning different bytes for the NEF on read-back.
+        let corrupt_nef = |p: &Path| -> io::Result<u64> {
+            let mut bytes = fs::read(p)?;
+            if p.file_name().is_some_and(|n| n.to_string_lossy().contains("A.NEF")) {
+                bytes[0] ^= 0xFF;
+            }
+            Ok(xxhash_rust::xxh3::xxh3_64(&bytes))
+        };
+        let err = move_bundle_via_copy_with(&pairs, &corrupt_nef).unwrap_err();
+        assert!(err.to_string().contains("verify"), "{err}");
+        assert!(nef.is_file() && xmp.is_file(), "sources kept");
+        assert!(!dst.join("A.NEF").exists() && !dst.join("A.xmp").exists(), "copies removed");
+        assert_eq!(fs::read_dir(&dst).unwrap().count(), 0, "no temp files left behind");
+
+        // Honest read-back: the move completes and the bytes match.
+        move_bundle_via_copy(&pairs).unwrap();
+        assert!(!nef.exists() && !xmp.exists());
+        assert_eq!(fs::read(dst.join("A.NEF")).unwrap(), b"raw-data");
+        assert_eq!(fs::read(dst.join("A.xmp")).unwrap(), b"xmp");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn folder_delete_refuses_protected_folders() {
+        let home = Path::new("/Users/someone");
+        for p in [
+            "/",
+            "/Users",
+            "/Users/someone",
+            "/Users/someone/Pictures",
+            "/Users/someone/Desktop",
+            "/Users/someone/Library",
+            "/System",
+            "/Applications",
+            "/Volumes",
+            "/usr/local",
+            "/private/var",
+            "relative/dir",
+            "/Users/someone/Pictures/../Pictures",
+        ] {
+            assert!(protected_folder_reason(Path::new(p), Some(home)).is_some(), "{p} must be refused");
+        }
+        for p in ["/Users/someone/Pictures/2026-12", "/Users/someone/Photos", "/Volumes/990PRO4TB/Birds/2026"] {
+            assert_eq!(protected_folder_reason(Path::new(p), Some(home)), None, "{p} is an ordinary folder");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_delete_refuses_volume_roots_and_symlinks() {
+        // The root of the boot volume is a mount point on every Unix.
+        assert!(guard_deletable_folder(Path::new("/")).is_err());
+        let dir = tmp("guard");
+        let real = dir.join("real");
+        fs::create_dir_all(real.join("sub")).unwrap();
+        fs::write(real.join("sub/keep.NEF"), b"raw").unwrap();
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        assert!(delete_folder_permanently(&link).is_err(), "a symlink is not a folder to delete");
+        assert!(trash_folder(&link).is_err());
+        assert!(real.join("sub/keep.NEF").is_file());
+
+        delete_folder_permanently(&real).unwrap();
+        assert!(!real.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

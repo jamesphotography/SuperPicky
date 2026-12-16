@@ -63,6 +63,12 @@
   "error": {
     "openFailed": "Couldn't open folder: {{detail}}",
     "saveFailed": "Could not save marks: {{detail}}",
+    "marksLoadFailed": "Couldn't read ratings and labels (XMP): {{detail}}",
+    "openExternalFailed": "Couldn't open in the default app: {{detail}}",
+    "rotateFailed": "Couldn't rotate: {{detail}}",
+    "renameUndoFailed": "Couldn't undo the rename: {{detail}}",
+    "superpickyDbUnreadable": "Could not read the SuperPicky results database (damaged, in use, or an unsupported version), so SuperPicky data is not shown: {{detail}}",
+    "aestheticsDbUnreadable": "Could not read the aesthetics score database (damaged or in use), so scores are not shown: {{detail}}",
     "copy": "Copy",
     "copied": "Copied"
   },
@@ -575,6 +581,7 @@
     "phaseCopying": "Copying",
     "phaseVerifying": "Verifying",
     "safeToFormat": "Verified — safe to format memory card",
+    "unverifiedNotSafe": "Copied, but {{count}} file(s) were not read back (videos unverified) — do not format the card yet",
     "cancelled": "Import cancelled; partial temp files cleaned up",
     "completed": "Import complete",
     "completedWithErrors": "Import finished with {{count}} error(s)",

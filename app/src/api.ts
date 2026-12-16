@@ -306,6 +306,8 @@ export interface SuperPickyFolder {
   dbPath: string;
   matched: number;
   records: (SuperPickyRecord | null)[];
+  /** report.db files that exist but could not be read. */
+  unreadable: string[];
 }
 
 export const loadSuperPicky = (root: string, rels: string[]) =>
@@ -556,6 +558,8 @@ export interface IngestReport {
   imported: number;
   skippedExisting: number;
   verifiedFiles: number;
+  /** Copied without read-back (e.g. videos with verify off); keeps verifiedSafeToFormat false. */
+  unverifiedFiles: number;
   failed: [string, string][];
   cancelled: boolean;
   verifiedSafeToFormat: boolean;
@@ -668,6 +672,8 @@ export interface AestheticsFolder {
   status: "done" | "partial" | null;
   matched: number;
   records: (AestheticsRecord | null)[];
+  /** Score databases that exist but could not be read. */
+  unreadable: string[];
 }
 
 export interface FolderAestheticsStatus {

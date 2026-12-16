@@ -153,7 +153,10 @@ export default function App() {
   }, []);
   const [recursive, setRecursive] = useState(false);
   const [cellSize, setCellSize] = useState(220);
+  /** Main error banner: the full, already-translated message (each caller says what failed). */
   const [error, setError] = useState<string | null>(null);
+  /** A SuperPicky / aesthetics database of the open folder exists but could not be read. */
+  const [dbNotice, setDbNotice] = useState<string | null>(null);
   const [timing, setTiming] = useState<OpenTiming | null>(null);
   const { t, i18n } = useTranslation();
   const settings = useSettings();
@@ -441,6 +444,7 @@ export default function App() {
         folderRef.current = opened;
         setSp(null);
         setAesthetics(null);
+        setDbNotice(null);
         if (!opts?.refresh) {
           setSpFilter(NO_SP_FILTER);
           setAeFilter(NO_AE_FILTER);
@@ -455,23 +459,25 @@ export default function App() {
           heavyScanTimerRef.current = null;
         }
         const rels = opened.entries.map((e) => e.rel);
+        // A database that exists but cannot be read is shown, not mistaken for "no results".
+        const dbProblem = (key: string, detail: string) => {
+          if (folderRef.current?.generation === gen) setDbNotice(t(key, { detail }));
+        };
         void loadSuperPicky(opened.root, rels)
           .then((res) => {
-            setFolder((cur) => {
-              if (cur?.generation === gen) setSp(res);
-              return cur;
-            });
+            if (folderRef.current?.generation !== gen) return;
+            setSp(res);
+            if (res?.unreadable.length) dbProblem("error.superpickyDbUnreadable", res.unreadable.join(", "));
           })
-          .catch(() => {})
+          .catch((e) => dbProblem("error.superpickyDbUnreadable", String(e)))
           .finally(() => setSpReadyGen(gen));
         void loadAesthetics(opened.root, rels)
           .then((res) => {
-            setFolder((cur) => {
-              if (cur?.generation === gen) setAesthetics(res);
-              return cur;
-            });
+            if (folderRef.current?.generation !== gen) return;
+            setAesthetics(res);
+            if (res?.unreadable.length) dbProblem("error.aestheticsDbUnreadable", res.unreadable.join(", "));
           })
-          .catch(() => {})
+          .catch((e) => dbProblem("error.aestheticsDbUnreadable", String(e)))
           .finally(() => setAeReadyGen(gen));
         const startHeavyScans = () => {
           if (folderRef.current?.generation !== gen) return;
@@ -502,7 +508,7 @@ export default function App() {
             })
             .catch((e) => {
               setMarksReadyGen(gen);
-              setError(String(e));
+              setError(i18n.t("error.marksLoadFailed", { detail: String(e) }));
             });
         };
         // Always bind marks store to the new generation immediately before any user click.
@@ -525,7 +531,7 @@ export default function App() {
           }),
         );
       } catch (e) {
-        setError(String(e));
+        setError(i18n.t("error.openFailed", { detail: String(e) }));
       }
     },
     [setSelected],
@@ -600,10 +606,10 @@ export default function App() {
           })
           .catch((e) => {
             setMarksReadyGen(gen);
-            setError(String(e));
+            setError(i18n.t("error.marksLoadFailed", { detail: String(e) }));
           });
       } catch (e) {
-        setError(String(e));
+        setError(i18n.t("error.openFailed", { detail: String(e) }));
       }
     },
     [t],
@@ -1140,6 +1146,7 @@ export default function App() {
                 status: "partial",
                 matched: 0,
                 records: new Array(cur.entries.length).fill(null),
+                unreadable: [],
               };
               const records = [...base.records];
               const wasNull = records[idx] === null;
@@ -1356,7 +1363,7 @@ export default function App() {
       const sep = folder.root.includes("\\") ? "\\" : "/";
       const base = folder.root.endsWith("/") || folder.root.endsWith("\\") ? folder.root.slice(0, -1) : folder.root;
       const fullPath = `${base}${sep}${folder.entries[idx].rel}`;
-      void openDefault(fullPath).catch((e) => setError(String(e)));
+      void openDefault(fullPath).catch((e) => setError(i18n.t("error.openExternalFailed", { detail: String(e) })));
     },
     [folder],
   );
@@ -1377,7 +1384,7 @@ export default function App() {
         invalidateFocus(folder.generation, idxs);
         setRotVersion((v) => v + 1);
       } catch (e) {
-        setError(String(e));
+        setError(i18n.t("error.rotateFailed", { detail: String(e) }));
       }
     },
     [folder, view, sel, selected, spMarksLocked, notifySpMarksLocked],
@@ -2365,9 +2372,13 @@ export default function App() {
       {error && (
         <ErrorBanner
           className="shrink-0"
-          message={t("error.openFailed", { detail: error })}
+          message={error}
           onDismiss={() => setError(null)}
         />
+      )}
+
+      {dbNotice && (
+        <ErrorBanner className="shrink-0" message={dbNotice} onDismiss={() => setDbNotice(null)} />
       )}
 
       {sendError && (
@@ -2993,7 +3004,7 @@ export default function App() {
                 })
                 .catch((e) => {
                   setRenameUndoBanner(null);
-                  setError(String(e));
+                  setError(i18n.t("error.renameUndoFailed", { detail: String(e) }));
                 });
             }}
             className="rounded-md bg-select px-2.5 py-1 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"

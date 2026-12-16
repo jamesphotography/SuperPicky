@@ -719,6 +719,11 @@ export function IngestDialog({
                 <AlertTriangle size={ICON.md} className="shrink-0" />
                 <span>{t("ingest.completedWithErrors", { count: report.failed.length })}</span>
               </div>
+            ) : report.unverifiedFiles > 0 ? (
+              <div className="flex items-center gap-2 font-medium text-warning">
+                <AlertTriangle size={ICON.md} className="shrink-0" />
+                <span>{t("ingest.unverifiedNotSafe", { count: report.unverifiedFiles })}</span>
+              </div>
             ) : (
               <div className="flex items-center gap-2 font-medium text-text-primary">
                 <CheckCircle2 size={ICON.md} className="shrink-0 text-success" />

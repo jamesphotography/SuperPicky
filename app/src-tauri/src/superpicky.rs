@@ -47,6 +47,8 @@ pub struct SuperPickyFolder {
     pub matched: usize,
     /// Aligned 1-to-1 with the folder's entries.
     pub records: Vec<Option<SuperPickyRecord>>,
+    /// `report.db` files that exist but could not be read (corrupt, locked, other schema).
+    pub unreadable: Vec<String>,
 }
 
 /// Walks up from `dir` (at most `MAX_ANCESTOR_HOPS` levels) looking for `.superpicky/report.db`.
@@ -196,6 +198,7 @@ pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<SuperPickyFolder>
     let mut matched = 0usize;
     let mut first_db: Option<PathBuf> = None;
     let mut db_count = 0usize;
+    let mut unreadable: Vec<String> = Vec::new();
     let mut records = Vec::with_capacity(rels.len());
 
     for rel in rels {
@@ -215,6 +218,8 @@ pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<SuperPickyFolder>
                         first_db = Some(db_path.clone());
                     }
                     db_count += 1;
+                } else {
+                    unreadable.push(db_path.to_string_lossy().into_owned());
                 }
                 loaded
             });
@@ -230,15 +235,12 @@ pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<SuperPickyFolder>
 
     if matched == 0 {
         let same_dir = root_db.as_ref().and_then(|p| p.parent()).and_then(Path::parent) == Some(root);
-        if !same_dir {
-            return None;
-        }
-        let db = root_db?;
-        return Some(SuperPickyFolder {
-            db_path: db.to_string_lossy().into_owned(),
-            matched: 0,
-            records,
-        });
+        let db = match root_db.filter(|_| same_dir) {
+            Some(db) => db.to_string_lossy().into_owned(),
+            // No usable DB here, but some exist and failed: say so rather than show nothing.
+            None => unreadable.first()?.clone(),
+        };
+        return Some(SuperPickyFolder { db_path: db, matched: 0, records, unreadable });
     }
 
     let db_label = if db_count > 1 {
@@ -247,13 +249,28 @@ pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<SuperPickyFolder>
         first_db.unwrap_or_else(|| root.to_path_buf()).to_string_lossy().into_owned()
     };
 
-    Some(SuperPickyFolder { db_path: db_label, matched, records })
+    Some(SuperPickyFolder { db_path: db_label, matched, records, unreadable })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    /// A report.db that exists but cannot be read is reported, not silently treated as "no data".
+    #[test]
+    fn unreadable_db_is_reported() {
+        let dir = std::env::temp_dir().join(format!("bv-sp-bad-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".superpicky")).unwrap();
+        let db = dir.join(".superpicky/report.db");
+        fs::write(&db, b"this is not a sqlite database, just garbage bytes").unwrap();
+
+        let folder = load_for_folder(&dir, &["DSC_0001.NEF".to_string()]).expect("reported, not None");
+        assert_eq!(folder.matched, 0);
+        assert_eq!(folder.unreadable, vec![db.to_string_lossy().into_owned()]);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn reads_minimal_wal_schema_and_finds_ancestor_and_child_dbs() {

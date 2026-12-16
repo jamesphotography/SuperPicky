@@ -187,6 +187,49 @@ fn extract_distance_m(obj: &serde_json::Map<String, Value>) -> Option<f64> {
     None
 }
 
+/// One exiftool run over `paths`: `(SourceFile, metres)` for each file with a focus distance.
+/// exiftool exits 1 when *any* file fails (missing, unreadable, unsupported) yet still
+/// prints JSON for the rest, so the exit status is not used: whatever parses counts.
+fn focus_distances_chunk(bin: &Path, paths: &[PathBuf]) -> Result<Vec<(PathBuf, f64)>, String> {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(bin);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.args([
+        "-json",
+        "-n",
+        "-FocusDistance",
+        "-ApproximateFocusDistance",
+        "-FocusDistance2",
+        "-FocusDistanceLower",
+        "-SubjectDistance",
+        "-charset",
+        "filename=UTF8",
+        "--",
+    ]);
+    cmd.args(paths);
+    let res = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| format!("failed to run exiftool: {e}"))?;
+    let mut found = Vec::new();
+    if let Ok(Value::Array(arr)) = serde_json::from_slice::<Value>(&res.stdout) {
+        for row in arr {
+            let Some(obj) = row.as_object() else { continue };
+            let Some(src) = obj.get("SourceFile").and_then(|v| v.as_str()) else { continue };
+            if let Some(dist) = extract_distance_m(obj) {
+                found.push((PathBuf::from(src), dist));
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// Optional batched ExifTool pass to populate MakerNotes focus distances (in meters)
 /// for cameras that do not write standard EXIF SubjectDistance.
 #[tauri::command]
@@ -213,46 +256,9 @@ pub async fn folder_fill_focus_distances(
 
         // Batch in chunks of 150 paths per exiftool invocation (safe on Windows & macOS).
         for chunk in photo_paths.chunks(150) {
-            #[allow(unused_mut)]
-            let mut cmd = Command::new(&bin);
-            #[cfg(target_os = "windows")]
-            {
-                use std::os::windows::process::CommandExt;
-                cmd.creation_flags(0x0800_0000);
-            }
-            cmd.args([
-                "-json",
-                "-n",
-                "-FocusDistance",
-                "-ApproximateFocusDistance",
-                "-FocusDistance2",
-                "-FocusDistanceLower",
-                "-SubjectDistance",
-                "-charset",
-                "filename=UTF8",
-                "--",
-            ]);
-            for p in chunk {
-                cmd.arg(p);
-            }
-            let res = cmd
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .output()
-                .map_err(|e| format!("failed to run exiftool: {e}"))?;
-            if !res.status.success() {
-                continue;
-            }
-            if let Ok(Value::Array(arr)) = serde_json::from_slice::<Value>(&res.stdout) {
-                for row in arr {
-                    let Some(obj) = row.as_object() else { continue };
-                    let Some(src) = obj.get("SourceFile").and_then(|v| v.as_str()) else { continue };
-                    if let Some(&idx) = by_path.get(&PathBuf::from(src))
-                        && let Some(dist) = extract_distance_m(obj)
-                    {
-                        out[idx] = Some(dist);
-                    }
+            for (src, dist) in focus_distances_chunk(&bin, chunk)? {
+                if let Some(&idx) = by_path.get(&src) {
+                    out[idx] = Some(dist);
                 }
             }
         }
@@ -279,6 +285,26 @@ pub async fn folder_fill_focus_distances(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One unreadable file in a batch must not throw away the others' distances.
+    #[test]
+    fn one_bad_file_does_not_drop_the_batch() {
+        let Some(bin) = find_exiftool(None) else {
+            eprintln!("skip: exiftool not installed");
+            return;
+        };
+        let nef = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../samples/raw-pixls/nikon-z8/Nikon_Z8_raw_high_efficiency_hight.NEF");
+        if !nef.is_file() {
+            eprintln!("skip: samples missing");
+            return;
+        }
+        let missing = std::env::temp_dir().join("bv-no-such-file.NEF");
+        let got = focus_distances_chunk(&bin, &[nef.clone(), missing]).unwrap();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].0, nef);
+        assert!((got[0].1 - 11.9).abs() < 0.01, "{got:?}");
+    }
 
     #[test]
     fn extracts_focus_distance_from_numeric_or_string_tags() {

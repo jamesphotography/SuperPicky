@@ -3,12 +3,12 @@
 //! Safety guarantees:
 //! - RAW / HEIF originals are NEVER modified: edits go to `<stem>.xmp` sidecars.
 //! - Standalone JPEGs embed XMP in APP1 atomically (validated before rename, mtime preserved).
-//! - All writes serialize with `marks::Store::with_write_lock` so culling marks/orientation
+//! - Each file's write serializes with `marks::Store::with_write_lock` (per file, not per batch) so culling marks/orientation
 //!   and unknown XMP tags are never clobbered.
 
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -78,22 +78,6 @@ fn read_xmp_string(path: &Path, known_xmp: Option<&Path>) -> io::Result<Option<S
     }
 }
 
-fn write_tmp_then<F: FnOnce(&Path) -> io::Result<()>>(dst: &Path, data: &[u8], check: F) -> io::Result<()> {
-    let tmp = crate::ingest::temp_sibling_for(dst)?;
-    let res = (|| {
-        let mut f = File::create(&tmp)?;
-        f.write_all(data)?;
-        f.sync_all()?;
-        drop(f);
-        check(&tmp)?;
-        fs::rename(&tmp, dst)
-    })();
-    if res.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    res
-}
-
 /// Applies `patch` to a single file on disk.
 /// Returns `Ok(Some(sidecar_path))` for sidecar writes, or `Ok(None)` for embedded JPEG writes.
 pub fn write_patch_to_disk(
@@ -106,21 +90,14 @@ pub fn write_patch_to_disk(
         if meta.len() > MAX_JPEG {
             return Err(err("JPEG exceeds 512 MB limit"));
         }
-        let mtime = meta.modified().ok();
         let bytes = fs::read(path)?;
         let existing = bv_xmp::jpeg_xmp_packet(&mut io::Cursor::new(&bytes)).map_err(err)?;
         let merged = apply_editor_patch(existing.as_deref(), patch).map_err(err)?;
         let out = bv_xmp::embed_in_jpeg(&bytes, &merged).map_err(err)?;
-        write_tmp_then(path, &out, |tmp| {
-            match bv_preview::RawFile::open(tmp) {
-                Ok(r) if r.info().format == bv_preview::Format::Jpeg => {}
-                Ok(_) => return Err(err("rewritten file is not a JPEG")),
-                Err(e) => return Err(err(format!("rewritten JPEG failed to parse: {e}"))),
-            }
-            if let Some(t) = mtime {
-                let _ = File::options().write(true).open(tmp).and_then(|f| f.set_modified(t));
-            }
-            Ok(())
+        crate::replace::replace_file(path, &out, true, |tmp| match bv_preview::RawFile::open(tmp) {
+            Ok(r) if r.info().format == bv_preview::Format::Jpeg => Ok(()),
+            Ok(_) => Err(err("rewritten file is not a JPEG")),
+            Err(e) => Err(err(format!("rewritten JPEG failed to parse: {e}"))),
         })?;
         return Ok(None);
     }
@@ -128,7 +105,7 @@ pub fn write_patch_to_disk(
     let sidecar = find_existing_sidecar(path, known_xmp).unwrap_or_else(|| path.with_extension("xmp"));
     let existing = read_sidecar_string(&sidecar)?;
     let merged = apply_editor_patch(existing.as_deref(), patch).map_err(err)?;
-    write_tmp_then(&sidecar, merged.as_bytes(), |_| Ok(()))?;
+    crate::replace::replace_file(&sidecar, merged.as_bytes(), false, |_| Ok(()))?;
     Ok(Some(sidecar))
 }
 
@@ -316,28 +293,32 @@ pub async fn meta_apply_xmp(
         let snap = store.entries_snapshot(req.generation, &raw_indices)?;
         let mut result = MetaApplyResult::default();
 
-        store.with_write_lock(|| {
-            for ((idx, path, known_xmp), (_, patch)) in snap.into_iter().zip(tasks) {
-                if crate::scanner::is_video_path(&path) {
-                    result.skipped += 1;
-                    continue;
-                }
-                match write_patch_to_disk(&path, known_xmp.as_deref(), &patch) {
-                    Ok(sidecar) => {
-                        let stamp_path = sidecar.clone().unwrap_or_else(|| path.clone());
-                        store.record_xmp_write(req.generation, idx, sidecar, &stamp_path);
-                        result.written += 1;
-                    }
-                    Err(e) => {
-                        result.failed.push(MetaApplyError {
-                            index: idx as u32,
-                            path: path.to_string_lossy().into_owned(),
-                            message: e.to_string(),
-                        });
-                    }
-                }
+        // The lock is taken per file, not for the whole batch: each read-merge-write is
+        // still atomic against culling marks, but a long batch (thousands of files on a
+        // NAS) no longer holds up ratings and picks made meanwhile. Each write looks the
+        // sidecar up on disk again, so one a mark created in between is merged, not lost.
+        for ((idx, path, known_xmp), (_, patch)) in snap.into_iter().zip(tasks) {
+            if crate::scanner::is_video_path(&path) {
+                result.skipped += 1;
+                continue;
             }
-        });
+            let written = store.with_write_lock(|| {
+                let res = write_patch_to_disk(&path, known_xmp.as_deref(), &patch);
+                if let Ok(sidecar) = &res {
+                    let stamp_path = sidecar.clone().unwrap_or_else(|| path.clone());
+                    store.record_xmp_write(req.generation, idx, sidecar.clone(), &stamp_path);
+                }
+                res
+            });
+            match written {
+                Ok(_) => result.written += 1,
+                Err(e) => result.failed.push(MetaApplyError {
+                    index: idx as u32,
+                    path: path.to_string_lossy().into_owned(),
+                    message: e.to_string(),
+                }),
+            }
+        }
 
         Ok(result)
     })

@@ -3,7 +3,7 @@
 //! packet. Card originals are never touched; only destination files.
 
 use std::fs::{self, File};
-use std::io::{self, Cursor, Read, Write};
+use std::io::{self, Cursor, Read};
 use std::path::{Path, PathBuf};
 
 use bv_xmp::meta::{MetaUpdate, PlaceUpdate, has_gps, merge_meta};
@@ -15,22 +15,6 @@ fn err(e: impl std::fmt::Display) -> io::Error {
 /// Whether a merge with `place` actually set GPS (place given and none present before).
 fn gps_added(existing: Option<&str>, place: Option<&PlaceUpdate>) -> bool {
     place.is_some() && !existing.is_some_and(has_gps)
-}
-
-fn write_tmp_then<F: FnOnce(&Path) -> io::Result<()>>(dst: &Path, data: &[u8], check: F) -> io::Result<()> {
-    let tmp = crate::ingest::temp_sibling_for(dst)?;
-    let res = (|| {
-        let mut f = File::create(&tmp)?;
-        f.write_all(data)?;
-        f.sync_all()?;
-        drop(f);
-        check(&tmp)?;
-        fs::rename(&tmp, dst)
-    })();
-    if res.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    res
 }
 
 /// Merges into `<raw_dst stem>.xmp` next to the file (creating it if absent).
@@ -51,7 +35,7 @@ pub fn write_sidecar(raw_dst: &Path, meta: Option<&MetaUpdate>, place: Option<&P
     };
     let merged = merge_meta(existing.as_deref(), meta, place).map_err(err)?;
     let wrote_gps = gps_added(existing.as_deref(), place);
-    write_tmp_then(&xmp, merged.as_bytes(), |_| Ok(()))?;
+    crate::replace::replace_file(&xmp, merged.as_bytes(), false, |_| Ok(()))?;
     Ok(wrote_gps)
 }
 
@@ -63,17 +47,11 @@ pub fn embed_jpeg(jpg_dst: &Path, meta: Option<&MetaUpdate>, place: Option<&Plac
     let merged = merge_meta(existing.as_deref(), meta, place).map_err(err)?;
     let wrote_gps = gps_added(existing.as_deref(), place);
     let out = bv_xmp::embed_in_jpeg(&bytes, &merged).map_err(err)?;
-    let mtime = fs::metadata(jpg_dst).and_then(|m| m.modified()).ok();
-    write_tmp_then(jpg_dst, &out, |tmp| {
-        match bv_preview::RawFile::open(tmp) {
-            Ok(r) if r.info().format == bv_preview::Format::Jpeg => {}
-            Ok(_) => return Err(err("rewritten file is not a JPEG")),
-            Err(e) => return Err(err(format!("rewritten JPEG failed to parse: {e}"))),
-        }
-        if let Some(t) = mtime {
-            File::options().write(true).open(tmp).and_then(|f| f.set_modified(t))?;
-        }
-        Ok(())
+    // Keeps the card file's mtime: duplicate detection on the next ingest relies on it.
+    crate::replace::replace_file(jpg_dst, &out, true, |tmp| match bv_preview::RawFile::open(tmp) {
+        Ok(r) if r.info().format == bv_preview::Format::Jpeg => Ok(()),
+        Ok(_) => Err(err("rewritten file is not a JPEG")),
+        Err(e) => Err(err(format!("rewritten JPEG failed to parse: {e}"))),
     })?;
     Ok(wrote_gps)
 }

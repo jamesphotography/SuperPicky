@@ -11,7 +11,7 @@
 //! original, so a crash never leaves a half-written file.
 
 use std::fs::{self, File};
-use std::io::{BufReader, Write};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -524,32 +524,10 @@ fn other(e: impl ToString) -> std::io::Error {
     std::io::Error::other(e.to_string())
 }
 
-/// Writes `bytes` to `path` atomically, keeping the old file's permissions.
+/// Writes `bytes` to `path` atomically (see `crate::replace`): permissions and
+/// Finder tags kept; the modification time updates so editors notice the change.
 fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    let name = path.file_name().ok_or_else(|| other("no file name"))?.to_string_lossy();
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
-    let tmp = path.with_file_name(format!(
-        ".{name}.{}-{nanos:x}-{}.birdsville-tmp",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    // create_new (O_EXCL) never follows or truncates an existing entry,
-    // including a symlink planted at this name.
-    let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-    let result = (|| {
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        if let Ok(m) = fs::metadata(path) {
-            fs::set_permissions(&tmp, m.permissions())?;
-        }
-        fs::rename(&tmp, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
+    crate::replace::replace_file(path, bytes, false, |_| Ok(()))
 }
 
 #[cfg(test)]

@@ -22,6 +22,7 @@ mod marks;
 mod meta_editor;
 mod previews;
 mod quick_export;
+mod replace;
 mod scanner;
 mod staging;
 mod stats;
