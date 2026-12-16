@@ -2140,11 +2140,13 @@ def main():
     logging.info("Working directory set to: %s", project_root)
 
     # 打包下载集合 / Packaging download set.
-    # build_release_*.py 先调这个 main() 把模型下到本地 models/，.spec 再把整个 models/
-    # 目录原样打进安装包。智能修图（SVDLUT 调色 + SCUNet 降噪）2026-12-16 已彻底放弃，
-    # 代码与两条下载条目都已删除，本集合不再有 "enhance"。
-    # build_release_*.py calls this main() to fill the local models/ dir, and the .spec
-    # bundles that whole directory. Smart enhance (SVDLUT color + SCUNet denoise) was
+    # build_release_*.py 先调这个 main() 把模型下到本地 models/；Mac 的 SuperPicky.spec
+    # 只按 MODELS_TO_DOWNLOAD 清单逐个打包这些文件（models/ 里其余开发用权重不进包）。
+    # 智能修图（SVDLUT 调色 + SCUNet 降噪）2026-12-16 已彻底放弃，代码与两条下载条目
+    # 都已删除，本集合不再有 "enhance"。
+    # build_release_*.py calls this main() to fill the local models/ dir; the Mac
+    # SuperPicky.spec bundles only the files listed in MODELS_TO_DOWNLOAD (other dev-only
+    # weights in models/ stay out). Smart enhance (SVDLUT color + SCUNet denoise) was
     # dropped on 2026-12-16: its code and both download entries are gone.
     plan = resolve_download_plan(
         {"core_detection", "quality", "keypoint", "flight", "birdid"},
