@@ -4,6 +4,8 @@ SuperPicky - UI 样式定义
 极简艺术风格 (Minimalist Artistic Design)
 """
 
+import sys
+
 # ==================== 色彩系统 ====================
 # 极简色板 - 黑白为主，单一强调色
 COLORS = {
@@ -63,12 +65,29 @@ COLORS = {
 # ==================== 字体系统 ====================
 # 中英文混排优化: Qt 兼容的字体名称
 # 注意: Qt 不支持 CSS 的 -apple-system/BlinkMacSystemFont，需要使用实际字体名
-FONTS = {
-    # 无衬线：苹方优先 (macOS)，雅黑备选 (Windows)，最终回退 sans-serif
-    'sans': '"PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif',
-    # 等宽：Menlo/Monaco (macOS)，Consolas/Courier New (Windows)
-    'mono': '"Menlo", "Consolas", "Monaco", "Courier New", "PingFang SC", "Microsoft YaHei", monospace',
-}
+# 按平台只列该系统自带的字体：样式表里只要出现一个本机没有的字体名（包括 sans-serif /
+# monospace 这类通用名，Qt 不认），Qt 就会遍历全部系统字体建别名表（macOS 实测约 120 ms），
+# 并打印「Replace uses of missing font family "Microsoft YaHei"」。Linux 靠 fontconfig 解析
+# 通用名，保留原来的回退链。
+# List only fonts each OS ships: any missing family in a stylesheet (generic names such as
+# sans-serif / monospace included, Qt does not know them) makes Qt scan every system font to
+# build aliases (~120 ms on macOS) and log "missing font family". Linux resolves generic names
+# through fontconfig, so it keeps the original fallback chain.
+if sys.platform == "darwin":
+    FONTS = {
+        'sans': '"PingFang SC", "Helvetica Neue"',
+        'mono': '"Menlo", "Monaco", "PingFang SC"',
+    }
+elif sys.platform == "win32":
+    FONTS = {
+        'sans': '"Microsoft YaHei", "Segoe UI"',
+        'mono': '"Consolas", "Courier New", "Microsoft YaHei"',
+    }
+else:
+    FONTS = {
+        'sans': '"Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif',
+        'mono': '"DejaVu Sans Mono", "Noto Sans Mono CJK SC", monospace',
+    }
 
 # ==================== 全局样式表 ====================
 GLOBAL_STYLE = f"""
