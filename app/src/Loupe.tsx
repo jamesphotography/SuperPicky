@@ -1115,11 +1115,13 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
       onPointerLeave={() => onHoverImage?.(null)}
     >
       <div
-        className="absolute top-0 left-0 origin-top-left"
+        className="absolute top-1/2 left-1/2 origin-center"
         style={{
           width: W,
           height: H,
-          transform: `translate3d(${left}px, ${top}px, 0) scale(${s})`,
+          marginLeft: -W / 2,
+          marginTop: -H / 2,
+          transform: `translate3d(${(0.5 - cx) * W * s}px, ${(0.5 - cy) * H * s}px, 0) scale(${s})`,
           willChange: "transform",
           transition: animate ? `transform ${ANIM_MS}ms cubic-bezier(0.2, 0, 0, 1)` : undefined,
         }}
