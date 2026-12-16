@@ -484,11 +484,52 @@ def get_topiq_weight_path():
     then falls back to the original fp32 file for source checkouts that have not re-downloaded.
     """
     weight_names = TOPIQ_WEIGHT_NAMES
+    search_paths = _model_search_paths(weight_names)
 
+    for path in search_paths:
+        if os.path.exists(path):
+            return path
+
+    raise FileNotFoundError(
+        f"TOPIQ 权重文件未找到。请确保 models/{weight_names[0]} 存在。\n"
+        f"搜索路径: {search_paths}"
+    )
+
+
+# SuperPicky 5：TOPIQ 的 ONNX 版（scripts_dev/export_onnx.py topiq 导出，FP32）
+# SuperPicky 5: the ONNX build of TOPIQ (exported by scripts_dev/export_onnx.py topiq, FP32).
+TOPIQ_ONNX_NAME = "cfanet_iaa_ava_res50.onnx"
+
+
+def get_topiq_onnx_path():
+    """
+    找 TOPIQ 的 ONNX 模型，搜索位置与权重相同（打包目录、models/、sys.path、exe 旁）。
+    Locate the TOPIQ ONNX model in the same places as the weights.
+
+    返回 / Returns:
+        Optional[str]: 找到返回路径，否则 None / The path, or None when absent.
+    """
+    for path in _model_search_paths((TOPIQ_ONNX_NAME,)):
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def _model_search_paths(names):
+    """
+    按优先级列出 TOPIQ 模型文件的候选路径（names 里靠前的文件名优先）。
+    Candidate paths for TOPIQ model files in priority order (earlier names first).
+
+    参数 / Parameters:
+        names (Sequence[str]): 文件名 / File names.
+
+    返回 / Returns:
+        List[str]
+    """
     base_dir = os.path.dirname(os.path.abspath(__file__))
     exe_dir = os.path.dirname(os.path.abspath(sys.executable))
     search_paths = []
-    for weight_name in weight_names:
+    for weight_name in names:
         candidates = []
         if hasattr(sys, '_MEIPASS'):
             candidates.append(os.path.join(sys._MEIPASS, 'models', weight_name))
@@ -504,15 +545,7 @@ def get_topiq_weight_path():
         for c in candidates:
             if c not in search_paths:
                 search_paths.append(c)
-
-    for path in search_paths:
-        if os.path.exists(path):
-            return path
-
-    raise FileNotFoundError(
-        f"TOPIQ 权重文件未找到。请确保 models/{weight_names[0]} 存在。\n"
-        f"搜索路径: {search_paths}"
-    )
+    return search_paths
 
 
 class TOPIQScorer:

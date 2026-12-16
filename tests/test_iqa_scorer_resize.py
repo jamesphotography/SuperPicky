@@ -72,17 +72,11 @@ _TOPIQ_WEIGHT = next((os.path.join("models", n) for n in TOPIQ_WEIGHT_NAMES
 def _reference_score_from_array(scorer, img_bgr):
     """按改动前的做法(整图直接 PIL LANCZOS)算一次分数，作为比对基准。"""
     import cv2
-    import torch
 
-    topiq_model = scorer._load_topiq()
     img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
     img = Image.fromarray(img_rgb).resize((384, 384), Image.LANCZOS)
-    tensor = scorer._transform(img).unsqueeze(0).to(scorer.device)
-    if getattr(scorer, "_use_fp16", False):
-        tensor = tensor.half()
-    with torch.inference_mode():
-        score = topiq_model(tensor, return_mos=True)
-    return max(1.0, min(10.0, float(score.item() if hasattr(score, "item") else score)))
+    # 推理本身走评分器的 _infer（PyTorch 或 ONNX 都可），只比较缩放方式 / inference via _infer
+    return max(1.0, min(10.0, scorer._infer(img)))
 
 
 def _min_ms_of(fn, repeats: int = 3) -> float:
@@ -134,16 +128,9 @@ def test_calculate_from_array_matches_reference_and_is_faster():
 
 def _reference_score_from_path(scorer, image_path):
     """按改动前的做法(整图直接 PIL LANCZOS)算一次分数，作为比对基准。"""
-    import torch
-
-    topiq_model = scorer._load_topiq()
     img = Image.open(image_path).convert("RGB").resize((384, 384), Image.LANCZOS)
-    tensor = scorer._transform(img).unsqueeze(0).to(scorer.device)
-    if getattr(scorer, "_use_fp16", False):
-        tensor = tensor.half()
-    with torch.inference_mode():
-        score = topiq_model(tensor, return_mos=True)
-    return max(1.0, min(10.0, float(score.item() if hasattr(score, "item") else score)))
+    # 推理本身走评分器的 _infer（PyTorch 或 ONNX 都可），只比较缩放方式 / inference via _infer
+    return max(1.0, min(10.0, scorer._infer(img)))
 
 
 @pytest.mark.skipif(

@@ -1,20 +1,26 @@
 """
 关键点检测器模块
 使用 CUB-200 训练的 ResNet50 模型检测鸟类关键点（左眼、右眼、喙）
+
+SuperPicky 5：模型文件旁边有同名 .onnx（scripts_dev/export_onnx.py keypoint 导出）且 onnxruntime 可用时，
+走 ONNX Runtime（core.onnx_runtime），否则仍走 PyTorch；SUPERPICKY_BACKEND=torch 强制旧路径。
+torch 只在走 PyTorch 路径时才导入，ONNX 路径不需要装 torch。
+注意：PyTorch 路径在 MPS/CUDA 上用半精度（FP16），ONNX 路径一律 FP32，两者结果有细微差别。
+
+Keypoint detector (CUB-200 ResNet-50: left eye, right eye, beak). SuperPicky 5: when an .onnx sits next
+to the weights and onnxruntime is usable, inference runs on ONNX Runtime; otherwise PyTorch.
+SUPERPICKY_BACKEND=torch forces the old path. torch is imported only on the PyTorch path. Note the
+PyTorch path runs FP16 on MPS/CUDA while ONNX is always FP32, so results differ slightly.
 """
 
 import os
 import math
-import torch
-import torch.nn as nn
-import torchvision.models as models
-from torchvision import transforms
+from pathlib import Path
 from PIL import Image
 import numpy as np
 import cv2
 from dataclasses import dataclass
 from typing import Optional, Tuple
-from config import get_best_device
 
 
 @dataclass
@@ -35,33 +41,77 @@ class KeypointResult:
     head_sharpness: float              # 头部区域锐度
 
 
-class PartLocalizer(nn.Module):
-    """关键点定位模型"""
-    def __init__(self, num_parts=3, hidden_dim=512, dropout=0.2):
-        super().__init__()
-        self.num_parts = num_parts
-        self.backbone = models.resnet50(weights=None)
-        in_features = self.backbone.fc.in_features
-        self.backbone.fc = nn.Identity()
+def _part_localizer_class():
+    """
+    关键点定位模型类（ResNet-50 主干 + 坐标/可见度两个头）。放在函数里定义，torch 只在用到时导入。
+    The keypoint model class (ResNet-50 backbone plus coordinate and visibility heads), defined inside a
+    function so torch is imported only when needed.
 
-        self.head = nn.Sequential(
-            nn.Linear(in_features, hidden_dim),
-            nn.BatchNorm1d(hidden_dim),
-            nn.ReLU(),
-            nn.Dropout(dropout),
-            nn.Linear(hidden_dim, hidden_dim // 2),
-            nn.BatchNorm1d(hidden_dim // 2),
-            nn.ReLU(),
-            nn.Dropout(dropout),
-        )
-        self.coord_head = nn.Linear(hidden_dim // 2, num_parts * 2)
-        self.vis_head = nn.Linear(hidden_dim // 2, num_parts)
+    返回 / Returns:
+        type: torch.nn.Module 子类 / A torch.nn.Module subclass.
+    """
+    import torch  # noqa: PLC0415
+    import torch.nn as nn  # noqa: PLC0415
+    import torchvision.models as models  # noqa: PLC0415
 
-    def forward(self, x):
-        features = self.head(self.backbone(x))
-        coords = torch.sigmoid(self.coord_head(features)).view(-1, self.num_parts, 2)
-        vis = torch.sigmoid(self.vis_head(features))
-        return coords, vis
+    class PartLocalizer(nn.Module):
+        """关键点定位模型 / Keypoint localisation model."""
+
+        def __init__(self, num_parts=3, hidden_dim=512, dropout=0.2):
+            super().__init__()
+            self.num_parts = num_parts
+            self.backbone = models.resnet50(weights=None)
+            in_features = self.backbone.fc.in_features
+            self.backbone.fc = nn.Identity()
+
+            self.head = nn.Sequential(
+                nn.Linear(in_features, hidden_dim),
+                nn.BatchNorm1d(hidden_dim),
+                nn.ReLU(),
+                nn.Dropout(dropout),
+                nn.Linear(hidden_dim, hidden_dim // 2),
+                nn.BatchNorm1d(hidden_dim // 2),
+                nn.ReLU(),
+                nn.Dropout(dropout),
+            )
+            self.coord_head = nn.Linear(hidden_dim // 2, num_parts * 2)
+            self.vis_head = nn.Linear(hidden_dim // 2, num_parts)
+
+        def forward(self, x):
+            features = self.head(self.backbone(x))
+            coords = torch.sigmoid(self.coord_head(features)).view(-1, self.num_parts, 2)
+            vis = torch.sigmoid(self.vis_head(features))
+            return coords, vis
+
+    return PartLocalizer
+
+
+def build_torch_model(model_path: str):
+    """
+    在 CPU 上建关键点模型并加载权重（eval 模式）。PyTorch 推理路径与 scripts_dev/export_onnx.py 共用。
+    Build the keypoint model on CPU and load its weights (eval mode). Shared by the PyTorch path and
+    scripts_dev/export_onnx.py so the exported ONNX is the same model.
+
+    参数 / Parameters:
+        model_path (str): .pth 权重路径 / Weights path.
+
+    返回 / Returns:
+        torch.nn.Module
+
+    异常 / Raises:
+        FileNotFoundError: 权重不存在 / Weights missing.
+    """
+    import torch  # noqa: PLC0415
+
+    if not os.path.exists(model_path):
+        raise FileNotFoundError(f"关键点模型不存在: {model_path}")
+    model = _part_localizer_class()()
+    checkpoint = torch.load(model_path, map_location="cpu", weights_only=True)
+    if isinstance(checkpoint, dict) and 'model_state_dict' in checkpoint:
+        model.load_state_dict(checkpoint['model_state_dict'])
+    else:
+        model.load_state_dict(checkpoint)
+    return model.eval()
 
 
 class KeypointDetector:
@@ -110,20 +160,39 @@ class KeypointDetector:
             model_path: 模型文件路径，默认使用自动检测的路径
         """
         self.model_path = model_path or self._get_default_model_path()
-        # 使用统一的设备检测逻辑
-        self.device = get_best_device()
+        # PyTorch 路径的目标设备；None 表示加载时再取 get_best_device()（ONNX 路径用不到）
+        # Target device for the PyTorch path; None means get_best_device() at load time (unused by ONNX).
+        self.device = None
         self.model = None
-        self.transform = transforms.Compose([
-            transforms.Resize((self.IMG_SIZE, self.IMG_SIZE)),
-            transforms.ToTensor(),
-            transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
-        ])
+        # ONNX Runtime 会话；有值即表示走 ONNX 路径 / ORT session; set when the ONNX path is used.
+        self._session = None
+        self._use_fp16 = False
         
+    @property
+    def onnx_path(self) -> str:
+        """
+        与权重同目录、同名的 .onnx / The .onnx next to the weights, same stem.
+
+        返回 / Returns:
+            str
+        """
+        return str(Path(self.model_path).with_suffix(".onnx"))
+
     def load_model(self):
-        """加载模型（懒加载）"""
-        if self.model is not None:
+        """
+        加载模型（懒加载）：有可用的 .onnx 就建 ONNX 会话，否则加载 PyTorch 权重。
+        Load lazily: an ONNX session when the .onnx is usable, otherwise the PyTorch weights.
+        """
+        if self.model is not None or self._session is not None:
             return
-            
+
+        from core.onnx_runtime import create_session, onnx_model_usable  # noqa: PLC0415
+
+        if onnx_model_usable(self.onnx_path):
+            warmup = np.zeros((1, 3, self.IMG_SIZE, self.IMG_SIZE), dtype=np.float32)
+            self._session, _provider = create_session(self.onnx_path, "Keypoint", warmup)
+            return
+
         if not os.path.exists(self.model_path):
             raise FileNotFoundError(f"关键点模型不存在: {self.model_path}")
         
@@ -133,14 +202,10 @@ class KeypointDetector:
         # Load weights on the CPU, then move (falling back to the CPU on GPU errors).
         # Built in a local and assigned only on success, so a failure never leaves a
         # half-loaded model behind for the next call.
-        from config import move_model_to_device
-        model = PartLocalizer()
-        checkpoint = torch.load(self.model_path, map_location="cpu", weights_only=True)
-
-        if isinstance(checkpoint, dict) and 'model_state_dict' in checkpoint:
-            model.load_state_dict(checkpoint['model_state_dict'])
-        else:
-            model.load_state_dict(checkpoint)
+        from config import get_best_device, move_model_to_device
+        model = build_torch_model(self.model_path)
+        if self.device is None:
+            self.device = get_best_device()
 
         # V4.0.5: MPS/CUDA 上用 FP16 半精度推理，提速约 30-50%
         # V4.0.5: FP16 inference on MPS/CUDA (~30-50% faster)
@@ -167,20 +232,28 @@ class KeypointDetector:
         if bird_crop is None or bird_crop.size == 0:
             return None
         
-        # 转换为PIL并进行推理
-        pil_crop = Image.fromarray(bird_crop)
-        tensor = self.transform(pil_crop).unsqueeze(0).to(self.device)
-        
-        # V4.0.5: 使用 FP16 和 inference_mode 优化推理
-        if hasattr(self, '_use_fp16') and self._use_fp16:
-            tensor = tensor.half()
-        
-        with torch.inference_mode():
-            coords, vis = self.model(tensor)
+        # 转换为PIL并进行推理；预处理两条路径共用（与原 torchvision 变换逐位一致）
+        # To PIL and infer; preprocessing is shared (bit-identical to the former torchvision transform)
+        from core.onnx_runtime import pil_to_normalized  # noqa: PLC0415
 
-        coords = coords[0].cpu().numpy()
-        vis = vis[0].cpu().numpy()
-        del tensor  # 立即释放 MPS/CUDA 显存，避免长批次累积
+        x = pil_to_normalized(Image.fromarray(bird_crop), self.IMG_SIZE)
+
+        if self._session is not None:
+            coords, vis = self._session.run(None, {self._session.get_inputs()[0].name: x})
+            coords = np.asarray(coords[0], dtype=np.float32)
+            vis = np.asarray(vis[0], dtype=np.float32)
+        else:
+            import torch  # noqa: PLC0415
+
+            tensor = torch.from_numpy(x).to(self.device)
+            # V4.0.5: 使用 FP16 和 inference_mode 优化推理
+            if self._use_fp16:
+                tensor = tensor.half()
+            with torch.inference_mode():
+                coords, vis = self.model(tensor)
+            coords = coords[0].float().cpu().numpy()
+            vis = vis[0].float().cpu().numpy()
+            del tensor  # 立即释放 MPS/CUDA 显存，避免长批次累积
         
         # 解析结果
         left_eye = (float(coords[0, 0]), float(coords[0, 1]))
