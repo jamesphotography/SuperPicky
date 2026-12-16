@@ -125,6 +125,17 @@ PHOTO_COLUMNS = [
     # _reconcile_photo_columns, no versioned migration needed.
     ("burst_species_source", "TEXT", None),
 
+    # 鸟框：YOLO 选中那只鸟的框，文本 "x,y,w,h,W,H"：前四个按检测图宽高归一化（0-1，4 位
+    # 小数），W,H 是检测图像素尺寸（检测图可能是未按 EXIF 转正的内嵌预览，读方据此判断方向）。
+    # 见 format_bird_bbox。供外部程序（如 Birdsville）从原片裁出干净的鸟图；本程序不读。
+    # 无鸟时为 NULL。旧库由 _reconcile_photo_columns 补列。
+    # Bird box: the chosen bird's YOLO box as text "x,y,w,h,W,H": the first four normalized
+    # to the detection image (0-1, 4 decimals), W,H its pixel size (that image may be the
+    # embedded preview before EXIF rotation; readers tell the orientation from it). See
+    # format_bird_bbox. For other apps (e.g. Birdsville) to crop a clean bird image; not
+    # read here. NULL when no bird.
+    ("bird_bbox", "TEXT", None),
+
     # 已停用：4.6.4 RC 期间识鸟对比模式（BirdTrace 识别、OSEA 验证）存的验证模型第一名。
     # OSEA 已删除、不再写入也不再读取；列保留不删，免得为旧库做迁移。
     # Retired: the check model's top-1 from the 4.6.4 RC Bird-ID compare mode (BirdTrace
@@ -1363,6 +1374,12 @@ class ReportDB:
                     cleaned[key] = 1 if value else 0
                 continue
 
+            # 鸟框只收 format_bird_bbox 生成的文本，其他类型（如列表）存 NULL，免得写库报错
+            # bird_bbox only takes format_bird_bbox text; anything else (e.g. a list) becomes NULL
+            if key == "bird_bbox" and not isinstance(value, str):
+                cleaned[key] = None
+                continue
+
             # 处理 None 和占位符
             if value is None or value == "-" or value == "":
                 cleaned[key] = None
@@ -1411,6 +1428,30 @@ SPECIES_FILTER_OTHER = "__superpicky_other_birds__"
 # A species is "foldered" iff it has at least one 2★+ photo, mirroring the
 # rule in core/folder_layout.py.
 _FOLDERED_MIN_RATING = 2
+
+def format_bird_bbox(x, y, w, h, width, height):
+    """
+    像素框 → bird_bbox 文本 "x,y,w,h,W,H"（框按图像宽高归一化并裁到 0-1，W,H 为图像像素尺寸）。
+    Pixel box to bird_bbox text "x,y,w,h,W,H" (box normalized and clamped to 0-1, W,H the
+    image's pixel size).
+
+    返回 / Returns:
+        str | None: 输入无效（空值、非正宽高）时为 None / None for invalid input.
+    """
+    try:
+        x, y, w, h, width, height = (float(v) for v in (x, y, w, h, width, height))
+    except (TypeError, ValueError):
+        return None
+    if width <= 0 or height <= 0 or w <= 0 or h <= 0:
+        return None
+    x0 = min(max(x / width, 0.0), 1.0)
+    y0 = min(max(y / height, 0.0), 1.0)
+    x1 = min(max((x + w) / width, 0.0), 1.0)
+    y1 = min(max((y + h) / height, 0.0), 1.0)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return f"{x0:.4f},{y0:.4f},{x1 - x0:.4f},{y1 - y0:.4f},{int(width)},{int(height)}"
+
 
 def _now_iso() -> str:
     """返回当前 UTC 时间的 ISO 8601 字符串。"""

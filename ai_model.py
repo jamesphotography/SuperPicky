@@ -16,6 +16,7 @@ import numpy as np
 from ultralytics import YOLO
 from typing import Optional
 from tools.utils import log_message
+from tools.report_db import format_bird_bbox
 from config import config, get_lazy_registry, ensure_cv2_thread_pool
 
 # ultralytics 导入时会全局 cv2.setNumThreads(0)，立即恢复线程池
@@ -467,7 +468,8 @@ def detect_and_draw_birds(
             "right_eye": "-",
             "beak": "-",
             "nima_score": "-",
-            "rating": -1
+            "rating": -1,
+            "bird_bbox": None,
         }
         if report_db:
             report_db.insert_photo(data)
@@ -584,7 +586,9 @@ def detect_and_draw_birds(
                 # V4.1 Paths
                 "current_path": rel_current_path,
                 "debug_crop_path": None, # Will be filled by photo_processor
-                "yolo_debug_path": None  # Will fill below
+                "yolo_debug_path": None,  # Will fill below
+                # 归一化鸟框，供 Birdsville 等裁出干净鸟图 / normalized bird box for other apps
+                "bird_bbox": format_bird_bbox(x, y, w, h, width, height),
             }
             
             # Update yolo_debug_path if we generated it
