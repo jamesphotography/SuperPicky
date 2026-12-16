@@ -593,7 +593,7 @@ export function GridPanel(p: Props) {
 
       {p.metaFilterSlot}
 
-      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto [contain:strict]" ref={p.scrollRef}>
+      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto" ref={p.scrollRef}>
         <Grid
           generation={folder.generation}
           entries={folder.entries}

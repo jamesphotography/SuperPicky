@@ -224,7 +224,18 @@ export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, child
     setBox({ w: el.clientWidth, h: el.clientHeight });
     return () => ro.disconnect();
   }, []);
-  const size = previewSize(box, dpr);
+  const wantedSize = previewSize(box, dpr);
+  // Keep `size` stable during rapid window/panel resizes (Tab / macOS fullscreen animation)
+  // so we never fetch 3-4 intermediate resolutions or flash while the layout animates.
+  const [size, setSize] = useState(wantedSize);
+  useEffect(() => {
+    if (size === 0 || wantedSize === size) {
+      if (wantedSize !== size) setSize(wantedSize);
+      return;
+    }
+    const id = window.setTimeout(() => setSize(wantedSize), 140);
+    return () => window.clearTimeout(id);
+  }, [wantedSize, size]);
   const loaded = useCallback((i: number) => onScreenLoaded?.(i, size), [onScreenLoaded, size]);
 
   // Double buffering: when the image changes, the last frame that was on
@@ -823,6 +834,8 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
   /** Upright size of whatever layer loaded first, until `full` is known. */
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
   const [screenOk, setScreenOk] = useState(false);
+  /** Last decoded screen preview URL kept painted underneath while a larger `size` loads (prevents Tab/F flash). */
+  const [settledScreenUrl, setSettledScreenUrl] = useState<string | null>(null);
   const [fullOk, setFullOk] = useState(false);
   const [showHdHint, setShowHdHint] = useState(false);
   const [attempt, setAttempt] = useState({ screen: 0, full: 0 });
@@ -1122,18 +1135,33 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
             void decoded(img).then(() => onPaintable?.("thumb"));
           }}
         />
+        {settledScreenUrl && settledScreenUrl !== previewUrl(generation, idx, size, attempt.screen) && (
+          <img
+            src={settledScreenUrl}
+            alt=""
+            draggable={false}
+            className={layer}
+          />
+        )}
         <img
+          key={previewUrl(generation, idx, size, attempt.screen)}
           src={previewUrl(generation, idx, size, attempt.screen)}
           alt=""
           draggable={false}
           decoding="async"
-          className={clsx(layer, !screenOk && "opacity-0")}
+          className={clsx(
+            layer,
+            (!screenOk || (settledScreenUrl !== null && settledScreenUrl !== previewUrl(generation, idx, size, attempt.screen))) &&
+              "opacity-0",
+          )}
           onLoad={(e) => {
             const img = e.currentTarget;
+            const url = previewUrl(generation, idx, size, attempt.screen);
             noteNatural(img);
             // Reveal only once decoded, so the layer never paints empty for a frame.
             void decoded(img).then(() => {
               setScreenOk(true);
+              setSettledScreenUrl(url);
               onPaintable?.("screen");
               onScreenLoaded(idx);
             });

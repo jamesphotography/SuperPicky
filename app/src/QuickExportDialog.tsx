@@ -69,6 +69,7 @@ import {
   type CropSpec,
 } from "./export/cropMath";
 import { CropOverlay } from "./export/CropOverlay";
+import { isCollectionRoot } from "./collections";
 import { DialogShell } from "./FileOpsDialogs";
 import { useEscape } from "./metadata/shared";
 import { Button, ICON } from "./ui";
@@ -352,25 +353,35 @@ export function QuickExportDialog({
     setEditingWm(false);
   };
 
+  const defaultBaseDir = useMemo(() => {
+    if (!isCollectionRoot(folderRoot)) return folderRoot;
+    const first = sampleIdx !== null ? entries[sampleIdx] : photoIndices[0] !== undefined ? entries[photoIndices[0]] : null;
+    const rel = first?.rel ?? "";
+    const slash = Math.max(rel.lastIndexOf("/"), rel.lastIndexOf("\\"));
+    return slash > 0 ? rel.slice(0, slash) : "";
+  }, [folderRoot, sampleIdx, photoIndices, entries]);
+
   const handlePickOutputDir = async () => {
     const picked = await open({
       directory: true,
-      defaultPath: prefs.customDir || folderRoot,
+      defaultPath: prefs.customDir || defaultBaseDir || undefined,
     });
     if (typeof picked === "string" && picked) {
       setPrefs((p) => ({ ...p, useCustomDir: true, customDir: picked }));
     }
   };
 
-  const sep = folderRoot.includes("\\") ? "\\" : "/";
+  const sep = defaultBaseDir.includes("\\") ? "\\" : "/";
   const trimmedRoot =
-    folderRoot.endsWith("/") || folderRoot.endsWith("\\")
-      ? folderRoot.slice(0, -1)
-      : folderRoot;
+    defaultBaseDir.endsWith("/") || defaultBaseDir.endsWith("\\")
+      ? defaultBaseDir.slice(0, -1)
+      : defaultBaseDir;
   const effectiveOutDir =
     prefs.useCustomDir && prefs.customDir.trim()
       ? prefs.customDir.trim()
-      : `${trimmedRoot}${sep}Export`;
+      : trimmedRoot
+        ? `${trimmedRoot}${sep}Export`
+        : "Export";
 
   const handleExport = async () => {
     if (running || photoIndices.length === 0) return;
@@ -512,7 +523,7 @@ export function QuickExportDialog({
           <div ref={splitRef} className="flex flex-1 min-h-0 flex-col md:flex-row overflow-hidden">
             {/* Left pane: Export & Watermark configuration */}
             <div
-              className="overflow-y-auto pr-2 space-y-3.5 shrink-0"
+              className="overflow-y-auto pr-2 space-y-3.5 shrink-0 md:min-w-[20rem]"
               style={{ width: `${leftPct}%` }}
             >
               {/* Size & Quality */}

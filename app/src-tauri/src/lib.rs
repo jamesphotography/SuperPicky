@@ -1444,6 +1444,18 @@ pub fn run() {
                 .build(app)?;
             let ingest_item = MenuItemBuilder::with_id("ingest", "Import from Card…")
                 .build(app)?;
+            let quick_export_item = MenuItemBuilder::with_id("quick-export", "Quick Export…")
+                .accelerator("CmdOrCtrl+Shift+E")
+                .build(app)?;
+            let batch_rename_item = MenuItemBuilder::with_id("batch-rename", "Batch Rename…")
+                .accelerator("CmdOrCtrl+Shift+R")
+                .build(app)?;
+            let edit_meta_item = MenuItemBuilder::with_id("edit-meta", "Edit Metadata / EXIF…")
+                .accelerator("CmdOrCtrl+I")
+                .build(app)?;
+            let meta_filter_item = MenuItemBuilder::with_id("meta-filter", "Metadata Filter")
+                .accelerator("CmdOrCtrl+F")
+                .build(app)?;
             let move_item = MenuItemBuilder::with_id("move-photos", "Move to…")
                 .enabled(false)
                 .build(app)?;
@@ -1457,6 +1469,10 @@ pub fn run() {
             let file_menu = SubmenuBuilder::new(app, "File")
                 .item(&open_item)
                 .item(&ingest_item)
+                .item(&quick_export_item)
+                .item(&batch_rename_item)
+                .item(&edit_meta_item)
+                .item(&meta_filter_item)
                 .separator()
                 .item(&move_item)
                 .item(&copy_item)
@@ -1513,7 +1529,18 @@ pub fn run() {
             });
             app.on_menu_event(|handle, ev| {
                 let id = ev.id().as_ref();
-                if matches!(id, "open-folder" | "ingest" | "move-photos" | "copy-photos" | "trash-photos") {
+                if matches!(
+                    id,
+                    "open-folder"
+                        | "ingest"
+                        | "quick-export"
+                        | "batch-rename"
+                        | "edit-meta"
+                        | "meta-filter"
+                        | "move-photos"
+                        | "copy-photos"
+                        | "trash-photos"
+                ) {
                     let _ = handle.emit("menu-action", id);
                 }
             });

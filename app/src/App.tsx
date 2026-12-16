@@ -384,6 +384,11 @@ export default function App() {
     | null
   >(null);
   const [fileOpNotice, setFileOpNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!fileOpNotice) return;
+    const id = window.setTimeout(() => setFileOpNotice(null), 3500);
+    return () => window.clearTimeout(id);
+  }, [fileOpNotice]);
   const [marksNotice, setMarksNotice] = useState<string | null>(null);
   const lastMarksRefreshRef = useRef(0);
   const marksNoticeTimerRef = useRef<number | null>(null);
@@ -1518,6 +1523,10 @@ export default function App() {
   const menuHandlersRef = useRef({
     open: () => void pick(),
     ingest: () => setIngestSources([]),
+    quickExport: () => {},
+    batchRename: () => {},
+    editMeta: () => {},
+    metaFilter: () => {},
     move: () => {},
     copy: () => {},
     trash: () => {},
@@ -1525,6 +1534,32 @@ export default function App() {
   menuHandlersRef.current = {
     open: () => void pick(),
     ingest: () => setIngestSources([]),
+    quickExport: () => {
+      const idxs = targets(sel);
+      if (folder && !home && idxs.length > 0 && exportDialog === null) {
+        setExportDialog({ generation: folder.generation, indices: idxs });
+      }
+    },
+    batchRename: () => {
+      const idxs = targets(sel);
+      if (folder && !home && idxs.length > 0 && renameDialog === null) {
+        setRenameDialog({ generation: folder.generation, indices: idxs });
+      }
+    },
+    editMeta: () => {
+      const idxs = targets(sel);
+      if (folder && !home && idxs.length > 0 && exifDialog === null) {
+        setExifDialog({ generation: folder.generation, indices: idxs });
+      }
+    },
+    metaFilter: () => {
+      if (!folder || home) return;
+      setMetaFilterOpen((open) => {
+        const next = !open;
+        if (next && view !== "grid") setView("grid");
+        return next;
+      });
+    },
     move: () => {
       const idxs = targets(sel);
       if (folder && idxs.length > 0) setFileOpDialog({ kind: "move", indices: idxs });
@@ -1544,6 +1579,10 @@ export default function App() {
       if (statsOpenRef.current && payload !== "open-folder" && payload !== "ingest") return;
       if (payload === "open-folder") menuHandlersRef.current.open();
       else if (payload === "ingest") menuHandlersRef.current.ingest();
+      else if (payload === "quick-export") menuHandlersRef.current.quickExport();
+      else if (payload === "batch-rename") menuHandlersRef.current.batchRename();
+      else if (payload === "edit-meta") menuHandlersRef.current.editMeta();
+      else if (payload === "meta-filter") menuHandlersRef.current.metaFilter();
       else if (payload === "move-photos") menuHandlersRef.current.move();
       else if (payload === "copy-photos") menuHandlersRef.current.copy();
       else if (payload === "trash-photos") menuHandlersRef.current.trash();
@@ -2007,12 +2046,15 @@ export default function App() {
           label={t("toolbar.home")}
           active={!statsOpen && (home || !folder)}
           onClick={() => {
+            if (fullscreenRef.current) exitFullscreen();
             setStatsOpen(false);
             setLayout(exitFocus);
+            setView("grid");
             setHome(true);
           }}
         />
         <IconButton icon={Bird} label={t("toolbar.stats")} active={statsOpen} onClick={() => {
+            if (fullscreenRef.current) exitFullscreen();
             setLayout(exitFocus);
             setStatsOpen((v) => !v);
           }}
@@ -2196,7 +2238,14 @@ export default function App() {
             />
           )}
           {folder && (
-            <IconButton icon={RefreshCw} label={t("toolbar.reload")} onClick={() => void load(folder.root, recursive)} />
+            <IconButton
+              icon={RefreshCw}
+              label={t("toolbar.reload")}
+              onClick={() => {
+                if (activeCollectionId) void openCollectionById(activeCollectionId, { refresh: true, keepPos: Math.max(0, selectedPos) });
+                else void load(folder.root, recursive);
+              }}
+            />
           )}
           {folder && recent.length > 0 && (
             <Popover
@@ -2561,7 +2610,7 @@ export default function App() {
                 />
               )}
             </div>
-          ) : folder && view !== "grid" ? (
+          ) : folder && !home && view !== "grid" ? (
             <div className="flex h-full flex-col">
               <div className="min-h-0 flex-1">
                 <Loupe
@@ -2884,7 +2933,11 @@ export default function App() {
           onClose={() => setRenameDialog(null)}
           onRenamed={(report: RenameReport) => {
             if (report.renamedEntries > 0) {
-              void load(folder.root, recursive, { refresh: true, keepPos: selectedPos });
+              if (activeCollectionId) {
+                void openCollectionById(activeCollectionId, { refresh: true, keepPos: Math.max(0, selectedPos) });
+              } else {
+                void load(folder.root, recursive, { refresh: true, keepPos: selectedPos });
+              }
               if (report.undoPairs.length > 0) {
                 setRenameUndoBanner({
                   entries: report.renamedEntries,
@@ -2932,7 +2985,11 @@ export default function App() {
                 .then(() => {
                   setRenameUndoBanner(null);
                   setFileOpNotice(t("batchRename.undoneToast"));
-                  void load(folder.root, recursive, { refresh: true, keepPos: selectedPos });
+                  if (activeCollectionId) {
+                    void openCollectionById(activeCollectionId, { refresh: true, keepPos: Math.max(0, selectedPos) });
+                  } else {
+                    void load(folder.root, recursive, { refresh: true, keepPos: selectedPos });
+                  }
                 })
                 .catch((e) => {
                   setRenameUndoBanner(null);

@@ -113,12 +113,15 @@ export function Grid(props: GridProps) {
 
   useLayoutEffect(() => {
     v.measure();
-  }, [cell, v]);
+  }, [cell, width, height, rowCount, v]);
 
-  // New folder: back to the top, report how many cells make the first screen.
+  // New folder: reset BOTH DOM scrollTop and virtualizer's cached scrollOffset,
+  // and force a measure pass so rows paint immediately without waiting for a scroll event.
   useLayoutEffect(() => {
-    scrollRef.current?.scrollTo({ top: 0 });
-  }, [generation, scrollRef]);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    v.scrollToOffset(0);
+    v.measure();
+  }, [generation, scrollRef, v]);
   const reportedGen = useRef(-1);
   useEffect(() => {
     if (width === 0 || height === 0 || reportedGen.current === generation) return;
@@ -192,7 +195,7 @@ export function Grid(props: GridProps) {
           const idx = items[p];
           cells.push(
             <Thumb
-              key={idx}
+              key={`${generation}-${idx}`}
               generation={generation}
               idx={idx}
               entry={entries[idx]}
@@ -252,17 +255,19 @@ interface ThumbProps {
  * Gets the `loaded` class once shown (CSS fades it in).
  */
 export function ThumbImage({ generation, idx, onLoaded }: { generation: number; idx: number; onLoaded?: (idx: number) => void }) {
+  const imgRef = useRef<HTMLImageElement>(null);
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   const failed = useRef(false);
   const retries = useRef(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     setAttempt(0);
-    setLoaded(false);
     failed.current = false;
     retries.current = 0;
     window.clearTimeout(timer.current);
+    const img = imgRef.current;
+    setLoaded(Boolean(img && img.complete && img.naturalWidth > 0));
   }, [generation, idx]);
   useEffect(() => {
     const flush = () => {
@@ -279,6 +284,7 @@ export function ThumbImage({ generation, idx, onLoaded }: { generation: number; 
   }, []);
   return (
     <img
+      ref={imgRef}
       src={thumbUrl(generation, idx, attempt)}
       alt=""
       decoding="async"
