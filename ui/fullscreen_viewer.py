@@ -1026,7 +1026,6 @@ class FullscreenViewer(QWidget):
     context_menu_requested = Signal(object, object)   # (photo, QPoint全局坐标)
     species_edit_requested = Signal(object)   # 左栏「编辑鸟种」→ 父窗口复用既有处理
     crop_advice_requested = Signal(object)    # 左栏「裁剪建议」→ 父窗口复用既有处理
-    auto_retouch_requested = Signal(object)   # 左栏「自动修图」→ 打开工作区直接进自动修图
 
     def __init__(self, i18n, parent=None):
         super().__init__(parent)
@@ -1262,12 +1261,6 @@ class FullscreenViewer(QWidget):
         # the sole entry point into Crop Studio, so ui/crop_studio.py and
         # core/crop_advisor.py are now unreachable but untouched. Re-add these
         # two lines to bring it back.
-        # ExtremeSimple: 「自动修图」按钮已从工具栏剥离（_on_auto_retouch_clicked/
-        # auto_retouch_requested 信号本身保留在下方，未来要恢复只需把这两行按钮
-        # 创建代码加回来）。
-        # ExtremeSimple: the "auto retouch" button is stripped from the toolbar
-        # (_on_auto_retouch_clicked / auto_retouch_requested stay below; re-add
-        # these two lines to bring the button back).
 
         v.addStretch()
 
@@ -1417,11 +1410,6 @@ class FullscreenViewer(QWidget):
         """发出裁剪建议信号,由父窗口复用既有处理弹窗。"""
         if self._current_photo:
             self.crop_advice_requested.emit(self._current_photo)
-
-    def _on_auto_retouch_clicked(self):
-        """「自动修图」→ 打开工作区并直接进自动修图(降噪+调色)对比。"""
-        if self._current_photo:
-            self.auto_retouch_requested.emit(self._current_photo)
 
     def _toggle_crop_view(self):
         """全图 ⇄ 特写(debug 裁切图)切换。特写图不存在时此按钮已禁用。"""

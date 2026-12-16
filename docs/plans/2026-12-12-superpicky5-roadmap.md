@@ -70,7 +70,7 @@ DirectML 的风险：微软已经把它标为"旧方案"，新功能转到了 Wi
 | 飞行 | `superFlier_efficientnet.pth` | `core/flight_detector.py` | 已有 `detect_batch` |
 | TOPIQ 美学 | `cfanet_iaa_ava_res50_fp16.pth` | `topiq_model.py` | |
 | BirdTrace 识鸟 | `birdtrace_fastvit_ma36_10k.safetensors` | `birdid/birdtrace_classifier.py` | timm FastViT；导出前可能要先做结构重参数化，导出时验证 |
-| 降噪/调色 | `scunet_color_real.pth`、`svdlut.pth` | `core/enhance/` | Crop Studio 在用；或者确认后下架 |
+| 降噪/调色 | `scunet_color_real.pth`、`svdlut.pth` | ~~`core/enhance/`~~ | 2026-12-16 用户拍板放弃，代码已从 sp5 删除，不迁 ONNX |
 
 其他用到 torch 的地方要一起清理（2026-12-12 grep 结果）：`birdid/bird_identifier.py`、`core/photo_processor.py`、`core/runtime_bootstrap.py`、`core/initialization_manager.py`（CUDA 初始化下载流程）、`tools/memory_monitor.py`、`tools/system_logger.py`、`config.py`（延迟加载 torch，负责设备选择和 MPS/CUDA 判断）、`core/memory_budget.py`（按 mps/cuda/cpu 设备类型选解码线程数）、`iqa_scorer.py`，以及界面里的 `ui/main_window.py`、`ui/crop_studio.py`、`ui/birdname_search_widget.py`，还有打包 spec。训练脚本（`tools/train/`）和 `scripts*/` 不进安装包，可以继续用 torch。
 
@@ -156,6 +156,6 @@ DirectML 的风险：微软已经把它标为"旧方案"，新功能转到了 Wi
 
 1. 功能对齐清单（4.3）每一项的去留。
 2. ONNX 迁移的放行标准（允许多少照片星级漂移）。
-3. 降噪/调色（`core/enhance/`）是迁到 ONNX，还是随 Crop Studio 的去留一起定。
+3. ~~降噪/调色（`core/enhance/`）是迁到 ONNX，还是随 Crop Studio 的去留一起定。~~ 已定（2026-12-16）：放弃，sp5 已删除。
 4. 只想用 SuperPicky、不想要 Birdsville 的用户怎么办：允许安装时不勾选吗？
 5. Birdsville 的自动更新（Tauri updater）和 SuperPicky"不做在线更新"的策略怎么统一。

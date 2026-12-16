@@ -23,7 +23,7 @@ from typing import Optional
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, QThread, Signal
 from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -39,7 +39,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSlider,
     QSpinBox,
-    QStackedWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -156,60 +155,19 @@ class _ExportWorker(QThread):
     done: Signal = Signal(bool, str)
 
     def __init__(self, src: str, box, out: str, exif_src: Optional[str], *,
-                 jpeg_quality: int = 95, out_size: Optional[tuple] = None,
-                 enhance_opts=None) -> None:
+                 jpeg_quality: int = 95, out_size: Optional[tuple] = None) -> None:
         super().__init__()
         self._src, self._box, self._out, self._exif_src = src, box, out, exif_src
         self._quality = jpeg_quality
         self._out_size = out_size
-        self._enhance_opts = enhance_opts
 
     def run(self) -> None:
         try:
             out = export_crop(self._src, self._box, self._out, exif_src=self._exif_src,
-                              jpeg_quality=self._quality, out_size=self._out_size,
-                              enhance_opts=self._enhance_opts)
+                              jpeg_quality=self._quality, out_size=self._out_size)
             self.done.emit(True, out)
         except Exception as e:  # noqa: BLE001 — 失败回传错误信息 / report error
             self.done.emit(False, str(e))
-
-
-# ── 修图预览 / Enhance preview ────────────────────────────────────────────────
-
-PREVIEW_LONG_EDGE = 2048  # 预览降采样目标长边;放大到此分辨率以便 100% 看清降噪
-# preview downscale long edge; high enough that 1:1 zoom reveals real denoise.
-
-
-def _pipeline_enhance(img_rgb, opts, **kw):
-    """
-    间接调用 pipeline.enhance,便于测试替换 / indirection for testability.
-
-    懒导入,避免无修图时引入 torch/enhance 依赖。
-    Lazy import so non-enhance paths don't pull in torch/enhance.
-    """
-    from core.enhance.pipeline import enhance as _e  # noqa: PLC0415
-    return _e(img_rgb, opts, **kw)
-
-
-class _EnhanceWorker(QThread):
-    """
-    后台对预览图跑修图管线,完成回传修图后 RGB ndarray;失败回传原图。
-    Runs the enhance pipeline off the UI thread; emits the enhanced RGB ndarray
-    (or the original on failure, so the UI always gets a usable image).
-    """
-
-    done: Signal = Signal(object)
-
-    def __init__(self, img_rgb, opts) -> None:
-        super().__init__()
-        self._img, self._opts = img_rgb, opts
-
-    def run(self) -> None:
-        try:
-            out = _pipeline_enhance(self._img, self._opts)
-        except Exception:  # noqa: BLE001 — 预览失败回退原图 / fall back to original
-            out = self._img
-        self.done.emit(out)
 
 
 # ── 可框选图片标签 / Crop-drawing image label ─────────────────────────────────
@@ -745,178 +703,6 @@ class _ExportDialog(QDialog):
 # ── 工作区主体 / Workspace widget ─────────────────────────────────────────────
 
 
-class _BeforeAfterView(QWidget):
-    """
-    左右对比控件:中间竖线揭示 before(左)/after(右),支持 适应/100% 与平移。
-
-    交互 / Interaction:
-      - 鼠标悬停移动 → 分割线跟随光标 X 扫动(无需按下)。
-      - 100% 模式下按住拖动 → 平移(看 1:1 像素细节,判断降噪是否真起作用)。
-      - 适应(fit)模式:整图缩放铺满;100% 模式:原生像素 1:1 显示。
-
-    Divider follows the hovering cursor; in 100% mode drag to pan and inspect
-    true 1:1 pixels (so you can tell whether denoise actually worked).
-    """
-
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self._before: Optional[QPixmap] = None
-        self._after: Optional[QPixmap] = None
-        self._split: float = 0.5      # 分割线位置 0..1 / divider position
-        self._fit: bool = True        # True=适应, False=100% / fit vs 1:1
-        self._off: QPoint = QPoint(0, 0)   # 100% 模式平移原点 / pan origin
-        self._last: QPoint = QPoint(0, 0)  # 拖动上一位置 / last drag pos
-        self._drag_mode: Optional[str] = None  # None / "divider" / "pan"
-        self.setMinimumSize(200, 200)
-        self.setMouseTracking(True)   # 仅用于光标提示,不移动分割线 / cursor hint only
-        self.setStyleSheet("background: #111111;")
-
-    def set_images(self, before_bgr, after_bgr) -> None:
-        """设置 before 与 after 两张图(BGR);保持当前缩放/平移。"""
-        self._before = _bgr_to_qpixmap(before_bgr)
-        self._after = _bgr_to_qpixmap(after_bgr)
-        if not self._fit:
-            self._recenter_100()
-        self.update()
-
-    def set_after(self, after_bgr) -> None:
-        """仅更新 after(降噪结果),before 不变。"""
-        self._after = _bgr_to_qpixmap(after_bgr)
-        self.update()
-
-    def clear(self) -> None:
-        """清空两图。"""
-        self._before = self._after = None
-        self.update()
-
-    def set_zoom(self, fit: bool) -> None:
-        """切换 适应/100%;切到 100% 时居中。"""
-        self._fit = fit
-        self.setCursor(Qt.SplitHCursor if fit else Qt.OpenHandCursor)
-        if not fit:
-            self._recenter_100()
-        self.update()
-
-    def _pixmap(self) -> Optional[QPixmap]:
-        return self._before or self._after
-
-    def _recenter_100(self) -> None:
-        """100% 模式把图居中。"""
-        pm = self._pixmap()
-        if pm is None or pm.isNull():
-            return
-        self._off = QPoint((self.width() - pm.width()) // 2,
-                           (self.height() - pm.height()) // 2)
-
-    def _clamp_off(self) -> None:
-        """约束平移,避免把图拖出视野。"""
-        pm = self._pixmap()
-        if pm is None or pm.isNull():
-            return
-        ww, wh, iw, ih = self.width(), self.height(), pm.width(), pm.height()
-        x = (ww - iw) // 2 if iw <= ww else min(0, max(ww - iw, self._off.x()))
-        y = (wh - ih) // 2 if ih <= wh else min(0, max(wh - ih, self._off.y()))
-        self._off = QPoint(x, y)
-
-    def _displayed_rect(self) -> QRect:
-        """图像在控件内的目标矩形(适应=缩放居中;100%=原生尺寸+平移)。"""
-        pm = self._pixmap()
-        if pm is None or pm.isNull():
-            return QRect()
-        ww, wh, iw, ih = max(1, self.width()), max(1, self.height()), pm.width(), pm.height()
-        if self._fit:
-            scale = min(ww / iw, wh / ih)
-            dw, dh = max(1, int(iw * scale)), max(1, int(ih * scale))
-            return QRect((ww - dw) // 2, (wh - dh) // 2, dw, dh)
-        self._clamp_off()
-        return QRect(self._off, pm.size())  # 原生尺寸 1:1 / native size
-
-    def paintEvent(self, event) -> None:  # type: ignore[override]
-        p = QPainter(self)
-        p.fillRect(self.rect(), QColor("#111111"))
-        rect = self._displayed_rect()
-        if rect.isEmpty():
-            p.end()
-            return
-        # after 铺满图像区,before 仅画分割线左侧 / after full, before clipped left.
-        if self._after is not None:
-            p.drawPixmap(rect, self._after, self._after.rect())
-        split_x = rect.left() + int(rect.width() * self._split)
-        if self._before is not None:
-            p.save()
-            p.setClipRect(QRect(rect.left(), rect.top(),
-                                max(0, split_x - rect.left()), rect.height()))
-            p.drawPixmap(rect, self._before, self._before.rect())
-            p.restore()
-        # 分割线 + 圆形手柄(限定在控件可视高度) / divider line + handle
-        top = max(rect.top(), 0)
-        bot = min(rect.bottom(), self.height())
-        pen = QPen(QColor("#ffffff"))
-        pen.setWidth(2)
-        p.setPen(pen)
-        p.drawLine(split_x, top, split_x, bot)
-        cy = (top + bot) // 2
-        p.setBrush(QColor("#ffffff"))
-        p.drawEllipse(QRect(split_x - 9, cy - 9, 18, 18))
-        # 角标:左「原图」右「降噪」/ corner labels
-        p.setPen(QPen(QColor("#ffffff")))
-        p.drawText(8, 20, "Before")
-        p.drawText(self.width() - 48, 20, "After")
-        p.end()
-
-    _GRAB_PX = 16  # 抓取分割线的像素阈值 / grab threshold around the divider
-
-    def _split_x(self) -> int:
-        """当前分割线在控件内的 x 像素 / divider x in widget pixels."""
-        rect = self._displayed_rect()
-        if rect.isEmpty():
-            return -1
-        return rect.left() + int(rect.width() * self._split)
-
-    def _set_split_from_x(self, x: float) -> None:
-        rect = self._displayed_rect()
-        if rect.isEmpty() or rect.width() <= 0:
-            return
-        self._split = min(max((x - rect.left()) / rect.width(), 0.0), 1.0)
-        self.update()
-
-    def mousePressEvent(self, e: QMouseEvent) -> None:  # type: ignore[override]
-        # 按在分割线附近 → 拖动线;否则(仅 100%)→ 平移。其余情况不动。
-        # On the divider → drag it; otherwise (100% only) → pan. Else nothing.
-        x = e.position().x()
-        if abs(x - self._split_x()) <= self._GRAB_PX:
-            self._drag_mode = "divider"
-            self.setCursor(Qt.SplitHCursor)
-        elif not self._fit:
-            self._drag_mode = "pan"
-            self._last = e.position().toPoint()
-            self.setCursor(Qt.ClosedHandCursor)
-        else:
-            self._drag_mode = None
-
-    def mouseMoveEvent(self, e: QMouseEvent) -> None:  # type: ignore[override]
-        if e.buttons() and self._drag_mode == "divider":
-            # 仅在按住线拖动时移动分割线 / move divider only while dragging it
-            self._set_split_from_x(e.position().x())
-        elif e.buttons() and self._drag_mode == "pan":
-            cur = e.position().toPoint()
-            self._off = self._off + (cur - self._last)
-            self._last = cur
-            self._clamp_off()
-            self.update()
-        elif not e.buttons():
-            # 悬停只更新光标提示,不移动任何东西 / cursor hint only, move nothing
-            near = abs(e.position().x() - self._split_x()) <= self._GRAB_PX
-            self.setCursor(Qt.SplitHCursor if near else
-                           (Qt.OpenHandCursor if not self._fit else Qt.ArrowCursor))
-
-    def mouseReleaseEvent(self, e: QMouseEvent) -> None:  # type: ignore[override]
-        self._drag_mode = None
-        near = abs(e.position().x() - self._split_x()) <= self._GRAB_PX
-        self.setCursor(Qt.SplitHCursor if near else
-                       (Qt.OpenHandCursor if not self._fit else Qt.ArrowCursor))
-
-
 class CropStudio(QWidget):
     """
     全屏后期工作区。由结果浏览器在「裁剪建议」入口构造并 showFullScreen()。
@@ -978,11 +764,6 @@ class CropStudio(QWidget):
         self._top_bar = self._build_top_bar()
         root.addWidget(self._top_bar)
 
-        # 自动修图微调条:默认隐藏,点左栏「智能修图」展开 / hidden enhance tune bar.
-        self._enhance_panel = self._build_enhance_panel()
-        self._enhance_panel.hide()
-        root.addWidget(self._enhance_panel)
-
         main_row = QHBoxLayout()
         main_row.setContentsMargins(0, 0, 0, 0)
         main_row.setSpacing(0)
@@ -990,15 +771,10 @@ class CropStudio(QWidget):
         self._toolbar = self._build_toolbar()
         main_row.addWidget(self._toolbar)
 
-        # 中央区:裁剪画布 与 降噪对比视图 用 QStackedWidget 切换。
-        # Center: a stack toggling between the crop canvas and the denoise compare view.
+        # 中央区:裁剪画布 / Center: the crop canvas
         self._canvas = _Canvas()
         self._canvas.manual_crop.connect(self._on_manual_crop)
-        self._compare_view = _BeforeAfterView()
-        self._center_stack = QStackedWidget()
-        self._center_stack.addWidget(self._canvas)        # index 0 = 裁剪 / crop
-        self._center_stack.addWidget(self._compare_view)  # index 1 = 对比 / compare
-        main_row.addWidget(self._center_stack, 1)
+        main_row.addWidget(self._canvas, 1)
 
         self._cand_panel = self._build_candidate_panel()
         main_row.addWidget(self._cand_panel)
@@ -1158,7 +934,7 @@ class CropStudio(QWidget):
         )
 
     def _build_toolbar(self) -> QWidget:
-        """左竖工具栏:图标 + 下方文字。裁剪/特写/鸟种/自动修图/删除(删除红、沉底)。"""
+        """左竖工具栏:图标 + 下方文字。裁剪/特写/鸟种/删除(删除红、沉底)。"""
         tb = QFrame()
         tb.setObjectName("cropStudioToolbar")
         tb.setFixedWidth(72)
@@ -1180,15 +956,6 @@ class CropStudio(QWidget):
         self._btn_species = self._tool_btn("square-pen.svg", self._i18n.t("crop_studio.tb_species"),
                                            lambda: self.edit_species_requested.emit(self._photo))
         v.addWidget(self._btn_species)
-        # ExtremeSimple: 「智能修图」按钮已从左工具栏剥离（_toggle_enhance_mode/
-        # _enter_compare_mode 等修图逻辑本身保留在下方，未来要恢复只需把这两行
-        # 按钮创建代码加回来）。apply_initial_action("enhance") 外部跳转入口
-        # 同样保留，随该按钮一起失效。
-        # ExtremeSimple: the "auto enhance" button is stripped from the left
-        # toolbar (_toggle_enhance_mode/_enter_compare_mode stay below; re-add
-        # these two lines to bring it back). The apply_initial_action("enhance")
-        # external jump-in also goes dormant along with this button.
-
         v.addStretch(1)
 
         self._btn_delete = self._tool_btn("trash-2.svg", self._i18n.t("crop_studio.tb_delete"),
@@ -1519,272 +1286,6 @@ class CropStudio(QWidget):
         except Exception:  # noqa: BLE001
             return (0, 0)
 
-    # ── 自动修图面板 / Auto-enhance panel ─────────────────────────────────────
-
-    def _build_enhance_panel(self) -> QWidget:
-        """
-        构建降噪对比微调条(本期仅降噪,调色已隐藏):降噪滑块 + 提示 + 完成按钮。
-        Build the denoise compare strip (denoise-only this phase; color hidden):
-        a denoise slider + hint + a Done button.
-        """
-        bar = QFrame()
-        bar.setObjectName("cropStudioEnhanceBar")
-        bar.setStyleSheet(
-            f"QFrame#cropStudioEnhanceBar {{ background: {_c('bg_elevated', '#1a1a1a')};"
-            f" border-bottom: 1px solid {_c('border', '#2a2a2a')}; }}"
-            f" QLabel {{ color: {_c('text_secondary', '#a1a1a1')}; font-size: 12px; }}"
-        )
-        h = QHBoxLayout(bar)
-        h.setContentsMargins(12, 6, 12, 6)
-        h.setSpacing(10)
-
-        i18n = self._i18n
-
-        def _slider(default: int) -> QSlider:
-            s = QSlider(Qt.Horizontal)
-            s.setRange(0, 10)            # 10% 一档 / 10%-step
-            s.setValue(default)
-            s.setSingleStep(1)
-            s.setPageStep(1)
-            s.setTickPosition(QSlider.TicksBelow)
-            s.setTickInterval(1)
-            s.setFixedWidth(200)
-            s.valueChanged.connect(self._request_preview)
-            return s
-
-        # 降噪组 / denoise group
-        self._denoise_label = QLabel(i18n.t("crop_studio.denoise"))
-        h.addWidget(self._denoise_label)
-        self._denoise_slider = _slider(9)   # 90% 默认
-        h.addWidget(self._denoise_slider)
-        self._denoise_val_lbl = QLabel("90%")
-        self._denoise_slider.valueChanged.connect(
-            lambda v: self._denoise_val_lbl.setText(f"{v * 10}%"))
-        h.addWidget(self._denoise_val_lbl)
-
-        # 调色组(与降噪并排常显;自动修图 = 降噪+调色)/ color group shown alongside denoise
-        self._color_label = QLabel(i18n.t("crop_studio.color"))
-        h.addWidget(self._color_label)
-        self._color_slider = _slider(8)     # 80% 默认
-        h.addWidget(self._color_slider)
-        self._color_val_lbl = QLabel("80%")
-        self._color_slider.valueChanged.connect(
-            lambda v: self._color_val_lbl.setText(f"{v * 10}%"))
-        h.addWidget(self._color_val_lbl)
-
-        # 状态:处理中 / 已更新(含平均像素差) / status: working / updated (with mean diff)
-        self._enhance_status_lbl = QLabel("")
-        self._enhance_status_lbl.setStyleSheet(
-            f"color: {_c('text_secondary', '#a1a1a1')}; font-size: 12px;")
-        self._enhance_status_lbl.setFixedWidth(180)
-        h.addWidget(self._enhance_status_lbl)
-
-        h.addStretch(1)
-        h.addWidget(QLabel(i18n.t("crop_studio.enhance_hint")))
-
-        # 微调条按钮统一描边风格(与顶栏「返回」一致;checked 态用强调色高亮)。
-        # Strip buttons share an outlined style (matches top-bar Back; accent when checked).
-        strip_btn_qss = (
-            f"QPushButton {{ color: {_c('text_secondary', '#a1a1a1')}; background: transparent;"
-            f" border: 1px solid {_c('border', '#2a2a2a')}; border-radius: 8px;"
-            " padding: 6px 14px; font-size: 12px; }"
-            f"QPushButton:hover {{ background: {_c('bg_card', '#1f1f1f')}; }}"
-            f"QPushButton:checked {{ color: {_c('accent', '#00d4aa')};"
-            f" border-color: {_c('accent', '#00d4aa')}; }}"
-        )
-
-        # 100% / 适应 切换:看 1:1 像素以判断降噪/调色是否真起作用 / 1:1 pixel-peeping toggle
-        self._zoom_100_btn = QPushButton("  100%")
-        self._zoom_100_btn.setIcon(load_tinted_icon("scan-eye.svg", ICON_IDLE, 15))
-        self._zoom_100_btn.setIconSize(QSize(15, 15))
-        self._zoom_100_btn.setCheckable(True)
-        self._zoom_100_btn.setCursor(Qt.PointingHandCursor)
-        self._zoom_100_btn.setStyleSheet(strip_btn_qss)
-        self._zoom_100_btn.toggled.connect(
-            lambda on: self._compare_view.set_zoom(fit=not on))
-        h.addWidget(self._zoom_100_btn)
-
-        # 完成:退出对比模式 / Done: exit compare mode
-        self._enhance_done_btn = QPushButton("  " + i18n.t("crop_studio.enhance_done"))
-        self._enhance_done_btn.setIcon(load_tinted_icon("check.svg", ICON_IDLE, 15))
-        self._enhance_done_btn.setIconSize(QSize(15, 15))
-        self._enhance_done_btn.setCursor(Qt.PointingHandCursor)
-        self._enhance_done_btn.setStyleSheet(strip_btn_qss)
-        self._enhance_done_btn.clicked.connect(self._exit_compare_mode)
-        h.addWidget(self._enhance_done_btn)
-        return bar
-
-    def apply_initial_action(self, action: str) -> None:
-        """
-        打开工作区后跳到指定功能(供外部入口如大图「手动裁剪」「自动修图」调用)。
-        action: 'manual'=手动裁剪模式;'enhance'=自动修图对比。
-        """
-        try:
-            if action == "manual":
-                self._set_mode("manual")
-            elif action == "enhance" and not getattr(self, "_enhance_active", False):
-                self._enter_compare_mode()
-        except Exception:  # noqa: BLE001 — 入口跳转失败不影响工作区打开
-            pass
-
-    def _toggle_enhance_mode(self) -> None:
-        """点左栏「自动修图」进入/退出对比模式(降噪+调色一起)。"""
-        if getattr(self, "_enhance_active", False):
-            self._exit_compare_mode()
-        else:
-            self._enter_compare_mode()
-
-    def _enter_compare_mode(self) -> None:
-        """
-        进入「自动修图」对比模式:降噪+调色两个滑块并排,after=降噪+调色(最终成品)。
-        切到对比视图、立即出一帧预览;预览作用在用户选定的裁剪区(无框则整图)。
-
-        Unified enhance compare: both denoise & color sliders; after = denoise+color.
-        """
-        self._ensure_analysis_bgr()
-        if self._analysis_bgr is None:
-            return
-        self._enhance_active = True
-        self._denoise_engaged = True   # 两者皆启用,完成后导出仍应用 / both persist
-        self._color_engaged = True
-        self._zoom_100_btn.setChecked(False)   # 默认适应 / default to fit
-        self._compare_view.set_zoom(fit=True)
-        self._preview_before_bgr = self._current_crop_bgr()
-        self._compare_view.set_images(self._preview_before_bgr, self._preview_before_bgr)
-        self._center_stack.setCurrentWidget(self._compare_view)
-        self._enhance_panel.show()
-        self._request_preview()
-
-    def _exit_compare_mode(self) -> None:
-        """退出对比模式:切回裁剪画布、隐藏微调条、停掉待触发的预览。"""
-        self._enhance_active = False
-        timer = getattr(self, "_preview_timer", None)
-        if timer is not None:
-            timer.stop()
-        self._enhance_panel.hide()
-        self._center_stack.setCurrentWidget(self._canvas)
-
-    def _downsample_for_preview(self, bgr):
-        """把图降采样到长边 ≤ PREVIEW_LONG_EDGE,供预览快速推理。"""
-        h, w = bgr.shape[:2]
-        scale = PREVIEW_LONG_EDGE / float(max(h, w))
-        if scale < 1.0:
-            return cv2.resize(bgr, (max(1, int(w * scale)), max(1, int(h * scale))),
-                              interpolation=cv2.INTER_AREA)
-        return bgr.copy()
-
-    def _current_crop_bgr(self):
-        """
-        取当前裁剪区(分析图坐标)的 BGR;无裁剪框时用整图。再降采样到 ≤ PREVIEW_LONG_EDGE。
-        裁剪区通常较小,故多为原生分辨率,100% 下可看清真实降噪。
-
-        Return the current crop region (analysis-image coords) as BGR; whole frame
-        if no box. Capped to PREVIEW_LONG_EDGE. Crops are usually small, so this is
-        often native resolution — 1:1 zoom shows the real denoise effect.
-        """
-        bgr = self._analysis_bgr
-        box = self._current_box
-        if box is not None:
-            h, w = bgr.shape[:2]
-            x1, y1, x2, y2 = box
-            x1 = max(0, min(int(x1), w - 1))
-            x2 = max(x1 + 1, min(int(x2), w))
-            y1 = max(0, min(int(y1), h - 1))
-            y2 = max(y1 + 1, min(int(y2), h))
-            bgr = bgr[y1:y2, x1:x2]
-        return self._downsample_for_preview(bgr)
-
-    def _enhance_state(self):
-        """返回 (降噪开, 降噪强度, 调色开, 调色强度);各自需「进过对应模式」且滑块>0。"""
-        d_on = getattr(self, "_denoise_engaged", False) and self._denoise_slider.value() > 0
-        c_on = getattr(self, "_color_engaged", False) and self._color_slider.value() > 0
-        return (d_on, self._denoise_slider.value() / 10.0,
-                c_on, self._color_slider.value() / 10.0)
-
-    def _current_enhance_opts(self):
-        """
-        导出用修图选项 = 降噪 ∪ 调色(各自:进过对应模式且滑块>0 才计入);都没有则 None。
-        点「完成」回裁剪页后仍生效(engaged 持久)。强度 0 或未进入 = 不应用该步。
-
-        Export options = denoise ∪ color (each counts only if its mode was engaged and
-        its slider > 0); None if neither. Persists after exiting compare mode.
-        """
-        d_on, d_s, c_on, c_s = self._enhance_state()
-        if not d_on and not c_on:
-            return None
-        from core.enhance.options import EnhanceOptions  # noqa: PLC0415
-        return EnhanceOptions(denoise_on=d_on, denoise_strength=d_s,
-                              color_on=c_on, color_strength=c_s)
-
-    def _preview_opts(self):
-        """预览选项 = 导出选项(降噪+调色);与最终成品一致。/ preview == export opts."""
-        return self._current_enhance_opts()
-
-    def _set_enhance_status(self, text: str) -> None:
-        """更新修图状态文字(处理中/已更新…);控件未建好时静默。"""
-        lbl = getattr(self, "_enhance_status_lbl", None)
-        if lbl is not None:
-            lbl.setText(text)
-
-    def _request_preview(self) -> None:
-        """滑块变动后防抖 400ms 触发后台预览(慢刷新,避免每格都跑)。"""
-        if not getattr(self, "_enhance_active", False):
-            return
-        self._set_enhance_status(self._i18n.t("crop_studio.enhance_working"))
-        if not hasattr(self, "_preview_timer"):
-            self._preview_timer = QTimer(self)
-            self._preview_timer.setSingleShot(True)
-            self._preview_timer.timeout.connect(self._run_preview_worker)
-        self._preview_timer.start(400)
-
-    def _run_preview_worker(self) -> None:
-        """对降采样 before 跑降噪;worker 忙时标记待跑,合并最新一次请求。"""
-        if not getattr(self, "_enhance_active", False):
-            return
-        worker = getattr(self, "_preview_worker", None)
-        if worker is not None and worker.isRunning():
-            self._preview_pending = True
-            return
-        if self._preview_before_bgr is None:
-            return
-        opts = self._preview_opts()
-        if opts is None:
-            # 强度 0 = 不修图:after 等于 before,差为 0 / strength 0: after == before
-            self._compare_view.set_after(self._preview_before_bgr)
-            self._show_updated_status(self._preview_before_bgr)
-            return
-        self._set_enhance_status(self._i18n.t("crop_studio.enhance_working"))
-        rgb = cv2.cvtColor(self._preview_before_bgr, cv2.COLOR_BGR2RGB)
-        self._preview_worker = _EnhanceWorker(rgb, opts)
-        self._preview_worker.done.connect(self._on_preview_done)
-        self._preview_worker.start()
-
-    def _show_updated_status(self, after_bgr) -> None:
-        """计算 before↔after 平均像素差并显示「已更新 · 平均像素差 X.X」。"""
-        try:
-            before = self._preview_before_bgr
-            n = min(before.shape[0], after_bgr.shape[0])
-            m = min(before.shape[1], after_bgr.shape[1])
-            d = float(np.abs(before[:n, :m].astype(np.int16)
-                             - after_bgr[:n, :m].astype(np.int16)).mean())
-        except Exception:  # noqa: BLE001
-            d = 0.0
-        t = self._i18n.t
-        self._set_enhance_status(
-            f"{t('crop_studio.enhance_updated')} · {t('crop_studio.enhance_diff')} {d:.1f}")
-
-    def _on_preview_done(self, rgb_out) -> None:
-        """预览完成:更新对比视图的 after + 状态(平均像素差);有新请求则再跑。"""
-        try:
-            after_bgr = cv2.cvtColor(rgb_out, cv2.COLOR_RGB2BGR)
-            self._compare_view.set_after(after_bgr)
-            self._show_updated_status(after_bgr)
-        except Exception:  # noqa: BLE001 — 预览失败静默 / silently ignore
-            pass
-        if getattr(self, "_preview_pending", False):
-            self._preview_pending = False
-            self._run_preview_worker()
-
     def _on_export_clicked(self) -> None:
         """
         导出按钮:先弹「导出设置」(尺寸+质量),再弹保存对话框,后台 export_crop。
@@ -1817,7 +1318,6 @@ class CropStudio(QWidget):
         self._export_worker = _ExportWorker(
             self._image_path, self._current_box, out_path, exif_src,
             jpeg_quality=jpeg_quality, out_size=out_size,
-            enhance_opts=self._current_enhance_opts(),
         )
         self._export_worker.done.connect(self._on_export_done)
         self._export_worker.start()
@@ -1835,18 +1335,12 @@ class CropStudio(QWidget):
     # ── 关闭 / Close ──────────────────────────────────────────────────────────
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
-        """关闭前停掉待触发预览并等待后台线程退出,避免槽连接到已销毁对象。"""
-        timer = getattr(self, "_preview_timer", None)
-        if timer is not None:
-            timer.stop()
+        """关闭前等待后台线程退出,避免槽连接到已销毁对象。"""
         if self._worker.isRunning():
             self._worker.quit()
             self._worker.wait(2000)
         ew = getattr(self, "_export_worker", None)
         if ew is not None and ew.isRunning():
             ew.wait(8000)  # 导出不可中断,等其完成 / export is atomic, wait it out
-        pw = getattr(self, "_preview_worker", None)
-        if pw is not None and pw.isRunning():
-            pw.wait(8000)  # 等预览推理结束 / wait out the preview inference
         self.closed.emit()
         super().closeEvent(event)

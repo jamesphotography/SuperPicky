@@ -231,30 +231,6 @@ MODELS_TO_DOWNLOAD = [
         "required": True,
         "sha256": "cabe90049795dfc9a370b7934d6dec7f6b9e44a20e573b0ff81b7e205512c872",
     },
-    {
-        # SVDLUT 空间感知调色权重(自动修图) / SVDLUT color weight (auto-enhance)。
-        "resource_id": "color_model",
-        "category": "Enhance",
-        "repo_id": "jamesphotography/SuperPicky-models",
-        "filename": "svdlut.pth",
-        "dest_dir": "models",
-        "packaged_dest_dir": "models",
-        "feature_tags": ["enhance"],
-        "required": False,
-        "sha256": "d4db6c5db125c271c71592c629375da92e4d6c975dbc5b8d637a3c66091bb6b1",
-    },
-    {
-        # SCUNet 盲降噪权重(自动修图) / SCUNet denoise weight (auto-enhance)。
-        "resource_id": "denoise_model",
-        "category": "Enhance",
-        "repo_id": "jamesphotography/SuperPicky-models",
-        "filename": "scunet_color_real.pth",
-        "dest_dir": "models",
-        "packaged_dest_dir": "models",
-        "feature_tags": ["enhance"],
-        "required": False,
-        "sha256": "fa78899ba2caec9d235a900e91d96c689da71c42029230c2028b00f09f809c2e",
-    },
 ]
 
 OPTIONAL_LOCAL_RESOURCES = [
@@ -2164,22 +2140,13 @@ def main():
     os.chdir(project_root)
     logging.info("Working directory set to: %s", project_root)
 
-    # ExtremeSimple: 「enhance」(SVDLUT 调色 + SCUNet 降噪) 已从此打包下载集合剥离。
-    # FULL_FEATURE_SET(core/initialization_manager.py、welcome_onboarding_dialog.py)
-    # 本就不含 "enhance"，运行时从不需要这两个权重；但打包时 build_release_*.py
-    # 会先调这个 main() 把模型下载到本地 models/，再被 .spec 的整目录打包规则
-    # (os.path.join(base_path, 'models'), 'models') 原样带进 Mac/Windows Full 安装包。
-    # 去掉 "enhance" 后打包机器不会再下载 svdlut.pth/scunet_color_real.pth，
-    # 安装包也就不会再带上这约 73MB 的死重。未来要恢复 Enhance 功能时把
-    # "enhance" 加回这个集合即可。
-    # ExtremeSimple: "enhance" (SVDLUT color + SCUNet denoise) is stripped from
-    # this packaging download set. FULL_FEATURE_SET already excludes "enhance",
-    # so runtime never needs these weights; but build_release_*.py calls this
-    # main() to populate the local models/ dir before PyInstaller runs, and the
-    # .spec files' whole-directory bundling rule sweeps whatever is there into
-    # the Mac/Windows Full installers. Dropping "enhance" here stops the build
-    # machine from fetching svdlut.pth/scunet_color_real.pth, so the ~73MB of
-    # dead weight no longer ships. Re-add "enhance" to restore it.
+    # 打包下载集合 / Packaging download set.
+    # build_release_*.py 先调这个 main() 把模型下到本地 models/，.spec 再把整个 models/
+    # 目录原样打进安装包。智能修图（SVDLUT 调色 + SCUNet 降噪）2026-12-16 已彻底放弃，
+    # 代码与两条下载条目都已删除，本集合不再有 "enhance"。
+    # build_release_*.py calls this main() to fill the local models/ dir, and the .spec
+    # bundles that whole directory. Smart enhance (SVDLUT color + SCUNet denoise) was
+    # dropped on 2026-12-16: its code and both download entries are gone.
     plan = resolve_download_plan(
         {"core_detection", "quality", "keypoint", "flight", "birdid"},
         include_optional_local=False,

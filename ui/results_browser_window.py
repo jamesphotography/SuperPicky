@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 from collections import Counter
 from dataclasses import replace
 from datetime import datetime
@@ -27,7 +28,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QMenu, QInputDialog, QLineEdit, QProgressDialog,
     QScrollArea, QFrame
 )
-from PySide6.QtCore import Qt, Signal, Slot, QProcess, QSize, QTimer, QEvent
+from PySide6.QtCore import Qt, Signal, Slot, QProcess, QSize, QTimer, QEvent, QObject
 from PySide6.QtGui import QAction, QKeyEvent, QIcon, QFont, QFontMetrics
 from ui.custom_dialogs import StyledMessageBox, StyledProgressDialog
 from PySide6.QtWidgets import QDialog
@@ -1214,6 +1215,46 @@ def _run_mark_no_bird(
     return moved
 
 
+def _weak_emitter(owner: QObject, signal_name: str) -> Callable[..., None]:
+    """
+    给后台线程用的发信号函数：只通过弱引用找到窗口，不延长窗口的寿命。
+    A signal-emitting callable for worker threads that holds the window only weakly.
+
+    为什么必须这样：后台线程的闭包若直接引用 self，线程结束时（threading.Thread.run 末尾
+    删除 target/args）可能恰好释放掉一个已关闭窗口的最后一个引用，于是窗口及其子控件的
+    Python 包装对象在工作线程里析构。shiboken 会把这次删除推迟到主线程执行，而那时 C++
+    对象可能已被 deleteLater 释放，QWidget 析构访问已释放内存而段错误（2026-12-16 在
+    test_species_reidentify 上稳定复现）。弱引用让窗口只在主线程上被释放。
+    取到对象到发完信号之间仍有极短的强引用窗口，但不再是「线程结束必然丢最后一个引用」。
+
+    If a worker's closure held self, the thread's teardown could drop the last reference to
+    an already-closed window, destroying its wrappers off the main thread; shiboken defers
+    that deletion onto a C++ object deleteLater may already have freed, and ~QWidget
+    segfaults. Holding the window weakly keeps its destruction on the main thread.
+
+    参数 / Args:
+        owner (QObject): 拥有该信号的窗口或控件 / the window or widget owning the signal.
+        signal_name (str): 信号属性名 / attribute name of the signal.
+
+    返回 / Returns:
+        Callable[..., None]: 调用时转发参数并发出信号；窗口已不在则什么也不做。
+        Emits the signal with the given args; a no-op once the owner is gone.
+    """
+    ref = weakref.ref(owner)
+
+    def _emit(*args: object) -> None:
+        obj = ref()
+        if obj is None:
+            return
+        try:
+            getattr(obj, signal_name).emit(*args)
+        except RuntimeError:
+            # C++ 对象已删除（窗口被关闭销毁）/ C++ object already deleted
+            pass
+
+    return _emit
+
+
 def _trigger_species_change(
     dir_path: str,
     photo: dict,
@@ -2320,8 +2361,6 @@ class ResultsBrowserWindow(QMainWindow):
         self._fullscreen.context_menu_requested.connect(self._on_fullscreen_context_menu)
         self._fullscreen.species_edit_requested.connect(self._on_species_edit_requested)
         self._fullscreen.crop_advice_requested.connect(self._on_crop_advice_requested)
-        self._fullscreen.auto_retouch_requested.connect(
-            lambda p: self._open_studio_with_action(p, "enhance"))
         self._fullscreen.burst_sequence_requested.connect(self._open_burst_sequence)
         self._stack.addWidget(self._fullscreen)   # index 1
 
@@ -4130,12 +4169,11 @@ class ResultsBrowserWindow(QMainWindow):
         # Background: move files and update burst group members' DB records.
         # Failures are surfaced; the callback fires on the worker thread, so
         # marshal back to the GUI thread before touching any widget.
-        def _report(failures: list) -> None:
-            # 同上：这里在工作线程里被调用，QTimer.singleShot 不会触发，
-            # 「失败必须让用户看见」因此一直没兑现。改走跨线程信号。
-            # Also called on a worker thread; the timer never fired, so the
-            # promised failure dialog never actually appeared.
-            self.species_change_failed.emit(failures)
+        # 在工作线程里被调用，QTimer.singleShot 不会触发，所以走跨线程信号；
+        # 只弱引用窗口，避免线程结束时在工作线程里释放窗口（见 _weak_emitter）。
+        # Called on a worker thread, so emit a signal; hold the window weakly so
+        # the thread's teardown cannot destroy it off the main thread.
+        _report = _weak_emitter(self, "species_change_failed")
 
         _trigger_species_change(
             base_dir, photo, new_cn, new_en, self._db, db_key, on_failures=_report,
@@ -4341,6 +4379,8 @@ class ResultsBrowserWindow(QMainWindow):
             self._fullscreen.refresh_species_label(current)
 
         db = self._db
+        # 弱引用窗口，见 _weak_emitter / hold the window weakly, see _weak_emitter
+        _refresh = _weak_emitter(self, "bg_refresh_requested")
 
         def _do() -> None:
             try:
@@ -4352,7 +4392,7 @@ class ResultsBrowserWindow(QMainWindow):
                 log_message(f"[mark_no_bird] failed: {e}")
             finally:
                 # 经信号回主线程；QTimer.singleShot 在工作线程里不会触发
-                self.bg_refresh_requested.emit()
+                _refresh()
 
         import threading
         threading.Thread(target=_do, daemon=True).start()
@@ -4676,13 +4716,10 @@ class ResultsBrowserWindow(QMainWindow):
         files = list(files)
         self.species_metadata_progress.emit(0, len(files))
 
-        def _emit(done: int, total: int) -> None:
-            # 写入期间浏览器可能已被关闭销毁，此时发信号会抛 RuntimeError，忽略即可
-            # The browser may be closed mid-write; emitting then raises, ignore it.
-            try:
-                self.species_metadata_progress.emit(done, total)
-            except RuntimeError:
-                pass
+        # 写入期间浏览器可能已被关闭销毁；_weak_emitter 弱引用窗口并吞掉 RuntimeError
+        # The browser may be closed mid-write; _weak_emitter holds it weakly and
+        # swallows the RuntimeError of a deleted C++ object.
+        _emit = _weak_emitter(self, "species_metadata_progress")
 
         def _do() -> None:
             try:
@@ -4909,16 +4946,6 @@ class ResultsBrowserWindow(QMainWindow):
         one-time voluntary consent prompt on first use.
         """
         _open_submission_review(self)
-
-    def _open_studio_with_action(self, photo: dict, action: str):
-        """
-        打开 Crop Studio 后跳到指定功能(大图「手动裁剪」/「自动修图」入口)。
-        复用 _on_crop_advice_requested 打开工作区,再在已持有实例上应用初始动作。
-        """
-        self._on_crop_advice_requested(photo)
-        studio = getattr(self, "_crop_studio", None)
-        if studio is not None:
-            QTimer.singleShot(0, lambda: studio.apply_initial_action(action))
 
     def _on_crop_advice_requested(self, photo: dict):
         """
