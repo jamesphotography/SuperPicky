@@ -101,7 +101,7 @@ def update_gui_settings_from_gps(country_code: str, subnational_code: Optional[s
     把 GPS 定位到的国家/省州同步到设置中心 / Sync the GPS-located region to settings.
 
     国家与省州由 identify_bird 用 ebird_regions.db 边界离线定位，放在 gps_info 里，
-    此处不再重复判定。省州只对中澳美存在，其他国家传 None。
+    此处不再重复判定。省州只对中澳美加存在，其他国家传 None。
 
     The country and subnational unit were located offline by identify_bird from
     the ebird_regions.db boundaries and carried in gps_info; no second lookup.
@@ -147,12 +147,14 @@ def geo_filter_warning(geo_info: Optional[dict]) -> Optional[str]:
     """
     识别结果需要附带的地理过滤告警 / Geo filter warning to attach to a result.
 
-    未过滤一定告警；中澳美照片只落到国家级说明省州层没用上（没有可用省州或候选里
-    没有相近种），也告警；其他国家的国家级本就是最细层级，不告警。
+    未过滤一定告警；带省州名录的国家（地区库决定，目前中澳美加）的照片只落到国家级，
+    说明省州层没用上（没有可用省州或候选里没有相近种），也告警；其他国家的国家级本就是
+    最细层级，不告警。
 
-    Unfiltered always warns; a CN/AU/US photo landing on the country tier means
-    the subnational tier was not used, so it warns too; for other countries the
-    country tier is already the finest level.
+    Unfiltered always warns; a photo from a country with subnational lists (decided
+    by the region DB, currently CN/AU/US/CA) landing on the country tier means the
+    subnational tier was not used, so it warns too; for other countries the country
+    tier is already the finest level.
 
     参数 / Parameters:
         geo_info (Optional[dict]): identify_bird 返回的 geo_info / geo_info from identify_bird.
@@ -160,13 +162,16 @@ def geo_filter_warning(geo_info: Optional[dict]) -> Optional[str]:
     返回 / Returns:
         Optional[str]: 告警文本或 None / Warning text or None.
     """
-    from birdid.geo_filter import TIER_COUNTRY, TIER_NONE, describe_tier
-    from birdid.region_locator import SUBNATIONAL_COUNTRIES
+    from birdid.geo_filter import TIER_COUNTRY, TIER_NONE, describe_tier, get_geo_filter
 
     info = geo_info or {}
     tier = info.get("tier", TIER_NONE)
-    if tier == TIER_NONE or (tier == TIER_COUNTRY and info.get("region_code") in SUBNATIONAL_COUNTRIES):
+    if tier == TIER_NONE:
         return describe_tier(info)
+    if tier == TIER_COUNTRY:
+        geo = get_geo_filter()
+        if geo is not None and geo.has_subnationals(info.get("region_code")):
+            return describe_tier(info)
     return None
 
 
@@ -455,8 +460,8 @@ def recognize_bird():
             'geo_info': result.get('geo_info')
         }
 
-        # 过滤降级警告：未过滤，或中澳美照片只用上国家级
-        # Degradation warning: unfiltered, or a CN/AU/US photo only reached the country tier
+        # 过滤降级警告：未过滤，或中澳美加照片只用上国家级
+        # Degradation warning: unfiltered, or a CN/AU/US/CA photo only reached the country tier
         warning = geo_filter_warning(result.get('geo_info'))
         if warning:
             response['warning'] = warning

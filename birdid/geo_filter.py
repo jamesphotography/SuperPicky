@@ -3,11 +3,11 @@
 eBird 区域候选过滤器 / eBird region candidate filter.
 
 基于 `birdid/data/ebird_regions.db`（eBird 清单派生的模型类别编号）按层产出候选集：
-省州（仅中澳美）→ 国家 → 不过滤。有 GPS 时用 GPS 定位结果，否则用用户手选。
+省州（仅中澳美加）→ 国家 → 不过滤。有 GPS 时用 GPS 定位结果，否则用用户手选。
 取代 4.6 的 GBIF 1° 网格实现（spec docs/specs/2026-09-16-ebird-region-filter-design.md）。
 
 Yields candidate sets from ebird_regions.db in widening tiers: subnational
-(CN/AU/US only), country, unfiltered. GPS location is used when available,
+(CN/AU/US/CA only), country, unfiltered. GPS location is used when available,
 otherwise the user's manual selection. Replaces the 4.6 GBIF 1-degree grid.
 """
 from __future__ import annotations
@@ -131,6 +131,27 @@ class RegionFilter:
         """
         entry = self._regions.get(code)
         return entry[0] if entry else None
+
+    def has_subnationals(self, country: Optional[str]) -> bool:
+        """
+        该国家在库里是否带省州级名录 / Whether the DB has subnational lists for a country.
+
+        哪些国家有省州完全由地区库决定（目前中澳美加），代码里不再写死国家名单，
+        给新国家补省州只需重建数据（#178 加拿大）。
+
+        Which countries have subnational lists is decided by the region DB alone
+        (currently CN/AU/US/CA), so adding a country is a data-only change (#178).
+
+        参数 / Parameters:
+            country (Optional[str]): 国家代码，不区分大小写 / Country code, case-insensitive.
+
+        返回 / Returns:
+            bool: 有至少一个省州区域时为 True / True when at least one subnational region exists.
+        """
+        code = _normalize_code(country)
+        if not code:
+            return False
+        return any(entry[0] == code for entry in self._regions.values())
 
     def display_name(self, code: str, english: bool) -> str:
         """

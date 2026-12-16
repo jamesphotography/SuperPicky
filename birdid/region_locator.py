@@ -9,9 +9,9 @@ GPS → eBird 国家/省州离线定位 / Offline GPS to eBird country/subnation
 定位分五步，严格按此顺序（见 RegionLocator._resolve）：
     a. 国家层严格包含（admin-0）。命中则直接返回该国家，省州用 (a) 内嵌逻辑
        （先包含、找不到再离岸就近）在该国家范围内查一次。
-    b. 全部中澳美省州环严格包含，旁路国家层（admin-1，仅当 a 完全找不到时才查）。
+    b. 全部省州环严格包含，旁路国家层（admin-1，仅当 a 完全找不到时才查）。
     c. 国家层离岸容差就近匹配（仅当 a、b 都找不到时才查）。
-    d. 全部中澳美省州环离岸容差就近匹配（仅当 a、b、c 都找不到时才查）。
+    d. 全部省州环离岸容差就近匹配（仅当 a、b、c 都找不到时才查）。
     e. 以上全部找不到，返回 (None, None)。
 
 之所以把 (b) 放在 (c) 之前：admin-0（50m，国家层）比 admin-1（10m，省州层）分
@@ -32,11 +32,11 @@ RegionLocator._resolve):
     a. Country-level strict containment (admin-0). On a hit, the subnational
        unit is looked up within that same country (containment first, then
        offshore snap as a fallback), and the result is returned immediately.
-    b. Strict containment across every CN/AU/US subnational ring, bypassing
+    b. Strict containment across every subnational ring, bypassing
        the country level (admin-1; only tried when (a) found nothing).
     c. Country-level offshore snap within tolerance (only tried when (a) and
        (b) both found nothing).
-    d. Offshore snap across every CN/AU/US subnational ring (only tried when
+    d. Offshore snap across every subnational ring (only tried when
        (a), (b) and (c) all found nothing).
     e. None of the above matched: return (None, None).
 
@@ -64,8 +64,6 @@ from typing import Dict, List, Optional, Tuple
 
 from birdid.region_geometry import distance_to_ring_km, point_in_ring, unpack_ring
 
-SUBNATIONAL_COUNTRIES = frozenset({"CN", "AU", "US"})
-
 # 200 海里 = 专属经济区宽度；eBird 把离岸观察归入相邻行政区 / 200 nmi, the EEZ width.
 OFFSHORE_TOLERANCE_KM = 370.0
 
@@ -81,7 +79,7 @@ class LocateResult:
 
     属性 / Attributes:
         country: eBird 国家代码，无法定位为 None / Country code or None.
-        subnational: eBird 省州代码，仅中澳美 / Subnational code (CN/AU/US only) or None.
+        subnational: eBird 省州代码，仅中澳美加 / Subnational code (CN/AU/US/CA only) or None.
     """
 
     country: Optional[str]
@@ -190,10 +188,10 @@ class RegionLocator:
         五步定位流程，严格按顺序执行 / Five-step location flow, executed strictly in order.
 
         a. 国家层严格包含；命中则连同该国省州（先包含后离岸就近）一并返回。
-        b. 找不到则旁路国家层，直接在全部中澳美省州环里严格包含查找（分辨率更
+        b. 找不到则旁路国家层，直接在全部省州环里严格包含查找（分辨率更
            高的 admin-1 收录了国家层 admin-0 漏掉的小岛，例如豪勋爵岛）。
         c. 还找不到则退回国家层离岸容差就近匹配，连同该国省州一并返回。
-        d. 依然找不到则在全部中澳美省州环里离岸容差就近匹配。
+        d. 依然找不到则在全部省州环里离岸容差就近匹配。
         e. 全部失败，返回 (None, None)。
 
         "包含"永远先于"就近匹配"尝试：(b) 在 (c) 之前，避免国家层的粗分辨率把
@@ -202,19 +200,19 @@ class RegionLocator:
 
         a. Country-level strict containment; on a hit, its subnational unit
            (containment, then offshore snap) is resolved and returned together.
-        b. If not found, bypass the country level and search all CN/AU/US
+        b. If not found, bypass the country level and search all
            subnational rings directly by strict containment (the higher-
            resolution admin-1 layer includes small islands admin-0 drops,
            e.g. Lord Howe Island).
         c. If still not found, fall back to country-level offshore snap,
            together with that country's subnational unit.
-        d. If still not found, offshore-snap across all CN/AU/US subnational
+        d. If still not found, offshore-snap across all subnational
            rings.
         e. All of the above failed: return (None, None).
 
         Containment is always attempted before snapping: (b) precedes (c) so
         the coarse country layer cannot force a point that truly belongs to a
-        CN/AU/US subnational polygon into a cross-country distance match (or
+        subnational polygon into a cross-country distance match (or
         the wrong country entirely). A point already resolved by strict
         country-level containment at (a) never reaches (b)/(c)/(d), matching
         prior behavior for ordinary land-border points.
@@ -233,8 +231,8 @@ class RegionLocator:
         if country is not None:
             return LocateResult(country, self._subnational_in(country, lat, lon))
 
-        # b. 旁路国家层，全部中澳美省州环严格包含 / (b) Bypass the country level,
-        # strict containment across all CN/AU/US subnational rings.
+        # b. 旁路国家层，全部省州环严格包含 / (b) Bypass the country level,
+        # strict containment across all subnational rings.
         sub = self._containing(self._level1_all, lat, lon)
         if sub is not None:
             return LocateResult(self._parent_of.get(sub), sub)
@@ -244,8 +242,8 @@ class RegionLocator:
         if country is not None:
             return LocateResult(country, self._subnational_in(country, lat, lon))
 
-        # d. 全部中澳美省州环离岸容差就近匹配 / (d) Offshore snap across all
-        # CN/AU/US subnational rings.
+        # d. 全部省州环离岸容差就近匹配 / (d) Offshore snap across all
+        # subnational rings.
         sub = self._nearest_within(self._level1_all, lat, lon)
         if sub is not None:
             return LocateResult(self._parent_of.get(sub), sub)
@@ -259,9 +257,12 @@ class RegionLocator:
         Subnational lookup within a known country: strict containment first,
         then an offshore snap fallback.
 
-        仅中澳美有省州数据；其余国家恒返回 None。
+        只有库里带省州边界的国家（目前中澳美加）才会查到；其余国家恒返回 None。
+        是否有省州完全由库内数据决定，不在代码里写死国家名单（#178 加拿大即只改数据）。
 
-        Only CN/AU/US have subnational data; every other country returns None.
+        Only countries with subnational rings in the DB (currently CN/AU/US/CA) can
+        match; every other country returns None. The DB alone decides which countries
+        have subnational data, so adding a country (#178: Canada) is a data-only change.
 
         参数 / Parameters:
             country (str): 已确定的国家代码 / The already-resolved country code.
@@ -271,9 +272,9 @@ class RegionLocator:
         返回 / Returns:
             Optional[str]: 省州代码或 None / Subnational code or None.
         """
-        if country not in SUBNATIONAL_COUNTRIES:
-            return None
         rings = self._groups.get((1, country), [])
+        if not rings:
+            return None
         sub = self._containing(rings, lat, lon)
         if sub is not None:
             return sub

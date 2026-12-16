@@ -1435,9 +1435,9 @@ class BirdIDDockWidget(QDockWidget):
         self.region_combo.clear()
         self.region_combo.addItem(self.i18n.t("birdid.region_entire_country"), None)
 
-        # 仅 AU/US/CN 显示州/省级区域行
-        # Only AU / US / CN show the state/province region row
-        _STATE_COUNTRIES = {"AU", "US", "CN"}
+        # 有省州数据的国家才显示省州行；名单由地区库决定，不写死（#178 加拿大）
+        # Show the state/province row only for countries the region DB has
+        # subnational data for; the DB decides, not a hard-coded list (#178).
         is_english = self.i18n.current_lang.startswith("en")
 
         show_region = False
@@ -1452,7 +1452,7 @@ class BirdIDDockWidget(QDockWidget):
                             else:
                                 r_name = region.get("name_cn") or region.get("name", r_code)
                             self.region_combo.addItem(r_name, r_code)
-                        show_region = country_code in _STATE_COUNTRIES
+                        show_region = self.region_combo.count() > 1
                     break
 
         if hasattr(self, "_region_row"):

@@ -2,14 +2,14 @@
 """
 构建 birdid/data/ebird_regions.db / Build birdid/data/ebird_regions.db.
 
-从 eBird API 拉全球国家级与中澳美省州级物种清单，映射为模型类别编号，
+从 eBird API 拉全球国家级与中澳美加省州级物种清单，映射为模型类别编号，
 连同 Natural Earth 行政区边界写入 SQLite。产物只含模型类别编号，不含 eBird
 原始代码（eBird API 条款禁止以原始格式再分发，spec §2.3）。
 
 用法 / Usage:
     EBIRD_API_KEY=... python3 -m scripts_dev.build_ebird_regions [--refresh]
 
-Fetches national lists worldwide and subnational lists for CN/AU/US from the
+Fetches national lists worldwide and subnational lists for CN/AU/US/CA from the
 eBird API, maps them to model class ids, and writes them with Natural Earth
 boundaries into SQLite. Only class ids are stored, never raw eBird codes.
 """
@@ -104,6 +104,21 @@ UNMAPPABLE_REGIONS: Dict[str, str] = {
 SUBNATIONAL_ZH_OVERRIDES: Dict[str, str] = {
     "US-NE": "内布拉斯加州",
     "US-WV": "西弗吉尼亚州",
+    # 加拿大（#178）：Natural Earth 有的带「省」有的不带，统一为 10 省 + 3 地区的规范译名
+    # Canada (#178): Natural Earth is inconsistent about the 省 suffix; use standard names.
+    "CA-AB": "阿尔伯塔省",
+    "CA-BC": "不列颠哥伦比亚省",
+    "CA-MB": "马尼托巴省",
+    "CA-NB": "新不伦瑞克省",
+    "CA-NL": "纽芬兰与拉布拉多省",
+    "CA-NS": "新斯科舍省",
+    "CA-ON": "安大略省",
+    "CA-PE": "爱德华王子岛省",
+    "CA-QC": "魁北克省",
+    "CA-SK": "萨斯喀彻温省",
+    "CA-NT": "西北地区",
+    "CA-NU": "努纳武特地区",
+    "CA-YT": "育空地区",
 }
 
 SCHEMA = """

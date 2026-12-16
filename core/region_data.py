@@ -56,12 +56,12 @@ def _get_birdid_data_path(relative_path: str) -> str:
 
 def load_regions_data() -> dict[str, Any]:
     """
-    从 `birdid/data/ebird_regions.db` 生成国家与中澳美省州列表。
+    从 `birdid/data/ebird_regions.db` 生成国家与中澳美加省州列表。
 
     国家与省州都来自 eBird 区域清单（与过滤用的是同一份数据），列表中出现的每个区域
     都保证有候选物种；只有中国、澳洲、美国带省州。
 
-    Build the country list, with subnational units for CN/AU/US, from
+    Build the country list, with subnational units for CN/AU/US/CA, from
     ebird_regions.db. Both come from the same eBird region lists the filter
     uses, so every listed region has candidate species.
 

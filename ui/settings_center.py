@@ -1195,9 +1195,9 @@ class SettingsCenter(QDialog):
         region_row.addWidget(region_label)
         region_row.addWidget(self._bid_region, 1)
         lay.addLayout(region_row)
-        # 地区行整体受 _populate_bid_regions 控制：只有中澳美有省州清单，
+        # 地区行整体受 _populate_bid_regions 控制：只有中澳美加有省州清单，
         # 其他国家隐藏该行。
-        # The whole row is toggled by _populate_bid_regions: only CN/AU/US have
+        # The whole row is toggled by _populate_bid_regions: only CN/AU/US/CA have
         # subnational lists; the row hides for every other country.
         self._bid_region_label = region_label
 

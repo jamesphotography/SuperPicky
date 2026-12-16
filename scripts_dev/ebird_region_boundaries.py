@@ -3,11 +3,11 @@
 Natural Earth 行政区边界 → ebird_regions.db 边界行 / Natural Earth boundaries to DB rows.
 
 国家级用 ne_50m_admin_0_countries（海外领地改取 ne_10m_admin_0_map_units，见下方
-TERRITORY_UNITS 说明），中澳美省州级用 ne_10m_admin_1_states_provinces（均为公有领域）。
+TERRITORY_UNITS 说明），中澳美加省州级用 ne_10m_admin_1_states_provinces（均为公有领域）。
 代码统一转换为 eBird 区域代码，运行时只认 eBird 代码。
 
 Countries come from ne_50m_admin_0_countries (overseas territories from
-ne_10m_admin_0_map_units instead, see TERRITORY_UNITS) and CN/AU/US subnational
+ne_10m_admin_0_map_units instead, see TERRITORY_UNITS) and CN/AU/US/CA subnational
 units from ne_10m_admin_1_states_provinces (all public domain). All codes are
 converted to eBird region codes; the runtime only ever sees eBird codes.
 """
@@ -18,7 +18,7 @@ from typing import Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 from birdid.region_geometry import SCALE, pack_ring, quantize_ring, ring_bbox
 
-SUBNATIONAL_COUNTRIES: Tuple[str, ...] = ("CN", "AU", "US")
+SUBNATIONAL_COUNTRIES: Tuple[str, ...] = ("CN", "AU", "US", "CA")
 
 # Natural Earth 用 ISO 3166-2 字母码，eBird 沿用 GB/T 2260 数字码（2026-09-16 用 API 实测）
 # Natural Earth uses ISO 3166-2 letter codes; eBird keeps GB/T 2260 numeric codes.
@@ -260,7 +260,7 @@ def admin1_rings(
     features: List[dict], valid_codes: Set[str]
 ) -> Tuple[List[RingRow], Dict[str, str], List[str]]:
     """
-    提取中澳美省州边界 / Extract CN/AU/US subnational boundaries.
+    提取中澳美加省州边界 / Extract CN/AU/US/CA subnational boundaries.
 
     同一 eBird 代码下可能有多个 Natural Earth 要素（州本体+附属小岛，如
     AU-NSW 还带出豪勋爵岛）；中文名取其中量化外环面积（`_outer_area`）
