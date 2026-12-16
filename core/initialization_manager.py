@@ -79,6 +79,24 @@ from scripts.download_models import (
 logging.basicConfig(level=logging.INFO)
 
 
+def inference_runtime_module() -> str:
+    """
+    返回本平台推理所依赖、用来判断「运行环境是否就绪」的模块名。
+    Return the module this platform's inference depends on, used to tell whether the runtime is ready.
+
+    SuperPicky 5 起 macOS 五个模型全部走 ONNX Runtime，包里没有 torch；若仍按 torch 判断，
+    打包版会被判为「运行环境缺失」而落进首次初始化流程（2026-12-17 本地打包实测）。
+    Windows 仍走 torch，到 DirectML 阶段再改。
+    Since SuperPicky 5 macOS runs all five models on ONNX Runtime and ships no torch; probing
+    torch would make the packaged app think its runtime is missing and enter first-run setup.
+    Windows still uses torch until the DirectML stage.
+
+    返回 / Returns:
+        str: "onnxruntime"（macOS）或 "torch"（其他平台）/ "onnxruntime" on macOS, else "torch".
+    """
+    return "onnxruntime" if sys.platform == "darwin" else "torch"
+
+
 def _subprocess_no_window_kwargs() -> dict[str, int]:
     """
     返回 Windows 子进程隐藏控制台窗口所需的参数。
@@ -1872,19 +1890,30 @@ class InitializationManager(QObject):
 
     def _verify_runtime_import(self, runtime_variant: str) -> None:
         try:
+            runtime_module = inference_runtime_module()
             if self._uses_bundled_runtime():
-                torch_module = importlib.import_module("torch")
-                torch_version = getattr(torch_module, "__version__", "unknown")
+                module = importlib.import_module(runtime_module)
+                module_version = getattr(module, "__version__", "unknown")
                 self._emit_item_status(
                     "runtime",
                     "done",
-                    f"Bundled Torch import OK: {torch_version} ({runtime_variant})",
+                    f"Bundled {runtime_module} import OK: {module_version} ({runtime_variant})",
                 )
                 return
             importlib.invalidate_caches()
             self._inject_runtime_site_packages()
             self._verify_packaged_runtime_stdlib_imports()
             runtime_python = self._runtime_python_executable()
+            if runtime_module != "torch":
+                # ONNX Runtime 没有 torch 的 CUDA 变体之分，导入成功即可 / no CUDA variants to validate
+                importlib.invalidate_caches()
+                module = importlib.import_module(runtime_module)
+                self._emit_item_status(
+                    "runtime",
+                    "done",
+                    f"{runtime_module} import OK: {getattr(module, '__version__', 'unknown')} ({runtime_variant})",
+                )
+                return
             if runtime_python.exists():
                 result = subprocess.run(
                     [
@@ -1999,13 +2028,14 @@ class InitializationManager(QObject):
     def _runtime_import_ok(self) -> bool:
         try:
             self._verify_packaged_runtime_stdlib_imports()
+            runtime_module = inference_runtime_module()
             if self._uses_bundled_runtime():
                 importlib.invalidate_caches()
-                importlib.import_module("torch")
+                importlib.import_module(runtime_module)
                 return True
             self._inject_runtime_site_packages()
             importlib.invalidate_caches()
-            importlib.import_module("torch")
+            importlib.import_module(runtime_module)
             return True
         except Exception:
             return False
@@ -2062,13 +2092,15 @@ class InitializationManager(QObject):
                     logging.warning("清理 pip 缓存失败: %s (%s)", candidate, exc)
 
     def _has_runtime_available(self) -> bool:
+        """推理运行环境是否可用（模块名见 inference_runtime_module）/ Whether the inference runtime is present."""
+        runtime_module = inference_runtime_module()
         if self._uses_bundled_runtime():
             importlib.invalidate_caches()
-            return importlib.util.find_spec("torch") is not None
-        if importlib.util.find_spec("torch") is not None:
+            return importlib.util.find_spec(runtime_module) is not None
+        if importlib.util.find_spec(runtime_module) is not None:
             return True
         self._inject_runtime_site_packages()
-        return importlib.util.find_spec("torch") is not None
+        return importlib.util.find_spec(runtime_module) is not None
 
     def _resources_available(self, selected_features: Optional[Iterable[str]]) -> bool:
         features = self._normalize_features(selected_features)

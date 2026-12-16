@@ -104,6 +104,13 @@ a = Analysis(
         'core.onnx_runtime',
         'core.yolo_onnx',
         'topiq_paths',
+        # 运行环境自检（initialization_manager._verify_packaged_runtime_stdlib_imports）要求的标准库；
+        # 原先随 torch 间接打入，去掉 torch 后须显式列出，否则「导入=False」。
+        # Stdlib modules the runtime self-check requires; torch used to pull them in indirectly.
+        'html.parser',
+        '_markupbase',
+        'logging.config',
+        'logging.handlers',
         'PIL',
         'cv2',
         'numpy',
