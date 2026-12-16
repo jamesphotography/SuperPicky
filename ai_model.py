@@ -343,7 +343,7 @@ def detect_and_draw_birds(
         except Exception:
             pass
         try:
-            det = run_yolo(model, image, device='cpu')
+            det = run_yolo(model, image, force_cpu=True)
         except Exception as cpu_error:
             log_message(t("ai.ai_inference_failed", error=cpu_error), dir)
             # 返回"无鸟"结果（V3.1）

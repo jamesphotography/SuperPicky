@@ -127,6 +127,16 @@ def collect_system_info() -> dict:
     except ImportError:
         info['ai_device'] = 'CPU (torch not loaded)'
 
+    # SuperPicky 5：模型走 ONNX Runtime 时以它为准（不装 torch 时上面只能得出 CPU）
+    # SuperPicky 5: when models run on ONNX Runtime, report that (without torch the above says CPU)
+    try:
+        from core.onnx_runtime import inference_backend_label
+        onnx_label = inference_backend_label()
+        if onnx_label:
+            info['ai_device'] = onnx_label
+    except Exception:
+        pass
+
     return info
 
 

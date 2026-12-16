@@ -122,6 +122,9 @@ def test_run_yolo_adapts_ultralytics_style_models():
     det = yo.run_yolo(model, np.zeros((8, 8, 3), np.uint8), imgsz=1024, conf=0.05, classes=(14,), device="mps")
     assert seen == {"imgsz": 1024, "conf": 0.05, "verbose": False, "classes": [14], "device": "mps"}
     assert det.xyxy.tolist() == [[1, 2, 3, 4]] and det.cls.tolist() == [14] and det.masks.shape == (1, 4, 4)
+    seen.clear()
+    yo.run_yolo(model, np.zeros((8, 8, 3), np.uint8), device="mps", force_cpu=True)
+    assert seen["device"] == "cpu"  # 出错重试：强制 CPU 覆盖设备 / retry: force_cpu overrides the device
     empty = yo.run_yolo(lambda img, **k: [SimpleNamespace(boxes=None)], np.zeros((8, 8, 3), np.uint8))
     assert len(empty) == 0 and empty.masks is None
 
@@ -151,7 +154,7 @@ def test_onnx_matches_ultralytics_on_photo(imgsz, conf):
 
     img = preprocess_image(PHOTO)
     ref = yo.run_yolo(ultralytics.YOLO(PT), img, imgsz=imgsz, conf=conf, device="cpu")
-    got = yo.OnnxYolo(ONNX).detect(img, imgsz=imgsz, conf=conf, device="cpu")
+    got = yo.OnnxYolo(ONNX).detect(img, imgsz=imgsz, conf=conf, force_cpu=True)
     assert len(ref) == len(got) > 0
     assert np.array_equal(ref.cls, got.cls)
     for a, b, ma, mb in zip(ref.xyxy, got.xyxy, ref.masks, got.masks):
@@ -163,3 +166,25 @@ def test_onnx_matches_ultralytics_on_photo(imgsz, conf):
         mi = np.logical_and(ma > 0, mb > 0).sum() / max(1, np.logical_or(ma > 0, mb > 0).sum())
         assert mi > 0.99
     np.testing.assert_allclose(ref.conf, got.conf, atol=1e-3)
+
+
+def test_onnx_ignores_device_and_obeys_force_cpu(monkeypatch):
+    """ONNX：device="cpu"（没装 torch 时 get_best_device 的返回）不会让它改用 CPU；force_cpu 才会 /
+    ONNX: device="cpu" (what get_best_device says without torch) does not force CPU; force_cpu does."""
+    calls = []
+    det = yo.OnnxYolo.__new__(yo.OnnxYolo)
+
+    class _Sess:
+        def get_inputs(self):
+            return [SimpleNamespace(name="images")]
+
+        def run(self, _names, feeds):
+            h, w = feeds["images"].shape[2:]
+            return np.zeros((1, 116, 10), np.float32), np.zeros((1, 32, h // 4, w // 4), np.float32)
+
+    monkeypatch.setattr(det, "_session_for", lambda hw, cpu_only: calls.append(cpu_only) or _Sess(), raising=False)
+    img = np.zeros((682, 1024, 3), np.uint8)
+    yo.run_yolo(det, img, device="cpu")
+    yo.run_yolo(det, img, force_cpu=True)
+    assert calls == [False, True]
+

@@ -13,8 +13,8 @@ import sys
 
 import pytest
 
-import topiq_model
-from topiq_model import TOPIQ_WEIGHT_NAMES, get_topiq_weight_path
+import topiq_paths
+from topiq_paths import TOPIQ_WEIGHT_NAMES, get_topiq_weight_path
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FP16, FP32 = TOPIQ_WEIGHT_NAMES
@@ -33,7 +33,7 @@ def _isolate(tmp_path, monkeypatch, names):
     models.mkdir()
     for n in names:
         (models / n).write_bytes(b"x")
-    monkeypatch.setattr(topiq_model, "__file__", str(tmp_path / "topiq_model.py"))
+    monkeypatch.setattr(topiq_paths, "__file__", str(tmp_path / "topiq_paths.py"))
     monkeypatch.setattr(sys, "path", [str(tmp_path)])
     monkeypatch.setattr(sys, "executable", str(tmp_path / "bin" / "python"))
     monkeypatch.delattr(sys, "_MEIPASS", raising=False)

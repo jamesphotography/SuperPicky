@@ -239,7 +239,7 @@ class OnnxYolo:
         self._lock = threading.Lock()
 
     def detect(self, image_bgr: np.ndarray, imgsz: int = 640, conf: float = DEFAULT_CONF,
-               classes: Optional[Sequence[int]] = None, device: Optional[str] = None) -> Detections:
+               classes: Optional[Sequence[int]] = None, force_cpu: bool = False) -> Detections:
         """
         检测一张图 / Detect one image.
 
@@ -248,14 +248,14 @@ class OnnxYolo:
             imgsz (int): 推理边长 / Inference size.
             conf (float): 置信度阈值 / Confidence threshold.
             classes (Optional[Sequence[int]]): 只保留这些类别 / Keep only these classes.
-            device (Optional[str]): "cpu" 强制 CPU 会话（加速后端推理出错后的重试用）/ "cpu" forces a CPU session.
+            force_cpu (bool): 强制用 CPU 会话（加速后端推理出错后的重试用）/ Force a CPU session (retry path).
 
         返回 / Returns:
             Detections
         """
         x = preprocess(image_bgr, imgsz)
         input_hw = (int(x.shape[2]), int(x.shape[3]))
-        session = self._session_for(input_hw, cpu_only=(device == "cpu"))
+        session = self._session_for(input_hw, cpu_only=force_cpu)
         output0, protos = session.run(None, {session.get_inputs()[0].name: x})
         return postprocess(output0, protos, input_hw, image_bgr.shape[:2], conf_thres=conf, classes=classes)
 
@@ -346,7 +346,8 @@ def _to_numpy(value) -> np.ndarray:
 
 
 def run_yolo(model, image_bgr: np.ndarray, imgsz: int = 640, conf: float = DEFAULT_CONF,
-             classes: Optional[Sequence[int]] = None, device: Optional[str] = None) -> Detections:
+             classes: Optional[Sequence[int]] = None, device: Optional[str] = None,
+             force_cpu: bool = False) -> Detections:
     """
     跑一次 YOLO，统一返回 Detections（numpy）。OnnxYolo 直接推理；其他模型（ultralytics YOLO，或测试里的
     同接口替身）按 ultralytics 的调用方式跑，再把 results[0] 的 boxes / masks 转成 numpy。
@@ -359,17 +360,23 @@ def run_yolo(model, image_bgr: np.ndarray, imgsz: int = 640, conf: float = DEFAU
         imgsz (int): 推理边长，默认 640（与 ultralytics 对 yolo11 的默认一致）/ Inference size (640 default).
         conf (float): 置信度阈值，默认 0.25（同 ultralytics）/ Confidence threshold (0.25 default).
         classes (Optional[Sequence[int]]): 只保留这些类别 / Keep only these classes.
-        device (Optional[str]): 推理设备；ONNX 下只有 "cpu" 有意义（强制 CPU）/ Device; only "cpu" matters for ONNX.
+        device (Optional[str]): ultralytics 的推理设备（"mps"/"cuda"/"cpu"）；ONNX 忽略它——没装 torch 时
+            get_best_device() 总是报 "cpu"，不能拿它决定 ONNX 用不用 CPU /
+            ultralytics device; ignored by ONNX (without torch get_best_device() always says "cpu").
+        force_cpu (bool): 强制 CPU：ONNX 改用 CPU 会话，ultralytics 改用 device="cpu"（出错重试用）/
+            Force CPU: a CPU session for ONNX, device="cpu" for ultralytics (retry after errors).
 
     返回 / Returns:
         Detections
     """
     if isinstance(model, OnnxYolo):
-        return model.detect(image_bgr, imgsz=imgsz, conf=conf, classes=classes, device=device)
+        return model.detect(image_bgr, imgsz=imgsz, conf=conf, classes=classes, force_cpu=force_cpu)
     kwargs = {"imgsz": imgsz, "conf": conf, "verbose": False}
     if classes is not None:
         kwargs["classes"] = list(classes)
-    if device is not None:
+    if force_cpu:
+        kwargs["device"] = "cpu"
+    elif device is not None:
         kwargs["device"] = device
     results = model(image_bgr, **kwargs)
     r = results[0]

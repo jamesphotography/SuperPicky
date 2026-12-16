@@ -2694,8 +2694,14 @@ class PhotoProcessor:
         _YOLO_MPS_RELOAD_INTERVAL = 300
 
         def _reload_yolo_if_mps():
-            """在 yolo_infer_lock 保护下重载 YOLO，完整释放旧模型的 MPS 状态。"""
+            """在 yolo_infer_lock 保护下重载 YOLO，完整释放旧模型的 MPS 状态。
+            只针对 PyTorch MPS 的显存累积问题；YOLO 走 ONNX Runtime 时不重载（重建会话白花时间）。
+            Reload YOLO under yolo_infer_lock to drop accumulated MPS state. PyTorch-MPS only;
+            skipped when YOLO runs on ONNX Runtime (rebuilding sessions would only waste time)."""
             if not mps_available:
+                return
+            from core.yolo_onnx import OnnxYolo  # noqa: PLC0415
+            if isinstance(_yolo_model_box[0], OnnxYolo):
                 return
             with yolo_infer_lock:
                 old_model = _yolo_model_box[0]

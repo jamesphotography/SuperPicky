@@ -15,6 +15,7 @@ import pytest
 from PIL import Image
 
 import topiq_model
+import topiq_paths
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOPIQ_ONNX = os.path.join(REPO, "models", topiq_model.TOPIQ_ONNX_NAME)
@@ -23,11 +24,11 @@ TOPIQ_ONNX = os.path.join(REPO, "models", topiq_model.TOPIQ_ONNX_NAME)
 def test_onnx_path_found_and_absent(tmp_path, monkeypatch):
     """找得到返回路径，找不到返回 None（不抛错，交给调用方走 PyTorch）/
     Returns the path when present and None (no exception) when absent."""
-    monkeypatch.setattr(topiq_model, "_model_search_paths", lambda names: [str(tmp_path / n) for n in names])
-    assert topiq_model.get_topiq_onnx_path() is None
+    monkeypatch.setattr(topiq_paths, "_model_search_paths", lambda names: [str(tmp_path / n) for n in names])
+    assert topiq_paths.get_topiq_onnx_path() is None
     target = tmp_path / topiq_model.TOPIQ_ONNX_NAME
     target.write_bytes(b"x")
-    assert topiq_model.get_topiq_onnx_path() == str(target)
+    assert topiq_paths.get_topiq_onnx_path() == str(target)
 
 
 def test_explicit_avgpool_pads_patch():

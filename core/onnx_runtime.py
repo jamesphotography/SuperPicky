@@ -117,6 +117,31 @@ def pil_to_normalized(image, size: int) -> np.ndarray:
     return np.ascontiguousarray(x.transpose(2, 0, 1)[None], dtype=np.float32)
 
 
+def inference_backend_label() -> Optional[str]:
+    """
+    给日志 / 系统信息看的推理后端名，如 "ONNX Runtime (CoreML)"；不走 ONNX（被关掉或没装 onnxruntime）时返回 None，
+    调用方再按 PyTorch 设备显示。没装 torch 时 get_best_device() 一律报 cpu，不能拿它当实际后端。
+    Backend label for logs and system info, e.g. "ONNX Runtime (CoreML)"; None when ONNX is off or
+    onnxruntime is missing (callers then show the PyTorch device). Without torch, get_best_device()
+    always says cpu, so it is not the real backend.
+
+    返回 / Returns:
+        Optional[str]
+    """
+    if not onnx_enabled():
+        return None
+    try:
+        import onnxruntime as ort  # noqa: PLC0415
+    except ImportError:
+        return None
+    available = set(ort.get_available_providers())
+    if sys.platform == "darwin" and "CoreMLExecutionProvider" in available:
+        return "ONNX Runtime (CoreML)"
+    if "DmlExecutionProvider" in available:
+        return "ONNX Runtime (DirectML)"
+    return "ONNX Runtime (CPU)"
+
+
 def coreml_compute_units() -> str:
     """
     CoreML 计算单元：默认 CPUAndGPU；环境变量可改，非法值忽略。
@@ -246,6 +271,40 @@ def _session_options(providers: Sequence[ProviderSpec]):
     return so
 
 
+# ORT 全局日志只报错误；设一次即可 / ORT default logger: errors only, set once.
+_ORT_LOG_QUIETED = False
+
+
+def _quiet_ort_logs(ort: "object") -> None:
+    """
+    把 ONNX Runtime 全局默认日志器调到只显示错误（severity 3）。
+    Lower ONNX Runtime's default logger to errors only (severity 3).
+
+    CoreML 后端每次建会话都会打一行 [W:onnxruntime:...] GetCapability，说明有几个算子交给
+    CPU 执行。这属于正常的拆分，速度与精度测试都已包含它，但用户看到 W 容易以为出错、
+    反馈时还会把它当线索。这行来自全局默认日志器（日志 id 为空），只设单个会话的
+    log_severity_level 压不住，必须用 set_default_logger_severity。
+    实际用了哪个后端、是否回退 CPU，仍由本模块按组件名打印的日志说明，不受影响。
+
+    Every CoreML session prints a [W:onnxruntime:...] GetCapability line saying a few
+    nodes run on CPU. That partitioning is normal and already part of the measured speed
+    and accuracy, but users read "W" as an error. It comes from the default logger (empty
+    logger id), so a per-session level cannot silence it. Our own per-component provider
+    and CPU-fallback lines are unaffected.
+
+    参数 / Parameters:
+        ort: 已导入的 onnxruntime 模块 / the imported onnxruntime module.
+    """
+    global _ORT_LOG_QUIETED
+    if _ORT_LOG_QUIETED:
+        return
+    try:
+        ort.set_default_logger_severity(3)
+    except Exception:  # noqa: BLE001 — 调日志级别失败不影响推理 / never block inference
+        pass
+    _ORT_LOG_QUIETED = True
+
+
 def fix_dimensions(model_path: str, dims: Dict[str, int]) -> bytes:
     """
     把动态维度模型按给定尺寸「固化」：维度定死后做一遍 ORT 基础优化（常量折叠等），返回序列化后的模型。
@@ -264,6 +323,7 @@ def fix_dimensions(model_path: str, dims: Dict[str, int]) -> bytes:
     """
     import onnxruntime as ort  # noqa: PLC0415
 
+    _quiet_ort_logs(ort)
     so = ort.SessionOptions()
     for name, size in dims.items():
         so.add_free_dimension_override_by_name(name, int(size))
@@ -301,6 +361,7 @@ def create_session(model_path: str, component: str, warmup_input: Optional[np.nd
     """
     import onnxruntime as ort  # noqa: PLC0415
 
+    _quiet_ort_logs(ort)
     if not os.path.isfile(model_path):
         raise FileNotFoundError(f"{component}: 缺少 ONNX 模型 / missing ONNX model: {model_path}")
 

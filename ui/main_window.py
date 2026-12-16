@@ -6077,8 +6077,11 @@ class SuperPickyMainWindow(QMainWindow):
             try:
                 from config import get_best_device
                 from iqa_scorer import get_iqa_scorer
+                from core.onnx_runtime import inference_backend_label
                 device = get_best_device()
-                self.log_signal.emit(self.i18n.t("preload.iqa_loading", device=device.type), "info")
+                # 走 ONNX 时显示实际后端（没装 torch 时 device 总是 cpu）/ real backend on the ONNX path
+                self.log_signal.emit(self.i18n.t("preload.iqa_loading",
+                                                 device=inference_backend_label() or device.type), "info")
                 # 真正加载 TOPIQ 权重(而非仅创建评分器对象),使其在启动时即就绪,
                 # 之后裁剪建议/选鸟复用同一已热实例,不再触发现加载。
                 # Actually load the TOPIQ weights now (not just create the scorer object),
