@@ -1,7 +1,7 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-13（收口：`feat/ui-type-scale` 含界面字号/面板开关/专注模式、macOS 直连相机导入、显示丝滑度优化、clippy 清理，准备合并回 `main`）
+> 最后更新：2026-12-16（全面审核；修复第一批 2 项、第二批 5 项、第三批 3 项，未提交待用户试用）
 
 ---
 
@@ -20,6 +20,32 @@ M1（布局、XMP、单张、胶片条、对比、多选、目录树）、M2（�
 **git**：已推送到 https://github.com/jamesphotography/birdsville（public，AGPL-3.0）。
 
 ---
+
+## 审核修复（2026-12-16，未提交，待用户试用）
+
+- **导卡「可格式化」误判**（`ingest.rs`）：原判定只要有一个文件校验过就显示「已校验，可以格式化」，默认不校验视频时，照片+视频卡也会亮绿盾。新增 `IngestReport.unverified_files`（复制了但没读回的文件数），大于 0 就不算可格式化；`IngestDialog` 改显示黄色「已复制，但有 N 个文件未读回校验…暂不要格式化」。旧 e2e 测试原来把这个误判当成正确行为，已改。「全部已存在而跳过」仍按大小+修改时间（±2 s）判定为可格式化，未改。
+- **exiftool 参数注入**（`focus.rs`）：对焦点读取把路径原样写进 `-stay_open` 参数流，文件名带换行就能注入参数（已用测试复现：能改写旁边的原片）。`argfile_line()` 拒绝含 CR/LF、非 UTF-8、非绝对路径的文件；每次查询 15 s 超时，超时杀掉 exiftool 并缓存为无对焦点（原来 exiftool 卡住会一直占着锁）；单次回复限 1 MB。
+- **第二批（同日）**：
+  - 跨盘移动照片（`fileops.rs` `move_bundle_via_copy`）：改为先写隐藏临时文件、读回比对 xxh3（不走缓存）、确认目标仍空才改名，全部成功才删源；任何一步失败删副本、保留原片。
+  - 文件夹移到废纸篓 / 永久删除：后端 `guard_deletable_folder` 拒绝系统目录（`/System`、`/Library`、`/usr`…）、`/`、`/Users`、`/Volumes`、家目录及其标准子目录（Pictures、Desktop…）、卷根（与上级不同设备）、符号链接、含 `..` 的路径；按真实路径（解析上级符号链接）再判一次。
+  - 批量改名 / 撤销：第二阶段改用 `rename_noreplace`（macOS `renamex_np(RENAME_EXCL)`、Linux `renameat2(RENAME_NOREPLACE)`，不支持时先检查再改名），目标已存在就整批回滚。
+  - 对焦距离筛选（`filter_index.rs`）：拆出 `focus_distances_chunk`，不看 exiftool 退出码（一张出错它就返回 1），照常解析输出。
+  - SuperPicky / 美学数据库：`SuperPickyFolder` / `AestheticsFolder` 新增 `unreadable`（存在但读不了的库）；前端单独一条提示（`dbNotice`，不带「打开文件夹失败」前缀），换文件夹时清掉。已截图验证（损坏的 report.db）。
+- **第三批（同日）**：
+  - 主错误条不再统一加「打开文件夹失败」前缀：`error` 存完整文案，调用方各写各的（`error.openFailed` / `marksLoadFailed` / `openExternalFailed` / `rotateFailed` / `renameUndoFailed`，用 `i18n.t` 免得窄依赖的回调拿到旧语言）。
+  - 新模块 `replace.rs` 的 `replace_file()` 取代 `marks.rs`、`meta_editor.rs`、`ingest_meta.rs` 三套「临时文件再替换」：临时文件 `create_new`，替换后保留权限和（macOS）扩展属性与 ACL（Finder 标签、颜色），可选保留修改时间（改标记时不保留，让 Lightroom 发现变化；元数据编辑和导卡写 JPEG 时保留，跟以前一样）。
+  - `meta_apply_xmp` 改成每个文件单独拿写锁，长批量不再挡住期间的打分（每次写都重新去磁盘找 sidecar，不丢中途新建的）。
+- 审核剩余待办（未修）：没有装 ESLint；`App.tsx` 过大（3100+ 行）；`csp: null`；约 207 个可能无用的翻译键；「全部已存在而跳过」时导卡仍判定可格式化（只按大小和修改时间）；鸟类统计、接片、相机直连的 `unsafe` 未逐行审。
+
+## 发布流程：mac 改在 CI 签名公证（2026-12-16，未提交，待设 secrets 后试跑）
+
+- `.github/workflows/release.yml` 重写：打 `v*.*.*` tag 时 mac + Windows 都在 CI 打包，不再在本地签 mac 包。
+  - plan：tag 必须和 `tauri.conf.json` 版本一致（`-rc` 后缀忽略），否则直接失败。
+  - mac：证书导入临时钥匙串 → `tauri build`（设 `APPLE_SIGNING_IDENTITY` + `APPLE_ID/PASSWORD/TEAM_ID`，Tauri 签 app、开 hardened runtime、公证并装订）→ DMG 再签名 + `notarytool` 公证 + 装订（和本地 v0.3.0 的 DMG 一样）→ `codesign --verify`、`spctl` 检查 app 和 DMG。tag 构建缺 secrets 时直接失败，不会发出未签名的 DMG；手动运行缺 secrets 时打未签名包并给警告。
+  - 两个平台都成功后，`release` job 才建 Draft Release 并上传安装包（重跑会覆盖），不再用 `tauri-action`。
+  - Windows 仍未做代码签名（SmartScreen 首次运行会提示）。
+- 需要在 Birdsville 仓库设 5 个 secrets（和 SuperPicky 同名，值读不出来，不能跨仓库复制）：`MACOS_CERTIFICATE`（Developer ID Application 证书加私钥的 .p12，base64）、`MACOS_CERTIFICATE_PWD`、`APPLE_ID`、`APPLE_APP_PASSWORD`、`MACOS_TEAM_ID`。
+- CI 里 macOS 偶尔失败是 GitHub 的 macOS ARM 机器排不上队（"job was not acquired"），重跑即可，不是代码问题。
 
 ## 界面字号 / 颜色 / 图标整理（分支 `feat/ui-type-scale`，已提交）
 

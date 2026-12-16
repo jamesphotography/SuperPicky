@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       platform:
-        description: "Which platform(s) to build (manual runs only; tag pushes build Windows only)"
+        description: "Which platform(s) to build (manual runs only; tag pushes build both)"
         type: choice
         default: all
         required: false
@@ -23,29 +23,45 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   # A job-level `if` cannot read `matrix`, so the platform choice builds the matrix here.
-  # Tag pushes build Windows only: the macOS DMG is signed and notarized locally and
-  # uploaded to the same draft release by hand.
   plan:
     runs-on: ubuntu-latest
     outputs:
       include: ${{ steps.pick.outputs.include }}
     steps:
+      - uses: actions/checkout@v4
+
+      # A tag must match the app version, or the installers would carry the wrong number.
+      - name: Check tag matches app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          app=$(jq -r .version src-tauri/tauri.conf.json)
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "${tag%%-*}" != "$app" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match tauri.conf.json version $app"
+            exit 1
+          fi
+
       - id: pick
         shell: bash
         env:
-          PLATFORM: ${{ github.event_name == 'workflow_dispatch' && inputs.platform || 'windows' }}
+          PLATFORM: ${{ github.event_name == 'workflow_dispatch' && inputs.platform || 'all' }}
         run: |
-          mac='{"key":"mac","label":"macOS Apple Silicon","platform":"macos-15","args":"--target aarch64-apple-darwin --features vendor-turbojpeg","artifact_name":"birdsville-macos-arm64"}'
-          win='{"key":"windows","label":"Windows x64","platform":"windows-latest","args":"--target x86_64-pc-windows-msvc --features vendor-turbojpeg","artifact_name":"birdsville-windows-x64"}'
+          mac='{"key":"mac","label":"macOS Apple Silicon","platform":"macos-15","target":"aarch64-apple-darwin","artifact_name":"birdsville-macos-arm64"}'
+          win='{"key":"windows","label":"Windows x64","platform":"windows-latest","target":"x86_64-pc-windows-msvc","artifact_name":"birdsville-windows-x64"}'
           case "$PLATFORM" in
             mac) echo "include=[$mac]" >> "$GITHUB_OUTPUT" ;;
             windows) echo "include=[$win]" >> "$GITHUB_OUTPUT" ;;
             *) echo "include=[$mac,$win]" >> "$GITHUB_OUTPUT" ;;
           esac
 
-  publish-tauri:
+  build:
     name: Build (${{ matrix.label }})
     needs: plan
     strategy:
@@ -53,6 +69,8 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.include) }}
     runs-on: ${{ matrix.platform }}
+    # Notarization usually takes minutes but Apple's queue can be slow.
+    timeout-minutes: 120
     env:
       TURBOJPEG_SOURCE: vendor
       TURBOJPEG_STATIC: "1"
@@ -69,6 +87,8 @@ jobs:
           cache: pnpm
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
 
@@ -88,54 +108,161 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # Tag push (v*.*.*): build signed/notarized installers and attach to a Draft GitHub Release.
-      # Secret names match SuperPicky (MACOS_CERTIFICATE / MACOS_CERTIFICATE_PWD / APPLE_ID /
-      # APPLE_APP_PASSWORD / MACOS_TEAM_ID), with standard Tauri APPLE_* names as fallback.
-      - name: Build and publish to Draft Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: tauri-apps/tauri-action@v0
+      # ---------------------------------------------------------------- macOS signing
+      # Secret names match SuperPicky: MACOS_CERTIFICATE (base64 .p12 of the
+      # "Developer ID Application" certificate + private key), MACOS_CERTIFICATE_PWD,
+      # APPLE_ID, APPLE_APP_PASSWORD (app-specific password), MACOS_TEAM_ID.
+      # A tag build without them fails instead of publishing an unsigned DMG;
+      # a manual run builds unsigned with a warning.
+      - name: Import signing certificate (macOS)
+        id: keychain
+        if: runner.os == 'macOS'
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          APPLE_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE || secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PWD || secrets.APPLE_CERTIFICATE_PASSWORD }}
+          CERT: ${{ secrets.MACOS_CERTIFICATE }}
+          CERT_PWD: ${{ secrets.MACOS_CERTIFICATE_PWD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD || secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.MACOS_TEAM_ID || secrets.APPLE_TEAM_ID }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "Birdsville ${{ github.ref_name }}"
-          releaseBody: "See the assets below to download Birdsville for macOS (Apple Silicon) or Windows (x64)."
-          releaseDraft: true
-          prerelease: ${{ contains(github.ref_name, '-RC') || contains(github.ref_name, '-rc') }}
-          args: ${{ matrix.args }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          missing=""
+          for v in CERT CERT_PWD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            [ -n "${!v}" ] || missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then
+            if [ "$IS_TAG" = "true" ]; then
+              echo "::error::macOS signing secrets missing:$missing"
+              exit 1
+            fi
+            echo "::warning::macOS signing secrets missing:$missing - building an unsigned DMG"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          KC="$RUNNER_TEMP/signing.keychain-db"
+          KC_PWD="$(uuidgen)"
+          echo "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KC_PWD" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PWD" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERT_PWD" -A -t cert -f pkcs12 -k "$KC"
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PWD" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          identity=$(security find-identity -v -p codesigning "$KC" | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"')
+          if [ -z "$identity" ]; then
+            echo "::error::No 'Developer ID Application' identity in MACOS_CERTIFICATE"
+            exit 1
+          fi
+          echo "Signing as: $identity"
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
+          echo "keychain=$KC" >> "$GITHUB_OUTPUT"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
 
-      # Manual dispatch: build installers and upload them as workflow artifacts for testing.
-      - name: Build installers (manual dispatch)
-        if: github.event_name == 'workflow_dispatch'
+      # With APPLE_SIGNING_IDENTITY + APPLE_ID/PASSWORD/TEAM_ID set, Tauri signs the
+      # app (hardened runtime), notarizes it and staples the ticket.
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
         env:
-          APPLE_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE || secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PWD || secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD || secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.MACOS_TEAM_ID || secrets.APPLE_TEAM_ID }}
-        run: pnpm tauri build ${{ matrix.args }}
+          SIGNED: ${{ steps.keychain.outputs.signed }}
+          IDENTITY: ${{ steps.keychain.outputs.identity }}
+          SECRET_APPLE_ID: ${{ secrets.APPLE_ID }}
+          SECRET_APPLE_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          SECRET_APPLE_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+        run: |
+          # Set the signing variables only when signing: an empty identity is not "unsigned" to Tauri.
+          if [ "$SIGNED" = "true" ]; then
+            export APPLE_SIGNING_IDENTITY="$IDENTITY"
+            export APPLE_ID="$SECRET_APPLE_ID" APPLE_PASSWORD="$SECRET_APPLE_PASSWORD" APPLE_TEAM_ID="$SECRET_APPLE_TEAM_ID"
+          fi
+          pnpm tauri build --target ${{ matrix.target }} --features vendor-turbojpeg --bundles app,dmg
 
-      - name: Upload macOS installers
-        if: github.event_name == 'workflow_dispatch' && runner.os == 'macOS'
+      # Tauri notarizes the app only; the DMG itself is signed, notarized and stapled
+      # here too, so Gatekeeper accepts the download offline (same as the local release).
+      - name: Sign, notarize and staple DMG (macOS)
+        if: runner.os == 'macOS' && steps.keychain.outputs.signed == 'true'
+        shell: bash
+        env:
+          IDENTITY: ${{ steps.keychain.outputs.identity }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+        run: |
+          dmg=$(ls target/${{ matrix.target }}/release/bundle/dmg/*.dmg)
+          codesign --force --sign "$IDENTITY" --timestamp "$dmg"
+          xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 90m
+          xcrun stapler staple "$dmg"
+
+      - name: Verify signature and notarization (macOS)
+        if: runner.os == 'macOS' && steps.keychain.outputs.signed == 'true'
+        shell: bash
+        run: |
+          app=target/${{ matrix.target }}/release/bundle/macos/Birdsville.app
+          dmg=$(ls target/${{ matrix.target }}/release/bundle/dmg/*.dmg)
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dvv "$app" 2>&1 | grep -q 'flags=.*runtime' || { echo "::error::hardened runtime missing"; exit 1; }
+          # The DMG's ticket is what a download needs; a stapled app also passes offline after copying.
+          xcrun stapler validate "$app" || echo "::warning::app has no stapled ticket (Gatekeeper checks it online)"
+          xcrun stapler validate "$dmg"
+          spctl -a -vv -t exec "$app"
+          spctl -a -vv -t install "$dmg"
+
+      - name: Remove signing keychain (macOS)
+        if: always() && runner.os == 'macOS' && steps.keychain.outputs.keychain != ''
+        shell: bash
+        run: security delete-keychain "${{ steps.keychain.outputs.keychain }}" || true
+
+      # ---------------------------------------------------------------- Windows
+      # Not code-signed yet: SmartScreen warns on first run (docs/Design.md).
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: pnpm tauri build --target ${{ matrix.target }} --features vendor-turbojpeg
+
+      # ---------------------------------------------------------------- artifacts
+      - name: Upload macOS installer
+        if: runner.os == 'macOS'
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact_name }}-${{ inputs.tag }}
-          path: |
-            target/*/release/bundle/dmg/*.dmg
-            target/*/release/bundle/macos/*.app.tar.gz
-          if-no-files-found: ignore
+          name: ${{ matrix.artifact_name }}-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          path: target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          if-no-files-found: error
 
       - name: Upload Windows installers
-        if: github.event_name == 'workflow_dispatch' && runner.os == 'Windows'
+        if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact_name }}-${{ inputs.tag }}
+          name: ${{ matrix.artifact_name }}-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           path: |
-            target/*/release/bundle/msi/*.msi
-            target/*/release/bundle/nsis/*.exe
-          if-no-files-found: ignore
+            target/${{ matrix.target }}/release/bundle/msi/*.msi
+            target/${{ matrix.target }}/release/bundle/nsis/*.exe
+          if-no-files-found: error
+
+  # Tag pushes only, and only once every platform built (and the DMG passed Gatekeeper):
+  # attach all installers to one Draft Release. Re-running replaces the assets.
+  release:
+    name: Draft Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create or update Draft Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -l dist
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            pre=""
+            case "$TAG" in *-rc*|*-RC*) pre="--prerelease" ;; esac
+            gh release create "$TAG" --draft $pre --title "Birdsville $TAG" \
+              --notes "See the assets below to download Birdsville for macOS (Apple Silicon) or Windows (x64)."
+          fi
+          gh release upload "$TAG" dist/* --clobber
