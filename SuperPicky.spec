@@ -21,26 +21,44 @@ base_path = os.path.abspath('.')
 sp = site.getsitepackages()
 site_packages = sp[1] if len(sp) > 1 else sp[0]
 
-# 处理 ultralytics 路径
-ultralytics_base = site_packages
-if not os.path.exists(os.path.join(ultralytics_base, 'ultralytics')):
-    # 备选方案：尝试从模块导入获取路径
-    try:
-        import ultralytics
-        ultralytics_base = os.path.dirname(os.path.dirname(ultralytics.__file__))
-    except ImportError:
-        pass
+# 随包模型：只打包下载清单里列出的 .onnx（与 build_release_mac.py 同一份来源）。
+# models/ 目录里还有开发用的 torch 权重（.pt/.pth/.safetensors，约 1.4 GB），整目录打包会把它们全带进去。
+# Bundled models: only the files listed in the download manifest (same source as build_release_mac.py);
+# models/ also holds dev-only torch weights (~1.4 GB) that whole-directory bundling would sweep in.
+import ast as _ast
+
+
+def _manifest_model_files():
+    """
+    从 scripts/download_models.py 的 MODELS_TO_DOWNLOAD 读出随包模型 (源路径, 包内目录)。
+    Read (source path, bundle dir) pairs from MODELS_TO_DOWNLOAD in scripts/download_models.py.
+
+    缺任何一个文件就直接报错，不打出缺模型的包 / Fail the build if any listed model is missing.
+    """
+    tree = _ast.parse(open(os.path.join(base_path, 'scripts', 'download_models.py'), encoding='utf-8').read())
+    for node in tree.body:
+        if isinstance(node, _ast.Assign) and getattr(node.targets[0], 'id', '') == 'MODELS_TO_DOWNLOAD':
+            items = _ast.literal_eval(node.value)
+            break
+    else:
+        raise SystemExit('download_models.py 中未找到 MODELS_TO_DOWNLOAD / MODELS_TO_DOWNLOAD not found')
+    pairs = []
+    for item in items:
+        src = os.path.join(base_path, item['dest_dir'], item['filename'])
+        if not os.path.isfile(src):
+            raise SystemExit(f'缺少随包模型 / missing bundled model: {src}')
+        pairs.append((src, item.get('packaged_dest_dir', item['dest_dir'])))
+    return pairs
+
 
 # 动态收集数据文件
-ultralytics_datas = collect_data_files('ultralytics')
 imageio_datas = collect_data_files('imageio')
 rawpy_datas = collect_data_files('rawpy')
 pillow_heif_datas = collect_data_files('pillow_heif')
 
 # 组合所有数据文件
 all_datas = [
-    # AI模型文件
-    (os.path.join(base_path, 'models'), 'models'),
+    # AI 模型文件见下方 _manifest_model_files() / AI models: see _manifest_model_files() below
     # ExifTool 完整打包
     (os.path.join(base_path, 'exiftools_mac'), 'exiftools_mac'),
     # (os.path.join(base_path, 'exiftools_win'), 'exiftools_win'), # Windows ExifTool (Excluded on Mac to speed up signing)
@@ -52,8 +70,6 @@ all_datas = [
     (os.path.join(base_path, 'locales', 'en.lproj'), 'en.lproj'),
     (os.path.join(base_path, 'locales', 'zh-Hans.lproj'), 'zh-Hans.lproj'),
     (os.path.join(base_path, 'locales', 'zh-Hant.lproj'), 'zh-Hant.lproj'),
-    # Ultralytics 配置
-    (os.path.join(ultralytics_base, 'ultralytics/cfg'), 'ultralytics/cfg'),
     # 鸟类识别模块数据（鸟种库、地区名录、BirdTrace 类别对照表）；模型权重在 models/ 下
     # Bird-ID data (species DB, region lists, BirdTrace class map); weights live in models/
     (os.path.join(base_path, 'birdid/data'), 'birdid/data'),
@@ -63,20 +79,18 @@ all_datas = [
     (os.path.join(base_path, 'ioc'), 'ioc'),
 ]
 
+all_datas.extend(_manifest_model_files())
+
 # 添加动态收集的数据
-all_datas.extend(ultralytics_datas)
 all_datas.extend(imageio_datas)
 all_datas.extend(rawpy_datas)
 all_datas.extend(pillow_heif_datas)
 # 添加包元数据
 all_datas.extend(copy_metadata('imageio'))
 all_datas.extend(copy_metadata('rawpy'))
-all_datas.extend(copy_metadata('ultralytics'))
 all_datas.extend(copy_metadata('pillow_heif'))
-# pi_heif 元数据必须带上：ultralytics check_requirements("pi-heif") 靠 importlib.metadata 判断是否已装，
-# 缺元数据会被判为未安装并尝试 pip 安装（与 SuperPicky_win64.spec 对齐）。
-# pi_heif metadata is required: ultralytics check_requirements("pi-heif") uses
-# importlib.metadata, and missing metadata is treated as not installed (matches win64 spec).
+# pi_heif 元数据：原为 ultralytics check_requirements 所需；Mac 已不带 ultralytics，保留无害。
+# pi_heif metadata: originally for ultralytics' check_requirements; harmless to keep without it.
 all_datas.extend(copy_metadata('pi_heif'))
 
 a = Analysis(
@@ -85,9 +99,11 @@ a = Analysis(
     binaries=[],
     datas=all_datas,
     hiddenimports=[
-        'ultralytics',
-        'torch',
-        'torchvision',
+        # 推理后端 / inference backend
+        'onnxruntime',
+        'core.onnx_runtime',
+        'core.yolo_onnx',
+        'topiq_paths',
         'PIL',
         'cv2',
         'numpy',
@@ -99,13 +115,6 @@ a = Analysis(
         'PySide6.QtCore',
         'PySide6.QtGui',
         'PySide6.QtWidgets',
-        'timm',
-        'timm.models',
-        'timm.models.resnet',
-        # BirdTrace 识鸟模型（FastViT + safetensors 权重）/ BirdTrace model
-        'timm.models.fastvit',
-        'safetensors',
-        'safetensors.torch',
         'imageio',
         'rawpy',
         'imagehash',
@@ -154,6 +163,11 @@ a = Analysis(
     runtime_hooks=['pyi_rth_cv2.py'] if os.path.exists('pyi_rth_cv2.py') else [],
     excludes=[
         'PyQt5', 'PyQt6', 'tkinter',
+        # SuperPicky 5 起 Mac 不带 torch 栈：代码里残留的旧路径都是守卫过的懒导入，
+        # 构建机上即使装着也不能打进包。
+        # No torch stack on Mac since SuperPicky 5; leftover legacy paths are guarded lazy
+        # imports and must not be bundled even if installed on the build machine.
+        'torch', 'torchvision', 'torchaudio', 'timm', 'ultralytics', 'safetensors',
         # 僵尸依赖拦截：polars 仅用于 ultralytics W&B 训练回调，生产推理不触发
         'polars',
         # 防御性排除：facexlib/datasets 已卸载，防止意外重装时被打入包
@@ -213,5 +227,7 @@ app = BUNDLE(
         'NSHighResolutionCapable': True,
         'NSAppleEventsUsageDescription': '慧眼选鸟需要发送 AppleEvents 与其他应用通信。',
         'NSAppleScriptEnabled': False,
+        # onnxruntime 1.24 起 macOS 轮子要求 macOS 14+ / onnxruntime >= 1.24 wheels need macOS 14+
+        'LSMinimumSystemVersion': '14.0',
     },
 )

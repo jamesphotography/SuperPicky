@@ -3,6 +3,13 @@
 
 -r requirements_base.txt
 
+# Windows 仍走 torch 推理（SuperPicky 5 的 DirectML 阶段再换成 onnxruntime-directml）。
+# Windows still runs torch inference until the SuperPicky 5 DirectML stage.
+# ultralytics 锁定版本：未锁时 CI 悄悄升到 8.4.x，其全局 Image.open 补丁引出 NEF 识鸟拉起新窗口的缺陷。升级须先验证。
+# ultralytics pinned: an unpinned CI moved to 8.4.x whose global Image.open patch caused a regression.
+ultralytics==8.4.147
+timm>=0.9.0
+
 --extra-index-url https://mirror.nju.edu.cn/pytorch/whl/cu118/
 --extra-index-url https://download.pytorch.org/whl/cu118
 torch==2.7.1+cu118

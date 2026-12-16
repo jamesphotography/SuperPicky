@@ -1,8 +1,7 @@
 # Shared dependencies for SuperPicky (CPU and CUDA builds)
+# 推理框架不在这里：macOS 用 onnxruntime（requirements_mac*.txt），Windows 仍是 torch + ultralytics + timm（各自文件）。
+# The inference stack is not here: macOS uses onnxruntime, Windows still torch + ultralytics + timm (own files).
 
-# 锁定版本：未锁时 CI 悄悄升到 8.4.x，其全局 Image.open 补丁引出 NEF 识鸟拉起新窗口的缺陷。升级须先验证。
-# Pinned: unpinned CI silently moved to 8.4.x whose global Image.open patch caused a regression. Validate before bumping.
-ultralytics==8.4.147
 opencv-python>=4.0.0
 rawpy>=0.18.0
 imageio>=2.0.0
@@ -12,7 +11,6 @@ pillow-heif>=0.10.0
 pi-heif
 PySide6>=6.6.0
 
-timm>=0.9.0
 cryptography>=41.0.0
 
 flask>=3.1.2

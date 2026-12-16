@@ -161,75 +161,74 @@ class DownloadSegment:
         """返回分段字节数 / Return the segment size in bytes."""
         return self.end - self.start + 1
 
+# SuperPicky 5 起五个模型全部走 ONNX Runtime，只下载 .onnx（由 scripts_dev/export_onnx.py 从原 torch
+# 权重导出，元数据带 CACHE_KEY）。注意：HuggingFace 仓库里若存有早期 ONNX 测试版的同名文件，
+# 内容与此不同，sha256 校验会拒收，不会静默用错模型。
+# Since SuperPicky 5 all five models run on ONNX Runtime, so only the .onnx files are fetched
+# (exported by scripts_dev/export_onnx.py from the original torch weights, CACHE_KEY in metadata).
+# Same-named files from the early ONNX test in the HF repo differ and are rejected by sha256.
 MODELS_TO_DOWNLOAD = [
     {
-        # BirdTrace FastViT-MA36（作者 Warden，CC BY-NC 4.0），镜像自
-        # https://huggingface.co/warden123/BirdTrace-FastViT-MA36-10K 的 model.safetensors（逐字节相同）。
-        # Mirror of BirdTrace's model.safetensors (by Warden, CC BY-NC 4.0), byte-identical.
+        # BirdTrace FastViT-MA36（作者 Warden，CC BY-NC 4.0）的 ONNX 导出；原权重来自
+        # https://huggingface.co/warden123/BirdTrace-FastViT-MA36-10K 的 model.safetensors。
+        # ONNX export of BirdTrace (by Warden, CC BY-NC 4.0) from its model.safetensors.
         "resource_id": "birdtrace_model",
         "category": "Classification",
         "repo_id": "jamesphotography/SuperPicky-models",
-        "filename": "birdtrace_fastvit_ma36_10k.safetensors",
+        "filename": "birdtrace_fastvit_ma36_10k.onnx",
         "dest_dir": "models",
         "packaged_dest_dir": "models",
         "feature_tags": ["core_detection", "birdid"],
         "required": True,
-        "sha256": "81d698a8457a9c40d67e6d20d18ebe24f9d164b7083717b9f18a08a99f9f0ca6",
+        "sha256": "d874271f25668b8cc0e45c6bfaab2794a687924555520ab8d648c0eb30699d0f",
     },
     {
         "resource_id": "flight_model",
         "category": "Flight Detection",
         "repo_id": "jamesphotography/SuperPicky-models",
-        "filename": "superFlier_efficientnet.pth",
+        "filename": "superFlier_efficientnet.onnx",
         "dest_dir": "models",
         "packaged_dest_dir": "models",
         "feature_tags": ["flight"],
         "required": False,
-        "sha256": "cf2d5bd10fff0af83fbf57fe365221339152aedd712c4bbbb5b757f2838451a7",
+        "sha256": "d531078037e88ac0ca569400d4693906752f6858ffe57356e520f27950fa469b",
     },
     {
         "resource_id": "keypoint_model",
         "category": "Keypoint Detection",
         "repo_id": "jamesphotography/SuperPicky-models",
-        "filename": "cub200_keypoint_resnet50_slim.pth",
+        "filename": "cub200_keypoint_resnet50_slim.onnx",
         "dest_dir": "models",
         "packaged_dest_dir": "models",
         "feature_tags": ["keypoint"],
         "required": False,
-        "sha256": "25bee11a4846e9065185bf22512e0ce4f81a62da79aece8f1683209f375904a6",
+        "sha256": "770a74675f56ffa06cffbbaa1f10fa5c2a1a73a132f30d430dacacb121f515a0",
     },
     {
-        # TOPIQ 美学权重的半精度存储版（体积减半，为 Windows CUDA 包腾出 2 GiB 上限内的空间）。
-        # 由 chaofengc/IQA-PyTorch-Weights 的 cfanet_iaa_ava_res50-3cd62bb3.pth 经
-        # scripts_dev/convert_weights_fp16.py 转换；GPU 上推理本来就是 .half()，分数逐位一致。
-        # fp16-stored TOPIQ aesthetic weights (half the size, keeps the Windows CUDA installer
-        # under GitHub's 2 GiB limit), converted from chaofengc/IQA-PyTorch-Weights'
-        # cfanet_iaa_ava_res50-3cd62bb3.pth via scripts_dev/convert_weights_fp16.py.
+        # TOPIQ 美学（chaofengc/IQA-PyTorch-Weights 的 cfanet_iaa_ava_res50）FP32 ONNX 导出。
+        # TOPIQ aesthetic (cfanet_iaa_ava_res50 from chaofengc/IQA-PyTorch-Weights), FP32 ONNX export.
         "resource_id": "quality_model",
         "category": "Quality Assessment",
         "repo_id": "jamesphotography/SuperPicky-models",
-        "filename": "cfanet_iaa_ava_res50_fp16.pth",
+        "filename": "cfanet_iaa_ava_res50.onnx",
         "dest_dir": "models",
         "packaged_dest_dir": "models",
         "feature_tags": ["quality"],
         "required": False,
-        "sha256": "db9a31eae686b3cd82200d5e2e2b040252c102c225bf18ff22c83f00cfe9b885",
+        "sha256": "897c09bd9d113f42db6eb9e31983606bede26e2aea9f15025aceaa6df393d67f",
     },
     {
-        # yolo11l-seg.pt 不在 jamesphotography/SuperPicky-models 中（该 repo 只放 .onnx 权重），
-        # 改用 Ultralytics 官方公开仓库 Ultralytics/YOLO11，其中含完整 .pt 文件。
-        # yolo11l-seg.pt is not hosted in jamesphotography/SuperPicky-models (that repo
-        # only ships .onnx weights), so we point at Ultralytics' official public HF repo
-        # Ultralytics/YOLO11 which provides the .pt file.
+        # Ultralytics YOLO11l-seg 的 ONNX 导出（动态输入尺寸，运行时按尺寸固化）。
+        # ONNX export of Ultralytics YOLO11l-seg (dynamic input size, fixed per size at runtime).
         "resource_id": "yolo_segmentation",
         "category": "Segmentation",
-        "repo_id": "Ultralytics/YOLO11",
-        "filename": "yolo11l-seg.pt",
+        "repo_id": "jamesphotography/SuperPicky-models",
+        "filename": "yolo11l-seg.onnx",
         "dest_dir": "models",
         "packaged_dest_dir": "models",
         "feature_tags": ["core_detection"],
         "required": True,
-        "sha256": "cabe90049795dfc9a370b7934d6dec7f6b9e44a20e573b0ff81b7e205512c872",
+        "sha256": "c6b7b0a786de614bcfa2231f848369a03ef0ddaa9b416074fc9df8f82dfa0632",
     },
 ]
 

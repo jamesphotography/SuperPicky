@@ -3,9 +3,11 @@
 美学模型半精度存储权重单测 / Tests for the fp16-stored TOPIQ aesthetic weights.
 
 半精度版是为 Windows CUDA 安装包腾空间（GitHub 单文件 2 GiB 上限）；这里守住：
-路径查找优先半精度版、下载清单与打包清单同步、半精度文件就是原权重 .half() 的结果。
+路径查找优先半精度版、半精度文件就是原权重 .half() 的结果（Windows torch 路径仍在用）。
+SuperPicky 5 的 Mac 包改发 ONNX，下载 / 打包清单的约束见 tests/test_model_manifest.py。
 The fp16 file keeps the Windows CUDA installer under GitHub's 2 GiB limit. These tests guard
-the lookup priority, download/build list sync, and that the fp16 file equals original .half().
+the lookup priority and that the fp16 file equals original .half(); manifest checks live in
+tests/test_model_manifest.py.
 """
 import os
 import re
@@ -48,15 +50,6 @@ def test_lookup_prefers_fp16_then_falls_back(tmp_path, monkeypatch):
     (models / FP32).unlink()
     with pytest.raises(FileNotFoundError):
         get_topiq_weight_path()
-
-
-def test_download_and_build_lists_ship_fp16():
-    """下载清单与两个打包脚本的模型清单必须同步（否则 Full 构建会因缺文件失败）。"""
-    for name in ("scripts/download_models.py", "build_release_win.py", "build_release_mac.py"):
-        with open(os.path.join(REPO, name), encoding="utf-8") as f:
-            src = f.read()
-        assert re.search(r'"filename":\s*"%s"' % re.escape(FP16), src), name
-        assert not re.search(r'"filename":\s*"%s"' % re.escape(FP32), src), name
 
 
 @pytest.mark.skipif(not all(os.path.isfile(os.path.join(REPO, "models", n)) for n in TOPIQ_WEIGHT_NAMES),

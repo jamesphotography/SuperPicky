@@ -577,11 +577,11 @@ def load_required_models() -> list[dict[str, str]]:
     # "missing" and fail the build.
 
     fallback = [
-        {"filename": "birdtrace_fastvit_ma36_10k.safetensors", "dest_dir": "models"},
-        {"filename": "superFlier_efficientnet.pth", "dest_dir": "models"},
-        {"filename": "cub200_keypoint_resnet50_slim.pth", "dest_dir": "models"},
-        {"filename": "cfanet_iaa_ava_res50_fp16.pth", "dest_dir": "models"},
-        {"filename": "yolo11l-seg.pt", "dest_dir": "models"},
+        {"filename": "birdtrace_fastvit_ma36_10k.onnx", "dest_dir": "models"},
+        {"filename": "superFlier_efficientnet.onnx", "dest_dir": "models"},
+        {"filename": "cub200_keypoint_resnet50_slim.onnx", "dest_dir": "models"},
+        {"filename": "cfanet_iaa_ava_res50.onnx", "dest_dir": "models"},
+        {"filename": "yolo11l-seg.onnx", "dest_dir": "models"},
     ]
 
     if not DOWNLOAD_MODELS_SCRIPT.exists():
