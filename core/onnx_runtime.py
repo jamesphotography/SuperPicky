@@ -1,0 +1,283 @@
+# -*- coding: utf-8 -*-
+"""
+ONNX Runtime 推理后端 / ONNX Runtime inference backend.
+
+SuperPicky 5 线 1（docs/plans/2026-12-12-superpicky5-roadmap.md §3）：模型推理从 PyTorch 迁到
+ONNX Runtime。本模块是所有 ONNX 模型共用的「推理后端层」，负责三件事：
+
+1. 选加速后端：macOS 用 CoreML（MLProgram 格式、强制 FP32），Windows 优先 DirectML，再 CUDA，最后 CPU。
+2. 加速失败回退 CPU：建会话或预热失败时退回 CPU，并在日志里点名是哪个模型（如 [BirdTrace]）。
+3. CoreML 编译缓存：CoreML 每次建会话都要把模型编译一遍（BirdTrace 222 MB 约 4 秒），缓存后约 0.6 秒。
+   ORT 默认按模型文件路径认缓存，模型换内容但路径不变时会静默用旧的编译结果（官方文档原话：
+   "ONNX Runtime does NOT have a mechanism to track model changes"）。所以只给导出时写入了内容哈希
+   `CACHE_KEY` 元数据的模型开缓存（scripts_dev/export_onnx.py 负责写），没有这个键的模型一律不缓存。
+
+为什么强制 FP32：之前的 FP16 实验让约 10% 的照片评星漂移。CoreML 的 MLComputeUnits=ALL 允许
+把子图放到神经网络引擎（ANE），而 ANE 只做半精度运算，所以默认用 CPUAndGPU；
+AllowLowPrecisionAccumulationOnGPU=0 让 GPU 也用 float32 累加。
+
+调试开关：环境变量 SUPERPICKY_BACKEND=torch 强制走旧的 PyTorch 路径，用于新旧后端逐张对比；
+SUPERPICKY_COREML_UNITS 可改 CoreML 计算单元（ALL / CPUAndGPU / CPUAndNeuralEngine / CPUOnly），仅供评测。
+
+ONNX Runtime backend shared by every ONNX model in SuperPicky 5 (roadmap section 3). It picks the
+execution provider (CoreML with MLProgram and FP32 on macOS; DirectML, then CUDA, then CPU on
+Windows), falls back to CPU with a log line naming the model when acceleration fails, and manages
+the CoreML compile cache. The cache is only enabled for models carrying a content-hash CACHE_KEY
+in their metadata, because ORT otherwise keys the cache by file path and silently reuses a stale
+compiled model after the file changes. FP32 is forced because an earlier FP16 experiment shifted
+about 10% of ratings; CoreML's ALL compute units may route work to the FP16-only Neural Engine, so
+the default is CPUAndGPU. Set SUPERPICKY_BACKEND=torch to force the legacy PyTorch path for A/B runs.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+import threading
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Tuple, Union
+
+import numpy as np
+
+# 强制旧 PyTorch 路径的环境变量 / Env var forcing the legacy PyTorch path.
+BACKEND_ENV = "SUPERPICKY_BACKEND"
+# CoreML 计算单元覆盖（仅评测用）/ CoreML compute-unit override (evaluation only).
+COREML_UNITS_ENV = "SUPERPICKY_COREML_UNITS"
+# 默认不用 ANE：ANE 只做半精度 / Default avoids the FP16-only Neural Engine.
+DEFAULT_COREML_UNITS = "CPUAndGPU"
+_VALID_COREML_UNITS = ("ALL", "CPUAndGPU", "CPUAndNeuralEngine", "CPUOnly")
+
+# 模型元数据里的缓存键名（ORT 文档约定）/ Metadata key ORT reads for the cache hash.
+CACHE_KEY_NAME = "CACHE_KEY"
+
+ProviderSpec = Union[str, Tuple[str, Dict[str, str]]]
+
+# ImageNet 均值方差（鸟眼、飞鸟、BirdTrace 都用这一组）/ ImageNet statistics shared by the models.
+IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+
+_cache_lock = threading.Lock()
+
+
+def onnx_enabled() -> bool:
+    """
+    是否走 ONNX 路径：onnxruntime 可导入，且没有用 SUPERPICKY_BACKEND=torch 强制旧路径。
+    Whether to use ONNX: onnxruntime imports and SUPERPICKY_BACKEND=torch is not set.
+
+    返回 / Returns:
+        bool
+    """
+    if os.environ.get(BACKEND_ENV, "").strip().lower() == "torch":
+        return False
+    try:
+        import onnxruntime  # noqa: F401, PLC0415
+    except Exception:  # noqa: BLE001  任何导入失败都按不可用处理 / any import failure = unavailable
+        return False
+    return True
+
+
+def onnx_model_usable(onnx_path: Optional[str]) -> bool:
+    """
+    这个 ONNX 模型能不能用：给了路径、文件存在，且 onnx_enabled()。各模型据此决定走 ONNX 还是 PyTorch。
+    Whether an ONNX model can be used: a path is given, the file exists and onnx_enabled() holds.
+    Each model uses this to choose between ONNX and PyTorch.
+
+    参数 / Parameters:
+        onnx_path (Optional[str]): .onnx 路径 / Model path.
+
+    返回 / Returns:
+        bool
+    """
+    if not onnx_path or not os.path.isfile(str(onnx_path)):
+        return False
+    return onnx_enabled()
+
+
+def pil_to_normalized(image, size: int) -> np.ndarray:
+    """
+    PIL 图 → 模型输入：缩放到 size×size（PIL 双线性，与 torchvision.transforms.Resize 对 PIL 图的做法相同）、
+    除以 255、ImageNet 归一化，NCHW float32。鸟眼与飞鸟模型共用。
+    PIL image to model input: resize to size x size with PIL bilinear (what torchvision's Resize does
+    for PIL images), /255, ImageNet normalisation, NCHW float32. Shared by the keypoint and flight models.
+
+    参数 / Parameters:
+        image (PIL.Image.Image): RGB 图 / RGB image.
+        size (int): 边长 / Side length.
+
+    返回 / Returns:
+        np.ndarray: (1, 3, size, size) float32
+    """
+    from PIL import Image  # noqa: PLC0415
+
+    if image.mode != "RGB":
+        image = image.convert("RGB")
+    x = np.asarray(image.resize((size, size), Image.BILINEAR), dtype=np.float32) / 255.0
+    x = (x - IMAGENET_MEAN) / IMAGENET_STD
+    return np.ascontiguousarray(x.transpose(2, 0, 1)[None], dtype=np.float32)
+
+
+def coreml_compute_units() -> str:
+    """
+    CoreML 计算单元：默认 CPUAndGPU；环境变量可改，非法值忽略。
+    CoreML compute units: CPUAndGPU by default; the env override is ignored when invalid.
+
+    返回 / Returns:
+        str
+    """
+    value = os.environ.get(COREML_UNITS_ENV, "").strip()
+    return value if value in _VALID_COREML_UNITS else DEFAULT_COREML_UNITS
+
+
+def coreml_cache_root() -> Path:
+    """
+    CoreML 编译缓存根目录，放在程序配置目录下，不在用户目录散落文件。
+    Root of the CoreML compile cache, inside the app config directory.
+
+    返回 / Returns:
+        Path: 例如 ~/Library/Application Support/SuperPicky/onnx_cache/coreml
+    """
+    from config import get_app_config_dir  # noqa: PLC0415
+
+    return get_app_config_dir() / "onnx_cache" / "coreml"
+
+
+def read_cache_key(model_path: str) -> Optional[str]:
+    """
+    读模型元数据里的 CACHE_KEY；缺失或格式不合规（非字母数字、长度 ≥ 64）返回 None。
+    Read the CACHE_KEY metadata; None when missing or malformed (non-alphanumeric or >= 64 chars).
+
+    只建一个 CPU 会话来读元数据，不做图优化。
+    Uses a throwaway CPU session with graph optimization disabled.
+
+    参数 / Parameters:
+        model_path (str): .onnx 路径 / Path to the .onnx file.
+
+    返回 / Returns:
+        Optional[str]
+    """
+    import onnxruntime as ort  # noqa: PLC0415
+
+    so = ort.SessionOptions()
+    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+    try:
+        sess = ort.InferenceSession(model_path, sess_options=so, providers=["CPUExecutionProvider"])
+        key = sess.get_modelmeta().custom_metadata_map.get(CACHE_KEY_NAME)
+    except Exception:  # noqa: BLE001  读不到就当没有，只是不开缓存 / unreadable = no cache
+        return None
+    if not key or not key.isalnum() or len(key) >= 64:
+        return None
+    return key
+
+
+def _prepare_cache_dir(model_path: str, key: str) -> Path:
+    """
+    该模型的缓存目录：<根>/<模型文件名>/<键>；同一模型其他键的旧缓存一并删掉（模型更新后不再堆积）。
+    The model's cache dir <root>/<model file stem>/<key>; stale dirs of other keys are removed.
+
+    参数 / Parameters:
+        model_path (str): .onnx 路径 / Model path.
+        key (str): CACHE_KEY
+
+    返回 / Returns:
+        Path
+    """
+    model_dir = coreml_cache_root() / Path(model_path).stem
+    target = model_dir / key
+    with _cache_lock:
+        if model_dir.is_dir():
+            for entry in model_dir.iterdir():
+                if entry.name != key:
+                    shutil.rmtree(entry, ignore_errors=True)
+        target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def accelerated_providers(model_path: str) -> List[ProviderSpec]:
+    """
+    当前平台可用的加速后端（不含 CPU）；没有加速后端时返回空列表。
+    Accelerated providers for this platform (CPU excluded); empty when none are available.
+
+    参数 / Parameters:
+        model_path (str): .onnx 路径，用于决定 CoreML 缓存 / Model path, used for the CoreML cache.
+
+    返回 / Returns:
+        List[ProviderSpec]
+    """
+    import onnxruntime as ort  # noqa: PLC0415
+
+    available = set(ort.get_available_providers())
+    if sys.platform == "darwin" and "CoreMLExecutionProvider" in available:
+        opts: Dict[str, str] = {
+            "ModelFormat": "MLProgram",
+            "MLComputeUnits": coreml_compute_units(),
+            "AllowLowPrecisionAccumulationOnGPU": "0",
+        }
+        key = read_cache_key(model_path)
+        if key:
+            opts["ModelCacheDirectory"] = str(_prepare_cache_dir(model_path, key))
+        return [("CoreMLExecutionProvider", opts)]
+    if "DmlExecutionProvider" in available:
+        return ["DmlExecutionProvider"]
+    if "CUDAExecutionProvider" in available:
+        return ["CUDAExecutionProvider"]
+    return []
+
+
+def _session_options(providers: Sequence[ProviderSpec]):
+    """
+    会话选项：DirectML 不支持内存复用模式和并行执行（ORT 文档要求），用到它时关掉。
+    Session options: DirectML needs memory patterns off and sequential execution (per ORT docs).
+    """
+    import onnxruntime as ort  # noqa: PLC0415
+
+    so = ort.SessionOptions()
+    names = [p if isinstance(p, str) else p[0] for p in providers]
+    if "DmlExecutionProvider" in names:
+        so.enable_mem_pattern = False
+        so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    return so
+
+
+def create_session(model_path: str, component: str, warmup_input: Optional[np.ndarray] = None):
+    """
+    建推理会话：先试加速后端并预热一次，失败（建会话或预热）就退回 CPU，并打印点名该模型的日志。
+    Create a session: try the accelerated provider and warm it up once; on any failure fall back
+    to CPU with a log line naming the component.
+
+    参数 / Parameters:
+        model_path (str): .onnx 路径 / Model path.
+        component (str): 日志里的模型名，如 "BirdTrace" / Component name for logs, e.g. "BirdTrace".
+        warmup_input (Optional[np.ndarray]): 预热输入；给了就跑一次，提前暴露加速后端的运行期错误 /
+            Warm-up input; when given, one run surfaces accelerator runtime errors up front.
+
+    返回 / Returns:
+        Tuple[onnxruntime.InferenceSession, str]: 会话与实际使用的后端名 / Session and active provider.
+
+    异常 / Raises:
+        FileNotFoundError: 模型文件不存在 / Model file missing.
+        Exception: CPU 也建不起来时原样抛出 / Re-raised when even CPU fails.
+    """
+    import onnxruntime as ort  # noqa: PLC0415
+
+    if not os.path.isfile(model_path):
+        raise FileNotFoundError(f"{component}: 缺少 ONNX 模型 / missing ONNX model: {model_path}")
+
+    accel = accelerated_providers(model_path)
+    if accel:
+        providers = accel + ["CPUExecutionProvider"]
+        try:
+            sess = ort.InferenceSession(model_path, sess_options=_session_options(providers), providers=providers)
+            if warmup_input is not None:
+                sess.run(None, {sess.get_inputs()[0].name: warmup_input})
+            active = sess.get_providers()[0]
+            print(f"[{component}] ONNX Runtime 后端 / provider: {active}")
+            return sess, active
+        except Exception as e:  # noqa: BLE001
+            name = accel[0] if isinstance(accel[0], str) else accel[0][0]
+            print(f"[{component}] {name} 初始化失败，改用 CPU / {name} init failed, falling back to CPU: {e}")
+
+    sess = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
+    if warmup_input is not None:
+        sess.run(None, {sess.get_inputs()[0].name: warmup_input})
+    print(f"[{component}] ONNX Runtime 后端 / provider: CPUExecutionProvider")
+    return sess, "CPUExecutionProvider"

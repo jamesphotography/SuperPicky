@@ -124,6 +124,26 @@ def _drop_instance_method_shadows() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _isolate_onnx_cache(monkeypatch, tmp_path_factory):
+    """
+    CoreML 编译缓存改写到本轮测试的临时目录，不写进用户真实的程序配置目录。
+    Redirect the CoreML compile cache into this session's temp dir instead of the
+    user's real app config directory.
+
+    缓存每个模型要占几百 MB（BirdTrace 约 450 MB），测试里建 ONNX 会话就会生成。
+    同一轮测试共用一个目录，后面的用例能命中缓存，省掉每次约 3 秒的编译。
+    Each model's cache takes hundreds of MB; one directory per session lets later
+    tests reuse it.
+    """
+    try:
+        import core.onnx_runtime as onnx_runtime
+    except Exception:          # 精简环境（纯逻辑测试）直接跳过 / minimal envs
+        return
+    cache_dir = tmp_path_factory.getbasetemp() / "onnx_cache"
+    monkeypatch.setattr(onnx_runtime, "coreml_cache_root", lambda: cache_dir)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_global_state(tmp_path_factory):
     """
     每个用例自动隔离进程级共享状态，杜绝「单跑绿、合跑红」与改动用户真实设置：

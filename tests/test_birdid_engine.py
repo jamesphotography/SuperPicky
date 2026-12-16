@@ -4,7 +4,7 @@
 """
 import json
 
-import torch
+import numpy as np
 
 from advanced_config import AdvancedConfig
 from birdid import bird_identifier as bi
@@ -28,13 +28,14 @@ def test_get_classifier_is_birdtrace(monkeypatch):
     sentinel = object()
     seen = []
 
-    def fake_get(weights, class_map):
-        seen.append((weights, class_map))
+    def fake_get(weights, class_map, onnx_path=None):
+        seen.append((weights, class_map, onnx_path))
         return sentinel
 
     monkeypatch.setattr(bt, "get_birdtrace_classifier", fake_get)
     assert bi.get_classifier() is sentinel
-    assert seen == [(bi.BIRDTRACE_WEIGHTS_PATH, bi.BIRDTRACE_CLASS_MAP_PATH)]
+    # SuperPicky 5：同时传 ONNX 路径，由 birdtrace_classifier 决定走哪条 / ONNX path passed too
+    assert seen == [(bi.BIRDTRACE_WEIGHTS_PATH, bi.BIRDTRACE_CLASS_MAP_PATH, bi.BIRDTRACE_ONNX_PATH)]
 
 
 def test_identify_runs_one_model_without_compare(monkeypatch):
@@ -66,7 +67,7 @@ def test_missing_birdtrace_reports_error(monkeypatch):
 def test_tiers_run_model_once_and_reuse_probs(monkeypatch):
     """地区逐层放宽时模型只推理一次 / The model runs once while region tiers widen."""
     calls = []
-    probs = torch.zeros(10964)
+    probs = np.zeros(10964, dtype=np.float32)
     probs[5] = 0.9
 
     def fake_class_probs(image, is_yolo_cropped):

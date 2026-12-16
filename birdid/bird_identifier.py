@@ -187,6 +187,9 @@ def get_user_data_dir() -> str:
 DATABASE_PATH = get_birdid_path("data/bird_reference.sqlite")
 YOLO_MODEL_PATH = get_project_path("models/yolo11l-seg.pt")
 BIRDTRACE_WEIGHTS_PATH = get_project_path("models/birdtrace_fastvit_ma36_10k.safetensors")
+# SuperPicky 5：有这个文件且 onnxruntime 可用就走 ONNX（见 birdid.birdtrace_classifier.use_onnx）
+# SuperPicky 5: used instead of the safetensors when present and onnxruntime is usable.
+BIRDTRACE_ONNX_PATH = get_project_path("models/birdtrace_fastvit_ma36_10k.onnx")
 BIRDTRACE_CLASS_MAP_PATH = get_birdid_path("data/birdtrace_class_map.json")
 
 
@@ -203,7 +206,7 @@ def get_classifier():
     """
     from birdid.birdtrace_classifier import get_birdtrace_classifier  # noqa: PLC0415  只在用到时加载 / lazy
 
-    return get_birdtrace_classifier(BIRDTRACE_WEIGHTS_PATH, BIRDTRACE_CLASS_MAP_PATH)
+    return get_birdtrace_classifier(BIRDTRACE_WEIGHTS_PATH, BIRDTRACE_CLASS_MAP_PATH, BIRDTRACE_ONNX_PATH)
 
 
 def get_bird_model():
@@ -766,25 +769,49 @@ def birdtrace_ready() -> bool:
     """
     from birdid.birdtrace_classifier import birdtrace_available  # noqa: PLC0415
 
-    return birdtrace_available(BIRDTRACE_WEIGHTS_PATH, BIRDTRACE_CLASS_MAP_PATH)
+    return birdtrace_available(BIRDTRACE_WEIGHTS_PATH, BIRDTRACE_CLASS_MAP_PATH, BIRDTRACE_ONNX_PATH)
 
 
-def _class_probs(image: Image.Image, is_yolo_cropped: bool) -> torch.Tensor:
+def _class_probs(image: Image.Image, is_yolo_cropped: bool) -> np.ndarray:
     """
     BirdTrace 算出鸟种库类别上的概率 / BirdTrace probabilities over species-DB classes.
+
+    返回 numpy 数组而不是 torch 张量：ONNX 路径不装 torch 也能识鸟（SuperPicky 5）。
+    Returns a numpy array, not a torch tensor, so the ONNX path needs no torch (SuperPicky 5).
 
     参数 / Parameters:
         image (Image.Image): RGB 图 / RGB image.
         is_yolo_cropped (bool): 是否已是 YOLO 方形裁剪 / Whether already a YOLO square crop.
 
     返回 / Returns:
-        torch.Tensor: (10964,) 概率 / probabilities.
+        np.ndarray: (10964,) float32 概率 / probabilities.
     """
     if image.mode != "RGB":
         image = image.convert("RGB")
     clf = get_classifier()
     with _CLASSIFIER_INFER_LOCK:
-        return torch.from_numpy(clf.probs(image, is_yolo_cropped)).float()
+        return np.asarray(clf.probs(image, is_yolo_cropped), dtype=np.float32)
+
+
+def _top_k(probs: np.ndarray, k: int) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    取概率最大的 k 个（降序）。并列时固定让类别号小的在前（原先的 torch.topk 对并列不保证顺序）。
+    Top-k probabilities in descending order; ties put the lower class id first (torch.topk left ties unordered).
+
+    参数 / Parameters:
+        probs (np.ndarray): 一维概率 / 1-D probabilities.
+        k (int): 个数 / Count.
+
+    返回 / Returns:
+        Tuple[np.ndarray, np.ndarray]: (概率, 类别号) / (probabilities, class ids).
+    """
+    probs = np.asarray(probs).ravel()
+    k = max(0, min(int(k), probs.size))
+    if k == 0:
+        return probs[:0], np.zeros(0, dtype=np.int64)
+    # 稳定排序：并列时按下标升序 / stable sort keeps ascending ids among ties
+    order = np.argsort(-probs, kind="stable")[:k]
+    return probs[order], order
 
 
 def predict_bird(
@@ -794,7 +821,7 @@ def predict_bird(
     is_yolo_cropped: bool = False,
     name_format: Optional[str] = None,
     photo_country_code: Optional[str] = None,
-    probs: Optional[torch.Tensor] = None,
+    probs: Optional[np.ndarray] = None,
 ) -> List[Dict]:
     """
     单张图 → 前 K 个鸟种结果（可限定在地区候选集内）。
@@ -807,7 +834,7 @@ def predict_bird(
         is_yolo_cropped (bool): 是否已是 YOLO 方形裁剪 / Whether already a YOLO square crop.
         name_format (Optional[str]): 鸟名格式 / Bird name format.
         photo_country_code (Optional[str]): 拍摄国家，供罕见度 / Shooting country for rarity.
-        probs (Optional[torch.Tensor]): 已算好的类别概率（地区逐层放宽时复用，免得重复推理）/
+        probs (Optional[np.ndarray]): 已算好的类别概率（地区逐层放宽时复用，免得重复推理）/
             Precomputed probabilities, reused across region tiers to avoid re-running the model.
 
     返回 / Returns:
@@ -821,12 +848,12 @@ def predict_bird(
         best_probs = _class_probs(image, is_yolo_cropped)
 
     k = min(100 if species_class_ids else top_k, len(best_probs))
-    top_probs, top_indices = torch.topk(best_probs, k)
+    top_probs, top_indices = _top_k(best_probs, k)
 
     results = []
     for i in range(len(top_indices)):
-        class_id = top_indices[i].item()
-        confidence = top_probs[i].item() * 100
+        class_id = int(top_indices[i])
+        confidence = float(top_probs[i]) * 100
         min_confidence = 0.3 if species_class_ids else 1.0
         if confidence < min_confidence:
             continue
