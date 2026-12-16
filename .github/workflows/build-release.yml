@@ -18,6 +18,14 @@ on:
           - all
           - mac
           - windows
+      publish:
+        # 关掉 = 只构建测试：安装包存成本次运行的 Artifact，不建 / 不改 GitHub Release。
+        # Off = test build only: installers are kept as run artifacts and no GitHub
+        # Release is created or edited.
+        description: 'Publish to GitHub Release (off = test build, artifacts only)'
+        type: boolean
+        default: true
+        required: false
 
 jobs:
   build-windows:
@@ -119,6 +127,7 @@ jobs:
         run: python scripts/ci_release.py extract-notes --output release_notes.md
 
       - name: Create GitHub Release
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.release_meta.outputs.tag }}
@@ -310,6 +319,7 @@ jobs:
         run: python scripts/ci_release.py extract-notes --output release_notes.md
 
       - name: Upload to GitHub Release
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.release_meta.outputs.tag }}
@@ -403,6 +413,7 @@ jobs:
         run: python scripts/ci_release.py extract-notes --output release_notes.md
 
       - name: Upload to GitHub Release
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.release_meta.outputs.tag }}
@@ -418,6 +429,17 @@ jobs:
             output/mac/code_patch_*.zip
             output/mac/patch_meta.json
 
+      # 测试构建（publish 关）时把安装包存成 Artifact，供下载验证。
+      # For test builds (publish off), keep the installer as a run artifact.
+      - name: Upload test build artifact
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: superpicky-mac-${{ steps.release_meta.outputs.tag }}
+          path: output/mac/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+
 
   # 三个构建都结束后，按 Release 上实际的安装包给正文末尾加「Download / 下载」清单。
   # 用实际资产生成，所以某个可选的 CUDA 包没传上去也不会出现死链。
@@ -426,7 +448,7 @@ jobs:
   # are actually on the release. Runs if at least one build succeeded.
   release-notes:
     needs: [build-windows, build-windows-cuda13, build-mac]
-    if: ${{ !cancelled() && (needs.build-windows.result == 'success' || needs.build-windows-cuda13.result == 'success' || needs.build-mac.result == 'success') }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.publish) && (needs.build-windows.result == 'success' || needs.build-windows-cuda13.result == 'success' || needs.build-mac.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
