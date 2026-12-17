@@ -1,3 +1,4 @@
+import type { ReidOutcome, SpeciesName, WritebackOutcome } from "./spWriteback";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
@@ -674,6 +675,24 @@ export const superpickyStart = (
   config?: SuperPickyConfig | null,
 ) => invoke<SuperPickyRunOutcome>("superpicky_start", { dir, options, config: config ?? null });
 export const superpickyCancel = () => invoke<boolean>("superpicky_cancel");
+/** Writes a rating back into the SuperPicky results holding `paths` (absolute). */
+export const superpickySetRating = (paths: string[], rating: number, config?: SuperPickyConfig | null) =>
+  invoke<WritebackOutcome>("superpicky_set_rating", { paths, rating, config: config ?? null });
+/** Changes the species of `paths` (absolute) in their SuperPicky results. */
+export const superpickySetSpecies = (paths: string[], species: SpeciesName, config?: SuperPickyConfig | null) =>
+  invoke<WritebackOutcome>("superpicky_set_species", { paths, species, config: config ?? null });
+/** Retags every photo of `from` as `to` in the SuperPicky batch holding `path`. */
+export const superpickyMergeSpecies = (
+  path: string,
+  from: SpeciesName,
+  to: SpeciesName,
+  config?: SuperPickyConfig | null,
+) => invoke<WritebackOutcome>("superpicky_merge_species", { path, from, to, config: config ?? null });
+/** Re-identifies `paths` with SuperPicky (read-only); returns candidate species. */
+export const superpickyReidentify = (paths: string[], top: number, config?: SuperPickyConfig | null) =>
+  invoke<ReidOutcome>("superpicky_reidentify", { paths, top, config: config ?? null });
+/** Forgets the cached SuperPicky capabilities (call after re-checking SuperPicky). */
+export const superpickyWritebackForget = () => invoke<void>("superpicky_writeback_forget");
 
 export interface AestheticsRecord {
   iaaScore: number;

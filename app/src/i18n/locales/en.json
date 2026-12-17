@@ -1293,5 +1293,11 @@
     "addedToNamed": "Added {{count}} to “{{name}}”",
     "removedCurrent": "Removed {{count}} from collection",
     "missingNotice": "{{count}} offline or moved photos were skipped"
+  },
+  "spWriteback": {
+    "unsupported": "The SuperPicky on this computer is too old: ratings were written to XMP only, not to its culling results (report, rating folders). Please upgrade SuperPicky.",
+    "failed_one": "The rating of {{count}} photo could not be written back to SuperPicky's culling results: {{detail}}",
+    "failed_other": "Ratings of {{count}} photos could not be written back to SuperPicky's culling results: {{detail}}",
+    "error": "Ratings could not be written back to SuperPicky's culling results: {{detail}}"
   }
 }

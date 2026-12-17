@@ -42,6 +42,7 @@ import {
   setFileMenuLabels,
   superpickyCancel,
   superpickyReset,
+  superpickySetRating,
   superpickyStart,
   thumbStats,
   type AestheticsEvent,
@@ -61,7 +62,8 @@ import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
 import { exitFocus, inFocus, initialLayout, toggleFocus, togglePane, toggleSides } from "./panelLayout";
 import { cycleInfoOverlay, getSettings, overrideSettingsForSession, updateSettings, useSettings, type Theme, type UiSize } from "./settings";
-import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, resetMarks, setMarksErrorHandler, setSuperPickyRatings, toggleLabel, updateMark, useMarksVersion } from "./marks";
+import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, resetMarks, setMarksErrorHandler, setRatingChangeHandler, setSuperPickyRatings, toggleLabel, updateMark, useMarksVersion } from "./marks";
+import { createRatingWriteback, type WritebackReport } from "./spWriteback";
 import { Button, ErrorBanner, IconButton, Popover, SegmentedControl, Switch, ICON } from "./ui";
 import { Workspace } from "./Workspace";
 import { FolderPanel } from "./panels/FolderPanel";
@@ -1146,6 +1148,74 @@ export default function App() {
   const notifySpMarksLocked = useCallback(() => {
     setFileOpNotice(t("spRun.marksLocked"));
   }, [t]);
+
+  // Star changes in a SuperPicky folder are also written back to SuperPicky
+  // (report.db, caption, rating folders; see spWriteback.ts). Only files with a
+  // SuperPicky record are sent; the XMP rating is written by Birdsville as usual.
+  const spRef = useRef<SuperPickyFolder | null>(null);
+  spRef.current = sp;
+  const spUnsupportedShown = useRef(false);
+  const onWritebackReport = useRef<(r: WritebackReport) => void>(() => {});
+  onWritebackReport.current = (r) => {
+    if (r.unsupported) {
+      if (!spUnsupportedShown.current) {
+        spUnsupportedShown.current = true;
+        setFileOpNotice(t("spWriteback.unsupported"));
+      }
+      return;
+    }
+    if (r.error) setSendError(t("spWriteback.error", { detail: r.error }));
+    else if (r.failed.length > 0) {
+      const detail = r.failed
+        .slice(0, 3)
+        .map((f) => `${f.file}: ${f.error ?? "?"}`)
+        .join("; ");
+      setSendError(t("spWriteback.failed", { count: r.failed.length, detail }));
+    }
+    const cur = folderRef.current;
+    if (!cur || r.sent === 0) return;
+    if (r.moved > 0) {
+      // Files moved between rating folders: re-list, keeping the position (as after a move).
+      const keepPos = Math.max(0, selectedPos);
+      fileOpBusy.current = true;
+      void load(cur.root, recursive, { refresh: true, keepPos }).finally(() => {
+        if (!pendingRestore.current) fileOpBusy.current = false;
+      });
+    } else {
+      // Only report.db changed (rating, caption): re-read it for the info panel and filters.
+      const gen = cur.generation;
+      void loadSuperPicky(cur.root, cur.entries.map((e) => e.rel)).then((res) => {
+        if (folderRef.current?.generation !== gen) return;
+        setSp(res);
+        setSuperPickyRatings(gen, res ? res.records.map((rec) => rec?.rating ?? 0) : null);
+      });
+    }
+  };
+  const ratingWriteback = useMemo(
+    () =>
+      createRatingWriteback({
+        delayMs: 700,
+        beforeRun: flushMarks,
+        run: (paths, rating) => superpickySetRating(paths, rating, getSuperPickyConfig(getSettings())),
+        onReport: (r) => onWritebackReport.current(r),
+      }),
+    [],
+  );
+  useEffect(() => {
+    setRatingChangeHandler((gen, idx, rating) => {
+      const cur = folderRef.current;
+      const entry = cur?.generation === gen ? cur.entries[idx] : undefined;
+      if (!cur || !entry || entry.isVideo || !spRef.current?.records[idx]) return;
+      const sep = cur.root.includes("\\") ? "\\" : "/";
+      const base = cur.root.endsWith("/") || cur.root.endsWith("\\") ? cur.root.slice(0, -1) : cur.root;
+      ratingWriteback.enqueue(`${base}${sep}${entry.rel}`, rating);
+    });
+    return () => {
+      setRatingChangeHandler(null);
+      // Send what is queued rather than lose it (e.g. on hot reload).
+      void ratingWriteback.flush();
+    };
+  }, [ratingWriteback]);
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;

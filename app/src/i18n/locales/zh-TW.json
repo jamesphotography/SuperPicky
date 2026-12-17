@@ -1257,5 +1257,10 @@
     "unloadNow": "立即卸載模型",
     "unloadingNow": "卸載中…",
     "unloadNowOk": "已向 oMLX 傳送卸載請求。"
+  },
+  "spWriteback": {
+    "unsupported": "這台電腦上的 SuperPicky 版本較舊，星級只寫進了 XMP，沒有同步到選片結果（報告、星級資料夾）。請升級 SuperPicky。",
+    "failed_other": "{{count}} 張照片的星級沒能同步到 SuperPicky 選片結果：{{detail}}",
+    "error": "星級沒能同步到 SuperPicky 選片結果：{{detail}}"
   }
 }

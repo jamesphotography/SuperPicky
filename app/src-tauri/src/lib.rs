@@ -30,6 +30,7 @@ mod stats;
 mod superpicky;
 mod pano;
 mod superpicky_run;
+mod superpicky_writeback;
 mod thumbs;
 mod uncached;
 mod video;
@@ -1304,6 +1305,82 @@ fn superpicky_cancel(runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>) -
     runner.cancel()
 }
 
+/// Writes a rating change back into the SuperPicky results holding `paths`
+/// (report.db, caption, rating folder); see `superpicky_writeback`.
+#[tauri::command]
+async fn superpicky_set_rating(
+    paths: Vec<String>,
+    rating: u8,
+    config: Option<superpicky_run::SuperPickyConfig>,
+    state: State<'_, Arc<superpicky_writeback::WritebackState>>,
+) -> Result<superpicky_writeback::WritebackOutcome, String> {
+    if rating > 5 {
+        return Err(format!("rating must be 0-5, got {rating}"));
+    }
+    let cfg = superpicky_run::resolve_config(config);
+    let state = Arc::clone(&state);
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
+    tauri::async_runtime::spawn_blocking(move || superpicky_writeback::set_rating(&state, &cfg, &paths, rating))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Changes the species of `paths` in their SuperPicky results (bursts change as a group).
+#[tauri::command]
+async fn superpicky_set_species(
+    paths: Vec<String>,
+    species: superpicky_writeback::SpeciesName,
+    config: Option<superpicky_run::SuperPickyConfig>,
+    state: State<'_, Arc<superpicky_writeback::WritebackState>>,
+) -> Result<superpicky_writeback::WritebackOutcome, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    let state = Arc::clone(&state);
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
+    tauri::async_runtime::spawn_blocking(move || superpicky_writeback::set_species(&state, &cfg, &paths, &species))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Retags every photo of `from` as `to` in the SuperPicky batch holding `path`.
+#[tauri::command]
+async fn superpicky_merge_species(
+    path: String,
+    from: superpicky_writeback::SpeciesName,
+    to: superpicky_writeback::SpeciesName,
+    config: Option<superpicky_run::SuperPickyConfig>,
+    state: State<'_, Arc<superpicky_writeback::WritebackState>>,
+) -> Result<superpicky_writeback::WritebackOutcome, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        superpicky_writeback::merge_species(&state, &cfg, std::path::Path::new(&path), &from, &to)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Re-identifies `paths` with SuperPicky (read-only) and returns candidate species.
+#[tauri::command]
+async fn superpicky_reidentify(
+    paths: Vec<String>,
+    top: Option<u8>,
+    config: Option<superpicky_run::SuperPickyConfig>,
+    state: State<'_, Arc<superpicky_writeback::WritebackState>>,
+) -> Result<superpicky_writeback::ReidOutcome, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    let state = Arc::clone(&state);
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
+    tauri::async_runtime::spawn_blocking(move || superpicky_writeback::reidentify(&state, &cfg, &paths, top.unwrap_or(5)))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Drops the cached SuperPicky capabilities (after the program path changes).
+#[tauri::command]
+fn superpicky_writeback_forget(state: State<'_, Arc<superpicky_writeback::WritebackState>>) {
+    state.forget();
+}
+
 /// Hugin toolchain status for the panorama dialog. `user_dir` = a bin folder the user picked.
 #[tauri::command]
 async fn pano_probe(user_dir: Option<String>) -> Result<pano::toolchain::ProbeStatus, String> {
@@ -1457,6 +1534,9 @@ pub fn run() {
         .manage(Arc::new(FolderMoveState::default()))
         .manage(Arc::new(focus::FocusStore::new()))
         .manage(sp_runner)
+        // Rating write-back to SuperPicky; a write-back still running at exit is left to
+        // finish (it is short, and stopping it mid-move would split a photo from its sidecar).
+        .manage(Arc::new(superpicky_writeback::WritebackState::new()))
         .manage(ae_runner)
         .manage(launch)
         .setup(move |app| {
@@ -1683,6 +1763,11 @@ pub fn run() {
             superpicky_reset,
             superpicky_start,
             superpicky_cancel,
+            superpicky_set_rating,
+            superpicky_set_species,
+            superpicky_merge_species,
+            superpicky_reidentify,
+            superpicky_writeback_forget,
             aesthetics_probe,
             pano_probe,
             pano_default_options,

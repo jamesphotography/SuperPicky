@@ -19,7 +19,7 @@ vi.mock("./api", () => ({
   }),
 }));
 
-import { flushMarks, getMark, openMarks, refreshChangedMarks, resetMarks, setSuperPickyRatings, updateMark } from "./marks";
+import { flushMarks, getMark, openMarks, refreshChangedMarks, resetMarks, setRatingChangeHandler, setSuperPickyRatings, toggleLabel, updateMark } from "./marks";
 
 test("flushMarks waits for queued XMP writes before move runs", async () => {
   events.length = 0;
@@ -95,4 +95,22 @@ test("getMark returns a stable object between changes", async () => {
   setSuperPickyRatings(13, [3]);
   expect(getMark(0)).toBe(getMark(0));
   loadResponse = [];
+});
+
+// The SuperPicky write-back listens here: every rating change, and only those.
+test("rating changes reach the rating handler, other marks do not", async () => {
+  await openMarks(30);
+  const seen: [number, number, number][] = [];
+  setRatingChangeHandler((gen, idx, rating) => seen.push([gen, idx, rating]));
+  updateMark(0, { rating: 4 });
+  updateMark(1, { flag: "pick" });
+  toggleLabel(2, "red");
+  updateMark(3, { rating: 0 });
+  setRatingChangeHandler(null);
+  updateMark(4, { rating: 2 });
+  await flushMarks();
+  expect(seen).toEqual([
+    [30, 0, 4],
+    [30, 3, 0],
+  ]);
 });

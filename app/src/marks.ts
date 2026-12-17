@@ -35,6 +35,8 @@ let spRatings: readonly number[] | null = null;
 let filled = new Map<number, Mark>();
 let queue: Promise<unknown> = Promise.resolve();
 let onError: (message: string) => void = () => {};
+/** Told about every rating change (e.g. to write it back to SuperPicky). */
+let onRating: ((gen: number, idx: number, rating: number) => void) | null = null;
 const listeners = new Set<() => void>();
 const emit = () => {
   version++;
@@ -77,6 +79,7 @@ export function updateMark(idx: number, patch: Partial<Mark>) {
   const gen = generation;
   if (gen < 0) return;
   queue = queue.then(() => saveMark(gen, idx, next)).catch((e) => onError(String(e)));
+  if ("rating" in patch) onRating?.(gen, idx, next.rating);
 }
 
 /** Lightroom-style toggles: pressing the current value again clears it. */
@@ -134,6 +137,11 @@ export async function refreshChangedMarks(gen: number): Promise<number> {
   }
   emit();
   return changed.length;
+}
+
+/** Who is told about rating changes, after the XMP write is queued; null to stop. */
+export function setRatingChangeHandler(fn: ((gen: number, idx: number, rating: number) => void) | null) {
+  onRating = fn;
 }
 
 /** Where failed writes are reported. */

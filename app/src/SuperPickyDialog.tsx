@@ -6,6 +6,7 @@ import {
   superpickyFolderStatus,
   superpickyOpenDownload,
   superpickyProbe,
+  superpickyWritebackForget,
   type SuperPickyEvent,
   type SuperPickyProbeStatus,
   type SuperPickyRunOptions,
@@ -109,6 +110,7 @@ export function SuperPickyDialog({
   const runProbe = () => {
     setProbing(true);
     setProbeErr(null);
+    void superpickyWritebackForget();
     void superpickyProbe(getSuperPickyConfig(settings))
       .then((res) => {
         setProbe(res);

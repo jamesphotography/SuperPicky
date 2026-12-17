@@ -8,6 +8,7 @@ import {
   existingDirs,
   superpickyDefaultConfig,
   superpickyProbe,
+  superpickyWritebackForget,
   type Editor,
   type SuperPickyProbeStatus,
 } from "./api";
@@ -55,6 +56,8 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
     setSpTesting(true);
     setSpProbeErr(null);
     try {
+      // A re-check may follow an upgrade: let the rating write-back probe again too.
+      void superpickyWritebackForget();
       const res = await superpickyProbe(getSuperPickyConfig(settings));
       setSpProbe(res);
     } catch (e) {

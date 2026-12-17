@@ -1257,5 +1257,10 @@
     "addedToNamed": "已添加到「{{name}}」（{{count}} 张）",
     "removedCurrent": "已从当前收藏夹移出（{{count}} 张）",
     "missingNotice": "收藏夹中有 {{count}} 张原片离线或已移动，已跳过"
+  },
+  "spWriteback": {
+    "unsupported": "这台电脑上的 SuperPicky 版本较旧，星级只写进了 XMP，没有同步到选片结果（报告、星级目录）。请升级 SuperPicky。",
+    "failed_other": "{{count}} 张照片的星级没能同步到 SuperPicky 选片结果：{{detail}}",
+    "error": "星级没能同步到 SuperPicky 选片结果：{{detail}}"
   }
 }
