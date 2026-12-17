@@ -424,6 +424,30 @@ class PhotoProcessor:
         if self.callbacks.log:
             self.callbacks.log(msg, level)
     
+    def _log_inference_backends(self) -> None:
+        """
+        在处理日志里写一行各模型实际用的推理后端，退回 CPU 的模型另起一行写原因。
+        Log one line with the backend each model actually used, plus a line per CPU fallback.
+
+        打包版（Mac 双击启动、Windows 安装版）没有控制台，core.onnx_runtime 建会话时的 print 看不到；
+        写进界面日志与 superpicky.log 后，用户反馈时日志里就能直接看出有没有用上显卡（DirectML / CoreML）。
+        没走 ONNX（旧 torch 路径）时没有记录，不写。写日志失败不影响处理结果。
+        Packaged apps have no console, so the session prints are invisible; putting this into the
+        on-screen log and superpicky.log shows whether the GPU was used. Nothing is logged on the
+        legacy torch path; a failure here never affects the result.
+        """
+        try:
+            from core.onnx_runtime import backend_report  # noqa: PLC0415
+
+            summary, fallbacks = backend_report()
+            if not summary:
+                return
+            self._log(self.i18n.t("logs.inference_backends", backends=summary))
+            for line in fallbacks:
+                self._log(self.i18n.t("logs.inference_backend_fallback", detail=line), "warning")
+        except Exception:  # noqa: BLE001 — 只是诊断信息 / diagnostics only
+            pass
+
     def _progress(self, percent: int):
         """内部进度更新"""
         if self.callbacks.progress:
@@ -916,6 +940,8 @@ class PhotoProcessor:
                                 names=shown, more=more),
                     "warning"
                 )
+
+            self._log_inference_backends()
 
             self.resume_state.clear()
             

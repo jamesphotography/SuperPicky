@@ -339,6 +339,8 @@
     "picked_exif_time": "  ⏱️  精選EXIF寫入耗時: {time:.1f}ms",
     "picked_total_time": "  ⏱️  精選旗標計算總耗時: {time:.1f}ms",
     "ai_detection_total": "\n⏱️  鳥偵測總耗時: {time_str} (平均 {avg:.1f}秒/張)",
+    "inference_backends": "🧠 推論後端：{backends}",
+    "inference_backend_fallback": "  ⚠️ 改用 CPU 推論：{detail}",
     "cleaning_temp": "\n🧹 清理臨時檔案...",
     "delete_failed": "  ⚠️  刪除失敗 {filename}: {error}",
     "move_failed": "  ⚠️  移動失敗 {filename}: {error}",

@@ -339,6 +339,8 @@
     "picked_exif_time": "  ⏱️  Pick flag EXIF write time: {time:.1f}ms",
     "picked_total_time": "  ⏱️  Total pick flag calculation time: {time:.1f}ms",
     "ai_detection_total": "\n⏱️  Total bird detection time: {time_str} (average {avg:.1f}s per photo)",
+    "inference_backends": "🧠 Inference backend: {backends}",
+    "inference_backend_fallback": "  ⚠️ Fell back to CPU: {detail}",
     "cleaning_temp": "\n🧹 Cleaning temporary files...",
     "delete_failed": "  ⚠️  Delete failed {filename}: {error}",
     "move_failed": "  ⚠️  Move failed {filename}: {error}",

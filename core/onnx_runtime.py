@@ -271,6 +271,88 @@ def _session_options(providers: Sequence[ProviderSpec]):
     return so
 
 
+# 本进程里各模型实际用的推理后端（供处理日志汇总）/ Per-model backend actually used in this process.
+# 键 = 组件名（如 "YOLO 448x640"、"TOPIQ"）；同一组件 CPU 重试会话另记一条（键加 " (CPU retry)"）。
+# Key = component name; a CPU-retry session of the same component gets its own " (CPU retry)" entry.
+_BACKEND_LOCK = threading.Lock()
+_BACKENDS: Dict[str, Tuple[str, Optional[str]]] = {}
+
+# 后端名 → 给人看的短名 / Provider name to a short display name.
+_PROVIDER_SHORT = {
+    "CoreMLExecutionProvider": "CoreML",
+    "DmlExecutionProvider": "DirectML",
+    "CUDAExecutionProvider": "CUDA",
+    "CPUExecutionProvider": "CPU",
+}
+
+
+def provider_display_name(provider: str) -> str:
+    """
+    后端名的短写，如 DmlExecutionProvider → DirectML / Short provider name, e.g. DirectML.
+
+    参数 / Parameters:
+        provider (str): ORT 后端名 / ORT provider name.
+
+    返回 / Returns:
+        str
+    """
+    return _PROVIDER_SHORT.get(provider, provider.replace("ExecutionProvider", ""))
+
+
+def _record_backend(component: str, provider: str, fallback_reason: Optional[str] = None) -> None:
+    """
+    记下某个模型会话实际用的后端；fallback_reason 非空表示加速后端失败、已退回 CPU。
+    Record the provider a model session actually uses; a fallback_reason means the accelerator
+    failed and the session fell back to CPU.
+
+    参数 / Parameters:
+        component (str): 组件名 / Component name.
+        provider (str): 实际后端 / Active provider.
+        fallback_reason (Optional[str]): 退回 CPU 的原因（已截短）/ Why it fell back to CPU (shortened).
+    """
+    with _BACKEND_LOCK:
+        _BACKENDS[component] = (provider, fallback_reason)
+
+
+def backend_report() -> Tuple[Optional[str], List[str]]:
+    """
+    汇总本进程各模型用的后端，写进处理日志。打包版没有控制台，create_session 的 print 看不到，
+    靠这里让 superpicky.log 与界面日志里能看出「到底用没用上显卡」。
+    Summarise the backend of every model loaded in this process for the processing log. Packaged
+    apps have no console, so create_session's prints are invisible; this puts the answer to "did it
+    use the GPU" into superpicky.log and the on-screen log.
+
+    同一模型的多个会话（YOLO 每种输入尺寸一个）合成一项：都用同一后端时写「YOLO DirectML」，
+    不同时列出各后端，如「YOLO DirectML/CPU」。
+    Sessions of one model (YOLO has one per input size) are merged: "YOLO DirectML" when they agree,
+    "YOLO DirectML/CPU" otherwise.
+
+    返回 / Returns:
+        Tuple[Optional[str], List[str]]:
+            汇总行（还没有任何模型会话时为 None）与退回 CPU 的明细（每条「组件: 原因」）/
+            The summary (None before any session exists) and one "component: reason" line per CPU fallback.
+    """
+    with _BACKEND_LOCK:
+        items = list(_BACKENDS.items())
+    if not items:
+        return None, []
+    order: List[str] = []
+    providers: Dict[str, List[str]] = {}
+    fallbacks: List[str] = []
+    for component, (provider, reason) in items:
+        base = component.split(" ", 1)[0]
+        if base not in providers:
+            order.append(base)
+            providers[base] = []
+        short = provider_display_name(provider)
+        if short not in providers[base]:
+            providers[base].append(short)
+        if reason:
+            fallbacks.append(f"{component}: {reason}")
+    summary = " · ".join(f"{base} {'/'.join(providers[base])}" for base in order)
+    return summary, fallbacks
+
+
 class SerializedSession:
     """
     推理会话的薄包装：后端是 DirectML 时，同一会话的 run() 一次只让一个线程进。
@@ -423,6 +505,8 @@ def create_session(model_path: str, component: str, warmup_input: Optional[np.nd
         cache_tag = "x".join(str(int(v)) for v in fixed_dims.values())
 
     accel = [] if cpu_only else accelerated_providers(model_path, cache_tag)
+    # 退回 CPU 的原因；cpu_only 是加速后端推理出错后的重试 / Why CPU is used; cpu_only = retry after errors.
+    fallback_reason: Optional[str] = "retry after accelerator inference error" if cpu_only else None
     if accel:
         providers = accel + ["CPUExecutionProvider"]
         try:
@@ -431,13 +515,26 @@ def create_session(model_path: str, component: str, warmup_input: Optional[np.nd
                 sess.run(None, {sess.get_inputs()[0].name: warmup_input})
             active = sess.get_providers()[0]
             print(f"[{component}] ONNX Runtime 后端 / provider: {active}")
+            requested = accel[0] if isinstance(accel[0], str) else accel[0][0]
+            # ORT 的 Python 层在加速后端初始化失败时会自己退回 CPU 重建会话、不抛异常（只在控制台打
+            # 「EP Error ... Falling back」），这里按「要的不是 CPU、拿到的是 CPU」认出来，记成退回。
+            # ORT's Python layer silently retries on CPU when the accelerator fails to initialise (it only
+            # prints "EP Error ... Falling back"); detect that as a fallback here.
+            silent_fallback = (
+                f"{provider_display_name(requested)}: session fell back to CPU during creation"
+                if active == "CPUExecutionProvider" and requested != "CPUExecutionProvider" else None
+            )
+            _record_backend(component, active, silent_fallback)
             return SerializedSession(sess, active), active
         except Exception as e:  # noqa: BLE001
             name = accel[0] if isinstance(accel[0], str) else accel[0][0]
             print(f"[{component}] {name} 初始化失败，改用 CPU / {name} init failed, falling back to CPU: {e}")
+            # 原因只留首行并截短，避免把整段 C++ 报错塞进日志 / Keep the first line, shortened.
+            fallback_reason = f"{provider_display_name(name)}: {str(e).strip().splitlines()[0][:160] if str(e).strip() else type(e).__name__}"
 
     sess = ort.InferenceSession(source, providers=["CPUExecutionProvider"])
     if warmup_input is not None:
         sess.run(None, {sess.get_inputs()[0].name: warmup_input})
     print(f"[{component}] ONNX Runtime 后端 / provider: CPUExecutionProvider")
+    _record_backend(f"{component} (CPU retry)" if cpu_only else component, "CPUExecutionProvider", fallback_reason)
     return SerializedSession(sess, "CPUExecutionProvider"), "CPUExecutionProvider"

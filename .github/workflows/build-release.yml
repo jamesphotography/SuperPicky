@@ -101,6 +101,10 @@ jobs:
           $log = Join-Path $photos 'superpicky.log'
           if (Test-Path $log) { Get-Content $log -Encoding UTF8 -Tail 30 }
           if ($run.ExitCode -ne 0) { throw 'packaged CLI failed' }
+          # 处理日志里必须有「🧠 推理后端」一行（界面语言不定，只认图标）/ The backend line must be logged.
+          $backend = Select-String -Path $log -Pattern ([char]::ConvertFromUtf32(0x1F9E0)) -Encoding UTF8
+          if (-not $backend) { throw 'inference backend line missing from superpicky.log' }
+          $backend | ForEach-Object { $_.Line }
           python -c "import sqlite3, sys; rows = sqlite3.connect(sys.argv[1]).execute('select filename, rating from photos').fetchall(); print(rows); sys.exit(0 if rows and all(r[1] is not None and r[1] >= 1 for r in rows) else 1)" (Join-Path $photos '.superpicky\report.db')
           if ($LASTEXITCODE -ne 0) { throw 'smoke photo got no rating' }
 
