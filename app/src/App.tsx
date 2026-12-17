@@ -13,6 +13,9 @@ import {
   bumpImageVersions,
   ingestEject,
   initialFolder,
+  launchRequest,
+  OPEN_FOLDER_REQUEST,
+  type OpenRequest,
   panoProbe,
   loadAesthetics,
   loadSuperPicky,
@@ -691,6 +694,34 @@ export default function App() {
       }
     });
   }, [load]);
+
+  // Folders sent by SuperPicky or the system (launch arguments, macOS `open -a`, Dock drop).
+  // SuperPicky sorts photos into star/species subfolders, so its folders include
+  // subfolders unless the user saved another choice for that folder.
+  const openRequested = useRef<(req: OpenRequest) => void>(() => {});
+  openRequested.current = (req) => {
+    const rec = getSavedRecursive(req.path) ?? (req.superpicky ? true : resolveRecursiveFor(req.path));
+    setRecursive(rec);
+    void load(req.path, rec);
+  };
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    // Listen first, then collect the request kept from before start-up: none is lost.
+    void listen<OpenRequest>(OPEN_FOLDER_REQUEST, (e) => openRequested.current(e.payload)).then(async (un) => {
+      if (disposed) {
+        un();
+        return;
+      }
+      unlisten = un;
+      const req = await launchRequest();
+      if (req && !disposed) openRequested.current(req);
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   // BV_BENCH=1: once the first screen is filled, run the scroll test and
   // print everything to the terminal.

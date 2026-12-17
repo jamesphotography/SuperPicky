@@ -123,6 +123,19 @@ export const thumbStats = () => invoke<ThumbStats>("thumb_stats");
 export const initialFolder = () =>
   invoke<{ path: string; recursive: boolean; bench: boolean; loupe: "fit" | "full" | null; compare: boolean; pano: string | null; ui_size: string | null; theme: string | null; panels: string | null } | null>("initial_folder");
 
+/** A folder another program (SuperPicky) or the system asked Birdsville to open. */
+export interface OpenRequest {
+  path: string;
+  /** The folder holds SuperPicky results (photos sorted into subfolders). */
+  superpicky: boolean;
+}
+
+/** Event carrying an {@link OpenRequest} while the app is running. */
+export const OPEN_FOLDER_REQUEST = "open-folder-request";
+
+/** Request that arrived before the front end was ready; call after listening to {@link OPEN_FOLDER_REQUEST}. */
+export const launchRequest = () => invoke<OpenRequest | null>("launch_request");
+
 export const report = (line: string) => invoke<void>("report", { line });
 
 const imageVersions = new Map<string, number>();

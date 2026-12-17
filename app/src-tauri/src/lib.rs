@@ -18,6 +18,7 @@ mod folders;
 mod ingest;
 mod ingest_meta;
 mod ingest_thumbs;
+mod launch_open;
 mod marks;
 mod meta_editor;
 mod previews;
@@ -482,6 +483,36 @@ fn initial_folder() -> Option<Initial> {
     let theme = std::env::var("BV_THEME").ok().filter(|v| v == "dark" || v == "grey");
     let panels = std::env::var("BV_PANELS").ok().filter(|v| matches!(v.as_str(), "noleft" | "noright" | "none" | "focus"));
     Some(Initial { path, recursive, bench, loupe, compare, pano, ui_size, theme, panels })
+}
+
+/// Folder another program (SuperPicky) or the system asked to open before the front
+/// end was ready; marks the front end ready, so later requests arrive as
+/// `open-folder-request` events. The front end must listen before calling this.
+#[tauri::command]
+fn launch_request(state: tauri::State<'_, Arc<launch_open::LaunchState>>) -> Option<launch_open::OpenRequest> {
+    state.take_for_startup()
+}
+
+/// Brings the main window forward (another launch of Birdsville, or a folder request).
+fn focus_main_window(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+/// Records a folder request: sent to the front end now if it is ready (and the window
+/// brought forward), otherwise kept until the front end asks at start-up.
+fn handle_open_request(app: &tauri::AppHandle, launch: &launch_open::LaunchState, dir: &std::path::Path) {
+    use tauri::Emitter;
+    if let Some(req) = launch.offer(launch_open::OpenRequest::for_dir(dir)) {
+        focus_main_window(app);
+        if let Err(e) = app.emit(launch_open::EVENT, req) {
+            eprintln!("open-folder-request: {e}");
+        }
+    }
 }
 
 /// Prints a benchmark line from the front end to the terminal.
@@ -1400,8 +1431,21 @@ pub fn run() {
     let pano_protocol = Arc::clone(&pano_runner);
     let ingest_thumbs = ingest_thumbs::IngestThumbs::new();
     let ingest_thumbs_protocol = Arc::clone(&ingest_thumbs);
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/"));
+    let launch = Arc::new(launch_open::LaunchState::from_args(std::env::args_os(), &cwd));
+    let launch_instance = Arc::clone(&launch);
+    #[cfg(target_os = "macos")]
+    let launch_events = Arc::clone(&launch);
 
     tauri::Builder::default()
+        // Must be the first plugin: a second launch (e.g. SuperPicky opening a folder while
+        // Birdsville is running) hands its arguments to this instance and exits.
+        .plugin(tauri_plugin_single_instance::init(move |app, args, cwd| {
+            match launch_open::folder_from_args(args.into_iter().map(std::ffi::OsString::from), std::path::Path::new(&cwd)) {
+                Some(dir) => handle_open_request(app, &launch_instance, &dir),
+                None => focus_main_window(app),
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .manage(thumbs)
         .manage(ingest_thumbs)
@@ -1414,6 +1458,7 @@ pub fn run() {
         .manage(Arc::new(focus::FocusStore::new()))
         .manage(sp_runner)
         .manage(ae_runner)
+        .manage(launch)
         .setup(move |app| {
             use tauri::Manager;
             let cache_root = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir().join("birdsville"));
@@ -1576,6 +1621,7 @@ pub fn run() {
             clear_thumb_cache,
             purge_thumb_cache,
             initial_folder,
+            launch_request,
             report,
             folder_roots,
             list_folders,
@@ -1692,6 +1738,13 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(move |_app, event| {
+            // macOS: `open -a Birdsville DIR` or a folder dropped on the Dock icon.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event
+                && let Some(dir) = urls.iter().find_map(launch_open::folder_from_url)
+            {
+                handle_open_request(_app, &launch_events, &dir);
+            }
             if matches!(event, tauri::RunEvent::Exit) {
                 thumbs_exit.flush_disk();
                 sp_runner_exit.cancel_on_exit();
