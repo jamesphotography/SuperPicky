@@ -129,6 +129,14 @@ PHOTO_COLUMNS = [
     # 小数），W,H 是检测图像素尺寸（检测图可能是未按 EXIF 转正的内嵌预览，读方据此判断方向）。
     # 见 format_bird_bbox。供外部程序（如 Birdsville）从原片裁出干净的鸟图；本程序不读。
     # 无鸟时为 NULL。旧库由 _reconcile_photo_columns 补列。
+    # 坐标系 = cv2.imdecode 解出的检测图：cv2 5.x 会按该 JPEG 自带的 EXIF 方向转正，而 RAW
+    # 内嵌预览带不带方向标记因品牌而异，所以框可能在转正前或转正后的画面里。读方（Birdsville
+    # stats/bbox.rs）靠 W,H 的横竖判断 90° 转（方向 5-8）；方向 2/3/4（镜像、180°）宽高不变，
+    # 无法区分——拍鸟几乎不会出现，已知局限（2026-12-17 审查）。
+    # Frame = the detection image as cv2.imdecode decodes it (cv2 5.x applies that JPEG's EXIF
+    # orientation; whether a RAW's embedded preview carries one depends on the brand). Readers
+    # tell 90° turns (orientations 5-8) apart by the W,H shape; 2/3/4 (mirror, 180°) keep the
+    # shape and cannot be told apart: a known limit, reviewed 2026-12-17.
     # Bird box: the chosen bird's YOLO box as text "x,y,w,h,W,H": the first four normalized
     # to the detection image (0-1, 4 decimals), W,H its pixel size (that image may be the
     # embedded preview before EXIF rotation; readers tell the orientation from it). See
