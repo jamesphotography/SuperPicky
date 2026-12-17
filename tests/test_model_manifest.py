@@ -33,9 +33,16 @@ def test_manifest_ships_only_onnx():
     assert all(n.endswith(".onnx") for n in names), names
 
 
-def test_mac_build_fallback_matches_manifest():
-    """build_release_mac.py 的兜底清单与下载清单同步 / Mac build fallback list matches the manifest."""
-    with open(os.path.join(REPO, "build_release_mac.py"), encoding="utf-8") as f:
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("script", ["build_release_mac.py", "build_release_win.py"])
+def test_build_fallback_matches_manifest(script):
+    """
+    Mac 与 Windows 构建脚本的兜底清单都与下载清单同步。
+    Both the Mac and Windows build scripts' fallback lists match the manifest.
+    """
+    with open(os.path.join(REPO, script), encoding="utf-8") as f:
         tree = ast.parse(f.read())
     fallback = None
     for node in ast.walk(tree):
@@ -55,3 +62,64 @@ def test_spec_bundles_models_per_manifest():
     for mod in ("'torch'", "'ultralytics'", "'timm'"):
         assert mod in spec.split("excludes=[", 1)[1].split("]", 1)[0], mod
     assert "'LSMinimumSystemVersion': '14.0'" in spec
+
+
+def test_windows_spec_ships_onnx_and_directml():
+    """
+    Windows spec：按清单打包模型、带 DirectML.dll、排除 torch 栈、不再引用 ultralytics/torchvision。
+    Windows spec: models per manifest, DirectML.dll bundled, torch stack excluded, no ultralytics/torchvision.
+    """
+    with open(os.path.join(REPO, "SuperPicky_win64.spec"), encoding="utf-8") as f:
+        spec = f.read()
+    assert not re.search(r"\(os\.path\.join\(base_path,\s*'models'\),\s*'models'\)", spec)
+    assert "all_datas.extend(_manifest_model_files())" in spec
+    assert "all_datas.extend(_onnxruntime_directml_dlls())" in spec
+    excludes = spec.split("excludes=[", 1)[1].split("]", 1)[0]
+    for mod in ("'torch'", "'torchvision'", "'ultralytics'", "'timm'"):
+        assert mod in excludes, mod
+    hidden = spec.split("hiddenimports=[", 1)[1].split("],", 1)[0]
+    assert "'onnxruntime'" in hidden
+    for mod in ("'torch'", "'ultralytics'", "'timm", "'safetensors"):
+        assert mod not in hidden, mod
+    for gone in ("collect_data_files('ultralytics')", "collect_dynamic_libs('torchvision')"):
+        assert gone not in spec, gone
+
+
+def test_windows_requirements_use_directml_without_torch():
+    """
+    Windows 依赖装 onnxruntime-directml，且不再装 torch / ultralytics / timm。
+    Windows requirements install onnxruntime-directml and no torch / ultralytics / timm.
+    """
+    with open(os.path.join(REPO, "requirements.txt"), encoding="utf-8") as f:
+        lines = [ln.split("#", 1)[0].strip() for ln in f]
+    reqs = [ln for ln in lines if ln]
+    assert any(r.startswith("onnxruntime-directml") and 'sys_platform == "win32"' in r for r in reqs)
+    for r in reqs:
+        name = re.split(r"[=<>;\s\[]", r, maxsplit=1)[0].lower()
+        assert name not in {"torch", "torchvision", "ultralytics", "timm", "lap"}, r
+
+
+def test_windows_bundle_check(tmp_path):
+    """
+    build_release_win 的包内容校验：齐全时通过；缺 DirectML.dll、缺模型或带了 torch 都会报出来。
+    The Windows bundle check passes a complete bundle and reports a missing DirectML.dll,
+    a missing model, or a bundled torch.
+    """
+    import build_release_win as bw
+
+    internal = tmp_path / "_internal"
+    (internal / "onnxruntime" / "capi").mkdir(parents=True)
+    (internal / "onnxruntime" / "capi" / "DirectML.dll").write_bytes(b"x")
+    for model in bw.REQUIRED_MODELS:
+        dest = internal / model["dest_dir"]
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / model["filename"]).write_bytes(b"x")
+    assert bw.bundle_content_problems(tmp_path) == []
+
+    (internal / "torch").mkdir()
+    (internal / "onnxruntime" / "capi" / "DirectML.dll").unlink()
+    first = bw.REQUIRED_MODELS[0]
+    (internal / first["dest_dir"] / first["filename"]).unlink()
+    problems = bw.bundle_content_problems(tmp_path)
+    assert len(problems) == 3, problems
+

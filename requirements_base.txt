@@ -1,6 +1,6 @@
-# Shared dependencies for SuperPicky (CPU and CUDA builds)
-# 推理框架不在这里：macOS 用 onnxruntime（requirements_mac*.txt），Windows 仍是 torch + ultralytics + timm（各自文件）。
-# The inference stack is not here: macOS uses onnxruntime, Windows still torch + ultralytics + timm (own files).
+# Shared dependencies for SuperPicky (macOS and Windows)
+# 推理框架不在这里：macOS 用 onnxruntime（requirements_mac*.txt），Windows 用 onnxruntime-directml（requirements.txt）。
+# The inference stack is not here: macOS uses onnxruntime, Windows onnxruntime-directml (requirements.txt).
 
 opencv-python>=4.0.0
 rawpy>=0.18.0

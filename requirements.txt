@@ -1,20 +1,20 @@
-# SuperPicky default dependency set (CPU build).
-# For NVIDIA CUDA build, use requirements_cuda.txt instead.
+# SuperPicky Windows 依赖（单一安装包，推理走 ONNX Runtime + DirectML）。
+# SuperPicky Windows dependencies (one installer; inference on ONNX Runtime + DirectML).
+#
+# SuperPicky 5 起五个模型都是 .onnx，不再需要 torch / torchvision / ultralytics / timm。
+# onnxruntime-directml 的导入名同样是 onnxruntime，且与 onnxruntime 包互斥：同一环境只能装一个，
+# 否则两者的文件互相覆盖。DirectML 要求 DirectX 12 显卡（NVIDIA / AMD / Intel 核显均可），
+# 不可用时 core/onnx_runtime.py 自动退回 CPU 并在日志里点名模型。
+# macOS 用 requirements_mac.txt（onnxruntime + CoreML）。
+# Since SuperPicky 5 all five models are .onnx; torch / torchvision / ultralytics / timm are gone.
+# onnxruntime-directml imports as onnxruntime and must not be installed next to the onnxruntime
+# package (their files overwrite each other). DirectML needs a DirectX 12 GPU; without one
+# core/onnx_runtime.py falls back to CPU with a log line naming the model.
+# macOS uses requirements_mac.txt (onnxruntime + CoreML).
 
 -r requirements_base.txt
 
-# Windows 仍走 torch 推理（SuperPicky 5 的 DirectML 阶段再换成 onnxruntime-directml）。
-# Windows still runs torch inference until the SuperPicky 5 DirectML stage.
-# ultralytics 锁定版本：未锁时 CI 悄悄升到 8.4.x，其全局 Image.open 补丁引出 NEF 识鸟拉起新窗口的缺陷。升级须先验证。
-# ultralytics pinned: an unpinned CI moved to 8.4.x whose global Image.open patch caused a regression.
-ultralytics==8.4.147
-timm>=0.9.0
-
-# PyTorch CPU wheels
---extra-index-url https://download.pytorch.org/whl/cpu
-torch==2.7.1+cpu
-torchvision==0.22.1+cpu
-# torchaudio 已移除：全项目零 import，PyInstaller 不会打包它，只是白装。
-# torchaudio removed: never imported, never bundled by PyInstaller.
+onnxruntime-directml==1.24.4; sys_platform == "win32"
+# 非 Windows 的源码开发环境（如 Linux）用普通 onnxruntime / Non-Windows dev environments get plain onnxruntime.
+onnxruntime==1.24.4; sys_platform != "win32"
 pyinstaller
-lap

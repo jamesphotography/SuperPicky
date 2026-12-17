@@ -8,40 +8,68 @@ from constants import APP_VERSION
 # 获取当前工作目录
 base_path = os.path.abspath('.')
 
-# 动态获取 site-packages 路径
-# 在 venv 环境下，site.getsitepackages() 通常包含 venv 的 site-packages
-site_packages = os.environ.get('SUPERPICKY_SITE_PACKAGES', '').strip()
-if not site_packages:
-    sp = [p for p in site.getsitepackages() if os.path.isdir(p)]
-    for p in sp:
-        if os.path.exists(os.path.join(p, 'ultralytics')):
-            site_packages = p
-            break
-    if not site_packages and sp:
-        site_packages = sp[0]
-    if not site_packages:
-        site_packages = site.getusersitepackages()
+# 随包模型：只打包下载清单里列出的 .onnx（与 Mac 的 SuperPicky.spec 同一份来源）。
+# models/ 目录里还有开发用的 torch 权重，整目录打包会把它们全带进去。
+# Bundled models: only the files listed in the download manifest (same source as the Mac spec);
+# models/ also holds dev-only torch weights that whole-directory bundling would sweep in.
+import ast as _ast
+import glob as _glob
 
-# 处理 ultralytics 路径
-ultralytics_base = site_packages
-if not os.path.exists(os.path.join(ultralytics_base, 'ultralytics')):
-    # 备选方案：尝试从模块导入获取路径
-    try:
-        import ultralytics
-        ultralytics_base = os.path.dirname(os.path.dirname(ultralytics.__file__))
-    except ImportError:
-        pass
+
+def _manifest_model_files():
+    """
+    从 scripts/download_models.py 的 MODELS_TO_DOWNLOAD 读出随包模型 (源路径, 包内目录)。
+    Read (source path, bundle dir) pairs from MODELS_TO_DOWNLOAD in scripts/download_models.py.
+
+    缺任何一个文件就直接报错，不打出缺模型的包 / Fail the build if any listed model is missing.
+    """
+    tree = _ast.parse(open(os.path.join(base_path, 'scripts', 'download_models.py'), encoding='utf-8').read())
+    for node in tree.body:
+        if isinstance(node, _ast.Assign) and getattr(node.targets[0], 'id', '') == 'MODELS_TO_DOWNLOAD':
+            items = _ast.literal_eval(node.value)
+            break
+    else:
+        raise SystemExit('MODELS_TO_DOWNLOAD not found in scripts/download_models.py')
+    pairs = []
+    for item in items:
+        src = os.path.join(base_path, item['dest_dir'], item['filename'])
+        if not os.path.isfile(src):
+            raise SystemExit('missing bundled model: %s' % src)
+        pairs.append((src, item.get('packaged_dest_dir', item['dest_dir'])))
+    return pairs
+
+
+def _onnxruntime_directml_dlls():
+    """
+    onnxruntime-directml 轮子里的 DirectML.dll，按原样拷贝（走 datas）。
+    DirectML.dll from the onnxruntime-directml wheel, shipped as a plain copy (datas).
+
+    DirectML.dll 依赖 d3d12.dll / dxgi.dll 等显卡相关系统库。PyInstaller 对 binaries 列表做依赖分析时，
+    若构建机（GitHub 的 Windows runner 没有显卡）解析不到依赖，可能把整个文件丢掉——torchvision 的
+    _C.pyd 曾因 nvcuda.dll 这样被静默丢弃。走 datas 只拷贝、不分析，必定进包；目标目录与轮子内
+    相同（onnxruntime/capi），onnxruntime 从自己目录加载它。轮子里没有就直接报错，避免打出没有
+    DirectML、只能用 CPU 的包。
+
+    DirectML.dll depends on GPU-related system DLLs. PyInstaller may drop a binary whose dependencies it
+    cannot resolve on the GPU-less CI runner (torchvision's _C.pyd was silently dropped this way), so it is
+    copied as data into the same onnxruntime/capi folder it is loaded from. A missing DLL fails the build.
+    """
+    import onnxruntime  # noqa: PLC0415
+    capi = os.path.join(os.path.dirname(onnxruntime.__file__), 'capi')
+    found = _glob.glob(os.path.join(capi, 'DirectML.dll'))
+    if not found:
+        raise SystemExit('DirectML.dll not found in %s: install onnxruntime-directml, not onnxruntime' % capi)
+    return [(path, os.path.join('onnxruntime', 'capi')) for path in found]
+
 
 # 动态收集数据文件
-ultralytics_datas = collect_data_files('ultralytics')
 imageio_datas = collect_data_files('imageio')
 rawpy_datas = collect_data_files('rawpy')
 pillow_heif_datas = collect_data_files('pillow_heif')
 
 # 组合所有数据文件
 all_datas = [
-    # AI模型文件
-    (os.path.join(base_path, 'models'), 'models'),
+    # AI 模型文件见下方 _manifest_model_files() / AI models: see _manifest_model_files() below
     # ExifTool 完整打包
     #(os.path.join(base_path, 'exiftools_mac'), 'exiftools_mac'),
     (os.path.join(base_path, 'exiftools_win'), 'exiftools_win'), # Windows ExifTool (Excluded on Mac to speed up signing)
@@ -53,8 +81,6 @@ all_datas = [
     (os.path.join(base_path, 'locales', 'en.lproj'), 'en.lproj'),
     (os.path.join(base_path, 'locales', 'zh-Hans.lproj'), 'zh-Hans.lproj'),
     (os.path.join(base_path, 'locales', 'zh-Hant.lproj'), 'zh-Hant.lproj'),
-    # Ultralytics 配置
-    (os.path.join(ultralytics_base, 'ultralytics/cfg'), 'ultralytics/cfg'),
     # 鸟类识别模块数据（鸟种库、地区名录、BirdTrace 类别对照表）；模型权重在 models/ 下
     # Bird-ID data (species DB, region lists, BirdTrace class map); weights live in models/
     (os.path.join(base_path, 'birdid/data'), 'birdid/data'),
@@ -64,71 +90,43 @@ all_datas = [
 ]
 
 # 添加动态收集的数据
-all_datas.extend(ultralytics_datas)
+all_datas.extend(_manifest_model_files())
+all_datas.extend(_onnxruntime_directml_dlls())
 all_datas.extend(imageio_datas)
 all_datas.extend(rawpy_datas)
 all_datas.extend(pillow_heif_datas)
 # 添加包元数据
 all_datas.extend(copy_metadata('imageio'))
 all_datas.extend(copy_metadata('rawpy'))
-all_datas.extend(copy_metadata('ultralytics'))
 all_datas.extend(copy_metadata('pillow_heif'))
 all_datas.extend(copy_metadata('pi_heif'))
 
-# torchvision 的编译扩展（CUDA13 wheel 里叫 _C_stable.pyd / image_stable.pyd，
-# 老版本叫 _C.pyd / image.pyd）直接 import nvcuda.dll——这是显卡驱动自带的
-# API 库，任何安装包都不能、也不该带它，只存在于装了 NVIDIA 驱动的终端机器上。
-# GitHub Actions 的 Windows runner 没有 GPU/驱动，PyInstaller 对 binaries 列表
-# 里的文件做依赖分析时解析不到 nvcuda.dll，会把整个文件静默丢弃，导致 nms 等
-# 自定义算子运行时注册失败，报 "operator torchvision::nms does not exist"
-# （RTX 2080 + CUDA13 用户反馈）。
-# 解法：这两个扩展文件走 datas（纯拷贝，不触发依赖分析），其余 torchvision 周边
-# dll（libjpeg/libpng/libwebp 等，没有驱动依赖）仍交给 collect_dynamic_libs 走
-# binaries 正常收集。
-#
-# torchvision's compiled extension (_C_stable.pyd / image_stable.pyd on the CUDA13
-# wheel; _C.pyd / image.pyd on older ones) directly imports nvcuda.dll — the GPU
-# driver's own API library, which no installer bundles or should bundle; it only
-# exists on a machine with the NVIDIA driver installed. GitHub Actions' Windows
-# runners have no GPU/driver, so PyInstaller's dependency analysis of the
-# `binaries` list can't resolve nvcuda.dll and silently drops the whole file,
-# breaking custom ops like nms at runtime ("operator torchvision::nms does not
-# exist", reported on an RTX 2080 + CUDA13 install).
-# Fix: ship those two extension files as `datas` (plain copy, no dependency
-# analysis) while the harmless peripheral DLLs (libjpeg/libpng/libwebp, no driver
-# dependency) still go through collect_dynamic_libs into `binaries` as normal.
-import glob as _glob
-
-def _torchvision_driver_dependent_pyds():
-    try:
-        import torchvision
-        tv_dir = os.path.dirname(torchvision.__file__)
-    except ImportError:
-        return [], []
-    pyd_datas = []
-    for pattern in ('_C_stable*.pyd', 'image_stable*.pyd', '_C.pyd', 'image.pyd'):
-        for path in _glob.glob(os.path.join(tv_dir, pattern)):
-            pyd_datas.append((path, 'torchvision'))
-    pyd_basenames = {os.path.basename(p) for p, _ in pyd_datas}
-    return pyd_datas, pyd_basenames
-
-_torchvision_pyd_datas, _torchvision_pyd_basenames = _torchvision_driver_dependent_pyds()
-all_datas.extend(_torchvision_pyd_datas)
-
-torchvision_binaries = [
-    entry for entry in collect_dynamic_libs('torchvision')
-    if os.path.basename(entry[0]) not in _torchvision_pyd_basenames
+# onnxruntime 的其余动态库（onnxruntime_providers_shared.dll 等）正常走 binaries；
+# DirectML.dll 已在上面按原样拷贝，这里剔除避免重复。
+# The remaining onnxruntime DLLs go through binaries as usual; DirectML.dll is copied above.
+onnxruntime_binaries = [
+    entry for entry in collect_dynamic_libs('onnxruntime')
+    if os.path.basename(entry[0]).lower() != 'directml.dll'
 ]
 
 a = Analysis(
     ['main.py'],
     pathex=[base_path],
-    binaries=torchvision_binaries,
+    binaries=onnxruntime_binaries,
     datas=all_datas,
     hiddenimports=[
-        'ultralytics',
-        'torch',
-        'torchvision',
+        # 推理后端 / inference backend
+        'onnxruntime',
+        'core.onnx_runtime',
+        'core.yolo_onnx',
+        'topiq_paths',
+        # 运行环境自检（initialization_manager._verify_packaged_runtime_stdlib_imports）要求的标准库；
+        # 原先随 torch 间接打入，去掉 torch 后须显式列出，否则「导入=False」。
+        # Stdlib modules the runtime self-check requires; torch used to pull them in indirectly.
+        'html.parser',
+        '_markupbase',
+        'logging.config',
+        'logging.handlers',
         'PIL',
         'cv2',
         'numpy',
@@ -140,13 +138,6 @@ a = Analysis(
         'PySide6.QtCore',
         'PySide6.QtGui',
         'PySide6.QtWidgets',
-        'timm',
-        'timm.models',
-        'timm.models.resnet',
-        # BirdTrace 识鸟模型（FastViT + safetensors 权重）/ BirdTrace model
-        'timm.models.fastvit',
-        'safetensors',
-        'safetensors.torch',
         'imageio',
         'rawpy',
         'imagehash',
@@ -194,89 +185,19 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=['pyi_rth_cv2.py'] if os.path.exists('pyi_rth_cv2.py') else [],
-    excludes=['PyQt5', 'PyQt6', 'tkinter'],
+    excludes=[
+        'PyQt5', 'PyQt6', 'tkinter',
+        # SuperPicky 5 起 Windows 也不带 torch 栈（推理走 onnxruntime-directml）：代码里残留的
+        # 旧路径都是守卫过的懒导入，构建机上即使装着也不能打进包。
+        # No torch stack on Windows since SuperPicky 5 (inference runs on onnxruntime-directml);
+        # leftover legacy paths are guarded lazy imports and must not be bundled.
+        'torch', 'torchvision', 'torchaudio', 'timm', 'ultralytics', 'safetensors',
+        # 一键训练工具（内部）绝不进用户版 / Internal training tool never ships.
+        'tools.train',
+    ],
     noarchive=False,
     optimize=0,
 )
-
-# ---------------------------------------------------------------------------
-# CUDA 瘦身：排除运行时永远不会加载的 cuDNN 子库
-# CUDA slimming: drop cuDNN sub-libraries that are never loaded at runtime
-#
-# cuDNN 9 已经把单体库拆成「dispatcher + 按需加载的子库」：cudnn64_9.dll 只有
-# 0.4 MiB，真正的实现分散在 cudnn_ops / cudnn_cnn / cudnn_adv / cudnn_graph /
-# cudnn_engines_* 等子库里，由 dispatcher 在实际调用到对应 API 时才
-# LoadLibrary。其中 adv 子库只服务 RNN / LSTM / multi-head attention，而本项目
-# 全部是 CNN 前向推理（YOLO 检测、timm 分类、TOPIQ 美学），运行时不可能碰到它。
-#
-# 因为是运行时按需加载而非 PE 静态导入，删掉它不会让 import torch 失败。
-# 注意：cusolver / cufft / cusparse / curand / cublasLt 则是 torch_cuda.dll 的
-# 静态导入（PyTorch v2.7.1 只对 nvcuda.dll 做了 DELAYLOAD，见 pytorch 仓库
-# caffe2/CMakeLists.txt:553-559），少任何一个都会让 torch 直接导入失败，
-# 绝对不要加进这个列表。
-#
-# 收益：未压缩 229.9 MiB，CUDA 安装器约减少 80 MB。
-# 本 spec 由 CPU 与 CUDA 两种构建共用，而 CPU 版的 torch wheel 不含任何 cudnn
-# DLL（只有 torch/backends/cudnn 那些 .py），所以此过滤对 CPU 构建是空操作；
-# macOS 构建使用 SuperPicky_full.spec，完全不经过这里。
-#
-# cuDNN 9 splits the monolithic library into a small dispatcher plus on-demand
-# sub-libraries; the `adv` one only serves RNN/LSTM/attention, which this
-# CNN-only inference pipeline never calls. It is loaded via LoadLibrary rather
-# than the PE import table, so removing it cannot break `import torch`.
-# Do NOT add cusolver/cufft/cusparse/curand/cublasLt here: those are statically
-# imported by torch_cuda.dll and their removal breaks torch outright.
-EXCLUDED_BINARY_NAMES = {
-    'cudnn_adv64_9.dll',
-}
-
-def _binary_basename(dest_name):
-    """
-    取二进制条目的文件名（大小写归一）/ Extract a binary entry's file name.
-
-    不用 os.path.basename：PyInstaller 的条目名带 Windows 分隔符，而在
-    macOS/Linux 上 os.path.basename 不把 '\\' 当分隔符，会让整条过滤静默失效，
-    连本地校验都做不了。这里两种分隔符都处理。
-
-    Not os.path.basename: entry names carry Windows separators, which POSIX
-    os.path.basename does not split on — that would silently disable the filter
-    and make local verification impossible. Handle both separators.
-
-    参数 / Parameters:
-    dest_name (str): 打包目标路径，如 'torch\\lib\\cudnn_adv64_9.dll'。
-
-    返回 / Return:
-    str: 小写文件名，如 'cudnn_adv64_9.dll'。
-    """
-    return dest_name.replace('\\', '/').rsplit('/', 1)[-1].lower()
-
-
-_excluded_binaries = [
-    entry for entry in a.binaries
-    if _binary_basename(entry[0]) in EXCLUDED_BINARY_NAMES
-]
-a.binaries = [
-    entry for entry in a.binaries
-    if _binary_basename(entry[0]) not in EXCLUDED_BINARY_NAMES
-]
-# 注意：以下 print 必须是纯 ASCII。
-# .spec 由 PyInstaller 子进程执行，它的 stdout 编码不受本项目控制——在 Windows
-# runner 上是 cp1252，输出中文会抛 UnicodeEncodeError 并让整个构建失败
-# （v4.6.3-rc2 的 Windows 构建就是这么挂的）。中文说明写在注释里，运行时输出
-# 保持 ASCII，这样无论谁、用什么方式调用 pyinstaller 都不会炸。
-#
-# NOTE: these prints must stay pure ASCII. The .spec runs inside a PyInstaller
-# subprocess whose stdout encoding we do not control (cp1252 on the Windows
-# runner); non-ASCII output raises UnicodeEncodeError and fails the whole build.
-# Chinese explanations live in comments; runtime output stays ASCII.
-for _entry in _excluded_binaries:
-    print("[spec] excluded binary: %s" % _entry[0])
-if not _excluded_binaries:
-    # CPU 构建走到这里是正常的（本来就没有 cudnn DLL）；CUDA 构建若没排除到
-    # 任何东西，说明 torch 的 cuDNN 布局变了，需要重新核对文件名。
-    # Hitting this on a CPU build is expected; on a CUDA build it means torch's
-    # cuDNN layout changed and the name list needs revisiting.
-    print("[spec] no binaries matched the exclusion list (expected for CPU builds)")
 
 pyz = PYZ(a.pure)
 
@@ -294,8 +215,8 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    # CUDA/torch related binaries are sensitive to UPX compression on Windows.
-    # Keep UPX disabled for runtime stability.
+    # UPX 保持关闭：GPU 相关二进制（DirectML / onnxruntime）被压缩后可能加载失败。
+    # Keep UPX off: GPU-related binaries (DirectML / onnxruntime) may fail to load when compressed.
     upx=False,
     console=False,
     disable_windowed_traceback=False,

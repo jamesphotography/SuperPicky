@@ -47,7 +47,7 @@ jobs:
           cache: 'pip'
           cache-dependency-path: |
             requirements.txt
-            requirements_cuda.txt
+            requirements_base.txt
 
       - name: Resolve release metadata
         id: release_meta
@@ -57,12 +57,13 @@ jobs:
           GITHUB_REF_NAME: ${{ github.ref_name }}
         run: python scripts/ci_release.py resolve-metadata
 
-      # Windows 构建 Full CPU 与 Full CUDA 两个安装器：
-      # - Full CPU：自带 CPU PyTorch + 所有模型，安装即用、完全离线。
-      # - Full CUDA：自带 CUDA PyTorch，给 N 卡用户，见下方 artifact 说明。
-      # 4.5.0 起不再构建 Lite：它首启才按硬件下载 PyTorch wheel 与模型，总下载量
-      # 反而超过 Full CPU，且在大陆网络下极慢、失败率高，换来的只是一整套 uv
-      # 运行时引导的复杂度。存量 Lite 用户需先卸载再装 Full（AppId 不同）。
+      # SuperPicky 5 起 Windows 只出一个安装包：推理走 onnxruntime-directml（DirectX 12 显卡
+      # 自动加速，NVIDIA / AMD / Intel 核显都可以；没有可用显卡时自动退回 CPU），不再带 torch，
+      # 也不再分 CPU / CUDA 11.8 / CUDA 13 三个包。build_release_win.py 打完包会校验 DirectML.dll
+      # 与模型都在、且没有 torch，不通过就让构建失败。
+      # Since SuperPicky 5 Windows ships one installer: inference runs on onnxruntime-directml
+      # (any DirectX 12 GPU, CPU fallback), with no torch and no separate CPU / CUDA builds.
+      # build_release_win.py verifies DirectML.dll and the models are bundled and torch is not.
       - name: Build Full CPU release
         env:
           RELEASE_TAG: ${{ steps.release_meta.outputs.tag }}
@@ -73,50 +74,39 @@ jobs:
         with:
           path: ./output/installer_cpu/SuperPicky.iss
 
-      # Full CUDA installer 直接进 Release。GitHub 单 asset 上限是二进制
-      # 2 GiB = 2,147,483,648 字节；实测 4.5.0-rc6 至 4.6.3-rc1 的 CUDA 安装器
-      # 稳定在 1.962~1.967 GiB（约 2.11 GB 十进制显示），从未超限——早先「预期
-      # > 2 GiB」是把十进制 GB 当成 GiB 的误判，网盘手动转存因此可以取消。
-      # 余量只有约 35 MiB，所以 stage-optional-asset 带体积卡口：超限就自动回退
-      # 到 workflow artifact 通道并发出 CI warning，不阻塞 Full CPU 的发布。
-      # The CUDA installer now ships in the Release itself: the limit is 2 GiB
-      # (binary), and measured builds sit at ~1.966 GiB. The size gate falls back
-      # to the artifact channel if a future build ever crosses the limit.
-      - name: Build Full CUDA release
-        continue-on-error: true
-        env:
-          RELEASE_TAG: ${{ steps.release_meta.outputs.tag }}
-        run: python build_release_win.py --build-type cuda --copy-dir output --no-zip
-
-      - name: Create Full CUDA installer with Inno Setup
-        id: cuda_inno
-        continue-on-error: true
-        uses: Minionguyjpro/Inno-Setup-Action@v1.2.7
-        with:
-          path: ./output/installer_cuda/SuperPicky-cuda.iss
+      # 冒烟测试：静默安装刚打好的安装包，再用装好的 SuperPicky.exe 跑一次命令行选片
+      # （仓库自带的鸟片 img/_Z9W0960.jpg，五个模型全部参与）。report.db 里这张照片有星级
+      # 才算通过，打包漏文件、DirectML / onnxruntime 加载失败都会在这里暴露，不必等装到真机。
+      # runner 没有独立显卡，DirectML 可能用软件渲染或退回 CPU，这里只验「能跑通」不验速度。
+      # Smoke test: silently install the fresh installer, then run one CLI cull with the
+      # installed SuperPicky.exe on the repo's bird photo (all five models). The photo must get
+      # a rating in report.db. The runner has no GPU, so this checks it works, not speed.
+      - name: Silent install and CLI smoke test
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $setup = Get-ChildItem output/installer_cpu/Output/SuperPicky_Setup_Full_Win64_*.exe | Select-Object -First 1
+          $dest = Join-Path $env:RUNNER_TEMP 'sp_install'
+          $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$dest", "/LOG=$env:RUNNER_TEMP\sp_install.log" -Wait -PassThru
+          "installer exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\sp_install.log" -Tail 40; throw 'install failed' }
+          $exe = Join-Path $dest 'SuperPicky.exe'
+          if (-not (Test-Path (Join-Path $dest '_internal\onnxruntime\capi\DirectML.dll'))) { throw 'DirectML.dll not installed' }
+          $photos = Join-Path $env:RUNNER_TEMP 'sp_smoke'
+          New-Item -ItemType Directory -Force $photos | Out-Null
+          Copy-Item img/_Z9W0960.jpg $photos
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          $run = Start-Process $exe -ArgumentList '--cli', 'process', $photos, '--flight', '--no-burst', '--auto-identify', '--metadata-mode', 'none', '--no-organize' -Wait -PassThru
+          'cli exit code: {0}, {1:N1} s' -f $run.ExitCode, $sw.Elapsed.TotalSeconds
+          $log = Join-Path $photos 'superpicky.log'
+          if (Test-Path $log) { Get-Content $log -Encoding UTF8 -Tail 30 }
+          if ($run.ExitCode -ne 0) { throw 'packaged CLI failed' }
+          python -c "import sqlite3, sys; rows = sqlite3.connect(sys.argv[1]).execute('select filename, rating from photos').fetchall(); print(rows); sys.exit(0 if rows and all(r[1] is not None and r[1] >= 1 for r in rows) else 1)" (Join-Path $photos '.superpicky\report.db')
+          if ($LASTEXITCODE -ne 0) { throw 'smoke photo got no rating' }
 
       - name: Prepare release assets
         run: |
           python scripts/ci_release.py collect-assets --output-dir release_assets --pattern output/installer_cpu/Output/SuperPicky_Setup_Full_Win64_*.exe
-
-      # 体积卡口：在上限内则 staged=true 并随 Release 上传；超限或产物缺失则
-      # staged=false，下一步回退到 workflow artifact。
-      # Size gate: staged=true ships it in the Release; otherwise the next step
-      # falls back to the workflow artifact.
-      - name: Stage Full CUDA installer for release
-        id: cuda_stage
-        if: steps.cuda_inno.outcome == 'success'
-        run: |
-          python scripts/ci_release.py stage-optional-asset --output-dir release_assets --pattern "output/installer_cuda/Output/SuperPicky_Setup_FullCUDA_Win64_*.exe"
-
-      - name: Upload Full CUDA installer as workflow artifact (fallback)
-        if: steps.cuda_inno.outcome == 'success' && steps.cuda_stage.outputs.staged != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: SuperPicky_FullCUDA_Win64
-          path: output/installer_cuda/Output/SuperPicky_Setup_FullCUDA_Win64_*.exe
-          retention-days: 90
-          if-no-files-found: warn
 
       - name: Build code patch zip
         run: python scripts/ci_release.py build-patch --output-dir release_assets --patch-version ${{ steps.release_meta.outputs.tag }}
@@ -140,6 +130,17 @@ jobs:
           prerelease: ${{ contains(steps.release_meta.outputs.tag, '-RC') || contains(steps.release_meta.outputs.tag, '-rc') }}
           files: |
             release_assets/*
+
+      # 测试构建（publish 关）时把安装包存成 Artifact，供下载到 Windows 电脑验证。
+      # For test builds (publish off), keep the installer as a run artifact.
+      - name: Upload test build artifact
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: superpicky-windows-${{ steps.release_meta.outputs.tag }}
+          path: output/installer_cpu/Output/SuperPicky_Setup_Full_Win64_*.exe
+          if-no-files-found: error
+          retention-days: 7
 
       # - name: Create GitCode Release
       #   continue-on-error: true
@@ -191,146 +192,6 @@ jobs:
       #     git diff --cached --quiet && exit 0
       #     git commit -m "chore(web): 自动更新 downloads_github.json → $tag [skip ci]"
       #     git push origin HEAD:nightly
-
-  # 第四个安装包：CUDA 13（PyTorch 2.14.1+cu130），给 RTX 50 系列等新显卡。
-  # cu118 版没有 sm_120 的 GPU 代码，RTX 50 只能回退 CPU；cu130 覆盖 GTX 16 到 RTX 50，
-  # 但没有 GTX 9/10 系列，所以 CUDA 11.8 版继续保留。驱动须 580 或更新。
-  # 安装包约 2.22 GB，超过 GitHub 单文件上限 2 GiB（cu130 的 GPU 库已预压缩，LZMA 压不动；
-  # 删未引用 DLL 实测只省 29 MiB），所以用 Inno DiskSpanning 分卷：一个 .exe 加若干 .bin，
-  # 每片不超过 1,400,000,000 字节，必须放在同一文件夹且不能改名。Inno 分卷是顺序灌满、
-  # 不是均分——卷越大单次发布越容易只出 2 个文件，但当前体积下两片会很不均匀（约
-  # 2.1GB + 130MB）；1.4e9 在"两片基本够用"（约 1.4GB + 0.83GB）和"体积再涨仍有余量"
-  # （到约 2.8 GB 总体积前都只出 2 个文件）之间取了个折中，不是算错。
-  # Disk spanning fills sequentially, not evenly — a larger slice tolerates more
-  # size growth before a 3rd file appears, but at today's ~2.22 GB total that
-  # yields a lopsided ~2.1 GB + 130 MB split. 1.4e9 trades some of that growth
-  # headroom for a more even two-way split (~1.4 GB + 0.83 GB) while still
-  # covering up to ~2.8 GB total before a 3rd file appears.
-  # 单独一个 job 并行构建：与 CPU/CUDA 11.8 不抢 runner 磁盘，失败也不影响其他三个包。
-  # Fourth installer: CUDA 13 (torch 2.14.1+cu130) for RTX 50 and newer. cu118
-  # has no sm_120 kernels; cu130 covers GTX 16..RTX 50 but not GTX 9/10, so the
-  # CUDA 11.8 build stays. ~2.22 GB exceeds the 2 GiB asset limit, so Inno disk
-  # spanning splits it into an .exe plus .bin slices (same folder, names unchanged).
-  # A separate parallel job: no disk contention, and a failure here never blocks
-  # the other three installers.
-  build-windows-cuda13:
-    # 测试版（tag 或手动填的版本号含 -rc / -RC）不打 CUDA 13 包：它构建最慢、体积最大，
-    # 临时测试只需 Mac ARM、Windows CPU、CUDA 11.8 三个包；正式版照常构建（维护者 2026-11-07 拍板）。
-    # Test builds (tag or manual version containing -rc / -RC) skip CUDA 13: it is
-    # the slowest and largest build, and a test round only needs Mac ARM, Windows
-    # CPU and CUDA 11.8. Stable releases still build it.
-    if: ${{ (github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows') && !contains(github.ref_name, '-rc') && !contains(github.ref_name, '-RC') && !contains(github.event.inputs.version, '-rc') && !contains(github.event.inputs.version, '-RC') }}
-    runs-on: windows-latest
-    permissions:
-      contents: write
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-          cache: 'pip'
-          cache-dependency-path: |
-            requirements_base.txt
-            requirements_cuda13.txt
-
-      - name: Resolve release metadata
-        id: release_meta
-        env:
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-          INPUT_VERSION: ${{ github.event.inputs.version }}
-          GITHUB_REF_NAME: ${{ github.ref_name }}
-        run: python scripts/ci_release.py resolve-metadata
-
-      - name: Build Full CUDA 13 release
-        env:
-          RELEASE_TAG: ${{ steps.release_meta.outputs.tag }}
-          SUPERPICKY_CUDA_REQUIREMENTS: requirements_cuda13.txt
-        run: python build_release_win.py --build-type cuda --copy-dir output --no-zip
-
-      # 打包进去的 torch 必须是 cu130，否则会发出一个名不副实的安装包
-      # The bundled torch must be cu130, or we'd ship a mislabeled installer
-      - name: Verify bundled torch is CUDA 13
-        shell: pwsh
-        run: |
-          $out = .\.venv-cuda\Scripts\python.exe -c "import torch; print(torch.__version__, torch.version.cuda); print(' '.join(torch.cuda.get_arch_list()))"
-          $out
-          if (-not ($out -match '\+cu130')) { throw 'bundled torch is not cu130' }
-          if (-not ($out -match 'sm_120')) { throw 'sm_120 missing from arch list' }
-
-      # 分卷 + 文件名改成 FullCUDA13，与 CUDA 11.8 版区分；仓库里的 inno 模板不动
-      # Disk spanning + FullCUDA13 file name, patched on the staged script only
-      - name: Enable disk spanning and CUDA 13 file name
-        shell: pwsh
-        run: |
-          $iss = 'output/installer_cuda/SuperPicky-cuda.iss'
-          $text = Get-Content $iss -Raw -Encoding UTF8
-          if ($text -notmatch '(?m)^\[Setup\]\r?$') { throw '[Setup] section not found' }
-          if ($text -notmatch 'SuperPicky_Setup_FullCUDA_Win64_') { throw 'OutputBaseFilename prefix not found' }
-          $text = $text -replace '(?m)^\[Setup\]\r?$', "[Setup]`r`nDiskSpanning=yes`r`nDiskSliceSize=1400000000"
-          $text = $text.Replace('SuperPicky_Setup_FullCUDA_Win64_', 'SuperPicky_Setup_FullCUDA13_Win64_')
-          Set-Content $iss $text -Encoding UTF8 -NoNewline
-          Select-String -Path $iss -Pattern 'DiskSpanning|DiskSliceSize|OutputBaseFilename'
-
-      - name: Create spanned Full CUDA 13 installer
-        uses: Minionguyjpro/Inno-Setup-Action@v1.2.7
-        with:
-          path: ./output/installer_cuda/SuperPicky-cuda.iss
-
-      # 每片都必须低于 2 GiB，且 .exe 与 .bin 都在
-      # Every slice must be under 2 GiB, and both .exe and .bin must exist
-      - name: Check slice sizes
-        shell: pwsh
-        run: |
-          $files = Get-ChildItem output/installer_cuda/Output/SuperPicky_Setup_FullCUDA13_Win64_*
-          if (-not ($files | Where-Object Extension -eq '.exe')) { throw 'setup .exe missing' }
-          if (-not ($files | Where-Object Extension -eq '.bin')) { throw 'no .bin slices' }
-          foreach ($f in $files) {
-            '{0}: {1} bytes' -f $f.Name, $f.Length
-            if ($f.Length -ge 2147483648) { throw "$($f.Name) exceeds 2 GiB" }
-          }
-
-      # 在 runner 上静默安装一次，核对装出来的文件与打包前完全一致（分卷能正确合回）
-      # Silent install on the runner; installed files must match the staged app
-      - name: Silent install and verify
-        shell: pwsh
-        run: |
-          $exe = Get-ChildItem output/installer_cuda/Output/SuperPicky_Setup_FullCUDA13_Win64_*.exe | Select-Object -First 1
-          $dest = Join-Path $env:RUNNER_TEMP 'sp_install'
-          $p = Start-Process $exe.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$dest", "/LOG=$env:RUNNER_TEMP\sp_install.log" -Wait -PassThru
-          "installer exit code: $($p.ExitCode)"
-          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\sp_install.log" -Tail 40; throw 'install failed' }
-          $src = Get-ChildItem output/installer_cuda/_internal -Recurse -File
-          $dst = Get-ChildItem (Join-Path $dest '_internal') -Recurse -File
-          $srcBytes = ($src | Measure-Object Length -Sum).Sum
-          $dstBytes = ($dst | Measure-Object Length -Sum).Sum
-          'staged _internal: {0} files, {1} bytes' -f $src.Count, $srcBytes
-          'installed _internal: {0} files, {1} bytes' -f $dst.Count, $dstBytes
-          if (-not (Test-Path (Join-Path $dest 'SuperPicky.exe'))) { throw 'SuperPicky.exe missing' }
-          if ($src.Count -ne $dst.Count -or $srcBytes -ne $dstBytes) { throw 'installed files differ from staged files' }
-          'install verified'
-
-      # 只取 ChangeLog 最新版本那一段（中英），不再把历史版本全塞进 Release 页。
-      # Only the newest version's section (EN + ZH) goes into the Release body.
-      - name: Extract release notes
-        run: python scripts/ci_release.py extract-notes --output release_notes.md
-
-      - name: Upload to GitHub Release
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ steps.release_meta.outputs.tag }}
-          name: ${{ steps.release_meta.outputs.name }}
-          body_path: release_notes.md
-          fail_on_unmatched_files: true
-          # RC / 预发布 tag 标记为 prerelease / Mark RC tags as prerelease.
-          prerelease: ${{ contains(steps.release_meta.outputs.tag, '-RC') || contains(steps.release_meta.outputs.tag, '-rc') }}
-          files: |
-            output/installer_cuda/Output/SuperPicky_Setup_FullCUDA13_Win64_*.exe
-            output/installer_cuda/Output/SuperPicky_Setup_FullCUDA13_Win64_*.bin
 
   build-mac:
     # Tag 推送始终构建全平台；手动触发时按 platform 选择。
@@ -447,8 +308,8 @@ jobs:
   # After all builds finish, append a download list built from the assets that
   # are actually on the release. Runs if at least one build succeeded.
   release-notes:
-    needs: [build-windows, build-windows-cuda13, build-mac]
-    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.publish) && (needs.build-windows.result == 'success' || needs.build-windows-cuda13.result == 'success' || needs.build-mac.result == 'success') }}
+    needs: [build-windows, build-mac]
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.publish) && (needs.build-windows.result == 'success' || needs.build-mac.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

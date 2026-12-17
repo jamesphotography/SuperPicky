@@ -31,21 +31,25 @@ def _stub(bundled: bool) -> types.SimpleNamespace:
     )
 
 
-@pytest.mark.parametrize("platform, expected", [("darwin", "onnxruntime"), ("win32", "torch")])
-def test_probe_module_per_platform(monkeypatch, platform, expected):
-    """macOS 查 onnxruntime，Windows 仍查 torch / macOS probes onnxruntime, Windows still torch."""
-    monkeypatch.setattr(im.sys, "platform", platform)
-    assert im.inference_runtime_module() == expected
-
-
-@pytest.mark.parametrize("bundled", [True, False])
-def test_mac_runtime_ready_without_torch(monkeypatch, bundled):
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_probe_module_per_platform(monkeypatch, platform):
     """
-    Mac 上没有 torch、有 onnxruntime 时，运行环境判为可用且可导入。
-    On macOS with onnxruntime but no torch, the runtime counts as available and importable.
+    Mac 与 Windows 都查 onnxruntime（Windows 装的是 onnxruntime-directml，导入名相同）。
+    Both macOS and Windows probe onnxruntime (Windows ships onnxruntime-directml, same import name).
+    """
+    monkeypatch.setattr(im.sys, "platform", platform)
+    assert im.inference_runtime_module() == "onnxruntime"
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+@pytest.mark.parametrize("bundled", [True, False])
+def test_runtime_ready_without_torch(monkeypatch, bundled, platform):
+    """
+    没有 torch、有 onnxruntime 时，运行环境判为可用且可导入（Mac 与 Windows 一样）。
+    With onnxruntime but no torch, the runtime counts as available and importable (Mac and Windows).
     """
     pytest.importorskip("onnxruntime")
-    monkeypatch.setattr(im.sys, "platform", "darwin")
+    monkeypatch.setattr(im.sys, "platform", platform)
     real_find_spec = importlib.util.find_spec
     monkeypatch.setattr(im.importlib.util, "find_spec",
                         lambda name, *a: None if name == "torch" else real_find_spec(name, *a))

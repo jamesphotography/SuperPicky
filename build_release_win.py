@@ -5,9 +5,13 @@
 SuperPicky Windows 构建脚本。
 
 支持三种模式：
-- cpu: 使用 .venv + requirements.txt 构建 CPU 版本
-- cuda: 使用 .venv-cuda + requirements_cuda.txt 构建 CUDA 版本
-- cuda-patch: 先构建 CPU，再准备 .venv-cuda 并构建 CUDA，最后导出 CUDA 差异补丁目录
+- cpu: 使用 .venv + requirements.txt 构建唯一的 Windows 安装包。SuperPicky 5 起推理走
+  onnxruntime-directml（DirectX 12 显卡加速，不可用时自动退回 CPU），不再带 torch。
+- cuda / cuda-patch: 4.x 的 torch CUDA 包，SuperPicky 5 起 CI 不再构建，仅保留给旧分支参考。
+
+Modes: `cpu` builds the single Windows installer (SuperPicky 5: onnxruntime-directml, no torch;
+falls back to CPU without a DirectX 12 GPU). `cuda` / `cuda-patch` are the 4.x torch CUDA builds,
+no longer built by CI since SuperPicky 5.
 """
 
 from __future__ import annotations
@@ -208,11 +212,11 @@ def load_required_models() -> list[dict[str, str]]:
     # list must exclude them too, or ensure_models() will always see them as
     # "missing" and fail the build.
     fallback = [
-        {"filename": "birdtrace_fastvit_ma36_10k.safetensors", "dest_dir": "models"},
-        {"filename": "superFlier_efficientnet.pth", "dest_dir": "models"},
-        {"filename": "cub200_keypoint_resnet50_slim.pth", "dest_dir": "models"},
-        {"filename": "cfanet_iaa_ava_res50_fp16.pth", "dest_dir": "models"},
-        {"filename": "yolo11l-seg.pt", "dest_dir": "models"},
+        {"filename": "birdtrace_fastvit_ma36_10k.onnx", "dest_dir": "models"},
+        {"filename": "superFlier_efficientnet.onnx", "dest_dir": "models"},
+        {"filename": "cub200_keypoint_resnet50_slim.onnx", "dest_dir": "models"},
+        {"filename": "cfanet_iaa_ava_res50.onnx", "dest_dir": "models"},
+        {"filename": "yolo11l-seg.onnx", "dest_dir": "models"},
     ]
 
     if not DOWNLOAD_MODELS_SCRIPT.exists():
@@ -408,6 +412,56 @@ def clean_build_outputs() -> None:
     log_verbose("[成功] 已清理构建目录")
 
 
+def bundle_content_problems(bundle_dir: Path) -> list[str]:
+    """
+    检查打好的包里推理相关文件是否齐全，返回问题列表（空 = 通过）。
+    Check the built bundle's inference files and return a list of problems (empty = OK).
+
+    检查三件事：onnxruntime 的 DirectML.dll 在 onnxruntime/capi 下（缺了就只能跑 CPU）；
+    下载清单里每个模型都在包里；包里没有 torch / ultralytics / timm（SuperPicky 5 起不该带）。
+    PyInstaller 6 的单目录包把依赖放在 _internal/ 下，旧版放在 exe 同级，两处都认。
+    Checks that DirectML.dll sits in onnxruntime/capi (without it only CPU works), that every model
+    in the download manifest is bundled, and that no torch / ultralytics / timm is bundled. Both the
+    PyInstaller 6 `_internal/` layout and the older flat layout are accepted.
+
+    参数 / Parameters:
+        bundle_dir (Path): 含 SuperPicky.exe 的目录 / Folder holding SuperPicky.exe.
+
+    返回 / Returns:
+        list[str]: 每条问题一行；空列表表示通过 / One line per problem; empty when OK.
+    """
+    internal = bundle_dir / "_internal"
+    root = internal if internal.is_dir() else bundle_dir
+    problems: list[str] = []
+    if not (root / "onnxruntime" / "capi" / "DirectML.dll").is_file():
+        problems.append("缺少 onnxruntime/capi/DirectML.dll（装的是 onnxruntime 而不是 onnxruntime-directml？）")
+    for model in REQUIRED_MODELS:
+        if not (root / model["dest_dir"] / model["filename"]).is_file():
+            problems.append(f"缺少模型 {model['dest_dir']}/{model['filename']}")
+    for forbidden in ("torch", "torchvision", "ultralytics", "timm"):
+        if (root / forbidden).exists():
+            problems.append(f"包里不该有 {forbidden}")
+    return problems
+
+
+def verify_bundle_contents(bundle_dir: Path) -> None:
+    """
+    打包后校验，不通过就让构建失败 / Post-build check; fails the build on any problem.
+
+    参数 / Parameters:
+        bundle_dir (Path): 含 SuperPicky.exe 的目录 / Folder holding SuperPicky.exe.
+
+    异常 / Raises:
+        RuntimeError: 有任何一项不通过 / When any check fails.
+    """
+    problems = bundle_content_problems(bundle_dir)
+    if problems:
+        for line in problems:
+            logger.error("[包内容校验] %s", line)
+        raise RuntimeError(f"包内容校验失败，共 {len(problems)} 项")
+    log_verbose("[成功] 包内容校验通过：DirectML.dll + %d 个模型，无 torch", len(REQUIRED_MODELS))
+
+
 def build_bundle(python_exe: Path, build_paths: BuildPaths, spec_file: Path) -> None:
     log_step(f"步骤 3: 构建 {build_paths.label.upper()} 版本")
     remove_path(build_paths.work_dir)
@@ -434,6 +488,7 @@ def build_bundle(python_exe: Path, build_paths: BuildPaths, spec_file: Path) -> 
     exe_path = build_paths.bundle_dir / f"{APP_NAME}.exe"
     if not exe_path.exists():
         raise FileNotFoundError(f"构建完成后未找到可执行文件: {exe_path}")
+    verify_bundle_contents(build_paths.bundle_dir)
     logger.info("PyInstaller 构建成功！")
     logger.info("构建产物位置：%s", exe_path)
     log_verbose("[成功] %s 构建完成", build_paths.label.upper())

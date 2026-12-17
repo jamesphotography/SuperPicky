@@ -271,6 +271,56 @@ def _session_options(providers: Sequence[ProviderSpec]):
     return so
 
 
+class SerializedSession:
+    """
+    推理会话的薄包装：后端是 DirectML 时，同一会话的 run() 一次只让一个线程进。
+    Thin wrapper over an inference session: with DirectML, only one thread at a time may enter run().
+
+    ORT 官方文档（DirectML Execution Provider）原话：DirectML 后端 "does not support multi-threaded
+    calls to Run on the same inference session"，即同一会话同一时刻只能有一个线程调 Run。SuperPicky
+    的处理流水线会从多个线程调用同一个模型（例如 TOPIQ、鸟眼、飞鸟在 PR#174 的并行流水线里），
+    所以 DirectML 会话必须串行。CoreML 与 CPU 后端允许并发调用 Run，不加锁，速度不受影响。
+    其余属性与方法（get_inputs、get_outputs、get_providers、get_modelmeta 等）原样转给内部会话。
+
+    The ORT DirectML docs say the provider "does not support multi-threaded calls to Run on the
+    same inference session". SuperPicky's pipeline calls one model from several threads, so DirectML
+    sessions are serialized here. CoreML and CPU allow concurrent Run calls and get no lock. All other
+    attributes are forwarded to the wrapped session.
+    """
+
+    def __init__(self, session: "object", provider: str) -> None:
+        """
+        参数 / Parameters:
+            session (onnxruntime.InferenceSession): 被包装的会话 / The wrapped session.
+            provider (str): 实际使用的后端名 / The active provider name.
+        """
+        self._session = session
+        self.provider = provider
+        # 只有 DirectML 需要锁 / Only DirectML needs the lock.
+        self._run_lock: Optional[threading.Lock] = (
+            threading.Lock() if provider == "DmlExecutionProvider" else None
+        )
+
+    @property
+    def serialized(self) -> bool:
+        """run() 是否串行执行 / Whether run() is serialized."""
+        return self._run_lock is not None
+
+    def run(self, output_names, input_feed, run_options=None):
+        """
+        与 InferenceSession.run 相同；DirectML 时持锁执行。
+        Same as InferenceSession.run; holds the lock under DirectML.
+        """
+        if self._run_lock is None:
+            return self._session.run(output_names, input_feed, run_options)
+        with self._run_lock:
+            return self._session.run(output_names, input_feed, run_options)
+
+    def __getattr__(self, name: str):
+        """其余属性转给内部会话 / Forward everything else to the wrapped session."""
+        return getattr(self._session, name)
+
+
 # ORT 全局日志只报错误；设一次即可 / ORT default logger: errors only, set once.
 _ORT_LOG_QUIETED = False
 
@@ -353,7 +403,8 @@ def create_session(model_path: str, component: str, warmup_input: Optional[np.nd
         cpu_only (bool): 只建 CPU 会话（加速后端推理出错后重试用）/ CPU session only (retry after accelerator errors).
 
     返回 / Returns:
-        Tuple[onnxruntime.InferenceSession, str]: 会话与实际使用的后端名 / Session and active provider.
+        Tuple[SerializedSession, str]: 会话（DirectML 时 run 串行，见 SerializedSession）与实际使用的后端名 /
+            Session (run serialized under DirectML, see SerializedSession) and active provider.
 
     异常 / Raises:
         FileNotFoundError: 模型文件不存在 / Model file missing.
@@ -380,7 +431,7 @@ def create_session(model_path: str, component: str, warmup_input: Optional[np.nd
                 sess.run(None, {sess.get_inputs()[0].name: warmup_input})
             active = sess.get_providers()[0]
             print(f"[{component}] ONNX Runtime 后端 / provider: {active}")
-            return sess, active
+            return SerializedSession(sess, active), active
         except Exception as e:  # noqa: BLE001
             name = accel[0] if isinstance(accel[0], str) else accel[0][0]
             print(f"[{component}] {name} 初始化失败，改用 CPU / {name} init failed, falling back to CPU: {e}")
@@ -389,4 +440,4 @@ def create_session(model_path: str, component: str, warmup_input: Optional[np.nd
     if warmup_input is not None:
         sess.run(None, {sess.get_inputs()[0].name: warmup_input})
     print(f"[{component}] ONNX Runtime 后端 / provider: CPUExecutionProvider")
-    return sess, "CPUExecutionProvider"
+    return SerializedSession(sess, "CPUExecutionProvider"), "CPUExecutionProvider"

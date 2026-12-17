@@ -81,20 +81,21 @@ logging.basicConfig(level=logging.INFO)
 
 def inference_runtime_module() -> str:
     """
-    返回本平台推理所依赖、用来判断「运行环境是否就绪」的模块名。
-    Return the module this platform's inference depends on, used to tell whether the runtime is ready.
+    返回推理所依赖、用来判断「运行环境是否就绪」的模块名。
+    Return the module inference depends on, used to tell whether the runtime is ready.
 
-    SuperPicky 5 起 macOS 五个模型全部走 ONNX Runtime，包里没有 torch；若仍按 torch 判断，
-    打包版会被判为「运行环境缺失」而落进首次初始化流程（2026-12-17 本地打包实测）。
-    Windows 仍走 torch，到 DirectML 阶段再改。
-    Since SuperPicky 5 macOS runs all five models on ONNX Runtime and ships no torch; probing
-    torch would make the packaged app think its runtime is missing and enter first-run setup.
-    Windows still uses torch until the DirectML stage.
+    SuperPicky 5 起 macOS 与 Windows 五个模型全部走 ONNX Runtime（Mac 用 CoreML，Windows 用
+    onnxruntime-directml，导入名同为 onnxruntime），安装包里都没有 torch。若仍按 torch 判断，
+    打包版会被判为「运行环境缺失」而落进首次初始化流程（2026-12-17 Mac 本地打包实测）。
+    Since SuperPicky 5 both macOS and Windows run all five models on ONNX Runtime (CoreML on
+    Mac, onnxruntime-directml on Windows, both imported as onnxruntime) and ship no torch.
+    Probing torch would make the packaged app think its runtime is missing and enter
+    first-run setup (seen in the 2026-12-17 local Mac build).
 
     返回 / Returns:
-        str: "onnxruntime"（macOS）或 "torch"（其他平台）/ "onnxruntime" on macOS, else "torch".
+        str: 固定为 "onnxruntime" / Always "onnxruntime".
     """
-    return "onnxruntime" if sys.platform == "darwin" else "torch"
+    return "onnxruntime"
 
 
 def _subprocess_no_window_kwargs() -> dict[str, int]:
