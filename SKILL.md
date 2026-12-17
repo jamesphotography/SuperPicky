@@ -94,6 +94,23 @@ python superpicky_cli.py process "/absolute/path/to/Birds" --skill-level interme
 python birdid_cli.py identify "/absolute/path/to/bird.jpg" --country AU --region AU-SA
 ```
 
+## Edit existing results — write-back commands
+
+These change an existing culling result the same way the results browser does: they update `.superpicky/report.db`, move files when the folder is organized (a burst moves as a whole folder, following its highest rating), then write metadata at the new path following the saved metadata settings. Name photos by their `report.db` file name (extension optional) or full path. Get approval for the exact photos and the new value first. They move files and can write metadata, so they are not previews. Add `--jsonl` for machine-readable events on stdout (`start`, one `result` or `candidates` per photo, `warning`, `done` with status `ok`, `partial` or `failed`); the exit status is 1 if anything failed.
+
+| Command | Use |
+| --- | --- |
+| `set-rating DIR FILE... --rating 0-5` | Change ratings. The caption gains a "changed by hand" first line, and the original explanation is kept below it. Photos already at that rating are left alone. |
+| `set-species DIR FILE... --cn NAME --en NAME --latin NAME` | Change the species. With only `--latin`, the other names come from the reference database. Bursts change as a group. Records correction samples. |
+| `merge-species DIR --from-cn NAME (or --from-en NAME) --cn ... --en ... --latin ...` | Retag every photo of one species. |
+| `reidentify DIR FILE... [--top N]` | Re-run Bird ID with the saved Bird ID settings and list candidates. Read-only: apply a choice with `set-species`. |
+
+```bash
+python superpicky_cli.py set-rating "/absolute/path/to/Birds" _Z9W1622 --rating 4 --jsonl
+python superpicky_cli.py reidentify "/absolute/path/to/Birds" _Z9W1622 --top 3 --jsonl
+python superpicky_cli.py set-species "/absolute/path/to/Birds" _Z9W1622 --latin "Falco peregrinus"
+```
+
 ## Export existing results or analyze video
 
 Check the subcommand's local help first. `report` and `export-ebird` read an existing `.superpicky/report.db`; do not re-cull just to make these exports. Confirm a new absolute output path with an existing parent directory and leave `--force` off. For reports, default to `--text-only` (HTML without embedded previews, not a plain-text file); review the remaining contents for sensitive information. For eBird, confirm the observation location and country with the user; do not infer them from a Bird ID filter. Review the CSV locally and leave submission to the user.

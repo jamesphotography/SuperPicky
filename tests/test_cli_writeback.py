@@ -1,0 +1,354 @@
+# -*- coding: utf-8 -*-
+"""
+命令行写回命令测试：set-rating / set-species / merge-species / reidentify。
+
+Birdsville 当结果浏览器以后，经这些命令把修改写回 SuperPicky。它们必须与旧浏览器
+得到同样的结果：report.db、元数据、文件目录三者一致；stdout 在 --jsonl 下只有 JSON 行。
+
+Tests for the CLI write-back commands Birdsville uses; they must leave the DB,
+metadata and folders exactly as the legacy browser does.
+"""
+import argparse
+import io
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+class FakeWriter:
+    """记录元数据写入的假写入器 / Fake metadata writer recording each call."""
+
+    def __init__(self):
+        self.ratings = []
+        self.picks = []
+        self.species = []
+
+    def set_rating_and_pick(self, path, rating, pick=0, caption=None, **_):
+        self.ratings.append((path, rating, caption))
+        self.picks.append(pick)
+        return True
+
+    def update_species_metadata(self, path, title, old_title=None, write_keywords=False):
+        self.species.append((path, title, old_title))
+        return True
+
+
+@pytest.fixture
+def writer(monkeypatch):
+    """把常驻 ExifTool 换成假写入器 / Replace the resident ExifTool with a fake."""
+    import tools.exiftool_manager
+    fake = FakeWriter()
+    monkeypatch.setattr(tools.exiftool_manager, "get_exiftool_manager", lambda: fake)
+    return fake
+
+
+def _folder(rating, cn, en):
+    """按当前设置与语言算出整理后的目录 / The organized folder for these values."""
+    from advanced_config import get_advanced_config
+    from core.folder_layout import compute_target_folder
+    from tools.i18n import get_i18n
+    from tools.zh_convert import species_folder_name
+    bird = species_folder_name(cn, en, get_i18n().current_lang)
+    return compute_target_folder(rating, bird, get_advanced_config().folder_layout)
+
+
+def _make_batch(root: Path, photos):
+    """
+    建一个已整理的批次：每张照片放进它星级对应的目录并写进 report.db。
+
+    photos: [(filename, rating, cn, en, burst_id)]
+    """
+    from tools.report_db import ReportDB
+    db = ReportDB(str(root))
+    for name, rating, cn, en, burst in photos:
+        rel_dir = _folder(rating, cn, en)
+        if burst is not None:
+            rel_dir = os.path.join(rel_dir, f"burst_{burst:03d}")
+        os.makedirs(root / rel_dir, exist_ok=True)
+        rel = os.path.join(rel_dir, f"{name}.CR3")
+        (root / rel).write_bytes(b"raw")
+        db.insert_photo({
+            "filename": name, "original_path": f"{name}.CR3", "current_path": rel,
+            "rating": rating, "has_bird": 1, "bird_species_cn": cn,
+            "bird_species_en": en, "caption": "3★ 优选", "burst_id": burst,
+        })
+    db.close()
+
+
+def _rows(root: Path):
+    """读回全部记录 / Read every row back."""
+    from tools.report_db import ReportDB
+    db = ReportDB(str(root))
+    try:
+        return {r["filename"]: r for r in db.get_all_photos()}
+    finally:
+        db.close()
+
+
+def _events(buf: io.StringIO):
+    """把输出解析成 JSON 事件，每行必须是合法 JSON / Parse every line as JSON."""
+    return [json.loads(line) for line in buf.getvalue().splitlines() if line.strip()]
+
+
+def _args(**kw):
+    """拼命令参数 / Build a Namespace."""
+    base = dict(jsonl=True, cn="", en="", latin="", files=[], top=5)
+    base.update(kw)
+    return argparse.Namespace(**base)
+
+
+# ------------------------------------------------------------------ set-rating
+
+def test_set_rating_moves_then_writes_at_new_path(tmp_path, writer):
+    """改为 4★：库里星级与题注更新、文件搬进 4★ 目录、元数据写在新路径。"""
+    from tools.cli_writeback import cmd_set_rating
+    _make_batch(tmp_path, [("IMG_1", 3, "家燕", "Barn Swallow", None)])
+
+    buf = io.StringIO()
+    code = cmd_set_rating(_args(directory=str(tmp_path), files=["IMG_1"], rating=4), out=buf)
+
+    assert code == 0
+    row = _rows(tmp_path)["IMG_1"]
+    assert row["rating"] == 4
+    assert row["caption"].splitlines()[0] != "3★ 优选"      # 首行是手动改星说明
+    assert "3★ 优选" in row["caption"]                        # 原说明保留在下方
+    new_rel = os.path.join(_folder(4, "家燕", "Barn Swallow"), "IMG_1.CR3")
+    assert os.path.normpath(row["current_path"]) == os.path.normpath(new_rel)
+    assert (tmp_path / new_rel).exists()
+    assert writer.ratings == [(str(tmp_path / new_rel), 4, row["caption"])]
+    # 不碰旗标：Birdsville 里打的留用 / 排除旗标不能被改星级抹掉
+    # Flags are left alone, so a Birdsville pick/reject survives
+    assert writer.picks == [None]
+
+    events = _events(buf)
+    assert [e["event"] for e in events] == ["start", "result", "done"]
+    assert events[1]["ok"] and events[1]["moved"] and events[1]["changed"]
+    assert events[1]["path"] == str(tmp_path / new_rel)
+    assert events[2]["status"] == "ok"
+    assert events[2]["summary"] == {"total": 1, "changed": 1, "moved": 1, "failed": 0}
+
+
+def test_set_rating_unchanged_is_a_noop(tmp_path, writer):
+    """星级没变：不改题注、不搬文件、不写元数据。"""
+    from tools.cli_writeback import cmd_set_rating
+    _make_batch(tmp_path, [("IMG_1", 3, "家燕", "Barn Swallow", None)])
+
+    buf = io.StringIO()
+    assert cmd_set_rating(_args(directory=str(tmp_path), files=["IMG_1"], rating=3), out=buf) == 0
+    assert _rows(tmp_path)["IMG_1"]["caption"] == "3★ 优选"
+    assert writer.ratings == []
+    assert _events(buf)[1]["changed"] is False
+
+
+def test_set_rating_accepts_paths_extensions_and_any_case(tmp_path, writer):
+    """Birdsville 传完整路径、带扩展名或大小写不同的文件名都能找到照片。"""
+    from tools.cli_writeback import cmd_set_rating
+    _make_batch(tmp_path, [("IMG_1", 3, "家燕", "Barn Swallow", None),
+                           ("IMG_2", 3, "家燕", "Barn Swallow", None),
+                           ("IMG_3", 3, "家燕", "Barn Swallow", None)])
+    abs_path = str(tmp_path / _folder(3, "家燕", "Barn Swallow") / "IMG_1.CR3")
+
+    buf = io.StringIO()
+    code = cmd_set_rating(_args(directory=str(tmp_path), rating=2,
+                                files=[abs_path, "IMG_2.CR3", "img_3", "IMG_1"]), out=buf)
+    assert code == 0
+    rows = _rows(tmp_path)
+    assert [rows[n]["rating"] for n in ("IMG_1", "IMG_2", "IMG_3")] == [2, 2, 2]
+    # 同一张被点名两次只处理一次 / A photo named twice is processed once
+    assert len([e for e in _events(buf) if e["event"] == "result"]) == 3
+
+
+def test_set_rating_unknown_photo_is_partial(tmp_path, writer):
+    """找不到的照片发 warning，整体 partial，退出码 1；其余照片照常改。"""
+    from tools.cli_writeback import cmd_set_rating
+    _make_batch(tmp_path, [("IMG_1", 3, "家燕", "Barn Swallow", None)])
+
+    buf = io.StringIO()
+    code = cmd_set_rating(_args(directory=str(tmp_path), rating=4,
+                                files=["IMG_1", "NOPE_9"]), out=buf)
+    assert code == 1
+    events = _events(buf)
+    assert any(e["event"] == "warning" and e.get("file") == "NOPE_9" for e in events)
+    assert events[-1]["status"] == "partial"
+    assert _rows(tmp_path)["IMG_1"]["rating"] == 4
+
+
+def test_set_rating_moves_the_whole_burst(tmp_path, writer):
+    """#173：连拍组里一张升到 4★，整组目录随组内最高星级搬。"""
+    from tools.cli_writeback import cmd_set_rating
+    _make_batch(tmp_path, [("B_1", 3, "家燕", "Barn Swallow", 1),
+                           ("B_2", 3, "家燕", "Barn Swallow", 1)])
+
+    assert cmd_set_rating(_args(directory=str(tmp_path), files=["B_1"], rating=4),
+                          out=io.StringIO()) == 0
+    rows = _rows(tmp_path)
+    assert rows["B_1"]["rating"] == 4 and rows["B_2"]["rating"] == 3
+    expected_dir = os.path.join(_folder(4, "家燕", "Barn Swallow"), "burst_001")
+    for name in ("B_1", "B_2"):
+        assert os.path.normpath(os.path.dirname(rows[name]["current_path"])) == \
+            os.path.normpath(expected_dir)
+        assert (tmp_path / rows[name]["current_path"]).exists()
+
+
+def test_without_report_db_fails_and_creates_nothing(tmp_path, writer):
+    """没选过片的目录：致命错误，且绝不新建空的 .superpicky。"""
+    from tools.cli_writeback import cmd_set_rating
+    buf = io.StringIO()
+    code = cmd_set_rating(_args(directory=str(tmp_path), files=["IMG_1"], rating=4), out=buf)
+    assert code == 1
+    assert not (tmp_path / ".superpicky").exists()
+    events = _events(buf)
+    assert events[0]["event"] == "error" and events[0]["fatal"]
+    assert events[-1] == {"event": "done", "status": "failed"}
+
+
+# ------------------------------------------------------------------ species
+
+def test_set_species_updates_db_files_metadata_and_corrections(tmp_path, writer):
+    """改鸟种：库里鸟名与 has_bird 更新、文件进新鸟种目录、写元数据、记纠错样本。"""
+    from tools.cli_writeback import cmd_set_species
+    from tools.report_db import ReportDB
+    _make_batch(tmp_path, [("IMG_1", 3, "家燕", "Barn Swallow", None)])
+
+    buf = io.StringIO()
+    code = cmd_set_species(_args(directory=str(tmp_path), files=["IMG_1"],
+                                 cn="金腰燕", en="Red-rumped Swallow",
+                                 latin="Cecropis daurica"), out=buf)
+    assert code == 0
+    row = _rows(tmp_path)["IMG_1"]
+    assert (row["bird_species_cn"], row["bird_species_en"]) == ("金腰燕", "Red-rumped Swallow")
+    assert row["has_bird"] == 1
+    new_rel = os.path.join(_folder(3, "金腰燕", "Red-rumped Swallow"), "IMG_1.CR3")
+    assert os.path.normpath(row["current_path"]) == os.path.normpath(new_rel)
+    assert [p for p, _t, _o in writer.species] == [str(tmp_path / new_rel)]
+    # 单一旧鸟名传给写入器，用于删除旧关键字 / The single old name is passed on
+    assert writer.species[0][2]
+
+    db = ReportDB(str(tmp_path))
+    try:
+        corrections = db.get_corrections()
+    finally:
+        db.close()
+    assert len(corrections) == 1
+    events = _events(buf)
+    assert events[-1]["status"] == "ok"
+    assert [e for e in events if e["event"] == "result"][0]["cn"] == "金腰燕"
+
+
+def test_set_species_without_a_name_is_fatal(tmp_path, writer):
+    """没给新鸟种（或学名查不到）时直接失败，不改任何东西。"""
+    from tools.cli_writeback import cmd_set_species
+    _make_batch(tmp_path, [("IMG_1", 3, "家燕", "Barn Swallow", None)])
+    buf = io.StringIO()
+    code = cmd_set_species(_args(directory=str(tmp_path), files=["IMG_1"],
+                                 latin="Nonexistus fakeus"), out=buf)
+    assert code == 1
+    assert _rows(tmp_path)["IMG_1"]["bird_species_cn"] == "家燕"
+    assert _events(buf)[-1]["status"] == "failed"
+
+
+def test_merge_species_retags_every_photo_of_the_species(tmp_path, writer):
+    """整种合并：只改源鸟种的照片，其他鸟种不动。"""
+    from tools.cli_writeback import cmd_merge_species
+    _make_batch(tmp_path, [("IMG_1", 3, "家燕", "Barn Swallow", None),
+                           ("IMG_2", 2, "家燕", "Barn Swallow", None),
+                           ("IMG_3", 3, "白鹡鸰", "White Wagtail", None)])
+
+    buf = io.StringIO()
+    code = cmd_merge_species(_args(directory=str(tmp_path), from_cn="家燕", from_en="",
+                                   cn="金腰燕", en="Red-rumped Swallow"), out=buf)
+    assert code == 0
+    rows = _rows(tmp_path)
+    assert rows["IMG_1"]["bird_species_cn"] == rows["IMG_2"]["bird_species_cn"] == "金腰燕"
+    assert rows["IMG_3"]["bird_species_cn"] == "白鹡鸰"
+    assert _events(buf)[-1]["summary"]["total"] == 2
+
+
+# ------------------------------------------------------------------ reidentify
+
+def test_reidentify_lists_candidates_and_writes_nothing(tmp_path, writer, monkeypatch):
+    """重新识别只输出候选，不改库、不写元数据。"""
+    import birdid.bird_identifier as bi
+    from tools.cli_writeback import cmd_reidentify
+    _make_batch(tmp_path, [("IMG_1", 3, "家燕", "Barn Swallow", None)])
+    seen = []
+
+    def fake_identify(path, **params):
+        seen.append((path, params["top_k"]))
+        return {"results": [{"cn_name": "金腰燕", "en_name": "Red-rumped Swallow",
+                             "scientific_name": "Cecropis daurica", "confidence": 91.5}]}
+
+    monkeypatch.setattr(bi, "identify_bird", fake_identify)
+    buf = io.StringIO()
+    assert cmd_reidentify(_args(directory=str(tmp_path), files=["IMG_1"], top=3), out=buf) == 0
+    assert seen and seen[0][1] == 3 and seen[0][0].endswith("IMG_1.CR3")
+    ev = [e for e in _events(buf) if e["event"] == "candidates"][0]
+    assert ev["current_cn"] == "家燕"
+    assert ev["candidates"] == [{"cn": "金腰燕", "en": "Red-rumped Swallow",
+                                 "latin": "Cecropis daurica", "confidence": 91.5}]
+    assert _rows(tmp_path)["IMG_1"]["bird_species_cn"] == "家燕"
+    assert writer.species == [] and writer.ratings == []
+
+
+# ------------------------------------------------------------------ dispatch
+
+def test_main_dispatch_keeps_stdout_pure_jsonl(tmp_path):
+    """
+    经 main.py --cli 跑一次 set-rating --jsonl：stdout 每一行都是 JSON。
+
+    子进程不受 conftest 的配置隔离，所以把 HOME 指到临时目录，绝不碰真实设置；
+    照片只是占位文件，元数据写入失败也只影响 written，不影响库与目录。
+    """
+    from tools.report_db import ReportDB
+    root = tmp_path / "batch"
+    root.mkdir()
+    (root / "IMG_1.CR3").write_bytes(b"raw")
+    db = ReportDB(str(root))
+    db.insert_photo({"filename": "IMG_1", "original_path": "IMG_1.CR3",
+                     "current_path": "IMG_1.CR3", "rating": 2, "has_bird": 1})
+    db.close()
+    home = tmp_path / "home"
+    home.mkdir()
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home),
+               APPDATA=str(home), LOCALAPPDATA=str(home))
+
+    proc = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "main.py"), "--cli", "set-rating",
+         str(root), "IMG_1", "--rating", "3", "--jsonl"],
+        capture_output=True, text=True, encoding="utf-8", timeout=60,
+        cwd=str(REPO_ROOT), env=env,
+    )
+    events = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    assert events[0]["event"] == "start" and events[-1]["event"] == "done", proc.stderr
+    # 根目录里未整理的照片不搬，只改库 / Unorganized photos stay; only the DB changes
+    assert _rows(root)["IMG_1"]["rating"] == 3
+
+    version = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "main.py"), "--cli", "version", "--json"],
+        capture_output=True, text=True, encoding="utf-8", timeout=20,
+        cwd=str(REPO_ROOT), env=env,
+    )
+    caps = json.loads(version.stdout.strip().splitlines()[-1])["capabilities"]
+    assert {"set-rating", "set-species", "merge-species", "reidentify"} <= set(caps)
+
+
+def test_set_species_on_a_burst_reports_every_new_path(tmp_path, writer):
+    """连拍组整组改鸟种：每张的结果事件都带搬完后的路径与 moved（不只第一张）。"""
+    from tools.cli_writeback import cmd_set_species
+    _make_batch(tmp_path, [("B_1", 3, "家燕", "Barn Swallow", 1),
+                           ("B_2", 3, "家燕", "Barn Swallow", 1)])
+    buf = io.StringIO()
+    assert cmd_set_species(_args(directory=str(tmp_path), files=["B_1", "B_2"],
+                                 cn="金腰燕", en="Red-rumped Swallow"), out=buf) == 0
+    results = {e["file"]: e for e in _events(buf) if e["event"] == "result"}
+    rows = _rows(tmp_path)
+    for name in ("B_1", "B_2"):
+        assert results[name]["moved"] is True
+        assert results[name]["path"] == str(tmp_path / rows[name]["current_path"])
+        assert os.path.exists(results[name]["path"])

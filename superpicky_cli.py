@@ -154,7 +154,10 @@ def cmd_version(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
         payload = {
             "version": APP_VERSION,
             "api": JSONL_API_VERSION,
-            "capabilities": ["process", "resume", "reset"],
+            # 写回命令（Birdsville 据此判断能否把修改写回 SuperPicky）
+            # Write-back commands; Birdsville checks these before writing back.
+            "capabilities": ["process", "resume", "reset", "set-rating",
+                             "set-species", "merge-species", "reidentify"],
         }
         target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         target.flush()
@@ -647,6 +650,16 @@ def _add_optional_commands(subparsers: argparse._SubParsersAction) -> None:
     video.add_argument('--json', action='store_true', help=t('cli.help_video_json'))
 
 
+# 写回子命令 → tools.cli_writeback 里的处理函数名
+# Write-back subcommand -> handler name in tools.cli_writeback
+_WRITEBACK_COMMANDS = {
+    'set-rating': 'cmd_set_rating',
+    'set-species': 'cmd_set_species',
+    'merge-species': 'cmd_merge_species',
+    'reidentify': 'cmd_reidentify',
+}
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """主入口 / Main CLI entrypoint."""
     raw_argv = list(sys.argv[1:] if argv is None else argv)
@@ -754,6 +767,12 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any]) -> int:
 
     _add_optional_commands(subparsers)
 
+    # ===== 写回命令 / Write-back commands =====
+    # 外部浏览器（Birdsville）把改星级 / 改鸟种写回选片结果，见 tools/cli_writeback.py
+    # Used by an external browser (Birdsville) to write edits back; see tools/cli_writeback.py
+    from tools.cli_writeback import add_writeback_commands
+    add_writeback_commands(subparsers)
+
     # 解析参数
     args = parser.parse_args(raw_argv)
 
@@ -779,7 +798,8 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any]) -> int:
         # 验证目录
         if not os.path.isdir(args.directory):
             msg = t("cli.dir_not_found", path=args.directory)
-            if args.command == 'process' and getattr(args, 'jsonl', False):
+            if (args.command == 'process' or args.command in _WRITEBACK_COMMANDS) \
+                    and getattr(args, 'jsonl', False):
                 from tools.jsonl_events import JsonlEmitter, ensure_cli_stdio
 
                 emitter = JsonlEmitter(real_stdout if real_stdout is not None else ensure_cli_stdio())
@@ -811,6 +831,9 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any]) -> int:
     elif args.command == 'export-ebird':
         from tools.cli_exports import export_ebird
         return export_ebird(args)
+    elif args.command in _WRITEBACK_COMMANDS:
+        import tools.cli_writeback as writeback
+        return getattr(writeback, _WRITEBACK_COMMANDS[args.command])(args, out=real_stdout)
     else:
         parser.print_help()
         return 1

@@ -605,31 +605,19 @@ def _trigger_rating_move(
         caption (Optional[str]): 新题注，None 表示不改 / New caption, None = unchanged.
     """
     from advanced_config import get_advanced_config
-    from core.rating_mover import move_photo_on_metadata_change
 
     bird_name = _photo_bird_name(photo, i18n)
     layout = get_advanced_config().folder_layout
 
     def _do() -> None:
-        from tools.utils import log_message
+        # 搬文件与写元数据的实现在 core.photo_edits，命令行 set-rating 共用同一份
+        # The move + write lives in core.photo_edits, shared with the CLI set-rating
+        from core.photo_edits import move_then_write_rating
         with _RATING_IO_LOCK:
-            try:
-                move_photo_on_metadata_change(
-                    dir_path, photo, new_rating, bird_name, layout, report_db, db_key
-                )
-            except Exception as e:
-                log_message(f"[rating_mover] move failed: {e}")
-            # 移动失败或无需移动时 current_path 不变，照样写在原处
-            # On a failed or skipped move current_path is unchanged; write in place
-            path = photo.get("current_path") or photo.get("original_path") or ""
-            if not path or not os.path.exists(path):
-                log_message(f"[rating_mover] metadata write skipped, file missing: {path}")
-                return
-            try:
-                from tools.exiftool_manager import get_exiftool_manager
-                get_exiftool_manager().set_rating_and_pick(path, new_rating, caption=caption)
-            except Exception as e:
-                log_message(f"[rating_mover] metadata write failed for {path}: {e}")
+            move_then_write_rating(
+                dir_path, photo, new_rating, bird_name, layout, report_db, db_key,
+                caption=caption,
+            )
 
     threading.Thread(target=_do, daemon=True).start()
 
@@ -688,17 +676,11 @@ def _photos_of_same_species(photos: list, target: dict) -> list:
     priority; falls back to English when the target has no Chinese name.
     Records without a species never match.
     """
-    target_cn = (target.get("bird_species_cn") or "").strip()
-    target_en = (target.get("bird_species_en") or "").strip()
-
-    if target_cn:
-        key, expected = "bird_species_cn", target_cn
-    elif target_en:
-        key, expected = "bird_species_en", target_en
-    else:
-        return []
-
-    return [p for p in photos if (p.get(key) or "").strip() == expected]
+    # 匹配规则在 core.photo_edits，命令行 merge-species 共用同一份
+    # The matching rule lives in core.photo_edits, shared with the CLI merge-species
+    from core.photo_edits import photos_of_species
+    return photos_of_species(photos, target.get("bird_species_cn"),
+                             target.get("bird_species_en"))
 
 
 def _merge_reason_text(reason: str) -> str:
@@ -1005,9 +987,8 @@ def _species_metadata_title(bird_cn: str, bird_en: str) -> str:
 
     Pick the species name written to metadata, matching the main pipeline.
     """
-    from tools.zh_convert import species_display
-    return species_display((bird_cn or "").strip(), (bird_en or "").strip(),
-                           get_i18n().current_lang).strip()
+    from core.photo_edits import species_metadata_title
+    return species_metadata_title(bird_cn, bird_en, get_i18n().current_lang)
 
 
 # 后台写鸟名元数据的任务串行执行：连续两次批量改鸟种时，后一次必须在前一次写完之后
@@ -1046,34 +1027,14 @@ def _write_species_metadata(
                      回调里不能直接碰 Qt 控件 / called as (done, total) after
                      each file, possibly from a worker thread.
     """
-    new_title = _species_metadata_title(new_bird_cn, new_bird_en)
-    if not new_title:
-        return
-    old_title = _species_metadata_title(old_bird_cn, old_bird_en)
-
-    writer = metadata_writer
-    if writer is None:
-        from tools.exiftool_manager import get_exiftool_manager
-        writer = get_exiftool_manager()
-
-    write_keywords = bool(getattr(cfg, "birdid_write_keywords", False))
-    total = len(files)
-    for done, path in enumerate(files, 1):
-        try:
-            writer.update_species_metadata(
-                path, new_title, old_title=old_title or None,
-                write_keywords=write_keywords,
-            )
-        except Exception as e:
-            from tools.utils import log_message
-            log_message(
-                f"[species] metadata write failed [{os.path.basename(path)}]: {e}"
-            )
-        if progress_cb is not None:
-            try:
-                progress_cb(done, total)
-            except Exception:
-                pass
+    # 实现在 core.photo_edits，命令行 set-species / merge-species 共用同一份
+    # Implemented in core.photo_edits and shared with the CLI species commands
+    from core.photo_edits import write_species_metadata
+    write_species_metadata(
+        files, new_bird_cn, new_bird_en, old_bird_cn, old_bird_en,
+        bool(getattr(cfg, "birdid_write_keywords", False)),
+        get_i18n().current_lang, writer=metadata_writer, progress_cb=progress_cb,
+    )
 
 
 def _mark_no_bird_files(photo: dict) -> list:
