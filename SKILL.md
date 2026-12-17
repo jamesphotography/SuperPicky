@@ -100,10 +100,11 @@ These change an existing culling result the same way the results browser does: t
 
 | Command | Use |
 | --- | --- |
-| `set-rating DIR FILE... --rating 0-5` | Change ratings. The caption gains a "changed by hand" first line, and the original explanation is kept below it. Photos already at that rating are left alone. |
+| `set-rating DIR FILE... --rating 0-5` | Change ratings. The caption gains a "changed by hand" first line, and the original explanation is kept below it. Photos already at that rating are left alone. A changed rating clears the photo's flag (pick/reject in the metadata, and the pick in `report.db`). |
 | `set-species DIR FILE... --cn NAME --en NAME --latin NAME` | Change the species. With only `--latin`, the other names come from the reference database. Bursts change as a group. Records correction samples. |
 | `merge-species DIR --from-cn NAME (or --from-en NAME) --cn ... --en ... --latin ...` | Retag every photo of one species. |
 | `reidentify DIR FILE... [--top N]` | Re-run Bird ID with the saved Bird ID settings and list candidates. Read-only: apply a choice with `set-species`. |
+| `forget-missing DIR FILE...` | After photos were deleted outside SuperPicky, drop their `report.db` records so reports and eBird exports stop counting them. Only records whose file is gone are dropped; photos still on disk are kept. |
 
 ```bash
 python superpicky_cli.py set-rating "/absolute/path/to/Birds" _Z9W1622 --rating 4 --jsonl

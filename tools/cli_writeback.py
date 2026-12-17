@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-命令行写回命令：set-rating / set-species / merge-species / reidentify。
+命令行写回命令：set-rating / set-species / merge-species / reidentify / forget-missing。
 
 供外部浏览器（SuperPicky 5 起是 Birdsville）把用户在浏览器里做的修改写回
 SuperPicky 的选片结果。实现全部委托 core.photo_edits，与旧结果浏览器同一份
@@ -32,13 +32,13 @@ from tools.i18n import get_i18n, t
 
 def add_writeback_commands(subparsers: argparse._SubParsersAction) -> None:
     """
-    注册四个写回子命令。
+    注册五个写回子命令。
 
     参数 / Parameters:
         subparsers (argparse._SubParsersAction): 主解析器的子命令集合
             / The main parser's subcommands.
 
-    Register the four write-back subcommands.
+    Register the five write-back subcommands.
     """
     def _common(cmd: argparse.ArgumentParser, with_files: bool = True) -> None:
         cmd.add_argument('directory', help=t('cli.help_wb_directory'))
@@ -70,6 +70,9 @@ def add_writeback_commands(subparsers: argparse._SubParsersAction) -> None:
     p_reid = subparsers.add_parser('reidentify', help=t('cli.cmd_reidentify'))
     _common(p_reid)
     p_reid.add_argument('--top', type=int, default=5, help=t('cli.help_wb_top'))
+
+    p_forget = subparsers.add_parser('forget-missing', help=t('cli.cmd_forget_missing'))
+    _common(p_forget)
 
 
 class _Output:
@@ -223,10 +226,11 @@ def cmd_set_rating(args: argparse.Namespace, *, out: Optional[TextIO] = None) ->
         changed = moved = failed = 0
         for photo in photos:
             try:
-                # pick=None：不碰旗标，用户在浏览器里打的留用 / 排除旗标保持不变
-                # pick=None leaves flags alone, so the browser's pick/reject survives
+                # 默认 pick=0：手动改星级 = 旗标作废，XMP 与库里的精选一起清掉
+                # （2026-12-17 用户拍板，与旧浏览器一致）
+                # The default pick=0 voids the flag in the XMP and the DB alike
                 r = set_rating(args.directory, photo, args.rating, db,
-                               i18n.t, i18n.current_lang, layout, pick=None)
+                               i18n.t, i18n.current_lang, layout)
             except Exception as e:
                 r = {"file": photo.get("filename"), "rating": args.rating,
                      "changed": False, "moved": False,
@@ -454,3 +458,49 @@ def cmd_reidentify(args: argparse.Namespace, *, out: Optional[TextIO] = None) ->
     failed += len(missing)
     summary = {"total": len(photos), "failed": failed}
     return o.done(failed, summary, t('cli.wb_reidentify_done', **summary))
+
+
+def cmd_forget_missing(args: argparse.Namespace, *, out: Optional[TextIO] = None) -> int:
+    """
+    forget-missing：删掉「文件已不在磁盘上」的照片记录（外部浏览器删除照片之后调用）。
+
+    文件还在的照片记录保留，算成功（kept），不算失败；库里本来就没有的名字也
+    不算失败——这样调用方可以把「刚才要删的全部照片」原样传进来，删除只成功
+    一部分、或重复调用都不会出错。
+
+    参数 / Parameters:
+        args (argparse.Namespace): directory / files / jsonl
+        out (Optional[TextIO]): 真实 stdout / The real stdout.
+
+    返回 / Returns:
+        int: 退出码，全部成功为 0 / Exit code, 0 when all succeeded.
+
+    Drop the records of photos whose file is gone (after an external browser
+    deleted them). Photos still on disk are kept and are not failures; unknown
+    names are not failures either, so callers may pass every photo they tried
+    to delete, and repeat the call.
+    """
+    from core.photo_edits import find_photos, forget_missing
+
+    o = _Output(bool(args.jsonl), out)
+    db = _open_db(args.directory)
+    if db is None:
+        return o.fatal(t('cli.wb_no_report_db', directory=args.directory))
+    try:
+        photos, _missing = find_photos(db, args.directory, args.files)
+        o.start(args.directory, len(photos))
+        forgotten = kept = failed = 0
+        for r in forget_missing(db, photos):
+            ok = r.get("error") is None
+            forgotten += int(bool(r.get("forgotten")))
+            kept += int(ok and not r.get("forgotten"))
+            failed += int(not ok)
+            o.event({"event": "result", "file": r.get("file"), "ok": ok,
+                     "forgotten": bool(r.get("forgotten")), "error": r.get("error")},
+                    f"{r.get('file')}: " + ("forgotten" if r.get("forgotten")
+                                             else (r.get("error") or "kept")))
+        summary = {"total": len(photos), "forgotten": forgotten, "kept": kept,
+                   "failed": failed}
+        return o.done(failed, summary, t('cli.wb_forget_done', **summary))
+    finally:
+        db.close()

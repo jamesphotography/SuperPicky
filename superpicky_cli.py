@@ -157,7 +157,8 @@ def cmd_version(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
             # 写回命令（Birdsville 据此判断能否把修改写回 SuperPicky）
             # Write-back commands; Birdsville checks these before writing back.
             "capabilities": ["process", "resume", "reset", "set-rating",
-                             "set-species", "merge-species", "reidentify"],
+                             "set-species", "merge-species", "reidentify",
+                             "forget-missing"],
         }
         target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         target.flush()
@@ -657,6 +658,7 @@ _WRITEBACK_COMMANDS = {
     'set-species': 'cmd_set_species',
     'merge-species': 'cmd_merge_species',
     'reidentify': 'cmd_reidentify',
+    'forget-missing': 'cmd_forget_missing',
 }
 
 

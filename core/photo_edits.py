@@ -333,8 +333,13 @@ def set_rating(
         layout (str): 目录布局 / Folder layout.
         writer: 元数据写入器 / Metadata writer.
         log (Optional[Logger]): 日志函数 / Log function.
-        pick (Optional[int]): 旗标，见 move_then_write_rating；None 表示不碰旗标
-            / Flag; see move_then_write_rating. None leaves flags alone.
+        pick (Optional[int]): 旗标，见 move_then_write_rating；None 表示不碰旗标。
+            默认 0：手动改星级 = 旗标作废（2026-12-17 用户拍板），XMP 写「无旗标」，
+            report.db 的 picked（精选）也一并清 0，避免库里还是精选、Lightroom 里
+            皇冠却没了
+            / Flag; see move_then_write_rating. None leaves flags alone. The
+            default 0 voids the flag on a manual rating: the XMP gets "no flag"
+            and report.db's picked is cleared too, so the two never disagree.
 
     返回 / Returns:
         Dict[str, Any]: ``{"file", "rating", "previous", "changed", "moved",
@@ -363,7 +368,9 @@ def set_rating(
 
     from core.rating_caption import mark_manual_change
     caption = mark_manual_change(photo.get("caption"), rating, translate)
-    update = {"rating": rating, "caption": caption}
+    update: Dict[str, Any] = {"rating": rating, "caption": caption}
+    if pick == 0:
+        update["picked"] = 0
     report_db.update_photo(db_key, update)
     photo.update(update)
     outcome["changed"] = True
@@ -375,6 +382,66 @@ def set_rating(
     )
     outcome.update(io)
     return outcome
+
+
+# ============================================================
+#  删除后清记录 / Forget deleted photos
+# ============================================================
+
+def photo_file_exists(photo: Dict[str, Any]) -> bool:
+    """
+    照片文件是否还在磁盘上（current_path 优先，没有时用 original_path）。
+
+    参数 / Parameters:
+        photo (Dict[str, Any]): resolve_photo_paths 处理过的照片字典
+            / A photo dict with absolute paths.
+
+    返回 / Returns:
+        bool: 文件存在为 True；两个路径都没有记录时也按「还在」处理（不敢删）
+            / True if the file exists; also True when no path is recorded
+            (unknown means keep).
+
+    Whether the photo's file is still on disk (current_path first).
+    """
+    path = photo.get("current_path") or photo.get("original_path")
+    if not path:
+        return True
+    return os.path.exists(path)
+
+
+def forget_missing(report_db, photos: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    删掉「文件已不在磁盘上」的照片记录；文件还在的记录原样保留。
+
+    给外部浏览器（Birdsville）删除照片之后用：它把照片移到废纸篓或永久删除，
+    再调这里让 report.db 跟上，否则报告、eBird 导出、鸟种统计还会算进已删的
+    照片。只删文件确实不在的记录，所以传错名字、或删除只成功了一部分，都不会
+    误删还在的照片的记录；同一批照片重复调用也安全。与旧浏览器删除后的
+    report_db.delete_photo 相同，只删这一行，不动连拍组其余成员。
+
+    参数 / Parameters:
+        report_db: ReportDB 实例 / A ReportDB instance.
+        photos (List[Dict[str, Any]]): find_photos 返回的照片 / Photos from find_photos.
+
+    返回 / Returns:
+        List[Dict[str, Any]]: 每张一条 ``{"file", "forgotten", "error"}``
+            / One outcome per photo.
+
+    Drop the records of photos whose file is gone; keep the rest. Used after an
+    external browser deleted photos, so reports and eBird exports stop counting
+    them. Safe to repeat and safe against wrong names.
+    """
+    outcomes: List[Dict[str, Any]] = []
+    for photo in photos:
+        key = photo.get("filename")
+        outcome = {"file": key, "forgotten": False, "error": None}
+        if not photo_file_exists(photo):
+            try:
+                outcome["forgotten"] = bool(report_db.delete_photo(key))
+            except Exception as e:
+                outcome["error"] = f"error:{e}"
+        outcomes.append(outcome)
+    return outcomes
 
 
 # ============================================================

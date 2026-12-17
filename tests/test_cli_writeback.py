@@ -106,9 +106,13 @@ def _args(**kw):
 # ------------------------------------------------------------------ set-rating
 
 def test_set_rating_moves_then_writes_at_new_path(tmp_path, writer):
-    """改为 4★：库里星级与题注更新、文件搬进 4★ 目录、元数据写在新路径。"""
+    """改为 4★：库里星级与题注更新、文件搬进 4★ 目录、元数据写在新路径、旗标清掉。"""
     from tools.cli_writeback import cmd_set_rating
+    from tools.report_db import ReportDB
     _make_batch(tmp_path, [("IMG_1", 3, "家燕", "Barn Swallow", None)])
+    db = ReportDB(str(tmp_path))
+    db.update_photo("IMG_1", {"picked": 1})
+    db.close()
 
     buf = io.StringIO()
     code = cmd_set_rating(_args(directory=str(tmp_path), files=["IMG_1"], rating=4), out=buf)
@@ -122,9 +126,12 @@ def test_set_rating_moves_then_writes_at_new_path(tmp_path, writer):
     assert os.path.normpath(row["current_path"]) == os.path.normpath(new_rel)
     assert (tmp_path / new_rel).exists()
     assert writer.ratings == [(str(tmp_path / new_rel), 4, row["caption"])]
-    # 不碰旗标：Birdsville 里打的留用 / 排除旗标不能被改星级抹掉
-    # Flags are left alone, so a Birdsville pick/reject survives
-    assert writer.picks == [None]
+    # 手动改星级 = 旗标作废（2026-12-17 用户拍板，与旧浏览器一致）：XMP 写「无旗标」，
+    # report.db 的精选也清掉，两边不再一个有皇冠一个没有
+    # A manual rating voids the flag (user's decision, as in the legacy browser):
+    # the XMP gets "no flag" and report.db's pick is cleared too
+    assert writer.picks == [0]
+    assert row["picked"] == 0
 
     events = _events(buf)
     assert [e["event"] for e in events] == ["start", "result", "done"]
@@ -335,7 +342,8 @@ def test_main_dispatch_keeps_stdout_pure_jsonl(tmp_path):
         cwd=str(REPO_ROOT), env=env,
     )
     caps = json.loads(version.stdout.strip().splitlines()[-1])["capabilities"]
-    assert {"set-rating", "set-species", "merge-species", "reidentify"} <= set(caps)
+    assert {"set-rating", "set-species", "merge-species", "reidentify",
+            "forget-missing"} <= set(caps)
 
 
 def test_set_species_on_a_burst_reports_every_new_path(tmp_path, writer):
@@ -352,3 +360,34 @@ def test_set_species_on_a_burst_reports_every_new_path(tmp_path, writer):
         assert results[name]["moved"] is True
         assert results[name]["path"] == str(tmp_path / rows[name]["current_path"])
         assert os.path.exists(results[name]["path"])
+
+
+# ------------------------------------------------------------------ forget-missing
+
+def test_forget_missing_drops_only_records_whose_file_is_gone(tmp_path, writer):
+    """
+    外部浏览器删了照片后调 forget-missing：文件已不在的记录删掉；文件还在的
+    记录一律保留（防误传）；库里本来就没有的名字也算成功（可重复调用）。
+
+    After an external browser deletes photos: records whose file is gone are
+    dropped; records whose file still exists are kept; unknown names are fine.
+    """
+    from tools.cli_writeback import cmd_forget_missing
+    _make_batch(tmp_path, [("IMG_1", 3, "家燕", "Barn Swallow", None),
+                           ("IMG_2", 3, "家燕", "Barn Swallow", None)])
+    gone = tmp_path / _folder(3, "家燕", "Barn Swallow") / "IMG_1.CR3"
+    gone.unlink()
+
+    buf = io.StringIO()
+    code = cmd_forget_missing(
+        _args(directory=str(tmp_path), files=[str(gone), "IMG_2", "IMG_9"]), out=buf)
+
+    assert code == 0
+    assert set(_rows(tmp_path)) == {"IMG_2"}
+    events = _events(buf)
+    results = {e["file"]: e for e in events if e["event"] == "result"}
+    assert results["IMG_1"]["ok"] and results["IMG_1"]["forgotten"]
+    assert results["IMG_2"]["ok"] and not results["IMG_2"]["forgotten"]
+    assert events[-1]["status"] == "ok"
+    assert events[-1]["summary"] == {"total": 2, "forgotten": 1, "kept": 1, "failed": 0}
+    assert writer.ratings == [] and writer.species == []

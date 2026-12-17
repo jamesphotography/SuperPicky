@@ -1658,7 +1658,9 @@
     "wb_no_source_species": "沒有指定要合併掉的鳥種：請給 --from-cn 或 --from-en",
     "wb_rating_done": "改星級完成：{total} 張，變更 {changed} 張，移動 {moved} 張，失敗 {failed} 張",
     "wb_species_done": "改鳥種完成：{total} 張，移動 {moved} 張，僅改資料庫 {db_only} 張，失敗 {failed} 張，中繼資料寫入失敗 {metadata_failed} 個檔案",
-    "wb_reidentify_done": "重新辨識完成：{total} 張，失敗 {failed} 張"
+    "wb_reidentify_done": "重新辨識完成：{total} 張，失敗 {failed} 張",
+    "cmd_forget_missing": "刪掉檔案已不在的照片記錄（外部瀏覽器刪除照片後用）",
+    "wb_forget_done": "清理完成：{total} 張，刪掉記錄 {forgotten} 張，檔案仍在保留 {kept} 張，失敗 {failed} 張"
   },
   "engine": {
     "report_not_found": "未找到分析報告檔案：{path}",

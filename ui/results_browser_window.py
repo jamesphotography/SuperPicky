@@ -3801,7 +3801,11 @@ class ResultsBrowserWindow(QMainWindow):
         from core.rating_caption import mark_manual_change
         new_caption = (mark_manual_change(current_photo.get("caption"), new_rating, self.i18n.t)
                        if current_photo else None)
-        rating_update = {"rating": new_rating}
+        # 手动改星级 = 旗标作废：XMP 会写「无旗标」（_trigger_rating_move），库里的精选
+        # 也清掉，否则这里还显示精选皇冠、Lightroom 里却没有（与命令行 set-rating 一致）
+        # A manual rating voids the flag: the XMP gets "no flag", so clear the
+        # DB pick too (as the CLI set-rating does)
+        rating_update = {"rating": new_rating, "picked": 0}
         if new_caption is not None:
             rating_update["caption"] = new_caption
         if self._db:

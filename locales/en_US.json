@@ -1658,7 +1658,9 @@
     "wb_no_source_species": "No species to merge away: give --from-cn or --from-en",
     "wb_rating_done": "Ratings done: {total} photos, {changed} changed, {moved} moved, {failed} failed",
     "wb_species_done": "Species done: {total} photos, {moved} moved, {db_only} DB only, {failed} failed, metadata failed on {metadata_failed} files",
-    "wb_reidentify_done": "Re-identify done: {total} photos, {failed} failed"
+    "wb_reidentify_done": "Re-identify done: {total} photos, {failed} failed",
+    "cmd_forget_missing": "Forget the records of photos whose file is gone (after an external browser deleted them)",
+    "wb_forget_done": "Cleanup done: {total} photos, {forgotten} records forgotten, {kept} kept (file still there), {failed} failed"
   },
   "engine": {
     "report_not_found": "Analysis report not found: {path}",
