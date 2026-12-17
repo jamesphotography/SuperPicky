@@ -27,12 +27,12 @@ const SUPERPICKY: &str = "<?xpacket begin='\u{feff}' id='W5M0MpCehiHzreSzNTczkc9
 <?xpacket end='w'?>";
 
 fn upd(rating: u8, pick: i8, label: Option<&str>) -> Update {
-    Update { rating, pick, label: label.map(String::from), orientation: None }
+    Update { rating: Some(rating), pick, label: label.map(String::from), orientation: None }
 }
 
 #[test]
 fn orientation_round_trips_and_survives_mark_updates() {
-    let xml = new_packet(&Update { rating: 3, pick: 1, label: Some("Blue".into()), orientation: Some(6) });
+    let xml = new_packet(&Update { rating: Some(3), pick: 1, label: Some("Blue".into()), orientation: Some(6) });
     let m = read(&xml);
     assert_eq!(m.orientation, Some(6));
     assert_eq!(m.rating, Some(3));
@@ -44,7 +44,7 @@ fn orientation_round_trips_and_survives_mark_updates() {
     assert_eq!(m2.rating, Some(5));
 
     // Updating orientation overwrites tiff:Orientation.
-    let rotated = merge(Some(&merged), &Update { rating: 5, pick: 1, label: Some("Blue".into()), orientation: Some(3) }).unwrap();
+    let rotated = merge(Some(&merged), &Update { rating: Some(5), pick: 1, label: Some("Blue".into()), orientation: Some(3) }).unwrap();
     assert_eq!(read(&rotated).orientation, Some(3));
 }
 
@@ -178,4 +178,28 @@ fn jpeg_rejects_bad_input() {
     let mut fills = vec![0xFF, 0xD8];
     fills.extend(std::iter::repeat_n(0xFF, 10_000));
     assert!(embed_in_jpeg(&fills, "x").is_err(), "fill bytes are bounded");
+}
+
+/// `rating: None` writes no `xmp:Rating`: the packet still reads as "never rated"
+/// (Birdsville then shows SuperPicky's rating), unlike an explicit 0.
+#[test]
+fn absent_rating_is_not_written() {
+    let none = Update { rating: None, pick: 0, label: Some("Red".into()), orientation: None };
+    let fresh = new_packet(&none);
+    assert!(!fresh.contains("Rating"), "{fresh}");
+    assert_eq!(read(&fresh), Marks { rating: None, pick: Some(0), label: Some("Red".into()), orientation: None });
+
+    // SuperPicky-style sidecar with a label and no rating: merging keeps it unrated.
+    let sp = "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>\
+<rdf:Description rdf:about='' xmlns:xmp='http://ns.adobe.com/xap/1.0/' xmlns:dc='http://purl.org/dc/elements/1.1/'>\
+<xmp:Label>红色</xmp:Label><dc:title><rdf:Alt><rdf:li xml:lang='x-default'>澳洲灰隼</rdf:li></rdf:Alt></dc:title>\
+</rdf:Description></rdf:RDF></x:xmpmeta>";
+    let merged = merge(Some(sp), &Update { rating: None, pick: 1, label: Some("Green".into()), orientation: None }).unwrap();
+    assert_eq!(read(&merged).rating, None);
+    assert_eq!(read(&merged).pick, Some(1));
+    assert!(merged.contains("澳洲灰隼"), "other metadata kept");
+
+    // An explicit 0 is written and reads back as 0, not as absent.
+    let zero = merge(Some(sp), &upd(0, 0, None)).unwrap();
+    assert_eq!(read(&zero).rating, Some(0));
 }

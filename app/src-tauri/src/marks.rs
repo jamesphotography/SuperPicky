@@ -31,6 +31,11 @@ pub struct Mark {
     pub flag: Option<String>,
     /// Colour id ("red", …) or null.
     pub label: Option<String>,
+    /// The file has no `xmp:Rating` (never rated, unlike a cleared 0). The front end
+    /// then shows SuperPicky's rating, and saving keeps the file's rating as it is
+    /// at that moment instead of writing `rating`. Missing in a request = false.
+    #[serde(default)]
+    pub no_rating: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,7 +65,7 @@ fn find_sidecar(primary: &Path, known: Option<&Path>) -> Option<(PathBuf, FileSt
 }
 
 fn empty_mark() -> Mark {
-    Mark { rating: 0, flag: None, label: None }
+    Mark { rating: 0, flag: None, label: None, no_rating: true }
 }
 
 struct RefreshGuard<'a>(&'a AtomicBool);
@@ -456,6 +461,7 @@ fn to_mark(m: &Marks) -> Mark {
             None
         },
         label: m.label.as_deref().and_then(bv_xmp::label_id).map(String::from),
+        no_rating: m.rating.is_none(),
     }
 }
 
@@ -485,7 +491,14 @@ fn to_update(mark: &Mark, existing: &Marks, orientation: Option<u16>) -> Update 
         Some("reject") => -1,
         _ => 0,
     };
-    Update { rating: mark.rating.min(5), pick, label, orientation }
+    // Rating not set by the user: keep what the file holds now (absent stays absent,
+    // a rating another app wrote since the folder opened is kept).
+    let rating = if mark.no_rating {
+        existing.rating.map(|r| r.clamp(0, 5) as u8)
+    } else {
+        Some(mark.rating.min(5))
+    };
+    Update { rating, pick, label, orientation }
 }
 
 fn save_sidecar(path: &Path, mark: &Mark) -> std::io::Result<()> {
@@ -535,7 +548,50 @@ mod tests {
     use super::*;
 
     fn mark(rating: u8, flag: Option<&str>, label: Option<&str>) -> Mark {
-        Mark { rating, flag: flag.map(String::from), label: label.map(String::from) }
+        Mark { rating, flag: flag.map(String::from), label: label.map(String::from), no_rating: false }
+    }
+
+    /// SuperPicky with "write rating" off leaves sidecars without `xmp:Rating`:
+    /// they read as unrated, and saving a label or flag keeps them unrated, keeps a
+    /// rating written by another app since, and writes a rating the user set.
+    #[test]
+    fn unrated_sidecar_stays_unrated_until_the_user_rates() {
+        let dir = std::env::temp_dir().join(format!("bv-norating-{}-{:?}", std::process::id(), std::thread::current().id()));
+        fs::create_dir_all(&dir).unwrap();
+        let x = dir.join("_Z9W1480.xmp");
+        let sp = "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>\
+<rdf:Description rdf:about='' xmlns:xmp='http://ns.adobe.com/xap/1.0/'><xmp:Label>红色</xmp:Label></rdf:Description></rdf:RDF></x:xmpmeta>";
+        fs::write(&x, sp).unwrap();
+        let read_back = || bv_xmp::read(&fs::read_to_string(&x).unwrap());
+
+        let loaded = to_mark(&read_back());
+        assert!(loaded.no_rating);
+        assert_eq!(loaded.label.as_deref(), Some("red"));
+
+        // Change the label only: still no rating in the file.
+        let relabel = Mark { label: Some("green".into()), rating: 3, ..loaded.clone() };
+        save_sidecar(&x, &relabel).unwrap();
+        assert_eq!(read_back().rating, None);
+        assert_eq!(read_back().label.as_deref(), Some("Green"));
+
+        // Another app writes a rating; a stale unrated mark must not remove it.
+        let rated = bv_xmp::merge(Some(&fs::read_to_string(&x).unwrap()), &Update { rating: Some(4), pick: 0, label: Some("Green".into()), orientation: None }).unwrap();
+        fs::write(&x, rated).unwrap();
+        save_sidecar(&x, &Mark { flag: Some("pick".into()), ..relabel.clone() }).unwrap();
+        assert_eq!(read_back().rating, Some(4));
+
+        // The user sets a rating (0 included): it is written.
+        save_sidecar(&x, &Mark { rating: 0, no_rating: false, ..relabel }).unwrap();
+        assert_eq!(read_back().rating, Some(0));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn missing_no_rating_in_a_request_means_rated() {
+        let m: Mark = serde_json::from_str(r#"{"rating":2,"flag":null,"label":null}"#).unwrap();
+        assert!(!m.no_rating);
+        let m: Mark = serde_json::from_str(r#"{"rating":0,"flag":null,"label":null,"noRating":true}"#).unwrap();
+        assert!(m.no_rating);
     }
 
     #[test]
@@ -627,7 +683,7 @@ mod tests {
         let nef = dir.join("a.NEF");
         let xmp = dir.join("a.xmp");
         fs::write(&nef, b"raw").unwrap();
-        let initial = bv_xmp::merge(None, &Update { rating: 2, pick: 0, label: None, orientation: None }).unwrap();
+        let initial = bv_xmp::merge(None, &Update { rating: Some(2), pick: 0, label: None, orientation: None }).unwrap();
         fs::write(&xmp, &initial).unwrap();
 
         let s = Store::default();
@@ -636,7 +692,7 @@ mod tests {
         assert!(s.refresh_changed(1).is_empty());
 
         // Simulate external Lightroom edit: rating=4, pick=1, mtime +2s.
-        let updated = bv_xmp::merge(Some(&initial), &Update { rating: 4, pick: 1, label: None, orientation: None }).unwrap();
+        let updated = bv_xmp::merge(Some(&initial), &Update { rating: Some(4), pick: 1, label: None, orientation: None }).unwrap();
         fs::write(&xmp, &updated).unwrap();
         let future = SystemTime::now() + std::time::Duration::from_secs(2);
         File::options().write(true).open(&xmp).unwrap().set_modified(future).unwrap();
@@ -683,14 +739,14 @@ mod tests {
         assert!(s.refresh_changed(3).is_empty());
 
         // External app creates a brand-new sidecar.
-        let xml = bv_xmp::merge(None, &Update { rating: 5, pick: 1, label: Some("Green".into()), orientation: None }).unwrap();
+        let xml = bv_xmp::merge(None, &Update { rating: Some(5), pick: 1, label: Some("Green".into()), orientation: None }).unwrap();
         fs::write(&xmp, &xml).unwrap();
         assert_eq!(s.refresh_changed(3), vec![(0, mark(5, Some("pick"), Some("green")))]);
         assert!(s.refresh_changed(3).is_empty());
 
-        // External app deletes the sidecar.
+        // External app deletes the sidecar: the file is unrated again.
         fs::remove_file(&xmp).unwrap();
-        assert_eq!(s.refresh_changed(3), vec![(0, mark(0, None, None))]);
+        assert_eq!(s.refresh_changed(3), vec![(0, empty_mark())]);
         assert!(s.refresh_changed(3).is_empty());
         let _ = fs::remove_dir_all(&dir);
     }

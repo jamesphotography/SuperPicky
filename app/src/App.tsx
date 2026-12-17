@@ -61,7 +61,7 @@ import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
 import { exitFocus, inFocus, initialLayout, toggleFocus, togglePane, toggleSides } from "./panelLayout";
 import { cycleInfoOverlay, getSettings, overrideSettingsForSession, updateSettings, useSettings, type Theme, type UiSize } from "./settings";
-import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, resetMarks, setMarksErrorHandler, toggleLabel, updateMark, useMarksVersion } from "./marks";
+import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, resetMarks, setMarksErrorHandler, setSuperPickyRatings, toggleLabel, updateMark, useMarksVersion } from "./marks";
 import { Button, ErrorBanner, IconButton, Popover, SegmentedControl, Switch, ICON } from "./ui";
 import { Workspace } from "./Workspace";
 import { FolderPanel } from "./panels/FolderPanel";
@@ -470,6 +470,8 @@ export default function App() {
           .then((res) => {
             if (folderRef.current?.generation !== gen) return;
             setSp(res);
+            // Unrated files (no xmp:Rating) show SuperPicky's star from report.db.
+            setSuperPickyRatings(gen, res ? res.records.map((r) => r?.rating ?? 0) : null);
             if (res?.unreadable.length) dbProblem("error.superpickyDbUnreadable", res.unreadable.join(", "));
           })
           .catch((e) => dbProblem("error.superpickyDbUnreadable", String(e)))

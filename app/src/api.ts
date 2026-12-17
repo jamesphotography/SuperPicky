@@ -184,6 +184,11 @@ export interface StoredMark {
   rating: number;
   flag: "pick" | "reject" | null;
   label: "red" | "yellow" | "green" | "blue" | "purple" | null;
+  /**
+   * The file has no xmp:Rating (never rated, unlike a cleared 0). Saving with this
+   * set keeps the file's rating as it is; leaving it out means the rating is set.
+   */
+  noRating?: boolean;
 }
 export const loadMarks = (generation: number) => invoke<(StoredMark | null)[]>("load_marks", { generation });
 export const saveMark = (generation: number, index: number, mark: StoredMark) =>

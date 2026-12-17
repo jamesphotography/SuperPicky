@@ -3,12 +3,15 @@ import type { StoredMark } from "./api";
 
 const events: string[] = [];
 let refreshResponse: [number, StoredMark][] = [];
+let loadResponse: (StoredMark | null)[] = [];
+const saved: StoredMark[] = [];
 
 vi.mock("./api", () => ({
-  loadMarks: vi.fn(async () => []),
-  saveMark: vi.fn(async (_gen: number, idx: number, mark: { rating: number }) => {
+  loadMarks: vi.fn(async () => loadResponse),
+  saveMark: vi.fn(async (_gen: number, idx: number, mark: StoredMark) => {
     await new Promise((r) => setTimeout(r, 25));
     events.push(`saved:${idx}:${mark.rating}`);
+    saved.push({ ...mark });
   }),
   marksRefreshChanged: vi.fn(async () => {
     events.push("refresh");
@@ -16,7 +19,7 @@ vi.mock("./api", () => ({
   }),
 }));
 
-import { flushMarks, getMark, openMarks, refreshChangedMarks, updateMark } from "./marks";
+import { flushMarks, getMark, openMarks, refreshChangedMarks, resetMarks, setSuperPickyRatings, updateMark } from "./marks";
 
 test("flushMarks waits for queued XMP writes before move runs", async () => {
   events.length = 0;
@@ -40,4 +43,56 @@ test("refreshChangedMarks flushes writes first and applies external updates", as
   expect(events).toEqual(["saved:0:3", "refresh"]);
   expect(getMark(1)).toEqual({ rating: 4, flag: "pick", label: "blue" });
   expect(getMark(0)).toEqual({ rating: 0, flag: null, label: null });
+});
+
+// SuperPicky with "write rating" off: sidecars carry a label but no xmp:Rating.
+// Birdsville shows SuperPicky's star there, and never writes it into the file.
+test("unrated files show the SuperPicky rating until the user rates them", async () => {
+  loadResponse = [
+    { rating: 0, flag: null, label: "red", noRating: true }, // SuperPicky sidecar, no rating
+    null, // no XMP at all
+    { rating: 0, flag: null, label: null }, // explicit xmp:Rating="0": user cleared it
+    { rating: 2, flag: null, label: null }, // user's own rating wins
+  ];
+  await openMarks(10);
+  setSuperPickyRatings(10, [3, 2, 3, 5]);
+  expect(getMark(0)).toMatchObject({ rating: 3, label: "red" });
+  expect(getMark(1).rating).toBe(2);
+  expect(getMark(2).rating).toBe(0);
+  expect(getMark(3).rating).toBe(2);
+
+  // A label change keeps the file unrated (the backend then leaves xmp:Rating alone).
+  saved.length = 0;
+  updateMark(0, { label: "green" });
+  await flushMarks();
+  expect(saved[0]).toMatchObject({ label: "green", noRating: true });
+  expect(getMark(0)).toMatchObject({ rating: 3, label: "green" });
+
+  // Rating it, 0 included, makes it the user's own: written, SuperPicky no longer shown.
+  updateMark(0, { rating: 0 });
+  await flushMarks();
+  expect(saved[1]).toMatchObject({ rating: 0, noRating: false });
+  expect(getMark(0).rating).toBe(0);
+  loadResponse = [];
+});
+
+test("SuperPicky ratings only apply to their own folder and never exceed 5 or go below 0", async () => {
+  loadResponse = [null, null];
+  await openMarks(11);
+  setSuperPickyRatings(10, [4, 4]); // stale folder
+  expect(getMark(0).rating).toBe(0);
+  setSuperPickyRatings(11, [-1, 9]);
+  expect(getMark(0).rating).toBe(0);
+  expect(getMark(1).rating).toBe(5);
+  resetMarks(12);
+  expect(getMark(1).rating).toBe(0);
+  loadResponse = [];
+});
+
+test("getMark returns a stable object between changes", async () => {
+  loadResponse = [null];
+  await openMarks(13);
+  setSuperPickyRatings(13, [3]);
+  expect(getMark(0)).toBe(getMark(0));
+  loadResponse = [];
 });

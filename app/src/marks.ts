@@ -2,6 +2,10 @@
  * Culling marks (rating, flag, colour label) per grid item.
  * Loaded from XMP when a folder opens; every change is written back
  * (RAW: NAME.xmp sidecar, JPEG: embedded), one write at a time.
+ *
+ * Files never rated (no xmp:Rating, e.g. SuperPicky with "write rating" off)
+ * show SuperPicky's rating from report.db (see {@link setSuperPickyRatings})
+ * until the user rates them; that rating is shown only, never written.
  */
 import { useSyncExternalStore } from "react";
 import { loadMarks, marksRefreshChanged, saveMark } from "./api";
@@ -14,29 +18,56 @@ export interface Mark {
   rating: number; // 0–5
   flag: Flag;
   label: Label | null;
+  /** No xmp:Rating in the file; missing = the file has a rating (0 included). */
+  noRating?: boolean;
 }
 
-export const NO_MARK: Mark = Object.freeze({ rating: 0, flag: null, label: null });
+export const NO_MARK: Mark = Object.freeze({ rating: 0, flag: null, label: null, noRating: true });
 
 let marks = new Map<number, Mark>();
 let version = 0;
 let generation = -1;
 /** Items changed since the folder opened: loading must not overwrite them. */
 let touched = new Set<number>();
+/** SuperPicky ratings of the open folder (by item), shown for unrated files. */
+let spRatings: readonly number[] | null = null;
+/** getMark results with the SuperPicky rating filled in, so callers get stable objects. */
+let filled = new Map<number, Mark>();
 let queue: Promise<unknown> = Promise.resolve();
 let onError: (message: string) => void = () => {};
 const listeners = new Set<() => void>();
 const emit = () => {
   version++;
+  filled = new Map();
   listeners.forEach((l) => l());
 };
 
 export function getMark(idx: number): Mark {
-  return marks.get(idx) ?? NO_MARK;
+  const m = marks.get(idx) ?? NO_MARK;
+  const sp = m.noRating ? Math.min(5, Math.max(0, Math.round(spRatings?.[idx] ?? 0))) : 0;
+  if (sp <= 0) return m;
+  let f = filled.get(idx);
+  if (!f) {
+    f = { ...m, rating: sp };
+    filled.set(idx, f);
+  }
+  return f;
+}
+
+/**
+ * SuperPicky ratings for the open folder (index = grid item), or null when it has
+ * none. Ignored if `gen` is not the open folder. Cleared when the folder changes.
+ */
+export function setSuperPickyRatings(gen: number, ratings: readonly number[] | null) {
+  if (gen !== generation) return;
+  spRatings = ratings;
+  emit();
 }
 
 export function updateMark(idx: number, patch: Partial<Mark>) {
   const next = { ...getMark(idx), ...patch };
+  // Setting a rating makes it the user's own; other changes keep the file unrated.
+  if ("rating" in patch) next.noRating = false;
   // Write even when nothing seems to change: the file may hold the same mark
   // in a form other apps miss (xmp:Rating -1 reads as reject here, but
   // Lightroom only knows xmpDM:pick), and saving normalises it.
@@ -57,6 +88,7 @@ export function toggleLabel(idx: number, label: Label) {
 export function resetMarks(gen: number) {
   marks = new Map();
   touched = new Set();
+  spRatings = null;
   generation = gen;
   emit();
 }
@@ -66,13 +98,15 @@ export async function openMarks(gen: number) {
   if (generation !== gen) {
     marks = new Map();
     touched = new Set();
+    spRatings = null;
     generation = gen;
     emit();
   }
   const stored = await loadMarks(gen);
   if (generation !== gen) return;
   stored.forEach((m, i) => {
-    if (m && !touched.has(i) && (m.rating > 0 || m.flag || m.label)) marks.set(i, m);
+    // An explicit rating (0 included) is kept: it hides the SuperPicky rating.
+    if (m && !touched.has(i) && (m.rating > 0 || m.flag || m.label || !m.noRating)) marks.set(i, m);
   });
   emit();
 }
@@ -92,7 +126,7 @@ export async function refreshChangedMarks(gen: number): Promise<number> {
   const changed = await marksRefreshChanged(gen);
   if (generation !== gen || changed.length === 0) return 0;
   for (const [idx, m] of changed) {
-    if (m.rating > 0 || m.flag || m.label) {
+    if (m.rating > 0 || m.flag || m.label || !m.noRating) {
       marks.set(idx, m);
     } else {
       marks.delete(idx);

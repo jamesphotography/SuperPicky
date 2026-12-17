@@ -376,7 +376,7 @@ mod tests {
         let sidecar = dir.join("DSC_0001.xmp");
         let seeded = bv_xmp::merge(
             None,
-            &bv_xmp::Update { rating: 5, pick: 1, label: Some("Green".into()), orientation: Some(6) },
+            &bv_xmp::Update { rating: Some(5), pick: 1, label: Some("Green".into()), orientation: Some(6) },
         )
         .unwrap();
         fs::write(&sidecar, seeded).unwrap();

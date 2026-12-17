@@ -1329,7 +1329,7 @@ mod tests {
         let base = crate::merge(
             None,
             &crate::Update {
-                rating: 4,
+                rating: Some(4),
                 label: Some("Blue".into()),
                 pick: 1,
                 orientation: None,

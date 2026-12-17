@@ -70,11 +70,17 @@ impl Marks {
     }
 }
 
-/// What to write. Every field is written (rating 0 and pick 0 included);
-/// `label: None` removes the label; `orientation: None` preserves any existing `tiff:Orientation`.
+/// What to write. Pick is always written (0 included); `rating: None` and
+/// `label: None` leave the packet without that property (an existing one is
+/// removed, so callers that mean "keep it" pass the current value);
+/// `orientation: None` preserves any existing `tiff:Orientation`.
+///
+/// A packet without `xmp:Rating` means "never rated", which is not the same
+/// as `xmp:Rating="0"` (rating cleared): Birdsville shows SuperPicky's rating
+/// for the former only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Update {
-    pub rating: u8,
+    pub rating: Option<u8>,
     pub pick: i8,
     pub label: Option<String>,
     pub orientation: Option<u16>,
@@ -197,11 +203,11 @@ fn read_attrs(r: &NsReader<&[u8]>, e: &BytesStart, m: &mut Marks) {
 
 /// A fresh sidecar holding only the marks.
 pub fn new_packet(u: &Update) -> String {
-    let mut attrs = format!(
-        "\n    xmlns:xmp=\"{NS_XMP}\"\n    xmlns:xmpDM=\"{NS_XMP_DM}\"\n    xmp:Rating=\"{}\"\n    xmpDM:pick=\"{}\"",
-        u.rating.min(5),
-        u.pick.clamp(-1, 1)
-    );
+    let mut attrs = format!("\n    xmlns:xmp=\"{NS_XMP}\"\n    xmlns:xmpDM=\"{NS_XMP_DM}\"");
+    if let Some(r) = u.rating {
+        attrs.push_str(&format!("\n    xmp:Rating=\"{}\"", r.min(5)));
+    }
+    attrs.push_str(&format!("\n    xmpDM:pick=\"{}\"", u.pick.clamp(-1, 1)));
     if u.pick != 0 {
         attrs.push_str(&format!("\n    xmpDM:good=\"{}\"", u.pick > 0));
     }
@@ -374,7 +380,9 @@ fn rewrite_description(
     let xmp = ns("xmp", NS_XMP);
     let dm = ns("xmpDM", NS_XMP_DM);
     let tiff = u.orientation.filter(|&o| (1..=8).contains(&o)).map(|o| (ns("tiff", NS_TIFF), o));
-    out.push_attribute((format!("{xmp}:Rating").as_str(), u.rating.min(5).to_string().as_str()));
+    if let Some(r) = u.rating {
+        out.push_attribute((format!("{xmp}:Rating").as_str(), r.min(5).to_string().as_str()));
+    }
     out.push_attribute((format!("{dm}:pick").as_str(), u.pick.clamp(-1, 1).to_string().as_str()));
     if u.pick != 0 {
         out.push_attribute((format!("{dm}:good").as_str(), if u.pick > 0 { "true" } else { "false" }));

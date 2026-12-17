@@ -21,6 +21,13 @@ M1（布局、XMP、单张、胶片条、对比、多选、目录树）、M2（�
 
 ---
 
+## 未打星照片显示 SuperPicky 星级（2026-12-17，待 CI 包实测）
+
+- 起因：SuperPicky 关掉「输出星级」时 XMP 边车没有 `xmp:Rating`，Birdsville 网格全是 0 星，旧浏览器读 report.db 却有星级。用户选方案：文件里**没写**星级时显示 SuperPicky 星级（report.db），写了（含刻意清成 0）以 XMP 为准。
+- `bv-xmp`：`Update.rating` 改 `Option<u8>`，`None` 不写 `xmp:Rating`。`marks.rs`：`Mark.no_rating`（文件无星级；请求里缺省为 false）；保存时 `no_rating` 为真就按**保存那一刻**文件里的星级原样保留（没写的不写、外部程序后写的不删）。前端 `marks.ts`：`getMark` 对 `noRating` 项填 SuperPicky 星级（结果缓存，对象稳定），`setSuperPickyRatings(gen, …)` 由 `App.tsx` 在 SuperPicky 数据加载后调用；只有改星级的操作清 `noRating`；显式 0 星也存进标记表（否则会被当成未打星）。
+- 只是显示：Birdsville 改星级仍只写 XMP，不改 report.db、不搬目录（要等 SuperPicky 的 `set-rating` 写回命令）。
+- 测试：bv-xmp `absent_rating_is_not_written`、marks.rs 两项、`marks.test.ts` 三项；真机副本 5 张星级与 report.db 一致，打开不改写 XMP。
+
 ## 启动时打开指定文件夹（2026-12-17，已提交 aef1f21；SuperPicky 整合阶段 A 的 Birdsville 侧第 1 项）
 
 - 新模块 `src-tauri/src/launch_open.rs`：三种来源——启动参数（`birdsville DIR`，相对路径按当前目录，文件取所在目录，跳过 `-` 开头参数和 `-psn_…`）；macOS `RunEvent::Opened`（`open -a Birdsville DIR`）；**单实例**（`tauri-plugin-single-instance` 2.x，三平台都启用，必须是第一个插件：已开着时再启动，参数交给现有窗口后新进程退出，无目录参数只把窗口提到前面）。
