@@ -208,12 +208,17 @@ def write_startup_log() -> str:
         return None
 
 
-def _write_error_to_log(message: str):
+def _write_error_to_log(message: str, level: str = "ERROR"):
     """
     将错误信息写入 superpicky.log（优先写当前活跃工作目录，fallback 到 config dir）。
+    Write a message to superpicky.log (active work folder first, config dir as fallback).
+
+    参数 / Parameters:
+        message (str): 内容 / Text.
+        level (str): 级别标签，默认 ERROR / Level tag, ERROR by default.
     """
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    entry = f"[{timestamp}] [ERROR] {message}\n"
+    entry = f"[{timestamp}] [{level}] {message}\n"
 
     # 优先写入当前活跃工作目录的 superpicky.log
     written = False
@@ -238,6 +243,64 @@ def _write_error_to_log(message: str):
                 f.write(entry)
         except Exception:
             pass
+
+
+def write_diagnostic(message: str) -> None:
+    """
+    立刻把一条诊断信息写进 superpicky.log（级别 WARN）。用于「随后可能崩溃」的场合，
+    如显卡推理出错：不等处理收尾的汇总，先落盘。写失败静默忽略。
+    Write a diagnostic line to superpicky.log right away (level WARN), for situations that may be
+    followed by a crash, such as a GPU inference error. Failures are ignored.
+
+    参数 / Parameters:
+        message (str): 内容 / Text.
+    """
+    try:
+        _write_error_to_log(message, level="WARN")
+    except Exception:
+        pass
+
+
+# faulthandler 的输出文件要一直开着，进程崩溃时它直接往这个文件描述符写。
+# faulthandler writes straight to this file descriptor on a crash, so it must stay open.
+_CRASH_TRACE_FILE = None
+# 超过这个大小就清空重写，避免无限增长 / Truncated once it grows past this size.
+_CRASH_TRACE_MAX_BYTES = 2 * 1024 * 1024
+
+
+def enable_crash_trace() -> "str | None":
+    """
+    打开 faulthandler：进程在底层崩溃（访问冲突、显卡驱动崩溃等）时，把所有线程的 Python 调用栈
+    写进 <配置目录>/crash_trace.log。
+    Enable faulthandler so a native crash (access violation, GPU driver crash, ...) dumps every
+    thread's Python stack into <config dir>/crash_trace.log.
+
+    这类崩溃 Python 的 excepthook 接不到，superpicky.log 只会戛然而止（2026-12-17 Windows DirectML
+    真机测试即如此）；有了调用栈才能看出死在哪个模型、哪一行。每次启动追加一行会话分隔，
+    文件超过 2 MB 时清空重写。失败不影响启动。
+    excepthook never sees such crashes and superpicky.log just stops; the stacks show which model and
+    line died. Each launch appends a session marker; the file is reset past 2 MB. Never blocks startup.
+
+    返回 / Returns:
+        str | None: 日志路径，失败时 None / Log path, or None on failure.
+    """
+    global _CRASH_TRACE_FILE
+    try:
+        import faulthandler  # noqa: PLC0415
+
+        config_dir = _get_config_dir()
+        config_dir.mkdir(parents=True, exist_ok=True)
+        log_path = config_dir / "crash_trace.log"
+        mode = "w" if log_path.exists() and log_path.stat().st_size > _CRASH_TRACE_MAX_BYTES else "a"
+        _CRASH_TRACE_FILE = open(log_path, mode, encoding="utf-8", errors="replace")
+        _CRASH_TRACE_FILE.write(
+            f"\n===== session start {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} pid={os.getpid()} =====\n"
+        )
+        _CRASH_TRACE_FILE.flush()
+        faulthandler.enable(file=_CRASH_TRACE_FILE, all_threads=True)
+        return str(log_path)
+    except Exception:
+        return None
 
 
 def setup_error_logging():

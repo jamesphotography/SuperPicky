@@ -48,6 +48,13 @@ COREML_UNITS_ENV = "SUPERPICKY_COREML_UNITS"
 DEFAULT_COREML_UNITS = "CPUAndGPU"
 _VALID_COREML_UNITS = ("ALL", "CPUAndGPU", "CPUAndNeuralEngine", "CPUOnly")
 
+# DirectML 调试开关（真机排查用）/ DirectML debug switches (field diagnosis).
+# =1 关掉 DirectML 的图融合：图优化级别降到 BASIC（ORT 文档：优化级别 <= 1 时 DML 不做融合）。
+# =1 disables DirectML graph fusion by lowering graph optimisation to BASIC (DML does not fuse at level <= 1).
+DML_NO_FUSION_ENV = "SUPERPICKY_DML_NO_FUSION"
+# =1 完全不用 DirectML，全部走 CPU，用于对照 / =1 skips DirectML entirely (CPU only), for comparison.
+DML_DISABLE_ENV = "SUPERPICKY_DML_DISABLE"
+
 # 模型元数据里的缓存键名（ORT 文档约定）/ Metadata key ORT reads for the cache hash.
 CACHE_KEY_NAME = "CACHE_KEY"
 
@@ -235,7 +242,8 @@ def accelerated_providers(model_path: str, cache_tag: Optional[str] = None) -> L
     import onnxruntime as ort  # noqa: PLC0415
 
     available = set(ort.get_available_providers())
-    if sys.platform == "darwin" and "CoreMLExecutionProvider" in available:
+    if sys.platform == "darwin" and "CoreMLExecutionProvider" in available \
+            and "CoreMLExecutionProvider" not in _FAILED_PROVIDERS:
         opts: Dict[str, str] = {
             "ModelFormat": "MLProgram",
             "MLComputeUnits": coreml_compute_units(),
@@ -249,9 +257,10 @@ def accelerated_providers(model_path: str, cache_tag: Optional[str] = None) -> L
                 cache_dir.mkdir(parents=True, exist_ok=True)
             opts["ModelCacheDirectory"] = str(cache_dir)
         return [("CoreMLExecutionProvider", opts)]
-    if "DmlExecutionProvider" in available:
+    if "DmlExecutionProvider" in available and not _env_flag(DML_DISABLE_ENV) \
+            and "DmlExecutionProvider" not in _FAILED_PROVIDERS:
         return ["DmlExecutionProvider"]
-    if "CUDAExecutionProvider" in available:
+    if "CUDAExecutionProvider" in available and "CUDAExecutionProvider" not in _FAILED_PROVIDERS:
         return ["CUDAExecutionProvider"]
     return []
 
@@ -268,7 +277,75 @@ def _session_options(providers: Sequence[ProviderSpec]):
     if "DmlExecutionProvider" in names:
         so.enable_mem_pattern = False
         so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        if _env_flag(DML_NO_FUSION_ENV):
+            # 只做基础优化，DML 不再把多个算子融合成 DmlFusedNode / Basic only: no DmlFusedNode fusion.
+            so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
     return so
+
+
+def _env_flag(name: str) -> bool:
+    """
+    环境变量是否为开（1 / true / yes / on）/ Whether an env var is set to a truthy value.
+
+    参数 / Parameters:
+        name (str): 变量名 / Variable name.
+
+    返回 / Returns:
+        bool
+    """
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _short_error(exc: BaseException) -> str:
+    """
+    把 ORT 报错压成一行给日志用：保留开头与结尾（结尾有 HRESULT，如 80004005），中间省略。
+    Squeeze an ORT error into one log line, keeping the head and the tail (where the HRESULT is).
+
+    参数 / Parameters:
+        exc (BaseException): 异常 / The exception.
+
+    返回 / Returns:
+        str
+    """
+    text = " ".join(str(exc).split()) or type(exc).__name__
+    if len(text) <= 240:
+        return text
+    return f"{text[:150]} … {text[-80:]}"
+
+
+# 运行期出过错的加速后端（本进程内不再使用）/ Accelerators that failed at run time (not used again in this process).
+# 显卡出错一次后状态可能已坏，继续往上提交任务可能让驱动层直接崩溃（2026-12-17 Windows 真机：
+# 飞鸟模型 DirectML 报 80004005 后，几十张内程序闪退）。所以任何模型在某个加速后端上推理出错，
+# 所有模型都改用 CPU，新建的会话也不再用它。
+# After one GPU error the device may be in a bad state and further work can crash the driver (seen on
+# Windows on 2026-12-17), so one run-time error moves every model off that accelerator for the process.
+_FAILED_PROVIDERS: set = set()
+_FAILED_LOCK = threading.Lock()
+
+
+def _mark_provider_failed(provider: str, component: str, reason: str) -> None:
+    """
+    记下某加速后端运行期出错；第一次出错时立刻写一行诊断日志（不等处理收尾，万一随后崩溃也留得下）。
+    Mark an accelerator as failed; the first time, write a diagnostic line right away (before any crash).
+
+    参数 / Parameters:
+        provider (str): 出错的后端 / The failing provider.
+        component (str): 出错的模型 / The failing model.
+        reason (str): 原因 / Why.
+    """
+    with _FAILED_LOCK:
+        first = provider not in _FAILED_PROVIDERS
+        _FAILED_PROVIDERS.add(provider)
+    if not first:
+        return
+    message = (f"[{component}] {provider_display_name(provider)} 推理出错，本次运行所有模型改用 CPU / "
+               f"{provider_display_name(provider)} run failed, all models switch to CPU: {reason}")
+    print(message)
+    try:
+        from tools.system_logger import write_diagnostic  # noqa: PLC0415
+        write_diagnostic(message)
+    except Exception:  # noqa: BLE001 — 诊断日志失败不影响推理 / never block inference
+        pass
 
 
 # 本进程里各模型实际用的推理后端（供处理日志汇总）/ Per-model backend actually used in this process.
@@ -350,56 +427,114 @@ def backend_report() -> Tuple[Optional[str], List[str]]:
         if reason:
             fallbacks.append(f"{component}: {reason}")
     summary = " · ".join(f"{base} {'/'.join(providers[base])}" for base in order)
+    # 调试开关开着时写进汇总，免得对照测试时分不清是哪种设置跑的 / Note active debug switches.
+    switches = [name for name in (DML_NO_FUSION_ENV, DML_DISABLE_ENV) if _env_flag(name)]
+    if switches:
+        summary += f" [{', '.join(f'{n}=1' for n in switches)}]"
     return summary, fallbacks
 
 
 class SerializedSession:
     """
-    推理会话的薄包装：后端是 DirectML 时，同一会话的 run() 一次只让一个线程进。
-    Thin wrapper over an inference session: with DirectML, only one thread at a time may enter run().
+    推理会话的薄包装：DirectML 时 run() 串行；加速后端运行期出错时自动换成 CPU 会话重跑。
+    Thin wrapper over an inference session: run() is serialized under DirectML, and a run-time error
+    on an accelerator transparently swaps in a CPU session and re-runs.
 
-    ORT 官方文档（DirectML Execution Provider）原话：DirectML 后端 "does not support multi-threaded
-    calls to Run on the same inference session"，即同一会话同一时刻只能有一个线程调 Run。SuperPicky
-    的处理流水线会从多个线程调用同一个模型（例如 TOPIQ、鸟眼、飞鸟在 PR#174 的并行流水线里），
-    所以 DirectML 会话必须串行。CoreML 与 CPU 后端允许并发调用 Run，不加锁，速度不受影响。
-    其余属性与方法（get_inputs、get_outputs、get_providers、get_modelmeta 等）原样转给内部会话。
+    串行：ORT 官方文档（DirectML Execution Provider）原话，DirectML 后端 "does not support
+    multi-threaded calls to Run on the same inference session"。SuperPicky 的流水线会从多个线程调用
+    同一个模型，所以 DirectML 会话必须串行；CoreML 与 CPU 允许并发，不加锁。
 
-    The ORT DirectML docs say the provider "does not support multi-threaded calls to Run on the
-    same inference session". SuperPicky's pipeline calls one model from several threads, so DirectML
-    sessions are serialized here. CoreML and CPU allow concurrent Run calls and get no lock. All other
-    attributes are forwarded to the wrapped session.
+    出错换 CPU：2026-12-17 Windows 真机上飞鸟模型在 DirectML 上反复报 80004005（DmlFusedNode /
+    DmlCommandRecorder），随后几十张内闪退。现在某个模型第一次在加速后端上推理出错，就把该后端
+    标为失败（见 _mark_provider_failed），这个模型当场换 CPU 会话重跑这一张；其余模型下一次调用
+    run() 时也发现后端已失败、各自换 CPU，不再往可能已坏的显卡上提交任务。调用方拿到的是正常
+    结果，不用自己处理重试。处理日志汇总里该模型显示为 CPU，并写明原因。
+    其余属性与方法（get_inputs、get_outputs、get_providers、get_modelmeta 等）转给当前内部会话。
+
+    Serialization: the DirectML docs say Run must not be called concurrently on one session.
+    CPU swap: on 2026-12-17 the flight model hit repeated DirectML 80004005 errors on a Windows PC and
+    the app crashed soon after. Now the first run-time error marks the accelerator as failed; this
+    model re-runs the call on a fresh CPU session, and every other model swaps to CPU on its next
+    run() instead of submitting more work to a possibly broken GPU. Callers just get a result.
     """
 
-    def __init__(self, session: "object", provider: str) -> None:
+    def __init__(self, session: "object", provider: str, source: Union[str, bytes, None] = None,
+                 component: str = "") -> None:
         """
         参数 / Parameters:
             session (onnxruntime.InferenceSession): 被包装的会话 / The wrapped session.
             provider (str): 实际使用的后端名 / The active provider name.
+            source (Union[str, bytes, None]): 建会话用的模型（路径或固化后的字节），换 CPU 时重建用；
+                None 时出错不换、原样抛出 / Model used to build the session, for the CPU rebuild;
+                None disables the swap.
+            component (str): 日志里的模型名 / Component name for logs.
         """
         self._session = session
         self.provider = provider
+        self._source = source
+        self._component = component
         # 只有 DirectML 需要锁 / Only DirectML needs the lock.
         self._run_lock: Optional[threading.Lock] = (
             threading.Lock() if provider == "DmlExecutionProvider" else None
         )
+        # 换 CPU 时防止两个线程同时重建 / Guards the one-time CPU rebuild.
+        self._swap_lock = threading.Lock()
 
     @property
     def serialized(self) -> bool:
         """run() 是否串行执行 / Whether run() is serialized."""
         return self._run_lock is not None
 
+    def _swap_to_cpu(self, reason: str) -> None:
+        """
+        换成 CPU 会话（只做一次），并在后端记录里把本模型改记为 CPU。
+        Swap in a CPU session (once) and re-record this model as CPU.
+
+        参数 / Parameters:
+            reason (str): 换 CPU 的原因 / Why.
+        """
+        with self._swap_lock:
+            if self.provider == "CPUExecutionProvider":
+                return
+            import onnxruntime as ort  # noqa: PLC0415
+
+            old_provider = self.provider
+            self._session = ort.InferenceSession(self._source, providers=["CPUExecutionProvider"])
+            self.provider = "CPUExecutionProvider"
+            self._run_lock = None
+            print(f"[{self._component}] 改用 CPU / switched to CPU: {reason}")
+            _record_backend(self._component, "CPUExecutionProvider",
+                            f"{provider_display_name(old_provider)}: {reason}")
+
     def run(self, output_names, input_feed, run_options=None):
         """
-        与 InferenceSession.run 相同；DirectML 时持锁执行。
-        Same as InferenceSession.run; holds the lock under DirectML.
+        与 InferenceSession.run 相同；DirectML 时持锁执行；加速后端出错时换 CPU 重跑一次。
+        Same as InferenceSession.run; locked under DirectML; re-runs once on CPU after an accelerator error.
+
+        异常 / Raises:
+            Exception: CPU 上也失败，或没有 source 无法换 CPU 时原样抛出 /
+                Re-raised when CPU fails too or no source is available for the swap.
         """
-        if self._run_lock is None:
-            return self._session.run(output_names, input_feed, run_options)
-        with self._run_lock:
+        if self.provider != "CPUExecutionProvider" and self._source is not None \
+                and self.provider in _FAILED_PROVIDERS:
+            # 别的模型已让这个后端出错：不再碰显卡，直接换 CPU / Another model broke it: go to CPU first.
+            self._swap_to_cpu("disabled after an earlier error in another model")
+        lock = self._run_lock
+        try:
+            if lock is None:
+                return self._session.run(output_names, input_feed, run_options)
+            with lock:
+                return self._session.run(output_names, input_feed, run_options)
+        except Exception as exc:  # noqa: BLE001
+            if self.provider == "CPUExecutionProvider" or self._source is None:
+                raise
+            reason = _short_error(exc)
+            _mark_provider_failed(self.provider, self._component, reason)
+            self._swap_to_cpu(f"run failed: {reason}")
             return self._session.run(output_names, input_feed, run_options)
 
     def __getattr__(self, name: str):
-        """其余属性转给内部会话 / Forward everything else to the wrapped session."""
+        """其余属性转给当前内部会话 / Forward everything else to the current wrapped session."""
         return getattr(self._session, name)
 
 
@@ -525,16 +660,16 @@ def create_session(model_path: str, component: str, warmup_input: Optional[np.nd
                 if active == "CPUExecutionProvider" and requested != "CPUExecutionProvider" else None
             )
             _record_backend(component, active, silent_fallback)
-            return SerializedSession(sess, active), active
+            return SerializedSession(sess, active, source, component), active
         except Exception as e:  # noqa: BLE001
             name = accel[0] if isinstance(accel[0], str) else accel[0][0]
             print(f"[{component}] {name} 初始化失败，改用 CPU / {name} init failed, falling back to CPU: {e}")
             # 原因只留首行并截短，避免把整段 C++ 报错塞进日志 / Keep the first line, shortened.
-            fallback_reason = f"{provider_display_name(name)}: {str(e).strip().splitlines()[0][:160] if str(e).strip() else type(e).__name__}"
+            fallback_reason = f"{provider_display_name(name)}: {_short_error(e)}"
 
     sess = ort.InferenceSession(source, providers=["CPUExecutionProvider"])
     if warmup_input is not None:
         sess.run(None, {sess.get_inputs()[0].name: warmup_input})
     print(f"[{component}] ONNX Runtime 后端 / provider: CPUExecutionProvider")
     _record_backend(f"{component} (CPU retry)" if cpu_only else component, "CPUExecutionProvider", fallback_reason)
-    return SerializedSession(sess, "CPUExecutionProvider"), "CPUExecutionProvider"
+    return SerializedSession(sess, "CPUExecutionProvider", source, component), "CPUExecutionProvider"

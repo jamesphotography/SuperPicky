@@ -194,6 +194,10 @@ from tools.system_logger import setup_error_logging
 # 尽早接管未处理异常，确保源码和冻结包都能留下可诊断日志。
 # Install logging early so both source runs and frozen builds preserve diagnostics.
 setup_error_logging()
+# 底层崩溃（显卡驱动等）时把各线程调用栈写进配置目录的 crash_trace.log。
+# Dump every thread's stack to crash_trace.log in the config dir on a native crash.
+from tools.system_logger import enable_crash_trace  # noqa: E402
+enable_crash_trace()
 
 # 启动阶段先完成遗留数据迁移，避免后续模块读到旧路径状态。
 # Finish legacy data migration before later modules observe stale paths.
