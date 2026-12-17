@@ -213,7 +213,7 @@ def test_add_downloads_cli_appends_after_notes(tmp_path) -> None:
     )
     body = notes.read_text(encoding="utf-8")
     assert body.startswith("# SuperPicky 4.6.4\n\n中文说明。\n\n## Download / 下载\n")
-    assert "任何电脑（CPU 版）" in body
+    assert "任何电脑（有显卡自动加速）" in body
 
 
 def test_rc_without_cuda13_says_it_is_not_built() -> None:

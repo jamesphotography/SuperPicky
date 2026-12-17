@@ -542,7 +542,9 @@ def cmd_extract_notes(args: argparse.Namespace) -> int:
 DOWNLOAD_GROUPS: tuple[tuple[str, str], ...] = (
     ("_arm64_", "**Mac (Apple silicon) / Mac（M 系列芯片）**"),
     ("_x86_64_", "**Mac (Intel)**"),
-    ("_Setup_Full_Win64_", "**Windows, any PC / 任何电脑（CPU 版）**"),
+    # 4.7 起 Windows 只有这一个包：DirectML 显卡加速，没有可用显卡时用 CPU。
+    # Since 4.7 this is the only Windows installer: DirectML GPU acceleration, CPU fallback.
+    ("_Setup_Full_Win64_", "**Windows 10/11 (any PC; uses the graphics card when available) / 任何电脑（有显卡自动加速）**"),
     ("_Setup_FullCUDA_Win64_", "**Windows, NVIDIA GTX 9/10/16 · RTX 20/30/40 (CUDA 11.8)**"),
     ("_Setup_FullCUDA13_Win64_",
      "**Windows, NVIDIA RTX 50 (CUDA 13, driver 580+)** — download all 3 into one folder, "

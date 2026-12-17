@@ -1,3 +1,39 @@
+# SuperPicky 4.7.0
+
+**What's new since 4.6.5:**
+
+- **A new AI engine, PyTorch removed**: all five models (bird detection, eye, flight, aesthetics and Bird ID) now run on ONNX Runtime, with the same ratings and species as before
+- **Windows uses almost any graphics card**: DirectML speeds up NVIDIA, AMD and Intel graphics alike (DirectX 12); about 0.1 s per photo on an RTX 4090 laptop. Without a usable GPU it runs on the CPU automatically
+- **One Windows installer instead of three**: no more choosing between CPU, CUDA 11.8 and CUDA 13; the installer is about 730 MB instead of 2 GB. Install it over your current version
+- **Mac uses the Apple GPU through CoreML.** The first culling after installing takes about 30–40 seconds longer while macOS prepares the models for your Mac; after that it starts straight away
+- **More stable**: if the graphics card fails during culling, every model switches to the CPU and the batch finishes; the log now says which engine each model used, and a crash leaves a trace for diagnosis
+- **Bird ID**: eBird lists for Canada's 13 provinces and territories, so Canadian photos get a tighter species list (#178)
+- **Removed**: Smart Retouch (denoise and color) in the crop workspace
+- **Fixes**: captions written on Windows keep their line breaks; Bird ID no longer leaves a temporary JPG behind on Windows; a crash when closing the results browser while it was still working; faster startup on Mac
+- **System requirements**: Mac with Apple silicon on **macOS 14 Sonoma or newer**; Windows 10/11 64-bit. Intel Macs stay on the 4.6 series
+
+Thanks to @al-caughey for the Canadian province suggestion and testing.
+
+---
+
+# SuperPicky 4.7.0（中文）
+
+**相比 4.6.5：**
+
+- **换上新的 AI 引擎，不再使用 PyTorch**：鸟检测、鸟眼、飞鸟、美学、识鸟五个模型都改用 ONNX Runtime，评星和识鸟结果与之前一致
+- **Windows 几乎任何显卡都能加速**：DirectML 支持 NVIDIA、AMD、Intel 显卡（需 DirectX 12）；RTX 4090 笔记本约 0.1 秒一张。没有可用显卡时自动用 CPU
+- **Windows 只有一个安装包**：不用再在 CPU、CUDA 11.8、CUDA 13 之间选，安装包从 2 GB 降到约 730 MB，直接覆盖安装即可
+- **Mac 通过 CoreML 使用苹果 GPU**。安装后第一次选片会多花约 30–40 秒，系统在为这台 Mac 准备模型，之后直接开始
+- **更稳定**：选片中显卡出错时所有模型自动改用 CPU，把这一批跑完；日志里会写明每个模型用的是哪种引擎，程序崩溃也会留下排查记录
+- **识鸟**：新增加拿大 13 个省和地区的 eBird 名录，加拿大的照片候选鸟种更准（#178）
+- **下架**：裁剪工作区里的「智能修图」（降噪与调色）
+- **修复**：Windows 上写入的说明不再丢换行；Windows 上识鸟不再残留临时 JPG；结果浏览器仍在后台工作时关闭会崩溃；Mac 启动更快
+- **系统要求**：Mac 需 Apple 芯片、**macOS 14 Sonoma 或更新**；Windows 10/11 64 位。Intel Mac 请继续使用 4.6 系列
+
+感谢 @al-caughey 提出加拿大省级名录的建议并参与测试。
+
+---
+
 # SuperPicky 4.6.5
 
 **What's new since 4.6.4:**
