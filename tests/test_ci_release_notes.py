@@ -166,14 +166,16 @@ def test_download_list_sizes_match_github_style() -> None:
     assert _line_with(section, "-1.bin").endswith("· 1.40 GB")
 
 
-def test_missing_intel_differs_for_rc_and_stable() -> None:
-    """没有 Intel 包：测试版写「本测试版不提供」，正式版写「稍后提供」。"""
+def test_missing_intel_points_to_46() -> None:
+    """
+    4.7 起不出 Intel 包：测试版与正式版都写「4.7 起不再提供，请继续使用 4.6 系列」。
+    No Intel build since 4.7: both test and stable releases point Intel users to 4.6.
+    """
 
     assets = [a for a in ASSETS_464 if "_x86_64_" not in a["name"]]
-    rc = ci_release.render_download_section(assets, "v4.6.5-rc1", REPO)
-    stable = ci_release.render_download_section(assets, "v4.6.5", REPO)
-    assert "本测试版不提供" in _line_with(rc, "Mac (Intel)")
-    assert "稍后提供" in _line_with(stable, "Mac (Intel)")
+    for tag in ("v4.7.0-rc2", "v4.7.0"):
+        line = _line_with(ci_release.render_download_section(assets, tag, REPO), "Mac (Intel)")
+        assert "4.7 起不再提供，请继续使用 4.6 系列" in line, tag
 
 
 def test_failed_optional_build_leaves_no_line() -> None:
@@ -216,14 +218,16 @@ def test_add_downloads_cli_appends_after_notes(tmp_path) -> None:
     assert "任何电脑（有显卡自动加速）" in body
 
 
-def test_rc_without_cuda13_says_it_is_not_built() -> None:
-    """测试版不构建 CUDA 13：清单写明「本测试版不提供」及替代，而不是静默缺一行。"""
+def test_rc_without_cuda_lists_no_cuda_line() -> None:
+    """
+    4.7 起不构建 CUDA 包：测试版清单里也不再出现 CUDA 行（不再叫人去下不存在的包）。
+    No CUDA builds since 4.7: even a test build's list has no CUDA line pointing at missing installers.
+    """
 
-    assets = [a for a in ASSETS_464 if "FullCUDA13" not in a["name"]]
-    rc = ci_release.render_download_section(assets, "v4.6.5-rc2", REPO)
-    line = _line_with(rc, "RTX 50 (CUDA 13)")
-    assert "本测试版不提供" in line and "CUDA 11.8" in line
-    assert "FullCUDA13" not in rc
+    assets = [a for a in ASSETS_464 if "FullCUDA" not in a["name"]]
+    rc = ci_release.render_download_section(assets, "v4.7.0-rc2", REPO)
+    assert "CUDA" not in rc
+    assert "_Setup_Full_Win64_" in rc
 
 
 def test_workflow_builds_single_windows_installer() -> None:
