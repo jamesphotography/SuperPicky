@@ -19,7 +19,7 @@ vi.mock("./api", () => ({
   }),
 }));
 
-import { flushMarks, getMark, openMarks, refreshChangedMarks, resetMarks, setRatingChangeHandler, setSuperPickyRatings, toggleLabel, updateMark } from "./marks";
+import { flushMarks, getMark, openMarks, refreshChangedMarks, resetMarks, setRatingChangeHandler, setRatingClearsFlag, setSuperPickyRatings, toggleLabel, updateMark } from "./marks";
 
 test("flushMarks waits for queued XMP writes before move runs", async () => {
   events.length = 0;
@@ -113,4 +113,26 @@ test("rating changes reach the rating handler, other marks do not", async () => 
     [30, 0, 4],
     [30, 3, 0],
   ]);
+});
+
+test("a changed rating clears the flag where SuperPicky manages the photo", async () => {
+  saved.length = 0;
+  await openMarks(31);
+  // Items 0-2 are SuperPicky photos; 3 is not.
+  setRatingClearsFlag((idx) => idx < 3);
+  updateMark(0, { flag: "pick" });
+  updateMark(0, { rating: 4 });
+  updateMark(1, { flag: "reject", rating: 2 });
+  updateMark(1, { rating: 2 }); // same rating: SuperPicky does nothing, keep the flag
+  updateMark(2, { flag: "pick" });
+  updateMark(2, { rating: 3, flag: "pick" }); // an explicit flag wins
+  updateMark(3, { flag: "pick" });
+  updateMark(3, { rating: 5 });
+  setRatingClearsFlag(null);
+  await flushMarks();
+  expect(getMark(0).flag).toBeNull();
+  expect(getMark(1).flag).toBe("reject");
+  expect(getMark(2).flag).toBe("pick");
+  expect(getMark(3).flag).toBe("pick");
+  expect(saved[saved.length - 1]).toMatchObject({ rating: 5, flag: "pick" });
 });

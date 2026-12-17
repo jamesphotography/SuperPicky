@@ -693,6 +693,9 @@ export const superpickyReidentify = (paths: string[], top: number, config?: Supe
   invoke<ReidOutcome>("superpicky_reidentify", { paths, top, config: config ?? null });
 /** Forgets the cached SuperPicky capabilities (call after re-checking SuperPicky). */
 export const superpickyWritebackForget = () => invoke<void>("superpicky_writeback_forget");
+/** After `paths` (absolute) were deleted: drops their SuperPicky records (only files really gone). */
+export const superpickyForgetMissing = (paths: string[], config?: SuperPickyConfig | null) =>
+  invoke<WritebackOutcome>("superpicky_forget_missing", { paths, config: config ?? null });
 
 export interface AestheticsRecord {
   iaaScore: number;

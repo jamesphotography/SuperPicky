@@ -289,6 +289,7 @@ pub struct ReidOutcome {
 pub const CAP_SET_SPECIES: &str = "set-species";
 pub const CAP_MERGE_SPECIES: &str = "merge-species";
 pub const CAP_REIDENTIFY: &str = "reidentify";
+pub const CAP_FORGET_MISSING: &str = "forget-missing";
 
 /// Checks that the configured SuperPicky offers `cap`; the error explains why not.
 fn require(state: &WritebackState, cfg: &SuperPickyConfig, cap: &str) -> Result<(), String> {
@@ -409,6 +410,23 @@ pub fn set_rating(
         args.push("--rating".into());
         args.push(rating.to_string().into());
         args
+    })
+}
+
+/// After `paths` were deleted (trash or permanently): drops their report.db
+/// records, so SuperPicky's reports and eBird exports stop counting them.
+/// SuperPicky only drops records whose file is really gone, so passing every
+/// path that was meant to go is safe even when some deletes failed.
+pub fn forget_missing(
+    state: &WritebackState,
+    cfg: &SuperPickyConfig,
+    paths: &[PathBuf],
+) -> WritebackOutcome {
+    run_writeback(state, cfg, CAP_FORGET_MISSING, paths, |root, files| {
+        with_files(
+            vec!["forget-missing".into(), root.as_os_str().to_os_string()],
+            files,
+        )
     })
 }
 
@@ -779,6 +797,53 @@ mod tests {
         assert_eq!(photos[0].candidates[0].latin, "Cecropis daurica");
         assert_eq!(photos[0].candidates[0].confidence, Some(91.5));
         assert!(!photos[1].ok);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn forget_missing_sends_deleted_paths_to_their_batch() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tmp("forget");
+        fs::create_dir_all(root.join(".superpicky")).unwrap();
+        fs::create_dir_all(root.join("3")).unwrap();
+        fs::write(root.join(".superpicky/report.db"), b"").unwrap();
+        let args_log = root.join("args.txt");
+        let script = root.join("fake-sp.sh");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = version ]; then echo '{{\"version\":\"4.7\",\"api\":1,\"capabilities\":[\"forget-missing\"]}}'; exit 0; fi\n\
+                 printf '%s\\n' \"$@\" > '{}'\n\
+                 echo '{{\"event\":\"result\",\"file\":\"gone\",\"ok\":true,\"forgotten\":true}}'\n\
+                 echo '{{\"event\":\"done\",\"status\":\"ok\"}}'\n",
+                args_log.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let state = WritebackState::new();
+        let cfg = SuperPickyConfig {
+            program: script.to_string_lossy().into_owned(),
+            prefix_args: vec![],
+        };
+        // The photo is already deleted: its batch is still found from the folder.
+        let gone = root.join("3").join("gone.NEF");
+        let out = forget_missing(&state, &cfg, std::slice::from_ref(&gone));
+        let logged = fs::read_to_string(&args_log).unwrap();
+        let root_s = root.to_string_lossy().into_owned();
+        let gone_s = gone.to_string_lossy().into_owned();
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(out.status, "ok");
+        assert_eq!(out.failed, 0);
+        assert_eq!(
+            logged.lines().collect::<Vec<_>>(),
+            vec![
+                "forget-missing",
+                root_s.as_str(),
+                gone_s.as_str(),
+                "--jsonl"
+            ]
+        );
     }
 
     #[cfg(unix)]

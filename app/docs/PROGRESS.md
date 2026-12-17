@@ -32,6 +32,10 @@ M1（布局、XMP、单张、胶片条、对比、多选、目录树）、M2（�
 - 测试：`spWriteback.test.ts` 7 项、`marks.test.ts` 新 1 项、Rust 写回 8 项 + 1 项 `#[ignore]` 真机端到端（`BV_SP_E2E_PROGRAM/ARGS/FILE`，用源码版 SuperPicky 跑通，0.43 s 一次）、marks 孤儿边车 1 项。cargo test 423 通过、clippy 0 警告、tsc 通过、vitest 204 通过。
 - **未做（待真机实测）**：界面未在真窗口里点过（用户外出，无法授权屏幕操作）。测试方法：设置 → SuperPicky 程序填 `python3`、前置参数填 `<SuperPicky 仓库>/main.py --cli`（打包版 4.7.0 RC2 没有写回命令，会提示升级），在**副本**目录上改星级 / 改鸟种。
 - 已知限制：文件夹刚打开、SuperPicky 数据还没读完时改的星级不会写回（只写 XMP）；退出前 0.7 s 内改的星级可能来不及写回。
+- **2026-12-17 用户拍板（第二轮）**：
+  - 手动改星级 = 旗标作废：SuperPicky 写回时 XMP 写「无旗标」、report.db 精选清 0（旧浏览器同样清库里精选）；Birdsville 对 SuperPicky 照片在同一次按键里清掉留用/排除（`marks.ts` `setRatingClearsFlag`，星级没变或同时指定旗标时不清）。
+  - 删除同步（用户：功能对齐里最关键）：Birdsville 移到废纸篓 / 永久删除成功后调 SuperPicky `forget-missing`，删掉文件已不在的 report.db 记录（文件还在的一律保留，可重复调用），然后重新列目录。没装够新的 SuperPicky 时只提示一次升级。
+  - 旧 Python 浏览器的其余对齐项不再追（路线图里最终整体替代）。
 
 ## 未打星照片显示 SuperPicky 星级（2026-12-17，CI 包实测通过）
 

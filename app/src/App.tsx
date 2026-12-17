@@ -42,6 +42,7 @@ import {
   setFileMenuLabels,
   superpickyCancel,
   superpickyReset,
+  superpickyForgetMissing,
   superpickyMergeSpecies,
   superpickyReidentify,
   superpickySetRating,
@@ -66,7 +67,7 @@ import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
 import { exitFocus, inFocus, initialLayout, toggleFocus, togglePane, toggleSides } from "./panelLayout";
 import { cycleInfoOverlay, getSettings, overrideSettingsForSession, updateSettings, useSettings, type Theme, type UiSize } from "./settings";
-import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, resetMarks, setMarksErrorHandler, setRatingChangeHandler, setSuperPickyRatings, toggleLabel, updateMark, useMarksVersion } from "./marks";
+import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, resetMarks, setMarksErrorHandler, setRatingChangeHandler, setRatingClearsFlag, setSuperPickyRatings, toggleLabel, updateMark, useMarksVersion } from "./marks";
 import { createRatingWriteback, type SpeciesName, type WritebackOutcome, type WritebackReport } from "./spWriteback";
 import { SpeciesEditDialog } from "./SpeciesEditDialog";
 import { Button, ErrorBanner, IconButton, Popover, SegmentedControl, Switch, ICON } from "./ui";
@@ -1181,6 +1182,27 @@ export default function App() {
       void refreshAfterWriteback.current(r.moved > 0).catch((e) => setSendError(String(e)));
     }
   };
+  /**
+   * After deleting photos of a SuperPicky folder: drop their report.db records, so
+   * SuperPicky's reports and eBird exports stop counting them. SuperPicky only drops
+   * records whose file is really gone, so every path meant to go may be passed.
+   * The caller re-lists afterwards (which re-reads report.db).
+   */
+  const forgetDeleted = useRef<(paths: string[]) => Promise<void>>(async () => {});
+  forgetDeleted.current = async (paths) => {
+    if (!spRef.current || paths.length === 0) return;
+    const report: WritebackReport = { sent: 0, moved: 0, failed: [], unsupported: null, error: null };
+    try {
+      const out = await superpickyForgetMissing(paths, getSuperPickyConfig(getSettings()));
+      if (out.status === "unsupported") report.unsupported = out.detail ?? "unsupported";
+      report.failed = out.items.filter((i) => !i.ok);
+      if (out.status === "failed" && out.items.length === 0) report.error = out.detail ?? "failed";
+    } catch (e) {
+      report.error = String(e);
+    }
+    // sent stays 0: no refresh here, the caller re-lists anyway.
+    if (report.unsupported || report.error || report.failed.length > 0) onWritebackReport.current(report);
+  };
   /** After SuperPicky changed results: re-list if files moved, else re-read report.db only. */
   const refreshAfterWriteback = useRef<(moved: boolean) => Promise<void>>(async () => {});
   refreshAfterWriteback.current = async (moved) => {
@@ -1289,6 +1311,11 @@ export default function App() {
   }, [speciesDialog, t]);
 
   useEffect(() => {
+    // A manual rating voids a SuperPicky photo's flag (SuperPicky clears it on write-back).
+    setRatingClearsFlag((idx) => {
+      const entry = folderRef.current?.entries[idx];
+      return !!entry && !entry.isVideo && !!spRef.current?.records[idx];
+    });
     setRatingChangeHandler((gen, idx, rating) => {
       const cur = folderRef.current;
       const entry = cur?.generation === gen ? cur.entries[idx] : undefined;
@@ -1296,6 +1323,7 @@ export default function App() {
       if (path) ratingWriteback.enqueue(path, rating);
     });
     return () => {
+      setRatingClearsFlag(null);
       setRatingChangeHandler(null);
       // Send what is queued rather than lose it (e.g. on hot reload).
       void ratingWriteback.flush();
@@ -1643,10 +1671,15 @@ export default function App() {
       fileOpBusy.current = true;
       try {
         await flushMarks();
+        const spPaths = indices
+          .filter((i) => !folder.entries[i]?.isVideo && spRef.current?.records[i])
+          .map((i) => entryPath(folder, i))
+          .filter((p): p is string => p !== null);
         const rep = await photosTrash(folder.generation, bundleArgs(indices));
         setTreeVersion((v) => v + 1);
         if (rep.trashed.length > 0) {
           setFileOpNotice(t("fileops.trashedNotice", { count: rep.trashed.length }));
+          await forgetDeleted.current(spPaths);
           await load(folder.root, recursive, { refresh: true, keepPos });
         }
         if (rep.needPermanent.length > 0) {
@@ -1682,6 +1715,7 @@ export default function App() {
         }
         setTreeVersion((v) => v + 1);
         if (rep.succeeded.length > 0) {
+          await forgetDeleted.current(rep.succeeded);
           await load(folder.root, recursive, { refresh: true, keepPos });
         }
       } catch (e) {

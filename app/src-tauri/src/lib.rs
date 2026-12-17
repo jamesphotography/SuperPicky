@@ -1375,6 +1375,22 @@ async fn superpicky_reidentify(
         .map_err(|e| e.to_string())
 }
 
+/// After photos were deleted: drops their SuperPicky records (report.db), so
+/// SuperPicky's reports stop counting them; see `superpicky_writeback::forget_missing`.
+#[tauri::command]
+async fn superpicky_forget_missing(
+    paths: Vec<String>,
+    config: Option<superpicky_run::SuperPickyConfig>,
+    state: State<'_, Arc<superpicky_writeback::WritebackState>>,
+) -> Result<superpicky_writeback::WritebackOutcome, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    let state = Arc::clone(&state);
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
+    tauri::async_runtime::spawn_blocking(move || superpicky_writeback::forget_missing(&state, &cfg, &paths))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Drops the cached SuperPicky capabilities (after the program path changes).
 #[tauri::command]
 fn superpicky_writeback_forget(state: State<'_, Arc<superpicky_writeback::WritebackState>>) {
@@ -1767,6 +1783,7 @@ pub fn run() {
             superpicky_set_species,
             superpicky_merge_species,
             superpicky_reidentify,
+            superpicky_forget_missing,
             superpicky_writeback_forget,
             aesthetics_probe,
             pano_probe,

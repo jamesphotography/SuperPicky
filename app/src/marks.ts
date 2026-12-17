@@ -37,6 +37,11 @@ let queue: Promise<unknown> = Promise.resolve();
 let onError: (message: string) => void = () => {};
 /** Told about every rating change (e.g. to write it back to SuperPicky). */
 let onRating: ((gen: number, idx: number, rating: number) => void) | null = null;
+/**
+ * Items whose flag a changed rating clears: SuperPicky photos, where a manual
+ * rating voids the pick (SuperPicky clears it in the XMP and report.db alike).
+ */
+let ratingClearsFlag: ((idx: number) => boolean) | null = null;
 const listeners = new Set<() => void>();
 const emit = () => {
   version++;
@@ -67,9 +72,14 @@ export function setSuperPickyRatings(gen: number, ratings: readonly number[] | n
 }
 
 export function updateMark(idx: number, patch: Partial<Mark>) {
-  const next = { ...getMark(idx), ...patch };
+  const prev = getMark(idx);
+  const next = { ...prev, ...patch };
   // Setting a rating makes it the user's own; other changes keep the file unrated.
   if ("rating" in patch) next.noRating = false;
+  // Same step as SuperPicky's write-back, so the screen and the file agree at once.
+  if ("rating" in patch && !("flag" in patch) && patch.rating !== prev.rating && ratingClearsFlag?.(idx)) {
+    next.flag = null;
+  }
   // Write even when nothing seems to change: the file may hold the same mark
   // in a form other apps miss (xmp:Rating -1 reads as reject here, but
   // Lightroom only knows xmpDM:pick), and saving normalises it.
@@ -142,6 +152,11 @@ export async function refreshChangedMarks(gen: number): Promise<number> {
 /** Who is told about rating changes, after the XMP write is queued; null to stop. */
 export function setRatingChangeHandler(fn: ((gen: number, idx: number, rating: number) => void) | null) {
   onRating = fn;
+}
+
+/** Which items lose their flag when their rating changes; null for none. */
+export function setRatingClearsFlag(fn: ((idx: number) => boolean) | null) {
+  ratingClearsFlag = fn;
 }
 
 /** Where failed writes are reported. */
