@@ -54,6 +54,13 @@ export interface ReidOutcome {
   detail: string | null;
 }
 
+/** Species name in the UI language; falls back to whichever name exists. */
+export function speciesLabel(lang: string, cn: string, en: string, zhTw?: string | null): string {
+  if (lang === "en") return en || cn;
+  if (lang === "zh-TW") return zhTw || cn || en;
+  return cn || en;
+}
+
 /** What one flushed batch did, across all its ratings. */
 export interface WritebackReport {
   /** Files sent (managed by SuperPicky). */

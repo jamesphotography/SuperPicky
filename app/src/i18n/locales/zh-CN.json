@@ -1262,5 +1262,23 @@
     "unsupported": "这台电脑上的 SuperPicky 版本较旧，星级只写进了 XMP，没有同步到选片结果（报告、星级目录）。请升级 SuperPicky。",
     "failed_other": "{{count}} 张照片的星级没能同步到 SuperPicky 选片结果：{{detail}}",
     "error": "星级没能同步到 SuperPicky 选片结果：{{detail}}"
+  },
+  "spSpecies": {
+    "edit": "改鸟种…",
+    "title_other": "改鸟种（{{count}} 张）",
+    "current": "当前鸟种",
+    "searchPlaceholder": "搜索鸟种：中文 / 英文 / 学名",
+    "reidentify": "用 SuperPicky 重新识别",
+    "reidentifying": "识别中…",
+    "candidates": "重新识别的候选（当前照片）",
+    "reidNone": "没有识别出候选鸟种",
+    "wholeSpecies": "改掉本批次全部「{{name}}」的照片（整种合并）",
+    "note": "由 SuperPicky 写回：照片移到新鸟种目录，报告与元数据一并更新；连拍组会整组改。",
+    "pick": "先选一个鸟种",
+    "apply": "改为「{{name}}」",
+    "applying": "正在写回…",
+    "unsupported": "这台电脑上的 SuperPicky 版本较旧，不支持改鸟种。请升级 SuperPicky。",
+    "failed_other": "{{count}} 张照片没能改鸟种：{{detail}}",
+    "folderChanged": "文件夹已切换，请重新打开改鸟种。"
   }
 }

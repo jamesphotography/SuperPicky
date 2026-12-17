@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bird, Check, ChevronDown, ChevronRight, Copy, Crown, Feather, Flag as FlagIcon, MapPin, Plus, SlidersHorizontal, Sparkles, Tag, X } from "lucide-react";
+import { Bird, Check, ChevronDown, ChevronRight, Copy, Crown, Feather, Flag as FlagIcon, MapPin, Pencil, Plus, SlidersHorizontal, Sparkles, Tag, X } from "lucide-react";
 import clsx from "clsx";
 import {
   fileInfo,
@@ -40,6 +40,8 @@ interface Props {
   clippingEnabled?: boolean;
   onToggleClipping?: () => void;
   onHoverClipping?: (mode: ClippingHover) => void;
+  /** Opens the SuperPicky species editor; omitted when it is not available. */
+  onEditSpecies?: () => void;
 }
 
 /** Wait this long after the selection settles before reading EXIF. */
@@ -75,6 +77,7 @@ export function InfoPanel({
   clippingEnabled = false,
   onToggleClipping,
   onHoverClipping,
+  onEditSpecies,
 }: Props) {
   const { t, i18n } = useTranslation();
   const [info, setInfo] = useState<FileInfo | null>(null);
@@ -330,7 +333,7 @@ export function InfoPanel({
         </>
       )}
 
-      {sp && <SuperPickyCard sp={sp} isEn={i18n.language === "en"} />}
+      {sp && <SuperPickyCard sp={sp} isEn={i18n.language === "en"} onEditSpecies={onEditSpecies} />}
       {aesthetics && <AestheticsCard ae={aesthetics} />}
 
       <dl className="grid grid-cols-[max-content_1fr] gap-x-2 gap-y-1.5 text-sm">
@@ -413,7 +416,15 @@ export function InfoPanel({
 }
 
 /** RGB histogram of the grid thumbnail, drawn Lightroom-style (additive). */
-function SuperPickyCard({ sp, isEn }: { sp: SuperPickyRecord; isEn: boolean }) {
+function SuperPickyCard({
+  sp,
+  isEn,
+  onEditSpecies,
+}: {
+  sp: SuperPickyRecord;
+  isEn: boolean;
+  onEditSpecies?: () => void;
+}) {
   const { t } = useTranslation();
   const species = isEn ? sp.speciesEn || sp.speciesCn : sp.speciesCn || sp.speciesEn;
   const altSpecies = isEn ? sp.altSpeciesEn || sp.altSpeciesCn : sp.altSpeciesCn || sp.altSpeciesEn;
@@ -489,6 +500,16 @@ function SuperPickyCard({ sp, isEn }: { sp: SuperPickyRecord; isEn: boolean }) {
       ) : !sp.hasBird ? (
         <div className="text-text-tertiary">{t("sp.noBird")}</div>
       ) : null}
+      {onEditSpecies && (
+        <button
+          type="button"
+          onClick={onEditSpecies}
+          className="inline-flex w-fit items-center gap-1 rounded px-1.5 py-0.5 text-xs text-text-secondary hover:bg-bg-tertiary hover:text-text-primary"
+        >
+          <Pencil size={ICON.xs} />
+          {t("spSpecies.edit")}
+        </button>
+      )}
 
       <div className="flex flex-wrap items-center gap-1.5">
         {sp.picked && (

@@ -1299,5 +1299,25 @@
     "failed_one": "The rating of {{count}} photo could not be written back to SuperPicky's culling results: {{detail}}",
     "failed_other": "Ratings of {{count}} photos could not be written back to SuperPicky's culling results: {{detail}}",
     "error": "Ratings could not be written back to SuperPicky's culling results: {{detail}}"
+  },
+  "spSpecies": {
+    "edit": "Change species…",
+    "title_one": "Change species ({{count}} photo)",
+    "title_other": "Change species ({{count}} photos)",
+    "current": "Current species",
+    "searchPlaceholder": "Search species: English / Chinese / scientific name",
+    "reidentify": "Re-identify with SuperPicky",
+    "reidentifying": "Identifying…",
+    "candidates": "Re-identified candidates (current photo)",
+    "reidNone": "No candidate species",
+    "wholeSpecies": "Change every “{{name}}” photo in this batch (merge species)",
+    "note": "Written back by SuperPicky: photos move to the new species folder and the report and metadata are updated; a burst changes as a group.",
+    "pick": "Pick a species",
+    "apply": "Change to “{{name}}”",
+    "applying": "Writing back…",
+    "unsupported": "The SuperPicky on this computer is too old to change species. Please upgrade SuperPicky.",
+    "failed_one": "{{count}} photo could not be changed: {{detail}}",
+    "failed_other": "{{count}} photos could not be changed: {{detail}}",
+    "folderChanged": "The folder changed; open Change species again."
   }
 }

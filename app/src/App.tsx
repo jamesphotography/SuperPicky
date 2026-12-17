@@ -42,7 +42,11 @@ import {
   setFileMenuLabels,
   superpickyCancel,
   superpickyReset,
+  superpickyMergeSpecies,
+  superpickyReidentify,
   superpickySetRating,
+  superpickySetSpecies,
+  searchSpeciesRef,
   superpickyStart,
   thumbStats,
   type AestheticsEvent,
@@ -63,7 +67,8 @@ import { LANGUAGES, setLanguage, type Language } from "./i18n";
 import { exitFocus, inFocus, initialLayout, toggleFocus, togglePane, toggleSides } from "./panelLayout";
 import { cycleInfoOverlay, getSettings, overrideSettingsForSession, updateSettings, useSettings, type Theme, type UiSize } from "./settings";
 import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, resetMarks, setMarksErrorHandler, setRatingChangeHandler, setSuperPickyRatings, toggleLabel, updateMark, useMarksVersion } from "./marks";
-import { createRatingWriteback, type WritebackReport } from "./spWriteback";
+import { createRatingWriteback, type SpeciesName, type WritebackOutcome, type WritebackReport } from "./spWriteback";
+import { SpeciesEditDialog } from "./SpeciesEditDialog";
 import { Button, ErrorBanner, IconButton, Popover, SegmentedControl, Switch, ICON } from "./ui";
 import { Workspace } from "./Workspace";
 import { FolderPanel } from "./panels/FolderPanel";
@@ -1172,24 +1177,37 @@ export default function App() {
         .join("; ");
       setSendError(t("spWriteback.failed", { count: r.failed.length, detail }));
     }
+    if (r.sent > 0) refreshAfterWriteback.current(r.moved > 0);
+  };
+  /** After SuperPicky changed results: re-list if files moved, else re-read report.db only. */
+  const refreshAfterWriteback = useRef<(moved: boolean) => Promise<void>>(async () => {});
+  refreshAfterWriteback.current = async (moved) => {
     const cur = folderRef.current;
-    if (!cur || r.sent === 0) return;
-    if (r.moved > 0) {
-      // Files moved between rating folders: re-list, keeping the position (as after a move).
+    if (!cur) return;
+    if (moved) {
+      // Files moved between rating / species folders: re-list, keeping the position (as after a move).
       const keepPos = Math.max(0, selectedPos);
       fileOpBusy.current = true;
-      void load(cur.root, recursive, { refresh: true, keepPos }).finally(() => {
+      try {
+        await load(cur.root, recursive, { refresh: true, keepPos });
+      } finally {
         if (!pendingRestore.current) fileOpBusy.current = false;
-      });
+      }
     } else {
-      // Only report.db changed (rating, caption): re-read it for the info panel and filters.
+      // Only report.db changed (rating, caption, species): re-read it for the info panel and filters.
       const gen = cur.generation;
-      void loadSuperPicky(cur.root, cur.entries.map((e) => e.rel)).then((res) => {
-        if (folderRef.current?.generation !== gen) return;
-        setSp(res);
-        setSuperPickyRatings(gen, res ? res.records.map((rec) => rec?.rating ?? 0) : null);
-      });
+      const res = await loadSuperPicky(cur.root, cur.entries.map((e) => e.rel));
+      if (folderRef.current?.generation !== gen) return;
+      setSp(res);
+      setSuperPickyRatings(gen, res ? res.records.map((rec) => rec?.rating ?? 0) : null);
     }
+  };
+  const entryPath = (cur: Opened, idx: number): string | null => {
+    const entry = cur.entries[idx];
+    if (!entry) return null;
+    const sep = cur.root.includes("\\") ? "\\" : "/";
+    const base = cur.root.endsWith("/") || cur.root.endsWith("\\") ? cur.root.slice(0, -1) : cur.root;
+    return `${base}${sep}${entry.rel}`;
   };
   const ratingWriteback = useMemo(
     () =>
@@ -1201,14 +1219,78 @@ export default function App() {
       }),
     [],
   );
+  // Species editor (SuperPicky photos only): the targets are what star keys would change.
+  const [speciesDialog, setSpeciesDialog] = useState<{ generation: number; indices: number[]; ref: number } | null>(null);
+  const openSpeciesEditor = useCallback(() => {
+    const cur = folderRef.current;
+    if (!cur || selected === null) return;
+    if (spMarksLocked) {
+      notifySpMarksLocked();
+      return;
+    }
+    const raw = view === "grid" ? targets(sel) : [selected];
+    const indices = raw.filter((i) => !cur.entries[i]?.isVideo && spRef.current?.records[i]);
+    if (indices.length === 0) return;
+    setSpeciesDialog({ generation: cur.generation, indices, ref: indices.includes(selected) ? selected : indices[0] });
+  }, [selected, view, sel, spMarksLocked, notifySpMarksLocked]);
+  const applySpecies = useCallback(
+    async (species: SpeciesName, whole: boolean) => {
+      const cur = folderRef.current;
+      const dlg = speciesDialog;
+      if (!cur || !dlg || dlg.generation !== cur.generation) throw new Error(t("spSpecies.folderChanged"));
+      const paths = dlg.indices.map((i) => entryPath(cur, i)).filter((p): p is string => p !== null);
+      const refPath = entryPath(cur, dlg.ref);
+      const refRec = spRef.current?.records[dlg.ref];
+      // Pending star changes and XMP writes first: SuperPicky may move these files.
+      await ratingWriteback.flush();
+      await flushMarks();
+      const cfg = getSuperPickyConfig(getSettings());
+      let out: WritebackOutcome;
+      fileOpBusy.current = true;
+      try {
+        out =
+          whole && refPath && refRec
+            ? await superpickyMergeSpecies(
+                refPath,
+                { cn: refRec.speciesCn ?? "", en: refRec.speciesEn ?? "", latin: "" },
+                species,
+                cfg,
+              )
+            : await superpickySetSpecies(paths, species, cfg);
+      } finally {
+        if (!pendingRestore.current) fileOpBusy.current = false;
+      }
+      if (out.status === "unsupported") throw new Error(t("spSpecies.unsupported"));
+      if (out.status === "failed" && !out.items.some((i) => i.ok)) {
+        throw new Error(t("spWriteback.error", { detail: out.detail ?? "?" }));
+      }
+      setSpeciesDialog(null);
+      const failed = out.items.filter((i) => !i.ok);
+      if (failed.length > 0) {
+        const detail = failed
+          .slice(0, 3)
+          .map((f) => `${f.file}: ${f.error ?? "?"}`)
+          .join("; ");
+        setSendError(t("spSpecies.failed", { count: failed.length, detail }));
+      }
+      await refreshAfterWriteback.current(out.moved > 0);
+    },
+    // entryPath only reads its arguments; refreshAfterWriteback is a ref.
+    [speciesDialog, ratingWriteback, t],
+  );
+  const reidentifyRef = useCallback(() => {
+    const cur = folderRef.current;
+    const path = cur && speciesDialog ? entryPath(cur, speciesDialog.ref) : null;
+    if (!path) return Promise.reject(new Error(t("spSpecies.folderChanged")));
+    return superpickyReidentify([path], 5, getSuperPickyConfig(getSettings()));
+  }, [speciesDialog, t]);
+
   useEffect(() => {
     setRatingChangeHandler((gen, idx, rating) => {
       const cur = folderRef.current;
       const entry = cur?.generation === gen ? cur.entries[idx] : undefined;
-      if (!cur || !entry || entry.isVideo || !spRef.current?.records[idx]) return;
-      const sep = cur.root.includes("\\") ? "\\" : "/";
-      const base = cur.root.endsWith("/") || cur.root.endsWith("\\") ? cur.root.slice(0, -1) : cur.root;
-      ratingWriteback.enqueue(`${base}${sep}${entry.rel}`, rating);
+      const path = cur && entry && !entry.isVideo && spRef.current?.records[idx] ? entryPath(cur, idx) : null;
+      if (path) ratingWriteback.enqueue(path, rating);
     });
     return () => {
       setRatingChangeHandler(null);
@@ -1846,12 +1928,13 @@ export default function App() {
     exifDialog !== null ||
     renameDialog !== null ||
     exportDialog !== null ||
+    speciesDialog !== null ||
     batchesOpen;
 
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
+      if (ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || speciesDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       const key = shortcutKey(e);
@@ -2124,7 +2207,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, speciesDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {
@@ -2895,6 +2978,9 @@ export default function App() {
             clippingEnabled={settings.showClipping}
             onToggleClipping={() => updateSettings({ showClipping: !settings.showClipping })}
             onHoverClipping={setClipHover}
+            onEditSpecies={
+              folder && selected !== null && entry && !entry.isVideo && sp?.records[selected] ? openSpeciesEditor : undefined
+            }
             onOpenExifEditor={
               folder && targets(sel).length > 0
                 ? () => setExifDialog({ generation: folder.generation, indices: targets(sel) })
@@ -3036,6 +3122,19 @@ export default function App() {
               setFileOpNotice(t("exifEditor.appliedToast", { count: res.written }));
             }
           }}
+        />
+      )}
+      {speciesDialog && folder && speciesDialog.generation === folder.generation && (
+        <SpeciesEditDialog
+          count={speciesDialog.indices.length}
+          current={{
+            cn: sp?.records[speciesDialog.ref]?.speciesCn ?? "",
+            en: sp?.records[speciesDialog.ref]?.speciesEn ?? "",
+          }}
+          onSearch={searchSpeciesRef}
+          onReidentify={reidentifyRef}
+          onApply={applySpecies}
+          onClose={() => setSpeciesDialog(null)}
         />
       )}
       {renameDialog && folder && renameDialog.generation === folder.generation && (

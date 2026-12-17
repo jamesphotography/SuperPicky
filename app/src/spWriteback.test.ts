@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createRatingWriteback, type WritebackOutcome, type WritebackReport } from "./spWriteback";
+import { createRatingWriteback, speciesLabel, type WritebackOutcome, type WritebackReport } from "./spWriteback";
 
 const ok = (paths: string[], moved = 0): WritebackOutcome => ({
   status: "ok",
@@ -131,5 +131,16 @@ describe("createRatingWriteback", () => {
     wb.dispose();
     await vi.advanceTimersByTimeAsync(50);
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe("speciesLabel", () => {
+  it("uses the UI language and falls back to the other name", () => {
+    expect(speciesLabel("en", "家燕", "Barn Swallow")).toBe("Barn Swallow");
+    expect(speciesLabel("zh-CN", "家燕", "Barn Swallow")).toBe("家燕");
+    expect(speciesLabel("zh-TW", "家燕", "Barn Swallow", "家燕（台）")).toBe("家燕（台）");
+    expect(speciesLabel("zh-TW", "家燕", "Barn Swallow", null)).toBe("家燕");
+    expect(speciesLabel("zh-CN", "", "Barn Swallow")).toBe("Barn Swallow");
+    expect(speciesLabel("en", "家燕", "")).toBe("家燕");
   });
 });
