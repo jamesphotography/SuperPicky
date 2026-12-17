@@ -87,3 +87,29 @@ def test_wrapper_forwards_results_and_attributes():
     assert sess.run(None, {"x": x})[0] is x
     assert sess.get_inputs() == ["x-input"]
     assert sess.provider == "DmlExecutionProvider"
+
+
+def test_directml_sessions_share_one_lock():
+    """
+    不同模型的 DirectML 会话也互斥：同一时刻整块显卡只有一个 run()。
+    2026-12-17 RTX 4090 Laptop：不同模型在不同线程同时提交任务会让 DmlCommandRecorder 报 80004005。
+    DirectML sessions of different models are mutually exclusive too: one run() per GPU at a time.
+    """
+    shared = _FakeSession()
+    a = SerializedSession(shared, "DmlExecutionProvider")
+    b = SerializedSession(shared, "DmlExecutionProvider")
+    assert a._run_lock is b._run_lock
+    barrier = threading.Barrier(6)
+
+    def _work(sess):
+        barrier.wait()
+        for _ in range(3):
+            sess.run(None, {"x": np.zeros(1, np.float32)})
+
+    pool = [threading.Thread(target=_work, args=(a if i % 2 else b,)) for i in range(6)]
+    for t in pool:
+        t.start()
+    for t in pool:
+        t.join()
+    assert shared.peak == 1
+
