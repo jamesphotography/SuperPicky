@@ -154,6 +154,8 @@ pkg_root/
 # Models and Data downloaded from Hugging Face
 models/*.pth
 models/*.onnx
+# 下载脚本的分段临时文件（如 xxx.onnx.part.part00）/ Download chunk files of scripts/download_models.py
+models/*.part*
 models/*.safetensors
 birdid/data/avonet.db
 
