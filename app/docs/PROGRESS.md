@@ -1,7 +1,7 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-17（启动时打开指定文件夹 + 单实例，未提交）
+> 最后更新：2026-12-17（启动时打开指定文件夹 + 单实例，已提交）
 
 ---
 
@@ -21,12 +21,13 @@ M1（布局、XMP、单张、胶片条、对比、多选、目录树）、M2（�
 
 ---
 
-## 启动时打开指定文件夹（2026-12-17，未提交；SuperPicky 整合阶段 A 的 Birdsville 侧第 1 项）
+## 启动时打开指定文件夹（2026-12-17，已提交 aef1f21；SuperPicky 整合阶段 A 的 Birdsville 侧第 1 项）
 
 - 新模块 `src-tauri/src/launch_open.rs`：三种来源——启动参数（`birdsville DIR`，相对路径按当前目录，文件取所在目录，跳过 `-` 开头参数和 `-psn_…`）；macOS `RunEvent::Opened`（`open -a Birdsville DIR`）；**单实例**（`tauri-plugin-single-instance` 2.x，三平台都启用，必须是第一个插件：已开着时再启动，参数交给现有窗口后新进程退出，无目录参数只把窗口提到前面）。
 - `LaunchState` 一把锁管「前端未就绪时暂存最新一个请求 / 就绪后直接发 `open-folder-request` 事件」，前端先 `listen` 再调 `launch_request`，不丢不重。带 `.superpicky/report.db`（含上级目录）的文件夹默认包含子文件夹（用户对该文件夹存过选择时以存的为准）。
 - 已实测（mac release 二进制）：冷启动 `birdsville 文件夹A`（相对路径、中文名）打开正确；已开着时 `birdsville FolderB` 立即退出（exit 0），原窗口切到 FolderB，只剩一个进程。`cargo test --workspace`、clippy、tsc、vitest 193 项全过。
-- 待测：打包 `.app` 下 `open -a Birdsville DIR`（冷启动 / 已开着）；Windows `Birdsville.exe DIR` 单实例；Dock 拖文件夹需在 Info.plist 声明 `public.folder` 文档类型（未做，SuperPicky 用不到）。
+- 已实测打包 `.app`：`open -a Birdsville DIR` 冷启动打开正确；已开着时再 `open -a` 另一目录，原窗口（同一进程）切换过去。
+- 待测：Windows `Birdsville.exe DIR` 单实例；Dock 拖文件夹需在 Info.plist 声明 `public.folder` 文档类型（未做，SuperPicky 用不到）。
 
 ## 审核修复（2026-12-16，未提交，待用户试用）
 
