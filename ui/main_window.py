@@ -2134,6 +2134,16 @@ class SuperPickyMainWindow(QMainWindow):
         self.view_results_btn.setVisible(False)
         btn_layout.addWidget(self.view_results_btn)
 
+        # 「用旧浏览器查看 / 在访达中显示」：装了 Birdsville 时「查看结果」改用 Birdsville，
+        # 这个次要按钮保留旧方式；没装 Birdsville 时隐藏（「查看结果」本身就是旧方式）。
+        # Legacy viewing button: shown only when "View results" goes to Birdsville.
+        self.legacy_results_btn = QPushButton("")
+        self.legacy_results_btn.setObjectName("tertiary")
+        self.legacy_results_btn.setMinimumHeight(40)
+        self.legacy_results_btn.clicked.connect(lambda: self._open_results_legacy())
+        self.legacy_results_btn.setVisible(False)
+        btn_layout.addWidget(self.legacy_results_btn)
+
         # 开始按钮 (主按钮)
         self.start_btn = QPushButton(self.i18n.t("labels.start_processing"))
         self.start_btn.setMinimumWidth(140)
@@ -2590,16 +2600,162 @@ class SuperPickyMainWindow(QMainWindow):
         except Exception:
             return {}
 
-    def _open_results_smart(self):
-        """用户主动点击「查看结果」按鈕时的路由：
-        True  → 打开结果浏览器（有预览图）
-        False → 打开 Finder 显示分目录结果（无预览图）
+    def _birdsville_lookup(self):
+        """
+        查找本机的 Birdsville（每次现查：用户可能刚装好或刚删掉）。
+
+        返回:
+        core.birdsville_launcher.Lookup: 查找结果；查找本身出错时按「未安装」处理并记日志
+
+        Look up the installed Birdsville (fresh each time). Errors count as missing.
+        """
+        from core import birdsville_launcher as bl
+        try:
+            return bl.find_installed()
+        except Exception as e:
+            self._log(self.i18n.t("logs.birdsville_lookup_failed", error=e), "warning")
+            return bl.Lookup(bl.STATUS_MISSING, None)
+
+    def _try_open_in_birdsville(self, path: Optional[str] = None, lookup=None) -> bool:
+        """
+        用 Birdsville 打开结果目录。多目录模式不走这里（Birdsville 没有目录标签，
+        多目录仍用旧浏览器的标签页，见 _auto_open_results）。
+
+        参数:
+        path (Optional[str]): 要打开的目录；不传时用 directory_path
+        lookup (Optional[Lookup]): 已有的查找结果；不传时现查
+
+        返回:
+        bool: 已交给 Birdsville 打开为 True；未安装、太旧或启动失败为 False
+            （启动失败会记一条点名 Birdsville 的日志，调用方回退旧方式）
+
+        Open the results folder in Birdsville. Returns False when it is missing,
+        too old or fails to launch (logged, caller falls back to the old way).
+        """
+        target = path or self.directory_path
+        if not target or self._is_multi_mode():
+            return False
+        from core import birdsville_launcher as bl
+        lookup = lookup or self._birdsville_lookup()
+        if not lookup.available:
+            return False
+        try:
+            bl.launch(lookup.app, target)
+        except Exception as e:
+            self._log(self.i18n.t("logs.birdsville_launch_failed", error=e), "warning")
+            return False
+        self._log(self.i18n.t("logs.birdsville_opened", path=target), "info")
+        return True
+
+    def _open_results_legacy(self, path: Optional[str] = None) -> None:
+        """
+        旧的查看方式：保留预览图时打开内置结果浏览器，否则在访达 / 资源管理器中显示。
+
+        参数:
+        path (Optional[str]): 要打开的目录；不传时用 directory_path
+
+        The old way: the built-in results browser when previews are kept,
+        otherwise Finder / Explorer.
         """
         from advanced_config import get_advanced_config
         if get_advanced_config().keep_temp_files:
-            self._auto_open_results()
+            self._auto_open_results(path)
         else:
-            self._open_finder_results()
+            self._open_finder_results(path)
+
+    def _open_results_after_run(self, path: Optional[str] = None) -> None:
+        """
+        处理完成后自动打开结果：装了够新的 Birdsville 就用它打开，否则照旧。
+        自动打开不弹下载提示（那只在用户主动点「查看结果」时出现）。
+
+        参数:
+        path (Optional[str]): 要打开的目录；不传时用 directory_path
+
+        After a run: open in Birdsville when available, otherwise the old way.
+        Never shows the download prompt (only an explicit click does).
+        """
+        if not self._try_open_in_birdsville(path):
+            self._open_results_legacy(path)
+
+    def _open_results_smart(self):
+        """
+        用户主动点击「查看结果」时的路由：
+        - 装了够新的 Birdsville（且不是多目录模式）→ 用 Birdsville 打开；
+        - 没装或太旧，且用户没勾过「不再提示」→ 提示去下载，可选「用旧方式查看」；
+        - 其余 → 旧方式（保留预览图时内置浏览器，否则访达 / 资源管理器）。
+
+        Route an explicit "View results" click: Birdsville when available;
+        otherwise offer the download (unless dismissed) or fall back to the old way.
+        """
+        from advanced_config import get_advanced_config
+        from core import birdsville_launcher as bl
+        if self._is_multi_mode():
+            self._open_results_legacy()
+            return
+        lookup = self._birdsville_lookup()
+        if lookup.available:
+            if not self._try_open_in_birdsville(lookup=lookup):
+                self._open_results_legacy()
+            return
+        cfg = get_advanced_config()
+        if cfg.birdsville_prompt_dismissed:
+            self._open_results_legacy()
+            return
+        from ui import custom_dialogs as _cd
+        if lookup.status == bl.STATUS_TOO_OLD and lookup.app is not None:
+            have = ".".join(str(n) for n in lookup.app.version) if lookup.app.version else "?"
+            message = self.i18n.t("dialogs.birdsville_too_old_msg", version=have,
+                                  min_version=".".join(str(n) for n in bl.MIN_VERSION))
+        else:
+            message = self.i18n.t("dialogs.birdsville_missing_msg")
+        dlg = _cd.DeleteConfirmDialog(
+            self,
+            title=self.i18n.t("dialogs.birdsville_prompt_title"),
+            message=message,
+            buttons=[
+                ("legacy", self.i18n.t("dialogs.btn_view_results_legacy"), "secondary"),
+                ("download", self.i18n.t("dialogs.btn_download_birdsville"), "primary"),
+            ],
+            default_key="download",
+            checkbox_text=self.i18n.t("dialogs.birdsville_dont_ask"),
+        )
+        dlg.exec()
+        if dlg.choice is None:
+            return  # Esc / 关窗：什么都不做 / Esc or closed: do nothing
+        if dlg.checked:
+            cfg.set_birdsville_prompt_dismissed(True)
+        if dlg.choice == "download":
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl(bl.DOWNLOAD_URL))
+        else:
+            self._open_results_legacy()
+
+    def _sync_legacy_results_btn(self, has_results: bool) -> None:
+        """
+        有结果且「查看结果」会走 Birdsville 时显示旧方式按钮，文字随设置：
+        保留预览图 →「用旧浏览器查看」，否则「在访达 / 资源管理器中显示」。
+
+        参数:
+        has_results (bool): 当前目录是否有选片结果
+
+        Show the legacy button only when results exist and "View results" goes to
+        Birdsville; its label follows the keep-previews setting.
+        """
+        btn = getattr(self, "legacy_results_btn", None)
+        if btn is None:
+            return
+        show = bool(has_results) and not self._is_multi_mode() and self._birdsville_lookup().available
+        if show:
+            from advanced_config import get_advanced_config
+            if get_advanced_config().keep_temp_files:
+                key = "labels.view_results_legacy_browser"
+            elif sys.platform == "win32":
+                key = "labels.view_results_in_explorer"
+            else:
+                key = "labels.view_results_in_finder"
+            btn.setText(self.i18n.t(key))
+        btn.setVisible(show)
 
     def _auto_open_results(self, path: Optional[str] = None) -> None:
         """
@@ -2883,6 +3039,7 @@ class SuperPickyMainWindow(QMainWindow):
             if hasattr(self, 'view_results_btn'):
                 self.view_results_btn.setVisible(True)
                 self.view_results_btn.setObjectName("")
+            self._sync_legacy_results_btn(True)
         elif state == "has_incremental":
             self.reset_btn.setEnabled(True)
             self.reset_btn.setText(self.i18n.t("labels.reset_short"))
@@ -2893,6 +3050,7 @@ class SuperPickyMainWindow(QMainWindow):
             if hasattr(self, 'view_results_btn'):
                 self.view_results_btn.setVisible(True)
                 self.view_results_btn.setObjectName("tertiary")
+            self._sync_legacy_results_btn(True)
         elif state == "processing":
             self.reset_btn.setEnabled(False)
             # #144：处理中开始按钮变成「停止」/ the start button becomes Stop while processing
@@ -2901,6 +3059,8 @@ class SuperPickyMainWindow(QMainWindow):
             self.start_btn.setObjectName("")
             if hasattr(self, 'view_results_btn'):
                 self.view_results_btn.setVisible(False)
+        if state not in ("has_results", "has_incremental"):
+            self._sync_legacy_results_btn(False)
         # 刷新样式（objectName 变化后需要 unpolish/polish）
         for btn in [self.reset_btn, self.start_btn]:
             btn.style().unpolish(btn)
@@ -2959,7 +3119,9 @@ class SuperPickyMainWindow(QMainWindow):
                 self._update_action_buttons("has_results")
                 # 只有保留预览图且无新增待选片文件时才自动弹出浏览器
                 # Auto-open Results Browser only when keeping previews and no new unprocessed files exist.
-                if auto_open and adv_cfg.keep_temp_files:
+                # 装了 Birdsville 时只显示「查看结果」按钮，不在选目录时就启动另一个 app
+                # With Birdsville installed, picking a folder does not launch another app
+                if auto_open and adv_cfg.keep_temp_files and not self._birdsville_lookup().available:
                     QTimer.singleShot(300, self._auto_open_results)
         else:
             self._last_incremental_banner_sig = None
@@ -4373,12 +4535,9 @@ class SuperPickyMainWindow(QMainWindow):
         # 播放完成音效
         self._play_completion_sound()
 
-        # 800ms 后按设置决定行为
-        from advanced_config import get_advanced_config as _gc
-        if _gc().keep_temp_files:
-            QTimer.singleShot(800, self._auto_open_results)
-        else:
-            QTimer.singleShot(800, self._open_finder_results)
+        # 800ms 后打开结果：装了 Birdsville 用它，否则按设置走旧方式
+        # After 800 ms open the results: Birdsville when installed, else the old way
+        QTimer.singleShot(800, self._open_results_after_run)
 
         # 处理中关掉的多目录开关，在此应用 / apply a switch-off deferred during processing
         self._apply_pending_lab_switch()

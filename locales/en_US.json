@@ -121,7 +121,10 @@
     "folder_reject_missing": "Folder does not exist:\n{directory}",
     "folder_processed": "processed",
     "status_incremental": "Processed {total}  ·  {new} new unprocessed    ★★★ {n3}    ★★ {n2}    ★ {n1}",
-    "start_incremental": "Cull New (+{count})"
+    "start_incremental": "Cull New (+{count})",
+    "view_results_legacy_browser": "Open in Old Browser",
+    "view_results_in_finder": "Show in Finder",
+    "view_results_in_explorer": "Show in Explorer"
   },
   "dialogs": {
     "file_organization_title": "File Organization",
@@ -161,7 +164,13 @@
     "btn_reprocess_all": "Reset & Re-cull",
     "reprocess_confirm_title": "Confirm Reset & Re-cull",
     "reprocess_confirm_msg": "Photos will be moved back into the folder and culled again; the existing results will be replaced.\n\nAny manual changes you made in the results browser (star ratings, species, etc.) will be lost and cannot be undone.\n\nContinue?",
-    "queue_precheck_incremental": "Already culled with new files added (incremental cull):\n{folders}"
+    "queue_precheck_incremental": "Already culled with new files added (incremental cull):\n{folders}",
+    "birdsville_prompt_title": "View results in Birdsville",
+    "birdsville_missing_msg": "Culling results can now be viewed in Birdsville: large folders open faster and scroll smoothly. Birdsville is not installed on this computer.\n\n\"Download Birdsville\" opens the download page in your browser; after installing it, click \"View Results\" again. You can also keep using the old way.",
+    "birdsville_too_old_msg": "Birdsville {version} is installed on this computer; version {min_version} or later is needed to open culling folders directly.\n\n\"Download Birdsville\" opens the download page in your browser; after updating, click \"View Results\" again. You can also keep using the old way.",
+    "btn_download_birdsville": "Download Birdsville",
+    "btn_view_results_legacy": "Use the old way",
+    "birdsville_dont_ask": "Don't ask again; always use the old way"
   },
   "messages": {
     "initialization_required": "Initialization is not finished yet. Complete first-run resource setup before processing.",
@@ -492,7 +501,10 @@
     "incremental_nothing_new": "Incremental cull: no unprocessed photos or videos found",
     "incremental_skipped_existing": "Incremental cull: {skipped} already processed photos/videos preserved, {new} new items to process",
     "incremental_same_stem_conflict": "Incremental cull: skipped {count} new file(s) sharing stem with processed photos (e.g. {names}); keep only one format or reset folder to re-cull",
-    "incremental_detected_banner": "Detected {new} unprocessed file(s) alongside {existing} already-culled photo(s); click 'Cull New' to run incremental culling"
+    "incremental_detected_banner": "Detected {new} unprocessed file(s) alongside {existing} already-culled photo(s); click 'Cull New' to run incremental culling",
+    "birdsville_opened": "Opened in Birdsville: {path}",
+    "birdsville_launch_failed": "Birdsville failed to start ({error}); using the old way",
+    "birdsville_lookup_failed": "Birdsville lookup failed ({error}); treated as not installed"
   },
   "server": {
     "server_already_running": "✅ Server already running on port {port}",

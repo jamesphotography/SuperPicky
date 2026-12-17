@@ -144,6 +144,22 @@ def _isolate_onnx_cache(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_installed_birdsville(monkeypatch):
+    """
+    测试里一律当作没装 Birdsville：开发机上装了够新的 Birdsville 时，处理完成 /
+    点「查看结果」的测试会真的把它启动起来。要测 Birdsville 分支的用例自己再替换
+    find_installed。
+    Treat Birdsville as not installed in every test, so a dev machine with it
+    installed never launches it; tests of that branch patch find_installed again.
+    """
+    try:
+        import core.birdsville_launcher as bl
+    except Exception:          # 精简环境直接跳过 / minimal envs
+        return
+    monkeypatch.setattr(bl, "find_installed", lambda: bl.Lookup(bl.STATUS_MISSING, None))
+
+
+@pytest.fixture(autouse=True)
 def _isolate_global_state(tmp_path_factory):
     """
     每个用例自动隔离进程级共享状态，杜绝「单跑绿、合跑红」与改动用户真实设置：

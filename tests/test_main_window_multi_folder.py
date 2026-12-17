@@ -219,7 +219,8 @@ def test_deferred_switch_from_finished_does_not_reselect(tmp_path, monkeypatch):
         w._on_finished({})
         # 只有 _on_finished 自己排的那一次打开 / only _on_finished's own scheduled open
         opens = [cb for _ms, cb in scheduled
-                 if getattr(cb, "__name__", "") in ("_auto_open_results", "_open_finder_results")]
+                 if getattr(cb, "__name__", "") in ("_auto_open_results", "_open_finder_results",
+                                                    "_open_results_after_run")]
         assert len(opens) == 1
         assert replays == []
         assert selections == []

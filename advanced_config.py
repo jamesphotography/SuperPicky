@@ -266,6 +266,10 @@ class AdvancedConfig:
 
         # 纠错样本提交：首次是否已弹过「自愿说明」/ Correction submission first-run consent
         "correction_consent_shown": False,
+
+        # 「查看结果」时 Birdsville 未安装 / 太旧的下载提示，用户勾了「不再提示」后为 True
+        # True once the user ticks "Don't ask again" on the Birdsville download prompt
+        "birdsville_prompt_dismissed": False,
     }
 
     def __init__(self, config_file: Optional[str] = None) -> None:
@@ -375,7 +379,7 @@ class AdvancedConfig:
         # 个人选择 / personal choices
         "language", "telemetry_enabled",
         # 一次性标记与迁移标记 / one-time and migration flags
-        "is_first_run", "correction_consent_shown",
+        "is_first_run", "correction_consent_shown", "birdsville_prompt_dismissed",
         "birdid_dock_settings_migrated",
         # 安装初始化与运行库状态 / installation and runtime state
         "initialization_completed", "initialization_manifest_version",
@@ -579,6 +583,14 @@ class AdvancedConfig:
         return bool(self.config.get("correction_consent_shown", False))
 
     @property
+    def birdsville_prompt_dismissed(self) -> bool:
+        """
+        用户是否已勾选「不再提示」下载 Birdsville（勾选后「查看结果」直接走旧方式）。
+        Whether the user ticked "Don't ask again" on the Birdsville download prompt.
+        """
+        return bool(self.config.get("birdsville_prompt_dismissed", False))
+
+    @property
     def v2_focus_arbitration_sharpness(self) -> float:
         """
         V2 脱焦判定锐度线 (300-800)。
@@ -646,6 +658,17 @@ class AdvancedConfig:
     def set_correction_consent_shown(self, value: bool) -> None:
         """设置纠错样本提交首次说明已展示，并持久化。"""
         self.config["correction_consent_shown"] = bool(value)
+        self.save()
+
+    def set_birdsville_prompt_dismissed(self, value: bool) -> None:
+        """
+        记下用户对 Birdsville 下载提示的「不再提示」选择，并持久化。
+        Record the "Don't ask again" choice for the Birdsville prompt and save.
+
+        参数 / Parameters:
+        value (bool): True 为不再提示 / True to stop asking.
+        """
+        self.config["birdsville_prompt_dismissed"] = bool(value)
         self.save()
 
     def set_v2_focus_arbitration_sharpness(self, value: float) -> None:

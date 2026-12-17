@@ -121,7 +121,10 @@
     "folder_reject_missing": "資料夾不存在：\n{directory}",
     "folder_processed": "已處理",
     "status_incremental": "已處理 {total} 張  ·  新增 {new} 張待處理    ★★★ {n3}    ★★ {n2}    ★ {n1}",
-    "start_incremental": "增量選片 (+{count})"
+    "start_incremental": "增量選片 (+{count})",
+    "view_results_legacy_browser": "用舊瀏覽器檢視",
+    "view_results_in_finder": "在 Finder 中顯示",
+    "view_results_in_explorer": "在檔案總管中顯示"
   },
   "dialogs": {
     "file_organization_title": "檔案整理",
@@ -161,7 +164,13 @@
     "btn_reprocess_all": "重設並重選",
     "reprocess_confirm_title": "確認重設並重選",
     "reprocess_confirm_msg": "將把照片移回原資料夾並重新選片，現有選片結果會被新結果覆蓋。\n\n你在結果瀏覽器裡手動改過的星級、鳥種等修改都會遺失，且無法復原。\n\n確定要繼續嗎？",
-    "queue_precheck_incremental": "已處理但有新增檔案（將增量選片）：\n{folders}"
+    "queue_precheck_incremental": "已處理但有新增檔案（將增量選片）：\n{folders}",
+    "birdsville_prompt_title": "用 Birdsville 檢視選片結果",
+    "birdsville_missing_msg": "現在可以用 Birdsville 檢視選片結果：開啟大型資料夾更快，捲動更流暢。這台電腦上還沒有安裝 Birdsville。\n\n點「下載 Birdsville」會在瀏覽器中開啟下載頁，安裝好後再點「檢視選鳥結果」即可；也可以繼續用舊方式檢視。",
+    "birdsville_too_old_msg": "這台電腦上的 Birdsville 是 {version} 版，需要 {min_version} 或更新的版本才能直接開啟選片資料夾。\n\n點「下載 Birdsville」會在瀏覽器中開啟下載頁，更新後再點「檢視選鳥結果」即可；也可以繼續用舊方式檢視。",
+    "btn_download_birdsville": "下載 Birdsville",
+    "btn_view_results_legacy": "用舊方式檢視",
+    "birdsville_dont_ask": "不再提示，以後直接用舊方式檢視"
   },
   "messages": {
     "initialization_required": "初始化尚未完成。請先完成首次資源準備後再開始處理。",
@@ -492,7 +501,10 @@
     "incremental_nothing_new": "增量選片：未發現待處理的新照片或影片",
     "incremental_skipped_existing": "增量選片：保留 {skipped} 張已處理照片/影片，本次僅處理 {new} 個新檔案",
     "incremental_same_stem_conflict": "增量選片：發現 {count} 個與已處理照片同名的不同格式檔案（如 {names}），已略過以避免覆蓋；如需重新選片請先重設資料夾",
-    "incremental_detected_banner": "偵測到 {existing} 張已選照片外另有 {new} 個未處理檔案；點擊「增量選片」即可僅處理新增部分"
+    "incremental_detected_banner": "偵測到 {existing} 張已選照片外另有 {new} 個未處理檔案；點擊「增量選片」即可僅處理新增部分",
+    "birdsville_opened": "已在 Birdsville 中開啟：{path}",
+    "birdsville_launch_failed": "Birdsville 啟動失敗（{error}），改用舊方式檢視",
+    "birdsville_lookup_failed": "Birdsville 查找失敗（{error}），視為未安裝"
   },
   "server": {
     "server_already_running": "✅ 伺服器已在埠 {port} 執行",

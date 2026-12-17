@@ -121,7 +121,10 @@
     "folder_reject_missing": "目录不存在：\n{directory}",
     "folder_processed": "已处理",
     "status_incremental": "已处理 {total} 张  ·  新增 {new} 张待处理    ★★★ {n3}    ★★ {n2}    ★ {n1}",
-    "start_incremental": "增量选片 (+{count})"
+    "start_incremental": "增量选片 (+{count})",
+    "view_results_legacy_browser": "用旧浏览器查看",
+    "view_results_in_finder": "在访达中显示",
+    "view_results_in_explorer": "在资源管理器中显示"
   },
   "dialogs": {
     "file_organization_title": "文件整理",
@@ -161,7 +164,13 @@
     "btn_reprocess_all": "重置并重选",
     "reprocess_confirm_title": "确认重置并重选",
     "reprocess_confirm_msg": "将把照片移回原目录并重新选片，现有选片结果会被新结果覆盖。\n\n你在结果浏览器里手动改过的星级、鸟种等修改都会丢失，且无法撤销。\n\n确定继续吗？",
-    "queue_precheck_incremental": "已处理但有新增文件（将增量选片）：\n{folders}"
+    "queue_precheck_incremental": "已处理但有新增文件（将增量选片）：\n{folders}",
+    "birdsville_prompt_title": "用 Birdsville 查看选片结果",
+    "birdsville_missing_msg": "现在可以用 Birdsville 查看选片结果：打开大目录更快，滚动更流畅。这台电脑上还没有安装 Birdsville。\n\n点「下载 Birdsville」会在浏览器中打开下载页，装好后再点「查看选鸟结果」即可；也可以继续用旧方式查看。",
+    "birdsville_too_old_msg": "这台电脑上的 Birdsville 是 {version} 版，需要 {min_version} 或更新的版本才能直接打开选片目录。\n\n点「下载 Birdsville」会在浏览器中打开下载页，更新后再点「查看选鸟结果」即可；也可以继续用旧方式查看。",
+    "btn_download_birdsville": "下载 Birdsville",
+    "btn_view_results_legacy": "用旧方式查看",
+    "birdsville_dont_ask": "不再提示，以后直接用旧方式查看"
   },
   "messages": {
     "initialization_required": "初始化尚未完成。请先完成首次资源准备后再开始处理。",
@@ -492,7 +501,10 @@
     "incremental_nothing_new": "增量选片：未发现待处理的新照片或视频",
     "incremental_skipped_existing": "增量选片：保留 {skipped} 张已处理照片/视频，本次仅处理 {new} 个新文件",
     "incremental_same_stem_conflict": "增量选片：发现 {count} 个与已处理照片同名的不同格式文件（如 {names}），已跳过以避免覆盖；如需重新选片请先重置目录",
-    "incremental_detected_banner": "检测到 {existing} 张已选照片外另有 {new} 个未处理文件；点击「增量选片」即可仅处理新增部分"
+    "incremental_detected_banner": "检测到 {existing} 张已选照片外另有 {new} 个未处理文件；点击「增量选片」即可仅处理新增部分",
+    "birdsville_opened": "已在 Birdsville 中打开：{path}",
+    "birdsville_launch_failed": "Birdsville 启动失败（{error}），改用旧方式查看",
+    "birdsville_lookup_failed": "Birdsville 查找失败（{error}），按未安装处理"
   },
   "server": {
     "server_already_running": "✅ 服务器已在端口 {port} 运行",
