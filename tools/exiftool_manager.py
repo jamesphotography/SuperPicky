@@ -1608,7 +1608,7 @@ class ExifToolManager:
         if title is not None:
             try:
                 fd, title_tmp_path = tempfile.mkstemp(suffix='.txt', prefix='sp_title_')
-                with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                     f.write(str(title))
                 temp_files.append(title_tmp_path)
                 args.append(f'-XMP:Title<={title_tmp_path}')
@@ -1619,7 +1619,7 @@ class ExifToolManager:
         if caption is not None:
             try:
                 fd, caption_tmp_path = tempfile.mkstemp(suffix='.txt', prefix='sp_caption_')
-                with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                     f.write(caption)
                 temp_files.append(caption_tmp_path)
                 args.append(f'-XMP:Description<={caption_tmp_path}')
@@ -1697,7 +1697,7 @@ class ExifToolManager:
             return []
         try:
             fd, tmp_path = tempfile.mkstemp(suffix='.txt', prefix='sp_keywords_')
-            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                 f.write(';;'.join(merged))
             temp_files.append(tmp_path)
             return ['-sep', ';;', f'-XMP-dc:Subject<={tmp_path}']
@@ -1762,7 +1762,7 @@ class ExifToolManager:
         if title is not None:
             try:
                 fd, title_tmp_path = tempfile.mkstemp(suffix='.txt', prefix='sp_title_')
-                with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                     f.write(str(title))
                 temp_files.append(title_tmp_path)
                 args.append(f'-XMP:Title<={title_tmp_path}')
@@ -1773,7 +1773,7 @@ class ExifToolManager:
         if caption is not None:
             try:
                 fd, caption_tmp_path = tempfile.mkstemp(suffix='.txt', prefix='sp_caption_')
-                with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                     f.write(caption)
                 temp_files.append(caption_tmp_path)
                 args.append(f'-XMP:Description<={caption_tmp_path}')
@@ -2381,7 +2381,7 @@ class ExifToolManager:
                 else:
                     text = str(value)
                 fd, tmp_path = tempfile.mkstemp(suffix='.txt', prefix='sp_tag_')
-                with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                     f.write(text)
                 temp_files.append(tmp_path)
                 args.append(f'-{tag_name}<={tmp_path}')
@@ -2653,7 +2653,7 @@ class ExifToolManager:
             if item.get('title') is not None:
                 try:
                     fd, tmp_path = tempfile.mkstemp(suffix='.txt', prefix='sp_title_')
-                    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                    with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                         f.write(item['title'])
                     caption_temp_files.append(tmp_path)
                     args_list.append(f'-XMP:Title<={tmp_path}')
@@ -2666,7 +2666,7 @@ class ExifToolManager:
             if caption is not None:
                 try:
                     fd, tmp_path = tempfile.mkstemp(suffix='.txt', prefix='sp_caption_')
-                    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                    with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                         f.write(caption)
                     caption_temp_files.append(tmp_path)
                     args_list.append(f'-XMP:Description<={tmp_path}')

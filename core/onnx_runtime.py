@@ -30,6 +30,7 @@ the default is CPUAndGPU. Set SUPERPICKY_BACKEND=torch to force the legacy PyTor
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import sys
@@ -321,6 +322,8 @@ def _short_error(exc: BaseException) -> str:
 # Windows on 2026-12-17), so one run-time error moves every model off that accelerator for the process.
 _FAILED_PROVIDERS: set = set()
 _FAILED_LOCK = threading.Lock()
+# 所有 DirectML 会话共用的推理锁 / Run lock shared by every DirectML session.
+_DML_RUN_LOCK = threading.Lock()
 
 
 def _mark_provider_failed(provider: str, component: str, reason: str) -> None:
@@ -473,9 +476,12 @@ class SerializedSession:
         self.provider = provider
         self._source = source
         self._component = component
-        # 只有 DirectML 需要锁 / Only DirectML needs the lock.
+        # 只有 DirectML 需要锁；所有 DML 会话共用一把锁：不同模型在不同线程同时往同一块显卡
+        # 提交任务会让 DmlCommandRecorder 报 80004005（2026-12-17 RTX 4090 Laptop 复现）。
+        # Only DirectML needs the lock, and every DML session shares one: different models
+        # submitting to the same GPU from different threads fail in DmlCommandRecorder (80004005).
         self._run_lock: Optional[threading.Lock] = (
-            threading.Lock() if provider == "DmlExecutionProvider" else None
+            _DML_RUN_LOCK if provider == "DmlExecutionProvider" else None
         )
         # 换 CPU 时防止两个线程同时重建 / Guards the one-time CPU rebuild.
         self._swap_lock = threading.Lock()
@@ -644,10 +650,15 @@ def create_session(model_path: str, component: str, warmup_input: Optional[np.nd
     fallback_reason: Optional[str] = "retry after accelerator inference error" if cpu_only else None
     if accel:
         providers = accel + ["CPUExecutionProvider"]
+        requested_name = accel[0] if isinstance(accel[0], str) else accel[0][0]
+        # DirectML 建会话和预热也要与其他模型的推理串行（懒加载的 Keypoint 常在别的模型推理时建会话）
+        # DirectML session creation and warm-up must also be serialized with other models' runs.
+        create_lock = _DML_RUN_LOCK if requested_name == "DmlExecutionProvider" else contextlib.nullcontext()
         try:
-            sess = ort.InferenceSession(source, sess_options=_session_options(providers), providers=providers)
-            if warmup_input is not None:
-                sess.run(None, {sess.get_inputs()[0].name: warmup_input})
+            with create_lock:
+                sess = ort.InferenceSession(source, sess_options=_session_options(providers), providers=providers)
+                if warmup_input is not None:
+                    sess.run(None, {sess.get_inputs()[0].name: warmup_input})
             active = sess.get_providers()[0]
             print(f"[{component}] ONNX Runtime 后端 / provider: {active}")
             requested = accel[0] if isinstance(accel[0], str) else accel[0][0]

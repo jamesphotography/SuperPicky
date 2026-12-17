@@ -270,6 +270,7 @@ def recognize_bird():
         }
     }
     """
+    temp_file = None
     try:
         data = request.get_json()
 
@@ -302,6 +303,9 @@ def recognize_bird():
 
                 # 创建临时文件用于 EXIF 读取
                 temp_file = tempfile.NamedTemporaryFile(delete=False, suffix='.jpg')
+                # 先关句柄：Windows 不能删除仍打开的文件，否则临时图每次请求都残留在 Temp 里
+                # Close the handle first: Windows cannot delete an open file, so the temp image leaked per request
+                temp_file.close()
                 image.save(temp_file.name, 'JPEG')
                 image_path = temp_file.name
             except Exception as e:
@@ -352,13 +356,6 @@ def recognize_bird():
                 print(t("server.log_no_result"))
         else:
             print(t("server.log_fail", error=result.get('error', 'Unknown')))
-
-        # 清理临时文件
-        if temp_file:
-            try:
-                os.unlink(temp_file.name)
-            except:
-                pass
 
         if not result['success']:
             return jsonify({
@@ -479,6 +476,13 @@ def recognize_bird():
             'success': False,
             'error': str(e),
         }), 500
+    finally:
+        # 清理临时文件（识别出错时也清理）/ Remove the temp image, also when identification raised
+        if temp_file is not None:
+            try:
+                os.unlink(temp_file.name)
+            except OSError:
+                pass
 
 
 @app.route('/exif/write-title', methods=['POST'])
