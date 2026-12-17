@@ -212,10 +212,10 @@ def load_required_models() -> list[dict[str, str]]:
     # list must exclude them too, or ensure_models() will always see them as
     # "missing" and fail the build.
     fallback = [
-        {"filename": "birdtrace_fastvit_ma36_10k.onnx", "dest_dir": "models"},
-        {"filename": "superFlier_efficientnet.onnx", "dest_dir": "models"},
-        {"filename": "cub200_keypoint_resnet50_slim.onnx", "dest_dir": "models"},
-        {"filename": "cfanet_iaa_ava_res50.onnx", "dest_dir": "models"},
+        {"filename": "birdtrace_fastvit_ma36_10k_fp16w.onnx", "dest_dir": "models"},
+        {"filename": "superFlier_efficientnet_fp16w.onnx", "dest_dir": "models"},
+        {"filename": "cub200_keypoint_resnet50_slim_fp16w.onnx", "dest_dir": "models"},
+        {"filename": "cfanet_iaa_ava_res50_fp16w.onnx", "dest_dir": "models"},
         {"filename": "yolo11l-seg.onnx", "dest_dir": "models"},
     ]
 

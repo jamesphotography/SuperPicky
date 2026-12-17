@@ -18,9 +18,9 @@ from PIL import Image
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KP_PTH = os.path.join(REPO, "models", "cub200_keypoint_resnet50_slim.pth")
-KP_ONNX = os.path.join(REPO, "models", "cub200_keypoint_resnet50_slim.onnx")
+KP_ONNX = os.path.join(REPO, "models", "cub200_keypoint_resnet50_slim_fp16w.onnx")
 FL_PTH = os.path.join(REPO, "models", "superFlier_efficientnet.pth")
-FL_ONNX = os.path.join(REPO, "models", "superFlier_efficientnet.onnx")
+FL_ONNX = os.path.join(REPO, "models", "superFlier_efficientnet_fp16w.onnx")
 
 
 def test_modules_import_without_torch():
@@ -48,12 +48,13 @@ def test_preprocessing_matches_torchvision(size, wh):
 
 
 def test_onnx_path_is_sibling_of_weights(tmp_path):
-    """ONNX 文件与权重同目录同名 / The .onnx sits next to the weights with the same stem."""
+    """ONNX 文件与权重同目录，名为 <权重名>_fp16w.onnx（权重 FP16 存储）/
+    The .onnx sits next to the weights, named <weights stem>_fp16w.onnx (FP16-stored weights)."""
     from core.flight_detector import FlightDetector
     from core.keypoint_detector import KeypointDetector
 
-    assert KeypointDetector(str(tmp_path / "k.pth")).onnx_path == str(tmp_path / "k.onnx")
-    assert FlightDetector(str(tmp_path / "f.pth")).onnx_path == tmp_path / "f.onnx"
+    assert KeypointDetector(str(tmp_path / "k.pth")).onnx_path == str(tmp_path / "k_fp16w.onnx")
+    assert FlightDetector(str(tmp_path / "f.pth")).onnx_path == tmp_path / "f_fp16w.onnx"
 
 
 def test_missing_both_files_raises(tmp_path, monkeypatch):

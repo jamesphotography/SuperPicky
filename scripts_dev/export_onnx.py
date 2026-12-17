@@ -16,11 +16,20 @@ Export SuperPicky's PyTorch models to ONNX (SuperPicky 5 line 1; a dev tool, not
    超过容差就不写文件。
 4. 写入元数据 CACHE_KEY = 模型名（只留字母数字）+ 内容 SHA-256 前 32 位：CoreML 编译缓存靠它识别模型，
    模型内容一变缓存就失效（ORT 默认按路径认缓存，换内容不换路径会静默用旧结果）。
+5. BirdTrace、鸟眼、飞鸟、TOPIQ 四个模型的权重以 FP16 存储、FP32 计算（文件名带 `_fp16w`，体积约减半）：
+   每个权重存成 FP16，后面接一个 Cast 转回 FP32，ORT 建会话时把它常量折叠掉，推理仍全程 FP32。
+   转换后的模型再与 PyTorch 比对一次（容差比 FP32 宽，按下游门槛定），不过就不写文件。
+   YOLO 不转：2026-12-17 A/B（200 + 1000 张 NEF）显示 YOLO 的框 / 掩码微变会被下游锐度、识鸟裁图放大
+   （锐度最大差 35、识鸟置信度差 9.8 个百分点），另外四个几乎没有影响（1000 张星级只有 2 张平手互换）。
 
 Export rules (all models): static input shapes (batch 1); fuse/reparameterise before export (the
 official unfused BirdTrace ONNX runs 6x slower on CoreML); build from the same weights and the same
 model-building code as the app, compare against PyTorch and refuse to write on mismatch; embed a
-content-hash CACHE_KEY so the CoreML compile cache invalidates when the model changes.
+content-hash CACHE_KEY so the CoreML compile cache invalidates when the model changes. BirdTrace,
+keypoint, flight and TOPIQ store their weights as FP16 (`_fp16w` files, about half the size) with a
+Cast back to FP32 that ORT constant-folds, so inference stays FP32; the converted model is checked
+against PyTorch again with a wider tolerance. YOLO stays FP32: a 2026-12-17 A/B showed its small box /
+mask changes get amplified downstream, while the other four barely move.
 """
 from __future__ import annotations
 
@@ -56,12 +65,83 @@ def cache_key_for(model_bytes: bytes, out_path: str) -> str:
     return stem + hashlib.sha256(model_bytes).hexdigest()[:32]
 
 
+# 小于这个元素数的权重（偏置、BN 参数等）保持 FP32：体积可以忽略，还能少引入舍入误差。
+# Weights smaller than this (biases, norm parameters) stay FP32: negligible size, less rounding.
+FP16_MIN_ELEMENTS = 1024
+# FP16 存储版的文件名后缀，与加载代码共用一处定义 / Suffix of the FP16-weight builds, shared with the loaders.
+from core.onnx_runtime import FP16W_SUFFIX  # noqa: E402
+# FP16 存储版与 PyTorch 比对的容差，口径与各模型的 FP32 比对相同（BirdTrace 为 softmax 概率且第一名一致，
+# 鸟眼 / 飞鸟为 0-1 输出，TOPIQ 为 1-10 分）。取 2026-12-17 实测最大差（5.5e-4 / 8.8e-5 / 3.5e-4 / 1.2e-3）
+# 的约 4 倍：能放过正常的权重舍入，拦住转换出错。下游门槛：鸟眼可见度 0.3、飞鸟 0.5、美学显示两位小数。
+# Tolerances of the FP16-weight check, measured the same way as each FP32 check; about 4x the worst
+# difference measured on 2026-12-17, enough for weight rounding but not for a broken conversion.
+FP16_TOLERANCE: Dict[str, float] = {
+    "birdtrace": 2e-3,
+    "keypoint": 4e-4,
+    "flight": 1.5e-3,
+    "topiq": 5e-3,
+}
+
+
+def fp16_weight_storage(proto, min_elements: int = FP16_MIN_ELEMENTS):
+    """
+    把模型里的 FP32 权重改成 FP16 存储、FP32 计算：每个元素数 ≥ min_elements 的 FP32 权重改存 FP16
+    （改名为 `<原名>__fp16`），图的最前面加一个 Cast(to=FLOAT) 节点输出原名，其余节点不用改。
+    ORT 建会话时会把「常量 → Cast」折叠成 FP32 常量，所以推理精度路径与 FP32 模型相同，只多了权重本身的
+    FP16 舍入。已经是 FP16 或其他类型的权重不动，所以重复调用不会再转一次。
+    Store FP32 weights as FP16 while computing in FP32: every FP32 initializer with at least
+    min_elements elements is stored as FP16 (renamed `<name>__fp16`) and a Cast(to=FLOAT) node at the
+    front of the graph restores the original name, so no other node changes. ORT constant-folds the
+    constant-plus-Cast into an FP32 constant, leaving only the FP16 rounding of the weights. Initializers
+    that are not FP32 are left alone, so calling it twice converts nothing the second time.
+
+    参数 / Parameters:
+        proto (onnx.ModelProto): 要转换的模型（原地修改）/ Model to convert (modified in place).
+        min_elements (int): 转换的最小元素数 / Smallest initializer that gets converted.
+
+    返回 / Returns:
+        Tuple[onnx.ModelProto, int]: 同一个模型对象与转换的权重个数 / The same model and how many
+            initializers were converted.
+
+    异常 / Raises:
+        ValueError: 有权重超出 FP16 的表示范围（±65504），转换会变成 inf / A weight beyond the FP16
+            range (±65504), which would become inf.
+    """
+    from onnx import TensorProto, helper, numpy_helper  # noqa: PLC0415
+
+    graph = proto.graph
+    kept, casts = [], []
+    for init in graph.initializer:
+        if init.data_type != TensorProto.FLOAT:
+            kept.append(init)
+            continue
+        weights = numpy_helper.to_array(init)
+        if weights.size < min_elements:
+            kept.append(init)
+            continue
+        if not np.isfinite(weights).all() or float(np.abs(weights).max()) > 65504.0:
+            raise ValueError(f"权重 {init.name} 超出 FP16 范围 / weight {init.name} is outside the FP16 range")
+        stored = numpy_helper.from_array(weights.astype(np.float16), init.name + "__fp16")
+        kept.append(stored)
+        casts.append(helper.make_node("Cast", [stored.name], [init.name], to=TensorProto.FLOAT,
+                                      name=init.name + "__cast_fp32"))
+    del graph.initializer[:]
+    graph.initializer.extend(kept)
+    nodes = list(graph.node)
+    del graph.node[:]
+    graph.node.extend(casts + nodes)
+    return proto, len(casts)
+
+
 def export_and_check(model, example: np.ndarray, out_path: str, input_name: str, output_names: List[str],
                      checks: List[np.ndarray], compare: Callable[[List[np.ndarray], List[np.ndarray]], float],
-                     tolerance: float, postprocess: Optional[Callable] = None) -> None:
+                     tolerance: float, postprocess: Optional[Callable] = None,
+                     fp16_tolerance: Optional[float] = None) -> None:
     """
-    导出 → 与 PyTorch 比对 → 写 CACHE_KEY → 原子写入目标路径。比对不过就报错退出，不写文件。
-    Export, compare with PyTorch, embed CACHE_KEY, then write atomically; abort without writing on mismatch.
+    导出 → 与 PyTorch 比对 → （可选）权重改 FP16 存储后再比对一次 → 写 CACHE_KEY → 原子写入目标路径。
+    任何一次比对不过就报错退出，不写文件。
+    Export, compare with PyTorch, optionally store the weights as FP16 and compare again, embed CACHE_KEY,
+    then write atomically; abort without writing on any mismatch.
 
     参数 / Parameters:
         model: eval 模式的 torch 模型 / torch model in eval mode.
@@ -75,6 +155,9 @@ def export_and_check(model, example: np.ndarray, out_path: str, input_name: str,
         postprocess (Optional[Callable]): 导出后、比对前对 onnx.ModelProto 的修补（如 TOPIQ 补 pads）；
             比对的就是修补后的模型 / Patch applied to the ModelProto after export and before the check,
             so the patched model is what gets compared.
+        fp16_tolerance (Optional[float]): 给了就把权重改成 FP16 存储（fp16_weight_storage）再与 PyTorch
+            比对一次，用这个容差；不给就输出 FP32 模型 / When given, store the weights as FP16 and compare
+            with PyTorch again under this tolerance; when None, write the FP32 model.
 
     异常 / Raises:
         SystemExit: 比对超出容差 / Difference above tolerance.
@@ -82,6 +165,18 @@ def export_and_check(model, example: np.ndarray, out_path: str, input_name: str,
     import onnx  # noqa: PLC0415
     import onnxruntime as ort  # noqa: PLC0415
     import torch  # noqa: PLC0415
+
+    def _worst_diff(path: str) -> float:
+        """该 ONNX 文件在全部比对输入上与 PyTorch 的最大差 / Worst difference from PyTorch over the checks."""
+        sess = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+        worst = 0.0
+        with torch.no_grad():
+            for x in checks:
+                ref = model(torch.from_numpy(x))
+                refs = [r.numpy() for r in ref] if isinstance(ref, (tuple, list)) else [ref.numpy()]
+                got = sess.run(None, {input_name: x})
+                worst = max(worst, compare(refs, got))
+        return worst
 
     with tempfile.TemporaryDirectory() as tmp:
         raw = os.path.join(tmp, "raw.onnx")
@@ -93,17 +188,22 @@ def export_and_check(model, example: np.ndarray, out_path: str, input_name: str,
             onnx.save_model(proto, raw)
         onnx.checker.check_model(proto)
 
-        sess = ort.InferenceSession(raw, providers=["CPUExecutionProvider"])
-        worst = 0.0
-        with torch.no_grad():
-            for x in checks:
-                ref = model(torch.from_numpy(x))
-                refs = [r.numpy() for r in ref] if isinstance(ref, (tuple, list)) else [ref.numpy()]
-                got = sess.run(None, {input_name: x})
-                worst = max(worst, compare(refs, got))
+        worst = _worst_diff(raw)
         print(f"PyTorch vs ONNX(CPU) 最大差 / max diff: {worst:.3e}（容差 / tolerance {tolerance:.1e}）")
         if worst > tolerance:
             raise SystemExit("差值超出容差，未写文件 / difference above tolerance, nothing written")
+
+        if fp16_tolerance is not None:
+            proto, converted = fp16_weight_storage(proto)
+            onnx.checker.check_model(proto)
+            raw16 = os.path.join(tmp, "fp16w.onnx")
+            onnx.save_model(proto, raw16)
+            worst16 = _worst_diff(raw16)
+            print(f"FP16 存储（{converted} 个权重）vs PyTorch 最大差 / FP16-weight max diff: {worst16:.3e}"
+                  f"（容差 / tolerance {fp16_tolerance:.1e}）")
+            if worst16 > fp16_tolerance:
+                raise SystemExit("FP16 存储后差值超出容差，未写文件 / FP16-weight difference above tolerance, "
+                                 "nothing written")
 
         _write_with_cache_key(proto, out_path)
 
@@ -165,7 +265,8 @@ def export_birdtrace(out_path: str) -> None:
             return float("inf")
         return float(np.abs(_softmax(ref) - _softmax(got)).max())
 
-    export_and_check(model, checks[0], out_path, "input", ["logits"], checks, compare, 1e-4)
+    export_and_check(model, checks[0], out_path, "input", ["logits"], checks, compare, 1e-4,
+                     fp16_tolerance=FP16_TOLERANCE["birdtrace"])
 
 
 def _max_abs_diff(refs: List[np.ndarray], gots: List[np.ndarray]) -> float:
@@ -200,7 +301,8 @@ def export_keypoint(out_path: str) -> None:
 
     model = build_torch_model(KeypointDetector._get_default_model_path())
     checks = _image_like_checks((1, 3, KeypointDetector.IMG_SIZE, KeypointDetector.IMG_SIZE))
-    export_and_check(model, checks[0], out_path, "input", ["coords", "vis"], checks, _max_abs_diff, 1e-4)
+    export_and_check(model, checks[0], out_path, "input", ["coords", "vis"], checks, _max_abs_diff, 1e-4,
+                     fp16_tolerance=FP16_TOLERANCE["keypoint"])
 
 
 def export_flight(out_path: str) -> None:
@@ -217,7 +319,8 @@ def export_flight(out_path: str) -> None:
 
     model = build_torch_model(str(FlightDetector().model_path))
     checks = _image_like_checks((1, 3, FlightDetector.IMAGE_SIZE, FlightDetector.IMAGE_SIZE))
-    export_and_check(model, checks[0], out_path, "input", ["prob"], checks, _max_abs_diff, 1e-4)
+    export_and_check(model, checks[0], out_path, "input", ["prob"], checks, _max_abs_diff, 1e-4,
+                     fp16_tolerance=FP16_TOLERANCE["flight"])
 
 
 def _explicit_avgpool_pads(proto):
@@ -275,7 +378,7 @@ def export_topiq(out_path: str) -> None:
     rng = np.random.default_rng(0)
     checks = [rng.random((1, 3, 384, 384), dtype=np.float32) for _ in range(5)]
     export_and_check(model, checks[0], out_path, "input", ["mos"], checks, _max_abs_diff, 1e-3,
-                     postprocess=_explicit_avgpool_pads)
+                     postprocess=_explicit_avgpool_pads, fp16_tolerance=FP16_TOLERANCE["topiq"])
 
 
 def export_yolo(out_path: str) -> None:
@@ -337,10 +440,10 @@ def export_yolo(out_path: str) -> None:
 
 # 子命令 → (导出函数, 默认输出文件名) / Subcommand to (export function, default output file).
 EXPORTERS: Dict[str, Tuple[Callable[[str], None], str]] = {
-    "birdtrace": (export_birdtrace, "birdtrace_fastvit_ma36_10k.onnx"),
-    "keypoint": (export_keypoint, "cub200_keypoint_resnet50_slim.onnx"),
-    "flight": (export_flight, "superFlier_efficientnet.onnx"),
-    "topiq": (export_topiq, "cfanet_iaa_ava_res50.onnx"),
+    "birdtrace": (export_birdtrace, "birdtrace_fastvit_ma36_10k" + FP16W_SUFFIX + ".onnx"),
+    "keypoint": (export_keypoint, "cub200_keypoint_resnet50_slim" + FP16W_SUFFIX + ".onnx"),
+    "flight": (export_flight, "superFlier_efficientnet" + FP16W_SUFFIX + ".onnx"),
+    "topiq": (export_topiq, "cfanet_iaa_ava_res50" + FP16W_SUFFIX + ".onnx"),
     "yolo": (export_yolo, "yolo11l-seg.onnx"),
 }
 

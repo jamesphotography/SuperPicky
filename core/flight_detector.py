@@ -7,11 +7,11 @@ Flight Detector module.
 使用 EfficientNet-B3 模型检测鸟类是否处于飞行。
 Uses an EfficientNet-B3 model to determine whether a bird is in flight.
 
-SuperPicky 5：权重旁边有同名 .onnx（scripts_dev/export_onnx.py flight 导出）且 onnxruntime 可用时走
-ONNX Runtime（core.onnx_runtime），否则仍走 PyTorch；SUPERPICKY_BACKEND=torch 强制旧路径。torch 只在走
-PyTorch 路径时才导入。两条路径都是 FP32，预处理共用（与原 torchvision 变换逐位一致）。
+SuperPicky 5：权重旁边有 `<权重名>_fp16w.onnx`（scripts_dev/export_onnx.py flight 导出，权重 FP16 存储、FP32 计算）
+且 onnxruntime 可用时走 ONNX Runtime（core.onnx_runtime），否则仍走 PyTorch；SUPERPICKY_BACKEND=torch 强制旧路径。
+torch 只在走 PyTorch 路径时才导入。两条路径都是 FP32 计算，预处理共用（与原 torchvision 变换逐位一致）。
 
-SuperPicky 5: with an .onnx next to the weights and onnxruntime usable, inference runs on ONNX Runtime;
+SuperPicky 5: with `<weights>_fp16w.onnx` (FP16-stored weights, FP32 compute) next to the weights and onnxruntime usable, inference runs on ONNX Runtime;
 otherwise PyTorch (SUPERPICKY_BACKEND=torch forces it). torch is imported only on the PyTorch path. Both
 paths are FP32 and share preprocessing (bit-identical to the former torchvision transform).
 """
@@ -85,12 +85,16 @@ class FlightDetector:
     @property
     def onnx_path(self) -> Path:
         """
-        与权重同目录、同名的 .onnx / The .onnx next to the weights, same stem.
+        与权重同目录的 ONNX 模型：文件名 = 权重文件名 + FP16W_SUFFIX + .onnx（权重 FP16 存储、FP32 计算）。
+        The ONNX model next to the weights: weight stem + FP16W_SUFFIX + .onnx (FP16-stored, FP32 compute).
 
         返回 / Returns:
             Path
         """
-        return Path(self.model_path).with_suffix(".onnx")
+        from core.onnx_runtime import FP16W_SUFFIX  # noqa: PLC0415
+
+        weights = Path(self.model_path)
+        return weights.with_name(weights.stem + FP16W_SUFFIX + ".onnx")
 
     def load_model(self) -> None:
         """

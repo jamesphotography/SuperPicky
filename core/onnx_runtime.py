@@ -59,6 +59,15 @@ DML_DISABLE_ENV = "SUPERPICKY_DML_DISABLE"
 # 模型元数据里的缓存键名（ORT 文档约定）/ Metadata key ORT reads for the cache hash.
 CACHE_KEY_NAME = "CACHE_KEY"
 
+# 权重以 FP16 存储、FP32 计算的模型文件名后缀（scripts_dev/export_onnx.py 第 5 条）。BirdTrace、鸟眼、飞鸟、
+# TOPIQ 用这种文件（体积约减半），YOLO 仍是 FP32。换了文件名而不是覆盖同名文件，是因为下载清单按文件名
+# 从 HF main 取并校验 sha256：覆盖同名文件会让已发布版本（如 4.7.0-rc2）的 tag 无法重新打包。
+# File-name suffix of models whose weights are stored as FP16 and computed in FP32 (export_onnx.py rule 5):
+# BirdTrace, keypoint, flight and TOPIQ; YOLO stays FP32. New names instead of overwriting, because the
+# download manifest fetches by name from HF main with a sha256 check, so overwriting would break rebuilds
+# of released tags such as 4.7.0-rc2.
+FP16W_SUFFIX = "_fp16w"
+
 ProviderSpec = Union[str, Tuple[str, Dict[str, str]]]
 
 # ImageNet 均值方差（鸟眼、飞鸟、BirdTrace 都用这一组）/ ImageNet statistics shared by the models.
@@ -206,7 +215,11 @@ def read_cache_key(model_path: str) -> Optional[str]:
 def _prepare_cache_dir(model_path: str, key: str) -> Path:
     """
     该模型的缓存目录：<根>/<模型文件名>/<键>；同一模型其他键的旧缓存一并删掉（模型更新后不再堆积）。
-    The model's cache dir <root>/<model file stem>/<key>; stale dirs of other keys are removed.
+    文件名带 FP16W_SUFFIX 时，换名前那份 FP32 模型的整个缓存目录（<根>/<去掉后缀的文件名>）也删掉：
+    它不会再被用到，留着每个模型要占几百 MB（4.7.0 的五个模型编译缓存合计约 1.7 GB）。
+    The model's cache dir <root>/<model file stem>/<key>; stale dirs of other keys are removed. For a
+    FP16W_SUFFIX file the whole cache of the FP32 model it replaced (<root>/<stem without the suffix>)
+    is removed too: it is never used again and holds hundreds of MB per model.
 
     参数 / Parameters:
         model_path (str): .onnx 路径 / Model path.
@@ -215,9 +228,14 @@ def _prepare_cache_dir(model_path: str, key: str) -> Path:
     返回 / Returns:
         Path
     """
-    model_dir = coreml_cache_root() / Path(model_path).stem
+    stem = Path(model_path).stem
+    model_dir = coreml_cache_root() / stem
     target = model_dir / key
     with _cache_lock:
+        if stem.endswith(FP16W_SUFFIX) and len(stem) > len(FP16W_SUFFIX):
+            retired = coreml_cache_root() / stem[: -len(FP16W_SUFFIX)]
+            if retired.is_dir() and not retired.is_symlink():
+                shutil.rmtree(retired, ignore_errors=True)
         if model_dir.is_dir():
             for entry in model_dir.iterdir():
                 if entry.name != key:

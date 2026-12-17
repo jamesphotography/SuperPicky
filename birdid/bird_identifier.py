@@ -176,7 +176,7 @@ YOLO_MODEL_PATH = get_project_path("models/yolo11l-seg.pt")
 BIRDTRACE_WEIGHTS_PATH = get_project_path("models/birdtrace_fastvit_ma36_10k.safetensors")
 # SuperPicky 5：有这个文件且 onnxruntime 可用就走 ONNX（见 birdid.birdtrace_classifier.use_onnx）
 # SuperPicky 5: used instead of the safetensors when present and onnxruntime is usable.
-BIRDTRACE_ONNX_PATH = get_project_path("models/birdtrace_fastvit_ma36_10k.onnx")
+BIRDTRACE_ONNX_PATH = get_project_path("models/birdtrace_fastvit_ma36_10k_fp16w.onnx")
 
 
 def _yolo_available() -> bool:

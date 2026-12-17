@@ -39,9 +39,10 @@ def get_topiq_weight_path():
     )
 
 
-# SuperPicky 5：TOPIQ 的 ONNX 版（scripts_dev/export_onnx.py topiq 导出，FP32）
-# SuperPicky 5: the ONNX build of TOPIQ (exported by scripts_dev/export_onnx.py topiq, FP32).
-TOPIQ_ONNX_NAME = "cfanet_iaa_ava_res50.onnx"
+# SuperPicky 5：TOPIQ 的 ONNX 版（scripts_dev/export_onnx.py topiq 导出；权重 FP16 存储、FP32 计算，
+# 见 core.onnx_runtime.FP16W_SUFFIX）
+# SuperPicky 5: the ONNX build of TOPIQ (export_onnx.py topiq; FP16-stored weights, FP32 compute).
+TOPIQ_ONNX_NAME = "cfanet_iaa_ava_res50_fp16w.onnx"
 
 
 def get_topiq_onnx_path():

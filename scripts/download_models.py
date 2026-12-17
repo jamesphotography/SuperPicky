@@ -167,6 +167,11 @@ class DownloadSegment:
 # Since SuperPicky 5 all five models run on ONNX Runtime, so only the .onnx files are fetched
 # (exported by scripts_dev/export_onnx.py from the original torch weights, CACHE_KEY in metadata).
 # Same-named files from the early ONNX test in the HF repo differ and are rejected by sha256.
+# 2026-12-17 起 BirdTrace、鸟眼、飞鸟、TOPIQ 改用权重 FP16 存储、FP32 计算的 `*_fp16w.onnx`（体积约减半，
+# 1000 张 NEF A/B 星级只有 2 张平手互换，见 scripts_dev/export_onnx.py 第 5 条）；YOLO 仍是 FP32。
+# HF 上旧的 FP32 同名文件保留不动：已发布版本（如 4.7.0-rc2）的 tag 重新打包还要用它们。
+# Since 2026-12-17 BirdTrace, keypoint, flight and TOPIQ ship as `*_fp16w.onnx` (FP16-stored weights,
+# FP32 compute, about half the size); YOLO stays FP32. The old FP32 files stay on HF for released tags.
 MODELS_TO_DOWNLOAD = [
     {
         # BirdTrace FastViT-MA36（作者 Warden，CC BY-NC 4.0）的 ONNX 导出；原权重来自
@@ -175,47 +180,47 @@ MODELS_TO_DOWNLOAD = [
         "resource_id": "birdtrace_model",
         "category": "Classification",
         "repo_id": "jamesphotography/SuperPicky-models",
-        "filename": "birdtrace_fastvit_ma36_10k.onnx",
+        "filename": "birdtrace_fastvit_ma36_10k_fp16w.onnx",
         "dest_dir": "models",
         "packaged_dest_dir": "models",
         "feature_tags": ["core_detection", "birdid"],
         "required": True,
-        "sha256": "d874271f25668b8cc0e45c6bfaab2794a687924555520ab8d648c0eb30699d0f",
+        "sha256": "86ebdcefd7e831bcf9bda0687f1d976d17cfb8190acea248e931ebb23c00791f",
     },
     {
         "resource_id": "flight_model",
         "category": "Flight Detection",
         "repo_id": "jamesphotography/SuperPicky-models",
-        "filename": "superFlier_efficientnet.onnx",
+        "filename": "superFlier_efficientnet_fp16w.onnx",
         "dest_dir": "models",
         "packaged_dest_dir": "models",
         "feature_tags": ["flight"],
         "required": False,
-        "sha256": "d531078037e88ac0ca569400d4693906752f6858ffe57356e520f27950fa469b",
+        "sha256": "b000de6f17bf832cea3ecfd5b5d287b3dafd07cedf628e0f281a51554be5f786",
     },
     {
         "resource_id": "keypoint_model",
         "category": "Keypoint Detection",
         "repo_id": "jamesphotography/SuperPicky-models",
-        "filename": "cub200_keypoint_resnet50_slim.onnx",
+        "filename": "cub200_keypoint_resnet50_slim_fp16w.onnx",
         "dest_dir": "models",
         "packaged_dest_dir": "models",
         "feature_tags": ["keypoint"],
         "required": False,
-        "sha256": "770a74675f56ffa06cffbbaa1f10fa5c2a1a73a132f30d430dacacb121f515a0",
+        "sha256": "712c06457c35d88fc8d22e2a80a71460cdfdf8a657a4ec51c808b6e155c7b5e9",
     },
     {
-        # TOPIQ 美学（chaofengc/IQA-PyTorch-Weights 的 cfanet_iaa_ava_res50）FP32 ONNX 导出。
-        # TOPIQ aesthetic (cfanet_iaa_ava_res50 from chaofengc/IQA-PyTorch-Weights), FP32 ONNX export.
+        # TOPIQ 美学（chaofengc/IQA-PyTorch-Weights 的 cfanet_iaa_ava_res50）的 ONNX 导出，权重 FP16 存储、FP32 计算。
+        # TOPIQ aesthetic (cfanet_iaa_ava_res50 from chaofengc/IQA-PyTorch-Weights), FP16-stored weights, FP32 compute.
         "resource_id": "quality_model",
         "category": "Quality Assessment",
         "repo_id": "jamesphotography/SuperPicky-models",
-        "filename": "cfanet_iaa_ava_res50.onnx",
+        "filename": "cfanet_iaa_ava_res50_fp16w.onnx",
         "dest_dir": "models",
         "packaged_dest_dir": "models",
         "feature_tags": ["quality"],
         "required": False,
-        "sha256": "897c09bd9d113f42db6eb9e31983606bede26e2aea9f15025aceaa6df393d67f",
+        "sha256": "04192ff03c48eb58fb5ef79475d3c35cdf79378ac093df6304103879600267cb",
     },
     {
         # Ultralytics YOLO11l-seg 的 ONNX 导出（动态输入尺寸，运行时按尺寸固化）。

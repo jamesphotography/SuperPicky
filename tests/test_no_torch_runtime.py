@@ -19,8 +19,8 @@ import pytest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODELS = os.path.join(REPO, "models")
-ONNX_FILES = ("yolo11l-seg.onnx", "cub200_keypoint_resnet50_slim.onnx", "superFlier_efficientnet.onnx",
-              "cfanet_iaa_ava_res50.onnx", "birdtrace_fastvit_ma36_10k.onnx")
+ONNX_FILES = ("yolo11l-seg.onnx", "cub200_keypoint_resnet50_slim_fp16w.onnx", "superFlier_efficientnet_fp16w.onnx",
+              "cfanet_iaa_ava_res50_fp16w.onnx", "birdtrace_fastvit_ma36_10k_fp16w.onnx")
 
 # 子进程开头：装上导入拦截器 / Subprocess prelude installing the import blocker.
 _BLOCKER = r'''

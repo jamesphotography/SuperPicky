@@ -2,13 +2,14 @@
 关键点检测器模块
 使用 CUB-200 训练的 ResNet50 模型检测鸟类关键点（左眼、右眼、喙）
 
-SuperPicky 5：模型文件旁边有同名 .onnx（scripts_dev/export_onnx.py keypoint 导出）且 onnxruntime 可用时，
+SuperPicky 5：模型文件旁边有 `<权重名>_fp16w.onnx`（scripts_dev/export_onnx.py keypoint 导出，权重 FP16 存储、FP32 计算）
+且 onnxruntime 可用时，
 走 ONNX Runtime（core.onnx_runtime），否则仍走 PyTorch；SUPERPICKY_BACKEND=torch 强制旧路径。
 torch 只在走 PyTorch 路径时才导入，ONNX 路径不需要装 torch。
 注意：PyTorch 路径在 MPS/CUDA 上用半精度（FP16），ONNX 路径一律 FP32，两者结果有细微差别。
 
-Keypoint detector (CUB-200 ResNet-50: left eye, right eye, beak). SuperPicky 5: when an .onnx sits next
-to the weights and onnxruntime is usable, inference runs on ONNX Runtime; otherwise PyTorch.
+Keypoint detector (CUB-200 ResNet-50: left eye, right eye, beak). SuperPicky 5: when `<weights>_fp16w.onnx`
+(FP16-stored weights, FP32 compute) sits next to the weights and onnxruntime is usable, inference runs on ONNX Runtime; otherwise PyTorch.
 SUPERPICKY_BACKEND=torch forces the old path. torch is imported only on the PyTorch path. Note the
 PyTorch path runs FP16 on MPS/CUDA while ONNX is always FP32, so results differ slightly.
 """
@@ -171,12 +172,16 @@ class KeypointDetector:
     @property
     def onnx_path(self) -> str:
         """
-        与权重同目录、同名的 .onnx / The .onnx next to the weights, same stem.
+        与权重同目录的 ONNX 模型：文件名 = 权重文件名 + FP16W_SUFFIX + .onnx（权重 FP16 存储、FP32 计算）。
+        The ONNX model next to the weights: weight stem + FP16W_SUFFIX + .onnx (FP16-stored, FP32 compute).
 
         返回 / Returns:
             str
         """
-        return str(Path(self.model_path).with_suffix(".onnx"))
+        from core.onnx_runtime import FP16W_SUFFIX  # noqa: PLC0415
+
+        weights = Path(self.model_path)
+        return str(weights.with_name(weights.stem + FP16W_SUFFIX + ".onnx"))
 
     def load_model(self):
         """

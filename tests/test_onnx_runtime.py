@@ -86,6 +86,21 @@ def test_cache_dir_removes_stale_keys(tmp_path, monkeypatch):
     assert (root / "other" / "keep").exists()
 
 
+def test_fp16w_model_retires_fp32_cache(tmp_path, monkeypatch):
+    """`<名>_fp16w.onnx` 建缓存时，换名前那份 FP32 模型 `<名>` 的整个缓存目录被删掉（不再用到），
+    其他模型（包括名字只是前缀相同的）不受影响 /
+    Building the cache of `<name>_fp16w.onnx` removes the whole cache of the retired FP32 `<name>`,
+    leaving other models (including ones that merely share a prefix) alone."""
+    root = tmp_path / "cache"
+    monkeypatch.setattr(orx, "coreml_cache_root", lambda: root)
+    (root / "m" / "fp32key").mkdir(parents=True)
+    (root / "m2" / "keep").mkdir(parents=True)
+    target = orx._prepare_cache_dir(str(tmp_path / ("m" + orx.FP16W_SUFFIX + ".onnx")), "k16")
+    assert target == root / ("m" + orx.FP16W_SUFFIX) / "k16" and target.is_dir()
+    assert not (root / "m").exists()
+    assert (root / "m2" / "keep").exists()
+
+
 def test_no_cache_without_key(tmp_path, monkeypatch):
     """没有 CACHE_KEY 的模型不开 CoreML 缓存（防止换内容不换路径时用到旧编译结果）/
     No CACHE_KEY, no CoreML cache (guards against stale compiled models)."""

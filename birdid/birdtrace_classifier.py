@@ -15,12 +15,12 @@ raw logits. Built with timm's fastvit_ma36, loaded from the released safetensors
 timm's checkpoint converter, then reparameterised for inference (same outputs, MPS 35->22 ms per image), on the
 best available device. Softmax probabilities are summed onto species-DB class ids via birdtrace_class_map.json.
 
-SuperPicky 5：models/birdtrace_fastvit_ma36_10k.onnx 存在且 onnxruntime 可用时改走 ONNX Runtime
+SuperPicky 5：models/birdtrace_fastvit_ma36_10k_fp16w.onnx 存在且 onnxruntime 可用时改走 ONNX Runtime
 （BirdTraceOnnxClassifier，后端见 core.onnx_runtime），否则仍走上面的 PyTorch 路径；SUPERPICKY_BACKEND=torch
 强制旧路径，用于逐张对比。ONNX 文件由 scripts_dev/export_onnx.py 从同一份 safetensors 导出（先做推理融合，
 否则 CoreML 要把图切成几十段、慢约 6 倍）。两条路径前处理与输出完全相同。
 
-SuperPicky 5: when models/birdtrace_fastvit_ma36_10k.onnx exists and onnxruntime is usable, inference runs
+SuperPicky 5: when models/birdtrace_fastvit_ma36_10k_fp16w.onnx exists and onnxruntime is usable, inference runs
 on ONNX Runtime (BirdTraceOnnxClassifier, backend in core.onnx_runtime); otherwise the PyTorch path above.
 SUPERPICKY_BACKEND=torch forces the old path for A/B runs. The ONNX file is exported from the same
 safetensors by scripts_dev/export_onnx.py (reparameterised first; unfused, CoreML splits the graph into
@@ -39,7 +39,8 @@ from birdid.class_mapping import aggregate_probs
 BIRDTRACE_INPUT = 384
 BIRDTRACE_ARCH = "fastvit_ma36"
 BIRDTRACE_WEIGHTS_FILE = "birdtrace_fastvit_ma36_10k.safetensors"
-BIRDTRACE_ONNX_FILE = "birdtrace_fastvit_ma36_10k.onnx"
+# 权重 FP16 存储、FP32 计算的版本（core.onnx_runtime.FP16W_SUFFIX）/ FP16-stored weights, FP32 compute.
+BIRDTRACE_ONNX_FILE = "birdtrace_fastvit_ma36_10k_fp16w.onnx"
 BIRDTRACE_CLASS_MAP_FILE = "birdtrace_class_map.json"
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)

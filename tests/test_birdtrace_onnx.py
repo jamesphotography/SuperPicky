@@ -84,8 +84,10 @@ def test_prepare_input_shape_and_normalisation():
 @pytest.mark.skipif(not (os.path.isfile(WEIGHTS) and os.path.isfile(ONNX)),
                     reason="需要 safetensors 与导出的 ONNX / needs safetensors and exported ONNX")
 def test_onnx_matches_torch_on_same_image(monkeypatch):
-    """同一张图：ONNX 与 PyTorch 在鸟种库类别上的概率逐类一致（差 < 1e-4），第一名相同 /
-    Same image: ONNX and PyTorch species-DB probabilities agree within 1e-4 with the same top-1."""
+    """同一张图：ONNX 与 PyTorch 在鸟种库类别上的概率逐类一致（差 < 2e-3，与 scripts_dev/export_onnx.py 的
+    FP16 存储容差相同；权重 FP16 存储，实测约 6e-4），第一名相同 /
+    Same image: ONNX and PyTorch species-DB probabilities agree within 2e-3 (the FP16-weight export
+    tolerance; about 6e-4 measured) with the same top-1."""
     pytest.importorskip("onnxruntime")
     monkeypatch.delenv("SUPERPICKY_BACKEND", raising=False)
     rng = np.random.default_rng(3)
@@ -95,4 +97,4 @@ def test_onnx_matches_torch_on_same_image(monkeypatch):
     onnx_probs = onnx_clf.probs(img, True)
     assert onnx_probs.shape == (NUM_CLASSES,)
     assert int(onnx_probs.argmax()) == int(torch_probs.argmax())
-    assert float(np.abs(onnx_probs - torch_probs).max()) < 1e-4
+    assert float(np.abs(onnx_probs - torch_probs).max()) < 2e-3

@@ -15,7 +15,7 @@ from typing import Tuple, Optional
 import numpy as np
 from PIL import Image
 
-# 使用 TOPIQ 模型。SuperPicky 5：有 models/cfanet_iaa_ava_res50.onnx 且 onnxruntime 可用时走 ONNX Runtime
+# 使用 TOPIQ 模型。SuperPicky 5：有 models/cfanet_iaa_ava_res50_fp16w.onnx 且 onnxruntime 可用时走 ONNX Runtime
 # （FP32），否则走 PyTorch（MPS/CUDA 上 FP16）；SUPERPICKY_BACKEND=torch 强制旧路径。
 # TOPIQ model. SuperPicky 5: ONNX Runtime (FP32) when the .onnx is present and usable, otherwise PyTorch
 # (FP16 on MPS/CUDA); SUPERPICKY_BACKEND=torch forces the old path.
