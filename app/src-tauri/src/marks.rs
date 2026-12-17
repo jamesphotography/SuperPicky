@@ -392,6 +392,11 @@ impl Store {
         if crate::scanner::is_video_path(&path) {
             return Ok(());
         }
+        // The photo was moved or deleted behind our back (e.g. SuperPicky moved it to
+        // another rating folder): writing now would leave an orphan sidecar where it was.
+        if !path.exists() {
+            return Err(format!("{}: file is no longer there (moved or deleted); reload the folder", path.display()));
+        }
         let _w = self.write.lock().unwrap();
         let err = |e: std::io::Error| format!("{}: {e}", path.display());
         if is_jpeg(&path) {
@@ -619,6 +624,23 @@ mod tests {
         assert_eq!(step_orientation(8, 1), 1);
         assert_eq!(step_orientation(1, -1), 8);
         assert_eq!(step_orientation(8, -1), 3);
+    }
+
+    #[test]
+    fn save_never_leaves_an_orphan_sidecar_for_a_moved_photo() {
+        let dir = std::env::temp_dir().join(format!("bv-marks-moved-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("3")).unwrap();
+        let nef = dir.join("3").join("b.NEF");
+        fs::write(&nef, b"raw").unwrap();
+        let s = Store::default();
+        s.set_folder(3, vec![nef.clone()], vec![None]);
+        // Another app moves the photo away (SuperPicky: 3-star folder to 4-star folder).
+        fs::create_dir_all(dir.join("4")).unwrap();
+        fs::rename(&nef, dir.join("4").join("b.NEF")).unwrap();
+        assert!(s.save(3, 0, &mark(4, None, Some("red"))).is_err());
+        assert!(!dir.join("3").join("b.xmp").exists(), "no orphan sidecar");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

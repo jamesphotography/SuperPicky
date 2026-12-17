@@ -1177,7 +1177,9 @@ export default function App() {
         .join("; ");
       setSendError(t("spWriteback.failed", { count: r.failed.length, detail }));
     }
-    if (r.sent > 0) refreshAfterWriteback.current(r.moved > 0);
+    if (r.sent > 0) {
+      void refreshAfterWriteback.current(r.moved > 0).catch((e) => setSendError(String(e)));
+    }
   };
   /** After SuperPicky changed results: re-list if files moved, else re-read report.db only. */
   const refreshAfterWriteback = useRef<(moved: boolean) => Promise<void>>(async () => {});
@@ -1273,7 +1275,8 @@ export default function App() {
           .join("; ");
         setSendError(t("spSpecies.failed", { count: failed.length, detail }));
       }
-      await refreshAfterWriteback.current(out.moved > 0);
+      // The dialog is closed by now: report a failed refresh in the app, not in it.
+      await refreshAfterWriteback.current(out.moved > 0).catch((e) => setSendError(String(e)));
     },
     // entryPath only reads its arguments; refreshAfterWriteback is a ref.
     [speciesDialog, ratingWriteback, t],

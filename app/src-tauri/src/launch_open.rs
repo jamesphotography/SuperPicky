@@ -156,8 +156,11 @@ mod tests {
         std::fs::canonicalize(&d).unwrap()
     }
 
-    fn rand_suffix() -> u128 {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    /// Unique per test in this process: tests run in parallel, and a clock
+    /// reading can repeat, letting one test delete another's folder.
+    fn rand_suffix() -> usize {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
     fn args(list: &[&str]) -> Vec<OsString> {
