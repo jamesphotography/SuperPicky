@@ -1,7 +1,7 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-17（启动时打开指定文件夹 + 单实例，已提交）
+> 最后更新：2026-12-17（改星级 / 改鸟种写回 SuperPicky，已本地提交未推送，待真机实测）
 
 ---
 
@@ -21,7 +21,19 @@ M1（布局、XMP、单张、胶片条、对比、多选、目录树）、M2（�
 
 ---
 
-## 未打星照片显示 SuperPicky 星级（2026-12-17，待 CI 包实测）
+## 改星级 / 改鸟种写回 SuperPicky（2026-12-17，本地提交 3d7c66f / 36b91e9 / 7019802，未推送，待真机实测）
+
+- 起因：SuperPicky 整合阶段 B。在 SuperPicky 选过的目录里，星级不只是 XMP：SuperPicky 还把它记在 report.db、题注首行写「手动改为 N★」，整理过的批次还要把照片（连同边车，连拍组整组）搬进对应星级目录。只有 SuperPicky 能把三者一起做对，所以 Birdsville 调 SuperPicky 新增的命令行写回命令（SuperPicky sp5 4e48fead）。
+- **改星级**：`marks.ts` 的 `setRatingChangeHandler` 收到每次改星（键盘、点星、批量都经 `updateMark`）；`App.tsx` 只把**有 SuperPicky 记录**的照片交给 `spWriteback.ts`：停 0.7 s 后批量发送，同一张以最后一次为准，按星级分组、一次一个调用；发送前先 `flushMarks()`，保证 SuperPicky 搬走的边车里已是新星级。Birdsville 自己照常写 XMP 星级（即时反馈）。SuperPicky 写回时**不碰旗标**（`pick=None`），Birdsville 打的留用 / 排除、色标保留（真机副本 exiftool 读回确认）。
+- **改鸟种**：信息面板 SuperPicky 卡片「改鸟种…」→ `SpeciesEditDialog.tsx`：搜鸟种参考库（`stats_search_species`），或「用 SuperPicky 重新识别」当前照片取候选；可勾「改掉本批次全部该鸟种」（整种合并）。作用范围同星级快捷键（网格=选中项，单张=当前张）。
+- Rust `superpicky_writeback.rs`：按文件上方的 report.db 分组（递归视图可跨多个批次），没有 report.db 的文件不发送；`version --json` 的能力只探测一次并缓存（设置里重新检测或打开 SuperPicky 对话框时清缓存）；SuperPicky 缺失或太旧 → `unsupported`，提示一次，不算错误（XMP 已照常写）。
+- 写回后：有文件被搬 → 保持位置重新列目录（同 Birdsville 自己移动文件）；没搬 → 只重读 report.db。
+- 顺带修：照片已被外部程序搬走时保存标记不再在原处生成孤儿 `.xmp`（报错提示重新加载）；`launch_open` 测试临时目录改用计数器（并行测试偶发互删）。
+- 测试：`spWriteback.test.ts` 7 项、`marks.test.ts` 新 1 项、Rust 写回 8 项 + 1 项 `#[ignore]` 真机端到端（`BV_SP_E2E_PROGRAM/ARGS/FILE`，用源码版 SuperPicky 跑通，0.43 s 一次）、marks 孤儿边车 1 项。cargo test 423 通过、clippy 0 警告、tsc 通过、vitest 204 通过。
+- **未做（待真机实测）**：界面未在真窗口里点过（用户外出，无法授权屏幕操作）。测试方法：设置 → SuperPicky 程序填 `python3`、前置参数填 `<SuperPicky 仓库>/main.py --cli`（打包版 4.7.0 RC2 没有写回命令，会提示升级），在**副本**目录上改星级 / 改鸟种。
+- 已知限制：文件夹刚打开、SuperPicky 数据还没读完时改的星级不会写回（只写 XMP）；退出前 0.7 s 内改的星级可能来不及写回。
+
+## 未打星照片显示 SuperPicky 星级（2026-12-17，CI 包实测通过）
 
 - 起因：SuperPicky 关掉「输出星级」时 XMP 边车没有 `xmp:Rating`，Birdsville 网格全是 0 星，旧浏览器读 report.db 却有星级。用户选方案：文件里**没写**星级时显示 SuperPicky 星级（report.db），写了（含刻意清成 0）以 XMP 为准。
 - `bv-xmp`：`Update.rating` 改 `Option<u8>`，`None` 不写 `xmp:Rating`。`marks.rs`：`Mark.no_rating`（文件无星级；请求里缺省为 false）；保存时 `no_rating` 为真就按**保存那一刻**文件里的星级原样保留（没写的不写、外部程序后写的不删）。前端 `marks.ts`：`getMark` 对 `noRating` 项填 SuperPicky 星级（结果缓存，对象稳定），`setSuperPickyRatings(gen, …)` 由 `App.tsx` 在 SuperPicky 数据加载后调用；只有改星级的操作清 `noRating`；显式 0 星也存进标记表（否则会被当成未打星）。
