@@ -257,8 +257,21 @@ def main() -> None:
     dmg = build_dmg(app, args.out_dir, version, args.identity)
     print(f"[dmg] {dmg} ({dmg.stat().st_size / 1e6:.0f} MB)", flush=True)
     if args.notary_profile:
+        # 第一次公证：DMG 的公证结果覆盖其中 .app 的代码哈希，之后 .app 本身也能装订票据。
+        # 只装订 DMG 时，拖进「应用程序」的 .app 没有票据，离线首次打开会被 Gatekeeper 拦
+        # （syspolicy_check distribution 报 Notary Ticket Missing）。所以给 .app 装订后
+        # 重做 DMG，再公证、装订一次。
+        # First pass: notarizing the DMG covers the app's cdhash, so the .app itself can
+        # then be stapled. A DMG-only staple leaves the dragged-out .app without a ticket
+        # (offline first launch fails; syspolicy_check reports Notary Ticket Missing), so
+        # staple the .app, rebuild the DMG, then notarize and staple again.
         notarize(dmg, args.notary_profile)
-        print("[done] 已公证并装订 / notarized and stapled", flush=True)
+        run(["xcrun", "stapler", "staple", str(app)], "staple app")
+        run(["xcrun", "stapler", "validate", str(app)], "staple app validate")
+        dmg = build_dmg(app, args.out_dir, version, args.identity)
+        notarize(dmg, args.notary_profile)
+        run(["syspolicy_check", "distribution", str(app)], "syspolicy_check")
+        print(f"[done] 已公证并装订（.app 与 DMG）/ notarized and stapled: {dmg}", flush=True)
     else:
         print("[done] 已签名，未公证（未给 --notary-profile）/ signed, not notarized", flush=True)
 
