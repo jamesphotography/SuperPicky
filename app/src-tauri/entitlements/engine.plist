@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  内置选片引擎（PyInstaller 打包的 SuperPickyEngine 可执行文件）的 hardened runtime 权限。
+  权限按可执行文件分别生效：外壳主程序不需要这些，只有引擎需要。
+  取自 4.x 已公证通过的 entitlements.plist 里与 hardened runtime 相关的项；
+  App Sandbox 专用的键（files.user-selected、network.client、device.camera）不用沙盒时无意义，未带。
+
+  Hardened-runtime entitlements for the embedded culling engine (the PyInstaller
+  SuperPickyEngine executable). Entitlements apply per executable: the shell's
+  main binary needs none of these, only the engine does. Taken from the
+  hardened-runtime keys of the notarized 4.x entitlements.plist; App Sandbox-only
+  keys (files.user-selected, network.client, device.camera) mean nothing without
+  the sandbox and are left out.
+-->
+<plist version="1.0">
+<dict>
+    <!-- PyInstaller 解出的 .so/.dylib 是另行签名的，需要关闭库验证 -->
+    <!-- PyInstaller-loaded .so/.dylib files are signed separately: disable library validation -->
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+    <!-- 部分 Python 扩展需要 JIT / 可写可执行内存（onnxruntime、numpy 等） -->
+    <!-- Some Python extensions need JIT / writable-executable memory (onnxruntime, numpy, ...) -->
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+    <!-- PyInstaller bootloader 会设置 DYLD 相关环境变量 -->
+    <!-- The PyInstaller bootloader sets DYLD-related environment variables -->
+    <key>com.apple.security.cs.allow-dyld-environment-variables</key>
+    <true/>
+    <!-- 「照片」App 导入经 Apple Events 完成 -->
+    <!-- Importing into the Photos app goes through Apple Events -->
+    <key>com.apple.security.automation.apple-events</key>
+    <true/>
+</dict>
+</plist>
