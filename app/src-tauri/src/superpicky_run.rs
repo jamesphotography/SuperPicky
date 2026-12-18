@@ -8,7 +8,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -170,71 +170,86 @@ pub struct RunOutcome {
     pub force_killed: bool,
 }
 
-/// Resolves the platform-default SuperPicky executable and prefix arguments.
-pub fn default_config() -> SuperPickyConfig {
+/// Where the bundled engine lives for a given Birdsville executable path.
+/// macOS: <App>.app/Contents/Resources/engine/SuperPickyEngine/SuperPickyEngine
+/// Windows: <exe dir>\engine\SuperPickyEngine\SuperPickyEngine.exe
+/// Other platforms: None.
+pub fn bundled_engine_path(current_exe: &Path) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
-        SuperPickyConfig {
-            program: "/Applications/SuperPicky.app/Contents/MacOS/SuperPicky".into(),
-            prefix_args: vec!["--cli".into()],
-            lang: None,
-        }
+        Some(
+            current_exe
+                .parent()?
+                .parent()?
+                .join("Resources/engine/SuperPickyEngine/SuperPickyEngine"),
+        )
     }
     #[cfg(target_os = "windows")]
     {
-        let mut program = r"C:\Program Files\SuperPicky\SuperPicky.exe".to_string();
-        if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
-            let user_install = std::path::PathBuf::from(local_app)
-                .join("Programs")
-                .join("SuperPicky")
-                .join("SuperPicky.exe");
-            if user_install.is_file() || !Path::new(&program).is_file() {
-                program = user_install.to_string_lossy().into_owned();
-            }
-        }
-        SuperPickyConfig {
-            program,
-            prefix_args: vec!["--cli".into()],
-            lang: None,
-        }
+        Some(
+            current_exe
+                .parent()?
+                .join("engine")
+                .join("SuperPickyEngine")
+                .join("SuperPickyEngine.exe"),
+        )
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        SuperPickyConfig {
-            program: "superpicky".into(),
-            prefix_args: vec!["--cli".into()],
-            lang: None,
-        }
+        let _ = current_exe;
+        None
     }
 }
 
-/// Normalizes a user-provided config (falling back to platform defaults when blank,
-/// and resolving macOS `.app` bundle selections to `Contents/MacOS/SuperPicky`).
-pub fn resolve_config(cfg: Option<SuperPickyConfig>) -> SuperPickyConfig {
-    let mut cfg = match cfg {
-        Some(c) if !c.program.trim().is_empty() => c,
-        other => {
-            // Blank program: platform default, but keep the requested language.
-            let mut d = default_config();
-            d.lang = other.and_then(|c| c.lang);
-            return d;
-        }
-    };
-    cfg.program = cfg.program.trim().to_string();
-    #[cfg(target_os = "macos")]
-    {
-        let p = Path::new(&cfg.program);
-        if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app")) && p.is_dir() {
-            let bin = p.join("Contents/MacOS/SuperPicky");
-            if bin.is_file() {
-                cfg.program = bin.to_string_lossy().into_owned();
-            }
-            if cfg.prefix_args.is_empty() {
-                cfg.prefix_args = vec!["--cli".into()];
-            }
-        }
+/// Pure resolution used by `resolve_config`; every input is passed in so tests need no
+/// global env or real install.
+/// - `override_program` / `override_args`: values of SUPERPICKY_ENGINE / SUPERPICKY_ENGINE_ARGS,
+///   already filtered to None in release builds by the caller.
+/// - `bundled`: result of `bundled_engine_path`.
+/// - `bundled_exists`: whether that file exists.
+pub fn select_engine(
+    override_program: Option<&str>,
+    override_args: Option<&str>,
+    bundled: Option<&Path>,
+    bundled_exists: bool,
+) -> (String, Vec<String>) {
+    if let Some(prog) = override_program.map(str::trim).filter(|s| !s.is_empty()) {
+        let args = override_args
+            .map(|a| a.split_whitespace().map(str::to_string).collect())
+            .unwrap_or_default();
+        return (prog.to_string(), args);
     }
-    cfg
+    let _ = bundled_exists;
+    match bundled {
+        Some(path) => (path.to_string_lossy().into_owned(), Vec::new()),
+        None => (String::new(), Vec::new()),
+    }
+}
+
+/// Resolves the platform-default SuperPicky executable and prefix arguments.
+pub fn default_config() -> SuperPickyConfig {
+    resolve_config(None)
+}
+
+/// Resolves the active SuperPicky engine configuration.
+/// Frontend-provided `program` and `prefix_args` are ignored; only `lang` is preserved.
+pub fn resolve_config(cfg: Option<SuperPickyConfig>) -> SuperPickyConfig {
+    let lang = cfg.and_then(|c| c.lang);
+    let (ovr_prog, ovr_args) = if cfg!(debug_assertions) {
+        (
+            std::env::var("SUPERPICKY_ENGINE").ok(),
+            std::env::var("SUPERPICKY_ENGINE_ARGS").ok(),
+        )
+    } else {
+        (None, None)
+    };
+    let bundled = std::env::current_exe()
+        .ok()
+        .and_then(|exe| bundled_engine_path(&exe));
+    let exists = bundled.as_deref().is_some_and(Path::is_file);
+    let (program, prefix_args) =
+        select_engine(ovr_prog.as_deref(), ovr_args.as_deref(), bundled.as_deref(), exists);
+    SuperPickyConfig { program, prefix_args, lang }
 }
 
 /// Checks whether `dir/.superpicky/resume_state.json` contains a resumable checkpoint
@@ -1115,11 +1130,94 @@ exit 0
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn bundled_engine_path_macos() {
+        let exe = Path::new("/X/Birdsville.app/Contents/MacOS/birdsville");
+        assert_eq!(
+            bundled_engine_path(exe),
+            Some(PathBuf::from(
+                "/X/Birdsville.app/Contents/Resources/engine/SuperPickyEngine/SuperPickyEngine"
+            ))
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn bundled_engine_path_windows() {
+        let exe = Path::new(r"C:\App\Birdsville.exe");
+        assert_eq!(
+            bundled_engine_path(exe),
+            Some(PathBuf::from(
+                r"C:\App\engine\SuperPickyEngine\SuperPickyEngine.exe"
+            ))
+        );
+    }
+
+    #[test]
+    fn select_engine_uses_override_and_ignores_blank() {
+        let bundled = Path::new("/App/Contents/Resources/engine/SuperPickyEngine/SuperPickyEngine");
+        assert_eq!(
+            select_engine(Some("  /usr/bin/python3  "), Some("a  b"), Some(bundled), true),
+            ("/usr/bin/python3".to_string(), vec!["a".to_string(), "b".to_string()])
+        );
+        assert_eq!(
+            select_engine(Some("   "), Some("a  b"), Some(bundled), true),
+            (bundled.to_string_lossy().into_owned(), Vec::new())
+        );
+    }
+
+    #[test]
+    fn select_engine_uses_bundled_when_exists() {
+        let bundled = Path::new("/App/Contents/Resources/engine/SuperPickyEngine/SuperPickyEngine");
+        assert_eq!(
+            select_engine(None, None, Some(bundled), true),
+            (bundled.to_string_lossy().into_owned(), Vec::new())
+        );
+    }
+
+    #[test]
+    fn select_engine_returns_expected_path_when_bundled_missing() {
+        let bundled = Path::new("/App/Contents/Resources/engine/SuperPickyEngine/SuperPickyEngine");
+        assert_eq!(
+            select_engine(None, None, Some(bundled), false),
+            (bundled.to_string_lossy().into_owned(), Vec::new())
+        );
+    }
+
+    #[test]
+    fn select_engine_returns_empty_when_bundled_none() {
+        assert_eq!(
+            select_engine(None, None, None, false),
+            (String::new(), Vec::new())
+        );
+    }
+
     #[test]
     fn blank_program_keeps_the_language() {
-        let cfg = resolve_config(Some(SuperPickyConfig { program: " ".into(), prefix_args: vec![], lang: Some("en".into()) }));
+        let cfg = resolve_config(Some(SuperPickyConfig {
+            program: " ".into(),
+            prefix_args: vec![],
+            lang: Some("en".into()),
+        }));
         assert_eq!(cfg.lang.as_deref(), Some("en"));
         assert!(!cfg.program.trim().is_empty());
+    }
+
+    #[test]
+    fn resolve_config_ignores_frontend_program_and_prefix_args() {
+        let from_arbitrary = resolve_config(Some(SuperPickyConfig {
+            program: "/fake/custom/SuperPicky".into(),
+            prefix_args: vec!["--cli".into(), "--extra".into()],
+            lang: Some("zh-CN".into()),
+        }));
+        let from_empty = resolve_config(Some(SuperPickyConfig {
+            program: String::new(),
+            prefix_args: vec![],
+            lang: Some("zh-CN".into()),
+        }));
+        assert_eq!(from_arbitrary, from_empty);
+        assert_eq!(from_arbitrary.lang.as_deref(), Some("zh-CN"));
     }
 
     #[test]
