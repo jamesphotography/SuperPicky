@@ -1,0 +1,154 @@
+import { useSyncExternalStore } from "react";
+import type { Editor } from "./api";
+
+export type Theme = "dark" | "grey";
+export type UiSize = "standard" | "large" | "xlarge";
+export const UI_SCALE: Record<UiSize, number> = { standard: 1, large: 1.125, xlarge: 1.25 };
+export type StagingMode = "auto" | "always" | "never";
+export type InfoOverlayMode = "off" | "compact" | "detail";
+
+export function cycleInfoOverlay(mode: InfoOverlayMode): InfoOverlayMode {
+  return mode === "off" ? "compact" : mode === "compact" ? "detail" : "off";
+}
+
+export interface Settings {
+  theme: Theme;
+  /** Interface size: scales the root font size (text, buttons, icons), not photos. */
+  uiSize: UiSize;
+  devHud: boolean;
+  /** Show dot folders and folders the OS marks hidden (tree and subfolder scans). */
+  showHidden: boolean;
+  /** Bottom bar with the current view's shortcuts. */
+  shortcutBar: boolean;
+  /** Show text labels underneath toolbar action icons in the grid header. */
+  showToolbarLabels: boolean;
+  /** Left (folders) and right (info) panels; remembered between launches. */
+  panelLeft: boolean;
+  panelRight: boolean;
+  /** Measure drive read speed for the folder tree. */
+  driveSpeed: boolean;
+  /** Delete grid thumbnails on disk not viewed for this many days; null = never. */
+  thumbCacheMaxDays: number | null;
+  /** Overlay camera AF focus point in loupe and compare views (F). */
+  showFocusPoint: boolean;
+  /** Overlay highlight (red) and shadow (blue) clipping warnings in loupe and compare views (J). */
+  showClipping: boolean;
+  /** Show the bird's-eye navigator (docked in the left panel or floating when zoomed). */
+  showNavigator: boolean;
+  /** EXIF info HUD overlay in single-photo (Loupe) view, cycled with I. */
+  infoOverlay: InfoOverlayMode;
+  /** Group consecutive high-speed burst shots into stacks in Grid view. */
+  burstStackEnabled: boolean;
+  /** Minimum frames per second to detect a burst (3..30, default 10). */
+  burstFps: number;
+  /** Minimum consecutive frames required to form a burst stack (2..10, default 4). */
+  burstMinCount: number;
+  /** null = first launch, populated from editorDefaults() once and persisted. */
+  editors: Editor[] | null;
+  /** null = defaultStagingDir() (~/Pictures/Birdsville). */
+  stagingDir: string | null;
+  stagingMode: StagingMode;
+  /** Remember last auto-identify (-i) toggle in the SuperPicky launch dialog. */
+  superpickyAutoIdentify: boolean;
+  /** Local oMLX HTTP base URL for Q-ReAlign aesthetics scoring. */
+  omlxBaseUrl: string;
+  /** Target oMLX model ID for Q-ReAlign aesthetics scoring. */
+  aestheticsModelId: string;
+  /** Automatically unload other resident oMLX models before loading Q-ReAlign. */
+  aestheticsAutoUnloadOther: boolean;
+}
+
+const KEY = "bv.settings";
+const DEFAULTS: Settings = {
+  theme: "dark",
+  uiSize: "standard",
+  devHud: false,
+  showHidden: false,
+  shortcutBar: true,
+  showToolbarLabels: false,
+  panelLeft: true,
+  panelRight: true,
+  driveSpeed: true,
+  thumbCacheMaxDays: 90,
+  showFocusPoint: true,
+  showClipping: false,
+  showNavigator: true,
+  infoOverlay: "off",
+  burstStackEnabled: false,
+  burstFps: 10,
+  burstMinCount: 4,
+  editors: null,
+  stagingDir: null,
+  stagingMode: "auto",
+  superpickyAutoIdentify: false,
+  omlxBaseUrl: "http://127.0.0.1:18432",
+  aestheticsModelId: "Q-ReAlign-Pro-9B-bf16",
+  aestheticsAutoUnloadOther: false,
+};
+
+export function loadSettings(): Settings {
+  if (typeof localStorage === "undefined") return DEFAULTS;
+  try {
+    const parsed = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    // Drop legacy external SuperPicky fields from older versions so they are not written back.
+    const {
+      superpickyProgram: _legacyProg,
+      superpickyPrefixArgs: _legacyArgs,
+      ...rest
+    } = parsed && typeof parsed === "object" ? parsed : {};
+    void _legacyProg;
+    void _legacyArgs;
+    return { ...DEFAULTS, ...rest };
+  } catch {
+    return DEFAULTS;
+  }
+}
+
+let current = loadSettings();
+const listeners = new Set<() => void>();
+
+export function uiScaleOf(size: unknown): number {
+  return typeof size === "string" && Object.prototype.hasOwnProperty.call(UI_SCALE, size) ? UI_SCALE[size as UiSize] : 1;
+}
+
+function applyDom() {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.theme = current.theme;
+  document.documentElement.style.fontSize = `${16 * uiScaleOf(current.uiSize)}px`;
+}
+applyDom();
+
+export const getSettings = (): Settings => current;
+
+export function updateSettings(patch: Partial<Settings>) {
+  current = { ...current, ...patch };
+  if (typeof localStorage !== "undefined") {
+    localStorage.setItem(KEY, JSON.stringify(current));
+  }
+  applyDom();
+  listeners.forEach((l) => l());
+}
+
+export function useSettings(): Settings {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => current,
+  );
+}
+
+/** Changes settings for this run only, without saving (BV_UI_SIZE / BV_THEME screenshots). */
+export function overrideSettingsForSession(patch: Partial<Settings>) {
+  current = { ...current, ...patch };
+  applyDom();
+  listeners.forEach((l) => l());
+}
+
+/** Current interface scale factor (1 / 1.125 / 1.25). */
+export const uiScale = (): number => uiScaleOf(current.uiSize);
+
+export function useUiScale(): number {
+  return uiScaleOf(useSettings().uiSize);
+}

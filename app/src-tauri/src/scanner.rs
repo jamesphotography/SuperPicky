@@ -1,0 +1,468 @@
+//! Folder listing: names, sizes and times only. Never opens a file, so a
+//! folder of thousands of RAWs lists in milliseconds and the grid can render
+//! placeholders before any thumbnail exists (Design.md §6.2).
+//!
+//! Files that share a folder and a stem are one grid item: a RAW with its
+//! camera JPEG (`_Z9W1451.NEF` + `_Z9W1451.JPG`), or an Olympus `.orf` with
+//! its `.ori` (PROGRESS.md decision 5). The RAW is the primary file.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use serde::Serialize;
+use walkdir::WalkDir;
+
+/// Extensions we can show, lower case.
+const EXTENSIONS: &[&str] = &[
+    "nef", "nrw", "cr3", "cr2", "arw", "raf", "orf", "ori", "dng", "pef", "rw2", "jpg", "jpeg",
+    "hif", "heif",
+];
+
+/// Video extensions listed in the grid, lower case. Shared with `ingest.rs`.
+pub const VIDEO_EXTENSIONS: &[&str] = &["mov", "mp4", "m4v", "mts", "nev", "insv"];
+
+/// Same-stem video companion extensions (attached as `sidecars` only when a matching video exists).
+const VIDEO_COMPANION_EXTENSIONS: &[&str] = &["lrf", "srt", "xml", "thm"];
+
+/// Deeper trees than this are almost certainly not a photo folder.
+const MAX_DEPTH: usize = 8;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Entry {
+    /// Primary file's path relative to the opened folder, `/`-separated.
+    pub rel: String,
+    /// Primary file's size in bytes.
+    pub size: u64,
+    /// Modification time, milliseconds since the Unix epoch (0 if unknown).
+    pub mtime: u64,
+    /// Primary file's lower-case extension, for the format badge.
+    pub ext: String,
+    /// Extensions of the files paired with it, e.g. `["jpg"]` or `["lrf", "srt"]`.
+    pub sidecars: Vec<String>,
+    /// True when a DxO `.dop` sidecar (`<filename>.dop`, any case) exists alongside the primary file.
+    pub has_dop: bool,
+    /// True for video files (shown with a video placeholder; opened with the system default player).
+    pub is_video: bool,
+}
+
+pub struct Listing {
+    pub entries: Vec<Entry>,
+    pub paths: Vec<PathBuf>,
+    /// Each entry's existing `.xmp` sidecar (same stem, any case).
+    pub xmp: Vec<Option<PathBuf>>,
+}
+
+pub fn is_image_ext(ext: &str) -> bool {
+    EXTENSIONS.contains(&ext)
+}
+
+pub fn is_video_ext(ext: &str) -> bool {
+    VIDEO_EXTENSIONS.contains(&ext)
+}
+
+pub fn is_video_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| VIDEO_EXTENSIONS.iter().any(|v| e.eq_ignore_ascii_case(v)))
+}
+
+/// Lower rank = better primary. JPEG loses to RAW, ORI loses to JPEG, HEIF loses to all (no decoder yet).
+fn rank(ext: &str) -> u8 {
+    match ext {
+        "jpg" | "jpeg" => 2,
+        "ori" => 3,
+        "hif" | "heif" => 4,
+        _ => 0,
+    }
+}
+
+struct Found {
+    rel: String,
+    path: PathBuf,
+    ext: String,
+    size: u64,
+    mtime: u64,
+}
+
+/// `show_hidden`: also descend into hidden subfolders (see
+/// `folders::is_hidden`). The opened folder itself is always listed.
+pub fn list(root: &Path, recursive: bool, show_hidden: bool) -> std::io::Result<Listing> {
+    if !root.is_dir() {
+        return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "not a folder"));
+    }
+    let depth = if recursive { MAX_DEPTH } else { 1 };
+    let mut photo_groups: HashMap<String, Vec<Found>> = HashMap::new();
+    let mut video_groups: HashMap<String, Vec<Found>> = HashMap::new();
+    let mut video_companions: HashMap<String, Vec<String>> = HashMap::new();
+    let mut xmps: HashMap<String, PathBuf> = HashMap::new();
+    let mut dops: HashSet<String> = HashSet::new();
+    let walk = WalkDir::new(root).max_depth(depth).follow_links(false).into_iter().filter_entry(|e| {
+        show_hidden
+            || e.depth() == 0
+            || !e.file_type().is_dir()
+            || !crate::folders::is_hidden(&e.file_name().to_string_lossy(), e.metadata().ok().as_ref())
+    });
+    for e in walk {
+        let Ok(e) = e else { continue };
+        if !e.file_type().is_file() {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy();
+        if name.starts_with('.') {
+            continue; // dotfiles and macOS AppleDouble `._*` files on exFAT cards
+        }
+        let Some(ext) = e.path().extension().map(|x| x.to_string_lossy().to_ascii_lowercase()) else {
+            continue;
+        };
+        if ext == "xmp" {
+            let rel = e.path().strip_prefix(root).unwrap_or(e.path()).to_string_lossy().replace('\\', "/");
+            xmps.insert(stem(&rel).to_ascii_lowercase(), e.into_path());
+            continue;
+        }
+        if ext == "dop" {
+            let rel = e.path().strip_prefix(root).unwrap_or(e.path()).to_string_lossy().replace('\\', "/");
+            dops.insert(stem(&rel).to_ascii_lowercase());
+            continue;
+        }
+        if VIDEO_COMPANION_EXTENSIONS.contains(&ext.as_str()) {
+            let rel = e
+                .path()
+                .strip_prefix(root)
+                .unwrap_or(e.path())
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            video_companions.entry(stem(&rel).to_ascii_lowercase()).or_default().push(ext);
+            continue;
+        }
+        let is_img = is_image_ext(&ext);
+        let is_vid = !is_img && is_video_ext(&ext);
+        if !is_img && !is_vid {
+            continue;
+        }
+        let Ok(meta) = e.metadata() else { continue };
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis() as u64);
+        let rel = e
+            .path()
+            .strip_prefix(root)
+            .unwrap_or(e.path())
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        let key = stem(&rel).to_ascii_lowercase();
+        let found = Found { rel, path: e.into_path(), ext, size: meta.len(), mtime };
+        if is_vid {
+            video_groups.entry(key).or_default().push(found);
+        } else {
+            photo_groups.entry(key).or_default().push(found);
+        }
+    }
+
+    let mut items: Vec<(Entry, PathBuf)> = photo_groups
+        .into_values()
+        .filter_map(|mut files| {
+            files.sort_by(|a, b| rank(&a.ext).cmp(&rank(&b.ext)).then(a.ext.cmp(&b.ext)));
+            let mut it = files.into_iter();
+            let p = it.next().expect("group is never empty");
+            // HEIF decode not supported yet; listed only as RAW companions.
+            if matches!(p.ext.as_str(), "hif" | "heif") {
+                return None;
+            }
+            let sidecars = it.map(|f| f.ext).collect();
+            let has_dop = dops.contains(&p.rel.to_ascii_lowercase());
+            Some((
+                Entry {
+                    rel: p.rel,
+                    size: p.size,
+                    mtime: p.mtime,
+                    ext: p.ext,
+                    sidecars,
+                    has_dop,
+                    is_video: false,
+                },
+                p.path,
+            ))
+        })
+        .collect();
+
+    for (key, mut vids) in video_groups {
+        vids.sort_by(|a, b| a.ext.cmp(&b.ext).then(a.rel.cmp(&b.rel)));
+        let mut companions = video_companions.remove(&key).unwrap_or_default();
+        companions.sort();
+        companions.dedup();
+        let mut it = vids.into_iter();
+        let p = it.next().expect("video group is never empty");
+        let mut sidecars = companions;
+        for extra in it {
+            if !sidecars.contains(&extra.ext) {
+                sidecars.push(extra.ext);
+            }
+        }
+        items.push((
+            Entry {
+                rel: p.rel,
+                size: p.size,
+                mtime: p.mtime,
+                ext: p.ext,
+                sidecars,
+                has_dop: false,
+                is_video: true,
+            },
+            p.path,
+        ));
+    }
+
+    items.sort_by(|a, b| a.0.rel.cmp(&b.0.rel));
+    let xmp = items
+        .iter()
+        .map(|(e, _)| {
+            if e.is_video {
+                None
+            } else {
+                xmps.remove(&stem(&e.rel).to_ascii_lowercase())
+            }
+        })
+        .collect();
+    let (entries, paths) = items.into_iter().unzip();
+    Ok(Listing { entries, paths, xmp })
+}
+
+/// Lists an explicit ordered set of absolute file paths (used for virtual collections
+/// spanning multiple folders). Missing/offline files are counted in the returned `missing`
+/// total and skipped without failing the whole collection.
+pub fn list_paths(raw_paths: &[String]) -> (Listing, usize) {
+    let mut seen = HashSet::new();
+    let mut entries = Vec::new();
+    let mut paths = Vec::new();
+    let mut xmp = Vec::new();
+    let mut missing = 0usize;
+
+    for raw in raw_paths {
+        let p = PathBuf::from(raw);
+        let norm = raw.replace('\\', "/");
+        if !seen.insert(norm.clone()) {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(&p) else {
+            missing += 1;
+            continue;
+        };
+        if !meta.is_file() {
+            missing += 1;
+            continue;
+        }
+        let Some(ext) = p.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()) else {
+            missing += 1;
+            continue;
+        };
+        let is_video = is_video_ext(&ext);
+        if !is_video && (!is_image_ext(&ext) || matches!(ext.as_str(), "hif" | "heif")) {
+            missing += 1;
+            continue;
+        }
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis() as u64);
+
+        let mut sidecars = Vec::new();
+        let mut has_dop = false;
+        let mut xmp_path = None;
+        if !is_video
+            && let (Some(parent), Some(stem_os), Some(name_os)) = (p.parent(), p.file_stem(), p.file_name())
+        {
+            let stem_str = stem_os.to_string_lossy();
+            let name_str = name_os.to_string_lossy();
+            // Check common sidecar extensions alongside the primary file.
+            for cand in ["xmp", "XMP"] {
+                let xp = parent.join(format!("{stem_str}.{cand}"));
+                if xp.is_file() {
+                    xmp_path = Some(xp);
+                    break;
+                }
+            }
+            for cand in ["dop", "DOP"] {
+                if parent.join(format!("{name_str}.{cand}")).is_file() {
+                    has_dop = true;
+                    break;
+                }
+            }
+            if rank(&ext) < 2 {
+                for cand in ["jpg", "JPG", "jpeg", "JPEG"] {
+                    if parent.join(format!("{stem_str}.{cand}")).is_file() {
+                        sidecars.push(cand.to_ascii_lowercase());
+                        break;
+                    }
+                }
+            }
+        }
+
+        entries.push(Entry {
+            rel: norm,
+            size: meta.len(),
+            mtime,
+            ext,
+            sidecars,
+            has_dop,
+            is_video,
+        });
+        paths.push(p);
+        xmp.push(xmp_path);
+    }
+
+    (Listing { entries, paths, xmp }, missing)
+}
+
+/// `dir/name.ext` → `dir/name` (the directory stays part of the key).
+fn stem(rel: &str) -> &str {
+    match rel.rfind('.') {
+        Some(dot) if dot > rel.rfind('/').map_or(0, |s| s + 1) => &rel[..dot],
+        _ => rel,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn pairs_raw_with_jpeg_and_orf_with_ori() {
+        let dir = std::env::temp_dir().join(format!("bv-scan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        for f in ["A.NEF", "A.JPG", "A.XMP", "A.nef.DOP", "B.jpg", "C.orf", "C.ori", ".hidden.nef", "._A.NEF", "notes.txt", "sub/A.NEF", "lone.xmp"] {
+            fs::write(dir.join(f), b"x").unwrap();
+        }
+        let l = list(&dir, true, false).unwrap();
+        let got: Vec<_> = l.entries.iter().map(|e| (e.rel.as_str(), e.sidecars.clone(), e.has_dop)).collect();
+        let xmp: Vec<_> = l.xmp.iter().map(|x| x.as_ref().map(|p| p.file_name().unwrap().to_string_lossy().into_owned())).collect();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(xmp, vec![Some("A.XMP".to_string()), None, None, None]);
+        assert_eq!(
+            got,
+            vec![
+                ("A.NEF", vec!["jpg".to_string()], true),
+                ("B.jpg", vec![], false),
+                ("C.orf", vec!["ori".to_string()], false),
+                ("sub/A.NEF", vec![], false),
+            ]
+        );
+    }
+
+    #[test]
+    fn skips_hidden_folders_unless_asked() {
+        let dir = std::env::temp_dir().join(format!("bv-scan-hidden-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".cache")).unwrap();
+        fs::create_dir_all(dir.join("shown")).unwrap();
+        fs::write(dir.join(".cache/A.NEF"), b"x").unwrap();
+        fs::write(dir.join("shown/B.NEF"), b"x").unwrap();
+        let rels = |show| -> Vec<String> { list(&dir, true, show).unwrap().entries.into_iter().map(|e| e.rel).collect() };
+        let (hidden, all) = (rels(false), rels(true));
+        // The opened folder itself is listed even when it is hidden.
+        let inside = list(&dir.join(".cache"), false, false).unwrap().entries.len();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(hidden, vec!["shown/B.NEF"]);
+        assert_eq!(all, vec![".cache/A.NEF", "shown/B.NEF"]);
+        assert_eq!(inside, 1);
+    }
+
+    #[test]
+    fn stems() {
+        assert_eq!(stem("a/b.c/name.NEF"), "a/b.c/name");
+        assert_eq!(stem("a.b/noext"), "a.b/noext");
+        assert_eq!(stem("x.jpg"), "x");
+    }
+
+    #[test]
+    fn recognises_heif() {
+        assert!(is_image_ext("hif"));
+        assert!(is_image_ext("heif"));
+        let dir = std::env::temp_dir().join(format!("bv-scan-heif-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("A.HIF"), b"x").unwrap();
+        fs::write(dir.join("B.NEF"), b"x").unwrap();
+        fs::write(dir.join("B.HIF"), b"x").unwrap();
+        fs::write(dir.join("C.JPG"), b"x").unwrap();
+        fs::write(dir.join("C.HIF"), b"x").unwrap();
+        let l = list(&dir, false, false).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(l.entries.len(), 2);
+        assert_eq!(l.entries[0].rel, "B.NEF");
+        assert_eq!(l.entries[0].sidecars, vec!["hif".to_string()]);
+        assert_eq!(l.entries[1].rel, "C.JPG");
+        assert_eq!(l.entries[1].sidecars, vec!["hif".to_string()]);
+    }
+
+    #[test]
+    fn lists_videos_with_companions() {
+        let dir = std::env::temp_dir().join(format!("bv-scan-vid-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for f in ["C0001.MP4", "C0001.XML", "DJI_0001.MP4", "DJI_0001.LRF", "DJI_0001.SRT"] {
+            fs::write(dir.join(f), b"x").unwrap();
+        }
+        let l = list(&dir, false, false).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        let got: Vec<_> = l
+            .entries
+            .iter()
+            .map(|e| (e.rel.as_str(), e.is_video, e.sidecars.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("C0001.MP4", true, vec!["xml".to_string()]),
+                ("DJI_0001.MP4", true, vec!["lrf".to_string(), "srt".to_string()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn video_and_photo_same_stem_not_paired() {
+        let dir = std::env::temp_dir().join(format!("bv-scan-same-stem-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for f in ["DSC_0001.NEF", "DSC_0001.MOV"] {
+            fs::write(dir.join(f), b"x").unwrap();
+        }
+        let l = list(&dir, false, false).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        let got: Vec<_> = l
+            .entries
+            .iter()
+            .map(|e| (e.rel.as_str(), e.is_video, e.sidecars.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("DSC_0001.MOV", true, vec![]),
+                ("DSC_0001.NEF", false, vec![]),
+            ]
+        );
+    }
+
+    #[test]
+    fn orphan_video_companion_not_listed() {
+        let dir = std::env::temp_dir().join(format!("bv-scan-orphan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for f in ["X.LRF", "Y.SRT", "Z.THM", "W.XML"] {
+            fs::write(dir.join(f), b"x").unwrap();
+        }
+        let l = list(&dir, false, false).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(l.entries.is_empty());
+    }
+}
