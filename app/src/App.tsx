@@ -6,6 +6,8 @@ import { useTranslation } from "react-i18next";
 import { Bird, Columns2, Compass, Contrast, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, Inbox, Info, LayoutGrid, Maximize2, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Search, Send, Settings2, Sparkles, Square, Tag, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
+
+const APP_NAME = "Birdsville";
 import {
   Opened,
   aestheticsCancel,
@@ -39,7 +41,7 @@ import {
   rotateEntries,
   sendCancel,
   setFileMenuEnabled,
-  setFileMenuLabels,
+  setMenuLabels,
   superpickyCancel,
   superpickyReset,
   superpickyForgetMissing,
@@ -1746,15 +1748,37 @@ export default function App() {
     [folder, selectedPos, load, recursive, t],
   );
 
-  // Keep native File menu labels synced with the active UI language.
+  // Keep native menu labels synced with the active UI language.
   useEffect(() => {
-    void setFileMenuLabels({
+    void setMenuLabels({
       file: t("menu.file"),
       openFolder: t("menu.openFolder"),
       ingest: t("menu.ingest"),
+      quickExport: t("menu.quickExport"),
+      batchRename: t("menu.batchRename"),
+      editMetadata: t("menu.editMetadata"),
+      metadataFilter: t("menu.metadataFilter"),
       moveTo: t("fileops.moveTo"),
       copyTo: t("fileops.copyTo"),
       moveToTrash: t("fileops.moveToTrash"),
+      edit: t("menu.edit"),
+      undo: t("menu.undo"),
+      redo: t("menu.redo"),
+      cut: t("menu.cut"),
+      copy: t("menu.copy"),
+      paste: t("menu.paste"),
+      selectAll: t("menu.selectAll"),
+      window: t("menu.window"),
+      minimize: t("menu.minimize"),
+      zoom: t("menu.zoom"),
+      maximize: t("menu.maximize"),
+      closeWindow: t("menu.closeWindow"),
+      about: t("menu.about", { app: APP_NAME }),
+      services: t("menu.services"),
+      hide: t("menu.hide", { app: APP_NAME }),
+      hideOthers: t("menu.hideOthers"),
+      showAll: t("menu.showAll"),
+      quit: t("menu.quit", { app: APP_NAME }),
     }).catch(() => {});
   }, [i18n.language, t]);
 

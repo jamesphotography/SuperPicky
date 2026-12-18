@@ -354,16 +354,41 @@ export interface TrashReport {
   needPermanent: PartialTrashFailure[];
 }
 
-export const setFileMenuEnabled = (hasSelection: boolean) =>
-  invoke<void>("set_file_menu_enabled", { hasSelection });
-export const setFileMenuLabels = (labels: {
+export interface MenuLabels {
   file: string;
   openFolder: string;
   ingest: string;
+  quickExport: string;
+  batchRename: string;
+  editMetadata: string;
+  metadataFilter: string;
   moveTo: string;
   copyTo: string;
   moveToTrash: string;
-}) => invoke<void>("set_file_menu_labels", labels);
+  edit: string;
+  undo: string;
+  redo: string;
+  cut: string;
+  copy: string;
+  paste: string;
+  selectAll: string;
+  window: string;
+  minimize: string;
+  zoom: string;
+  maximize: string;
+  closeWindow: string;
+  about: string;
+  services: string;
+  hide: string;
+  hideOthers: string;
+  showAll: string;
+  quit: string;
+}
+
+export const setFileMenuEnabled = (hasSelection: boolean) =>
+  invoke<void>("set_file_menu_enabled", { hasSelection });
+export const setMenuLabels = (labels: MenuLabels) =>
+  invoke<void>("set_menu_labels", { labels });
 export const folderCreate = (parent: string, name: string) =>
   invoke<string>("folder_create", { parent, name });
 export const folderRename = (path: string, newName: string) =>
