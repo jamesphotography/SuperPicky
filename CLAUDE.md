@@ -206,3 +206,14 @@ All summary reports must meet the following specifications:
 * **避免 PowerShell**：跨平台项目中不要依赖 PowerShell；必须用时以
   `platform.system() == "Windows"` 守卫。
   Avoid PowerShell in cross-platform code; guard with `platform.system()` when unavoidable.
+
+## 5.0 外壳 `app/` / 5.0 Shell `app/`
+
+- `app/` 是 SuperPicky 5.0 的外壳（Rust + Tauri + React），2026-12 从 Birdsville 并入，保留历史；外壳自己的约定见 `app/CLAUDE.md`。
+  `app/` is the SuperPicky 5.0 desktop shell (Rust + Tauri + React), merged from Birdsville in 2026-12 with full history; see `app/CLAUDE.md` for shell-specific conventions.
+- 外壳的命令都在 `app/` 里运行：`pnpm install`、`pnpm test`、`pnpm build`、`cargo test`、`pnpm tauri build --debug --bundles app`。
+  Run shell commands inside `app/`: `pnpm install`, `pnpm test`, `pnpm build`, `cargo test`, `pnpm tauri build --debug --bundles app`.
+- Python 测试的扫描类代码必须排除 `app/`。
+  Repo-scanning Python tests must exclude `app/`.
+- Birdsville 原仓库不再同步。
+  The original Birdsville repository is no longer synced with this repo.

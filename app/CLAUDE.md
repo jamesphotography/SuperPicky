@@ -1,5 +1,7 @@
 # Birdsville
 
+> 本目录是 SuperPicky 5.0 的外壳，产品名是 SuperPicky，旧文中的 Birdsville 指的是这份代码的前身。
+
 Fast cross-platform RAW browser ("speed picking") for bird/wildlife photographers.
 SuperPicky (separate Python project) plugs in later as the bird-selection engine.
 Full design: `docs/Design.md` (Chinese). Read it before architectural changes.
