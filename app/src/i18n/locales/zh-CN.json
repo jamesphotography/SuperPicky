@@ -1241,7 +1241,9 @@
     "menuSelectAll": "选中此连拍组全部 ({{count}} 张)",
     "menuCompare": "焦点多图对比此连拍组 ({{count}} 张)",
     "menuKeepCover": "仅保留当前封面，其余 {{count}} 张标废",
-    "rejectedOthers": "已将连拍组其余 {{count}} 张标为废片"
+    "rejectedOthers": "已将连拍组其余 {{count}} 张标为废片",
+    "engineMixed": "已选片的 {{culled}} 张按 SuperPicky 的连拍分组显示，下面两项只影响其余 {{others}} 张。",
+    "engineAll": "本文件夹的连拍分组由 SuperPicky 选片时决定。要改分组，请到「设置 → SuperPicky 选片」调整连拍参数后重新选片。"
   },
   "histogram": {
     "lumaShort": "亮",

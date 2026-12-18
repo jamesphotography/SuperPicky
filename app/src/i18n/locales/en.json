@@ -1278,7 +1278,9 @@
     "menuSelectAll": "Select all in burst stack ({{count}} frames)",
     "menuCompare": "Focus-compare this burst ({{count}} frames)",
     "menuKeepCover": "Keep cover, reject other {{count}} frames",
-    "rejectedOthers": "Rejected {{count}} other frames in burst stack"
+    "rejectedOthers": "Rejected {{count}} other frames in burst stack",
+    "engineMixed": "{{culled}} culled photos are grouped as SuperPicky decided; the settings below only affect the other {{others}}.",
+    "engineAll": "Bursts in this folder were grouped by SuperPicky during culling. To change them, adjust the burst settings in Settings → SuperPicky culling and cull again."
   },
   "histogram": {
     "lumaShort": "L",

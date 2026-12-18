@@ -978,6 +978,11 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- marksVersion invalidates getMark
   }, [folder, settings.burstStackEnabled, settings.burstFps, settings.burstMinCount, captures, baseItems, marksVersion, sp]);
 
+  const { culledCount, otherCount } = useMemo(() => {
+    const culled = sp ? baseItems.reduce((n, i) => n + (sp.records[i] ? 1 : 0), 0) : 0;
+    return { culledCount: culled, otherCount: baseItems.length - culled };
+  }, [baseItems, sp]);
+
   const stackByMember = useMemo(() => {
     const map = new Map<number, BurstStack>();
     for (const st of burstStacks) {
@@ -2935,6 +2940,8 @@ export default function App() {
                 minCount: settings.burstMinCount,
                 stackCount: burstStacks.length,
                 stackedPhotoCount,
+                culledCount,
+                otherCount,
                 loading: capturesReading,
                 onToggleEnabled: (enabled) => updateSettings({ burstStackEnabled: enabled }),
                 onChangeFps: (burstFps) => updateSettings({ burstFps }),

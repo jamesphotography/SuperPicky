@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   superpickyBurstStacks,
   buildStackedTiles,
+  burstControlMode,
   burstGapThresholdMs,
   detectBurstStacks,
   pickStackCompareIndices,
@@ -212,5 +213,20 @@ describe("superpickyBurstStacks", () => {
     expect(s.coverIndex).toBe(1);
     expect(s.durationMs).toBe(200);
     expect(s.approxFps).toBe(10);
+  });
+});
+
+describe("burstControlMode", () => {
+  it("returns normal when no photos were culled by SuperPicky", () => {
+    expect(burstControlMode(0, 0)).toBe("normal");
+    expect(burstControlMode(0, 25)).toBe("normal");
+  });
+
+  it("returns mixed when some photos are culled and others are not", () => {
+    expect(burstControlMode(10, 5)).toBe("mixed");
+  });
+
+  it("returns engineOnly when all photos were culled by SuperPicky", () => {
+    expect(burstControlMode(10, 0)).toBe("engineOnly");
   });
 });

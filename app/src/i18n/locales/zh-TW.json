@@ -1171,7 +1171,9 @@
     "menuSelectAll": "選取此連拍組全部 ({{count}} 張)",
     "menuCompare": "焦點多圖對比此連拍組 ({{count}} 張)",
     "menuKeepCover": "僅保留目前封面，其餘 {{count}} 張標為排除",
-    "rejectedOthers": "已將連拍組其餘 {{count}} 張標為排除"
+    "rejectedOthers": "已將連拍組其餘 {{count}} 張標為排除",
+    "engineMixed": "已選片的 {{culled}} 張按 SuperPicky 的連拍分組顯示，下面兩項只影響其餘 {{others}} 張。",
+    "engineAll": "本資料夾的連拍分組由 SuperPicky 選片時決定。要改分組，請到「設定 → SuperPicky 選片」調整連拍參數後重新選片。"
   },
   "histogram": {
     "lumaShort": "亮",

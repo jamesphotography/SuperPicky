@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Layers, RotateCcw } from "lucide-react";
 import clsx from "clsx";
 import {
+  burstControlMode,
   burstGapThresholdMs,
   DEFAULT_BURST_FPS,
   DEFAULT_BURST_MIN_COUNT,
@@ -19,6 +20,8 @@ export interface BurstStackControlProps {
   minCount: number;
   stackCount: number;
   stackedPhotoCount: number;
+  culledCount: number;
+  otherCount: number;
   loading: boolean;
   showLabel: boolean;
   onToggleEnabled: (enabled: boolean) => void;
@@ -50,6 +53,8 @@ export function BurstStackButton(p: BurstStackControlProps) {
   }, [open]);
 
   const gapMs = burstGapThresholdMs(p.fps);
+  const mode = burstControlMode(p.culledCount, p.otherCount);
+  const slidersDisabled = mode === "engineOnly";
 
   return (
     <div ref={wrapRef} className="relative">
@@ -99,11 +104,12 @@ export function BurstStackButton(p: BurstStackControlProps) {
             <button
               type="button"
               title={t("burstStack.reset")}
+              disabled={slidersDisabled}
               onClick={() => {
                 p.onChangeFps(DEFAULT_BURST_FPS);
                 p.onChangeMinCount(DEFAULT_BURST_MIN_COUNT);
               }}
-              className="flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-text-secondary hover:bg-surface hover:text-text-primary"
+              className="flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-text-secondary hover:bg-surface hover:text-text-primary disabled:pointer-events-none disabled:opacity-40"
             >
               <RotateCcw size={ICON.xs} />
               <span>{t("burstStack.reset")}</span>
@@ -111,58 +117,73 @@ export function BurstStackButton(p: BurstStackControlProps) {
           </div>
 
           <div className="mt-2.5 space-y-3">
-            <div>
-              <div className="mb-1 flex items-center justify-between">
-                <span className="text-text-secondary">{t("burstStack.fpsLabel")}</span>
-                <span className="tabular font-medium text-text-primary">
-                  {p.fps} {t("burstStack.fpsUnit")}{" "}
-                  <span className="font-normal text-text-tertiary">({t("burstStack.gapHint", { ms: gapMs })})</span>
-                </span>
+            {mode === "mixed" && (
+              <p className="m-0 text-2xs text-text-tertiary">
+                {t("burstStack.engineMixed", { culled: p.culledCount, others: p.otherCount })}
+              </p>
+            )}
+            {mode === "engineOnly" && (
+              <p className="m-0 text-2xs text-text-tertiary">
+                {t("burstStack.engineAll")}
+              </p>
+            )}
+            <div className={clsx("space-y-3", slidersDisabled && "opacity-40")}>
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <span className="text-text-secondary">{t("burstStack.fpsLabel")}</span>
+                  <span className="tabular font-medium text-text-primary">
+                    {p.fps} {t("burstStack.fpsUnit")}{" "}
+                    <span className="font-normal text-text-tertiary">({t("burstStack.gapHint", { ms: gapMs })})</span>
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={MIN_BURST_FPS}
+                  max={MAX_BURST_FPS}
+                  step={1}
+                  value={p.fps}
+                  disabled={slidersDisabled}
+                  onChange={(e) => p.onChangeFps(Number(e.target.value))}
+                  className="w-full accent-select"
+                />
+                <div className="mt-1 flex justify-between text-2xs text-text-tertiary">
+                  {[5, 10, 15, 20, 30].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      disabled={slidersDisabled}
+                      onClick={() => p.onChangeFps(preset)}
+                      className={clsx(
+                        "rounded px-1.5 py-0.5 transition-colors disabled:pointer-events-none",
+                        p.fps === preset
+                          ? "bg-select/20 font-medium text-select"
+                          : "hover:bg-surface hover:text-text-primary",
+                      )}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <input
-                type="range"
-                min={MIN_BURST_FPS}
-                max={MAX_BURST_FPS}
-                step={1}
-                value={p.fps}
-                onChange={(e) => p.onChangeFps(Number(e.target.value))}
-                className="w-full accent-select"
-              />
-              <div className="mt-1 flex justify-between text-2xs text-text-tertiary">
-                {[5, 10, 15, 20, 30].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => p.onChangeFps(preset)}
-                    className={clsx(
-                      "rounded px-1.5 py-0.5 transition-colors",
-                      p.fps === preset
-                        ? "bg-select/20 font-medium text-select"
-                        : "hover:bg-surface hover:text-text-primary",
-                    )}
-                  >
-                    {preset}
-                  </button>
-                ))}
-              </div>
-            </div>
 
-            <div>
-              <div className="mb-1 flex items-center justify-between">
-                <span className="text-text-secondary">{t("burstStack.minCountLabel")}</span>
-                <span className="tabular font-medium text-text-primary">
-                  {p.minCount} {t("burstStack.minCountUnit")}
-                </span>
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <span className="text-text-secondary">{t("burstStack.minCountLabel")}</span>
+                  <span className="tabular font-medium text-text-primary">
+                    {p.minCount} {t("burstStack.minCountUnit")}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={MIN_BURST_MIN_COUNT}
+                  max={MAX_BURST_MIN_COUNT}
+                  step={1}
+                  value={p.minCount}
+                  disabled={slidersDisabled}
+                  onChange={(e) => p.onChangeMinCount(Number(e.target.value))}
+                  className="w-full accent-select"
+                />
               </div>
-              <input
-                type="range"
-                min={MIN_BURST_MIN_COUNT}
-                max={MAX_BURST_MIN_COUNT}
-                step={1}
-                value={p.minCount}
-                onChange={(e) => p.onChangeMinCount(Number(e.target.value))}
-                className="w-full accent-select"
-              />
             </div>
           </div>
 
