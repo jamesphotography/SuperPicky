@@ -679,6 +679,7 @@
     "culling_burst_fps_label": "連拍速度 (張/秒)",
     "culling_burst_folders_label": "連拍歸入獨立子資料夾",
     "culling_formats_section": "處理的檔案格式",
+    "culling_formats_groups_label": "勾選要處理的格式",
     "culling_formats_all": "全部支援的格式",
     "culling_formats_selected": "只處理下面勾選的格式",
     "culling_formats_heif": "HEIF（HIF / HEIF / HEIC）",
