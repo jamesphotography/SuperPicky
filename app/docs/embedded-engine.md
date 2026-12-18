@@ -35,7 +35,7 @@ target/debug/bundle/macos/Birdsville.app/Contents/MacOS/birdsville
 pnpm tauri build --debug --bundles app
 scripts/embed-engine.sh \
   target/debug/bundle/macos/Birdsville.app \
-  ~/Documents/JamesAPPS/engine-builds/SuperPickyEngine-4.7.0RC2-0f20a427/SuperPickyEngine
+  ~/Documents/JamesAPPS/engine-builds/SuperPickyEngine-5.0.0-rc1-e694d6a6/SuperPickyEngine
 open target/debug/bundle/macos/Birdsville.app
 ```
 
