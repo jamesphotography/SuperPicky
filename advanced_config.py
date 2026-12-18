@@ -5,6 +5,7 @@ SuperPicky V3.2 - 高级配置管理
 用于管理所有可配置的硬编码参数
 """
 
+import contextlib
 import copy
 import json
 import os
@@ -12,7 +13,7 @@ import shutil
 import time
 from pathlib import Path
 import sys
-from typing import Dict, List, Optional
+from typing import Dict, Iterator, List, Optional
 from tools.i18n import t as _t
 from core.rating_quota import FOCUS_ARBITRATION_SHARPNESS as _V2_FOCUS_ARB_DEFAULT
 from config import get_app_config_dir, get_lazy_registry
@@ -357,14 +358,55 @@ class AdvancedConfig:
         返回 / Returns:
             bool: 写入成功为 True / True when written.
         """
+        if getattr(self, "_saves_held", 0) > 0:
+            # hold_saves() 期间不写盘，由调用方在全部改完后统一保存
+            # Inside hold_saves(): the caller saves once when everything is applied.
+            return True
         try:
-            with open(self.config_file, 'w', encoding='utf-8') as f:
-                json.dump(self.config, f, indent=2, ensure_ascii=False)
+            text = json.dumps(self.config, indent=2, ensure_ascii=False)
+            # 先写同目录临时文件再整体替换：写到一半崩溃或断电时，原文件仍完整。
+            # Write a temp file in the same folder, then replace: a crash or power
+            # loss mid-write never leaves a truncated config behind.
+            tmp_path = f"{self.config_file}.tmp-{os.getpid()}"
+            with open(tmp_path, 'w', encoding='utf-8') as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            try:
+                os.replace(tmp_path, self.config_file)
+            except PermissionError:
+                # Windows 上目标文件正被别的进程打开时替换会被拒：退回直接覆盖写
+                # On Windows, replacing a file another process holds open is refused:
+                # fall back to overwriting it in place.
+                os.remove(tmp_path)
+                with open(self.config_file, 'w', encoding='utf-8') as f:
+                    f.write(text)
             print(_t("logs.config_saved", path=self.config_file))
             return True
         except Exception as e:
             print(_t("logs.config_save_failed", e=e))
             return False
+
+    @contextlib.contextmanager
+    def hold_saves(self) -> Iterator[None]:
+        """
+        在 with 块内暂停写盘：块内所有 setter 自带的 save() 都不落盘。
+
+        用于「一次改多项、要么全生效要么全不生效」的场景（命令行 `config set`）：
+        有些 setter 会自己调用 save()，不暂停的话改到一半出错时，前面几项已经写进
+        文件。块结束后**不会**自动保存，由调用方确认无误后再调用 save()。
+        可以嵌套。
+
+        Suspend saving inside the with-block: setters that call save() write
+        nothing. Used by `config set` so a batch of edits is all-or-nothing.
+        Nothing is saved on exit; the caller calls save() when the batch is
+        good. Nestable.
+        """
+        self._saves_held = getattr(self, "_saves_held", 0) + 1
+        try:
+            yield
+        finally:
+            self._saves_held -= 1
 
     # 「恢复默认设置」时保留的字段：它们不是用户偏好，而是运行状态、一次性标记或
     # 个人选择（用户 2026-11-07 拍板）。新增此类字段时**必须**加进来，否则恢复默认会：
@@ -1666,6 +1708,76 @@ class AdvancedConfig:
         """
         self.config["video_auto_process_in_main"] = bool(value)
         self.save()
+
+    # 视频分析选项（设置中心「实验室」页；范围与该页控件一致）
+    # Video analysis options (Labs page; ranges match its widgets)
+    VIDEO_SPECIES_MODES = ("instant", "fast", "full")
+
+    @property
+    def video_species_mode(self) -> str:
+        """视频鸟种识别模式：instant / fast / full。/ Video species-ID mode."""
+        value = self.config.get("video_species_mode", "instant")
+        return value if value in self.VIDEO_SPECIES_MODES else "instant"
+
+    def set_video_species_mode(self, value: str) -> None:
+        """
+        设置视频鸟种识别模式；不认识的值忽略。
+
+        参数:
+        value (str): instant（极速）/ fast（标准）/ full（完整）
+
+        Set the video species-ID mode; unknown values are ignored.
+        """
+        if value in self.VIDEO_SPECIES_MODES:
+            self.config["video_species_mode"] = value
+
+    @property
+    def video_max_frames(self) -> int:
+        """单个视频抽帧上限 (30-240)。/ Max frames sampled per video (30-240)."""
+        return int(self.config.get("video_max_frames", 60))
+
+    def set_video_max_frames(self, value: int) -> None:
+        """设置抽帧上限，限制在 30-240（与实验室页控件一致）。/ Clamp to 30-240."""
+        self.config["video_max_frames"] = max(30, min(240, int(value)))
+
+    @property
+    def video_yolo_threshold(self) -> float:
+        """视频鸟类检测置信度 (0.3-0.9)。/ Video bird-detection confidence (0.3-0.9)."""
+        return float(self.config.get("video_yolo_threshold", 0.5))
+
+    def set_video_yolo_threshold(self, value: float) -> None:
+        """设置视频鸟类检测置信度，限制在 0.3-0.9（实验室页 30-90）。/ Clamp to 0.3-0.9."""
+        self.config["video_yolo_threshold"] = max(0.3, min(0.9, float(value)))
+
+    @property
+    def video_enable_species_id(self) -> bool:
+        """视频是否识别鸟种。/ Whether videos get species ID."""
+        return bool(self.config.get("video_enable_species_id", True))
+
+    def set_video_enable_species_id(self, value: bool) -> None:
+        """设置视频是否识别鸟种。/ Set whether videos get species ID."""
+        self.config["video_enable_species_id"] = bool(value)
+
+    @property
+    def video_enable_flight(self) -> bool:
+        """视频是否做飞行 / 停栖检测。/ Whether videos get flight detection."""
+        return bool(self.config.get("video_enable_flight", True))
+
+    def set_video_enable_flight(self, value: bool) -> None:
+        """设置视频是否做飞行 / 停栖检测。/ Set whether videos get flight detection."""
+        self.config["video_enable_flight"] = bool(value)
+
+    def set_birdid_use_geo_filter(self, value: bool) -> None:
+        """
+        只改识鸟数据源（eBird 区域过滤 / 全球），国家与省州不动。
+
+        参数:
+        value (bool): True = eBird 区域过滤；False = 全球不限地区
+
+        Change only the Bird ID data source (eBird regional filter vs global),
+        leaving the country and region alone.
+        """
+        self.config["birdid_use_geo_filter"] = bool(value)
 
     def set_birdid_region(
         self,

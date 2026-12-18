@@ -28,6 +28,8 @@
 - 接受 Birdsville 的写法 `en` / `zh-CN` / `zh-TW`，也接受 SuperPicky 的 `en_US` / `zh_CN` / `zh_TW`，引擎内部统一成后者。
 - 只影响这一次输出的文字（标签、说明、错误、日志、`display_name`），**不写入** `advanced_config.language`（那是旧 Qt 界面的选项）。
 - 不传时沿用现在的顺序：设置里的语言 → 系统语言（`tools/i18n.py` 的 `apply_saved_language`）。
+- 不认识的语言：`error`（`code: bad_lang`）+ `done failed`，退出码 1。
+- **注意**：语言同样决定新建整理目录的名字（`3星_优选` / `3-Star…`），与旧界面换语言时一样。所以 Birdsville 对同一批照片的**所有命令**（含 `process`、写回）都要传同一个 `--lang`；用户在 Birdsville 里换了界面语言后，已整理好的目录与新命令算出的目录名会不同——这是旧界面就有的行为，整合时不在这一步处理。
 - 能力名：`lang`。
 
 ## 4. 设置（清单第 1 项）
@@ -36,31 +38,35 @@
 
 `SuperPicky --cli --lang zh-CN config get --jsonl`
 
-每个小节发一条 `settings_section` 事件，最后发 `done`：
+每个小节发一条 `settings_section` 事件，最后发 `done`（下面是 2026-12-18 实际输出的节选）：
 
 ```json
-{"event":"settings_section","schema":1,"page":"common","id":"rating","title":"评星","order":2,
+{"event":"settings_section","schema":1,"page":"common","id":"culling","title":"选片","order":1,"collapsed":false,
  "fields":[
-  {"key":"skill_level","type":"enum","value":"intermediate","default":"intermediate",
-   "label":"摄影水平","help":"……",
-   "choices":[{"value":"beginner","label":"新手"},{"value":"intermediate","label":"进阶"},
-              {"value":"master","label":"高手"},{"value":"custom","label":"自定义"}]},
-  {"key":"custom_sharpness","type":"int","value":380,"default":380,"min":100,"max":600,"step":10,
-   "label":"锐度阈值","unit":"","visible_when":{"key":"skill_level","equals":"custom"}},
-  {"key":"custom_quota3","type":"int","value":20,"default":20,"min":5,"max":50,"step":1,
-   "label":"3★ 配额","unit":"%","constraint":"quota_sum_le_95"}
- ]}
-{"event":"done","status":"ok","summary":{"sections":12,"fields":58}}
+  {"key":"skill_level","type":"enum","value":"intermediate","default":"intermediate","label":"摄影水平",
+   "choices":[{"value":"beginner","label":"新手"},{"value":"intermediate","label":"初级"},
+              {"value":"master","label":"大师"},{"value":"custom","label":"自选"}]},
+  {"key":"flight_check","type":"bool","value":false,"default":false,"label":"飞鸟检测"}]}
+{"event":"settings_section","schema":1,"page":"advanced","id":"rating","title":"评星","order":4,"collapsed":false,
+ "fields":[
+  {"key":"rating_quota3","type":"int","value":30,"default":30,"label":"3★ 配额","help":"……",
+   "min":5,"max":50,"step":1,"unit":"%","visible_when":{"key":"rating_algorithm","equals":"v2"},
+   "constraint":"quota_sum_le_95"},
+  {"key":"burst_fps","type":"int","value":10,"default":10,"label":"连拍速度 (张/秒)",
+   "min":4,"max":20,"step":1,"enabled_when":{"key":"burst_check","equals":true}}]}
+{"event":"done","status":"ok","summary":{"sections":8,"fields":42}}
 ```
 
-- `page`：`common` / `advanced` / `labs`，与现在的设置中心一致（关于页由 Birdsville 自己做）。`order` 决定小节顺序；高级页的折叠块用 `group` 字段（`rating` 默认展开，其余默认折叠），与 CLAUDE.md 设置中心约定一致。
+- `page`：`common` / `advanced` / `labs`，与现在的设置中心一致（关于页由 Birdsville 自己做）。`order` 决定小节顺序；`collapsed` 是默认是否折叠（高级页只有评星展开，与 CLAUDE.md 设置中心约定一致）。目前 8 个小节、42 个字段，单行最大约 3.7 KiB。
 - `type`：`bool` / `int` / `float` / `enum` / `string` / `string_list` / `country_region`（识鸟国家+省州一对，见 4.4）。Birdsville 只认这七种，**认不出的类型整个字段不显示**，旧 Birdsville 遇到新引擎也不会坏。
-- `visible_when` / `enabled_when`：只支持「某字段等于某值」这一种条件，够用且 Birdsville 好实现。
+- `visible_when` / `enabled_when`：两种写法——`{"key":k,"equals":v}` 或 `{"key":k,"in":[v1,v2]}`（例如元数据字段开关在「不写元数据」时隐藏）。
 - `constraint`：跨字段的规则名，只用于 Birdsville 显示提示；真正的检查在 `config set` 里。
+- **评星四个字段是「当前生效的值」**：`rating_quota3` / `rating_quota2` / `rating_sharpness` / `rating_aesthetics`。选了某个档位时显示该档位的值（新手 3★ 40%…），不是 `custom_*` 里存的值。改其中任一个就切到自定义档，另外三个保持原样不跳（先把当前生效值记进 `custom_*`）。这样 Birdsville 只要画四个控件，不用知道档位表。
+- 选项文字：品牌名（Canon、Sony…）不翻译，其余都按 `--lang` 翻好。
 
 ### 4.2 `config set`
 
-`SuperPicky --cli config set --jsonl custom_sharpness=420 flight_check=true`
+`SuperPicky --cli config set --jsonl rating_quota3=25 flight_check=true`
 
 - 值按字段类型解析（`true/false`、数字、字符串；`string_list` 用 JSON 数组）。参数由 Rust 的 `Command` 直接传，不经过 shell，引号不用转义。
 - **全部生效或全部不生效**：任一键不认识、类型不对，或不在 `config get` 列出的字段里（窗口位置、初始化状态等内部字段不许外部改），就发 `error`（`code: unknown_key` / `bad_value`）+ `done failed`，什么都不写。
@@ -68,11 +74,13 @@
 - 返回一条 `settings_changed`，列出**所有实际改了的字段**（包括联动改的和被限制修正的），Birdsville 用它更新界面：
 
 ```json
-{"event":"settings_changed","changed":{"custom_sharpness":420,"skill_level":"custom"},
- "clamped":[],"linked":["skill_level"]}
+{"event":"settings_changed","changed":{"skill_level":"custom","rating_quota3":45,"rating_quota2":50},
+ "clamped":[{"key":"rating_quota2","requested":55,"value":50}],"linked":[]}
 ```
 
-- 联动规则（照搬现有行为，集中放进一个函数）：手动改锐度 / 美学阈值 → `skill_level="custom"`，并同步 `custom_sharpness` / `custom_aesthetics`；选某个档位 → 阈值跟着档位走（`core.skill_presets`）；3★+2★ 配额之和 ≤ 95。
+- 联动规则（`core/settings_schema.py` 的 `apply_changes`）：改评星四个值之一 → `skill_level="custom"`，其余三个不跳；选某个档位 → 四个值跟着档位走；直接选 `custom` → 恢复上次自定义的值；3★+2★ 配额之和 ≤ 95，超了压低 2★（只改了 3★ 时 2★ 记入 `linked`，改了 2★ 时记入 `clamped`）；每次都把旧主窗口读的 `min_sharpness` / `min_nima` 同步成当前生效值。
+- 按请求顺序依次应用，所以同一次里先 `skill_level=master` 再 `rating_quota3=45`，结果是自定义档（从大师档的值起步）。
+- 有些 setter 会自己存盘（配额、算法、识鸟开关等）；`AdvancedConfig.hold_saves()` 在应用期间把它们暂停，保证全部校验通过、全部改完才写一次。`AdvancedConfig.save()` 本身也改为先写临时文件再替换（Windows 上目标被占用时退回直接覆盖）。
 - 选片进行中改设置：正在跑的这一批不受影响（`process` 在开始时读一次配置），下一批才生效。Birdsville 在选片进行中改设置时提示一句。
 
 ### 4.3 `config restore-defaults`
@@ -83,15 +91,16 @@
 
 现在配置里同时存代码（`birdid_country_code` / `birdid_region_code`）和**保存当时界面语言的显示名**（`birdid_selected_country` / `birdid_selected_region`，例如中文「整个国家」）。显示名跟着保存时的语言走，换语言就对不上，主窗口里已经为此绕过一次（`_build_start_confirm_message` 的注释）。
 
-- 对外只暴露一个 `country_region` 字段：`{"country":"CA","region":"CA-ON"}`，`null` 表示自动（按 GPS）。显示文字由 `regions` 命令现查（第 6 节）。
+- **（与 `regions` 一起做，2026-12-18 第一批未实现）** 对外只暴露一个 `country_region` 字段：`{"country":"CA","region":"CA-ON"}`，`null` 表示自动（按 GPS）。显示文字由 `regions` 命令现查（第 6 节）。数据源（eBird / 全球）已作为 enum 字段 `birdid_source` 先放出。
 - `config set birdid_location='{"country":"CA","region":"CA-ON"}'` 内部调 `set_birdid_region`，旧的显示名字段照写，旧 Qt 界面不受影响。
 
 ### 4.5 实现位置
 
 - 新模块 `core/settings_schema.py`（不依赖 Qt）：一张表列出每个对外字段的小节、类型、范围、步长、选项、翻译键、显示条件。
-- **范围只写一处**：setter 的限制改为读这张表里的常量；测试逐个字段检查 setter(min−1)→min、setter(max+1)→max，并检查表里每个字段都有 setter、`DEFAULT_CONFIG` 里有这个键。这样以后不会再出现「锐度 100–600 / 美学 0–7」那种两边对不上的问题（CLAUDE.md 设置中心约定）。
-- 标签直接复用 `locales/` 里设置中心现有的翻译键，不新写翻译。
-- 不对外的字段（都不进表）：初始化与运行库状态、更新检查、窗口位置、最近目录、`browser_*`、`external_apps`、`close_action`、`delete_confirm`、遥测以外的一次性标记。
+- **范围由测试锁住**：setter 仍是真正做限制的地方（没改成读表，免得动几十个 setter）；`tests/test_cli_config.py` 逐个字段检查 min−1→min、max+1→max，并检查表里的键都在 `DEFAULT_CONFIG`、不含 `PRESERVE_ON_RESET` 等内部字段。两边一旦对不上测试就红（CLAUDE.md 设置中心约定）。
+- 为视频选项新增了 setter（`set_video_species_mode` / `set_video_max_frames` 30–240 / `set_video_yolo_threshold` 0.3–0.9 / `set_video_enable_species_id` / `set_video_enable_flight`，范围与实验室页控件一致），以及只改数据源的 `set_birdid_use_geo_filter`。
+- 标签复用 `locales/` 里设置中心现有的翻译键；只新增了 `settings.quota3_label` / `quota2_label` / `quota_hint`（设置中心是一根拖动条，没有分开的两个标签）和 `cli.config_*` 提示语。
+- **只收引擎会用到的设置**（影响选片、写元数据、整理目录、视频分析）。不进表的：初始化与运行库状态、更新检查、窗口位置、最近目录、`browser_*`、`external_apps`、`close_action`、一次性标记；纯界面行为 `completion_sound_enabled`、`delete_confirm` 归 Birdsville 自己管；`lab_*` 四个开关只控制旧界面的入口，Birdsville 有对应功能时再定；遥测、自定义罕见指数（要导入文件）、常用国家列表以后单独定。
 
 ### 4.6 过渡期的已知问题
 
@@ -231,6 +240,9 @@
 - 照片分组显示归 Birdsville；选片时的连拍判定（分组、组内选最佳、整理目录、#173 整组随最高星级搬）归引擎。
 - 现状核对：Birdsville 网格的连拍堆叠由前端 TypeScript `src/burstStack.ts` 的 `detectBurstStacks` 按亚秒时间间隔算（`burstFps` / `burstMinCount`），**不看** `report.db` 的 `burst_id`（`burst_id` 只在信息面板显示）；引擎按「Sony 序号或时间」分组（#168）。两套规则会分出不同的组。
 
-## 待拍板
+- **一致性规则（2026-12-18 已定）**：选过片的文件夹（有 `report.db`），Birdsville 网格按 `burst_id` 堆叠；没选过片的文件夹，仍用它自己的亚秒检测和 `burstFps` / `burstMinCount`。理由：在 Birdsville 里给一个堆叠改星级，`set-rating` 按引擎的组整组搬（#173），两边分组不同就会搬走用户没看到的照片，或者漏搬。这是 Birdsville 侧的改动。
 
-1. **连拍一致性**：选过片的文件夹（有 `report.db`），Birdsville 网格按 `burst_id` 堆叠；没选过片的文件夹，仍用它自己的亚秒检测和 `burstFps` / `burstMinCount`。理由：在 Birdsville 里给一个堆叠改星级，`set-rating` 按引擎的组整组搬（#173），两边分组不同就会搬走用户没看到的照片，或者漏搬。
+## 实施进度
+
+- 2026-12-18 第一批：全局 `--lang` + `config get / set / restore-defaults`（能力名 `lang`、`config`），`tests/test_cli_config.py` 42 项。
+- 下一批：`regions` + `country_region` 字段（`birdid_location`）。

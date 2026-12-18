@@ -326,6 +326,35 @@ class I18n:
         return languages
 
 
+def normalize_lang(raw: Optional[str]) -> Optional[str]:
+    """
+    把命令行 --lang 的各种写法统一成 SuperPicky 的语言代码。
+
+    接受 Birdsville 的写法（`en` / `zh-CN` / `zh-TW`）、SuperPicky 的写法
+    （`en_US` / `zh_CN` / `zh_TW`）以及 `zh-Hans` / `zh-Hant`，大小写不限。
+
+    参数:
+    raw (Optional[str]): 用户传入的语言写法
+
+    返回:
+    Optional[str]: `en_US` / `zh_CN` / `zh_TW`；不认识时返回 None
+
+    Normalize a --lang value (Birdsville's `en` / `zh-CN` / `zh-TW`, SuperPicky's
+    `en_US` / `zh_CN` / `zh_TW`, or `zh-Hans` / `zh-Hant`, any case) to a
+    SuperPicky language code; None when unknown.
+    """
+    if not raw:
+        return None
+    tag = raw.strip().replace("_", "-").lower()
+    if tag in ("en", "en-us"):
+        return "en_US"
+    if tag in ("zh", "zh-cn", "zh-hans", "zh-hans-cn"):
+        return "zh_CN"
+    if tag in ("zh-tw", "zh-hant", "zh-hant-tw"):
+        return "zh_TW"
+    return None
+
+
 def set_primary_language(lang: str) -> None:
     """
     设置 UI 主语言。主窗口初始化时调用，确保所有 get_i18n() 无参调用

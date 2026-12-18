@@ -35,7 +35,7 @@ import sys
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from core.recursive_scanner import DEFAULT_SCAN_MAX_DEPTH
 from tools.i18n import apply_saved_language, t
 from constants import APP_VERSION
@@ -156,9 +156,11 @@ def cmd_version(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
             "api": JSONL_API_VERSION,
             # 写回命令（Birdsville 据此判断能否把修改写回 SuperPicky）
             # Write-back commands; Birdsville checks these before writing back.
+            # lang = 全局 --lang；config = config get/set/restore-defaults
+            # lang = the global --lang flag; config = config get/set/restore-defaults
             "capabilities": ["process", "resume", "reset", "set-rating",
                              "set-species", "merge-species", "reidentify",
-                             "forget-missing"],
+                             "forget-missing", "lang", "config"],
         }
         target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         target.flush()
@@ -662,9 +664,76 @@ _WRITEBACK_COMMANDS = {
 }
 
 
+def split_global_lang(argv: List[str]) -> Tuple[Optional[str], List[str]]:
+    """
+    取出放在子命令前面的全局 `--lang`（`--lang xx` 或 `--lang=xx`）。
+
+    只认第一个参数位置：子命令后面的 `--lang` 属于子命令自己，原样保留。
+
+    参数:
+    argv (List[str]): `--cli` 之后的参数
+
+    返回:
+    Tuple[Optional[str], List[str]]: (语言原文或 None, 去掉 --lang 后的参数)
+
+    Take the global `--lang` placed before the subcommand (`--lang xx` or
+    `--lang=xx`); a `--lang` after the subcommand is left alone.
+    """
+    if argv and argv[0].startswith("--lang="):
+        return argv[0].split("=", 1)[1], list(argv[1:])
+    if len(argv) >= 2 and argv[0] == "--lang":
+        return argv[1], list(argv[2:])
+    return None, list(argv)
+
+
+def _apply_cli_language(lang_raw: Optional[str], argv: List[str],
+                        real_stdout: Optional[Any]) -> Optional[int]:
+    """
+    设定这一次命令输出用的语言。
+
+    给了 `--lang` 就用它（只影响这一次的输出，**不写入设置**）；没给就沿用设置里的语言，
+    再没有就按系统语言。注意：语言同样决定新建整理目录的名字（与旧界面换语言一样），
+    所以外部界面对同一批照片的所有命令都应传同一个 `--lang`。
+
+    参数:
+    lang_raw (Optional[str]): `--lang` 的原文
+    argv (List[str]): 其余参数（用来判断是否 --jsonl）
+    real_stdout (Optional[Any]): 真实 stdout
+
+    返回:
+    Optional[int]: 语言不认识时返回退出码 1，否则 None
+
+    Set the language for this run's output. `--lang` wins and is never saved;
+    otherwise the saved language, then the system language. The language also
+    names newly organized folders, so a caller should pass the same `--lang`
+    to every command on one set of photos.
+    """
+    from tools.i18n import get_i18n, normalize_lang, set_primary_language
+
+    if lang_raw is None:
+        apply_saved_language()
+        return None
+    lang = normalize_lang(lang_raw)
+    if lang is None:
+        apply_saved_language()
+        message = "CLI: " + t("cli.lang_unknown", lang=lang_raw)
+        if "--jsonl" in argv:
+            from tools.jsonl_events import JsonlEmitter, ensure_cli_stdio
+
+            emitter = JsonlEmitter(real_stdout if real_stdout is not None else ensure_cli_stdio())
+            emitter.emit_error(message, fatal=True, code="bad_lang")
+            emitter.emit_done("failed")
+        else:
+            print(message, file=sys.stderr)
+        return 1
+    get_i18n(lang)
+    set_primary_language(lang)
+    return None
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """主入口 / Main CLI entrypoint."""
-    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    lang_raw, raw_argv = split_global_lang(list(sys.argv[1:] if argv is None else argv))
     machine_output = "--jsonl" in raw_argv or ("version" in raw_argv and "--json" in raw_argv)
     real_stdout = None
     if machine_output:
@@ -676,14 +745,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         sys.stdout = sys.stderr
 
     try:
-        return _main_inner(raw_argv, real_stdout)
+        return _main_inner(raw_argv, real_stdout, lang_raw)
     finally:
         if real_stdout is not None:
             sys.stdout = real_stdout
 
 
-def _main_inner(raw_argv: List[str], real_stdout: Optional[Any]) -> int:
-    apply_saved_language()
+def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
+                lang_raw: Optional[str] = None) -> int:
+    lang_code = _apply_cli_language(lang_raw, raw_argv, real_stdout)
+    if lang_code is not None:
+        return lang_code
     parser = argparse.ArgumentParser(
         prog='superpicky_cli',
         description=t("cli.sp_description"),
@@ -775,6 +847,12 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any]) -> int:
     from tools.cli_writeback import add_writeback_commands
     add_writeback_commands(subparsers)
 
+    # ===== 设置命令 / Settings commands =====
+    # Birdsville 的设置窗口经它读写设置，见 tools/cli_config.py
+    # Birdsville's settings window reads and writes settings through it.
+    from tools.cli_config import add_config_commands
+    add_config_commands(subparsers)
+
     # 解析参数
     args = parser.parse_args(raw_argv)
 
@@ -784,6 +862,10 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any]) -> int:
 
     if args.command == 'version':
         return cmd_version(args, out=real_stdout)
+
+    if args.command == 'config':
+        from tools.cli_config import run_config
+        return run_config(args, out=real_stdout)
 
     # video 可接收文件或目录，由视频命令验证 / Let video validate its file or folder.
     if args.command == 'video':

@@ -199,9 +199,23 @@ class JsonlEmitter:
         self.emit_raw(payload)
 
     def emit_error(
-        self, message: str, *, fatal: bool = False, file: Optional[str] = None
+        self,
+        message: str,
+        *,
+        fatal: bool = False,
+        file: Optional[str] = None,
+        code: Optional[str] = None,
     ) -> None:
-        """发送 error 事件 / Emit an error event."""
+        """
+        发送 error 事件 / Emit an error event.
+
+        参数 / Parameters:
+            message (str): 已翻译、写明出错模块的文字 / Translated message naming the component
+            fatal (bool): 是否致命 / Whether the error is fatal
+            file (Optional[str]): 相关文件 / Related file
+            code (Optional[str]): 可选的英文短标识（unknown_key、bad_lang 等），供调用方
+                按情况处理 / Optional short English code for the caller to branch on
+        """
         payload: Dict[str, Any] = {
             "event": "error",
             "message": str(message),
@@ -209,6 +223,8 @@ class JsonlEmitter:
         }
         if file:
             payload["file"] = file
+        if code:
+            payload["code"] = code
         self.emit_raw(payload)
 
     def emit_done(
