@@ -801,10 +801,21 @@ export interface EngineRegionList {
   regions: { code: string; name: string }[];
 }
 
+/** The OS region (e.g. "AU" from "en-AU"), read from the webview locale; null if unknown.
+ *  The engine reads no OS settings itself, so the shell tells it. */
+export function systemCountry(): string | null {
+  const m = /^[A-Za-z]{2,3}[-_]([A-Za-z]{2})\b/.exec(navigator.language || "");
+  return m ? m[1].toUpperCase() : null;
+}
+
 export const superpickyCountries = (config?: SuperPickyConfig | null) =>
-  invoke<EngineCountryList | null>("superpicky_regions", { country: null, config: config ?? null });
+  invoke<EngineCountryList | null>("superpicky_regions", {
+    country: null,
+    systemCountry: systemCountry(),
+    config: config ?? null,
+  });
 export const superpickyRegions = (country: string, config?: SuperPickyConfig | null) =>
-  invoke<EngineRegionList | null>("superpicky_regions", { country, config: config ?? null });
+  invoke<EngineRegionList | null>("superpicky_regions", { country, systemCountry: null, config: config ?? null });
 
 /** One problem the engine's health check found (message already translated). */
 export interface EngineProblem {

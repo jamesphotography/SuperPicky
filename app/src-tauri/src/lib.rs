@@ -1351,10 +1351,13 @@ async fn superpicky_config_restore(config: Option<superpicky_run::SuperPickyConf
 #[tauri::command]
 async fn superpicky_regions(
     country: Option<String>,
+    system_country: Option<String>,
     config: Option<superpicky_run::SuperPickyConfig>,
 ) -> Result<Option<JsonMap>, String> {
     let cfg = superpicky_run::resolve_config(config);
-    tauri::async_runtime::spawn_blocking(move || superpicky_engine::regions(&cfg, country.as_deref()))
+    tauri::async_runtime::spawn_blocking(move || {
+        superpicky_engine::regions(&cfg, country.as_deref(), system_country.as_deref())
+    })
         .await
         .map_err(|e| e.to_string())?
 }

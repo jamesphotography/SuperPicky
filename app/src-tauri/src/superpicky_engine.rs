@@ -116,14 +116,28 @@ pub fn config_restore(cfg: &SuperPickyConfig) -> Result<Map<String, Value>, Stri
 }
 
 /// Countries (`country == None`) or one country's regions, for the Bird ID location
-/// picker. `Ok(None)` when the engine lacks the `regions` capability.
-pub fn regions(cfg: &SuperPickyConfig, country: Option<&str>) -> Result<Option<Map<String, Value>>, String> {
+/// picker. `system_country` is the OS region (two letters, from the webview locale); the
+/// engine puts it first in the shortlist. `Ok(None)` when the engine lacks `regions`.
+pub fn regions(
+    cfg: &SuperPickyConfig,
+    country: Option<&str>,
+    system_country: Option<&str>,
+) -> Result<Option<Map<String, Value>>, String> {
     if !engine_supports(cfg, "regions") {
         return Ok(None);
     }
     let mut args: Vec<OsString> = vec!["regions".into()];
     if let Some(c) = country.map(str::trim).filter(|c| !c.is_empty()) {
         args.push(c.into());
+    }
+    // Older engines reject the flag, so only pass it when they say they know it.
+    let knows_flag = engine_supports(cfg, "regions-system-country");
+    if let Some(sc) = system_country
+        .map(str::trim)
+        .filter(|c| knows_flag && c.len() == 2 && c.chars().all(|ch| ch.is_ascii_alphabetic()))
+    {
+        args.push("--system-country".into());
+        args.push(sc.into());
     }
     args.push("--jsonl".into());
     let (out, err) = run_cli(cfg, &args, QUICK_TIMEOUT)?;
