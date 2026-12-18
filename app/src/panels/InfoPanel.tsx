@@ -460,7 +460,7 @@ function SuperPickyCard({
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border-color bg-bg-primary/60 p-2.5 text-xs">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-2xs font-semibold tracking-wider text-text-tertiary uppercase">SuperPicky</span>
+        <span className="text-2xs font-semibold tracking-wider text-text-tertiary uppercase">{t("sp.sectionTitle")}</span>
         {sp.iucn && (
           <span
             className={clsx(

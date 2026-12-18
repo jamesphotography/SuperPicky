@@ -28,12 +28,32 @@ describe("SuperPicky branding", () => {
     ["zh-TW", zhTW],
   ] as const;
 
+  const SUPERPICKY_WHITELIST = new Set([
+    "app.name",
+    "spRun.notInstalledBody",
+    "spRun.needsUpgradeBody",
+    "exifEditor.spKwPicked",
+    "spWriteback.unsupported",
+    "spSpecies.unsupported",
+    "engineSettings.unsupported",
+    "doctor.unsupported",
+  ]);
+
   for (const [name, locale] of locales) {
     it(`sets app.name to SuperPicky and has no Birdsville/.birdsville in ${name}`, () => {
       expect(locale.app.name).toBe("SuperPicky");
       for (const [path, val] of collectStringValues(locale)) {
         expect(val, `${name}.${path}`).not.toContain("Birdsville");
         expect(val, `${name}.${path}`).not.toContain(".birdsville");
+      }
+    });
+
+    it(`only mentions SuperPicky in whitelisted keys in ${name}`, () => {
+      const found = collectStringValues(locale)
+        .filter(([, val]) => val.includes("SuperPicky"))
+        .map(([path]) => path);
+      for (const path of found) {
+        expect(SUPERPICKY_WHITELIST.has(path), `unexpected SuperPicky mention in ${name}.${path}`).toBe(true);
       }
     });
   }
