@@ -4,6 +4,7 @@ import {
   buildStackedTiles,
   burstControlMode,
   burstGapThresholdMs,
+  countBurstControlItems,
   detectBurstStacks,
   pickStackCompareIndices,
   type BurstEntry,
@@ -228,5 +229,33 @@ describe("burstControlMode", () => {
 
   it("returns engineOnly when all photos were culled by SuperPicky", () => {
     expect(burstControlMode(10, 0)).toBe("engineOnly");
+  });
+});
+
+describe("countBurstControlItems", () => {
+  it("excludes videos when all photos have records (engineOnly)", () => {
+    const items = [0, 1, 2, 3, 4];
+    const records = new Set([0, 1, 2]);
+    const videos = new Set([3, 4]);
+    const counts = countBurstControlItems(items, (i) => records.has(i), (i) => videos.has(i));
+    expect(counts).toEqual({ culled: 3, others: 0 });
+    expect(burstControlMode(counts.culled, counts.others)).toBe("engineOnly");
+  });
+
+  it("counts only unculled non-video photos in others (mixed)", () => {
+    const items = [0, 1, 2, 3, 4, 5];
+    const records = new Set([0, 1]);
+    const videos = new Set([2, 3]);
+    const counts = countBurstControlItems(items, (i) => records.has(i), (i) => videos.has(i));
+    expect(counts).toEqual({ culled: 2, others: 2 });
+    expect(burstControlMode(counts.culled, counts.others)).toBe("mixed");
+  });
+
+  it("returns culled 0 when no photos have records (normal)", () => {
+    const items = [0, 1, 2];
+    const videos = new Set([2]);
+    const counts = countBurstControlItems(items, () => false, (i) => videos.has(i));
+    expect(counts).toEqual({ culled: 0, others: 2 });
+    expect(burstControlMode(counts.culled, counts.others)).toBe("normal");
   });
 });

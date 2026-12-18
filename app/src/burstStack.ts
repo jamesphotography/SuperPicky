@@ -336,3 +336,25 @@ export function burstControlMode(culled: number, others: number): BurstControlMo
   if (culled <= 0) return "normal";
   return others > 0 ? "mixed" : "engineOnly";
 }
+
+/**
+ * Counts the photos the burst popover talks about: `culled` = photos with a
+ * SuperPicky record, `others` = photos without one that are not videos
+ * (videos never join a burst stack).
+ */
+export function countBurstControlItems(
+  items: readonly number[],
+  hasRecord: (index: number) => boolean,
+  isVideo: (index: number) => boolean,
+): { culled: number; others: number } {
+  let culled = 0;
+  let others = 0;
+  for (const idx of items) {
+    if (hasRecord(idx)) {
+      culled += 1;
+    } else if (!isVideo(idx)) {
+      others += 1;
+    }
+  }
+  return { culled, others };
+}

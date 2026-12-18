@@ -127,6 +127,7 @@ import { viewAfterOpen } from "./openView";
 import { buildTimeKeys, compareEntryIndices, loadSortOrder, saveSortOrder, type SortOrder } from "./sortOrder";
 import {
   buildStackedTiles,
+  countBurstControlItems,
   detectBurstStacks,
   superpickyBurstStacks,
   pickStackCompareIndices,
@@ -977,10 +978,15 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- marksVersion invalidates getMark
   }, [folder, settings.burstStackEnabled, settings.burstFps, settings.burstMinCount, captures, baseItems, marksVersion, sp]);
 
-  const { culledCount, otherCount } = useMemo(() => {
-    const culled = sp ? baseItems.reduce((n, i) => n + (sp.records[i] ? 1 : 0), 0) : 0;
-    return { culledCount: culled, otherCount: baseItems.length - culled };
-  }, [baseItems, sp]);
+  const { culled: culledCount, others: otherCount } = useMemo(
+    () =>
+      countBurstControlItems(
+        baseItems,
+        (i) => !!sp?.records[i],
+        (i) => !!folder?.entries[i]?.isVideo,
+      ),
+    [baseItems, sp, folder],
+  );
 
   const stackByMember = useMemo(() => {
     const map = new Map<number, BurstStack>();
