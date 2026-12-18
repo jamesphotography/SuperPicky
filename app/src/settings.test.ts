@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { UI_SCALE, getSettings, uiScale, uiScaleOf, updateSettings } from "./settings";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { UI_SCALE, getSettings, loadSettings, uiScale, uiScaleOf, updateSettings } from "./settings";
 
 describe("uiSize", () => {
   it("has the three scales", () => {
@@ -24,5 +24,27 @@ describe("panel defaults", () => {
   it("shows both side panels by default", () => {
     expect(getSettings().panelLeft).toBe(true);
     expect(getSettings().panelRight).toBe(true);
+  });
+});
+
+describe("loadSettings", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("drops legacy superpickyProgram and superpickyPrefixArgs keys from localStorage", () => {
+    const stored = JSON.stringify({
+      theme: "grey",
+      superpickyProgram: "/Applications/SuperPicky.app/Contents/MacOS/SuperPicky",
+      superpickyPrefixArgs: ["--cli"],
+    });
+    vi.stubGlobal("localStorage", {
+      getItem: () => stored,
+      setItem: () => {},
+    });
+    const loaded = loadSettings() as unknown as Record<string, unknown>;
+    expect(loaded.theme).toBe("grey");
+    expect("superpickyProgram" in loaded).toBe(false);
+    expect("superpickyPrefixArgs" in loaded).toBe(false);
   });
 });

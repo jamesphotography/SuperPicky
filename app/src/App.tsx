@@ -1210,7 +1210,7 @@ export default function App() {
     if (!spRef.current || paths.length === 0) return;
     const report: WritebackReport = { sent: 0, moved: 0, failed: [], unsupported: null, error: null };
     try {
-      const out = await superpickyForgetMissing(paths, getSuperPickyConfig(getSettings()));
+      const out = await superpickyForgetMissing(paths, getSuperPickyConfig());
       if (out.status === "unsupported") report.unsupported = out.detail ?? "unsupported";
       report.failed = out.items.filter((i) => !i.ok);
       if (out.status === "failed" && out.items.length === 0) report.error = out.detail ?? "failed";
@@ -1255,7 +1255,7 @@ export default function App() {
       createRatingWriteback({
         delayMs: 700,
         beforeRun: flushMarks,
-        run: (paths, rating) => superpickySetRating(paths, rating, getSuperPickyConfig(getSettings())),
+        run: (paths, rating) => superpickySetRating(paths, rating, getSuperPickyConfig()),
         onReport: (r) => onWritebackReport.current(r),
       }),
     [],
@@ -1285,7 +1285,7 @@ export default function App() {
       // Pending star changes and XMP writes first: SuperPicky may move these files.
       await ratingWriteback.flush();
       await flushMarks();
-      const cfg = getSuperPickyConfig(getSettings());
+      const cfg = getSuperPickyConfig();
       let out: WritebackOutcome;
       fileOpBusy.current = true;
       try {
@@ -1324,7 +1324,7 @@ export default function App() {
     const cur = folderRef.current;
     const path = cur && speciesDialog ? entryPath(cur, speciesDialog.ref) : null;
     if (!path) return Promise.reject(new Error(t("spSpecies.folderChanged")));
-    return superpickyReidentify([path], 5, getSuperPickyConfig(getSettings()));
+    return superpickyReidentify([path], 5, getSuperPickyConfig());
   }, [speciesDialog, t]);
 
   useEffect(() => {
@@ -1511,7 +1511,7 @@ export default function App() {
         launchError: null,
       });
       try {
-        const outcome = await superpickyStart(dir, options, getSuperPickyConfig(getSettings()));
+        const outcome = await superpickyStart(dir, options, getSuperPickyConfig());
         setSpRun((prev) =>
           prev
             ? {
@@ -1554,7 +1554,7 @@ export default function App() {
   const handleResetSuperPicky = useCallback(
     async (dir: string) => {
       await flushMarks();
-      await superpickyReset(dir, getSuperPickyConfig(getSettings()));
+      await superpickyReset(dir, getSuperPickyConfig());
       setTreeVersion((v) => v + 1);
       const cur = folderRef.current;
       if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
@@ -3273,7 +3273,7 @@ export default function App() {
           }}
           onOpenSettings={() => {
             setSpDialogDir(null);
-            setSettingsPage("apps");
+            setSettingsPage("superpicky");
           }}
           onViewResults={handleViewSuperPickyResults}
         />

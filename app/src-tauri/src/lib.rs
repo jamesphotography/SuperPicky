@@ -1214,11 +1214,6 @@ fn ingest_close_sessions(ingest_thumbs: State<'_, Arc<ingest_thumbs::IngestThumb
 }
 
 #[tauri::command]
-fn superpicky_default_config() -> superpicky_run::SuperPickyConfig {
-    superpicky_run::default_config()
-}
-
-#[tauri::command]
 async fn superpicky_probe(
     config: Option<superpicky_run::SuperPickyConfig>,
 ) -> Result<superpicky_run::ProbeStatus, String> {
@@ -1226,29 +1221,6 @@ async fn superpicky_probe(
     tauri::async_runtime::spawn_blocking(move || superpicky_run::probe_status(&cfg))
         .await
         .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn superpicky_open_download() -> Result<(), String> {
-    const URL: &str = "https://superpicky.app/";
-    tauri::async_runtime::spawn_blocking(move || -> std::io::Result<()> {
-        #[cfg(target_os = "macos")]
-        {
-            std::process::Command::new("open").arg(URL).spawn()?;
-        }
-        #[cfg(target_os = "windows")]
-        {
-            std::process::Command::new("explorer.exe").arg(URL).spawn()?;
-        }
-        #[cfg(all(unix, not(target_os = "macos")))]
-        {
-            std::process::Command::new("xdg-open").arg(URL).spawn()?;
-        }
-        Ok(())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1842,9 +1814,7 @@ pub fn run() {
             ingest_cancel,
             ingest_eject,
             ingest_close_sessions,
-            superpicky_default_config,
             superpicky_probe,
-            superpicky_open_download,
             superpicky_has_checkpoint,
             superpicky_folder_status,
             superpicky_reset,
