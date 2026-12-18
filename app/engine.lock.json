@@ -1,7 +1,7 @@
 {
   "version": "5.0.0-rc1",
   "api": 1,
-  "source": "SuperPicky sp5 e694d6a6",
+  "source": "SuperPicky sp5 d852178a",
   "required_capabilities": [
     "process",
     "resume",
