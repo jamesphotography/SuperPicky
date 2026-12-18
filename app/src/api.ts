@@ -846,10 +846,8 @@ export interface EngineDoctorReport {
 export const superpickyDoctor = (deep: boolean, config?: SuperPickyConfig | null) =>
   invoke<EngineDoctorReport | null>("superpicky_doctor", { deep, config: config ?? null });
 
-export const superpickyDefaultConfig = () => invoke<SuperPickyConfig>("superpicky_default_config");
 export const superpickyProbe = (config?: SuperPickyConfig | null) =>
   invoke<SuperPickyProbeStatus>("superpicky_probe", { config: config ?? null });
-export const superpickyOpenDownload = () => invoke<void>("superpicky_open_download");
 export const superpickyHasCheckpoint = (dir: string) =>
   invoke<boolean>("superpicky_has_checkpoint", { dir });
 export const superpickyFolderStatus = (dir: string) =>

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CheckCircle2, Loader2, Stethoscope, XCircle } from "lucide-react";
 import { superpickyDoctor, type EngineDoctorReport } from "./api";
-import { useSettings } from "./settings";
 import { getSuperPickyConfig } from "./superpickyRunner";
 import { Button, ErrorBanner, ICON } from "./ui";
 
@@ -18,7 +17,6 @@ function providerName(p: string | null | undefined): string {
  */
 export function EngineDoctorPanel() {
   const { t, i18n } = useTranslation();
-  const settings = useSettings();
   const [report, setReport] = useState<EngineDoctorReport | null>(null);
   const [unsupported, setUnsupported] = useState(false);
   const [running, setRunning] = useState<"quick" | "deep" | null>(null);
@@ -29,7 +27,7 @@ export function EngineDoctorPanel() {
       setRunning(deep ? "deep" : "quick");
       setError(null);
       try {
-        const r = await superpickyDoctor(deep, getSuperPickyConfig(settings, i18n.language));
+        const r = await superpickyDoctor(deep, getSuperPickyConfig(i18n.language));
         setUnsupported(r === null);
         setReport(r);
       } catch (e) {
@@ -38,7 +36,7 @@ export function EngineDoctorPanel() {
         setRunning(null);
       }
     },
-    [settings, i18n.language],
+    [i18n.language],
   );
 
   useEffect(() => {

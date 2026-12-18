@@ -48,10 +48,6 @@ export interface Settings {
   /** null = defaultStagingDir() (~/Pictures/Birdsville). */
   stagingDir: string | null;
   stagingMode: StagingMode;
-  /** Custom SuperPicky executable path; null = platform default. */
-  superpickyProgram: string | null;
-  /** Optional prefix arguments before subcommand (default ["--cli"]; dev mode e.g. ["/path/superpicky_cli.py"]). */
-  superpickyPrefixArgs: string[] | null;
   /** Remember last auto-identify (-i) toggle in the SuperPicky launch dialog. */
   superpickyAutoIdentify: boolean;
   /** Local oMLX HTTP base URL for Q-ReAlign aesthetics scoring. */
@@ -84,24 +80,31 @@ const DEFAULTS: Settings = {
   editors: null,
   stagingDir: null,
   stagingMode: "auto",
-  superpickyProgram: null,
-  superpickyPrefixArgs: null,
   superpickyAutoIdentify: false,
   omlxBaseUrl: "http://127.0.0.1:18432",
   aestheticsModelId: "Q-ReAlign-Pro-9B-bf16",
   aestheticsAutoUnloadOther: false,
 };
 
-function load(): Settings {
+export function loadSettings(): Settings {
   if (typeof localStorage === "undefined") return DEFAULTS;
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+    const parsed = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    // Drop legacy external SuperPicky fields from older versions so they are not written back.
+    const {
+      superpickyProgram: _legacyProg,
+      superpickyPrefixArgs: _legacyArgs,
+      ...rest
+    } = parsed && typeof parsed === "object" ? parsed : {};
+    void _legacyProg;
+    void _legacyArgs;
+    return { ...DEFAULTS, ...rest };
   } catch {
     return DEFAULTS;
   }
 }
 
-let current = load();
+let current = loadSettings();
 const listeners = new Set<() => void>();
 
 export function uiScaleOf(size: unknown): number {

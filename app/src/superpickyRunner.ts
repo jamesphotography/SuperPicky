@@ -1,5 +1,4 @@
 import type { SuperPickyConfig } from "./api";
-import type { Settings } from "./settings";
 
 function normalizeFolderPath(p: string): string {
   const unified = p.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -31,20 +30,13 @@ function currentUiLanguage(): string | null {
 }
 
 /**
- * Builds the `SuperPickyConfig` from user settings plus Birdsville's UI language, which the
- * engine receives as `--lang` (only when it supports it) so its messages, setting labels and
- * new folder names match Birdsville. An empty `program` means the platform default.
+ * Builds the `SuperPickyConfig` with Birdsville's UI language, which the bundled engine
+ * receives as `--lang` (only when it supports it) so its messages, setting labels and
+ * new folder names match Birdsville. `program` and `prefixArgs` are always left empty so
+ * the backend resolves the bundled engine.
  */
 export function getSuperPickyConfig(
-  settings: Pick<Settings, "superpickyProgram" | "superpickyPrefixArgs">,
   lang: string | null = currentUiLanguage(),
 ): SuperPickyConfig {
-  const program = settings.superpickyProgram?.trim();
-  // Blank program: the backend picks the platform default but keeps `lang`.
-  if (!program) return { program: "", prefixArgs: [], lang };
-  const prefixArgs =
-    settings.superpickyPrefixArgs !== null
-      ? settings.superpickyPrefixArgs
-      : ["--cli"];
-  return { program, prefixArgs, lang };
+  return { program: "", prefixArgs: [], lang };
 }

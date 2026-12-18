@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bird, CheckCircle2, Download, Minimize2, PauseCircle, RefreshCw, RotateCcw, Settings2, Sparkles, XCircle } from "lucide-react";
+import { Bird, CheckCircle2, Minimize2, PauseCircle, RefreshCw, RotateCcw, Sparkles, XCircle } from "lucide-react";
 import {
   folderFileCount,
   superpickyFolderStatus,
-  superpickyOpenDownload,
   superpickyPlan,
   superpickyProbe,
   superpickyWritebackForget,
@@ -133,7 +132,7 @@ export function SuperPickyDialog({
     setProbing(true);
     setProbeErr(null);
     void superpickyWritebackForget();
-    void superpickyProbe(getSuperPickyConfig(settings))
+    void superpickyProbe(getSuperPickyConfig())
       .then((res) => {
         setProbe(res);
         setProbeErr(null);
@@ -169,7 +168,7 @@ export function SuperPickyDialog({
         .catch(() => setPhotoCount(null));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dir, settings.superpickyProgram, settings.superpickyPrefixArgs]);
+  }, [dir]);
 
   // Re-ask the engine for its summary whenever an option that changes it changes
   // (debounced; a stale answer from an earlier request is dropped).
@@ -184,7 +183,7 @@ export function SuperPickyDialog({
     setPlanLoading(true);
     const timer = window.setTimeout(() => {
       const options = { organize, autoIdentify, flight: flight === "default" ? null : flight === "on", resume: false };
-      void superpickyPlan(dir, options, getSuperPickyConfig(settings, i18n.language))
+      void superpickyPlan(dir, options, getSuperPickyConfig(i18n.language))
         .then((p) => {
           if (stale) return;
           setPlan(p);
@@ -387,12 +386,6 @@ export function SuperPickyDialog({
                 <div className="font-medium text-text-primary">{t("spRun.notInstalledTitle")}</div>
                 <p className="m-0 text-text-secondary">{t("spRun.notInstalledBody")}</p>
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                  <Button size="sm" variant="primary" icon={Download} onClick={() => void superpickyOpenDownload()}>
-                    {t("spRun.downloadBtn")}
-                  </Button>
-                  <Button size="sm" variant="secondary" icon={Settings2} onClick={onOpenSettings}>
-                    {t("spRun.specifyPath")}
-                  </Button>
                   <Button size="sm" variant="ghost" icon={RefreshCw} onClick={runProbe}>
                     {t("spRun.retry")}
                   </Button>
@@ -402,13 +395,14 @@ export function SuperPickyDialog({
               <div className="flex flex-col gap-2.5 rounded-md border border-warning/40 bg-warning/10 p-3 text-xs">
                 <div className="font-medium text-warning">{t("spRun.needsUpgradeTitle")}</div>
                 <p className="m-0 text-text-secondary">{t("spRun.needsUpgradeBody")}</p>
+                {probe.detail && (
+                  <ErrorBanner compact copyText={probe.detail}>
+                    <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono text-xs">
+                      {probe.detail}
+                    </pre>
+                  </ErrorBanner>
+                )}
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                  <Button size="sm" variant="primary" icon={Download} onClick={() => void superpickyOpenDownload()}>
-                    {t("spRun.downloadUpdateBtn")}
-                  </Button>
-                  <Button size="sm" variant="secondary" icon={Settings2} onClick={onOpenSettings}>
-                    {t("spRun.specifyPath")}
-                  </Button>
                   <Button size="sm" variant="ghost" icon={RefreshCw} onClick={runProbe}>
                     {t("spRun.retry")}
                   </Button>

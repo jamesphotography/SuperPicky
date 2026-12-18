@@ -14,7 +14,6 @@ import {
   type EngineSettingsChange,
 } from "./api";
 import { conditionHolds, encodeValue, pageSections, SHOWN_PAGES, snapToStep, valuesOf } from "./engineSettings";
-import { useSettings } from "./settings";
 import { getSuperPickyConfig } from "./superpickyRunner";
 import { Button, ErrorBanner, ICON, SegmentedControl, Slider, Switch } from "./ui";
 
@@ -32,7 +31,6 @@ const SLIDER_SAVE_DELAY_MS = 400;
  */
 export function EngineSettingsPage() {
   const { t, i18n } = useTranslation();
-  const settings = useSettings();
   const [sections, setSections] = useState<EngineSettingSection[] | null>(null);
   const [unsupported, setUnsupported] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -43,8 +41,8 @@ export function EngineSettingsPage() {
   const timers = useRef<Record<string, number>>({});
 
   const config = useCallback(
-    () => getSuperPickyConfig(settings, i18n.language),
-    [settings, i18n.language],
+    () => getSuperPickyConfig(i18n.language),
+    [i18n.language],
   );
 
   const reload = useCallback(async () => {
@@ -338,28 +336,26 @@ function LocationPicker({
   onChange: (v: { country: string | null; region: string | null }) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const settings = useSettings();
   const [countries, setCountries] = useState<EngineCountryList | null>(null);
   const [regions, setRegions] = useState<EngineRegionList | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let stale = false;
-    void superpickyCountries(getSuperPickyConfig(settings, i18n.language))
+    void superpickyCountries(getSuperPickyConfig(i18n.language))
       .then((c) => !stale && setCountries(c))
       .catch((e) => !stale && setError(String(e)));
     return () => {
       stale = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [i18n.language, settings.superpickyProgram, settings.superpickyPrefixArgs]);
+  }, [i18n.language]);
 
   const hasRegions = countries?.countries.find((c) => c.code === value.country)?.has_regions ?? false;
   useEffect(() => {
     setRegions(null);
     if (!value.country || !hasRegions) return;
     let stale = false;
-    void superpickyRegions(value.country, getSuperPickyConfig(settings, i18n.language))
+    void superpickyRegions(value.country, getSuperPickyConfig(i18n.language))
       .then((r) => !stale && setRegions(r))
       .catch((e) => !stale && setError(String(e)));
     return () => {

@@ -19,25 +19,29 @@ describe("isPathUnderRunningSuperPicky", () => {
 });
 
 describe("getSuperPickyConfig", () => {
-  it("leaves program empty when unset so the backend uses its default, keeping the language", () => {
-    expect(getSuperPickyConfig({ superpickyProgram: null, superpickyPrefixArgs: null }, "zh-CN")).toEqual({
+  it("always returns empty program and prefixArgs while keeping the language", () => {
+    expect(getSuperPickyConfig("zh-CN")).toEqual({
       program: "",
       prefixArgs: [],
       lang: "zh-CN",
     });
-    expect(getSuperPickyConfig({ superpickyProgram: "  ", superpickyPrefixArgs: null }, "en").program).toBe("");
-  });
-
-  it("defaults prefixArgs to --cli when a custom path is set and passes the language", () => {
-    expect(
-      getSuperPickyConfig({ superpickyProgram: "/Applications/SuperPicky.app", superpickyPrefixArgs: null }, "zh-TW"),
-    ).toEqual({ program: "/Applications/SuperPicky.app", prefixArgs: ["--cli"], lang: "zh-TW" });
-    expect(
-      getSuperPickyConfig({ superpickyProgram: "/usr/bin/python3", superpickyPrefixArgs: ["/repo/main.py", "--cli"] }, "en"),
-    ).toEqual({ program: "/usr/bin/python3", prefixArgs: ["/repo/main.py", "--cli"], lang: "en" });
+    expect(getSuperPickyConfig("en")).toEqual({
+      program: "",
+      prefixArgs: [],
+      lang: "en",
+    });
+    expect(getSuperPickyConfig("zh-TW")).toEqual({
+      program: "",
+      prefixArgs: [],
+      lang: "zh-TW",
+    });
   });
 
   it("has no language outside a browser unless one is given", () => {
-    expect(getSuperPickyConfig({ superpickyProgram: "/x", superpickyPrefixArgs: null }).lang).toBeNull();
+    expect(getSuperPickyConfig()).toEqual({
+      program: "",
+      prefixArgs: [],
+      lang: null,
+    });
   });
 });

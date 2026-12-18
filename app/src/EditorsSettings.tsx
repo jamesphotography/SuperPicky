@@ -1,26 +1,16 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, CheckCircle2, FolderOpen, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, FolderOpen, Plus, Sparkles, Trash2 } from "lucide-react";
 import {
   aestheticsUnloadModel,
   editorName,
   existingDirs,
-  superpickyDefaultConfig,
-  superpickyProbe,
-  superpickyWritebackForget,
   type Editor,
-  type SuperPickyProbeStatus,
 } from "./api";
 import { refreshBatches, resolveStagingDir } from "./sendto";
 import { updateSettings, useSettings, type StagingMode } from "./settings";
-import { getSuperPickyConfig } from "./superpickyRunner";
 import { Button, IconButton, SegmentedControl, Switch, ICON } from "./ui";
-
-/** Undo macOS smart-dash substitution: "--" typed in a text field arrives as "—" or "–". */
-export function normalizeDashes(s: string): string {
-  return s.replace(/[\u2014\u2013]/g, "--");
-}
 
 export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) {
   const { t } = useTranslation();
@@ -28,50 +18,8 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
   const editors = settings.editors ?? [];
   const [avail, setAvail] = useState<boolean[]>([]);
   const [resolvedDir, setResolvedDir] = useState<string>(settings.stagingDir ?? "");
-  const [spDefaultProg, setSpDefaultProg] = useState<string>("");
-  const [spProbe, setSpProbe] = useState<SuperPickyProbeStatus | null>(null);
-  const [spProbeErr, setSpProbeErr] = useState<string | null>(null);
-  const [spTesting, setSpTesting] = useState(false);
   const [aeUnloading, setAeUnloading] = useState(false);
   const [aeUnloadMsg, setAeUnloadMsg] = useState<string | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    void superpickyDefaultConfig()
-      .then((c) => live && setSpDefaultProg(c.program))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  const pickSuperPicky = async () => {
-    const picked = await open({
-      multiple: false,
-      defaultPath: settings.superpickyProgram || "/Applications",
-    });
-    if (typeof picked === "string" && picked) {
-      updateSettings({ superpickyProgram: picked });
-      setSpProbe(null);
-      setSpProbeErr(null);
-    }
-  };
-
-  const testSuperPicky = async () => {
-    setSpTesting(true);
-    setSpProbeErr(null);
-    try {
-      // A re-check may follow an upgrade: let the rating write-back probe again too.
-      void superpickyWritebackForget();
-      const res = await superpickyProbe(getSuperPickyConfig(settings));
-      setSpProbe(res);
-    } catch (e) {
-      setSpProbe(null);
-      setSpProbeErr(String(e));
-    } finally {
-      setSpTesting(false);
-    }
-  };
 
   const pathsKey = editors.map((e) => e.path).join("\0");
   useEffect(() => {
@@ -236,73 +184,6 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
             { id: "never", label: t("settings.stagingNever") },
           ]}
         />
-      </div>
-
-      <div className="mt-1 flex flex-col gap-1.5 border-t border-border-color pt-3">
-        <div className="flex items-center justify-between">
-          <span className="flex items-center gap-1 text-xs font-medium text-text-secondary">
-            <Sparkles size={ICON.sm} className="text-select" />
-            {t("settings.superpicky")}
-          </span>
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={RefreshCw}
-            disabled={spTesting}
-            onClick={() => void testSuperPicky()}
-          >
-            {spTesting ? t("spRun.probing") : t("settings.superpickyTest")}
-          </Button>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <input
-            type="text"
-            value={settings.superpickyProgram ?? ""}
-            placeholder={spDefaultProg || "/Applications/SuperPicky.app/Contents/MacOS/SuperPicky"}
-            onChange={(e) => {
-              const v = e.target.value;
-              updateSettings({ superpickyProgram: v.trim() ? v : null });
-              setSpProbe(null);
-              setSpProbeErr(null);
-            }}
-            className="min-w-0 flex-1 rounded bg-bg-primary/60 px-2 py-1 text-xs text-text-primary outline-none focus:ring-1 focus:ring-accent"
-          />
-          <Button size="sm" variant="secondary" icon={FolderOpen} onClick={() => void pickSuperPicky()}>
-            {t("settings.change")}
-          </Button>
-        </div>
-        <input
-          type="text"
-          value={settings.superpickyPrefixArgs ? settings.superpickyPrefixArgs.join(" ") : ""}
-          placeholder="--cli"
-          spellCheck={false}
-          autoCorrect="off"
-          autoCapitalize="off"
-          onChange={(e) => {
-            // macOS smart dashes turn a typed "--" into an em/en dash; restore it.
-            const raw = normalizeDashes(e.target.value).trim();
-            updateSettings({ superpickyPrefixArgs: raw ? raw.split(/\s+/) : null });
-            setSpProbe(null);
-            setSpProbeErr(null);
-          }}
-          className="rounded bg-bg-primary/60 px-2 py-1 font-mono text-xs text-text-secondary outline-none focus:ring-1 focus:ring-accent"
-          title={t("settings.superpickyArgsHint")}
-        />
-        {spProbe?.status === "ready" && (
-          <span className="flex items-center gap-1 text-xs text-success">
-            <CheckCircle2 size={ICON.sm} />
-            SuperPicky {spProbe.version} (API v{spProbe.api})
-          </span>
-        )}
-        {spProbe?.status === "notInstalled" && (
-          <span className="break-all text-xs text-reject">{t("spRun.notInstalledTitle")}</span>
-        )}
-        {spProbe?.status === "needsUpgrade" && (
-          <span className="break-all text-xs text-warning">{t("spRun.needsUpgradeTitle")}</span>
-        )}
-        {spProbeErr && (
-          <span className="break-all text-xs text-reject">{spProbeErr}</span>
-        )}
       </div>
 
       <div className="mt-1 flex flex-col gap-1.5 border-t border-border-color pt-3">
