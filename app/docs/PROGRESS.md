@@ -1,7 +1,7 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-18（SuperPicky 选片对话框接入引擎新接口：语言、开始前摘要、日志、完成统计；本地提交未推送，待真机实测）
+> 最后更新：2026-12-18（SuperPicky 引擎接线三步完成：选片对话框、设置窗口、体检、按 SuperPicky 连拍组堆叠；本地提交未推送，待真机实测）
 
 ---
 
@@ -20,6 +20,16 @@ M1（布局、XMP、单张、胶片条、对比、多选、目录树）、M2（�
 **git**：已推送到 https://github.com/jamesphotography/birdsville（public，AGPL-3.0）。
 
 ---
+
+## 设置窗口 + SuperPicky 设置 / 体检 + 按 SuperPicky 连拍组堆叠（2026-12-18，本地提交，未推送，待真机实测）
+
+- **设置窗口**（`SettingsWindow.tsx`）取代工具栏的设置弹出框：左侧四页「通用 / 外部应用 / SuperPicky 选片 / 关于」，Esc 关闭，打开时全局快捷键不作用于网格。通用页 = 原弹出框内容（除外部编辑器）；外部应用页 = `EditorsSettings`（含 SuperPicky 程序路径）；选片对话框的「设置」打开到外部应用页。
+- **SuperPicky 选片页**（`EngineSettingsPage.tsx`）完全按引擎 `config get` 渲染：标签、说明、范围、选项、显示/可用条件都来自引擎（`engineSettings.ts` 纯逻辑 + 测试），引擎新增设置不用改 Birdsville。控件：开关、滑块（停 0.4 s 后保存）、分段/下拉、格式多选、识鸟国家/省州（`regions`，常用国家在前）。每次修改经引擎 `config set`（档位联动、配额之和等规则在引擎里），然后重新读取；引擎修正或联动改了别的项时显示一行提示。底部「恢复默认设置」（引擎先备份）。**不显示 labs 页（视频）**：Birdsville 经命令行选片，命令行不处理视频，显示出来会误导。
+- **关于页**：Birdsville 版本 + 引擎体检（`EngineDoctorPanel.tsx`，打开即快速检查；「深度检查」逐个加载模型，显示每个模型用的是 CoreML/DirectML 还是 CPU、退回 CPU 的原因）。
+- Rust：`superpicky_engine.rs` 加 `config_get/set/restore`、`regions`、`doctor`（均按能力判断，老引擎返回 None），lib.rs 注册 5 个命令。
+- **连拍堆叠**（用户 12-18 拍板）：有 SuperPicky 记录的照片按 report.db 的 `burst_id` 分组（`superpickyBurstStacks`，按 `burst_position` 排序，与引擎评星/整组搬一致）；没有记录的照片仍用 Birdsville 的亚秒时间检测。`burst_id` 只在一个 report.db 内唯一，递归视图合并多个批次时按 `(batch, burst_id)` 分组——`superpicky.rs` 给每条记录加 `batch`（库序号）。注意：引擎没开连拍检测时 report.db 里没有 `burst_id`，这些照片就不堆叠（以引擎判定为准）。
+- 测试：cargo test 全绿（新增批次序号、事件提取）、clippy 0、tsc 通过、vitest 218 通过、`pnpm build` 通过。
+- **待真机实测**（与上一节一起）：设置窗口四页、SuperPicky 设置改动后在 SuperPicky 旧界面 / `config get` 里核对、体检与深度检查、递归打开多个选过的日期文件夹看连拍堆叠。
 
 ## SuperPicky 选片对话框接入引擎新接口（2026-12-18，本地提交，未推送，待真机实测）
 

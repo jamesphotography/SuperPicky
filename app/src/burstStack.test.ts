@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  superpickyBurstStacks,
   buildStackedTiles,
   burstGapThresholdMs,
   detectBurstStacks,
@@ -174,5 +175,42 @@ describe("buildStackedTiles and pickStackCompareIndices", () => {
     expect(picked).toHaveLength(6);
     expect(picked[0]).toBe(14);
     expect(new Set(picked).size).toBe(6);
+  });
+});
+
+describe("superpickyBurstStacks", () => {
+  const entries = ["d1/A.NEF", "d1/B.NEF", "d1/C.NEF", "d2/A.NEF", "d2/B.NEF", "d1/V.MOV", "d1/S.NEF"].map((rel) => ({
+    rel,
+    kind: rel.endsWith(".MOV") ? "video" : "image",
+  }));
+  const info = [
+    { batch: 0, burstId: 1, burstPos: 2 },
+    { batch: 0, burstId: 1, burstPos: 1 },
+    { batch: 0, burstId: 1, burstPos: 3 },
+    { batch: 1, burstId: 1, burstPos: 1 },
+    { batch: 1, burstId: 1, burstPos: 2 },
+    { batch: 0, burstId: 1, burstPos: 4 },
+    { batch: 0, burstId: null, burstPos: null },
+  ];
+  const all = entries.map((_, i) => i);
+
+  it("groups by batch and burst id, ordered by burst position, never mixing batches", () => {
+    const stacks = superpickyBurstStacks(all, entries, (i) => info[i], () => undefined, null, 10);
+    expect(stacks.map((s) => s.members)).toEqual([[1, 0, 2], [3, 4]]);
+    expect(stacks[0].id).toBe("d1/B.NEF");
+  });
+
+  it("skips videos, photos without a burst id, and groups with one visible frame", () => {
+    const stacks = superpickyBurstStacks([0, 3, 6], entries, (i) => info[i], () => undefined, null, 10);
+    expect(stacks).toEqual([]);
+  });
+
+  it("picks the sharpest frame as cover and uses capture times for the rate", () => {
+    const taken = ["2026:12:03 10:00:00.10", "2026:12:03 10:00:00.00", "2026:12:03 10:00:00.20", null, null, null, null];
+    const sharp = [10, 50, 20];
+    const [s] = superpickyBurstStacks([0, 1, 2], entries, (i) => info[i], (i) => ({ rating: 0, pick: 0, sharpness: sharp[i] }), taken, 10);
+    expect(s.coverIndex).toBe(1);
+    expect(s.durationMs).toBe(200);
+    expect(s.approxFps).toBe(10);
   });
 });

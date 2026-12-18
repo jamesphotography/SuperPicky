@@ -1315,6 +1315,59 @@ async fn superpicky_plan(
         .map_err(|e| e.to_string())?
 }
 
+type JsonMap = serde_json::Map<String, serde_json::Value>;
+
+/// The engine's culling settings for the settings window; `None` for an engine too old.
+#[tauri::command]
+async fn superpicky_config_get(config: Option<superpicky_run::SuperPickyConfig>) -> Result<Option<Vec<JsonMap>>, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    tauri::async_runtime::spawn_blocking(move || superpicky_engine::config_get(&cfg))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Writes engine settings as `[key, value]` pairs (all or none).
+#[tauri::command]
+async fn superpicky_config_set(
+    pairs: Vec<(String, String)>,
+    config: Option<superpicky_run::SuperPickyConfig>,
+) -> Result<JsonMap, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    tauri::async_runtime::spawn_blocking(move || superpicky_engine::config_set(&cfg, &pairs))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Restores the engine's default settings (the engine backs up the old file).
+#[tauri::command]
+async fn superpicky_config_restore(config: Option<superpicky_run::SuperPickyConfig>) -> Result<JsonMap, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    tauri::async_runtime::spawn_blocking(move || superpicky_engine::config_restore(&cfg))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Country list (`country` empty) or one country's regions, for the Bird ID location picker.
+#[tauri::command]
+async fn superpicky_regions(
+    country: Option<String>,
+    config: Option<superpicky_run::SuperPickyConfig>,
+) -> Result<Option<JsonMap>, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    tauri::async_runtime::spawn_blocking(move || superpicky_engine::regions(&cfg, country.as_deref()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The engine's health check for the About page; `deep` loads every model once.
+#[tauri::command]
+async fn superpicky_doctor(deep: bool, config: Option<superpicky_run::SuperPickyConfig>) -> Result<Option<JsonMap>, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    tauri::async_runtime::spawn_blocking(move || superpicky_engine::doctor(&cfg, deep))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn superpicky_cancel(runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>) -> bool {
     runner.cancel()
@@ -1795,6 +1848,11 @@ pub fn run() {
             superpicky_start,
             superpicky_cancel,
             superpicky_plan,
+            superpicky_config_get,
+            superpicky_config_set,
+            superpicky_config_restore,
+            superpicky_regions,
+            superpicky_doctor,
             superpicky_set_rating,
             superpicky_set_species,
             superpicky_merge_species,

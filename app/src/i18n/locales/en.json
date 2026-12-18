@@ -1329,5 +1329,40 @@
     "failed_one": "{{count}} photo could not be changed: {{detail}}",
     "failed_other": "{{count}} photos could not be changed: {{detail}}",
     "folderChanged": "The folder changed; open Change species again."
+  },
+  "settingsWindow": {
+    "general": "General",
+    "apps": "Apps",
+    "superpicky": "SuperPicky culling",
+    "about": "About",
+    "aboutTagline": "Fast RAW browsing and bird photo culling",
+    "engineHealth": "SuperPicky engine"
+  },
+  "engineSettings": {
+    "intro": "These settings belong to the SuperPicky engine and apply to every culling run.",
+    "loading": "Loading SuperPicky settings…",
+    "loadFailed": "Could not load SuperPicky settings.",
+    "unsupported": "This SuperPicky is too old to change its settings here. Please update SuperPicky.",
+    "adjusted": "SuperPicky also adjusted: {{fields}}",
+    "restored": "SuperPicky settings restored to defaults (the old settings were backed up).",
+    "restore": "Restore defaults",
+    "restoreConfirm": "Restore all SuperPicky settings to defaults?",
+    "commonCountries": "Common",
+    "allCountries": "All countries",
+    "page": {
+      "advanced": "Advanced"
+    }
+  },
+  "doctor": {
+    "ok": "Everything looks fine",
+    "problems": "Problems found",
+    "engine": "Engine",
+    "runtime": "Runtime",
+    "present": "present",
+    "missing": "missing",
+    "deep": "Deep check",
+    "deepRunning": "Checking models…",
+    "deepHint": "Loads each model once (up to ~30 s) and shows GPU or CPU.",
+    "unsupported": "This SuperPicky cannot run a health check. Please update SuperPicky."
   }
 }

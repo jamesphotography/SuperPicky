@@ -34,6 +34,7 @@ const makeMeta = (over: Partial<FilterMetaItem> = {}): FilterMetaItem => ({
 });
 
 const makeSp = (cn: string | null, en: string | null): SuperPickyRecord => ({
+  batch: 0,
   hasBird: true,
   rating: 4,
   picked: true,

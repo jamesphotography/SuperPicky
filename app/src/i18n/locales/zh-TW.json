@@ -1289,5 +1289,40 @@
     "unsupported": "這台電腦上的 SuperPicky 版本較舊，不支援改鳥種。請升級 SuperPicky。",
     "failed_other": "{{count}} 張照片沒能改鳥種：{{detail}}",
     "folderChanged": "資料夾已切換，請重新開啟改鳥種。"
+  },
+  "settingsWindow": {
+    "general": "一般",
+    "apps": "外部應用程式",
+    "superpicky": "SuperPicky 選片",
+    "about": "關於",
+    "aboutTagline": "快速瀏覽 RAW 與鳥類照片選片",
+    "engineHealth": "SuperPicky 引擎"
+  },
+  "engineSettings": {
+    "intro": "這些是 SuperPicky 引擎的設定，對之後每次選片都生效。",
+    "loading": "正在讀取 SuperPicky 設定…",
+    "loadFailed": "讀不到 SuperPicky 設定。",
+    "unsupported": "這個版本的 SuperPicky 太舊，不能在這裡改設定。請更新 SuperPicky。",
+    "adjusted": "SuperPicky 同時調整了：{{fields}}",
+    "restored": "SuperPicky 設定已恢復預設（舊設定已備份）。",
+    "restore": "恢復預設設定",
+    "restoreConfirm": "把 SuperPicky 的全部設定恢復為預設？",
+    "commonCountries": "常用",
+    "allCountries": "全部國家/地區",
+    "page": {
+      "advanced": "進階"
+    }
+  },
+  "doctor": {
+    "ok": "一切正常",
+    "problems": "發現問題",
+    "engine": "引擎",
+    "runtime": "執行庫",
+    "present": "已就緒",
+    "missing": "缺少",
+    "deep": "深度檢查",
+    "deepRunning": "正在檢查模型…",
+    "deepHint": "逐個載入模型試跑一次（最多約 30 秒），顯示用的是顯示卡還是 CPU。",
+    "unsupported": "這個版本的 SuperPicky 不支援健檢。請更新 SuperPicky。"
   }
 }

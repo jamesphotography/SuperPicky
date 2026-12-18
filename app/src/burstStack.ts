@@ -192,6 +192,62 @@ export function detectBurstStacks(
   return stacks;
 }
 
+/** The SuperPicky burst fields of one photo (from its report.db record). */
+export interface SpBurstInfo {
+  batch: number;
+  burstId: number | null;
+  burstPos: number | null;
+}
+
+/**
+ * Burst stacks as SuperPicky decided them: photos sharing `(batch, burstId)` form one
+ * stack, ordered by `burstPos` then name. Used for photos SuperPicky has culled, so the
+ * grid shows the same groups the engine rated and moved together (#168 / #173); photos
+ * with a record but no `burstId` stay single. The engine only writes ids for real groups,
+ * so there is no minimum count here. `taken` (EXIF times, optional) fills duration / fps.
+ */
+export function superpickyBurstStacks(
+  visibleIndices: readonly number[],
+  entries: readonly BurstEntry[],
+  info: (index: number) => SpBurstInfo | null | undefined,
+  getMark: (index: number) => BurstMark | undefined,
+  taken: readonly (string | null)[] | null,
+  fps: number,
+): BurstStack[] {
+  const groups = new Map<string, { index: number; pos: number; rel: string }[]>();
+  for (const idx of visibleIndices) {
+    const e = entries[idx];
+    const r = info(idx);
+    if (!e || e.kind !== "image" || !r || r.burstId === null || r.burstId === undefined) continue;
+    const key = `${r.batch}:${r.burstId}`;
+    const list = groups.get(key) ?? [];
+    list.push({ index: idx, pos: r.burstPos ?? Number.MAX_SAFE_INTEGER, rel: e.rel });
+    groups.set(key, list);
+  }
+  const stacks: BurstStack[] = [];
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => a.pos - b.pos || (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+    const members = list.map((m) => m.index);
+    const times = taken
+      ? members.map((m) => parseTaken(taken[m])).filter((ms): ms is number => ms !== null)
+      : [];
+    const durationMs = times.length >= 2 ? Math.max(0, Math.max(...times) - Math.min(...times)) : 0;
+    const approxFps =
+      durationMs > 0
+        ? Math.min(99, Math.max(1, Math.round(((members.length - 1) * 1000) / durationMs)))
+        : clampBurstFps(fps);
+    stacks.push({
+      id: list[0].rel,
+      members,
+      coverIndex: pickStackCover(members, entries, getMark),
+      durationMs,
+      approxFps,
+    });
+  }
+  return stacks;
+}
+
 /**
  * Projects `visibleIndices` into grid tiles with collapsed/expanded burst stacks.
  * Each stack appears once at the slot of its first visible member; when collapsed it

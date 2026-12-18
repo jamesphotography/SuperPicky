@@ -108,6 +108,7 @@ import { refreshFolderCache } from "./folderCache";
 import { formatBytes, filterSendableIndices, initEditors, sendTo, useBatches, useSendProgress } from "./sendto";
 import { EditorMenuList, SendContextMenu } from "./SendMenu";
 import { EditorsSettings } from "./EditorsSettings";
+import { SettingsWindow, type SettingsPage } from "./SettingsWindow";
 import { BatchesDialog } from "./Batches";
 import { MoveCopyDialog, PermanentDeletePhotosDialog, TrashPhotosConfirm } from "./FileOpsDialogs";
 import { replacePathPrefix } from "./favorites";
@@ -127,6 +128,7 @@ import { buildTimeKeys, compareEntryIndices, loadSortOrder, saveSortOrder, type 
 import {
   buildStackedTiles,
   detectBurstStacks,
+  superpickyBurstStacks,
   pickStackCompareIndices,
   type BurstStack,
 } from "./burstStack";
@@ -351,7 +353,8 @@ export default function App() {
   const sendProgress = useSendProgress();
   const { batches } = useBatches();
   const [batchesOpen, setBatchesOpen] = useState(false);
-  const [settingsOpenSignal, setSettingsOpenSignal] = useState(0);
+  // The settings window's page, or null when closed.
+  const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null);
   const [spDialogDir, setSpDialogDir] = useState<string | null>(null);
   const [spRun, setSpRun] = useState<SuperPickyRunState | null>(null);
   const spRunRef = useRef<SuperPickyRunState | null>(null);
@@ -934,28 +937,42 @@ export default function App() {
     };
   }, [folder, settings.burstStackEnabled]);
 
-  // Native Birdsville burst stacks (pure EXIF millisecond timestamps, works across subfolders).
+  // Burst stacks. Photos SuperPicky has culled stack exactly as SuperPicky grouped them
+  // (`batch` + `burst_id` from report.db), so the grid matches what the engine rated and
+  // moved as one group; other photos use Birdsville's own detection from EXIF millisecond
+  // timestamps (works across subfolders).
   const burstStacks = useMemo<BurstStack[]>(() => {
     if (!folder || !settings.burstStackEnabled) return [];
     const activeTaken = captures?.gen === folder.generation ? captures.taken : null;
-    if (!activeTaken) return [];
     const burstEntries = folder.entries.map((e) => ({ rel: e.rel, kind: e.isVideo ? "video" : "image" }));
-    return detectBurstStacks(
-      baseItems,
+    const burstMark = (idx: number) => {
+      const m = getMark(idx);
+      const r = sp?.records[idx];
+      const sharpness = r ? (r.adjSharpness ?? r.headSharp ?? null) : null;
+      return {
+        rating: m.rating,
+        pick: m.flag === "pick" ? 1 : m.flag === "reject" ? -1 : 0,
+        sharpness,
+      };
+    };
+    const culled = sp ? baseItems.filter((i) => sp.records[i]) : [];
+    const spStacks = superpickyBurstStacks(
+      culled,
       burstEntries,
+      (i) => sp?.records[i],
+      burstMark,
       activeTaken,
-      (idx) => {
-        const m = getMark(idx);
-        const r = sp?.records[idx];
-        const sharpness = r ? (r.adjSharpness ?? r.headSharp ?? null) : null;
-        return {
-          rating: m.rating,
-          pick: m.flag === "pick" ? 1 : m.flag === "reject" ? -1 : 0,
-          sharpness,
-        };
-      },
-      { fps: settings.burstFps, minCount: settings.burstMinCount },
+      settings.burstFps,
     );
+    if (!activeTaken) return spStacks;
+    const others = sp ? baseItems.filter((i) => !sp.records[i]) : baseItems;
+    return [
+      ...spStacks,
+      ...detectBurstStacks(others, burstEntries, activeTaken, burstMark, {
+        fps: settings.burstFps,
+        minCount: settings.burstMinCount,
+      }),
+    ];
     // eslint-disable-next-line react-hooks/exhaustive-deps -- marksVersion invalidates getMark
   }, [folder, settings.burstStackEnabled, settings.burstFps, settings.burstMinCount, captures, baseItems, marksVersion, sp]);
 
@@ -1972,7 +1989,7 @@ export default function App() {
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || speciesDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
+      if (settingsPage !== null || ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || speciesDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       const key = shortcutKey(e);
@@ -2245,7 +2262,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, speciesDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, speciesDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen, settingsPage]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {
@@ -2508,87 +2525,12 @@ export default function App() {
           <Button variant="primary" icon={FolderOpen} onClick={pick} title="⌘O">
             {t("toolbar.openFolder")}
           </Button>
-          <Popover
-            openSignal={settingsOpenSignal}
-            trigger={(isOpen, toggle) => (
-              <IconButton icon={Settings2} label={t("toolbar.settings")} active={isOpen} onClick={toggle} />
-            )}
-          >
-            <div className="flex max-h-[75vh] w-72 flex-col gap-3 overflow-y-auto pr-0.5">
-              <SettingRow label={t("settings.language")}>
-                <SegmentedControl
-                  options={LANGUAGES.map((l) => ({ id: l.id, label: l.label }))}
-                  value={i18n.language as Language}
-                  onChange={setLanguage}
-                />
-              </SettingRow>
-              <SettingRow label={t("settings.theme")}>
-                <SegmentedControl
-                  options={[
-                    { id: "dark", label: t("settings.themeDark") },
-                    { id: "grey", label: t("settings.themeGrey") },
-                  ]}
-                  value={settings.theme}
-                  onChange={(theme) => updateSettings({ theme })}
-                />
-              </SettingRow>
-              <SettingRow label={t("settings.uiSize")}>
-                <SegmentedControl
-                  options={[
-                    { id: "standard", label: t("settings.uiSizeStandard") },
-                    { id: "large", label: t("settings.uiSizeLarge") },
-                    { id: "xlarge", label: t("settings.uiSizeXLarge") },
-                  ]}
-                  value={settings.uiSize}
-                  onChange={(uiSize) => updateSettings({ uiSize })}
-                />
-              </SettingRow>
-              <Switch
-                checked={settings.showHidden}
-                onChange={(showHidden) => {
-                  updateSettings({ showHidden });
-                  // A subfolder scan may now include or drop hidden folders.
-                  if (folder && recursive) void load(folder.root, recursive);
-                }}
-                label={t("settings.showHidden")}
-              />
-              <Switch
-                checked={settings.driveSpeed}
-                onChange={(driveSpeed) => updateSettings({ driveSpeed })}
-                label={t("settings.driveSpeed")}
-              />
-              <ThumbCacheSettings />
-              <Switch
-                checked={settings.showFocusPoint}
-                onChange={(showFocusPoint) => updateSettings({ showFocusPoint })}
-                label={t("settings.showFocusPoint")}
-              />
-              <Switch
-                checked={settings.showNavigator}
-                onChange={(showNavigator) => updateSettings({ showNavigator })}
-                label={t("settings.showNavigator")}
-              />
-              <Switch
-                checked={settings.shortcutBar}
-                onChange={(shortcutBar) => updateSettings({ shortcutBar })}
-                label={t("settings.shortcutBar")}
-              />
-              <Switch
-                checked={settings.showToolbarLabels}
-                onChange={(showToolbarLabels) => updateSettings({ showToolbarLabels })}
-                label={t("settings.showToolbarLabels")}
-              />
-              <div className="h-px bg-border-color" />
-              <EditorsSettings pendingBatches={batches.length} />
-              <div className="h-px bg-border-color" />
-              <Switch checked={settings.devHud} onChange={(devHud) => updateSettings({ devHud })} label={t("settings.devHud")} />
-              {settings.devHud && (
-                <Button size="sm" onClick={runBench} disabled={!folder || bench === "running"}>
-                  {t("settings.scrollTest")}
-                </Button>
-              )}
-            </div>
-          </Popover>
+          <IconButton
+            icon={Settings2}
+            label={t("toolbar.settings")}
+            active={settingsPage !== null}
+            onClick={() => setSettingsPage((p) => (p ? null : "general"))}
+          />
         </div>
       </header>
       )}
@@ -3331,9 +3273,91 @@ export default function App() {
           }}
           onOpenSettings={() => {
             setSpDialogDir(null);
-            setSettingsOpenSignal((n) => n + 1);
+            setSettingsPage("apps");
           }}
           onViewResults={handleViewSuperPickyResults}
+        />
+      )}
+      {settingsPage && (
+        <SettingsWindow
+          page={settingsPage}
+          onPage={setSettingsPage}
+          onClose={() => setSettingsPage(null)}
+          general={
+            <>
+              <SettingRow label={t("settings.language")}>
+                <SegmentedControl
+                  options={LANGUAGES.map((l) => ({ id: l.id, label: l.label }))}
+                  value={i18n.language as Language}
+                  onChange={setLanguage}
+                />
+              </SettingRow>
+              <SettingRow label={t("settings.theme")}>
+                <SegmentedControl
+                  options={[
+                    { id: "dark", label: t("settings.themeDark") },
+                    { id: "grey", label: t("settings.themeGrey") },
+                  ]}
+                  value={settings.theme}
+                  onChange={(theme) => updateSettings({ theme })}
+                />
+              </SettingRow>
+              <SettingRow label={t("settings.uiSize")}>
+                <SegmentedControl
+                  options={[
+                    { id: "standard", label: t("settings.uiSizeStandard") },
+                    { id: "large", label: t("settings.uiSizeLarge") },
+                    { id: "xlarge", label: t("settings.uiSizeXLarge") },
+                  ]}
+                  value={settings.uiSize}
+                  onChange={(uiSize) => updateSettings({ uiSize })}
+                />
+              </SettingRow>
+              <Switch
+                checked={settings.showHidden}
+                onChange={(showHidden) => {
+                  updateSettings({ showHidden });
+                  // A subfolder scan may now include or drop hidden folders.
+                  if (folder && recursive) void load(folder.root, recursive);
+                }}
+                label={t("settings.showHidden")}
+              />
+              <Switch
+                checked={settings.driveSpeed}
+                onChange={(driveSpeed) => updateSettings({ driveSpeed })}
+                label={t("settings.driveSpeed")}
+              />
+              <ThumbCacheSettings />
+              <Switch
+                checked={settings.showFocusPoint}
+                onChange={(showFocusPoint) => updateSettings({ showFocusPoint })}
+                label={t("settings.showFocusPoint")}
+              />
+              <Switch
+                checked={settings.showNavigator}
+                onChange={(showNavigator) => updateSettings({ showNavigator })}
+                label={t("settings.showNavigator")}
+              />
+              <Switch
+                checked={settings.shortcutBar}
+                onChange={(shortcutBar) => updateSettings({ shortcutBar })}
+                label={t("settings.shortcutBar")}
+              />
+              <Switch
+                checked={settings.showToolbarLabels}
+                onChange={(showToolbarLabels) => updateSettings({ showToolbarLabels })}
+                label={t("settings.showToolbarLabels")}
+              />
+              <div className="h-px bg-border-color" />
+              <Switch checked={settings.devHud} onChange={(devHud) => updateSettings({ devHud })} label={t("settings.devHud")} />
+              {settings.devHud && (
+                <Button size="sm" onClick={runBench} disabled={!folder || bench === "running"}>
+                  {t("settings.scrollTest")}
+                </Button>
+              )}
+            </>
+          }
+          apps={<EditorsSettings pendingBatches={batches.length} />}
         />
       )}
       {aeDialogDir && (!aeRun || !aeRun.minimized) && (

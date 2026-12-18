@@ -14,6 +14,7 @@ import {
 } from "./exifEditor";
 
 const makeSp = (over: Partial<SuperPickyRecord> = {}): SuperPickyRecord => ({
+  batch: 0,
   hasBird: true,
   rating: 4,
   picked: true,

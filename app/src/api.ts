@@ -319,6 +319,8 @@ export interface SuperPickyRecord {
   burstId: number | null;
   burstPos: number | null;
   caption: string | null;
+  /** Which report.db the record came from; `burstId` is unique only within one. */
+  batch: number;
 }
 
 export interface SuperPickyFolder {
@@ -725,6 +727,113 @@ export const superpickyPlan = async (
   const raw = await invoke<Record<string, unknown> | null>("superpicky_plan", { dir, options, config: config ?? null });
   return raw ? toSuperPickyPlan(raw) : null;
 };
+
+/** A condition on another field's value (`equals` one value or `in` a list). */
+export interface EngineFieldCondition {
+  key: string;
+  equals?: unknown;
+  in?: unknown[];
+}
+
+/** One engine setting as `config get` describes it (engine core/settings_schema.py). */
+export interface EngineSettingField {
+  key: string;
+  /** bool / int / float / enum / string_list / country_region; other types are hidden. */
+  type: string;
+  value: unknown;
+  default: unknown;
+  label: string;
+  help?: string;
+  choices?: { value: string; label: string }[];
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  visible_when?: EngineFieldCondition;
+  enabled_when?: EngineFieldCondition;
+  constraint?: string;
+}
+
+export interface EngineSettingSection {
+  /** common / advanced / labs */
+  page: string;
+  id: string;
+  title: string;
+  order: number;
+  collapsed: boolean;
+  fields: EngineSettingField[];
+}
+
+/** What a `config set` changed: new values, values the engine adjusted, linked changes. */
+export interface EngineSettingsChange {
+  changed?: Record<string, unknown>;
+  clamped?: Record<string, unknown>;
+  linked?: Record<string, unknown>;
+}
+
+/** The engine's settings, or `null` when the engine is too old to offer them. */
+export const superpickyConfigGet = (config?: SuperPickyConfig | null) =>
+  invoke<EngineSettingSection[] | null>("superpicky_config_get", { config: config ?? null });
+/** Writes `[key, value]` pairs: all of them or none (an error names the bad one). */
+export const superpickyConfigSet = (pairs: [string, string][], config?: SuperPickyConfig | null) =>
+  invoke<EngineSettingsChange>("superpicky_config_set", { pairs, config: config ?? null });
+export const superpickyConfigRestore = (config?: SuperPickyConfig | null) =>
+  invoke<{ ok?: boolean; backup?: string | null }>("superpicky_config_restore", { config: config ?? null });
+
+export interface EngineCountry {
+  code: string;
+  name: string;
+  has_regions: boolean;
+}
+
+/** `regions` without a country: every country plus the engine's shortlist. */
+export interface EngineCountryList {
+  auto_label: string;
+  shortlist: EngineCountry[];
+  countries: EngineCountry[];
+}
+
+/** `regions <country>`: that country's regions. */
+export interface EngineRegionList {
+  country: string;
+  name: string;
+  entire_label: string;
+  regions: { code: string; name: string }[];
+}
+
+export const superpickyCountries = (config?: SuperPickyConfig | null) =>
+  invoke<EngineCountryList | null>("superpicky_regions", { country: null, config: config ?? null });
+export const superpickyRegions = (country: string, config?: SuperPickyConfig | null) =>
+  invoke<EngineRegionList | null>("superpicky_regions", { country, config: config ?? null });
+
+/** One problem the engine's health check found (message already translated). */
+export interface EngineProblem {
+  component: string;
+  severity: "error" | "warning" | string;
+  message: string;
+}
+
+/** `doctor` result (engine core/doctor.py). */
+export interface EngineDoctorReport {
+  ok: boolean;
+  deep: boolean;
+  engine: { version: string; api: number; platform: string; frozen: boolean };
+  runtime: { ok: boolean; onnxruntime: string | null; providers: string[]; selected: string | null };
+  models: {
+    component: string;
+    file: string;
+    exists: boolean;
+    bytes: number | null;
+    required: boolean;
+    load?: { ok: boolean; provider?: string | null; fallback?: string | null; error?: string };
+  }[];
+  exiftool: { path: string; version: string | null; ok: boolean };
+  config: { path: string; writable: boolean };
+  problems: EngineProblem[];
+}
+
+export const superpickyDoctor = (deep: boolean, config?: SuperPickyConfig | null) =>
+  invoke<EngineDoctorReport | null>("superpicky_doctor", { deep, config: config ?? null });
 
 export const superpickyDefaultConfig = () => invoke<SuperPickyConfig>("superpicky_default_config");
 export const superpickyProbe = (config?: SuperPickyConfig | null) =>

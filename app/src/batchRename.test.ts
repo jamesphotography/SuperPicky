@@ -27,6 +27,7 @@ const makeToken = (over: Partial<RenameTokenItem> = {}): RenameTokenItem => ({
 });
 
 const makeSp = (over: Partial<SuperPickyRecord> = {}): SuperPickyRecord => ({
+  batch: 0,
   hasBird: true,
   rating: 5,
   picked: true,

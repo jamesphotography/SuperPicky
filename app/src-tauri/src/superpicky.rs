@@ -38,6 +38,10 @@ pub struct SuperPickyRecord {
     pub burst_id: Option<i64>,
     pub burst_pos: Option<i64>,
     pub caption: Option<String>,
+    /// Which report.db this record came from (0, 1, … in load order). `burst_id` is only
+    /// unique within one report.db, so a recursive view merging several batches groups
+    /// bursts by `(batch, burst_id)`.
+    pub batch: u32,
 }
 
 #[derive(Serialize, Debug)]
@@ -164,6 +168,7 @@ fn read_table(conn: &Connection) -> Option<HashMap<String, SuperPickyRecord>> {
                 burst_id: get_opt_i64(r, 20),
                 burst_pos: get_opt_i64(r, 21),
                 caption: get_opt_str(r, 22),
+                batch: 0,
             };
             Ok((filename, rec))
         })
@@ -191,6 +196,7 @@ fn load_from_db(db_path: &Path) -> Option<HashMap<String, SuperPickyRecord>> {
 pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<SuperPickyFolder> {
     let mut dir_to_db: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
     let mut db_cache: HashMap<PathBuf, Option<HashMap<String, SuperPickyRecord>>> = HashMap::new();
+    let mut db_batch: HashMap<PathBuf, u32> = HashMap::new();
 
     let root_db = find_db(root);
     dir_to_db.insert(root.to_path_buf(), root_db.clone());
@@ -223,7 +229,12 @@ pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<SuperPickyFolder>
                 }
                 loaded
             });
-            table.as_ref().and_then(|m| m.get(&stem_key(rel)).cloned())
+            let next = db_batch.len() as u32;
+            let batch = *db_batch.entry(db_path.clone()).or_insert(next);
+            table.as_ref().and_then(|m| m.get(&stem_key(rel)).cloned()).map(|mut r| {
+                r.batch = batch;
+                r
+            })
         } else {
             None
         };
@@ -322,6 +333,32 @@ mod tests {
         assert_eq!(res2.matched, 1);
         assert_eq!(res2.records[0].as_ref().unwrap().species_en.as_deref(), Some("Red-flanked Bluetail"));
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Two batches in a recursive view get different `batch` numbers, so their burst ids
+    /// (both starting at 1) are not merged into one stack.
+    #[test]
+    fn records_carry_their_batch() {
+        let dir = std::env::temp_dir().join(format!("bv-sp-batch-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for day in ["d1", "d2"] {
+            let sp = dir.join(day).join(".superpicky");
+            fs::create_dir_all(&sp).unwrap();
+            let conn = Connection::open(sp.join("report.db")).unwrap();
+            conn.execute(
+                "CREATE TABLE photos (filename TEXT NOT NULL UNIQUE, rating INTEGER, burst_id INTEGER, burst_position INTEGER)",
+                [],
+            )
+            .unwrap();
+            conn.execute("INSERT INTO photos VALUES ('A', 2, 1, 1), ('B', 2, 1, 2)", []).unwrap();
+        }
+        let rels: Vec<String> = ["d1/A.NEF", "d1/B.NEF", "d2/A.NEF"].iter().map(|s| s.to_string()).collect();
+        let res = load_for_folder(&dir, &rels).unwrap();
+        let batches: Vec<u32> = res.records.iter().map(|r| r.as_ref().unwrap().batch).collect();
+        assert_eq!(batches[0], batches[1]);
+        assert_ne!(batches[0], batches[2]);
+        assert_eq!(res.records[2].as_ref().unwrap().burst_id, Some(1));
         let _ = fs::remove_dir_all(&dir);
     }
 }
