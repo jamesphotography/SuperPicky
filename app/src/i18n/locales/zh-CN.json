@@ -50,10 +50,7 @@
     "stagingMode": "使用工作区",
     "stagingAuto": "自动",
     "stagingAlways": "总是",
-    "stagingNever": "从不",
-    "superpicky": "SuperPicky",
-    "superpickyTest": "测试",
-    "superpickyArgsHint": "子命令前缀参数（默认 --cli；开发模式可填 /path/to/superpicky_cli.py）"
+    "stagingNever": "从不"
   },
   "empty": {
     "title": "打开一个文件夹开始选片",
@@ -418,14 +415,10 @@
     "failedTitle": "SuperPicky 处理失败",
     "folder": "目标文件夹",
     "probing": "正在检测 SuperPicky…",
-    "notFoundGuide": "未找到兼容版本的 SuperPicky，请在设置中指定路径或升级 SuperPicky。",
     "notInstalledTitle": "内置选片引擎缺失",
     "notInstalledBody": "安装包可能不完整，请重新安装 Birdsville。",
     "needsUpgradeTitle": "内置选片引擎无法启动",
     "needsUpgradeBody": "请重新安装 Birdsville。如果问题仍在，请把下面的错误信息发给我们。",
-    "downloadBtn": "前往下载 SuperPicky",
-    "downloadUpdateBtn": "下载最新版 SuperPicky",
-    "specifyPath": "已安装？指定路径…",
     "retry": "重试",
     "openSettings": "前往设置…",
     "optOrganize": "整理到子文件夹",

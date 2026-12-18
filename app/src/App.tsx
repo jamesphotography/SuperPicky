@@ -3273,7 +3273,7 @@ export default function App() {
           }}
           onOpenSettings={() => {
             setSpDialogDir(null);
-            setSettingsPage("apps");
+            setSettingsPage("superpicky");
           }}
           onViewResults={handleViewSuperPickyResults}
         />
