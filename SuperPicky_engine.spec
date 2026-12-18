@@ -64,8 +64,12 @@ all_datas = [
      'exiftools_mac' if sys.platform == 'darwin' else 'exiftools_win'),
     # 语言包（引擎的 --lang 与 t() 要用）/ language packs for --lang and t()
     (os.path.join(base_path, 'locales'), 'locales'),
-    # 鸟种库、地区名录、BirdTrace 类别对照表 / species DB, region lists, class map
-    (os.path.join(base_path, 'birdid/data'), 'birdid/data'),
+    # 鸟种库、地区名录、BirdTrace 类别对照表（只带普通文件；开发目录里的 .cache 等隐藏
+    # 残留不打包）/ species DB, region lists, class map (regular files only; hidden dev
+    # leftovers such as .cache are not bundled)
+    *[(os.path.join(base_path, 'birdid', 'data', name), os.path.join('birdid', 'data'))
+      for name in sorted(os.listdir(os.path.join(base_path, 'birdid', 'data')))
+      if not name.startswith('.') and os.path.isfile(os.path.join(base_path, 'birdid', 'data', name))],
     # 鸟名数据库 / bird name database
     (os.path.join(base_path, 'ioc'), 'ioc'),
 ]

@@ -244,6 +244,38 @@ def _prepare_cache_dir(model_path: str, key: str) -> Path:
     return target
 
 
+def prune_path_keyed_caches(cache_dir: Path) -> None:
+    """
+    删掉 ORT 按「模型文件路径」编译的旧缓存子目录。
+
+    ORT 的 CoreML EP 在 ModelCacheDirectory 下按模型路径的哈希再分一层子目录，子目录里的
+    model.txt 记着那条路径；按字节建会话时 model.txt 为空。5.0 起统一按字节建 CoreML 会话
+    （见 create_session），路径版缓存不会再被用到，留着每份几百 MB 到近 1 GB（2026-12-19
+    本机因安装路径变化累计 10.7 GB）。没有 model.txt 的子目录（如 cache_tag 尺寸子目录）不认识，不动。
+
+    参数:
+    cache_dir (Path): 某个模型、某个 CACHE_KEY（及 cache_tag）对应的 ModelCacheDirectory
+
+    Remove ORT cache folders compiled from a model *path*. ORT's CoreML EP keys a
+    subfolder by the model path hash and writes that path into model.txt; sessions
+    built from bytes leave model.txt empty. Since 5.0 CoreML sessions are built from
+    bytes, so path-keyed folders are never used again (hundreds of MB each; 10.7 GB
+    piled up locally on 2026-12-19). Folders without model.txt are left alone.
+    """
+    if not cache_dir.is_dir():
+        return
+    for entry in cache_dir.iterdir():
+        marker = entry / "model.txt"
+        if entry.is_symlink() or not entry.is_dir() or not marker.is_file():
+            continue
+        try:
+            recorded = marker.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        if recorded:
+            shutil.rmtree(entry, ignore_errors=True)
+
+
 def accelerated_providers(model_path: str, cache_tag: Optional[str] = None) -> List[ProviderSpec]:
     """
     当前平台可用的加速后端（不含 CPU）；没有加速后端时返回空列表。
@@ -274,6 +306,8 @@ def accelerated_providers(model_path: str, cache_tag: Optional[str] = None) -> L
             if cache_tag:
                 cache_dir = cache_dir / cache_tag
                 cache_dir.mkdir(parents=True, exist_ok=True)
+            with _cache_lock:
+                prune_path_keyed_caches(cache_dir)
             opts["ModelCacheDirectory"] = str(cache_dir)
         return [("CoreMLExecutionProvider", opts)]
     if "DmlExecutionProvider" in available and not _env_flag(DML_DISABLE_ENV) \
@@ -672,9 +706,21 @@ def create_session(model_path: str, component: str, warmup_input: Optional[np.nd
         # DirectML 建会话和预热也要与其他模型的推理串行（懒加载的 Keypoint 常在别的模型推理时建会话）
         # DirectML session creation and warm-up must also be serialized with other models' runs.
         create_lock = _DML_RUN_LOCK if requested_name == "DmlExecutionProvider" else contextlib.nullcontext()
+        # CoreML 开了编译缓存时按模型字节建会话：ORT 按模型路径给缓存再分子目录，路径一变
+        # （app 换位置、macOS App Translocation 每次启动的随机路径）就整份重编、缓存无限增长。
+        # 按字节建会话时子目录只取决于模型内容。退回 CPU 时仍用 source（路径）。
+        # With a CoreML compile cache, build the session from model bytes: ORT keys the cache
+        # by model path, so any path change (moved app, App Translocation's random path per
+        # launch) recompiles and grows the cache forever. CPU fallback still uses `source`.
+        accel_source = source
+        if isinstance(accel[0], tuple) and "ModelCacheDirectory" in accel[0][1] \
+                and isinstance(source, str):
+            with open(source, "rb") as fh:
+                accel_source = fh.read()
         try:
             with create_lock:
-                sess = ort.InferenceSession(source, sess_options=_session_options(providers), providers=providers)
+                sess = ort.InferenceSession(accel_source, sess_options=_session_options(providers),
+                                            providers=providers)
                 if warmup_input is not None:
                     sess.run(None, {sess.get_inputs()[0].name: warmup_input})
             active = sess.get_providers()[0]
