@@ -550,6 +550,7 @@ export function SuperPickyDialog({
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="text-text-secondary">{t("spRun.optFlight")}</span>
                 <SegmentedControl
+                  className="w-60 shrink-0"
                   value={flight}
                   onChange={setFlight}
                   options={[

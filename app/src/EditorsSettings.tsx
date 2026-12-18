@@ -17,6 +17,11 @@ import { updateSettings, useSettings, type StagingMode } from "./settings";
 import { getSuperPickyConfig } from "./superpickyRunner";
 import { Button, IconButton, SegmentedControl, Switch, ICON } from "./ui";
 
+/** Undo macOS smart-dash substitution: "--" typed in a text field arrives as "—" or "–". */
+export function normalizeDashes(s: string): string {
+  return s.replace(/[\u2014\u2013]/g, "--");
+}
+
 export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) {
   const { t } = useTranslation();
   const settings = useSettings();
@@ -270,8 +275,12 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
           type="text"
           value={settings.superpickyPrefixArgs ? settings.superpickyPrefixArgs.join(" ") : ""}
           placeholder="--cli"
+          spellCheck={false}
+          autoCorrect="off"
+          autoCapitalize="off"
           onChange={(e) => {
-            const raw = e.target.value.trim();
+            // macOS smart dashes turn a typed "--" into an em/en dash; restore it.
+            const raw = normalizeDashes(e.target.value).trim();
             updateSettings({ superpickyPrefixArgs: raw ? raw.split(/\s+/) : null });
             setSpProbe(null);
             setSpProbeErr(null);

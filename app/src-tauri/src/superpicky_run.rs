@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 const MAX_LINE_BYTES: usize = 64 * 1024;
 const STDERR_TAIL_LINES: usize = 200;
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(100);
-const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+// A cold first launch (fresh .pyc compile, Gatekeeper check of a new sidecar) can take
+// well over 10 s; a timeout is reported as "needs upgrade", so leave generous room.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 const CANCEL_KILL_TIMEOUT: Duration = Duration::from_secs(15);
 const EXIT_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -327,7 +329,7 @@ fn capability_cache() -> &'static CapabilityCache {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Whether the engine reports `cap`, probing it once (10 s timeout) when not yet known.
+/// Whether the engine reports `cap`, probing it once (30 s timeout) when not yet known.
 /// A failed probe counts as unsupported; the real command then reports the problem.
 pub fn engine_supports(cfg: &SuperPickyConfig, cap: &str) -> bool {
     let key = (cfg.program.clone(), cfg.prefix_args.clone());
@@ -469,7 +471,7 @@ pub fn probe(cfg: &SuperPickyConfig) -> Result<ProbeResult, String> {
                 if start.elapsed() >= PROBE_TIMEOUT {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err("SuperPicky version check timed out (10s)".into());
+                    return Err("SuperPicky version check timed out (30s)".into());
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
