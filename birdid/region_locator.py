@@ -62,6 +62,7 @@ from collections import OrderedDict, defaultdict
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
+from birdid.readonly_db import connect_bundled_readonly
 from birdid.region_geometry import distance_to_ring_km, point_in_ring, unpack_ring
 
 # 200 海里 = 专属经济区宽度；eBird 把离岸观察归入相邻行政区 / 200 nmi, the EEZ width.
@@ -134,7 +135,7 @@ class RegionLocator:
         self._parent_of: Dict[str, str] = {}
         self._cache: "OrderedDict[Tuple[float, float], LocateResult]" = OrderedDict()
         self._lock = threading.Lock()
-        conn = sqlite3.connect(db_path)
+        conn = connect_bundled_readonly(db_path)
         try:
             parents = dict(conn.execute("SELECT code, parent FROM regions").fetchall())
             for region, level, is_hole, a, b, c, d, blob in conn.execute(

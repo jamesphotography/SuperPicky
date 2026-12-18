@@ -78,6 +78,7 @@ def load_regions_data() -> dict[str, Any]:
     import sqlite3
 
     from birdid.geo_filter import default_db_path
+    from birdid.readonly_db import connect_bundled_readonly
 
     db_path = default_db_path()
     if not os.path.exists(db_path):
@@ -85,7 +86,7 @@ def load_regions_data() -> dict[str, Any]:
         return {"countries": []}
 
     try:
-        conn = sqlite3.connect(db_path)
+        conn = connect_bundled_readonly(db_path)
         try:
             countries_rows = conn.execute(
                 "SELECT code, name_en, name_zh, species_count FROM regions "

@@ -19,6 +19,7 @@ import threading
 from typing import Dict, Iterator, Optional, Set, Tuple
 
 from tools.i18n import t as _t
+from birdid.readonly_db import connect_bundled_readonly
 
 TIER_SUBNATIONAL = "region_subnational"
 TIER_COUNTRY = "region_country"
@@ -88,7 +89,7 @@ class RegionFilter:
         if not os.path.exists(self.db_path):
             return
         try:
-            self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+            self._conn = connect_bundled_readonly(self.db_path, check_same_thread=False)
             for code, parent, name_en, name_zh in self._conn.execute(
                 "SELECT code, parent, name_en, name_zh FROM regions"
             ):

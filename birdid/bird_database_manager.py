@@ -7,6 +7,8 @@ import sqlite3
 import os
 from typing import List, Dict, Optional, Tuple, Set
 import json
+
+from birdid.readonly_db import connect_bundled_readonly
 from tools.i18n import t as _t
 
 class BirdDatabaseManager:
@@ -38,7 +40,7 @@ class BirdDatabaseManager:
     def _test_connection(self):
         """测试数据库连接"""
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with connect_bundled_readonly(self.db_path) as conn:
                 cursor = conn.cursor()
                 cursor.execute("SELECT COUNT(*) FROM BirdCountInfo")
                 count = cursor.fetchone()[0]
@@ -65,7 +67,7 @@ class BirdDatabaseManager:
         """
 
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with connect_bundled_readonly(self.db_path) as conn:
                 cursor = conn.cursor()
                 cursor.execute(query, (class_id,))
                 result = cursor.fetchone()
@@ -105,7 +107,7 @@ class BirdDatabaseManager:
             if not value or not value.strip():
                 return None
             try:
-                with sqlite3.connect(self.db_path) as conn:
+                with connect_bundled_readonly(self.db_path) as conn:
                     cur = conn.cursor()
                     cur.execute(
                         f"SELECT model_class_id FROM BirdCountInfo "
@@ -144,7 +146,7 @@ class BirdDatabaseManager:
         fall back to the global table on miss.
         """
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with connect_bundled_readonly(self.db_path) as conn:
                 cursor = conn.cursor()
 
                 # 1) 优先查 country-specific 分数（gbif_rarity_by_country 表）
@@ -209,7 +211,7 @@ class BirdDatabaseManager:
         miss or when the iratebirds_aesthetic table is absent (older DB).
         """
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with connect_bundled_readonly(self.db_path) as conn:
                 cursor = conn.cursor()
                 try:
                     cursor.execute(
@@ -250,7 +252,7 @@ class BirdDatabaseManager:
         )
 
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with connect_bundled_readonly(self.db_path) as conn:
                 cursor = conn.cursor()
                 cursor.execute(query, (class_id,))
                 result = cursor.fetchone()
@@ -288,7 +290,7 @@ class BirdDatabaseManager:
             return None
         name = scientific_name.strip()
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with connect_bundled_readonly(self.db_path) as conn:
                 cursor = conn.cursor()
                 cursor.execute(
                     "SELECT gbif_rarity_100, scientific_name FROM gbif_rarity_100 "
@@ -345,7 +347,7 @@ class BirdDatabaseManager:
         class_id: Optional[int] = None
         description: Optional[str] = None
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with connect_bundled_readonly(self.db_path) as conn:
                 cursor = conn.cursor()
                 cursor.execute(
                     "SELECT model_class_id, short_description_zh "
@@ -412,7 +414,7 @@ class BirdDatabaseManager:
                 return None
 
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with connect_bundled_readonly(self.db_path) as conn:
                 cursor = conn.cursor()
 
                 # 1) 直查 gbif_rarity_100.scientific_name（覆盖更广）
@@ -473,7 +475,7 @@ class BirdDatabaseManager:
         """
         
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with connect_bundled_readonly(self.db_path) as conn:
                 cursor = conn.cursor()
                 cursor.execute(query, (english_name,))
                 result = cursor.fetchone()
@@ -504,7 +506,7 @@ class BirdDatabaseManager:
         """
         
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with connect_bundled_readonly(self.db_path) as conn:
                 cursor = conn.cursor()
                 cursor.execute(query, list(ebird_codes))
                 results = cursor.fetchall()
@@ -545,7 +547,7 @@ class BirdDatabaseManager:
         search_term = f"%{query}%"
         
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with connect_bundled_readonly(self.db_path) as conn:
                 cursor = conn.cursor()
                 cursor.execute(search_query, (search_term, search_term, search_term, limit))
                 results = cursor.fetchall()
@@ -578,7 +580,7 @@ class BirdDatabaseManager:
         """
         
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with connect_bundled_readonly(self.db_path) as conn:
                 cursor = conn.cursor()
                 cursor.execute(query)
                 results = cursor.fetchall()
@@ -601,7 +603,7 @@ class BirdDatabaseManager:
         """
         
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with connect_bundled_readonly(self.db_path) as conn:
                 cursor = conn.cursor()
                 cursor.execute(query)
                 results = cursor.fetchall()
@@ -627,7 +629,7 @@ class BirdDatabaseManager:
         stats = {}
         
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with connect_bundled_readonly(self.db_path) as conn:
                 cursor = conn.cursor()
                 for key, query in queries.items():
                     cursor.execute(query)
@@ -656,7 +658,7 @@ class BirdDatabaseManager:
         """
 
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with connect_bundled_readonly(self.db_path) as conn:
                 cursor = conn.cursor()
                 cursor.execute(query, (scientific_name,))
                 count = cursor.fetchone()[0]
@@ -674,7 +676,7 @@ class BirdDatabaseManager:
         FROM avilist_map
         """
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with connect_bundled_readonly(self.db_path) as conn:
                 cursor = conn.cursor()
                 cursor.execute(query)
                 rows = cursor.fetchall()
