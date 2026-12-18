@@ -5,12 +5,13 @@
 //! lines of stderr for error reporting, and supports cooperative cancellation
 //! over stdin (`cancel\n` + EOF) with a 15-second force-kill fallback.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,11 @@ pub struct SuperPickyConfig {
     pub program: String,
     #[serde(default)]
     pub prefix_args: Vec<String>,
+    /// Birdsville's UI language (`en` / `zh-CN` / `zh-TW`). Passed as the engine's global
+    /// `--lang` so its messages, setting labels and new folder names match Birdsville; only
+    /// sent when the engine reports the `lang` capability (older engines would reject it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -94,6 +100,18 @@ pub struct RunSummary {
     pub picked: Option<usize>,
     pub rejected: Option<usize>,
     pub failed: Option<usize>,
+    /// Count per star rating, keys `"3"`, `"2"`, `"1"`, `"0"` (engine `log-events`).
+    #[serde(default)]
+    pub stars: Option<HashMap<String, usize>>,
+    #[serde(default, alias = "no_bird")]
+    pub no_bird: Option<usize>,
+    #[serde(default)]
+    pub flying: Option<usize>,
+    /// Burst groups found.
+    #[serde(default)]
+    pub bursts: Option<usize>,
+    #[serde(default, alias = "elapsed_sec")]
+    pub elapsed_sec: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -117,6 +135,12 @@ pub enum Event {
         message: String,
         #[serde(default)]
         file: Option<String>,
+    },
+    /// An ordinary processing log line (engine `log-events`); level `info` or `success`.
+    Log {
+        #[serde(default)]
+        level: String,
+        message: String,
     },
     Error {
         message: String,
@@ -151,6 +175,7 @@ pub fn default_config() -> SuperPickyConfig {
         SuperPickyConfig {
             program: "/Applications/SuperPicky.app/Contents/MacOS/SuperPicky".into(),
             prefix_args: vec!["--cli".into()],
+            lang: None,
         }
     }
     #[cfg(target_os = "windows")]
@@ -168,6 +193,7 @@ pub fn default_config() -> SuperPickyConfig {
         SuperPickyConfig {
             program,
             prefix_args: vec!["--cli".into()],
+            lang: None,
         }
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -175,6 +201,7 @@ pub fn default_config() -> SuperPickyConfig {
         SuperPickyConfig {
             program: "superpicky".into(),
             prefix_args: vec!["--cli".into()],
+            lang: None,
         }
     }
 }
@@ -184,7 +211,12 @@ pub fn default_config() -> SuperPickyConfig {
 pub fn resolve_config(cfg: Option<SuperPickyConfig>) -> SuperPickyConfig {
     let mut cfg = match cfg {
         Some(c) if !c.program.trim().is_empty() => c,
-        _ => return default_config(),
+        other => {
+            // Blank program: platform default, but keep the requested language.
+            let mut d = default_config();
+            d.lang = other.and_then(|c| c.lang);
+            return d;
+        }
     };
     cfg.program = cfg.program.trim().to_string();
     #[cfg(target_os = "macos")]
@@ -284,6 +316,73 @@ fn read_line_capped<R: BufRead>(reader: &mut R, max_bytes: usize) -> io::Result<
             reader.consume(n);
         }
     }
+}
+
+/// Capabilities each engine (program + prefix arguments) reported from `version --json`,
+/// filled by every successful [`probe`]. Lets commands add `--lang` only when supported.
+type CapabilityCache = Mutex<HashMap<(String, Vec<String>), Vec<String>>>;
+
+fn capability_cache() -> &'static CapabilityCache {
+    static CACHE: OnceLock<CapabilityCache> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Whether the engine reports `cap`, probing it once (10 s timeout) when not yet known.
+/// A failed probe counts as unsupported; the real command then reports the problem.
+pub fn engine_supports(cfg: &SuperPickyConfig, cap: &str) -> bool {
+    let key = (cfg.program.clone(), cfg.prefix_args.clone());
+    if let Some(caps) = capability_cache().lock().unwrap().get(&key) {
+        return caps.iter().any(|c| c == cap);
+    }
+    match probe(cfg) {
+        Ok(r) => r.capabilities.iter().any(|c| c == cap),
+        Err(_) => false,
+    }
+}
+
+/// The arguments that start every engine command: prefix arguments, then `--lang <lang>`
+/// when a language is set and the engine supports it (it must come first, see the engine's
+/// `split_global_lang`).
+pub fn engine_lead_args(cfg: &SuperPickyConfig) -> Vec<OsString> {
+    let mut args: Vec<OsString> = cfg.prefix_args.iter().map(OsString::from).collect();
+    if let Some(lang) = cfg.lang.as_deref().map(str::trim).filter(|l| !l.is_empty())
+        && engine_supports(cfg, "lang")
+    {
+        args.push("--lang".into());
+        args.push(lang.into());
+    }
+    args
+}
+
+/// A `Command` for the engine with its lead arguments (see [`engine_lead_args`]) and, on
+/// Windows, no console window. Callers add the subcommand and pipes.
+pub fn engine_command(cfg: &SuperPickyConfig) -> Command {
+    let mut cmd = Command::new(&cfg.program);
+    cmd.args(engine_lead_args(cfg));
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// The `process` flags shared by a real run and `--plan`.
+pub fn run_flag_args(opts: &RunOptions) -> Vec<OsString> {
+    let mut args: Vec<OsString> = Vec::new();
+    if !opts.organize {
+        args.push("--no-organize".into());
+    }
+    if opts.auto_identify {
+        args.push("-i".into());
+    }
+    match opts.flight {
+        Some(true) => args.push("--flight".into()),
+        Some(false) => args.push("--no-flight".into()),
+        None => {}
+    }
+    args
 }
 
 /// Classifies SuperPicky availability into `Ready`, `NotInstalled`, or `NeedsUpgrade`.
@@ -410,6 +509,10 @@ pub fn probe(cfg: &SuperPickyConfig) -> Result<ProbeResult, String> {
         ));
     }
 
+    capability_cache().lock().unwrap().insert(
+        (cfg.program.clone(), cfg.prefix_args.clone()),
+        parsed.capabilities.clone(),
+    );
     Ok(ProbeResult {
         version: parsed.version,
         api: parsed.api,
@@ -456,21 +559,13 @@ impl SuperPickyRunner {
         if cfg.program.trim().is_empty() {
             return Err("SuperPicky executable path is not configured".into());
         }
-        let mut cmd = Command::new(&cfg.program);
-        cmd.args(&cfg.prefix_args)
-            .arg("reset")
+        let mut cmd = engine_command(cfg);
+        cmd.arg("reset")
             .arg(dir)
             .arg("--yes")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
 
         let out = cmd
             .output()
@@ -528,27 +623,9 @@ impl SuperPickyRunner {
             Self::run_reset_inner(cfg, dir)?;
         }
 
-        let mut cmd = Command::new(&cfg.program);
-        cmd.args(&cfg.prefix_args)
-            .arg("process")
-            .arg(dir)
-            .arg("--jsonl");
-
-        if !opts.organize {
-            cmd.arg("--no-organize");
-        }
-        if opts.auto_identify {
-            cmd.arg("-i");
-        }
-        match opts.flight {
-            Some(true) => {
-                cmd.arg("--flight");
-            }
-            Some(false) => {
-                cmd.arg("--no-flight");
-            }
-            None => {}
-        }
+        let mut cmd = engine_command(cfg);
+        cmd.arg("process").arg(dir).arg("--jsonl");
+        cmd.args(run_flag_args(opts));
         if opts.resume && !opts.reset_first {
             cmd.arg("--resume");
         }
@@ -556,13 +633,6 @@ impl SuperPickyRunner {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
 
         let mut child = cmd
             .spawn()
@@ -851,6 +921,7 @@ mod tests {
                     picked: Some(10),
                     rejected: Some(30),
                     failed: Some(2),
+                    ..Default::default()
                 }),
             })
         );
@@ -935,6 +1006,7 @@ exit 0
         let cfg = SuperPickyConfig {
             program: ok_script.to_string_lossy().into_owned(),
             prefix_args: vec![],
+            lang: None,
         };
         let probed = probe(&cfg).unwrap();
         assert_eq!(probed.version, "4.6.5");
@@ -967,6 +1039,7 @@ exit 1
         let cancel_cfg = SuperPickyConfig {
             program: cancel_script.to_string_lossy().into_owned(),
             prefix_args: vec![],
+            lang: None,
         };
         let runner_arc = Arc::new(SuperPickyRunner::new());
         let r2 = Arc::clone(&runner_arc);
@@ -999,6 +1072,7 @@ exit 0
         let nodone_cfg = SuperPickyConfig {
             program: nodone_script.to_string_lossy().into_owned(),
             prefix_args: vec![],
+            lang: None,
         };
         let mut evs3 = Vec::new();
         let out3 = runner
@@ -1009,5 +1083,58 @@ exit 0
         assert!(matches!(evs3.last(), Some(Event::Done { status, .. }) if status == "failed"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lang_is_passed_only_when_the_engine_supports_it() {
+        let dir = tmp("lang-lead");
+        fs::create_dir_all(&dir).unwrap();
+        let new_engine = write_script(
+            &dir,
+            "new.sh",
+            "#!/bin/sh\necho '{\"version\":\"4.7\",\"api\":1,\"capabilities\":[\"process\",\"lang\"]}'\n",
+        );
+        let old_engine = write_script(
+            &dir,
+            "old.sh",
+            "#!/bin/sh\necho '{\"version\":\"4.6\",\"api\":1,\"capabilities\":[\"process\"]}'\n",
+        );
+        let mk = |p: &Path, lang: Option<&str>| SuperPickyConfig {
+            program: p.to_string_lossy().into_owned(),
+            prefix_args: vec!["--cli".into()],
+            lang: lang.map(str::to_string),
+        };
+        let as_str = |v: Vec<OsString>| v.into_iter().map(|s| s.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert_eq!(as_str(engine_lead_args(&mk(&new_engine, Some("zh-CN")))), ["--cli", "--lang", "zh-CN"]);
+        assert_eq!(as_str(engine_lead_args(&mk(&old_engine, Some("zh-CN")))), ["--cli"]);
+        assert_eq!(as_str(engine_lead_args(&mk(&new_engine, None))), ["--cli"]);
+        assert_eq!(as_str(engine_lead_args(&mk(&new_engine, Some(" ")))), ["--cli"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn blank_program_keeps_the_language() {
+        let cfg = resolve_config(Some(SuperPickyConfig { program: " ".into(), prefix_args: vec![], lang: Some("en".into()) }));
+        assert_eq!(cfg.lang.as_deref(), Some("en"));
+        assert!(!cfg.program.trim().is_empty());
+    }
+
+    #[test]
+    fn summary_and_log_events_parse() {
+        let done = parse_event(
+            r#"{"event":"done","status":"ok","summary":{"total":3,"picked":1,"rejected":1,"failed":0,"stars":{"3":1,"2":0,"1":1,"0":1},"no_bird":0,"flying":1,"bursts":0,"elapsed_sec":12}}"#,
+        );
+        let Some(Event::Done { summary: Some(s), .. }) = done else { panic!("no done") };
+        assert_eq!(s.no_bird, Some(0));
+        assert_eq!(s.elapsed_sec, Some(12));
+        assert_eq!(s.stars.unwrap().get("3"), Some(&1));
+        let old = parse_event(r#"{"event":"done","status":"ok","summary":{"total":2,"picked":1,"rejected":1,"failed":0}}"#);
+        assert!(matches!(old, Some(Event::Done { summary: Some(RunSummary { stars: None, .. }), .. })));
+        assert_eq!(
+            parse_event(r#"{"event":"log","level":"info","message":"[1/3] a.NEF"}"#),
+            Some(Event::Log { level: "info".into(), message: "[1/3] a.NEF".into() })
+        );
+        assert_eq!(parse_event(r#"{"event":"plan","dir":"/a"}"#), None);
     }
 }

@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -179,23 +179,16 @@ fn tail(text: &str, lines: usize) -> String {
 }
 
 /// Runs one SuperPicky CLI command to completion (or `timeout`), returning stdout and stderr.
-fn run_cli(
+pub(crate) fn run_cli(
     cfg: &SuperPickyConfig,
     args: &[OsString],
     timeout: Duration,
 ) -> Result<(String, String), String> {
-    let mut cmd = Command::new(&cfg.program);
-    cmd.args(&cfg.prefix_args)
-        .args(args)
+    let mut cmd = crate::superpicky_run::engine_command(cfg);
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("failed to start SuperPicky ({}): {e}", cfg.program))?;
@@ -687,6 +680,7 @@ mod tests {
         let cfg = SuperPickyConfig {
             program: "/nonexistent/superpicky".into(),
             prefix_args: vec![],
+            lang: None,
         };
         let out = set_rating(&state, &cfg, &[root.join("x.NEF")], 3);
         assert_eq!(out.status, "ok");
@@ -703,6 +697,7 @@ mod tests {
         let cfg = SuperPickyConfig {
             program: "/nonexistent/superpicky".into(),
             prefix_args: vec![],
+            lang: None,
         };
         let out = set_rating(&state, &cfg, &[root.join("x.NEF")], 3);
         assert_eq!(out.status, "unsupported");
@@ -736,6 +731,7 @@ mod tests {
         let cfg = SuperPickyConfig {
             program: script.to_string_lossy().into_owned(),
             prefix_args: vec![],
+            lang: None,
         };
         let out = set_rating(&state, &cfg, &[root.join("x.NEF")], 4);
         assert_eq!(out.status, "ok", "{out:?}");
@@ -773,6 +769,7 @@ mod tests {
         let cfg = SuperPickyConfig {
             program,
             prefix_args,
+            lang: None,
         };
         let out = set_rating(&state, &cfg, &[PathBuf::from(&file)], 2);
         println!("{out:#?}");
@@ -825,6 +822,7 @@ mod tests {
         let cfg = SuperPickyConfig {
             program: script.to_string_lossy().into_owned(),
             prefix_args: vec![],
+            lang: None,
         };
         // The photo is already deleted: its batch is still found from the folder.
         let gone = root.join("3").join("gone.NEF");
@@ -871,6 +869,7 @@ mod tests {
         let cfg = SuperPickyConfig {
             program: script.to_string_lossy().into_owned(),
             prefix_args: vec![],
+            lang: None,
         };
         let to = SpeciesName {
             cn: "金腰燕".into(),

@@ -1,7 +1,7 @@
 # Birdsville 开发进度
 
 > 用于跨会话交接。新会话开始时先读本文件、`CLAUDE.md`，再按需读 `docs/Design.md`。
-> 最后更新：2026-12-17（改星级 / 改鸟种写回 SuperPicky，已本地提交未推送，待真机实测）
+> 最后更新：2026-12-18（SuperPicky 选片对话框接入引擎新接口：语言、开始前摘要、日志、完成统计；本地提交未推送，待真机实测）
 
 ---
 
@@ -20,6 +20,17 @@ M1（布局、XMP、单张、胶片条、对比、多选、目录树）、M2（�
 **git**：已推送到 https://github.com/jamesphotography/birdsville（public，AGPL-3.0）。
 
 ---
+
+## SuperPicky 选片对话框接入引擎新接口（2026-12-18，本地提交，未推送，待真机实测）
+
+- 背景：整合第 3 步（SuperPicky 仓库 `docs/plans/2026-12-18-engine-interface.md`），引擎已提供 `--lang`、`process --plan`、`log` 事件、完成统计（SuperPicky sp5 8797cc94）。本批为 Birdsville 接线第 1 步；第 2 步设置窗口（`config get/set` + `regions`），第 3 步关于页体检（`doctor`）+ 有 report.db 的文件夹按 `burst_id` 堆叠。
+- **语言**：`SuperPickyConfig` 新增 `lang`（前端取 `<html lang>`，即 Birdsville 界面语言）。所有引擎命令统一由 `superpicky_run::engine_command` 建：前置参数后加 `--lang <lang>`，**只有引擎报告 `lang` 能力时才加**（老引擎会拒绝未知参数）；能力按「程序 + 前置参数」缓存，每次成功的 `probe` 刷新，未知时探测一次。没设程序时 `resolve_config` 用平台默认程序但保留语言。写回、重置、选片都走它。
+- **开始前摘要**：新模块 `superpicky_engine.rs`（一次性查询，之后的 config/regions/doctor 也放这里），命令 `superpicky_plan`；对话框选项（整理 / 识鸟 / 飞鸟）变化后 250 ms 重新查询，显示照片数与各格式、会搬到哪些目录、引擎给的提示（已选过、可续跑、不搬文件、飞鸟、识鸟国家、连拍、格式筛选、存储卡）。危险目录或顶层没有照片时显示原因、禁用「开始」和「清除并重选」。引擎太旧（没有 `plan` 能力）时不显示，行为同前。
+- **日志**：`Event::Log`；运行中与完成后显示最近 300 行（`spRunLog.ts`），警告 / 错误也进日志并着色。
+- **完成统计**：`RunSummary` 加 `stars` / `noBird` / `flying` / `bursts` / `elapsedSec`（兼容引擎的下划线字段名），完成面板多一行明细；老引擎没有时不显示。
+- 新文件：`src-tauri/src/superpicky_engine.rs`、`src/SuperPickyRunPanels.tsx`、`src/spRunLog.ts`（+ 测试）。
+- 测试：cargo test 全绿（新增 lang 传递 / 空程序保留语言 / 统计与日志解析 / plan 事件提取）、clippy 0、tsc 通过、vitest 211 通过。
+- **待真机实测**：设置 → SuperPicky 程序填 `python3`、前置参数填 `<SuperPicky 仓库>/main.py --cli`，在**副本**文件夹上打开选片对话框。
 
 ## 改星级 / 改鸟种写回 SuperPicky（2026-12-17，本地提交 3d7c66f / 36b91e9 / 7019802，未推送，待真机实测）
 

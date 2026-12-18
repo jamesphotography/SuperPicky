@@ -23,15 +23,28 @@ export function isPathUnderRunningSuperPicky(
 }
 
 /**
- * Builds an optional `SuperPickyConfig` from user settings.
- * Returns `null` when no custom program is configured so the backend uses its platform default.
+ * Birdsville's UI language, read from `<html lang>` (kept in step by `i18n/index.ts`) so this
+ * module stays free of the i18n setup; `null` outside a browser (tests).
  */
-export function getSuperPickyConfig(settings: Pick<Settings, "superpickyProgram" | "superpickyPrefixArgs">): SuperPickyConfig | null {
+function currentUiLanguage(): string | null {
+  return typeof document !== "undefined" && document.documentElement.lang ? document.documentElement.lang : null;
+}
+
+/**
+ * Builds the `SuperPickyConfig` from user settings plus Birdsville's UI language, which the
+ * engine receives as `--lang` (only when it supports it) so its messages, setting labels and
+ * new folder names match Birdsville. An empty `program` means the platform default.
+ */
+export function getSuperPickyConfig(
+  settings: Pick<Settings, "superpickyProgram" | "superpickyPrefixArgs">,
+  lang: string | null = currentUiLanguage(),
+): SuperPickyConfig {
   const program = settings.superpickyProgram?.trim();
-  if (!program) return null;
+  // Blank program: the backend picks the platform default but keeps `lang`.
+  if (!program) return { program: "", prefixArgs: [], lang };
   const prefixArgs =
     settings.superpickyPrefixArgs !== null
       ? settings.superpickyPrefixArgs
       : ["--cli"];
-  return { program, prefixArgs };
+  return { program, prefixArgs, lang };
 }

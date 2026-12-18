@@ -29,6 +29,7 @@ mod staging;
 mod stats;
 mod superpicky;
 mod pano;
+mod superpicky_engine;
 mod superpicky_run;
 mod superpicky_writeback;
 mod thumbs;
@@ -1300,6 +1301,20 @@ async fn superpicky_start(
     .map_err(|e| e.to_string())?
 }
 
+/// The engine's pre-run summary for the culling dialog (`process DIR --plan`);
+/// `None` when the engine is too old to offer it.
+#[tauri::command]
+async fn superpicky_plan(
+    dir: String,
+    options: superpicky_run::RunOptions,
+    config: Option<superpicky_run::SuperPickyConfig>,
+) -> Result<Option<serde_json::Map<String, serde_json::Value>>, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    tauri::async_runtime::spawn_blocking(move || superpicky_engine::plan(&cfg, std::path::Path::new(&dir), &options))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn superpicky_cancel(runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>) -> bool {
     runner.cancel()
@@ -1779,6 +1794,7 @@ pub fn run() {
             superpicky_reset,
             superpicky_start,
             superpicky_cancel,
+            superpicky_plan,
             superpicky_set_rating,
             superpicky_set_species,
             superpicky_merge_species,

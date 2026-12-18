@@ -610,6 +610,8 @@ export const ingestCloseSessions = () => invoke<void>("ingest_close_sessions");
 export interface SuperPickyConfig {
   program: string;
   prefixArgs: string[];
+  /** Birdsville's UI language, passed as the engine's `--lang` when it supports it. */
+  lang?: string | null;
 }
 
 export type SuperPickyProbeStatus =
@@ -642,12 +644,20 @@ export interface SuperPickyRunSummary {
   picked?: number | null;
   rejected?: number | null;
   failed?: number | null;
+  /** Count per star rating, keys "3" / "2" / "1" / "0" (newer engines). */
+  stars?: Record<string, number> | null;
+  noBird?: number | null;
+  flying?: number | null;
+  /** Burst groups found. */
+  bursts?: number | null;
+  elapsedSec?: number | null;
 }
 
 export type SuperPickyEvent =
   | { event: "start"; api: number; version: string; dir: string; total: number }
   | { event: "progress"; done: number; total: number; current: string; stage?: string | null }
   | { event: "warning"; message: string; file?: string | null }
+  | { event: "log"; level: "info" | "success" | string; message: string }
   | { event: "error"; message: string; fatal: boolean; file?: string | null }
   | { event: "done"; status: "ok" | "paused" | "failed" | string; reportDb?: string | null; summary?: SuperPickyRunSummary | null };
 
@@ -658,6 +668,63 @@ export interface SuperPickyRunOutcome {
   stderrTail: string;
   forceKilled: boolean;
 }
+
+/** One target folder of the pre-run summary. `path` uses "/" separators. */
+export interface SuperPickyPlanFolder {
+  rating: number;
+  label: string;
+  path: string;
+}
+
+/** The engine's pre-run summary (`process DIR --plan`); see the engine's core/process_plan.py. */
+export interface SuperPickyPlan {
+  dir: string;
+  /** Why the run cannot start: a protected folder or no photos at the folder's top level. */
+  blocked: { code: "dangerous_dir" | "no_photos" | string; message: string } | null;
+  photos: { total: number; byFormat: Record<string, number>; filteredOut: number };
+  subfoldersWithPhotos: number;
+  removable: boolean;
+  resumeAvailable: boolean;
+  processed: { existing: number; new: number } | null;
+  movesFiles: boolean;
+  folders: SuperPickyPlanFolder[];
+  settings: Record<string, unknown>;
+  /** Translated notes, in the engine's order. */
+  notes: string[];
+}
+
+/** Raw engine plan (snake_case keys) → `SuperPickyPlan`. */
+export function toSuperPickyPlan(raw: Record<string, unknown>): SuperPickyPlan {
+  const photos = (raw.photos ?? {}) as Record<string, unknown>;
+  const num = (v: unknown) => (typeof v === "number" ? v : 0);
+  return {
+    dir: String(raw.dir ?? ""),
+    blocked: (raw.blocked as SuperPickyPlan["blocked"]) ?? null,
+    photos: {
+      total: num(photos.total),
+      byFormat: (photos.by_format as Record<string, number>) ?? {},
+      filteredOut: num(photos.filtered_out),
+    },
+    subfoldersWithPhotos: num(raw.subfolders_with_photos),
+    removable: raw.removable === true,
+    resumeAvailable: raw.resume_available === true,
+    processed: (raw.processed as SuperPickyPlan["processed"]) ?? null,
+    movesFiles: raw.moves_files === true,
+    folders: Array.isArray(raw.folders) ? (raw.folders as SuperPickyPlanFolder[]) : [],
+    settings: (raw.settings as Record<string, unknown>) ?? {},
+    notes: Array.isArray(raw.notes) ? raw.notes.map(String) : [],
+  };
+}
+
+/** The pre-run summary for `dir`; `null` when the engine is too old to offer it. */
+export const superpickyPlan = async (
+  dir: string,
+  options: SuperPickyRunOptions,
+  config?: SuperPickyConfig | null,
+): Promise<SuperPickyPlan | null> => {
+  const raw = await invoke<Record<string, unknown> | null>("superpicky_plan", { dir, options, config: config ?? null });
+  return raw ? toSuperPickyPlan(raw) : null;
+};
 
 export const superpickyDefaultConfig = () => invoke<SuperPickyConfig>("superpicky_default_config");
 export const superpickyProbe = (config?: SuperPickyConfig | null) =>

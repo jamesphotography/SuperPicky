@@ -1489,6 +1489,7 @@ export default function App() {
         current: "",
         stage: "scan",
         warnings: 0,
+        log: [],
         outcome: null,
         launchError: null,
       });

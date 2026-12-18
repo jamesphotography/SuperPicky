@@ -5,9 +5,11 @@ import {
   folderFileCount,
   superpickyFolderStatus,
   superpickyOpenDownload,
+  superpickyPlan,
   superpickyProbe,
   superpickyWritebackForget,
   type SuperPickyEvent,
+  type SuperPickyPlan,
   type SuperPickyProbeStatus,
   type SuperPickyRunOptions,
   type SuperPickyRunOutcome,
@@ -15,6 +17,8 @@ import {
 import { DialogShell } from "./FileOpsDialogs";
 import { updateSettings, useSettings } from "./settings";
 import { getSuperPickyConfig } from "./superpickyRunner";
+import { appendLog, logLevel, type SpLogLine } from "./spRunLog";
+import { SuperPickyPlanCard, SuperPickyRunLog, SuperPickySummaryDetail } from "./SuperPickyRunPanels";
 import { Button, ErrorBanner, SegmentedControl, Switch, ICON } from "./ui";
 
 export interface SuperPickyRunState {
@@ -29,6 +33,8 @@ export interface SuperPickyRunState {
   current: string;
   stage: string | null;
   warnings: number;
+  /** Newest engine log lines (see `spRunLog.ts`). */
+  log: SpLogLine[];
   outcome: SuperPickyRunOutcome | null;
   launchError: string | null;
 }
@@ -46,9 +52,21 @@ export function applySuperPickyEvent(prev: SuperPickyRunState, ev: SuperPickyEve
         stage: ev.stage ?? prev.stage,
       };
     case "warning":
-      return { ...prev, warnings: prev.warnings + 1 };
+      return {
+        ...prev,
+        warnings: prev.warnings + 1,
+        log: appendLog(prev.log, { level: "warning", message: ev.message }),
+      };
+    case "log":
+      return { ...prev, log: appendLog(prev.log, { level: logLevel(ev.level), message: ev.message }) };
     case "error":
-      return ev.fatal ? { ...prev, launchError: ev.message } : { ...prev, warnings: prev.warnings + 1 };
+      return ev.fatal
+        ? { ...prev, launchError: ev.message, log: appendLog(prev.log, { level: "error", message: ev.message }) }
+        : {
+            ...prev,
+            warnings: prev.warnings + 1,
+            log: appendLog(prev.log, { level: "error", message: ev.message }),
+          };
     case "done":
       return {
         ...prev,
@@ -84,7 +102,7 @@ export function SuperPickyDialog({
   onOpenSettings,
   onViewResults,
 }: Props) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const settings = useSettings();
   const [photoCount, setPhotoCount] = useState<number | null>(knownPhotoCount ?? null);
   const [probe, setProbe] = useState<SuperPickyProbeStatus | null>(null);
@@ -101,6 +119,10 @@ export function SuperPickyDialog({
   const [autoIdentify, setAutoIdentify] = useState(settings.superpickyAutoIdentify);
   const [flight, setFlight] = useState<FlightChoice>("default");
   const [resume, setResume] = useState(false);
+  // The engine's pre-run summary for the current options (null: not yet / engine too old).
+  const [plan, setPlan] = useState<SuperPickyPlan | null>(null);
+  const [planLoading, setPlanLoading] = useState(false);
+  const [planErr, setPlanErr] = useState<string | null>(null);
 
   const isActiveForDir = runState !== null && runState.dir === dir;
   const isRunning = isActiveForDir && runState.running;
@@ -148,6 +170,43 @@ export function SuperPickyDialog({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dir, settings.superpickyProgram, settings.superpickyPrefixArgs]);
+
+  // Re-ask the engine for its summary whenever an option that changes it changes
+  // (debounced; a stale answer from an earlier request is dropped).
+  useEffect(() => {
+    if (isRunning || outcome || probe?.status !== "ready" || !probe.capabilities.includes("plan")) {
+      setPlan(null);
+      setPlanLoading(false);
+      setPlanErr(null);
+      return;
+    }
+    let stale = false;
+    setPlanLoading(true);
+    const timer = window.setTimeout(() => {
+      const options = { organize, autoIdentify, flight: flight === "default" ? null : flight === "on", resume: false };
+      void superpickyPlan(dir, options, getSuperPickyConfig(settings, i18n.language))
+        .then((p) => {
+          if (stale) return;
+          setPlan(p);
+          setPlanErr(null);
+        })
+        .catch((e) => {
+          if (stale) return;
+          setPlan(null);
+          setPlanErr(String(e));
+        })
+        .finally(() => {
+          if (!stale) setPlanLoading(false);
+        });
+    }, 250);
+    return () => {
+      stale = true;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dir, organize, autoIdentify, flight, probe, isRunning, outcome, resetDone, i18n.language]);
+
+  const blocked = plan?.blocked != null;
 
   const pct =
     runState && runState.total > 0
@@ -220,6 +279,7 @@ export function SuperPickyDialog({
                 {t("spRun.warningsCount", { count: runState.warnings })}
               </div>
             )}
+            <SuperPickyRunLog lines={runState.log} />
             <div className="flex justify-end gap-2 pt-1">
               <Button variant="secondary" icon={Minimize2} onClick={onMinimize}>
                 {t("spRun.minimize")}
@@ -285,6 +345,10 @@ export function SuperPickyDialog({
                 </div>
               </div>
             )}
+
+            {outcome.summary && <SuperPickySummaryDetail summary={outcome.summary} />}
+
+            {runState && runState.log.length > 0 && <SuperPickyRunLog lines={runState.log} />}
 
             {outcome.status !== "ok" && outcome.stderrTail && (
               <ErrorBanner copyText={outcome.stderrTail}>
@@ -443,7 +507,7 @@ export function SuperPickyDialog({
                       size="sm"
                       variant="secondary"
                       icon={RotateCcw}
-                      disabled={probe?.status !== "ready" || probing}
+                      disabled={probe?.status !== "ready" || probing || blocked}
                       onClick={() => setResetConfirm("resetAndRun")}
                     >
                       {t("spRun.resetAndRunBtn")}
@@ -505,6 +569,8 @@ export function SuperPickyDialog({
               )}
             </div>
 
+            <SuperPickyPlanCard plan={plan} loading={planLoading} error={planErr} />
+
             <p className="m-0 text-xs text-text-tertiary">{t("spRun.metadataNote")}</p>
 
             <div className="flex justify-end gap-2 pt-1">
@@ -514,7 +580,7 @@ export function SuperPickyDialog({
               <Button
                 variant="primary"
                 icon={Sparkles}
-                disabled={probe?.status !== "ready" || probing || resetting}
+                disabled={probe?.status !== "ready" || probing || resetting || blocked}
                 onClick={() =>
                   onStart(dir, {
                     organize,
