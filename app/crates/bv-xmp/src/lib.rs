@@ -219,7 +219,7 @@ pub fn new_packet(u: &Update) -> String {
     }
     format!(
         "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
-         <x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Birdsville\">\n \
+         <x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"SuperPicky\">\n \
          <rdf:RDF xmlns:rdf=\"{NS_RDF}\">\n  \
          <rdf:Description rdf:about=\"\"{attrs}/>\n \
          </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>\n"

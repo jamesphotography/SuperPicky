@@ -6,8 +6,6 @@ import { useTranslation } from "react-i18next";
 import { Bird, Columns2, Compass, Contrast, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, Inbox, Info, LayoutGrid, Maximize2, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Search, Send, Settings2, Sparkles, Square, Tag, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
-
-const APP_NAME = "Birdsville";
 import {
   Opened,
   aestheticsCancel,
@@ -152,6 +150,7 @@ import {
   useCollections,
 } from "./collections";
 
+const APP_NAME = "SuperPicky";
 const IS_MAC = navigator.userAgent.includes("Mac");
 
 export default function App() {
@@ -2316,7 +2315,7 @@ export default function App() {
         className={clsx("flex h-11 shrink-0 items-center gap-2 rounded-lg bg-bg-secondary px-2", IS_MAC && "pl-[78px]")}
       >
         <span data-tauri-drag-region className="px-1 text-md font-semibold">
-          Birdsville
+          SuperPicky
         </span>
         <IconButton
           icon={House}

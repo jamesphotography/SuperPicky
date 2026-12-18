@@ -1,6 +1,6 @@
 {
   "app": {
-    "name": "Birdsville"
+    "name": "SuperPicky"
   },
   "toolbar": {
     "stats": "Bird stats",
@@ -457,9 +457,9 @@
     "folder": "Target folder",
     "probing": "Checking SuperPicky…",
     "notInstalledTitle": "Built-in culling engine missing",
-    "notInstalledBody": "The installation package may be incomplete. Please reinstall Birdsville.",
+    "notInstalledBody": "The installation package may be incomplete. Please reinstall SuperPicky.",
     "needsUpgradeTitle": "Built-in culling engine failed to start",
-    "needsUpgradeBody": "Please reinstall Birdsville. If the problem persists, send us the error details below.",
+    "needsUpgradeBody": "Please reinstall SuperPicky. If the problem persists, send us the error details below.",
     "retry": "Retry",
     "openSettings": "Configure…",
     "optOrganize": "Organize into subfolders",
@@ -747,7 +747,7 @@
     "rememberAutoUnload": "Auto-unload resident models next time",
     "start": "Start Scoring",
     "alreadyDoneHint": "All photos in this scope are already scored.",
-    "dbOnlyNote": "Scores are stored only in .birdsville/aesthetics.db (photos and XMP stay untouched). Model unloads automatically when done.",
+    "dbOnlyNote": "Scores are stored only in a hidden database inside the folder (photos and XMP stay untouched). The model unloads automatically when done.",
     "minimize": "Minimize",
     "cancel": "Cancel",
     "cancelling": "Cancelling & unloading…",

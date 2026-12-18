@@ -1,6 +1,6 @@
 {
   "app": {
-    "name": "Birdsville"
+    "name": "SuperPicky"
   },
   "toolbar": {
     "stats": "鳥類統計",
@@ -438,9 +438,9 @@
     "folder": "目標資料夾",
     "probing": "正在偵測 SuperPicky…",
     "notInstalledTitle": "內建選片引擎缺失",
-    "notInstalledBody": "安裝包可能不完整，請重新安裝 Birdsville。",
+    "notInstalledBody": "安裝包可能不完整，請重新安裝 SuperPicky。",
     "needsUpgradeTitle": "內建選片引擎無法啟動",
-    "needsUpgradeBody": "請重新安裝 Birdsville。如果問題仍在，請把下面的錯誤訊息發給我們。",
+    "needsUpgradeBody": "請重新安裝 SuperPicky。如果問題仍在，請把下面的錯誤訊息發給我們。",
     "retry": "重試",
     "openSettings": "前往設定…",
     "optOrganize": "整理至子資料夾",
@@ -1261,7 +1261,7 @@
     "rememberAutoUnload": "之後自動卸載佔用模型（不再提示）",
     "start": "開始評分",
     "alreadyDoneHint": "目前範圍已全部評分完畢，無需重跑。",
-    "dbOnlyNote": "評分僅寫入資料夾內 .birdsville/aesthetics.db，不修改原圖與 XMP；結束後自動卸載模型釋放記憶體。",
+    "dbOnlyNote": "評分只寫入該資料夾下的隱藏資料庫，不修改原圖與 XMP；結束後自動卸載模型釋放記憶體。",
     "minimize": "最小化",
     "cancel": "取消",
     "cancelling": "正在取消並卸載模型…",

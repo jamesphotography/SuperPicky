@@ -198,7 +198,7 @@ fn build_header(width: u32, height: u32, meta: &DngMeta) -> io::Result<(Vec<u8>,
         [a, b].iter().filter_map(|s| s.as_deref()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
     };
     let joined = join(&meta.make, &meta.model);
-    let unique_model = if joined.is_empty() { "Birdsville Linear DNG".to_string() } else { joined };
+    let unique_model = if joined.is_empty() { "SuperPicky Linear DNG".to_string() } else { joined };
 
     let color_matrix: [(i32, i32); 9] = [
         (32405, 10000), (-15371, 10000), (-4985, 10000),
@@ -403,7 +403,7 @@ mod tests {
             iso: Some(100),
             taken: Some("2026:04:18 07:30:00".into()),
             gps: Some((-33.5, 151.25, Some(12.5))),
-            software: "Birdsville".into(),
+            software: "SuperPicky".into(),
             description: "Panorama".into(),
         }
     }
@@ -495,7 +495,7 @@ mod tests {
         }
         let img = crate::pano::image16::read_tiff_rgba16(&tif, 200_000_000).unwrap();
         let m = bv_preview::RawFile::open(Path::new("/Volumes/Lightroom/2026/2026-04-18/Z8A_9642.NEF"))
-            .map(|r| dng_meta_from(&r.info().meta, "Birdsville", "Panorama"))
+            .map(|r| dng_meta_from(&r.info().meta, "SuperPicky", "Panorama"))
             .unwrap_or_default();
         let out = std::path::PathBuf::from(format!("{dir}/z8-9642-full.dng"));
         let t = std::time::Instant::now();

@@ -240,7 +240,7 @@ mod tests {
             .expect("clock")
             .as_nanos();
         let dir = std::env::temp_dir().join(format!(
-            "birdsville-pano-toolchain-test-{label}-{nanos}"
+            "superpicky-pano-toolchain-test-{label}-{nanos}"
         ));
         fs::create_dir_all(&dir).expect("create temp dir");
         dir

@@ -593,7 +593,7 @@ fn editor_name(path: String) -> String {
 #[tauri::command]
 fn default_staging_dir() -> String {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    home.join("Pictures").join("Birdsville").to_string_lossy().into_owned()
+    home.join("Pictures").join("SuperPicky").to_string_lossy().into_owned()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1724,7 +1724,7 @@ pub fn run() {
         .manage(launch)
         .setup(move |app| {
             use tauri::Manager;
-            let cache_root = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir().join("birdsville"));
+            let cache_root = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir().join("superpicky"));
             match diskcache::DiskCache::open_standalone(cache_root.join("thumbs"), thumbs::DISK_CAP) {
                 Ok(c) => thumbs_for_drives.attach_disk(c),
                 Err(e) => eprintln!("thumbnail disk cache disabled: {e}"),
@@ -1740,7 +1740,7 @@ pub fn run() {
             camera_device::init();
             {
                 use tauri::path::BaseDirectory;
-                let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("birdsville"));
+                let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("superpicky"));
                 let ref_path = app
                     .path()
                     .resolve("resources/species_ref.sqlite", BaseDirectory::Resource)
@@ -1824,7 +1824,7 @@ pub fn run() {
                 let hide_others_item = PredefinedMenuItem::hide_others(app, None)?;
                 let show_all_item = PredefinedMenuItem::show_all(app, None)?;
                 let quit_item = PredefinedMenuItem::quit(app, None)?;
-                let app_menu = SubmenuBuilder::new(app, "Birdsville")
+                let app_menu = SubmenuBuilder::new(app, "SuperPicky")
                     .item(&about_item)
                     .separator()
                     .item(&services_item)

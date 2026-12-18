@@ -276,7 +276,7 @@ struct WorkDir(PathBuf);
 impl WorkDir {
     fn create() -> Result<Self, String> {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let dir = std::env::temp_dir().join(format!("birdsville-pano-{}-{nanos}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("superpicky-pano-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create work dir: {e}"))?;
         Ok(WorkDir(dir))
     }
@@ -827,7 +827,7 @@ fn run_in(
     let img = if opts.auto_crop { image16::crop(&img, rect) } else { img };
     emit(progress, "write", 0.97, None);
     let desc = format!(
-        "Birdsville panorama | {n} frames | {} ({}) | {:.1}s",
+        "SuperPicky panorama | {n} frames | {} ({}) | {:.1}s",
         layout_name(layout),
         projection_name(projection),
         t0.elapsed().as_secs_f32()
@@ -839,7 +839,7 @@ fn run_in(
     match opts.format {
         OutFormat::Dng => {
             let ref_meta = bv_preview::RawFile::open(&ref_path).map(|r| r.info().meta.clone()).unwrap_or_default();
-            dng::write_linear_dng(&img, &dng::dng_meta_from(&ref_meta, "Birdsville", &desc), &tmp)
+            dng::write_linear_dng(&img, &dng::dng_meta_from(&ref_meta, "SuperPicky", &desc), &tmp)
         }
         OutFormat::Tiff => image16::write_tiff_rgb16(&rgba_to_rgb(&img), &tmp),
     }

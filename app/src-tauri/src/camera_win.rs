@@ -158,7 +158,7 @@ fn open_device(pnp_id: &str) -> io::Result<IPortableDevice> {
             .map_err(|e| io::Error::other(format!("create client info: {e}")))?
     };
     unsafe {
-        let _ = client_info.SetStringValue(&WPD_CLIENT_NAME, &HSTRING::from("Birdsville"));
+        let _ = client_info.SetStringValue(&WPD_CLIENT_NAME, &HSTRING::from("SuperPicky"));
         let _ = client_info.SetUnsignedIntegerValue(&WPD_CLIENT_MAJOR_VERSION, 1);
         let _ = client_info.SetUnsignedIntegerValue(&WPD_CLIENT_MINOR_VERSION, 0);
         let _ = client_info.SetUnsignedIntegerValue(&WPD_CLIENT_REVISION, 0);

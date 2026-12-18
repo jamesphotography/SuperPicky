@@ -143,7 +143,7 @@ export function defaultWatermarkPreset(
   return {
     id,
     name,
-    text: "© {year} Birdsville",
+    text: "© {year} SuperPicky",
     position: "bottomRight",
     font: "sans",
     customFont: "",

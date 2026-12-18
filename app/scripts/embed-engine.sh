@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Embeds a prebuilt SuperPickyEngine directory into a built Birdsville.app bundle (macOS only).
+# Embeds a prebuilt SuperPickyEngine directory into a built SuperPicky.app bundle (macOS only).
 #
 # Usage:
-#   scripts/embed-engine.sh <path/to/Birdsville.app> <path/to/SuperPickyEngine>
+#   scripts/embed-engine.sh <path/to/SuperPicky.app> <path/to/SuperPickyEngine>
 #
 # Why this script exists:
 #   Tauri's bundle.resources dereferences symlinks (breaking Python.framework) and fails
@@ -13,7 +13,7 @@
 set -euo pipefail
 
 usage() {
-  echo "Usage: $0 <Birdsville.app path> <SuperPickyEngine dir>" >&2
+  echo "Usage: $0 <SuperPicky.app path> <SuperPickyEngine dir>" >&2
   exit 1
 }
 
@@ -87,7 +87,7 @@ print(info["version"])
 PY
 )"
 
-# 4. Copy engine into Birdsville.app/Contents/Resources/engine/SuperPickyEngine using ditto
+# 4. Copy engine into SuperPicky.app/Contents/Resources/engine/SuperPickyEngine using ditto
 ENGINE_PARENT="$APP_PATH/Contents/Resources/engine"
 ENGINE_DST="$ENGINE_PARENT/SuperPickyEngine"
 rm -rf "$ENGINE_PARENT"

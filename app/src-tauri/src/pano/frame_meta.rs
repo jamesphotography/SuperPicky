@@ -335,7 +335,7 @@ mod tests {
     #[test]
     fn read_frame_meta_finds_xmp_in_file() {
         let dir = std::env::temp_dir().join(format!(
-            "birdsville-test-fm-{}",
+            "superpicky-test-fm-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

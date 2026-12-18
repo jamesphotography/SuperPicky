@@ -81,7 +81,7 @@ export function SettingsWindow({
           {page === "about" && (
             <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-0.5 text-sm">
-                <span className="font-semibold text-text-primary">Birdsville {version ?? ""}</span>
+                <span className="font-semibold text-text-primary">SuperPicky {version ?? ""}</span>
                 <span className="text-xs text-text-tertiary">{t("settingsWindow.aboutTagline")}</span>
               </div>
               <div className="flex flex-col gap-2">
