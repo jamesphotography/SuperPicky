@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Birdsville",
+  "productName": "SuperPicky",
   "version": "0.3.2",
-  "identifier": "com.birdsville.app",
+  "identifier": "com.jamesphotography.superpicky",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Birdsville",
+        "title": "SuperPicky",
         "width": 1400,
         "height": 900,
         "titleBarStyle": "Overlay",

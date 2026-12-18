@@ -363,39 +363,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
-name = "birdsville"
-version = "0.3.2"
-dependencies = [
- "base64 0.23.1",
- "block2",
- "bv-preview",
- "bv-xmp",
- "libc",
- "lru",
- "objc2",
- "objc2-av-foundation",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-core-image",
- "objc2-core-media",
- "objc2-foundation",
- "objc2-image-capture-core",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-single-instance",
- "trash",
- "turbojpeg",
- "walkdir",
- "windows",
- "xxhash-rust",
-]
-
-[[package]]
 name = "bit-set"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4534,6 +4501,39 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+
+[[package]]
+name = "superpicky"
+version = "0.3.2"
+dependencies = [
+ "base64 0.23.1",
+ "block2",
+ "bv-preview",
+ "bv-xmp",
+ "libc",
+ "lru",
+ "objc2",
+ "objc2-av-foundation",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-image",
+ "objc2-core-media",
+ "objc2-foundation",
+ "objc2-image-capture-core",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-single-instance",
+ "trash",
+ "turbojpeg",
+ "walkdir",
+ "windows",
+ "xxhash-rust",
+]
 
 [[package]]
 name = "swift-rs"

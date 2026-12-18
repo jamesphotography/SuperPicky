@@ -1134,11 +1134,11 @@ exit 0
     #[cfg(target_os = "macos")]
     #[test]
     fn bundled_engine_path_macos() {
-        let exe = Path::new("/X/Birdsville.app/Contents/MacOS/birdsville");
+        let exe = Path::new("/X/SuperPicky.app/Contents/MacOS/superpicky");
         assert_eq!(
             bundled_engine_path(exe),
             Some(PathBuf::from(
-                "/X/Birdsville.app/Contents/Resources/engine/SuperPickyEngine/SuperPickyEngine"
+                "/X/SuperPicky.app/Contents/Resources/engine/SuperPickyEngine/SuperPickyEngine"
             ))
         );
     }
@@ -1146,7 +1146,7 @@ exit 0
     #[cfg(target_os = "windows")]
     #[test]
     fn bundled_engine_path_windows() {
-        let exe = Path::new(r"C:\App\Birdsville.exe");
+        let exe = Path::new(r"C:\App\SuperPicky.exe");
         assert_eq!(
             bundled_engine_path(exe),
             Some(PathBuf::from(

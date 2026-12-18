@@ -1,12 +1,12 @@
 [package]
-name = "birdsville"
+name = "superpicky"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Fast RAW browser for bird and wildlife photographers"
 
 [lib]
-name = "birdsville_lib"
+name = "superpicky_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]
