@@ -242,3 +242,102 @@ def _run(args: argparse.Namespace, output: "_Output") -> int:
         return output.done(_summary(sections))
 
     return output.error("bad_value", "Config: " + t("cli.config_no_action"))
+
+
+def add_regions_command(subparsers: argparse._SubParsersAction) -> None:
+    """
+    注册 `regions [国家代码]` 命令：给设置里的识鸟国家 / 省州选择框提供列表。
+
+    参数:
+    subparsers (argparse._SubParsersAction): 主解析器的子命令集合
+
+    Register `regions [COUNTRY]`, the lists behind the Bird ID country /
+    region pickers.
+    """
+    p_regions = subparsers.add_parser('regions', help=t('cli.cmd_regions'))
+    p_regions.add_argument('country', nargs='?', default=None, help=t('cli.help_regions_country'))
+    p_regions.add_argument('--jsonl', action='store_true', help=t('cli.help_wb_jsonl'))
+
+
+def run_regions(args: argparse.Namespace, *, out: Optional[TextIO] = None) -> int:
+    """
+    输出国家列表，或某个国家的省州列表（名字按当前界面语言）。
+
+    不带国家：一条 ``result``，含 ``countries``（code / name / has_regions，约 250 个）、
+    ``shortlist``（常用国家代码，与旧界面国家下拉的前几项一致）和 ``auto_label``
+    （「自动检测 (GPS)」的文字）。带国家：一条 ``result``，含 ``country`` / ``name`` /
+    ``entire_label``（「整个国家/地区」）/ ``regions``（code / name）。国家不认识时
+    ``error``（code: unknown_country）。数据来自 core.region_data，与识鸟过滤同一份。
+
+    参数:
+    args (argparse.Namespace): 解析好的参数（country / jsonl）
+    out (Optional[TextIO]): 真实 stdout
+
+    返回:
+    int: 退出码，0 成功、1 失败
+
+    Print the country list, or one country's subregions, named in the current
+    UI language; the data is the same eBird region data the filter uses.
+    """
+    output = _Output(bool(getattr(args, "jsonl", False)), out)
+    try:
+        return _run_regions(args, output)
+    except Exception as exc:  # noqa: BLE001
+        import traceback
+
+        traceback.print_exc()
+        return output.error("internal", f"BirdID: {type(exc).__name__}: {exc}")
+
+
+def _run_regions(args: argparse.Namespace, output: "_Output") -> int:
+    """
+    run_regions 的主体（异常由 run_regions 兜底）。
+
+    参数:
+    args (argparse.Namespace): 解析好的参数
+    output (_Output): 输出
+
+    返回:
+    int: 退出码
+
+    Body of run_regions; run_regions catches unexpected exceptions.
+    """
+    from advanced_config import get_advanced_config
+    from core.country_shortlist import country_display_name, effective_shortlist, system_country_code
+    from core.region_data import country_index, load_regions_data, region_display_name
+
+    i18n = get_i18n()
+    is_english = i18n.current_lang.startswith("en")
+    index = country_index(load_regions_data())
+    if not index:
+        return output.error("regions_unavailable", "BirdID: " + t("cli.regions_unavailable"))
+
+    code = (getattr(args, "country", None) or "").strip().upper()
+    if not code:
+        countries = [
+            {"code": c, "name": country_display_name(c, i18n.t, is_english, index) or c,
+             "has_regions": bool(entry.get("has_regions"))}
+            for c, entry in index.items()
+        ]
+        shortlist = [c for c in effective_shortlist(get_advanced_config().birdid_country_shortlist,
+                                                    system_country_code()) if c in index]
+        output.event(
+            {"event": "result", "ok": True, "auto_label": i18n.t("birdid.country_auto_gps"),
+             "shortlist": shortlist, "countries": countries},
+            "\n".join(f"{c['code']}  {c['name']}" for c in countries),
+        )
+        return output.done({"total": len(countries)})
+
+    entry = index.get(code)
+    if entry is None:
+        return output.error("unknown_country",
+                            "BirdID: " + t("cli.regions_unknown_country", code=code))
+    regions = [{"code": r.get("code"), "name": region_display_name(r, is_english)}
+               for r in entry.get("regions", [])]
+    name = country_display_name(code, i18n.t, is_english, index) or code
+    output.event(
+        {"event": "result", "ok": True, "country": code, "name": name,
+         "entire_label": i18n.t("birdid.region_entire_country"), "regions": regions},
+        "\n".join([f"{code}  {name}"] + [f"  {r['code']}  {r['name']}" for r in regions]),
+    )
+    return output.done({"total": len(regions)})

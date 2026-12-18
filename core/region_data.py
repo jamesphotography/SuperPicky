@@ -140,3 +140,37 @@ def load_regions_data() -> dict[str, Any]:
             }
         )
     return {"countries": countries}
+
+
+def country_index(regions_data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """
+    国家代码 → 国家条目（含 `regions` 省州列表），便于按代码查。
+
+    参数:
+    regions_data (dict): load_regions_data() 的结果
+
+    返回:
+    dict[str, dict]: 国家代码 → 国家条目
+
+    Map country code → country entry (with its `regions` list).
+    """
+    return {str(c.get("code")): c for c in regions_data.get("countries", [])}
+
+
+def region_display_name(region: dict[str, Any], is_english: bool) -> str:
+    """
+    省州显示名：英文界面用英文名，中文界面用中文名（繁体界面已在加载时转换）。
+
+    参数:
+    region (dict): 省州条目（code / name / name_cn）
+    is_english (bool): 是否英文界面
+
+    返回:
+    str: 显示名
+
+    A subregion's display name: English in the English UI, Chinese otherwise
+    (already converted for zh_TW when loaded).
+    """
+    if is_english:
+        return str(region.get("name") or region.get("code"))
+    return str(region.get("name_cn") or region.get("name") or region.get("code"))

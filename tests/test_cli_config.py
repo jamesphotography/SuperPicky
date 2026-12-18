@@ -363,3 +363,88 @@ def test_cli_version_lists_new_capabilities(home: Path) -> None:
     proc = _run_cli(home, "version", "--json")
     caps = json.loads(proc.stdout)["capabilities"]
     assert {"lang", "config"} <= set(caps)
+
+
+# ---------------------------------------------------------------------------
+# 识鸟国家 / 省州字段与 regions 命令 / Bird ID location field and regions
+# ---------------------------------------------------------------------------
+
+def _location(cfg) -> Dict[str, Any]:
+    from core.settings_schema import current_values
+
+    return current_values(cfg)["birdid_location"]
+
+
+def test_location_default_is_auto_and_global_reads_as_auto() -> None:
+    cfg = _cfg()
+    assert _location(cfg) == {"country": None, "region": None}
+    # 旧界面的「全球模式」在过滤里与「自动」完全一样 / GLOBAL filters exactly like auto.
+    cfg.set_birdid_region(use_geo_filter=True, country_code="GLOBAL", selected_country="全球模式",
+                          region_code=None, selected_region="")
+    assert _location(cfg) == {"country": None, "region": None}
+
+
+def test_set_location_writes_codes_and_names() -> None:
+    from core.settings_schema import apply_changes
+
+    cfg = _cfg()
+    res = apply_changes(cfg, [("birdid_location", '{"country":"ca","region":"ca-on"}')])
+    assert res.values["birdid_location"] == {"country": "CA", "region": "CA-ON"}
+    assert cfg.birdid_country_code == "CA" and cfg.birdid_region_code == "CA-ON"
+    # 旧界面显示用的名字也照写（按当前语言）/ Legacy display names are written too.
+    assert cfg.config["birdid_selected_country"] == "加拿大"
+    assert cfg.config["birdid_selected_region"] == "安大略省"
+    assert cfg.birdid_use_geo_filter is True
+
+    res = apply_changes(cfg, [("birdid_location", '{"country":"AU","region":null}')])
+    assert res.values["birdid_location"] == {"country": "AU", "region": None}
+    res = apply_changes(cfg, [("birdid_location", "null")])
+    assert res.values["birdid_location"] == {"country": None, "region": None}
+    assert cfg.birdid_country_code is None
+
+
+@pytest.mark.parametrize("raw", [
+    '{"country":"QQ"}', '{"country":"CA","region":"AU-NSW"}', '{"region":"CA-ON"}',
+    '{"country":"GLOBAL"}', '"CA"', "{bad json", '{"country":"CA","region":"CA-ZZ"}',
+])
+def test_set_location_rejects_bad_values(raw: str) -> None:
+    from core.settings_schema import SettingsError, apply_changes
+
+    cfg = _cfg()
+    with pytest.raises(SettingsError) as exc:
+        apply_changes(cfg, [("birdid_location", raw)])
+    assert exc.value.code == "bad_value"
+    assert cfg.birdid_country_code is None
+
+
+def test_cli_regions_lists_countries_and_subregions(home: Path) -> None:
+    proc = _run_cli(home, "--lang", "en", "regions", "--jsonl")
+    assert proc.returncode == 0, proc.stderr
+    ev = _events(proc.stdout)
+    res = [e for e in ev if e["event"] == "result"][0]
+    by_code = {c["code"]: c for c in res["countries"]}
+    assert by_code["CA"]["name"] == "Canada" and by_code["CA"]["has_regions"] is True
+    assert by_code["FR"]["has_regions"] is False
+    assert res["auto_label"] and res["shortlist"]
+    assert set(res["shortlist"]) <= set(by_code)
+
+    proc = _run_cli(home, "--lang", "zh-CN", "regions", "ca", "--jsonl")
+    assert proc.returncode == 0, proc.stderr
+    res = [e for e in _events(proc.stdout) if e["event"] == "result"][0]
+    assert res["country"] == "CA" and res["name"] == "加拿大"
+    regions = {r["code"]: r["name"] for r in res["regions"]}
+    assert len(regions) == 13 and regions["CA-ON"] == "安大略省"
+    assert res["entire_label"]
+
+
+def test_cli_regions_unknown_country(home: Path) -> None:
+    proc = _run_cli(home, "regions", "QQ", "--jsonl")
+    assert proc.returncode == 1
+    ev = _events(proc.stdout)
+    assert [e for e in ev if e["event"] == "error"][0]["code"] == "unknown_country"
+    assert ev[-1]["status"] == "failed"
+
+
+def test_cli_version_lists_regions(home: Path) -> None:
+    caps = json.loads(_run_cli(home, "version", "--json").stdout)["capabilities"]
+    assert "regions" in caps

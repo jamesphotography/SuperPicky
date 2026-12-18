@@ -201,7 +201,7 @@ def _real(key: str, type_: str, label_key: str, **kw: Any) -> Field:
                  config_key=key, **kw)
 
 
-def _effective_rating(cfg: Any) -> Dict[str, Any]:
+def effective_rating(cfg: Any) -> Dict[str, Any]:
     """
     当前档位下实际生效的四个评星值。
 
@@ -239,7 +239,7 @@ def _switch_to_custom(cfg: Any) -> None:
     """
     if cfg.skill_level == "custom":
         return
-    eff = _effective_rating(cfg)
+    eff = effective_rating(cfg)
     cfg.set_custom_quota3(eff["rating_quota3"])
     cfg.set_custom_quota2(eff["rating_quota2"])
     cfg.set_custom_sharpness(eff["rating_sharpness"])
@@ -265,7 +265,7 @@ def _rating(key: str, type_: str, label_key: str, custom_setter: str, **kw: Any)
     custom level and calls the matching custom_* setter.
     """
     def _get(cfg: Any) -> Any:
-        return _effective_rating(cfg)[key]
+        return effective_rating(cfg)[key]
 
     def _set(cfg: Any, value: Any) -> None:
         _switch_to_custom(cfg)
@@ -323,6 +323,106 @@ def _birdid_source_set(cfg: Any, value: str) -> None:
     cfg.set_birdid_use_geo_filter(value == "ebird")
 
 
+# 「自动（GPS）」与旧界面的「全球模式」在识鸟过滤里效果相同（有 GPS 按拍摄地，没有就
+# 不限地区，见 birdid/geo_filter.py），对外都表示为 country = null。
+# Auto (GPS) and the legacy "Global mode" filter identically (GPS when present,
+# otherwise unrestricted; see birdid/geo_filter.py); both are country = null outside.
+_NOT_A_COUNTRY = (None, "", "GLOBAL")
+
+
+def _location_get(cfg: Any) -> Dict[str, Optional[str]]:
+    """
+    识鸟手选国家 / 省州：`{"country": 代码或 None, "region": 代码或 None}`。
+    The manual Bird ID country / region as codes (None = auto).
+    """
+    country = cfg.birdid_country_code
+    if country in _NOT_A_COUNTRY:
+        return {"country": None, "region": None}
+    return {"country": country, "region": cfg.birdid_region_code or None}
+
+
+def _parse_location(f: "Field", raw: str) -> Dict[str, Optional[str]]:
+    """
+    解析并校验 `{"country":..,"region":..}` 或 `null`：国家必须在 eBird 区域库里，
+    省州必须属于该国家；代码不分大小写。
+
+    参数:
+    f (Field): 字段描述（报错用）
+    raw (str): 原始文字
+
+    返回:
+    Dict[str, Optional[str]]: 规范化后的代码（大写）
+
+    异常:
+    SettingsError: 格式不对、国家不认识、省州不属于该国家
+
+    Parse and validate a location object or `null`; the country must exist in
+    the eBird region data and the region must belong to it.
+    """
+    from core.region_data import country_index, load_regions_data
+
+    bad = SettingsError(ERR_BAD_VALUE, f.key, raw)
+    try:
+        obj = json.loads(raw)
+    except ValueError:
+        raise bad from None
+    if obj is None:
+        return {"country": None, "region": None}
+    if not isinstance(obj, dict) or not set(obj) <= {"country", "region"}:
+        raise bad
+    country, region = obj.get("country"), obj.get("region")
+    if not all(v is None or isinstance(v, str) for v in (country, region)):
+        raise bad
+    country = country.strip().upper() if country else None
+    region = region.strip().upper() if region else None
+    if country is None:
+        if region is not None:
+            raise bad
+        return {"country": None, "region": None}
+    entry = country_index(load_regions_data()).get(country)
+    if entry is None:
+        raise bad
+    if region is not None and region not in {r.get("code") for r in entry.get("regions", [])}:
+        raise bad
+    return {"country": country, "region": region}
+
+
+def _location_set(cfg: Any, value: Dict[str, Optional[str]]) -> None:
+    """
+    写手选国家 / 省州；数据源不动。旧界面显示用的国家 / 省州名按当前语言一起写，
+    旧设置中心打开时显示正确。
+
+    参数:
+    cfg: AdvancedConfig 实例
+    value (dict): _parse_location 的结果
+
+    Write the manual country / region, keeping the data source; the legacy
+    display names are written in the current language for the old Settings Center.
+    """
+    from core.country_shortlist import country_display_name
+    from core.region_data import country_index, load_regions_data, region_display_name
+    from tools.i18n import get_i18n
+
+    i18n = get_i18n()
+    is_english = i18n.current_lang.startswith("en")
+    country, region = value["country"], value["region"]
+    if country is None:
+        country_name = i18n.t("birdid.country_auto_gps")
+        region_name = ""
+    else:
+        index = country_index(load_regions_data())
+        country_name = country_display_name(country, i18n.t, is_english, index) or country
+        sub = {r.get("code"): r for r in index[country].get("regions", [])}
+        region_name = region_display_name(sub[region], is_english) if region else ""
+    cfg.set_birdid_region(
+        use_geo_filter=cfg.birdid_use_geo_filter,
+        country_code=country,
+        selected_country=country_name,
+        region_code=region,
+        selected_region=region_name,
+    )
+
+
 def _build_sections() -> Tuple[Section, ...]:
     """
     组装全部小节。顺序与设置中心一致：常用（选片 / 识鸟 / 整理）→ 高级（评星 /
@@ -350,6 +450,10 @@ def _build_sections() -> Tuple[Section, ...]:
         )),
         Section("birdid", "common", "settings.sec_birdid", (
             _real("birdid_auto_identify", "bool", "settings.birdid_auto_label"),
+            Field("birdid_location", "country_region", "settings.birdid_section_region",
+                  get=_location_get, set=_location_set, config_key="birdid_country_code",
+                  help_key="settings.birdid_region_hint",
+                  enabled_when={"key": "birdid_source", "equals": "ebird"}),
             _real("name_format", "enum", "advanced_settings.name_format",
                   help_key="advanced_settings.name_format_hint", choices=(
                       ("default", "advanced_settings.name_format_default"),
@@ -612,6 +716,8 @@ def _parse(f: Field, raw: str) -> Any:
         if f.choices and not set(items) <= {v for v, _ in f.choices}:
             raise bad
         return items
+    if f.type == "country_region":
+        return _parse_location(f, text)
     if f.type == "string":
         return raw
     raise bad
@@ -632,7 +738,7 @@ def _apply_quota_sum(cfg: Any, requested: Sequence[str], clamped: List[Dict[str,
     When 3★ + 2★ exceeds 95, lower 2★: linked when only 3★ was requested,
     clamped when 2★ was requested.
     """
-    eff = _effective_rating(cfg)
+    eff = effective_rating(cfg)
     q3, q2 = eff["rating_quota3"], eff["rating_quota2"]
     if q3 + q2 <= QUOTA_SUM_MAX:
         return
@@ -656,7 +762,7 @@ def _sync_legacy_thresholds(cfg: Any) -> None:
     The legacy main window reads min_sharpness / min_nima; keep them equal to
     the thresholds in effect, as the Settings Center does.
     """
-    eff = _effective_rating(cfg)
+    eff = effective_rating(cfg)
     cfg.set_min_sharpness(eff["rating_sharpness"])
     cfg.set_min_nima(eff["rating_aesthetics"])
 

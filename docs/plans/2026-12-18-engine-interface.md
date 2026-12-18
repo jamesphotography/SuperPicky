@@ -91,8 +91,11 @@
 
 现在配置里同时存代码（`birdid_country_code` / `birdid_region_code`）和**保存当时界面语言的显示名**（`birdid_selected_country` / `birdid_selected_region`，例如中文「整个国家」）。显示名跟着保存时的语言走，换语言就对不上，主窗口里已经为此绕过一次（`_build_start_confirm_message` 的注释）。
 
-- **（与 `regions` 一起做，2026-12-18 第一批未实现）** 对外只暴露一个 `country_region` 字段：`{"country":"CA","region":"CA-ON"}`，`null` 表示自动（按 GPS）。显示文字由 `regions` 命令现查（第 6 节）。数据源（eBird / 全球）已作为 enum 字段 `birdid_source` 先放出。
-- `config set birdid_location='{"country":"CA","region":"CA-ON"}'` 内部调 `set_birdid_region`，旧的显示名字段照写，旧 Qt 界面不受影响。
+- 对外只暴露一个 `country_region` 字段 `birdid_location`（常用页识鸟小节）：`{"country":"CA","region":"CA-ON"}`；`country` 为 `null` 表示自动。显示文字由 `regions` 命令现查（第 6 节）。数据源（eBird / 全球）是另一个 enum 字段 `birdid_source`；选「全球」时 `birdid_location` 置灰（`enabled_when`）。
+- **手选国家只对没有 GPS 的照片生效**（有 GPS 按拍摄地，见 `birdid/geo_filter.py`），说明文字用现有的 `settings.birdid_region_hint`。
+- 旧界面的「全球模式」（存 `GLOBAL`）在过滤里与「自动（GPS）」完全一样（`GLOBAL` 视同未选），所以对外都读成 `country: null`，不单独暴露。
+- `config set birdid_location='{"country":"CA","region":"CA-ON"}'`：代码不分大小写；国家必须在 eBird 区域库里、省州必须属于该国家，否则 `bad_value`；`null` 恢复自动。内部调 `set_birdid_region`，数据源不动，旧界面的显示名按当前语言照写，选了常用国家以外的国家会自动加进常用国家（与旧界面一致）。
+- **顺带修复**：命令行 `process` 此前不读设置里的数据源与国家 / 省州（写死 eBird + 自动），Birdsville 选片只传 `-i`，所以用户在设置里手选的国家对 Birdsville 选片不起作用。现在未指定 `--ebird` / `--birdid-country` / `--birdid-region` 时跟随设置，与主窗口一致（`tools/cli_settings.py`，测试 `tests/test_cli_settings.py`）。
 
 ### 4.5 实现位置
 
@@ -110,8 +113,10 @@
 
 ## 6. 国家 / 区域列表（设置里的识鸟国家 / 省州用）
 
-- `SuperPicky --cli --lang en regions --jsonl` → 一条 `result`：`{"countries":[{"code":"CA","name":"Canada","has_regions":true}],"shortlist":["AU","CN",...]}`（约 250 个国家，单行约 15 KiB）。
-- `SuperPicky --cli --lang en regions CA --jsonl` → `{"country":"CA","regions":[{"code":"CA-ON","name":"Ontario"}]}`。
+- `SuperPicky --cli --lang en regions --jsonl` → 一条 `result`：`{"ok":true,"auto_label":"Auto Detect (GPS)","shortlist":["AU","BR","CN",...],"countries":[{"code":"CA","name":"Canada","has_regions":true}, ...]}`。253 个国家（按代码排序，Birdsville 自己排序 / 搜索），单行约 14 KiB；只有中澳美加有省州。`shortlist` 是常用国家（旧界面国家下拉的前几项）。
+- `SuperPicky --cli --lang en regions CA --jsonl` → `{"ok":true,"country":"CA","name":"Canada","entire_label":"Entire Country","regions":[{"code":"CA-AB","name":"Alberta"}, ...]}`；代码不分大小写，不认识的国家 → `error`（`code: unknown_country`）。
+- 名字按 `--lang`：11 个常用国家用专门译名，其余用区域库里的中 / 英文名，繁体界面已转换。
+- 注意：eBird 的 `XX` 是真实区域（公海 High Seas），不是占位代码。
 - 数据来源 `core/region_data.py`，与 #178 加拿大 13 省同一份。
 
 能力名：`regions`。
@@ -133,9 +138,14 @@
  "problems":[{"component":"ExifTool","severity":"error","message":"……"}]}
 ```
 
-- 默认只做快速检查（文件在不在、版本、能不能写），**不加载模型**，一秒内返回。
-- `--deep`：每个模型在选定的设备上各加载一次、跑一张假图，失败时注明是哪个模型，并说明是否能退回 CPU（CLAUDE.md：模型加载失败要退回 CPU 并留下日志）。
-- **不下载、不修复任何东西**。4.7 起模型随包发，`core/initialization_manager.py`（2139 行，torch 时代的下载与运行库安装）里哪些步骤还必要，开工时逐项核对后再决定 `doctor` 要不要多查几项；修复按钮第 3 步不做。
+实际输出（2026-12-18 实现，`core/doctor.py`）比上面的示意多几项：每个模型有 `component` / `file` / `path` / `exists` / `bytes` / `required`，`--deep` 时再加 `load: {ok, provider, fallback}`（或 `{ok:false, error}`）；`runtime` 多 `ok`；`result` 多 `deep`；`problems[].severity` 为 `error` / `warning`。
+
+- **快速检查**（默认）：不加载模型，实测约 0.2 秒。查 onnxruntime 能否导入及可用后端、5 个模型文件、识鸟数据（`bird_reference.sqlite`、`birdtrace_class_map.json` 必需，`ebird_regions.db` 缺了只是警告）、ExifTool（用写元数据同一套路径规则找到后跑一次 `-ver`，不启动常驻进程）、设置文件能否写入（只用 `os.access` 判断，不真写）。
+- 模型路径一律取自各模型自己的路径函数（`bird_identifier` 的 YOLO/BirdTrace 常量、`FlightDetector().onnx_path`、`KeypointDetector().onnx_path`、`get_topiq_onnx_path()`），开发版和两种安装包看到的都是实际会加载的文件。
+- 严重程度：YOLO、TOPIQ 缺失为 `error`（没有它们不能选片）；Keypoint、Flight、BirdTrace 缺失为 `warning`（只是对应功能不可用）。`ok` = 没有 `error`。
+- `--deep`：用各模型**真实的加载函数**（与选片同一条路径，含预热一次）逐个加载，记录实际后端（读 `core/onnx_runtime` 的后端记录）；退回 CPU 为 `warning` 并附原因，连 CPU 都失败为 `error` 并点名模型，其余模型照常检查。Mac 实测 5 个都是 CoreML；没有 CoreML 编译缓存时约 30 秒（会写编译缓存，这是唯一写入）。
+- **不下载、不修复任何东西**。核对结果：4.7 起 `core/initialization_manager.py` 的就绪判断只剩「onnxruntime 能导入 + 模型文件在」（`inference_runtime_module()` 固定返回 onnxruntime），`doctor` 都已覆盖，不需要多查；torch 下载 / 运行库安装那部分与 Birdsville 无关。
+- 退出码：`--jsonl` 时 `done` 恒为 `ok`（查出问题也是查询成功），`result.ok` 为 false 时退出码 1。
 - Birdsville 在设置的「关于」里显示结果，`problems` 非空时在首页提示。
 
 能力名：`doctor`。
@@ -144,28 +154,32 @@
 
 ### 8.1 `process --plan`
 
-`SuperPicky --cli --lang zh-CN process /path/dir --plan --jsonl`
+`SuperPicky --cli --lang zh-CN process /path/dir --plan --jsonl [与真正 process 相同的参数，如 --no-organize -i --flight]`
 
-只读：**不创建、不修改** `report.db` 和任何文件（`inspect_directory_delta` 已经是只读的）。发一条 `plan`，然后 `done`：
+只读：**不创建、不修改** `.superpicky`、`report.db`、设置和任何文件（测试前后比对目录内容）。参数和设置解析与真正的 `process` 完全一样（命令行显式 > 设置 > 默认），所以摘要描述的就是去掉 `--plan` 后会发生的事。发一条 `plan`，然后 `done`；**危险目录、没有照片也算查询成功**（`done` 为 `ok`，原因在 `blocked` 里）。
 
 ```json
-{"event":"plan","dir":"/path/dir",
- "blocked":null,
- "photos":{"total":1234,"by_format":{"NEF":1200,"JPG":34}},"videos":3,
- "removable":false,
- "resume_available":false,
- "incremental":{"new":120,"existing":1114},
- "settings":{"skill_level":"intermediate","sharpness":380,"aesthetics":4.8,
-   "flight":true,"burst":true,"exposure":false,
-   "birdid":{"on":true,"country":"CA","region":"CA-ON","label":"加拿大 - 安大略"},
-   "folder_layout":"species-first","metadata_mode":"embedded"},
- "notes":["已有 1114 张选过，这次只处理新增的 120 张","连拍：……","只处理勾选的格式：……"]}
+{"event":"plan","dir":"/path/dir","blocked":null,
+ "photos":{"total":1234,"by_format":{"JPG":34,"NEF":1200},"filtered_out":0},
+ "subfolders_with_photos":0,"removable":false,"resume_available":false,
+ "processed":{"existing":1114,"new":120},
+ "moves_files":true,
+ "folders":[{"rating":3,"label":"3星","path":"<鸟种>/3星_优选"}, …, {"rating":0,"label":"0星/无鸟","path":"其他鸟类/0星_放弃"}],
+ "settings":{"skill_level":"intermediate","rating_algorithm":"v2","quota3":30,"quota2":30,
+   "sharpness":380,"aesthetics":4.8,"flight":true,"burst":true,
+   "birdid":{"on":true,"source":"ebird","country":"CA","region":"CA-ON","label":"加拿大 - 安大略省"},
+   "folder_layout":"species-first","metadata_write_mode":"embedded"},
+ "notes":["这个文件夹已有 1114 张照片的选片结果；还有 120 张没选过。","飞鸟照片将标记绿色标签（排序加分）", "…"]}
 ```
 
-- `blocked`：危险目录（系统目录、整个硬盘等）或没有照片时为 `{"code":"dangerous_dir","message":"……"}`，Birdsville 显示原因并禁用「开始」。
-- `removable`：照片在存储卡 / 移动盘上（V4.3.0 起的强提醒，防丢照片）。
-- `notes`：翻译好的提示句，内容与旧版开始确认框一致（增量、飞鸟、识鸟国家、连拍说明、格式筛选）。
-- 实现：把 `ui/main_window.py` 里 `_prescan`、`_is_removable_source`、`_build_start_confirm_message`、`_burst_note`、`_format_filter_summary` 的判断逻辑移到不依赖 Qt 的 `core/process_plan.py`，旧主窗口改为调用它（一份逻辑）。
+- **口径与命令行 `process` 一致：只数所选文件夹本身（不进子文件夹）的照片**，按格式筛选（#126）同一套规则（`scan_root_photos`，与 PhotoProcessor 同源）；同名 RAW+JPG 算一张，`by_format` 按主文件扩展名计。旧主窗口会把有照片的子文件夹逐个处理（批量模式），命令行没有，所以这里不按那个算。
+- `blocked`：`{"code":"dangerous_dir"|"no_photos","message":"……"}`。顶层没照片时 `subfolders_with_photos` 给出有照片的子文件夹数，消息里提示分别选择它们。
+- `processed`：已有有效 `report.db` 时给出已选 / 未选张数，否则 `null`。`resume_available`：有未完成记录。
+- `moves_files`：要整理（没传 `--no-organize`）且不是平铺布局；为 false 时 `folders` 为空，并有一句「不移动文件」提示。`folders` 的目录名用 `compute_target_folder` 现算，与实际搬文件同源。
+- `notes` 按旧确认框的顺序：已选过、可续跑、不移动文件、飞鸟、识鸟（+国家/地区）、连拍、格式筛选、存储卡。
+- 不报视频数：命令行 `process` 不处理视频。
+- 实现：`core/process_plan.py`（`build_plan`）。旧主窗口的 `_is_removable_source` / `_format_filter_summary` / `_burst_note` / `_file_organization_text` 改为调用其中的 `is_removable_path` / `format_filter_note` / `burst_note` / `folder_rows`，一份逻辑。
+- 命令行 `process` 本身**不加**危险目录检查：macOS 的系统临时目录在受保护的 `/private/var` 下，加了会挡掉所有用临时目录的命令行测试和脚本用法；Birdsville 先调 `--plan`，`blocked` 时不让开始，已经能拦住。
 
 能力名：`plan`。
 
@@ -178,7 +192,8 @@
 ```
 
 - `level`：`info` / `success`（警告和错误仍用现有的 `warning` / `error` 事件，不重复发）。
-- 是否发 `log` 跟随设置里的 `log_level`（`simple` / `detailed`）。
+- 全部发，不按 `log_level` 筛：核对代码发现 `log_level` 没有任何地方使用，旧主窗口也是全显示。
+- 实现在 `tools/cli_processor.py` 的 `_log`；其他级别一律当 `info`。
 - 旧 Birdsville 不认识 `log` 事件会直接忽略，不会出错（已核对 `parse_event`）。
 
 能力名：`log-events`。
@@ -192,11 +207,16 @@
   "stars":{"3":120,"2":200,"1":314,"0":500},"no_bird":100,"flying":42,"bursts":17,"elapsed_sec":812}
 ```
 
-与旧版完成面板显示的项目一致。完成提示音由 Birdsville 自己放（跟随 `completion_sound_enabled`）。
+与旧版完成面板显示的项目一致。`elapsed_sec` 为整数秒。Birdsville 的 `RunSummary` 不拒绝未知字段，旧版只读原来四项。完成提示音由 Birdsville 自己放（这个设置已归 Birdsville，见 4.5）。
 
 ### 8.4 防休眠
 
-引擎在 `process` 期间自己防休眠（macOS 用 `caffeinate -w <自己的进程号>`；Windows 用 `SetThreadExecutionState`），进程结束自动失效，不需要清理。命令行用户也能用上。这一项不影响接口格式。
+`core/keep_awake.py`（`KeepAwake`），命令行 `process` 与 `batch` 处理期间开启，结束（含出错、暂停）时在 `finally` 里解除：
+
+- macOS：`caffeinate -i -w <引擎进程号>`。`-w` 让 caffeinate 跟着引擎进程退出，引擎崩溃或被强杀也不会留下进程；`-i` 只防空闲休眠，屏幕照常可以关（旧主窗口用 `-d -i` 连屏幕也不关，命令行没必要）。
+- Windows：`SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`，属于调用线程，线程 / 进程结束自动失效；正常结束时用 `ES_CONTINUOUS` 清掉。
+- 失败不影响处理：stderr 一行日志，`--jsonl` 时发一条 `warning`（`KeepAwake: …`）。
+- 不影响接口格式，无能力名。
 
 ## 9. 能力名汇总
 
@@ -245,4 +265,6 @@
 ## 实施进度
 
 - 2026-12-18 第一批：全局 `--lang` + `config get / set / restore-defaults`（能力名 `lang`、`config`），`tests/test_cli_config.py` 42 项。
-- 下一批：`regions` + `country_region` 字段（`birdid_location`）。
+- 2026-12-18 第二批：`regions`（能力名 `regions`）+ `birdid_location` 字段；命令行选片的识鸟数据源 / 国家 / 省州改为跟随设置。
+- 2026-12-18 第三批：`process --plan`（能力名 `plan`）+ `log` 事件 + 完成统计补全（能力名 `log-events`）。
+- 2026-12-18 第四批：`doctor`（能力名 `doctor`）+ 处理期间防休眠（8.4）。整合第 3 步的引擎接口到此全部完成，下一步真机测试 + Birdsville 接线。

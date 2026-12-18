@@ -1,0 +1,194 @@
+# -*- coding: utf-8 -*-
+"""
+选片开始前摘要测试：`process DIR --plan`（core/process_plan.py）。
+
+Birdsville 的选片对话框开始前调用它，显示照片数、格式、要不要搬文件、各星级进哪个
+目录和各种提示，危险目录或没有照片时禁用「开始」。它必须**只读**：不建 .superpicky、
+不写 report.db、不动任何文件。命令行 `process` 只处理所选文件夹本身（不进子文件夹），
+摘要也按这个口径算。
+
+Tests for the pre-run summary `process DIR --plan`; it must be read-only and
+describe exactly what `process` will do (top-level photos only).
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Dict, List
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture
+def tmp_path() -> Path:
+    """
+    放在仓库里的临时目录（覆盖 pytest 自带的 tmp_path）。macOS 的系统临时目录在受保护的
+    /private/var 下、Windows 在 AppData 下，都会被判为危险目录，摘要会直接 blocked。
+    A temp folder inside the repo: the system temp folders are protected paths
+    on macOS (/private/var) and Windows (AppData), so plans there are blocked.
+    """
+    path = Path(tempfile.mkdtemp(prefix="_tmp_plan_", dir=str(REPO_ROOT / "tests")))
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _touch(folder: Path, *names: str) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (folder / name).write_bytes(b"")
+
+
+def _snapshot(root: Path) -> List[str]:
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+
+
+def _args(directory: Path, **kw: Any) -> SimpleNamespace:
+    base = dict(directory=str(directory), organize=True, auto_identify=False)
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+def _plan(directory: Path, **kw: Any) -> Dict[str, Any]:
+    from advanced_config import get_advanced_config
+    from core.process_plan import build_plan
+    from tools.cli_settings import resolve_processing_settings
+    from tools.i18n import get_i18n
+
+    args = _args(directory, **kw)
+    cfg = get_advanced_config()
+    settings = resolve_processing_settings(args, cfg)
+    return build_plan(str(directory), settings, organize=args.organize, cfg=cfg, i18n=get_i18n())
+
+
+def test_counts_top_level_photos_by_format(tmp_path: Path) -> None:
+    _touch(tmp_path, "a.NEF", "a.JPG", "b.jpg", "c.CR3", "notes.txt")
+    _touch(tmp_path / "sub", "d.NEF")          # 子文件夹不算 / subfolders are not counted
+    before = _snapshot(tmp_path)
+    plan = _plan(tmp_path)
+    assert plan["blocked"] is None
+    assert plan["photos"]["total"] == 3
+    assert plan["photos"]["by_format"] == {"CR3": 1, "JPG": 1, "NEF": 1}
+    assert plan["photos"]["filtered_out"] == 0
+    assert _snapshot(tmp_path) == before
+
+
+def test_format_filter_is_reported(tmp_path: Path) -> None:
+    from advanced_config import get_advanced_config
+
+    cfg = get_advanced_config()
+    cfg.set_format_filter_mode("selected")
+    cfg.set_format_filter_groups(["nikon"])
+    _touch(tmp_path, "a.NEF", "b.CR3", "c.jpg")
+    plan = _plan(tmp_path)
+    assert plan["photos"]["total"] == 1
+    assert plan["photos"]["filtered_out"] == 2
+    assert any("Nikon" in n for n in plan["notes"])
+
+
+def test_empty_top_level_is_blocked_and_counts_subfolders(tmp_path: Path) -> None:
+    _touch(tmp_path / "day1", "a.NEF")
+    _touch(tmp_path / "day2", "b.NEF")
+    plan = _plan(tmp_path)
+    assert plan["blocked"]["code"] == "no_photos"
+    assert plan["blocked"]["message"]
+    assert plan["subfolders_with_photos"] == 2
+
+
+def test_dangerous_root_is_blocked() -> None:
+    protected = os.environ.get("SystemRoot", "C:\\Windows") if sys.platform == "win32" else "/usr"
+    plan = _plan(Path(protected))
+    assert plan["blocked"]["code"] == "dangerous_dir"
+    assert plan["blocked"]["message"]
+
+
+def test_organize_off_moves_nothing(tmp_path: Path) -> None:
+    _touch(tmp_path, "a.NEF")
+    plan = _plan(tmp_path, organize=False)
+    assert plan["moves_files"] is False
+    assert plan["folders"] == []
+
+
+def test_folders_follow_layout_and_birdid(tmp_path: Path) -> None:
+    from advanced_config import get_advanced_config
+
+    get_advanced_config().set_folder_layout("species-first")
+    _touch(tmp_path, "a.NEF")
+    plan = _plan(tmp_path, auto_identify=True)
+    assert plan["moves_files"] is True
+    by_rating = {f["rating"]: f["path"] for f in plan["folders"]}
+    assert set(by_rating) == {3, 2, 1, 0}
+    assert "<" in by_rating[3]                      # <鸟种>/… species placeholder
+    assert "\\" not in by_rating[3]
+
+    get_advanced_config().set_folder_layout("flat")
+    plan = _plan(tmp_path, auto_identify=True)
+    assert plan["moves_files"] is False and plan["folders"] == []
+
+
+def test_settings_follow_cli_flags_over_config(tmp_path: Path) -> None:
+    from advanced_config import get_advanced_config
+
+    get_advanced_config().set_flight_check(False)
+    _touch(tmp_path, "a.NEF")
+    plan = _plan(tmp_path, flight=True, auto_identify=True)
+    assert plan["settings"]["flight"] is True
+    assert plan["settings"]["birdid"]["on"] is True
+    assert plan["settings"]["birdid"]["country"] is None
+    assert plan["settings"]["birdid"]["label"]
+
+
+# ---------------------------------------------------------------------------
+# 端到端 / End to end
+# ---------------------------------------------------------------------------
+
+def _run_cli(home: Path, *argv: str) -> subprocess.CompletedProcess:
+    env = dict(os.environ)
+    env.update({"HOME": str(home), "USERPROFILE": str(home), "PYTHONIOENCODING": "utf-8",
+                "PYTHONUTF8": "1"})
+    return subprocess.run([sys.executable, str(REPO_ROOT / "main.py"), "--cli", *argv],
+                          cwd=str(REPO_ROOT), env=env, capture_output=True,
+                          timeout=120, encoding="utf-8")
+
+
+def _events(stdout: str) -> List[Dict[str, Any]]:
+    events = [json.loads(ln) for ln in stdout.splitlines() if ln.strip()]
+    assert sum(1 for e in events if e["event"] == "done") == 1
+    assert events[-1]["event"] == "done"
+    return events
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Path:
+    h = tmp_path / "home"
+    h.mkdir()
+    return h
+
+
+def test_cli_plan_is_read_only(home: Path, tmp_path: Path) -> None:
+    photos = tmp_path / "photos"
+    _touch(photos, "a.NEF", "a.JPG", "b.ARW")
+    before = _snapshot(photos)
+    proc = _run_cli(home, "--lang", "en", "process", str(photos), "--plan", "--jsonl",
+                    "--no-organize", "-i")
+    assert proc.returncode == 0, proc.stderr
+    ev = _events(proc.stdout)
+    plan = [e for e in ev if e["event"] == "plan"][0]
+    assert plan["photos"]["total"] == 2
+    assert plan["dir"] == str(photos.resolve()) or plan["dir"] == os.path.abspath(str(photos))
+    assert plan["settings"]["birdid"]["on"] is True
+    assert ev[-1]["status"] == "ok"
+    assert not any(e["event"] in ("start", "progress") for e in ev)
+    assert _snapshot(photos) == before
+
+
+def test_cli_version_lists_plan(home: Path) -> None:
+    caps = json.loads(_run_cli(home, "version", "--json").stdout)["capabilities"]
+    assert "plan" in caps

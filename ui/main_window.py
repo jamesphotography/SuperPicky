@@ -3160,22 +3160,10 @@ class SuperPickyMainWindow(QMainWindow):
         Return:
         bool: True when on a removable drive
         """
-        path = path or self.directory_path
-        if not path:
-            return False
-        try:
-            if sys.platform == "win32":
-                import ctypes
-                drive = os.path.splitdrive(os.path.abspath(path))[0]
-                if not drive:
-                    return False
-                DRIVE_REMOVABLE = 2
-                return ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") == DRIVE_REMOVABLE
-            if sys.platform == "darwin":
-                return os.path.realpath(path).startswith("/Volumes/")
-        except Exception:
-            return False
-        return False
+        # 逻辑在 core/process_plan.py，与命令行 process --plan 共用
+        # Logic lives in core/process_plan.py, shared with CLI process --plan
+        from core.process_plan import is_removable_path
+        return is_removable_path(path or self.directory_path)
 
     def _format_filter_summary(self, cfg) -> str:
         """
@@ -3190,16 +3178,8 @@ class SuperPickyMainWindow(QMainWindow):
         返回 / Returns:
             str: 摘要；未启用筛选时为空串 / summary, or "" when not filtering.
         """
-        from core.format_filter import BRAND_LABELS
-        if cfg.format_filter_mode != "selected":
-            return ""
-        groups = cfg.format_filter_groups
-        if not groups:
-            # 一个格式都没勾：整句提示「不会处理任何照片」/ nothing checked
-            return self.i18n.t("dialogs.note_format_filter_none")
-        names = [BRAND_LABELS.get(g) or self.i18n.t(f"settings.culling_formats_{g}") for g in groups]
-        sep = ", " if self.i18n.current_lang.startswith("en") else "、"
-        return self.i18n.t("dialogs.note_format_filter", formats=sep.join(names))
+        from core.process_plan import format_filter_note
+        return format_filter_note(cfg, self.i18n.t, self.i18n.current_lang.startswith("en"))
 
     def _file_organization_text(self, layout: str, birdid_on: bool, extra_notes: str) -> str:
         """
@@ -3232,27 +3212,16 @@ class SuperPickyMainWindow(QMainWindow):
         Return:
         str: the dialog body in the current UI language
         """
-        from core.folder_layout import LAYOUT_FLAT, compute_target_folder, normalize_layout
+        from core.folder_layout import LAYOUT_FLAT, normalize_layout
+        from core.process_plan import folder_rows
 
         layout = normalize_layout(layout)
         if layout == LAYOUT_FLAT:
             return self.i18n.t("dialogs.file_organization_msg_flat", extra_notes=extra_notes)
-
-        other_birds = self.i18n.t("logs.folder_other_birds")
-        species = self.i18n.t("dialogs.file_organization_species") if birdid_on else None
-        rows = [
-            (self.i18n.t("dialogs.file_organization_star", n=3), 3),
-            (self.i18n.t("dialogs.file_organization_star", n=2), 2),
-            (self.i18n.t("dialogs.file_organization_star", n=1), 1),
-            (self.i18n.t("dialogs.file_organization_reject"), 0),
-        ]
-        # 目录分隔符统一显示为 "/"，Windows 下 os.path.join 产出的 "\" 也照此显示
-        # Show "/" as the separator on every platform for a consistent dialog
-        lines = [
-            f"• {label} → "
-            + compute_target_folder(rating, species, layout, other_birds).replace(os.sep, "/")
-            for label, rating in rows
-        ]
+        # 目录清单与命令行 process --plan 同一份逻辑（core/process_plan.folder_rows）
+        # Folder list shared with CLI process --plan (core/process_plan.folder_rows)
+        lines = [f"• {row['label']} → {row['path']}"
+                 for row in folder_rows(layout, birdid_on, self.i18n.t)]
         return self.i18n.t(
             "dialogs.file_organization_msg",
             folder_lines="\n".join(lines),
@@ -3345,10 +3314,8 @@ class SuperPickyMainWindow(QMainWindow):
         are actually organized (non-flat layout and burst folders on);
         otherwise bursts are only grouped (#145).
         """
-        from core.folder_layout import LAYOUT_FLAT
-        moves = cfg.folder_layout != LAYOUT_FLAT and cfg.burst_group_folders
-        key = "dialogs.note_burst" if moves else "dialogs.note_burst_detect_only"
-        return self.i18n.t(key, count=cfg.burst_min_count)
+        from core.process_plan import burst_note
+        return burst_note(cfg, self.i18n.t)
 
     def _build_start_confirm_message(self) -> Tuple[str, bool]:
         """

@@ -1,0 +1,332 @@
+# -*- coding: utf-8 -*-
+"""
+选片开始前的摘要（无 Qt 依赖）——`process DIR --plan` 与旧主窗口开始确认框共用。
+
+Birdsville 的选片对话框在用户点「开始」前调用 `process DIR --plan --jsonl`，显示：
+照片数与格式、要不要搬文件、各星级进哪个目录、识鸟国家、连拍 / 格式筛选 / 存储卡
+等提示；危险目录或没有照片时给出原因、禁用「开始」。
+
+**只读**：不建 .superpicky、不写 report.db、不改设置、不动任何文件。
+
+口径与命令行 `process` 一致：只看所选文件夹本身（不进子文件夹）的照片，按当前的
+格式筛选规则（#126）计数（core.incremental_cull.scan_root_photos，与 PhotoProcessor
+同一套规则）。旧主窗口会把有照片的子文件夹逐个处理（批量模式），那是另一回事。
+
+可移动盘检测、格式筛选说明、连拍说明、目录清单这几段原来写在 ui/main_window.py
+里，现在搬到这里，主窗口改为调用它们，两边只有一份逻辑。
+
+Pre-run summary (Qt-free) shared by `process DIR --plan` and the legacy main
+window's start confirmation. Read-only. Counts only the chosen folder's
+top-level photos under the active format filter, exactly as CLI `process`.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+Translator = Callable[..., str]
+
+
+# ---------------------------------------------------------------------------
+# 从主窗口搬来的几段逻辑 / Pieces moved out of the main window
+# ---------------------------------------------------------------------------
+
+def is_removable_path(path: Optional[str]) -> bool:
+    """
+    目录是否在可移动磁盘（存储卡 / U 盘）上。检测失败时保守返回 False，不挡正常使用。
+
+    - Windows：GetDriveTypeW == DRIVE_REMOVABLE
+    - macOS：真实路径在 /Volumes/ 下
+
+    参数:
+    path (Optional[str]): 要检测的目录
+
+    返回:
+    bool: 在可移动磁盘上为 True
+
+    Whether the folder sits on a removable drive (card / USB stick); False on
+    any detection error so it never blocks legitimate use.
+    """
+    if not path:
+        return False
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            drive = os.path.splitdrive(os.path.abspath(path))[0]
+            if not drive:
+                return False
+            drive_removable = 2
+            return ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") == drive_removable
+        if sys.platform == "darwin":
+            return os.path.realpath(path).startswith("/Volumes/")
+    except Exception:
+        return False
+    return False
+
+
+def format_filter_note(cfg: Any, t: Translator, is_english: bool) -> str:
+    """
+    文件格式筛选生效时的一句说明（如「…只处理 Canon、DNG…」），没开筛选返回空串（#126）。
+
+    参数:
+    cfg: AdvancedConfig 实例
+    t (Translator): 翻译函数
+    is_english (bool): 是否英文界面（决定分隔符）
+
+    返回:
+    str: 说明；未启用筛选时为空串
+
+    The note describing the active format filter, or "" when not filtering.
+    """
+    from core.format_filter import BRAND_LABELS
+
+    if cfg.format_filter_mode != "selected":
+        return ""
+    groups = cfg.format_filter_groups
+    if not groups:
+        # 一个格式都没勾：整句提示「不会处理任何照片」/ nothing checked
+        return t("dialogs.note_format_filter_none")
+    names = [BRAND_LABELS.get(g) or t(f"settings.culling_formats_{g}") for g in groups]
+    sep = ", " if is_english else "、"
+    return t("dialogs.note_format_filter", formats=sep.join(names))
+
+
+def burst_note(cfg: Any, t: Translator, organize: bool = True) -> str:
+    """
+    连拍说明。只有真会整理文件（要整理、非平铺、开了「连拍归入文件夹」）时才说合并进
+    文件夹；否则只识别连拍分组、不移动文件（#145）。张数取实际配置 burst_min_count。
+
+    参数:
+    cfg: AdvancedConfig 实例
+    t (Translator): 翻译函数
+    organize (bool): 这一次是否整理文件（命令行 --no-organize 时为 False）
+
+    返回:
+    str: 说明
+
+    The burst note: claims files are merged into a folder only when files are
+    actually organized; otherwise bursts are only grouped (#145).
+    """
+    from core.folder_layout import LAYOUT_FLAT
+
+    moves = organize and cfg.folder_layout != LAYOUT_FLAT and cfg.burst_group_folders
+    key = "dialogs.note_burst" if moves else "dialogs.note_burst_detect_only"
+    return t(key, count=cfg.burst_min_count)
+
+
+def folder_rows(layout: str, birdid_on: bool, t: Translator) -> List[Dict[str, Any]]:
+    """
+    各星级进哪个目录（平铺布局返回空列表）。目录名用 compute_target_folder 现算，
+    与实际搬文件同源；分隔符统一显示为 "/"。
+
+    参数:
+    layout (str): folder_layout 设置
+    birdid_on (bool): 是否开自动识鸟（决定 2 星以上是否按鸟种分目录）
+    t (Translator): 翻译函数
+
+    返回:
+    List[Dict[str, Any]]: `{"rating": 3, "label": "3星", "path": "<鸟种>/3星_优选"}` 列表，
+        依次为 3 / 2 / 1 / 0 星
+
+    The target folder per rating (empty for the flat layout), computed by the
+    same compute_target_folder the move uses, shown with "/" separators.
+    """
+    from core.folder_layout import LAYOUT_FLAT, compute_target_folder, normalize_layout
+
+    layout = normalize_layout(layout)
+    if layout == LAYOUT_FLAT:
+        return []
+    other_birds = t("logs.folder_other_birds")
+    species = t("dialogs.file_organization_species") if birdid_on else None
+    rows = [
+        (t("dialogs.file_organization_star", n=3), 3),
+        (t("dialogs.file_organization_star", n=2), 2),
+        (t("dialogs.file_organization_star", n=1), 1),
+        (t("dialogs.file_organization_reject"), 0),
+    ]
+    return [
+        {"rating": rating, "label": label,
+         "path": compute_target_folder(rating, species, layout, other_birds).replace(os.sep, "/")}
+        for label, rating in rows
+    ]
+
+
+# ---------------------------------------------------------------------------
+# 摘要 / The plan
+# ---------------------------------------------------------------------------
+
+def _count_photos(directory: str, cfg: Any) -> Tuple[int, Dict[str, int], int]:
+    """
+    按格式筛选规则数所选文件夹顶层的照片（与 PhotoProcessor 同口径）。
+
+    参数:
+    directory (str): 目录
+    cfg: AdvancedConfig 实例
+
+    返回:
+    Tuple[int, Dict[str, int], int]: (照片张数, 按主文件扩展名计数, 被格式筛选跳过的文件数)
+
+    Count the top-level photos under the format filter, as PhotoProcessor does.
+    Returns (count, count per primary extension, files skipped by the filter).
+    """
+    from core.incremental_cull import scan_root_photos
+
+    scan = scan_root_photos(directory, allowed_exts=cfg.get_allowed_extensions())
+    by_format: Dict[str, int] = {}
+    for ext in scan.raw_dict.values():
+        key = ext.lstrip(".").upper()
+        by_format[key] = by_format.get(key, 0) + 1
+    standalone = [n for n in scan.files_tbr if os.path.splitext(n)[0] not in scan.raw_dict]
+    for name in standalone:
+        key = os.path.splitext(name)[1].lstrip(".").upper()
+        by_format[key] = by_format.get(key, 0) + 1
+    total = len(scan.raw_dict) + len(standalone)
+    return total, dict(sorted(by_format.items())), len(scan.filtered_out)
+
+
+def _birdid_summary(settings: Any, cfg: Any, i18n: Any) -> Dict[str, Any]:
+    """
+    识鸟这一项的摘要：开没开、数据源、国家 / 省州代码和一句显示文字。
+
+    参数:
+    settings: ProcessingSettings（已合并命令行参数与设置）
+    cfg: AdvancedConfig 实例
+    i18n: I18n 实例
+
+    返回:
+    Dict[str, Any]: on / source / country / region / label
+
+    The Bird ID summary: whether it is on, the data source, the country /
+    region codes and one display line.
+    """
+    on = bool(settings.auto_identify)
+    source = "ebird" if settings.birdid_use_geo_filter else "global"
+    country = settings.birdid_country_code or None
+    if country == "GLOBAL":
+        country = None
+    region = (settings.birdid_region_code or None) if country else None
+    label: Optional[str] = None
+    if on:
+        if source == "global":
+            label = i18n.t("settings.birdid_source_gbif")
+        elif country is None:
+            label = i18n.t("birdid.country_auto_gps")
+        else:
+            from core.country_shortlist import country_display_name
+            from core.region_data import country_index, load_regions_data, region_display_name
+
+            is_english = i18n.current_lang.startswith("en")
+            index = country_index(load_regions_data())
+            label = country_display_name(country, i18n.t, is_english, index) or country
+            sub = {r.get("code"): r for r in index.get(country, {}).get("regions", [])}
+            if region and region in sub:
+                label += " - " + region_display_name(sub[region], is_english)
+    return {"on": on, "source": source, "country": country, "region": region, "label": label}
+
+
+def build_plan(directory: str, settings: Any, *, organize: bool, cfg: Any,
+               i18n: Any) -> Dict[str, Any]:
+    """
+    生成开始前摘要（plan 事件的内容，不含 "event" 键）。只读。
+
+    参数:
+    directory (str): 要选片的文件夹
+    settings: ProcessingSettings（tools.cli_settings.resolve_processing_settings 的结果，
+        已合并命令行参数与设置）
+    organize (bool): 这一次是否整理文件（命令行 --no-organize 时为 False）
+    cfg: AdvancedConfig 实例（已应用命令行的临时覆盖，不保存）
+    i18n: I18n 实例（按 --lang 选好语言）
+
+    返回:
+    Dict[str, Any]: dir / blocked / photos / subfolders_with_photos / removable /
+        resume_available / processed / moves_files / folders / settings / notes
+
+    Build the pre-run summary (the plan event body). Read-only.
+    """
+    from core.folder_layout import LAYOUT_FLAT, normalize_layout
+    from core.incremental_cull import inspect_directory_delta
+    from core.recursive_scanner import (DEFAULT_SCAN_MAX_DEPTH, is_dangerous_root,
+                                        scan_directories)
+    from core.settings_schema import effective_rating
+    from tools.resume_state import ResumeStateManager
+
+    t = i18n.t
+    directory = os.path.abspath(directory)
+    plan: Dict[str, Any] = {
+        "dir": directory, "blocked": None,
+        "photos": {"total": 0, "by_format": {}, "filtered_out": 0},
+        "subfolders_with_photos": 0, "removable": False, "resume_available": False,
+        "processed": None, "moves_files": False, "folders": [], "settings": {}, "notes": [],
+    }
+
+    dangerous, reason = is_dangerous_root(directory)
+    if dangerous:
+        plan["blocked"] = {"code": "dangerous_dir",
+                           "message": t("health.dangerous_dir_msg", directory=directory,
+                                        reason=reason)}
+        return plan
+
+    total, by_format, filtered_out = _count_photos(directory, cfg)
+    plan["photos"] = {"total": total, "by_format": by_format, "filtered_out": filtered_out}
+    if total == 0:
+        try:
+            subs = [d for d in scan_directories(directory, max_depth=DEFAULT_SCAN_MAX_DEPTH)
+                    if os.path.abspath(d.path) != directory]
+        except Exception:
+            subs = []
+        plan["subfolders_with_photos"] = len(subs)
+        message = t("cli.plan_no_photos_root", directory=directory)
+        if subs:
+            message += "\n" + t("cli.plan_subfolders_hint", count=len(subs))
+        plan["blocked"] = {"code": "no_photos", "message": message}
+
+    plan["removable"] = is_removable_path(directory)
+    try:
+        plan["resume_available"] = bool(ResumeStateManager(directory).exists())
+    except Exception:
+        plan["resume_available"] = False
+    delta = inspect_directory_delta(directory)
+    if delta.has_valid_db and delta.existing_count > 0:
+        plan["processed"] = {"existing": int(delta.existing_count), "new": int(delta.new_count)}
+
+    layout = normalize_layout(cfg.folder_layout)
+    birdid = _birdid_summary(settings, cfg, i18n)
+    plan["moves_files"] = bool(organize and layout != LAYOUT_FLAT)
+    plan["folders"] = folder_rows(layout, birdid["on"], t) if plan["moves_files"] else []
+    rating = effective_rating(cfg)
+    plan["settings"] = {
+        "skill_level": cfg.skill_level,
+        "rating_algorithm": cfg.rating_algorithm,
+        "quota3": rating["rating_quota3"], "quota2": rating["rating_quota2"],
+        "sharpness": settings.sharpness_threshold, "aesthetics": settings.nima_threshold,
+        "flight": bool(settings.detect_flight), "burst": bool(settings.detect_burst),
+        "birdid": birdid, "folder_layout": layout,
+        "metadata_write_mode": cfg.get_metadata_write_mode(),
+    }
+
+    # 提示的顺序与旧确认框一致 / Notes in the legacy confirmation's order
+    notes: List[str] = []
+    if plan["processed"]:
+        notes.append(t("cli.plan_note_processed", **plan["processed"]))
+    if plan["resume_available"]:
+        notes.append(t("cli.plan_note_resume"))
+    if not plan["moves_files"]:
+        notes.append(t("cli.plan_note_no_move"))
+    if settings.detect_flight:
+        notes.append(t("dialogs.note_flight"))
+    if birdid["on"]:
+        notes.append(t("dialogs.note_birdid"))
+        if birdid["label"]:
+            notes.append(t("cli.plan_note_birdid_location", location=birdid["label"]))
+    if settings.detect_burst:
+        notes.append(burst_note(cfg, t, organize=plan["moves_files"]))
+    fmt = format_filter_note(cfg, t, i18n.current_lang.startswith("en"))
+    if fmt:
+        notes.append(fmt)
+    if plan["removable"]:
+        notes.append(t("cli.plan_note_removable"))
+    plan["notes"] = notes
+    return plan

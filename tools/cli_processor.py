@@ -189,6 +189,16 @@ class CLIProcessor:
                 self._jsonl_emitter.emit_warning(msg)
             elif level == "error":
                 self._jsonl_emitter.emit_error(msg, fatal=False)
+            else:
+                # 普通 / 成功日志发 log 事件，Birdsville 的日志区与旧主窗口显示同样内容；
+                # 旧版 Birdsville 不认识 log 事件会直接忽略。
+                # Info / success lines become log events so Birdsville's log pane
+                # shows what the legacy main window showed; older Birdsville ignores them.
+                self._jsonl_emitter.emit_raw({
+                    "event": "log",
+                    "level": "success" if level == "success" else "info",
+                    "message": str(msg),
+                })
             if self.verbose:
                 print(msg, file=sys.stderr, flush=True)
             log_message(msg, self.dir_path, file_only=True)

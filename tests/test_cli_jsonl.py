@@ -204,7 +204,11 @@ def test_process_jsonl_always_emits_done_on_ok_paused_and_exception(tmp_path: Pa
     assert ev_ok[0]["event"] == "start"
     assert ev_ok[-1]["event"] == "done"
     assert ev_ok[-1]["status"] == "ok"
-    assert ev_ok[-1]["summary"] == {"total": 2, "picked": 1, "rejected": 1, "failed": 0}
+    # 原有四项不变；12-18 起还有 stars / no_bird / flying / bursts / elapsed_sec（见 test_cli_log_events）
+    # The original four fields are unchanged; the breakdown fields were added on 2026-12-18.
+    summary = ev_ok[-1]["summary"]
+    assert {k: summary[k] for k in ("total", "picked", "rejected", "failed")} == \
+        {"total": 2, "picked": 1, "rejected": 1, "failed": 0}
 
     code_paused, ev_paused = _run_with_side_effect(CLIProcessingPaused(checkpoint_available=True))
     assert code_paused == 130

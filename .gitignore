@@ -186,3 +186,5 @@ docs/Promotion/
 # iRateBird 原始 figshare CSV（未随仓库分发，需开发者手动下载）
 # iRateBird raw figshare CSVs (not distributed with the repo; download manually)
 scripts_dev/data_sources/
+# tests/test_cli_plan.py 的临时目录（测试结束即删）/ temp folders of test_cli_plan
+tests/_tmp_*/

@@ -156,11 +156,12 @@ def cmd_version(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
             "api": JSONL_API_VERSION,
             # 写回命令（Birdsville 据此判断能否把修改写回 SuperPicky）
             # Write-back commands; Birdsville checks these before writing back.
-            # lang = 全局 --lang；config = config get/set/restore-defaults
-            # lang = the global --lang flag; config = config get/set/restore-defaults
+            # lang = 全局 --lang；config = config get/set/restore-defaults；regions = 国家/省州列表
+            # lang = global --lang; config = config get/set/restore-defaults; regions = region lists
             "capabilities": ["process", "resume", "reset", "set-rating",
                              "set-species", "merge-species", "reidentify",
-                             "forget-missing", "lang", "config"],
+                             "forget-missing", "lang", "config", "regions", "plan",
+                             "log-events", "doctor"],
         }
         target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         target.flush()
@@ -170,22 +171,42 @@ def cmd_version(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
     return 0
 
 
-def _build_jsonl_summary(stats: Dict[str, Any]) -> Dict[str, int]:
+def _build_jsonl_summary(stats: Dict[str, Any]) -> Dict[str, Any]:
     """
-    从 PhotoProcessor 统计字典提取精简的 JSONL done.summary 字段。
-    Build a concise JSONL done.summary dict from PhotoProcessor stats.
+    从 PhotoProcessor 统计字典提取 JSONL done.summary 字段。
+
+    原有四项 total / picked / rejected / failed 不变；补上旧完成面板显示的项目：
+    stars（3/2/1/0 星各多少）、no_bird、flying、bursts（连拍组数）、elapsed_sec（秒，取整）。
+
+    Build the JSONL done.summary from PhotoProcessor stats: the original four
+    fields unchanged, plus the legacy completion panel's breakdown.
     """
+    def _n(key: str) -> int:
+        try:
+            return int(stats.get(key, 0) or 0)
+        except (TypeError, ValueError):
+            return 0
+
     star_3 = int(stats.get("star_3", 0) or 0)
     star_2 = int(stats.get("star_2", 0) or 0)
     star_0 = int(stats.get("star_0", 0) or 0)
     no_bird = int(stats.get("no_bird", 0) or 0)
     picked_raw = stats.get("picked")
     picked = int(picked_raw) if isinstance(picked_raw, int) and picked_raw > 0 else (star_3 + star_2)
+    try:
+        elapsed = int(round(float(stats.get("total_time", 0) or 0)))
+    except (TypeError, ValueError):
+        elapsed = 0
     return {
         "total": int(stats.get("total", 0) or 0),
         "picked": picked,
         "rejected": star_0 + no_bird,
         "failed": int(stats.get("failed", 0) or 0),
+        "stars": {"3": star_3, "2": star_2, "1": _n("star_1"), "0": star_0},
+        "no_bird": no_bird,
+        "flying": _n("flying"),
+        "bursts": _n("burst_groups"),
+        "elapsed_sec": elapsed,
     }
 
 
@@ -200,6 +221,7 @@ def cmd_process(args, *, jsonl_stdout: Optional[Any] = None):
     real_stdout = (jsonl_stdout if jsonl_stdout is not None else ensure_cli_stdio()) if jsonl_mode else None
     emitter = JsonlEmitter(real_stdout) if real_stdout is not None else None
     stdin_stop = None
+    keep_awake = None  # core.keep_awake.KeepAwake，finally 里解除 / released in finally
     report_db_path = os.path.join(args.directory, ".superpicky", "report.db")
 
     if jsonl_mode and sys.stdout is not sys.stderr:
@@ -249,6 +271,18 @@ def cmd_process(args, *, jsonl_stdout: Optional[Any] = None):
         if jsonl_mode:
             stdin_stop = start_stdin_cancel_listener(processor.request_stop)
 
+        # 处理期间防休眠（core/keep_awake.py）；失败只记一行日志，不影响处理
+        # Keep the machine awake while processing; a failure only logs one line.
+        from core.keep_awake import KeepAwake
+        keep_awake = KeepAwake()
+        if keep_awake.start():
+            print(t("cli.keep_awake_on"), file=sys.stderr)
+        elif keep_awake.error:
+            msg = "KeepAwake: " + t("cli.keep_awake_failed", error=keep_awake.error)
+            print(msg, file=sys.stderr)
+            if emitter is not None:
+                emitter.emit_warning(msg)
+
         # 连拍检测/跨目录合并由 PhotoProcessor 内部处理。
         try:
             stats = processor.process(
@@ -291,12 +325,142 @@ def cmd_process(args, *, jsonl_stdout: Optional[Any] = None):
             )
         return 0
     finally:
+        if keep_awake is not None:
+            keep_awake.stop()
         if stdin_stop is not None:
             stdin_stop.set()
         if emitter is not None and not emitter.done_emitted:
             emitter.emit_done("failed")
         if real_stdout is not None:
             sys.stdout = real_stdout
+
+
+def cmd_process_plan(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
+    """
+    `process DIR --plan`：只读的开始前摘要，不处理任何照片。
+
+    与真正的 process 用同一套参数和设置解析（命令行显式 > 设置 > 默认），所以摘要
+    描述的就是去掉 --plan 后会发生的事。--jsonl 时发一条 ``plan`` 事件再发 ``done``
+    （危险目录、没有照片也算查询成功：``done`` 为 ok，原因在 ``plan.blocked`` 里）；
+    否则打印给人看的摘要。内容见 core/process_plan.build_plan。
+
+    参数:
+    args (argparse.Namespace): process 的参数
+    out (Optional[Any]): 真实 stdout
+
+    返回:
+    int: 退出码，0 成功、1 失败
+
+    `process DIR --plan`: a read-only pre-run summary using the same argument
+    and settings resolution as the real run. A blocked folder is still a
+    successful query (done=ok, reason in plan.blocked).
+    """
+    from advanced_config import get_advanced_config
+    from core.process_plan import build_plan
+    from tools.cli_settings import apply_config_overrides, resolve_processing_settings
+    from tools.i18n import get_i18n
+    from tools.jsonl_events import JsonlEmitter, ensure_cli_stdio
+
+    emitter = None
+    if getattr(args, "jsonl", False):
+        emitter = JsonlEmitter(out if out is not None else ensure_cli_stdio())
+    try:
+        adv_config = get_advanced_config()
+        # 只改内存、不保存，与 cmd_process 相同 / in memory only, as cmd_process does
+        apply_config_overrides(args, adv_config)
+        settings = resolve_processing_settings(args, adv_config)
+        plan = build_plan(args.directory, settings, organize=bool(args.organize),
+                          cfg=adv_config, i18n=get_i18n())
+    except Exception as exc:  # noqa: BLE001
+        import traceback
+
+        traceback.print_exc()
+        msg = f"CLI: {type(exc).__name__}: {exc}"
+        if emitter is not None:
+            emitter.emit_error(msg, fatal=True, code="internal")
+            emitter.emit_done("failed")
+        else:
+            print(msg, file=sys.stderr)
+        return 1
+    if emitter is not None:
+        emitter.emit_raw({"event": "plan", **plan})
+        emitter.emit_done("ok")
+        return 0
+    if plan["blocked"]:
+        print(plan["blocked"]["message"])
+        return 0
+    print(t("cli.target_dir", directory=plan["dir"]))
+    print(f"{plan['photos']['total']}  " + ", ".join(
+        f"{k} {v}" for k, v in plan["photos"]["by_format"].items()))
+    for row in plan["folders"]:
+        print(f"  {row['label']} -> {row['path']}")
+    for note in plan["notes"]:
+        print(f"• {note}")
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
+    """
+    `doctor [--deep]`：引擎体检，只查不修（core/doctor.py）。
+
+    --jsonl 时发一条 ``result`` 事件再发 ``done``；查出问题仍算查询成功（``done`` 为 ok，
+    ``result.ok`` 为 false、问题在 ``problems`` 里）。否则打印给人看的清单。
+
+    参数:
+    args (argparse.Namespace): doctor 的参数
+    out (Optional[Any]): 真实 stdout
+
+    返回:
+    int: 0 = 没有 error 级问题；1 = 有问题或体检本身出错
+
+    `doctor [--deep]`: read-only engine health check. With --jsonl a found
+    problem is still a successful query (done=ok, result.ok=false).
+    """
+    from advanced_config import get_advanced_config
+    from core.doctor import run_doctor
+    from tools.jsonl_events import JSONL_API_VERSION, JsonlEmitter, ensure_cli_stdio
+
+    target = out if out is not None else ensure_cli_stdio()
+    emitter = JsonlEmitter(target) if getattr(args, "jsonl", False) else None
+    real_stdout = sys.stdout
+    try:
+        # 模型加载时的 print 改走 stderr，stdout 只留 JSONL / loaders' prints go to stderr
+        if emitter is not None:
+            sys.stdout = sys.stderr
+        report = run_doctor(get_advanced_config(), t, version=APP_VERSION,
+                            api=JSONL_API_VERSION, deep=bool(args.deep))
+    except Exception as exc:  # noqa: BLE001
+        import traceback
+
+        traceback.print_exc()
+        msg = f"CLI: {type(exc).__name__}: {exc}"
+        if emitter is not None:
+            emitter.emit_error(msg, fatal=True, code="internal")
+            emitter.emit_done("failed")
+        else:
+            print(msg, file=sys.stderr)
+        return 1
+    finally:
+        sys.stdout = real_stdout
+    if emitter is not None:
+        emitter.emit_raw({"event": "result", **report})
+        emitter.emit_done("ok")
+        return 0 if report["ok"] else 1
+    rt = report["runtime"]
+    print(f"SuperPicky {report['engine']['version']} ({report['engine']['platform']})")
+    print(f"ONNX Runtime {rt['onnxruntime']}: {rt['selected']}")
+    for item in report["models"]:
+        load = item.get("load") or {}
+        mark = "✅" if item["exists"] and load.get("ok", True) else "❌"
+        extra = f"  [{load.get('provider')}]" if load.get("provider") else ""
+        print(f"{mark} {item['component']}: {item['file']}{extra}")
+    ex = report["exiftool"]
+    print(f"{'✅' if ex['ok'] else '❌'} ExifTool {ex['version'] or ''}")
+    for p in report["problems"]:
+        print(f"{'❌' if p['severity'] == 'error' else '⚠️'} {p['message']}")
+    if not report["problems"]:
+        print(t("cli.doctor_all_ok"))
+    return 0 if report["ok"] else 1
 
 
 def cmd_reset(args):
@@ -480,11 +644,14 @@ def cmd_batch(args):
         max_depth=args.max_depth,
     )
     
-    result = processor.process(
-        dirs=scan_results,
-        organize_files=args.organize,
-        cleanup_temp=not adv_config.keep_temp_files,
-    )
+    # 批量处理期间同样防休眠 / keep awake during batch runs too
+    from core.keep_awake import KeepAwake
+    with KeepAwake():
+        result = processor.process(
+            dirs=scan_results,
+            organize_files=args.organize,
+            cleanup_temp=not adv_config.keep_temp_files,
+        )
     
     print(t("cli.batch_done"))
     return 0 if result.failed_dirs == 0 else 1
@@ -784,6 +951,7 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
     p_process.add_argument('--resume', action='store_true', help=t('cli.help_resume'))
     p_process.add_argument('--jsonl', action='store_true',
                           help='Output JSON Lines progress events to stdout (logs go to stderr)')
+    p_process.add_argument('--plan', action='store_true', help=t('cli.help_plan'))
     p_process.set_defaults(organize=True, cleanup=True)
 
     # ===== reset 命令 =====
@@ -850,8 +1018,15 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
     # ===== 设置命令 / Settings commands =====
     # Birdsville 的设置窗口经它读写设置，见 tools/cli_config.py
     # Birdsville's settings window reads and writes settings through it.
-    from tools.cli_config import add_config_commands
+    from tools.cli_config import add_config_commands, add_regions_command
     add_config_commands(subparsers)
+    add_regions_command(subparsers)
+
+    # ===== 体检 / Health check（core/doctor.py）=====
+    p_doctor = subparsers.add_parser('doctor', help=t('cli.cmd_doctor'))
+    p_doctor.add_argument('--deep', action='store_true', help=t('cli.help_doctor_deep'))
+    p_doctor.add_argument('--jsonl', action='store_true',
+                          help='Output JSON Lines events to stdout (logs go to stderr)')
 
     # 解析参数
     args = parser.parse_args(raw_argv)
@@ -866,6 +1041,13 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
     if args.command == 'config':
         from tools.cli_config import run_config
         return run_config(args, out=real_stdout)
+
+    if args.command == 'regions':
+        from tools.cli_config import run_regions
+        return run_regions(args, out=real_stdout)
+
+    if args.command == 'doctor':
+        return cmd_doctor(args, out=real_stdout)
 
     # video 可接收文件或目录，由视频命令验证 / Let video validate its file or folder.
     if args.command == 'video':
@@ -895,6 +1077,8 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
         args.directory = os.path.abspath(args.directory)
 
     # 执行命令
+    if args.command == 'process' and getattr(args, 'plan', False):
+        return cmd_process_plan(args, out=real_stdout)
     if args.command == 'process':
         return cmd_process(args, jsonl_stdout=real_stdout)
     elif args.command == 'reset':
