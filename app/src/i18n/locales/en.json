@@ -318,7 +318,29 @@
   "menu": {
     "file": "File",
     "openFolder": "Open Folder…",
-    "ingest": "Import from Card…"
+    "ingest": "Import from Card…",
+    "quickExport": "Quick Export…",
+    "batchRename": "Batch Rename…",
+    "editMetadata": "Edit Metadata / EXIF…",
+    "metadataFilter": "Metadata Filter",
+    "edit": "Edit",
+    "undo": "Undo",
+    "redo": "Redo",
+    "cut": "Cut",
+    "copy": "Copy",
+    "paste": "Paste",
+    "selectAll": "Select All",
+    "window": "Window",
+    "minimize": "Minimize",
+    "zoom": "Zoom",
+    "maximize": "Maximize",
+    "closeWindow": "Close Window",
+    "about": "About {{app}}",
+    "services": "Services",
+    "hide": "Hide {{app}}",
+    "hideOthers": "Hide Others",
+    "showAll": "Show All",
+    "quit": "Quit {{app}}"
   },
   "fileops": {
     "moveTo": "Destination",
@@ -1256,7 +1278,9 @@
     "menuSelectAll": "Select all in burst stack ({{count}} frames)",
     "menuCompare": "Focus-compare this burst ({{count}} frames)",
     "menuKeepCover": "Keep cover, reject other {{count}} frames",
-    "rejectedOthers": "Rejected {{count}} other frames in burst stack"
+    "rejectedOthers": "Rejected {{count}} other frames in burst stack",
+    "engineMixed": "{{culled}} culled photos are grouped as SuperPicky decided; the settings below only affect the other {{others}}.",
+    "engineAll": "Bursts in this folder were grouped by SuperPicky during culling. To change them, adjust the burst settings in Settings → SuperPicky culling and cull again."
   },
   "histogram": {
     "lumaShort": "L",

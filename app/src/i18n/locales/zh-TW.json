@@ -309,7 +309,29 @@
   "menu": {
     "file": "檔案",
     "openFolder": "開啟資料夾…",
-    "ingest": "從記憶卡匯入…"
+    "ingest": "從記憶卡匯入…",
+    "quickExport": "快速匯出…",
+    "batchRename": "批次重新命名…",
+    "editMetadata": "編輯中繼資料 / EXIF…",
+    "metadataFilter": "中繼資料篩選",
+    "edit": "編輯",
+    "undo": "還原",
+    "redo": "重做",
+    "cut": "剪下",
+    "copy": "拷貝",
+    "paste": "貼上",
+    "selectAll": "全選",
+    "window": "視窗",
+    "minimize": "縮到最小",
+    "zoom": "縮放",
+    "maximize": "最大化",
+    "closeWindow": "關閉視窗",
+    "about": "關於 {{app}}",
+    "services": "服務",
+    "hide": "隱藏 {{app}}",
+    "hideOthers": "隱藏其他",
+    "showAll": "顯示全部",
+    "quit": "結束 {{app}}"
   },
   "fileops": {
     "moveTo": "目標位置",
@@ -1149,7 +1171,9 @@
     "menuSelectAll": "選取此連拍組全部 ({{count}} 張)",
     "menuCompare": "焦點多圖對比此連拍組 ({{count}} 張)",
     "menuKeepCover": "僅保留目前封面，其餘 {{count}} 張標為排除",
-    "rejectedOthers": "已將連拍組其餘 {{count}} 張標為排除"
+    "rejectedOthers": "已將連拍組其餘 {{count}} 張標為排除",
+    "engineMixed": "已選片的 {{culled}} 張按 SuperPicky 的連拍分組顯示，下面兩項只影響其餘 {{others}} 張。",
+    "engineAll": "本資料夾的連拍分組由 SuperPicky 選片時決定。要改分組，請到「設定 → SuperPicky 選片」調整連拍參數後重新選片。"
   },
   "histogram": {
     "lumaShort": "亮",

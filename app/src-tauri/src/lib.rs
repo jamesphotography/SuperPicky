@@ -374,7 +374,7 @@ fn format_exposure(n: u32, d: u32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::format_exposure;
+    use super::{format_exposure, MenuLabels};
 
     #[test]
     fn exposures() {
@@ -385,6 +385,44 @@ mod tests {
         assert_eq!(format_exposure(30, 1), "30");
         assert_eq!(format_exposure(13, 10), "1.3");
         assert_eq!(format_exposure(0, 1), "0");
+    }
+
+    #[test]
+    fn menu_labels_deserializes_from_camel_case_json() {
+        let json = r#"{
+            "file": "文件",
+            "openFolder": "打开文件夹…",
+            "ingest": "从存储卡导入…",
+            "quickExport": "快速导出…",
+            "batchRename": "批量重命名…",
+            "editMetadata": "编辑元数据 / EXIF…",
+            "metadataFilter": "元数据筛选",
+            "moveTo": "目标位置",
+            "copyTo": "复制到",
+            "moveToTrash": "移到废纸篓",
+            "edit": "编辑",
+            "undo": "撤销",
+            "redo": "重做",
+            "cut": "剪切",
+            "copy": "拷贝",
+            "paste": "粘贴",
+            "selectAll": "全选",
+            "window": "窗口",
+            "minimize": "最小化",
+            "zoom": "缩放",
+            "maximize": "最大化",
+            "closeWindow": "关闭窗口",
+            "about": "关于 Birdsville",
+            "services": "服务",
+            "hide": "隐藏 Birdsville",
+            "hideOthers": "隐藏其他",
+            "showAll": "全部显示",
+            "quit": "退出 Birdsville"
+        }"#;
+        let labels: MenuLabels = serde_json::from_str(json).expect("valid MenuLabels JSON");
+        assert_eq!(labels.quick_export, "快速导出…");
+        assert_eq!(labels.close_window, "关闭窗口");
+        assert_eq!(labels.quit, "退出 Birdsville");
     }
 }
 
@@ -852,13 +890,67 @@ async fn aesthetics_folder_status(dir: String) -> Result<aesthetics::FolderAesth
         .map_err(|e| e.to_string())
 }
 
-struct FileMenuState {
+struct MenuState {
     file_submenu: Submenu<Wry>,
     open_item: MenuItem<Wry>,
     ingest_item: MenuItem<Wry>,
+    quick_export_item: MenuItem<Wry>,
+    batch_rename_item: MenuItem<Wry>,
+    edit_meta_item: MenuItem<Wry>,
+    meta_filter_item: MenuItem<Wry>,
     move_item: MenuItem<Wry>,
     copy_item: MenuItem<Wry>,
     trash_item: MenuItem<Wry>,
+    edit_submenu: Submenu<Wry>,
+    undo_item: PredefinedMenuItem<Wry>,
+    redo_item: PredefinedMenuItem<Wry>,
+    cut_item: PredefinedMenuItem<Wry>,
+    copy_edit_item: PredefinedMenuItem<Wry>,
+    paste_item: PredefinedMenuItem<Wry>,
+    select_all_item: PredefinedMenuItem<Wry>,
+    window_submenu: Submenu<Wry>,
+    minimize_item: PredefinedMenuItem<Wry>,
+    maximize_item: PredefinedMenuItem<Wry>,
+    close_window_item: PredefinedMenuItem<Wry>,
+    about_item: Option<PredefinedMenuItem<Wry>>,
+    services_item: Option<PredefinedMenuItem<Wry>>,
+    hide_item: Option<PredefinedMenuItem<Wry>>,
+    hide_others_item: Option<PredefinedMenuItem<Wry>>,
+    show_all_item: Option<PredefinedMenuItem<Wry>>,
+    quit_item: Option<PredefinedMenuItem<Wry>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MenuLabels {
+    file: String,
+    open_folder: String,
+    ingest: String,
+    quick_export: String,
+    batch_rename: String,
+    edit_metadata: String,
+    metadata_filter: String,
+    move_to: String,
+    copy_to: String,
+    move_to_trash: String,
+    edit: String,
+    undo: String,
+    redo: String,
+    cut: String,
+    copy: String,
+    paste: String,
+    select_all: String,
+    window: String,
+    minimize: String,
+    zoom: String,
+    maximize: String,
+    close_window: String,
+    about: String,
+    services: String,
+    hide: String,
+    hide_others: String,
+    show_all: String,
+    quit: String,
 }
 
 #[derive(Default)]
@@ -888,28 +980,60 @@ impl Drop for FolderMoveGuard {
 }
 
 #[tauri::command]
-fn set_file_menu_enabled(has_selection: bool, menu: State<'_, FileMenuState>) {
+fn set_file_menu_enabled(has_selection: bool, menu: State<'_, MenuState>) {
     let _ = menu.move_item.set_enabled(has_selection);
     let _ = menu.copy_item.set_enabled(has_selection);
     let _ = menu.trash_item.set_enabled(has_selection);
 }
 
 #[tauri::command]
-fn set_file_menu_labels(
-    file: String,
-    open_folder: String,
-    ingest: String,
-    move_to: String,
-    copy_to: String,
-    move_to_trash: String,
-    menu: State<'_, FileMenuState>,
-) {
-    let _ = menu.file_submenu.set_text(&file);
-    let _ = menu.open_item.set_text(&open_folder);
-    let _ = menu.ingest_item.set_text(&ingest);
-    let _ = menu.move_item.set_text(&move_to);
-    let _ = menu.copy_item.set_text(&copy_to);
-    let _ = menu.trash_item.set_text(&move_to_trash);
+fn set_menu_labels(labels: MenuLabels, menu: State<'_, MenuState>) {
+    let _ = menu.file_submenu.set_text(&labels.file);
+    let _ = menu.open_item.set_text(&labels.open_folder);
+    let _ = menu.ingest_item.set_text(&labels.ingest);
+    let _ = menu.quick_export_item.set_text(&labels.quick_export);
+    let _ = menu.batch_rename_item.set_text(&labels.batch_rename);
+    let _ = menu.edit_meta_item.set_text(&labels.edit_metadata);
+    let _ = menu.meta_filter_item.set_text(&labels.metadata_filter);
+    let _ = menu.move_item.set_text(&labels.move_to);
+    let _ = menu.copy_item.set_text(&labels.copy_to);
+    let _ = menu.trash_item.set_text(&labels.move_to_trash);
+
+    let _ = menu.edit_submenu.set_text(&labels.edit);
+    let _ = menu.undo_item.set_text(&labels.undo);
+    let _ = menu.redo_item.set_text(&labels.redo);
+    let _ = menu.cut_item.set_text(&labels.cut);
+    let _ = menu.copy_edit_item.set_text(&labels.copy);
+    let _ = menu.paste_item.set_text(&labels.paste);
+    let _ = menu.select_all_item.set_text(&labels.select_all);
+
+    let _ = menu.window_submenu.set_text(&labels.window);
+    let _ = menu.minimize_item.set_text(&labels.minimize);
+    let _ = menu.maximize_item.set_text(if cfg!(target_os = "macos") {
+        &labels.zoom
+    } else {
+        &labels.maximize
+    });
+    let _ = menu.close_window_item.set_text(&labels.close_window);
+
+    if let Some(item) = &menu.about_item {
+        let _ = item.set_text(&labels.about);
+    }
+    if let Some(item) = &menu.services_item {
+        let _ = item.set_text(&labels.services);
+    }
+    if let Some(item) = &menu.hide_item {
+        let _ = item.set_text(&labels.hide);
+    }
+    if let Some(item) = &menu.hide_others_item {
+        let _ = item.set_text(&labels.hide_others);
+    }
+    if let Some(item) = &menu.show_all_item {
+        let _ = item.set_text(&labels.show_all);
+    }
+    if let Some(item) = &menu.quit_item {
+        let _ = item.set_text(&labels.quit);
+    }
 }
 
 #[tauri::command]
@@ -1664,53 +1788,101 @@ pub fn run() {
                 .item(&trash_item)
                 .build()?;
 
+            let undo_item = PredefinedMenuItem::undo(app, None)?;
+            let redo_item = PredefinedMenuItem::redo(app, None)?;
+            let cut_item = PredefinedMenuItem::cut(app, None)?;
+            let copy_edit_item = PredefinedMenuItem::copy(app, None)?;
+            let paste_item = PredefinedMenuItem::paste(app, None)?;
+            let select_all_item = PredefinedMenuItem::select_all(app, None)?;
             let edit_menu = SubmenuBuilder::new(app, "Edit")
-                .undo()
-                .redo()
+                .item(&undo_item)
+                .item(&redo_item)
                 .separator()
-                .cut()
-                .copy()
-                .paste()
-                .select_all()
+                .item(&cut_item)
+                .item(&copy_edit_item)
+                .item(&paste_item)
+                .item(&select_all_item)
                 .build()?;
 
+            let minimize_item = PredefinedMenuItem::minimize(app, None)?;
+            let maximize_item = PredefinedMenuItem::maximize(app, None)?;
+            let close_window_item = PredefinedMenuItem::close_window(app, None)?;
             let window_menu = SubmenuBuilder::new(app, "Window")
-                .minimize()
-                .maximize()
+                .item(&minimize_item)
+                .item(&maximize_item)
                 .separator()
-                .close_window()
+                .item(&close_window_item)
                 .build()?;
 
             #[allow(unused_mut)]
             let mut menu_builder = MenuBuilder::new(app);
             #[cfg(target_os = "macos")]
-            {
+            let (about_item, services_item, hide_item, hide_others_item, show_all_item, quit_item) = {
+                let about_item = PredefinedMenuItem::about(app, None, None)?;
+                let services_item = PredefinedMenuItem::services(app, None)?;
+                let hide_item = PredefinedMenuItem::hide(app, None)?;
+                let hide_others_item = PredefinedMenuItem::hide_others(app, None)?;
+                let show_all_item = PredefinedMenuItem::show_all(app, None)?;
+                let quit_item = PredefinedMenuItem::quit(app, None)?;
                 let app_menu = SubmenuBuilder::new(app, "Birdsville")
-                    .about(None)
+                    .item(&about_item)
                     .separator()
-                    .item(&PredefinedMenuItem::services(app, None)?)
+                    .item(&services_item)
                     .separator()
-                    .hide()
-                    .hide_others()
-                    .show_all()
+                    .item(&hide_item)
+                    .item(&hide_others_item)
+                    .item(&show_all_item)
                     .separator()
-                    .quit()
+                    .item(&quit_item)
                     .build()?;
                 menu_builder = menu_builder.item(&app_menu);
-            }
+                (
+                    Some(about_item),
+                    Some(services_item),
+                    Some(hide_item),
+                    Some(hide_others_item),
+                    Some(show_all_item),
+                    Some(quit_item),
+                )
+            };
+            #[cfg(not(target_os = "macos"))]
+            let (about_item, services_item, hide_item, hide_others_item, show_all_item, quit_item) =
+                (None, None, None, None, None, None);
+
             let menu = menu_builder
                 .item(&file_menu)
                 .item(&edit_menu)
                 .item(&window_menu)
                 .build()?;
             app.set_menu(menu)?;
-            app.manage(FileMenuState {
+            app.manage(MenuState {
                 file_submenu: file_menu,
                 open_item,
                 ingest_item,
+                quick_export_item,
+                batch_rename_item,
+                edit_meta_item,
+                meta_filter_item,
                 move_item,
                 copy_item,
                 trash_item,
+                edit_submenu: edit_menu,
+                undo_item,
+                redo_item,
+                cut_item,
+                copy_edit_item,
+                paste_item,
+                select_all_item,
+                window_submenu: window_menu,
+                minimize_item,
+                maximize_item,
+                close_window_item,
+                about_item,
+                services_item,
+                hide_item,
+                hide_others_item,
+                show_all_item,
+                quit_item,
             });
             app.on_menu_event(|handle, ev| {
                 let id = ev.id().as_ref();
@@ -1791,7 +1963,7 @@ pub fn run() {
             load_aesthetics,
             aesthetics_folder_status,
             set_file_menu_enabled,
-            set_file_menu_labels,
+            set_menu_labels,
             folder_create,
             folder_rename,
             folder_trash,

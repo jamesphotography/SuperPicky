@@ -325,3 +325,14 @@ export function pickStackCompareIndices(stack: BurstStack, maxCount = 6): number
   }
   return [stack.coverIndex, ...stack.members.filter((m) => m !== stack.coverIndex && picked.has(m))];
 }
+
+export type BurstControlMode = "normal" | "mixed" | "engineOnly";
+
+/**
+ * Determines whether the burst-stack popover sliders apply to all items (`normal`),
+ * only non-SuperPicky items (`mixed`), or none (`engineOnly`, all items grouped by SuperPicky).
+ */
+export function burstControlMode(culled: number, others: number): BurstControlMode {
+  if (culled <= 0) return "normal";
+  return others > 0 ? "mixed" : "engineOnly";
+}
