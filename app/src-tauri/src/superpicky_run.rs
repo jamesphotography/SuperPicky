@@ -437,10 +437,10 @@ pub fn probe_status(cfg: &SuperPickyConfig) -> ProbeStatus {
 /// Probes SuperPicky via `version --json` with a 10-second timeout.
 pub fn probe(cfg: &SuperPickyConfig) -> Result<ProbeResult, String> {
     if cfg.program.trim().is_empty() {
-        return Err("SuperPicky executable path is not configured".into());
+        return Err("culling engine path is not configured".into());
     }
     if cfg.program.contains(std::path::MAIN_SEPARATOR) && !Path::new(&cfg.program).is_file() {
-        return Err(format!("SuperPicky executable not found: {}", cfg.program));
+        return Err(format!("culling engine not found: {}", cfg.program));
     }
 
     let mut cmd = Command::new(&cfg.program);
@@ -460,7 +460,7 @@ pub fn probe(cfg: &SuperPickyConfig) -> Result<ProbeResult, String> {
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("failed to start SuperPicky ({}): {e}", cfg.program))?;
+        .map_err(|e| format!("failed to start the culling engine ({}): {e}", cfg.program))?;
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -487,11 +487,11 @@ pub fn probe(cfg: &SuperPickyConfig) -> Result<ProbeResult, String> {
                 if start.elapsed() >= PROBE_TIMEOUT {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err("SuperPicky version check timed out (30s)".into());
+                    return Err("culling engine version check timed out (30s)".into());
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
-            Err(e) => return Err(format!("failed waiting for SuperPicky: {e}")),
+            Err(e) => return Err(format!("failed waiting for the culling engine: {e}")),
         }
     };
 
@@ -501,9 +501,9 @@ pub fn probe(cfg: &SuperPickyConfig) -> Result<ProbeResult, String> {
     if !status.success() {
         let detail = err_str.trim();
         return Err(if detail.is_empty() {
-            format!("SuperPicky exited with status {status}; please upgrade SuperPicky")
+            format!("The culling engine exited with status {status}; please reinstall SuperPicky")
         } else {
-            format!("SuperPicky version check failed ({status}): {detail}")
+            format!("culling engine version check failed ({status}): {detail}")
         });
     }
 
@@ -518,11 +518,11 @@ pub fn probe(cfg: &SuperPickyConfig) -> Result<ProbeResult, String> {
     let parsed = out_str
         .lines()
         .find_map(|line| serde_json::from_str::<WireVersion>(line.trim()).ok())
-        .ok_or_else(|| "SuperPicky does not support --cli version --json; please upgrade SuperPicky".to_string())?;
+        .ok_or_else(|| "The culling engine does not support --cli version --json; please reinstall SuperPicky".to_string())?;
 
     if parsed.api < 1 {
         return Err(format!(
-            "SuperPicky CLI API version {} is too old; please upgrade SuperPicky",
+            "The culling engine CLI API version {} is too old; please reinstall SuperPicky",
             parsed.api
         ));
     }
@@ -575,7 +575,7 @@ impl SuperPickyRunner {
             return Err(format!("folder does not exist: {}", dir.display()));
         }
         if cfg.program.trim().is_empty() {
-            return Err("SuperPicky executable path is not configured".into());
+            return Err("culling engine path is not configured".into());
         }
         let mut cmd = engine_command(cfg);
         cmd.arg("reset")
@@ -587,15 +587,15 @@ impl SuperPickyRunner {
 
         let out = cmd
             .output()
-            .map_err(|e| format!("failed to launch SuperPicky reset ({}): {e}", cfg.program))?;
+            .map_err(|e| format!("failed to launch culling engine reset ({}): {e}", cfg.program))?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
             let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
             let detail = if !err.is_empty() { err } else { stdout };
             return Err(if detail.is_empty() {
-                format!("SuperPicky reset failed ({})", out.status)
+                format!("culling engine reset failed ({})", out.status)
             } else {
-                format!("SuperPicky reset failed ({}): {detail}", out.status)
+                format!("culling engine reset failed ({}): {detail}", out.status)
             });
         }
         Ok(())
@@ -604,7 +604,7 @@ impl SuperPickyRunner {
     /// Runs `SuperPicky reset <dir> --yes` synchronously, sharing the single-run mutex.
     pub fn reset(&self, cfg: &SuperPickyConfig, dir: &Path) -> Result<(), String> {
         if self.busy.swap(true, Ordering::AcqRel) {
-            return Err("SuperPicky is already running".into());
+            return Err("The culling engine is already running".into());
         }
         let _guard = BusyGuard(self);
         Self::run_reset_inner(cfg, dir)
@@ -620,7 +620,7 @@ impl SuperPickyRunner {
         mut on_event: impl FnMut(&Event),
     ) -> Result<RunOutcome, String> {
         if self.busy.swap(true, Ordering::AcqRel) {
-            return Err("SuperPicky is already running".into());
+            return Err("The culling engine is already running".into());
         }
         let _guard = BusyGuard(self);
 
@@ -628,7 +628,7 @@ impl SuperPickyRunner {
             return Err(format!("folder does not exist: {}", dir.display()));
         }
         if cfg.program.trim().is_empty() {
-            return Err("SuperPicky executable path is not configured".into());
+            return Err("culling engine path is not configured".into());
         }
 
         if opts.reset_first {
@@ -654,17 +654,17 @@ impl SuperPickyRunner {
 
         let mut child = cmd
             .spawn()
-            .map_err(|e| format!("failed to launch SuperPicky ({}): {e}", cfg.program))?;
+            .map_err(|e| format!("failed to launch the culling engine ({}): {e}", cfg.program))?;
 
         let stdin = child.stdin.take();
         let stdout = child
             .stdout
             .take()
-            .ok_or_else(|| "failed to capture SuperPicky stdout".to_string())?;
+            .ok_or_else(|| "failed to capture culling engine stdout".to_string())?;
         let stderr = child
             .stderr
             .take()
-            .ok_or_else(|| "failed to capture SuperPicky stderr".to_string())?;
+            .ok_or_else(|| "failed to capture culling engine stderr".to_string())?;
 
         let child_arc = Arc::new(Mutex::new(Some(child)));
         let finished = Arc::new((Mutex::new(false), Condvar::new()));
@@ -709,7 +709,7 @@ impl SuperPickyRunner {
         while let Ok((line, truncated, eof)) = read_line_capped(&mut out_reader, MAX_LINE_BYTES) {
             if truncated {
                 let warn = Event::Warning {
-                    message: "SuperPicky output line exceeded 64 KiB and was discarded".into(),
+                    message: "The culling engine output line exceeded 64 KiB and was discarded".into(),
                     file: None,
                 };
                 on_event(&warn);
@@ -777,10 +777,10 @@ impl SuperPickyRunner {
                 report_db: None,
                 summary: None,
                 stderr_tail: if stderr_tail.is_empty() {
-                    "SuperPicky did not exit within 15 seconds after cancel and was force-killed".into()
+                    "The culling engine did not exit within 15 seconds after cancel and was force-killed".into()
                 } else {
                     format!(
-                        "{stderr_tail}\nSuperPicky did not exit within 15 seconds after cancel and was force-killed"
+                        "{stderr_tail}\nThe culling engine did not exit within 15 seconds after cancel and was force-killed"
                     )
                 },
                 force_killed: true,
@@ -795,8 +795,8 @@ impl SuperPickyRunner {
             }
         } else {
             let code_note = match exit_status {
-                Some(st) => format!("SuperPicky exited ({st}) without sending a done event"),
-                None => "SuperPicky exited without sending a done event".into(),
+                Some(st) => format!("The culling engine exited ({st}) without sending a done event"),
+                None => "The culling engine exited without sending a done event".into(),
             };
             let ev = Event::Done {
                 status: "failed".into(),

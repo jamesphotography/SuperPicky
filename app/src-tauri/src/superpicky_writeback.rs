@@ -191,7 +191,7 @@ pub(crate) fn run_cli(
         .stderr(Stdio::piped());
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("failed to start SuperPicky ({}): {e}", cfg.program))?;
+        .map_err(|e| format!("failed to start the culling engine ({}): {e}", cfg.program))?;
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let out_handle = std::thread::spawn(move || {
@@ -217,13 +217,13 @@ pub(crate) fn run_cli(
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(format!(
-                        "SuperPicky did not finish within {}s",
+                        "The culling engine did not finish within {}s",
                         timeout.as_secs()
                     ));
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
-            Err(e) => return Err(format!("failed waiting for SuperPicky: {e}")),
+            Err(e) => return Err(format!("failed waiting for the culling engine: {e}")),
         }
     }
     Ok((
@@ -289,7 +289,7 @@ fn require(state: &WritebackState, cfg: &SuperPickyConfig, cap: &str) -> Result<
     match state.capabilities(cfg) {
         Ok(caps) if caps.iter().any(|c| c == cap) => Ok(()),
         Ok(_) => Err(format!(
-            "SuperPicky does not support {cap}; please upgrade SuperPicky"
+            "The culling engine does not support {cap}; please reinstall SuperPicky"
         )),
         Err(e) => Err(e),
     }
