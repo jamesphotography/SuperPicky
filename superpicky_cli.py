@@ -161,7 +161,7 @@ def cmd_version(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
             "capabilities": ["process", "resume", "reset", "set-rating",
                              "set-species", "merge-species", "reidentify",
                              "forget-missing", "lang", "config", "regions", "plan",
-                             "log-events", "doctor"],
+                             "log-events", "doctor", "regions-system-country"],
         }
         target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         target.flush()

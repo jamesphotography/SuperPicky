@@ -437,6 +437,19 @@ def test_cli_regions_lists_countries_and_subregions(home: Path) -> None:
     assert res["entire_label"]
 
 
+def test_cli_regions_system_country_goes_first(home: Path) -> None:
+    """--system-country 把本机所在国排到常用国家最前；非法值忽略。
+    --system-country puts the OS country first in the shortlist; junk is ignored."""
+    proc = _run_cli(home, "regions", "--system-country", "nz", "--jsonl")
+    assert proc.returncode == 0, proc.stderr
+    res = [e for e in _events(proc.stdout) if e["event"] == "result"][0]
+    assert res["shortlist"][0] == "NZ"
+    proc = _run_cli(home, "regions", "--system-country", "x1", "--jsonl")
+    assert proc.returncode == 0, proc.stderr
+    res = [e for e in _events(proc.stdout) if e["event"] == "result"][0]
+    assert res["shortlist"][0] != "X1"
+
+
 def test_cli_regions_unknown_country(home: Path) -> None:
     proc = _run_cli(home, "regions", "QQ", "--jsonl")
     assert proc.returncode == 1

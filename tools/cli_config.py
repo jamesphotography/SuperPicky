@@ -257,6 +257,10 @@ def add_regions_command(subparsers: argparse._SubParsersAction) -> None:
     p_regions = subparsers.add_parser('regions', help=t('cli.cmd_regions'))
     p_regions.add_argument('country', nargs='?', default=None, help=t('cli.help_regions_country'))
     p_regions.add_argument('--jsonl', action='store_true', help=t('cli.help_wb_jsonl'))
+    # 本机所在国由外壳（Birdsville）读系统地区后传入；引擎自己不读，免得依赖 Qt。
+    # The shell (Birdsville) reads the OS region and passes it in; the engine does not, so it needs no Qt.
+    p_regions.add_argument('--system-country', default=None, metavar='XX',
+                           help='ISO 3166-1 alpha-2 code of the OS region (optional)')
 
 
 def run_regions(args: argparse.Namespace, *, out: Optional[TextIO] = None) -> int:
@@ -289,6 +293,28 @@ def run_regions(args: argparse.Namespace, *, out: Optional[TextIO] = None) -> in
         return output.error("internal", f"BirdID: {type(exc).__name__}: {exc}")
 
 
+def _home_country(args: argparse.Namespace) -> Optional[str]:
+    """
+    本机所在国：优先用 --system-country（两位字母才算数），否则退回 system_country_code()
+    （有 Qt 才读得到，没有则 None）。
+
+    参数:
+    args (argparse.Namespace): regions 的参数
+
+    返回:
+    str or None: 大写国家代码，未知为 None
+
+    The OS country: --system-country when it is two letters, else
+    system_country_code() (needs Qt; None without it).
+    """
+    from core.country_shortlist import system_country_code
+
+    given = (getattr(args, "system_country", None) or "").strip().upper()
+    if len(given) == 2 and given.isalpha():
+        return given
+    return system_country_code()
+
+
 def _run_regions(args: argparse.Namespace, output: "_Output") -> int:
     """
     run_regions 的主体（异常由 run_regions 兜底）。
@@ -303,7 +329,7 @@ def _run_regions(args: argparse.Namespace, output: "_Output") -> int:
     Body of run_regions; run_regions catches unexpected exceptions.
     """
     from advanced_config import get_advanced_config
-    from core.country_shortlist import country_display_name, effective_shortlist, system_country_code
+    from core.country_shortlist import country_display_name, effective_shortlist
     from core.region_data import country_index, load_regions_data, region_display_name
 
     i18n = get_i18n()
@@ -320,7 +346,7 @@ def _run_regions(args: argparse.Namespace, output: "_Output") -> int:
             for c, entry in index.items()
         ]
         shortlist = [c for c in effective_shortlist(get_advanced_config().birdid_country_shortlist,
-                                                    system_country_code()) if c in index]
+                                                    _home_country(args)) if c in index]
         output.event(
             {"event": "result", "ok": True, "auto_label": i18n.t("birdid.country_auto_gps"),
              "shortlist": shortlist, "countries": countries},
