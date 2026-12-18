@@ -10,9 +10,10 @@ SuperPicky 5.0 macOS 发布签名 + DMG + 公证 / macOS release signing, DMG an
         [--notary-profile superpicky] [--out-dir DIR]
 
 前提 / Prerequisite:
-    `.app` 已由 `pnpm tauri build --bundles app` 构建，并已用 `scripts/embed-engine.sh`
+    `.app` 已由 `TURBOJPEG_SOURCE=vendor TURBOJPEG_STATIC=1 pnpm tauri build --bundles app
+    --features vendor-turbojpeg` 构建（静态链接 libjpeg-turbo，见 check_no_local_libs），并已用 `scripts/embed-engine.sh`
     放入 `Contents/Resources/engine/SuperPickyEngine/`（该脚本只做 ad-hoc 签名）。
-    The `.app` was built by `pnpm tauri build --bundles app` and the engine embedded
+    The `.app` was built with vendor-turbojpeg (static libjpeg-turbo) and the engine embedded
     with `scripts/embed-engine.sh` (which only signs ad-hoc).
 
 签名顺序（从里到外，与 4.x 已公证通过的 build_release_mac.py 一致）:
@@ -121,6 +122,50 @@ def collect_engine_files(engine_dir: Path) -> List[Path]:
     ]
     files.sort(key=lambda p: len(p.parts), reverse=True)
     return files
+
+
+_LOCAL_LIB_PREFIXES = ("/opt/homebrew/", "/usr/local/", "/Users/", "/Library/Frameworks/", "/opt/local/")
+
+
+def check_no_local_libs(app: Path) -> None:
+    """
+    检查包内所有 Mach-O 都不依赖构建机本地的动态库（Homebrew、/usr/local 等）。
+
+    2026-12-19 实测：外壳默认按 pkg-config 动态链接 Homebrew 的 libturbojpeg，
+    签名版在 hardened runtime 下因 Team ID 不同被 dyld 拒绝加载，启动即崩；
+    没装 Homebrew jpeg-turbo 的用户机器上不签名也同样打不开。发布构建必须带
+    `TURBOJPEG_SOURCE=vendor TURBOJPEG_STATIC=1 ... --features vendor-turbojpeg`。
+
+    参数:
+    app (Path): SuperPicky.app
+
+    异常:
+    SystemExit: 发现依赖本地库的文件时退出并列出
+
+    Ensure no Mach-O in the bundle links a build-machine library (Homebrew,
+    /usr/local, ...). Seen 2026-12-19: the shell linked Homebrew's libturbojpeg via
+    pkg-config and crashed at launch once signed (different Team ID); it would also
+    fail on any machine without Homebrew. Release builds must use vendor-turbojpeg.
+    """
+    targets = [p for p in (app / "Contents" / "MacOS").iterdir() if p.is_file()]
+    targets += collect_engine_files(app / ENGINE_REL)
+    bad: List[str] = []
+    for path in targets:
+        result = subprocess.run(["otool", "-L", str(path)], text=True, capture_output=True)
+        if result.returncode != 0:
+            continue  # 不是 Mach-O（脚本等）/ not Mach-O (scripts etc.)
+        for line in result.stdout.splitlines()[1:]:
+            dep = line.strip().split(" (", 1)[0]
+            if dep.startswith(_LOCAL_LIB_PREFIXES):
+                bad.append(f"{path.relative_to(app)} -> {dep}")
+    if bad:
+        raise SystemExit(
+            "以下文件依赖构建机本地动态库，用户机器上会打不开 / "
+            "files link build-machine libraries:\n  " + "\n  ".join(bad) +
+            "\n外壳请用 TURBOJPEG_SOURCE=vendor TURBOJPEG_STATIC=1 pnpm tauri build "
+            "--bundles app --features vendor-turbojpeg 重新构建"
+        )
+    print(f"[deps] {len(targets)} 个文件无本地库依赖 / no build-machine libs", flush=True)
 
 
 def codesign(path: Path, identity: str, entitlements: Path | None = None) -> None:
@@ -253,6 +298,7 @@ def main() -> None:
         ["/usr/libexec/PlistBuddy", "-c", "Print CFBundleShortVersionString",
          str(app / "Contents" / "Info.plist")], "version").stdout.strip()
 
+    check_no_local_libs(app)
     sign_app(app, args.identity)
     dmg = build_dmg(app, args.out_dir, version, args.identity)
     print(f"[dmg] {dmg} ({dmg.stat().st_size / 1e6:.0f} MB)", flush=True)
