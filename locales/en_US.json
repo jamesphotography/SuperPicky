@@ -679,6 +679,7 @@
     "culling_burst_fps_label": "Burst Speed (fps)",
     "culling_burst_folders_label": "Group bursts into subfolders",
     "culling_formats_section": "File formats to process",
+    "culling_formats_groups_label": "Formats to include",
     "culling_formats_all": "All supported formats",
     "culling_formats_selected": "Only the formats checked below",
     "culling_formats_heif": "HEIF (HIF / HEIF / HEIC)",

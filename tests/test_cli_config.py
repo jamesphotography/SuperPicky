@@ -81,6 +81,19 @@ def test_schema_keys_unique_and_types_known() -> None:
         assert f.type in FIELD_TYPES, f.key
 
 
+def test_no_duplicate_label_keys_within_section() -> None:
+    from core.settings_schema import SECTIONS
+
+    for sec in SECTIONS:
+        seen: Dict[str, str] = {}
+        for f in sec.fields:
+            assert f.label_key not in seen, (
+                f"duplicate label_key {f.label_key!r} in section {sec.id!r}: "
+                f"{seen[f.label_key]!r} and {f.key!r}"
+            )
+            seen[f.label_key] = f.key
+
+
 def test_schema_real_keys_exist_in_default_config() -> None:
     from advanced_config import AdvancedConfig
 

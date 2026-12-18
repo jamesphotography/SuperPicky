@@ -508,7 +508,7 @@ def _build_sections() -> Tuple[Section, ...]:
                       ("all", "settings.culling_formats_all"),
                       ("selected", "settings.culling_formats_selected"),
                   )),
-            _real("format_filter_groups", "string_list", "settings.culling_formats_section",
+            _real("format_filter_groups", "string_list", "settings.culling_formats_groups_label",
                   choices=_format_group_choices(),
                   visible_when={"key": "format_filter_mode", "equals": "selected"}),
         )),
