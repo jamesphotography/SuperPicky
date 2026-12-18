@@ -1,7 +1,8 @@
 # 整合第 3 步：引擎接口（请求 / 返回格式）
 
 > 2026-12-18。承接 `2026-12-17-integration-step3-feature-inventory.md` 末尾「第 3 步开始前要先定的引擎接口」六项。
-> 目的：第 3 步先用「一次一启动」的命令行跑通，第 2 步换成常驻进程时，**请求和返回一个字段都不改**，Birdsville 只换传输方式。
+> 目的：第 3 步（选片流程搬进 Birdsville）要用到的引擎命令，全部是「一次一启动」的命令行。
+> 2026-12-18 第三轮修订：识鸟面板、鸟名查询延后，常驻模式取消（理由见功能清单文末），原第 2、5 节与第 6 节前三小节已删。
 > 现状按 2026-12-18 sp5 `c1dae1ed` 和 Birdsville main `f965fc5` 的代码核对。标「待拍板」的是要你定的。
 
 ## 0. 现状（不改的部分）
@@ -13,25 +14,13 @@
 
 ## 1. 总原则
 
-1. **所有新命令都用同一套 `--jsonl` 事件协议**，不另起一种格式。查询类命令（读设置、识鸟、搜鸟名、体检）= 一条或几条结果事件 + 一条 `done`。
+1. **所有新命令都用同一套 `--jsonl` 事件协议**，不另起一种格式。查询类命令（读设置、区域列表、体检、选片摘要）= 一条或几条结果事件 + 一条 `done`。
 2. **只加不改**：已有事件、字段、命令一个不删不改名；新内容靠新事件、新字段、新命令。`api` 保持 1，每个新功能加一个能力名进 `capabilities`；Birdsville 遇到旧引擎缺这个能力，就隐藏对应入口并提示升级（写回命令已经这么做）。
 3. **单行 ≤ 64 KiB**：大块数据拆成多条事件（例如设置按小节一条一条发），不靠调大 Birdsville 的上限。
 4. **文字由引擎翻译好再给**：界面上要显示的标签、说明、错误信息由引擎按 `--lang` 翻好放进 JSON，Birdsville 不再另存一份翻译（否则三语要两边维护）。**数据字段不翻译**（`cn_name` / `en_name` / 学名 / 代码原样给）。
 5. **引擎是唯一做规则的地方**：取值范围的限制、联动（改阈值 → 档位变成「自定义」）、配额之和 ≤ 95 这类规则只在 Python 里实现；Birdsville 只显示引擎给的范围，提交后以引擎返回的值为准。
 6. **错误**：沿用 `error` 事件，新增可选的 `code` 字段（英文短标识，如 `unknown_key`、`file_missing`），供 Birdsville 按情况处理；`message` 是翻译好的文字。错误信息要写出是哪个模块出的错（`YOLO` / `BirdID` / `ExifTool` / `Config` 等，CLAUDE.md 规定）。
 7. **退出码**：0 成功，1 失败，130 暂停（已有）。Birdsville 以 `done.status` 为准，退出码只作兜底。
-
-## 2. 第 2 步常驻模式的外壳（现在就定，第 3 步不实现）
-
-为了保证「换传输不改格式」，常驻模式**直接复用命令行参数**，不另设计方法名：
-
-- 启动：`SuperPicky --cli serve`（只走 stdin / stdout，不开端口）。
-- 请求（Birdsville → stdin，一行一个）：`{"id":"17","argv":["identify","/tmp/a.png","--top","5"]}`，`argv` 就是第 3 步要传的命令行参数（不含 `--cli`、`--jsonl`，常驻模式默认就是 jsonl）。
-- 返回：这条命令原本会输出的每条事件原样加上 `"id":"17"`。
-- 取消：`{"id":"17","cancel":true}`。
-- 同一时间可以有多个请求在跑（例如选片进行中搜鸟名），各自按 `id` 区分；选片和识鸟共用模型时怎么排队，第 2 步再设计。
-
-所以第 3 步 Birdsville 写的「解析某命令的事件」那部分代码，第 2 步原样复用，只换成按 `id` 分发。
 
 ## 3. 语言参数（清单第 6 项）
 
@@ -110,100 +99,13 @@
 
 能力名：`config`。
 
-## 5. 识鸟（清单第 2 项）
-
-### 5.1 决定修改（待拍板）
-
-清单 C、E 两节原定「第 3 步识鸟面板先用已常驻的 5156 识鸟服务」。核对代码后发现**这条路走不通**：
-
-- 打包版里识鸟服务是旧 Qt 主窗口进程里的一个线程（`server_manager.start_server_thread`），只有在 SuperPicky 窗口开着时才在；整合后没有 Qt 窗口，就没有 5156。
-- 要用它，就得先给它写一个「无界面单独启动」的命令，再让 Birdsville 管它的启动和退出；到第 2 步又换成常驻引擎，这部分要整个扔掉。
-
-**建议**：第 3 步识鸟面板直接用一次一启动的命令行 `identify --jsonl`，5156 在第 3 步完全用不到（与 E 节「LR 插件改走命令行、5156 对外服务去掉」方向一致）。
-
-本机实测（源码模式，M 系列 Mac，`img/_Z9W0960.jpg`，2026-12-18）：
-
-| 情况 | 耗时 |
-|---|---|
-| 命令行冷启动（`version --json`） | 0.05 s |
-| 单张识鸟，首次（磁盘冷） | 6.2 s |
-| 单张识鸟，再次 | 1.5 s |
-
-1.5 秒对「拖一张图进来识别」可以接受；模型常驻、做到亚秒级是第 2 步的事。**打包版的启动时间还没测**（PyInstaller 解包会更慢，Windows 尤其），第 3 步开工前在两个平台各测一次，如果打包版每次超过 4 秒，再考虑把常驻模式提前。
-
-### 5.2 `identify --jsonl`
-
-`SuperPicky --cli --lang zh-CN identify /path/a.jpg --jsonl [--top 5] [--country CA] [--region CA-ON] [--no-ebird] [--no-gps] [--no-yolo]`
-
-- 国家 / 省州不传时用设置里的（与现在 5156 的行为相同）。
-- 截图和剪贴板：Rust 侧把图片存成临时 PNG（放在 Birdsville 自己的临时目录），把路径传给引擎，用完由 Birdsville 删除。**不用 base64 走参数**：Windows 命令行总长上限约 32 K 字符。
-- `--jsonl` 模式**只识别、不写元数据**；要把结果写进照片，走已有的 `set-species`（一个写入入口，避免两套写法）。
-- 事件：一条 `candidates`，字段在 `reidentify` 现有的 `cn` / `en` / `latin` / `confidence` 之上**只加不改**：
-
-```json
-{"event":"candidates","file":"/path/a.jpg","ok":true,
- "candidates":[{"cn":"黑顶山雀","en":"Black-capped Chickadee","latin":"Poecile atricapillus",
-   "confidence":92.4,"display_name":"黑顶山雀","pinyin":"hēi dǐng shān què",
-   "ebird_match":true,"rarity_100":12.5,"iucn":"LC"}],
- "bird_box":[0.31,0.22,0.40,0.47],
- "geo":{"source":"gps","country":"CA","region":"CA-ON","species_count":412,"warning":null}}
-{"event":"done","status":"ok","summary":{"total":1,"failed":0}}
-```
-
-- `bird_box`：YOLO 找到的鸟框，按原图宽高换成 0–1 的比例 `[x, y, w, h]`，Birdsville 拿来画裁剪预览；没检测到鸟时为 `null`。
-- `geo.source`：`gps`（照片自带）/ `setting`（设置里选的）/ `none`（全球）；`warning` 是降级提示（例如中澳美加的照片只用上国家级名录，沿用 `birdid_server.geo_filter_warning`，实现时移到不依赖 Flask 的模块）。
-- 识别失败：`ok:false` + `error`（例如 `"BirdID: 模型加载失败"`），`done` 为 `failed`。
-- 旧的给人看的 `identify` 输出保持不变（不带 `--jsonl` 时）。
-
-能力名：`identify`。
-
-## 6. 鸟名查询、国家 / 区域列表（清单第 3 项）
-
-### 6.1 为什么走引擎，不让 Birdsville 直接读库
-
-现在的鸟名搜索不只是查一张表：拼音搜索只在简体界面开、四位代码按前缀匹配（#155）、繁体界面要做简繁转换、还要叠加罕见度分级、自定义罕见度、国家保护等级的多种名字匹配。这些逻辑都在 Python 里（`ui/birdname_search_widget.py`、`tools/birdname_versions.py`、`tools/zh_convert.py`、`core/china_protection.py`）。Birdsville 用 Rust 再写一遍，两边迟早不一致。
-
-实测加载搜索相关模块 0.18 s，Birdsville 输入时等 300 ms 无输入再查，体验可以接受。
-
-Birdsville 统计页现在用的 `species_ref.sqlite` 暂时不动；按清单 C 节，以后打包时由 SuperPicky 的数据生成。
-
-### 6.2 `species search`
-
-`SuperPicky --cli --lang zh-CN species search "hdsq" --jsonl [--limit 30]`
-
-```json
-{"event":"result","ok":true,"query":"hdsq","items":[
-  {"latin":"Poecile atricapillus","cn":"黑顶山雀","en":"Black-capped Chickadee",
-   "display_name":"黑顶山雀","pinyin":"hēi dǐng shān què","code":"bkcchi","matched":"pinyin"}]}
-{"event":"done","status":"ok","summary":{"total":1}}
-```
-
-`matched`：`name` / `pinyin` / `code` / `latin`，Birdsville 用来高亮。
-
-### 6.3 `species info`
-
-`SuperPicky --cli --lang zh-CN species info "Poecile atricapillus" --jsonl`
-
-```json
-{"event":"result","ok":true,"latin":"Poecile atricapillus","cn":"黑顶山雀","en":"Black-capped Chickadee",
- "display_name":"黑顶山雀","pinyin":"hēi dǐng shān què",
- "rarity":{"score":12.5,"tier":"common","label":"常见"},
- "custom_rarity":null,
- "iucn":{"code":"LC","label":"无危"},
- "description":"……",
- "china_protection":null}
-```
-
-- `china_protection` 只在 `--lang` 是中文时才返回（与现在「只在中文界面显示」一致），其余语言不带这个字段。
-- 以后不再往这里加图鉴类字段（2026-10-31 定的「SuperPicky 的目的是选鸟」）。
-
-### 6.4 `regions`
+## 6. 国家 / 区域列表（设置里的识鸟国家 / 省州用）
 
 - `SuperPicky --cli --lang en regions --jsonl` → 一条 `result`：`{"countries":[{"code":"CA","name":"Canada","has_regions":true}],"shortlist":["AU","CN",...]}`（约 250 个国家，单行约 15 KiB）。
 - `SuperPicky --cli --lang en regions CA --jsonl` → `{"country":"CA","regions":[{"code":"CA-ON","name":"Ontario"}]}`。
 - 数据来源 `core/region_data.py`，与 #178 加拿大 13 省同一份。
 
-能力名：`species`、`regions`。
+能力名：`regions`。
 
 ## 7. 体检 `doctor`（清单第 4 项）
 
@@ -295,8 +197,6 @@ Birdsville 统计页现在用的 `species_ref.sqlite` 暂时不动；按清单 C
 |---|---|
 | `lang` | 全局 `--lang` |
 | `config` | `config get` / `config set` / `config restore-defaults` |
-| `identify` | `identify --jsonl` |
-| `species` | `species search` / `species info` |
 | `regions` | `regions` |
 | `doctor` | `doctor` |
 | `plan` | `process --plan` |
@@ -309,21 +209,28 @@ Birdsville 统计页现在用的 `species_ref.sqlite` 暂时不动；按清单 C
 - 事件格式：每行都能解析、只有一条 `done`、单行不超过 64 KiB；`--lang` 三语都跑一遍，中文没有乱码。
 - `config set`：全部生效或全部不生效；联动；超范围被修正并列进 `clamped`；改完重读文件一致；用临时配置文件，**不碰真实设置**（根目录 `conftest.py` 已有防线）。
 - `process --plan`：前后对比目录内容，确认什么都没写。
-- `identify`：用 `img/` 里的样张，检查字段齐全、`bird_box` 在 0–1 之间。
 - 写一个 Birdsville 侧的契约测试样本（固定的 JSON 行），两边仓库各留一份，格式一改两边测试都会红。
 
 ## 11. 实现顺序建议
 
 1. `--lang` + `config get/set/restore-defaults`（设置页是工作量最大的界面，先定它）。
 2. `process --plan` + `log` 事件 + 统计补全（选片对话框用）。
-3. `identify --jsonl` + `species` + `regions`（识鸟面板和鸟名查询用）。
+3. `regions`（设置里的国家 / 省州选择用，可与第 1 项一起做）。
 4. `doctor`。
 
 每完成一项，Birdsville 就做对应的界面，不用等全部写完。
 
+## 12. 设置窗口的归属（2026-12-18 已定）
+
+- 5.0：Birdsville 一个设置窗口；Birdsville 自己的分类手写，选片相关分类按 `config get` 渲染。存储分两处、每项只有一个主人，不会两边同时写同一字段。
+- 5.x：模块 Rust 化时，它的设置随之搬进 Birdsville 存储，引擎改为每次调用时收参数；`core/settings_schema.py` 是搬迁清单。
+- 待实测：打包版 `config get` 的启动时间。如果打开设置要等一两秒，Birdsville 先显示上次缓存的结果、后台刷新，不为此做常驻。
+
+## 13. 连拍的分工（2026-12-18 已定）
+
+- 照片分组显示归 Birdsville；选片时的连拍判定（分组、组内选最佳、整理目录、#173 整组随最高星级搬）归引擎。
+- 现状核对：Birdsville 网格的连拍堆叠由前端 TypeScript `src/burstStack.ts` 的 `detectBurstStacks` 按亚秒时间间隔算（`burstFps` / `burstMinCount`），**不看** `report.db` 的 `burst_id`（`burst_id` 只在信息面板显示）；引擎按「Sony 序号或时间」分组（#168）。两套规则会分出不同的组。
+
 ## 待拍板
 
-1. **第 5.1 节**：第 3 步识鸟面板改用 `identify --jsonl`，不用 5156（清单 C、E 两节随之修改）。
-2. **第 6.1 节**：鸟名查询走引擎命令，不让 Birdsville 直接读库。
-3. **第 2 节**：第 2 步常驻模式直接复用命令行参数（`{"id","argv"}`），不另设计方法名。
-4. 其余格式细节，有要改的直接在文档里标出来。
+1. **连拍一致性**：选过片的文件夹（有 `report.db`），Birdsville 网格按 `burst_id` 堆叠；没选过片的文件夹，仍用它自己的亚秒检测和 `burstFps` / `burstMinCount`。理由：在 Birdsville 里给一个堆叠改星级，`set-rating` 按引擎的组整组搬（#173），两边分组不同就会搬走用户没看到的照片，或者漏搬。
