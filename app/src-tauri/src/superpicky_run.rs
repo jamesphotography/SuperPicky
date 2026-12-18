@@ -227,6 +227,7 @@ pub fn select_engine(
 }
 
 /// Resolves the platform-default SuperPicky executable and prefix arguments.
+#[allow(dead_code)]
 pub fn default_config() -> SuperPickyConfig {
     resolve_config(None)
 }
