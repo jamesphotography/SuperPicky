@@ -164,3 +164,17 @@ exit_code=1
 - [x] `pnpm test`、`pnpm build`、`cargo test`、`cargo clippy --all-targets -- -D warnings` 全绿。
 - [x] 真机 7 项全部通过。
 - [x] 无关文件零改动；仓库里没有引擎产物；`~/Documents/JamesAPPS/engine-builds/` 与 SuperPicky 仓库均未改动。
+
+---
+
+## 8. 审核修复
+
+对照 `docs/REVIEW-2026-12-18-embedded-engine.md` 第 3 节仅修复 M1、M2：
+
+- **修复提交**：`45a5e30`（`fix(ui): open SuperPicky culling settings from dialog and drop unused i18n keys`）
+  - **M1**：`src/App.tsx` 中 `SuperPickyDialog` 的 `onOpenSettings` 将 `setSettingsPage("apps")` 改为 `setSettingsPage("superpicky")`，使「前往设置… / Configure…」直接打开「SuperPicky 选片」设置页。
+  - **M2**：全仓 `grep` 复核无引用后，从 `src/i18n/locales/en.json`、`zh-CN.json`、`zh-TW.json` 同步删除 7 个未用 key：`spRun.notFoundGuide`、`spRun.downloadBtn`、`spRun.downloadUpdateBtn`、`spRun.specifyPath`、`settings.superpicky`、`settings.superpickyTest`、`settings.superpickyArgsHint`。
+- **检查命令结果**：
+  - `pnpm test`：`Test Files 42 passed (42)`，`Tests 218 passed (218)`（588ms）
+  - `pnpm build`（含 `tsc && vite build`）：`✓ 2362 modules transformed.`，`✓ built in 217ms`
+
