@@ -490,7 +490,7 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
         {sp && (sp.picked || sp.isFlying || sp.focusStatus) && (
           <div className="pointer-events-none absolute top-1.5 right-1.5 flex items-center gap-1">
             {sp.picked && (
-              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-black/65 text-warning" title="SuperPicky">
+              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-black/65 text-warning" title={t("sp.picked")}>
                 <Crown size={ICON.xs} />
               </span>
             )}
