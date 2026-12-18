@@ -661,6 +661,7 @@
     "culling_algo_v2_desc": "Photos are ranked within each batch; the best N% get 3 stars",
     "culling_algo_v1_title": "V1 · Fixed Thresholds (Legacy)",
     "culling_algo_v1_desc": "Stars come from fixed sharpness/aesthetic thresholds, not capped by quota",
+    "culling_algo_hint": "V2: photos are ranked within each batch; the best N% get 3 stars. V1: stars come from fixed sharpness/aesthetic thresholds, not capped by quota",
     "culling_threshold_section": "Filter Thresholds",
     "culling_ai_label": "Detection Confidence",
     "culling_sharp_label": "Sharpness Threshold",

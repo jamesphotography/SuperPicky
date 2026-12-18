@@ -3134,11 +3134,35 @@ class ResultsBrowserWindow(QMainWindow):
             self._load_single(value)
 
     def _compute_burst_ids(self):
-        """基于拍摄时间做 burst 分组，时间差 <= 1 秒视为同一组。"""
+        """
+        载入时整理连拍分组（burst_id / burst_position）。
+
+        单个目录：库里已有分组（引擎处理结束时写入，整不整理都有）就直接用，不再
+        清空重算——否则「不整理」文件夹里引擎写的分组会被清掉，Birdsville 也跟着
+        失去堆叠。库里一个分组都没有（引擎写库之前处理的老文件夹）才按 burst_NNN
+        目录反推，兼容旧数据。
+        合并多个批次：仍清空后按 burst_NNN 目录重编全局唯一的组号。各批次库里的
+        组号会撞号，而浏览器多处只按 burst_id 分组，必须先重编。代价是合并视图
+        打开后，未整理子目录的引擎分组会被清掉（旧浏览器整体被 Birdsville 替换前
+        的已知取舍，重跑选片即可恢复）。
+
+        Organize burst groups on load. Single directory: if the database already
+        holds groups (written by the engine at the end of a run, organized or
+        not) use them as-is — clearing would wipe the engine's groups in
+        no-organize folders. Only a database without any group (an old folder)
+        falls back to deriving them from burst_NNN folders. Merged batches still
+        clear and renumber from burst_NNN folders, because per-batch ids collide
+        and the browser groups by burst_id alone in many places.
+        """
         if not self._db:
             return
 
         photos = self._db.get_all_photos()
+        if not self._is_merged and any(p.get("burst_id") is not None for p in photos):
+            self._all_photos = photos
+            self._burst_totals = _burst_totals_from_photos(photos)
+            return
+
         self._db.clear_burst_ids()
         burst_map = _build_burst_update_map(photos)
         if burst_map:

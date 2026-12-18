@@ -661,6 +661,7 @@
     "culling_algo_v2_desc": "同批照片相对排序，按配额取最好的前 N% 为 3 星",
     "culling_algo_v1_title": "V1 · 绝对阈值（旧版）",
     "culling_algo_v1_desc": "按固定锐度/美学阈值定星，星级数量不受配额控制",
+    "culling_algo_hint": "V2：同批照片相对排序，按配额取最好的前 N% 为 3 星。V1：按固定锐度/美学阈值定星，星级数量不受配额控制",
     "culling_threshold_section": "筛选阈值",
     "culling_ai_label": "检测置信度",
     "culling_sharp_label": "锐度阈值",

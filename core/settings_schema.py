@@ -474,7 +474,7 @@ def _build_sections() -> Tuple[Section, ...]:
         # ── 高级 / Advanced ──────────────────────────────────────────────
         Section("rating", "advanced", "settings.sec_rating", (
             _real("rating_algorithm", "enum", "settings.culling_algo_section",
-                  help_key="settings.culling_algo_v1_desc", choices=(
+                  help_key="settings.culling_algo_hint", choices=(
                       ("v2", "settings.culling_algo_v2_title"),
                       ("v1", "settings.culling_algo_v1_title"),
                   )),

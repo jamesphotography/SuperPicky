@@ -661,6 +661,7 @@
     "culling_algo_v2_desc": "同批照片相對排序，按配額取最好的前 N% 為 3 星",
     "culling_algo_v1_title": "V1 · 絕對閾值（舊版）",
     "culling_algo_v1_desc": "按固定銳度/美學閾值定星，星級數量不受配額控制",
+    "culling_algo_hint": "V2：同批照片相對排序，按配額取最好的前 N% 為 3 星。V1：按固定銳度/美學閾值定星，星級數量不受配額控制",
     "culling_threshold_section": "篩選閾值",
     "culling_ai_label": "偵測置信度",
     "culling_sharp_label": "銳度閾值",

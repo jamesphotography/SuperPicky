@@ -205,7 +205,9 @@ def _build_jsonl_summary(stats: Dict[str, Any]) -> Dict[str, Any]:
         "stars": {"3": star_3, "2": star_2, "1": _n("star_1"), "0": star_0},
         "no_bird": no_bird,
         "flying": _n("flying"),
-        "bursts": _n("burst_groups"),
+        # 检测并写进 report.db 的组数（整不整理都有）；旧统计只数建了目录的组
+        # Groups detected and written to report.db (organized or not)
+        "bursts": _n("burst_detected") if "burst_detected" in stats else _n("burst_groups"),
         "elapsed_sec": elapsed,
     }
 

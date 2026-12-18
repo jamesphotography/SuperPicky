@@ -192,6 +192,34 @@ def build_path_update_data(yolo_item: Dict[str, Any], dir_path: str) -> Dict[str
     return data
 
 
+def burst_db_updates(burst_map: Dict[str, int],
+                     burst_positions: Dict[str, int]) -> Dict[str, Tuple[int, int]]:
+    """
+    把引擎的连拍分组换成 report.db 的批量更新表。
+
+    burst_map 里组号 0 表示不属于连拍组，跳过；键换成 report.db 的 filename
+    （去扩展名的文件名前缀），值为 (burst_id, burst_position)。位置缺失时按 0 记。
+
+    参数:
+    burst_map (Dict[str, int]): {照片绝对路径: 组号}，0 = 非连拍
+    burst_positions (Dict[str, int]): {照片绝对路径: 组内按时间的位置（从 1 起）}
+
+    返回:
+    Dict[str, Tuple[int, int]]: {filename 前缀: (burst_id, burst_position)}
+
+    Turn the engine's burst groups into a report.db bulk-update map. Group id 0
+    (not a burst) is skipped; keys are report.db filenames (prefix without
+    extension); values are (burst_id, burst_position), position 0 if missing.
+    """
+    updates: Dict[str, Tuple[int, int]] = {}
+    for filepath, gid in (burst_map or {}).items():
+        if not gid or gid <= 0:
+            continue
+        prefix = os.path.splitext(os.path.basename(filepath))[0]
+        updates[prefix] = (int(gid), int((burst_positions or {}).get(filepath, 0)))
+    return updates
+
+
 def confirmed_species_db_fields(cn_name: str, en_name: str, confidence: float,
                                 burst_source: Optional[str]) -> Dict[str, Any]:
     """
@@ -386,6 +414,10 @@ class PhotoProcessor:
         self.temp_converted_jpegs = set()  # V4.0: Track temp-converted JPEGs to avoid deleting user originals
         self.file_bird_species = {}  # V4.0: Track bird species per file: {'cn_name': '...', 'en_name': '...'}
         self.burst_map = {}  # V4.0.4: Track burst group IDs: {filepath: group_id}, 0 = not a burst
+        # 组内按拍摄时间的位置（从 1 起），与 burst_map 一起在处理结束时写进 report.db
+        # Position within the burst by capture time (from 1); written to report.db
+        # together with burst_map at the end of the run.
+        self.burst_positions: Dict[str, int] = {}
         # SQLite 报告数据库（替代 CSV 缓存）
         self.report_db = None  # 在 _run_ai_detection 中初始化
         self.resume_state = ResumeStateManager(dir_path)
@@ -872,6 +904,16 @@ class PhotoProcessor:
             if metadata_write_mode != "none":
                 self._calculate_picked_flags()
             
+            # 阶段4.5: 把连拍分组写进 report.db（整不整理都写，所有检测到的组都写）。
+            # 分组只由引擎决定（评星的连拍组内三星封顶用的就是这一份），
+            # Birdsville 与旧浏览器只读，不再各自重算。
+            # Stage 4.5: persist burst groups to report.db, organized or not, every
+            # detected group. The engine alone decides groups (the per-burst 3-star
+            # cap uses this same map); viewers only read them.
+            # 连拍检测关闭时 burst_map 为空：整批重跑只清掉旧分组
+            # With burst detection off burst_map is empty: a full run just clears
+            self._persist_burst_groups()
+
             # 阶段5: 文件组织
             if organize_files:
                 self._move_files_to_rating_folders(raw_dict)
@@ -1082,9 +1124,13 @@ class PhotoProcessor:
         
         # 构建映射
         burst_map = {}
+        self.burst_positions = {}
         for group in groups:
-            for photo in group.photos:
+            # group.photos 已按拍摄时间排序（检测器先排序再切组）
+            # group.photos is already in capture-time order (sorted before splitting)
+            for pos, photo in enumerate(group.photos, 1):
                 burst_map[photo.filepath] = group.group_id
+                self.burst_positions[photo.filepath] = pos
         
         if groups:
             total_burst_photos = sum(len(g.photos) for g in groups)
@@ -1106,6 +1152,42 @@ class PhotoProcessor:
 
         return burst_map
     
+    def _persist_burst_groups(self) -> None:
+        """
+        处理结束时把连拍分组写进 report.db，并记录检测到的组数。
+
+        整批处理先清空库里旧的分组，避免上一轮的残组留下；增量选片只追加新组
+        （新组号已在检测后按库内最大组号续编）。写库失败只记日志，不影响选片结果。
+        stats['burst_detected'] 为检测到的组数（命令行完成摘要的 bursts 用它）；
+        stats['burst_groups'] 仍只数整理时建了 burst_NNN 目录的组，主窗口口径不变。
+
+        返回:
+        None
+
+        Persist burst groups to report.db at the end of a run and count them.
+        A full run clears stale groups first; incremental culling only appends
+        (new ids already continue from the database maximum). A write failure
+        is logged and never affects culling results. stats['burst_detected'] is
+        the detected group count (used by the CLI done summary); stats
+        ['burst_groups'] still counts only groups filed into burst_NNN folders.
+        """
+        updates = burst_db_updates(self.burst_map, getattr(self, "burst_positions", {}))
+        self.stats['burst_detected'] = len({gid for gid, _pos in updates.values()})
+        db = getattr(self, "report_db", None)
+        if not db:
+            return
+        try:
+            if not self._incremental_mode:
+                db.clear_burst_ids()
+            if updates:
+                db.update_burst_ids(updates)
+        except Exception as e:
+            # 写库失败不影响选片；Birdsville 退回按时间间隔堆叠
+            # A failed write never affects culling; Birdsville falls back to gap stacking
+            log = getattr(self, "_log", None)
+            if callable(log):
+                log(f"[Burst] report.db write failed: {e}", "warning")
+
     def _consolidate_burst_groups(self, raw_dict: Dict[str, str]) -> Dict[str, int]:
         """
         V4.0.4: 后期连拍合并（跨目录）
