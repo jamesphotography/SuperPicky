@@ -22,7 +22,7 @@ import pytest
 from tools import exit_hooks
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-_SKIP_DIRS = {"tests", ".venv", "venv", "build", "dist", "scripts_dev", "scripts", ".git"}
+_SKIP_DIRS = {"tests", ".venv", "venv", "build", "dist", "scripts_dev", "scripts", ".git", "app"}
 
 
 def _app_python_files() -> list:

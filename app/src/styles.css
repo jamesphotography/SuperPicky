@@ -1,0 +1,460 @@
+/*
+ * Birdsville design tokens and base styles.
+ * Theme palette and token names adapted from RapidRAW
+ * (https://github.com/CyberTimon/RapidRAW, © CyberTimon, AGPL-3.0):
+ * src/styles.css and src/utils/themes.ts.
+ */
+@import "tailwindcss";
+
+@import "@fontsource/poppins/latin-400.css";
+@import "@fontsource/poppins/latin-500.css";
+@import "@fontsource/poppins/latin-600.css";
+@import "@fontsource/poppins/latin-700.css";
+
+@theme {
+  --color-bg-primary: var(--app-bg-primary);
+  --color-bg-secondary: var(--app-bg-secondary);
+  --color-surface: var(--app-surface);
+  --color-card-active: var(--app-card-active);
+  --color-button-text: var(--app-button-text);
+  --color-text-primary: var(--app-text-primary);
+  --color-text-secondary: var(--app-text-secondary);
+  --color-text-tertiary: var(--app-text-tertiary);
+  --color-accent: var(--app-accent);
+  --color-border-color: var(--app-border-color);
+  --color-hover-color: var(--app-hover-color);
+  --color-bg-tertiary: var(--app-bg-tertiary);
+
+  /* Status colours: use with opacity modifiers (text-warning/80, bg-info/10). */
+  --color-warning: #fcd34d;
+  --color-success: #4ade80;
+  --color-info: #7dd3fc;
+  --color-danger: #f87171;
+
+  /* Culling marks: same in every theme so they read the same everywhere. */
+  --color-star: #f5c542;
+  --color-pick: #4ade80;
+  --color-reject: #f87171;
+  --color-label-red: #e5484d;
+  --color-label-yellow: #f5c542;
+  --color-label-green: #46a758;
+  --color-label-blue: #3e7bfa;
+  --color-label-purple: #8e4ec6;
+  --color-speed-red: #e5484d;
+  --color-speed-orange: #f76b15;
+  --color-speed-yellow: #f5c542;
+  --color-speed-green: #46a758;
+  --color-speed-blue: #3e7bfa;
+  /* Multi-selection tick: fixed blue, the accent is white in these themes. */
+  --color-select: #2f6fed;
+
+  --font-sans: var(--font-ui);
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --text-2xs: 0.75rem;
+  --text-xs: 0.8125rem;
+  --text-sm: 0.875rem;
+  --text-base: 0.9375rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 15px;
+
+  --shadow-shiny: 0 0 24px rgba(255, 255, 255, 0.12);
+}
+
+/* Themes. Dark is the default; grey is the neutral 18%-ish surround
+   photographers use for judging exposure and colour. */
+:root,
+[data-theme="dark"] {
+  --app-bg-primary: rgb(24, 24, 24);
+  --app-bg-secondary: rgb(35, 35, 35);
+  --app-surface: rgb(28, 28, 28);
+  --app-card-active: rgb(43, 43, 43);
+  --app-bg-tertiary: rgb(50, 50, 50);
+  --app-button-text: rgb(0, 0, 0);
+  --app-text-primary: rgb(232, 234, 237);
+  --app-text-secondary: rgb(158, 158, 158);
+  --app-text-tertiary: rgb(128, 128, 128);
+  --app-accent: rgb(255, 255, 255);
+  --app-border-color: rgb(45, 45, 45);
+  --app-hover-color: rgb(255, 255, 255);
+}
+
+[data-theme="grey"] {
+  --app-bg-primary: rgb(112, 112, 112);
+  --app-bg-secondary: rgb(96, 96, 96);
+  --app-surface: rgb(94, 94, 94);
+  --app-card-active: rgb(122, 122, 122);
+  --app-bg-tertiary: rgb(110, 110, 110);
+  --app-button-text: rgb(45, 45, 45);
+  --app-text-primary: rgb(255, 255, 255);
+  --app-text-secondary: rgb(230, 230, 230);
+  --app-text-tertiary: rgb(205, 205, 205);
+  --app-accent: rgb(230, 230, 230);
+  --app-border-color: rgb(138, 138, 138);
+  --app-hover-color: rgb(230, 230, 230);
+}
+
+/* Latin glyphs come from Poppins; CJK falls back to the system font for
+   the current language (simplified vs traditional glyph shapes differ). */
+:root {
+  --font-ui: "Poppins", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+:root:lang(zh-TW) {
+  --font-ui: "Poppins", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+  }
+
+  body {
+    @apply bg-bg-primary text-text-primary font-sans text-base antialiased;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+  }
+
+  :where(button, [role="button"]):not([disabled]) {
+    cursor: pointer;
+  }
+
+  :focus {
+    outline: none;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+
+  /* Numbers that update (counts, timings) should not jitter. */
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Global darkroom range sliders: 2px hairline track + crisp 12px matte thumb. */
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 2px;
+    border-radius: 9999px;
+    background: var(--color-border-color);
+    cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 2px;
+    border-radius: 9999px;
+    background: var(--color-border-color);
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 12px;
+    height: 12px;
+    margin-top: -5px;
+    border-radius: 9999px;
+    background: var(--color-accent);
+    border: 1.5px solid var(--color-bg-primary);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+    transition: transform 120ms ease, background-color 120ms ease;
+  }
+  input[type="range"]:hover::-webkit-slider-thumb {
+    transform: scale(1.15);
+  }
+  input[type="range"]:active::-webkit-slider-thumb {
+    transform: scale(1.22);
+  }
+
+  /* Global darkroom checkboxes: crisp monochrome square instead of OS bright-blue box. */
+  input[type="checkbox"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    border-radius: 3px;
+    border: 1px solid var(--color-text-tertiary);
+    background-color: var(--color-bg-primary);
+    cursor: pointer;
+    display: inline-grid;
+    place-content: center;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+  input[type="checkbox"]:hover {
+    border-color: var(--color-text-primary);
+  }
+  input[type="checkbox"]:checked {
+    background-color: var(--color-accent);
+    border-color: var(--color-accent);
+  }
+  input[type="checkbox"]:checked::after {
+    content: "";
+    width: 8px;
+    height: 5px;
+    border-left: 1.8px solid var(--color-button-text);
+    border-bottom: 1.8px solid var(--color-button-text);
+    transform: rotate(-45deg) translateY(-1px);
+  }
+
+  /* Global darkroom selects: flat matte surface with subtle hairline chevron. */
+  select {
+    -webkit-appearance: none;
+    appearance: none;
+    background-image: linear-gradient(45deg, transparent 50%, var(--color-text-secondary) 50%),
+      linear-gradient(135deg, var(--color-text-secondary) 50%, transparent 50%);
+    background-position: calc(100% - 12px) 50%, calc(100% - 7px) 50%;
+    background-size: 5px 5px, 5px 5px;
+    background-repeat: no-repeat;
+    padding-right: 1.75rem;
+  }
+
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: rgba(160, 160, 160, 0.35);
+    border-radius: 9999px;
+    border: 1.5px solid transparent;
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(200, 200, 200, 0.55);
+  }
+}
+
+@utility text-shadow-shiny {
+  text-shadow: 0 0 18px rgba(255, 255, 255, 0.35);
+}
+
+@utility slider-input {
+  @apply h-1 w-full cursor-pointer appearance-none rounded-full bg-bg-primary;
+  &::-webkit-slider-thumb {
+    @apply h-3.5 w-3.5 appearance-none rounded-full bg-accent;
+    transition: transform 150ms ease-in-out;
+  }
+  &:active::-webkit-slider-thumb {
+    transform: scale(1.15);
+  }
+}
+
+/* --- Grid (perf-critical: plain CSS, no per-cell utility churn) --- */
+
+.grid-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  display: flex;
+  contain: layout style;
+  will-change: transform;
+}
+
+.grid-cell {
+  position: relative;
+  padding: 3px;
+  contain: strict;
+}
+
+.grid-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  overflow: hidden;
+  transition: background-color 120ms;
+}
+.grid-cell:hover .grid-card {
+  background: var(--color-card-active);
+}
+.grid-card.selected {
+  background: var(--color-card-active);
+  box-shadow: inset 0 0 0 2px var(--color-accent);
+}
+.grid-card.in-selection {
+  background: var(--color-card-active);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+/* Tick on photos in a multi-selection. */
+.select-tick {
+  position: absolute;
+  top: 0.375rem;
+  left: 0.375rem;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 9999px;
+  background: var(--color-select);
+  color: white;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.4);
+  pointer-events: none;
+}
+.select-tick.small {
+  top: 0.25rem;
+  left: 0.25rem;
+  width: 0.75rem;
+  height: 0.75rem;
+}
+.grid-card.rejected .grid-image,
+.grid-card.rejected .name {
+  opacity: 0.35;
+}
+
+.grid-image {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem 0.5rem 0;
+}
+
+.grid-image img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 2px;
+  opacity: 0;
+  transition: opacity 75ms ease-out;
+}
+.grid-image img.loaded {
+  opacity: 1;
+}
+
+.grid-caption {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 1.5rem;
+  padding: 0 0.5rem;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+.grid-caption .stars {
+  flex-shrink: 0;
+  color: var(--color-star);
+  font-size: var(--text-2xs);
+  letter-spacing: 1px;
+}
+.grid-caption .stars .off {
+  color: var(--color-text-tertiary);
+  opacity: 0.35;
+}
+.grid-caption .name {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.grid-caption .badge {
+  flex-shrink: 0;
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--color-text-tertiary);
+}
+
+.label-dot {
+  flex-shrink: 0;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 2px;
+}
+.label-red { background: var(--color-label-red); }
+.label-yellow { background: var(--color-label-yellow); }
+.label-green { background: var(--color-label-green); }
+.label-blue { background: var(--color-label-blue); }
+.label-purple { background: var(--color-label-purple); }
+
+/* --- Filmstrip (under the loupe) --- */
+
+.film-cell {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  padding: 4px 2px;
+  contain: strict;
+}
+
+.film-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  overflow: hidden;
+  cursor: pointer;
+}
+.film-cell:hover .film-card {
+  background: var(--color-card-active);
+}
+.film-card.selected {
+  background: var(--color-card-active);
+  box-shadow: inset 0 0 0 2px var(--color-accent);
+}
+.film-card.in-selection {
+  background: var(--color-card-active);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+.film-card.partner {
+  box-shadow: inset 0 0 0 2px var(--color-text-tertiary);
+}
+.film-card img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 2px;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.film-card img.loaded {
+  opacity: 1;
+}
+.film-card.rejected img.loaded {
+  opacity: 0.35;
+}
+
+.film-marks {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgb(0 0 0 / 0.55);
+  font-size: var(--text-2xs);
+  line-height: 1.2;
+}
+
+.film-flag {
+  position: absolute;
+  top: 0.3125rem;
+  right: 0.3125rem;
+  filter: drop-shadow(0 0 2px rgb(0 0 0 / 0.8));
+}
