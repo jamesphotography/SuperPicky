@@ -151,6 +151,34 @@
 - **设置分两步**：5.0 在 Birdsville 里做一个正式设置窗口（替换现在的工具栏弹出框），自己的分类手写，「选片 / 识鸟 / 输出与元数据 / 实验室」按引擎 `config get` 渲染；存储仍分两处、各管各的（选片设置在 `advanced_config.json`，规则只在引擎）。5.x 哪个模块 Rust 化，它的设置就随之搬进 Birdsville，`core/settings_schema.py` 那张表就是搬迁清单。
 - **连拍**：照片分组显示归 Birdsville，选片时的连拍判定（分组、选最佳、整理目录、#173 整组随最高星级搬）归引擎。一致性规则见接口文档「待拍板」。
 
+## 已定（2026-12-18，第四轮：连拍归属，取代第三轮「连拍」条目里的一致性部分）
+
+- **连拍分组只由引擎决定**：V2 评星的「连拍组内三星封顶」要用同一份分组，所以不在 Birdsville 另算。引擎在每次处理结束时把分组写进 report.db 的 `burst_id` / `burst_position`：整不整理都写，所有检测到的组都写；整批重跑先清旧组，增量选片只追加。Birdsville 只读、只显示。
+- 老文件夹（引擎没写过分组的）不处理，重跑一次即可。
+- #173（改星级整组随最高星级换目录）保留，靠库里的 `burst_id`，只对 `burst_NNN` 目录里的照片生效。
+- 完成统计里的「连拍组」= 写进库的组数（`stats['burst_detected']`）；主窗口原来的口径（建了目录的组）不变。
+- 在 Birdsville 里手动改星级，不重新套用三星封顶。
+
+## 进度（2026-12-18 收工时）
+
+**第 3 步（选片流程搬进 Birdsville）基本完成，下一步是第 1 步（引擎去 PySide6、PyInstaller 打 sidecar 进 Birdsville.app）。**
+
+- 引擎接口全部做完：`--lang`、`config get/set/restore-defaults`、`regions`、`process --plan`、`--jsonl` 日志事件、`doctor`、防休眠、写回命令（改星 / 改种 / 整种合并 / 重新识别 / 删除后清记录）。
+- Birdsville 接线三步完成：设置窗口、选片对话框（开始前摘要、日志区、完成统计）、体检、连拍堆叠。
+- **第一次真机测试**（调试版 Birdsville + 源码引擎，41 张 NEF 副本）全部流程通过：设置四页渲染与写回、体检、启动打开文件夹、开始前摘要、完成统计、改星级（库 + XMP）、改鸟种（XMP 中文无乱码）、删除后清记录。
+- 测试中修掉：引擎从不写 `burst_id`（Birdsville 不堆叠、连拍组 = 0，见第四轮）；旧浏览器单目录不再清空引擎分组；Birdsville 检测超时 10→30 s（冷启动误报「需要升级」）；「沿用设置」被截断；前置参数框把系统换成的破折号还原成 `--`；评星算法说明同时讲 V1 / V2。复测 7 组连拍与库一致，星级分布与上一轮相同。
+- 提交（均未推送）：SuperPicky sp5 `86c05c14`；Birdsville main `b6a4c16`。
+- **已排除**：处理后「查看结果」网格缩略图空白——普通「重新载入」也一样，且窗口回到前台不做任何操作就自动填满，是电脑操作在后台控制窗口时 WebKit 对后台窗口的节流，用户正常前台使用不会出现，不修。
+
+**遗留（不挡第 1 步）**：
+
+- Birdsville「文件」菜单 Quick Export… / Batch Rename… / Edit Metadata / EXIF… / Metadata Filter 未汉化。
+- 引擎设置页「处理的文件格式」标题出现两次（`format_filter_mode` 与 `format_filter_groups` 共用 `settings.culling_formats_section`）。
+- Birdsville 连拍浮层里的「连拍速度 / 最少张数」对已有 SuperPicky 记录的照片不起作用（分组以引擎为准），容易让人以为调了没反应。
+- 旧浏览器合并视图仍按 `burst_NNN` 目录重编组号，会清掉没整理过的子目录里的引擎分组（旧浏览器以后整体被替换，接受）。
+- 引擎 `--json` 的标准输出里混有非 JSON 日志行（Birdsville 能容忍）。
+- 启动时打开指定文件夹未在 Windows 上测。
+
 ## 待拍板
 
 见 `2026-12-18-engine-interface.md` 末尾。
