@@ -1,0 +1,152 @@
+name: Build SuperPicky 5.0 (macOS)
+
+# SuperPicky 5.0 = Tauri 外壳 app/ + 内置 Python 引擎（SuperPicky_engine.spec）。
+# 与 4.x 的 build-release.yml 分开：那边打的是 4.x Python 界面版，tag 推送会触发；
+# 这里手动运行或推 app-v* tag，产物先存成本次运行的 Artifact，不建 / 不改 GitHub Release。
+# 本机等价流程见 app/docs/embedded-engine.md 与 app/scripts/sign_notarize_mac.py。
+#
+# SuperPicky 5.0 = the Tauri shell in app/ + the embedded Python engine. Kept apart from
+# the 4.x build-release.yml (v* tags). Manual or app-v* tag runs; the DMG is uploaded as a
+# run artifact, no GitHub Release is touched.
+
+# 手动运行要求本文件已在默认分支上；5.0 合入 master 之前用推 `app-v*` tag 触发
+# （不会命中 4.x 的 `v*.*.*`）。tag 触发时 inputs 为空，默认公证。
+# Manual runs need this file on the default branch; until 5.0 lands on master, push an
+# `app-v*` tag (does not match 4.x's `v*.*.*`). Tag runs have no inputs and notarize.
+on:
+  push:
+    tags:
+      - 'app-v*'
+  workflow_dispatch:
+    inputs:
+      notarize:
+        description: 'Notarize with Apple (off = Developer ID signed only)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-app-mac:
+    runs-on: macos-15
+    timeout-minutes: 150
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      # ---------- 引擎 / Engine ----------
+      # 3.13 与本机打引擎用的解释器一致 / Same interpreter as local engine builds.
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+          cache-dependency-path: requirements_mac.txt
+
+      - name: Install engine dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements_mac.txt
+          python -m pip freeze > "$RUNNER_TEMP/pip-freeze.txt"
+
+      # 模型不在仓库里，从 Hugging Face 下到 models/（spec 按 MODELS_TO_DOWNLOAD 清单打包）。
+      # Models are not in git; fetch them into models/ (the spec bundles MODELS_TO_DOWNLOAD).
+      - name: Download models
+        run: python scripts/download_models.py
+
+      - name: Build engine (PyInstaller)
+        run: |
+          pyinstaller SuperPicky_engine.spec --noconfirm \
+            --distpath "$RUNNER_TEMP/engine/dist" --workpath "$RUNNER_TEMP/engine/build"
+          "$RUNNER_TEMP/engine/dist/SuperPickyEngine/SuperPickyEngine" version --json
+
+      # ---------- 外壳 / Shell ----------
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+
+      # libjpeg-turbo 必须静态链接：链接 Homebrew 的 dylib 在 hardened runtime 下
+      # 会因 Team ID 不同被拒，app 一启动就崩（check_no_local_libs 会拦）。
+      # libjpeg-turbo must be linked statically: a Homebrew dylib is rejected under the
+      # hardened runtime (different Team ID) and the app crashes at launch.
+      - name: Build shell (release, vendored libjpeg-turbo)
+        working-directory: app
+        env:
+          TURBOJPEG_SOURCE: vendor
+          TURBOJPEG_STATIC: '1'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm tauri build --bundles app --features vendor-turbojpeg
+
+      - name: Embed engine
+        working-directory: app
+        run: |
+          bash scripts/embed-engine.sh target/release/bundle/macos/SuperPicky.app \
+            "$RUNNER_TEMP/engine/dist/SuperPickyEngine"
+
+      # ---------- 签名与公证 / Signing and notarization ----------
+      # 证书导入临时钥匙串并加进搜索列表，codesign 才找得到（同 4.x build_release_mac.py）。
+      # Import the certificate into a temporary keychain on the search list (as in 4.x).
+      - name: Import signing certificate
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PWD: ${{ secrets.MACOS_CERTIFICATE_PWD }}
+        run: |
+          KC="$RUNNER_TEMP/build.keychain-db"
+          KC_PWD="$(openssl rand -hex 16)"
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KC_PWD" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PWD" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$MACOS_CERTIFICATE_PWD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PWD" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          IDENTITY="$(security find-identity -v -p codesigning "$KC" | awk -F'"' '/Developer ID Application/ {print $2; exit}')"
+          if [ -z "$IDENTITY" ]; then echo "No Developer ID Application identity in the certificate" >&2; exit 1; fi
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "KEYCHAIN_PATH=$KC" >> "$GITHUB_ENV"
+
+      - name: Sign, build DMG, notarize
+        working-directory: app
+        env:
+          NOTARY_APPLE_ID: ${{ secrets.APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          if [ "${{ inputs.notarize }}" != "false" ]; then NOTARY=--notary-env; else NOTARY=; fi
+          python scripts/sign_notarize_mac.py --app target/release/bundle/macos/SuperPicky.app \
+            --identity "$SIGN_IDENTITY" $NOTARY --out-dir "$RUNNER_TEMP/dist"
+          cp "$RUNNER_TEMP/pip-freeze.txt" "$RUNNER_TEMP/dist/engine-pip-freeze.txt"
+          (cd "$RUNNER_TEMP/dist" && shasum -a 256 *.dmg | tee SHA256SUMS.txt)
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v7
+        with:
+          name: superpicky-app-mac-${{ github.sha }}
+          path: ${{ runner.temp }}/dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Remove temporary keychain
+        if: always()
+        run: |
+          if [ -n "${KEYCHAIN_PATH:-}" ]; then security delete-keychain "$KEYCHAIN_PATH" || true; fi

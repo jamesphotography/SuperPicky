@@ -7,7 +7,7 @@ SuperPicky 5.0 macOS 发布签名 + DMG + 公证 / macOS release signing, DMG an
     python3 scripts/sign_notarize_mac.py \
         --app target/release/bundle/macos/SuperPicky.app \
         --identity "Developer ID Application: James Zhen Yu (JWR6FDB52H)" \
-        [--notary-profile superpicky] [--out-dir DIR]
+        [--notary-profile superpicky | --notary-env] [--out-dir DIR]
 
 前提 / Prerequisite:
     `.app` 已由 `TURBOJPEG_SOURCE=vendor TURBOJPEG_STATIC=1 pnpm tauri build --bundles app
@@ -256,18 +256,48 @@ def build_dmg(app: Path, out_dir: Path, version: str, identity: str) -> Path:
     return dmg
 
 
-def notarize(dmg: Path, profile: str) -> None:
+NOTARY_ENV = ("NOTARY_APPLE_ID", "NOTARY_TEAM_ID", "NOTARY_PASSWORD")
+
+
+def notary_auth(profile: str, from_env: bool) -> list[str]:
+    """
+    notarytool 的认证参数：本机用钥匙串 profile，CI 用环境变量。
+
+    参数:
+    profile (str): `xcrun notarytool store-credentials` 存的钥匙串 profile 名（本机）
+    from_env (bool): True 时从 NOTARY_APPLE_ID / NOTARY_TEAM_ID / NOTARY_PASSWORD 读取（CI）
+
+    返回:
+    list[str]: 追加到 notarytool 命令后的认证参数（含密码，不得打印）
+
+    异常:
+    SystemExit: 选了环境变量但缺任何一项
+
+    notarytool auth arguments: a keychain profile locally, environment variables in CI.
+    The result contains the password and must never be printed.
+    """
+    if not from_env:
+        return ["--keychain-profile", profile]
+    values = {name: os.environ.get(name, "").strip() for name in NOTARY_ENV}
+    missing = [name for name, value in values.items() if not value]
+    if missing:
+        raise SystemExit(f"缺少公证环境变量 / missing notary env vars: {', '.join(missing)}")
+    return ["--apple-id", values["NOTARY_APPLE_ID"], "--team-id", values["NOTARY_TEAM_ID"],
+            "--password", values["NOTARY_PASSWORD"]]
+
+
+def notarize(dmg: Path, auth: list[str]) -> None:
     """
     提交公证并等待结果，通过后装订票据。
 
     参数:
     dmg (Path): 已签名 DMG
-    profile (str): `xcrun notarytool store-credentials` 存的钥匙串 profile 名
+    auth (list[str]): notary_auth() 给的认证参数
 
     Submit for notarization, wait, then staple the ticket.
     """
     result = subprocess.run(
-        ["xcrun", "notarytool", "submit", str(dmg), "--keychain-profile", profile,
+        ["xcrun", "notarytool", "submit", str(dmg), *auth,
          "--wait", "--timeout", "45m"],
         text=True, capture_output=True, timeout=3000,
     )
@@ -287,6 +317,9 @@ def main() -> None:
     parser.add_argument("--app", required=True, type=Path)
     parser.add_argument("--identity", required=True)
     parser.add_argument("--notary-profile", default="")
+    parser.add_argument("--notary-env", action="store_true",
+                        help="从 NOTARY_APPLE_ID / NOTARY_TEAM_ID / NOTARY_PASSWORD 读公证凭据（CI）"
+                             " / read notary credentials from env (CI)")
     parser.add_argument("--out-dir", type=Path, default=APP_ROOT / "target" / "release" / "dist")
     parser.add_argument("--version", default="")
     args = parser.parse_args()
@@ -298,11 +331,15 @@ def main() -> None:
         ["/usr/libexec/PlistBuddy", "-c", "Print CFBundleShortVersionString",
          str(app / "Contents" / "Info.plist")], "version").stdout.strip()
 
+    # 先校验凭据齐全，免得签完、打完 DMG 才发现缺项 / Check credentials before the slow steps.
+    notarizing = bool(args.notary_profile) or args.notary_env
+    auth = notary_auth(args.notary_profile, args.notary_env) if notarizing else []
+
     check_no_local_libs(app)
     sign_app(app, args.identity)
     dmg = build_dmg(app, args.out_dir, version, args.identity)
     print(f"[dmg] {dmg} ({dmg.stat().st_size / 1e6:.0f} MB)", flush=True)
-    if args.notary_profile:
+    if notarizing:
         # 第一次公证：DMG 的公证结果覆盖其中 .app 的代码哈希，之后 .app 本身也能装订票据。
         # 只装订 DMG 时，拖进「应用程序」的 .app 没有票据，离线首次打开会被 Gatekeeper 拦
         # （syspolicy_check distribution 报 Notary Ticket Missing）。所以给 .app 装订后
@@ -311,15 +348,15 @@ def main() -> None:
         # then be stapled. A DMG-only staple leaves the dragged-out .app without a ticket
         # (offline first launch fails; syspolicy_check reports Notary Ticket Missing), so
         # staple the .app, rebuild the DMG, then notarize and staple again.
-        notarize(dmg, args.notary_profile)
+        notarize(dmg, auth)
         run(["xcrun", "stapler", "staple", str(app)], "staple app")
         run(["xcrun", "stapler", "validate", str(app)], "staple app validate")
         dmg = build_dmg(app, args.out_dir, version, args.identity)
-        notarize(dmg, args.notary_profile)
+        notarize(dmg, auth)
         run(["syspolicy_check", "distribution", str(app)], "syspolicy_check")
         print(f"[done] 已公证并装订（.app 与 DMG）/ notarized and stapled: {dmg}", flush=True)
     else:
-        print("[done] 已签名，未公证（未给 --notary-profile）/ signed, not notarized", flush=True)
+        print("[done] 已签名，未公证（未给 --notary-profile / --notary-env）/ signed, not notarized", flush=True)
 
 
 if __name__ == "__main__":
