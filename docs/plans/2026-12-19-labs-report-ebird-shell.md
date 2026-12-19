@@ -39,7 +39,7 @@ SuperPickyEngine export-ebird <dir> -o <out.csv> --location L [--country CC] [--
 | `app/src/settings.ts` | 外壳自己的设置（`Settings` 接口 + `DEFAULTS`，存 localStorage）。 |
 | `app/src/panels/FolderPanel.tsx` 约 1019 行 | 目录树右键菜单里的「选片…」，新入口照它加。 |
 | `app/src/SuperPickyDialog.tsx` | 选片完成面板（「查看结果」所在）。 |
-| `app/src/api.ts` 约 808–830 行 | `EngineCountry` / `superpickyRegions`：国家列表（eBird 国家下拉可用）。 |
+| `app/src/api.ts` 约 808–830 行 | `EngineCountry` / `superpickyCountries`：国家列表（eBird 国家下拉可用）；`reveal` / `openDefault`：在 Finder 中显示、用默认程序打开（约 272 行）。 |
 | `@tauri-apps/plugin-dialog` | 已在依赖里；保存对话框用它的 `save`。 |
 
 ## 3. 产品规则 / Product rules
@@ -60,7 +60,7 @@ SuperPickyEngine export-ebird <dir> -o <out.csv> --location L [--country CC] [--
    - 用户在保存对话框里确认覆盖后传 `--force`（系统对话框已问过，不要再问一次）。
 5. **导出 eBird 对话框**：
    - 地点名称（必填，默认空，占位提示「例如：Kakadu NP – Yellow Water」；不能含换行，引号会被引擎去掉）；
-   - 国家（可选下拉，选项来自 `superpicky_regions` 的国家列表，默认「不填」）；
+   - 国家（可选下拉，选项来自 `superpickyCountries` 的国家列表，默认「不填」）；
    - 「写入照片坐标（中位位置）」开关，默认**关**，下面一行灰字：「精确坐标可能暴露敏感地点，例如繁殖地。」；
    - 「导出…」→ 保存对话框，默认 `<文件夹名>-eBird.csv`。
 6. **导出过程**：按钮变「导出中…」并禁用；报告带预览时可能要几十秒，不能卡住界面（Rust 端 `spawn_blocking`）。成功后对话框里显示一行「已保存到 <路径>」加两个按钮「在 Finder 中显示」（Windows：「在资源管理器中显示」，用现有 `reveal`）和「打开」（报告用默认浏览器打开；CSV 不提供「打开」）。失败显示引擎 stderr 的那一行原因（`ErrorBanner`）。
