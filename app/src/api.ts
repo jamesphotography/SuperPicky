@@ -879,6 +879,31 @@ export const superpickyFolderStatus = (dir: string) =>
   invoke<SuperPickyFolderStatus>("superpicky_folder_status", { dir });
 export const superpickyReset = (dir: string, config?: SuperPickyConfig | null) =>
   invoke<void>("superpicky_reset", { dir, config: config ?? null });
+
+/** 导出类型：HTML 报告或 eBird CSV 清单。Export kind: HTML report or eBird CSV checklist. */
+export type ExportKind = "report" | "ebird";
+
+/** 导出命令选项，对应 Rust 端 ExportOptions。Options for superpicky_export, matching Rust ExportOptions. */
+export interface ExportOptions {
+  title?: string | null;
+  textOnly?: boolean;
+  location?: string | null;
+  country?: string | null;
+  includeGps?: boolean;
+  force?: boolean;
+}
+
+/**
+ * 调用引擎导出报告或 eBird 清单，返回引擎输出的结果提示行。
+ * Run the engine's report or eBird export command and return its final status line.
+ */
+export const superpickyExport = (
+  kind: ExportKind,
+  dir: string,
+  output: string,
+  options: ExportOptions,
+  config?: SuperPickyConfig | null,
+) => invoke<string>("superpicky_export", { kind, dir, output, options, config: config ?? null });
 export const superpickyStart = (
   dir: string,
   options: SuperPickyRunOptions,
