@@ -286,6 +286,67 @@ def _eof_means_caller_gone(stream: TextIO) -> bool:
     return stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)
 
 
+def _detach_stdin_for_listener() -> Optional[TextIO]:
+    """
+    Windows 专用：把真实 stdin 换成监听线程独占的私有句柄，并让 fd 0（子进程继承的
+    标准输入）改指 NUL。
+
+    原因：Windows 上同步打开的管道 / 控制台句柄，其 I/O 在同一文件对象上是串行的。
+    监听线程阻塞在 readline() 时，任何继承了这个 stdin 句柄的子进程（exiftool -ver、
+    attrib、RAW 预览提取等）启动时查询该句柄都会一直等下去，表现为
+    「ExifTool timeout (5s) / ExifTool不可用」。私有句柄由 os.dup 生成，默认不可继承；
+    fd 0 改指 NUL 后，子进程继承到的是 NUL，与外壳的管道再无关系。
+    macOS / Linux 的读不会这样阻塞别的进程，不走这里。
+
+    返回:
+    Optional[TextIO]: 私有句柄上的 UTF-8 文本流；任何一步失败返回 None，
+        调用方退回原来直接读 stdin 的做法（并已在 stderr 记一行日志）。
+
+    Windows only: move the real stdin to a private handle owned by the listener thread
+    and point fd 0 (what child processes inherit) at NUL.
+
+    Why: on Windows, I/O on a synchronously opened pipe/console handle is serialized per
+    file object. While the listener blocks in readline(), any child that inherits that
+    stdin handle (exiftool -ver, attrib, RAW preview extraction...) stalls at startup when
+    it queries the handle, which shows up as "ExifTool timeout (5s)". The os.dup copy is
+    non-inheritable by default, and with fd 0 on NUL children inherit NUL instead of the
+    shell's pipe. macOS / Linux reads do not block other processes this way.
+
+    Returns:
+    Optional[TextIO]: a UTF-8 text stream on the private handle, or None if any step
+        failed (the caller falls back to reading stdin directly; one stderr line is logged).
+    """
+    # 先建好私有流，最后才改 fd 0：任何一步失败时 fd 0 仍是原来的 stdin，回退路径照常可用。
+    # Build the private stream first and redirect fd 0 last, so on any failure fd 0 is
+    # still the original stdin and the fallback keeps working.
+    private: Optional[TextIO] = None
+    try:
+        private_fd = os.dup(0)  # 不可继承（PEP 446）/ non-inheritable (PEP 446)
+        try:
+            private = os.fdopen(private_fd, "r", encoding="utf-8", errors="replace", buffering=1)
+        except Exception:
+            os.close(private_fd)
+            raise
+        nul_fd = os.open(os.devnull, os.O_RDONLY)
+        try:
+            # fd 0 改指 NUL；MSVCRT 的 dup2 对 0/1/2 会同步更新 STD_INPUT_HANDLE，
+            # subprocess 给子进程的默认 stdin 取自这里。
+            # Point fd 0 at NUL; MSVCRT dup2 on 0/1/2 also updates STD_INPUT_HANDLE,
+            # which is what subprocess hands to children by default.
+            os.dup2(nul_fd, 0)
+        finally:
+            os.close(nul_fd)
+        return private
+    except Exception as exc:  # noqa: BLE001 - 任何失败都退回旧路径 / any failure falls back
+        if private is not None:
+            try:
+                private.close()
+            except Exception:  # noqa: BLE001
+                pass
+        print(f"StdinCancel: could not detach stdin from child processes: {exc}", file=sys.stderr)
+        return None
+
+
 def start_stdin_cancel_listener(
     on_cancel: Callable[[], None],
     *,
@@ -302,6 +363,11 @@ def start_stdin_cancel_listener(
     Callers should `.set()` the returned Event before normal exit so closing the pipe
     after completion does not trigger cancellation.
 
+    Windows 上不传 stream 时，监听线程读的是 stdin 的私有副本，fd 0 随后改指 NUL，
+    之后本进程启动的子进程拿到的 stdin 都是 NUL（见 _detach_stdin_for_listener）。
+    On Windows without `stream`, the listener reads a private copy of stdin and fd 0 is
+    pointed at NUL, so children started afterwards get NUL as stdin.
+
     参数 / Parameters:
         on_cancel (Callable[[], None]): 取消回调 / Cancellation callback
         stream (Optional[TextIO]): 可选输入流（测试用；默认使用 sys.stdin）
@@ -310,7 +376,13 @@ def start_stdin_cancel_listener(
         threading.Event: 停止标记事件 / Stop-flag event
     """
     stop_event = threading.Event()
-    target_stream = stream if stream is not None else sys.stdin
+    target_stream: Optional[TextIO] = stream
+    if target_stream is None and sys.platform == "win32":
+        # Windows：监听线程改读私有句柄，子进程继承 NUL（见 _detach_stdin_for_listener）。
+        # Windows: read a private handle; children inherit NUL (see _detach_stdin_for_listener).
+        target_stream = _detach_stdin_for_listener()
+    if target_stream is None:
+        target_stream = sys.stdin
     if target_stream is None:
         target_stream = _reopen_fd_utf8(0, "r")
 

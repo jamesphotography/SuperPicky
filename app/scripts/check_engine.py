@@ -17,10 +17,11 @@ relies on it).
        Windows 管道默认是本地代码页，编码不对就是乱码。
        `--lang zh_CN regions --json` decodes as UTF-8 and contains Chinese: the shell reads
        engine output as UTF-8, while Windows pipes default to the ANSI code page.
-    4. 给了 --photo 时：复制到临时目录，`process --jsonl -i` 跑完，done 事件 status=ok，
-       报告库里这张照片有评星（>=1），并打印推理后端。
-       With --photo: copy it to a temp dir, run `process --jsonl -i`, require a done event
-       with status ok and a rating >= 1 in the report DB, and print the inference backend.
+    4. 给了 --photo 时：复制到临时目录，按外壳的方式（stdin 管道一直开着）跑
+       `process --jsonl -i`，done 事件 status=ok，报告库里这张照片有评星（>=1），并打印推理后端。
+       With --photo: copy it to a temp dir, run `process --jsonl -i` the way the shell does
+       (stdin pipe held open), require a done event with status ok and a rating >= 1 in the
+       report DB, and print the inference backend.
 
 任何一项失败都以非零退出码结束 / Any failure exits non-zero.
 """
@@ -33,6 +34,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -57,6 +59,63 @@ def run_engine(engine: Path, args: List[str], timeout: int) -> subprocess.Comple
     print(f"[run] {engine.name} {' '.join(args)}", flush=True)
     return subprocess.run([str(engine), *args], stdin=subprocess.DEVNULL, capture_output=True,
                           timeout=timeout)
+
+
+def run_engine_like_shell(engine: Path, args: List[str], timeout: int) -> subprocess.CompletedProcess:
+    """
+    按外壳的方式运行引擎：stdin 是管道且一直开着，直到引擎退出才关闭。
+
+    外壳（app/src-tauri/src/superpicky_run.rs 的 process 启动）留着 stdin 管道发 `cancel`，
+    所以 `process --jsonl` 必须在「stdin 开着」时也能跑完。只用 DEVNULL 测会漏掉
+    Windows 上 stdin 监听线程卡住子进程的问题（5.0.0-rc1：ExifTool timeout (5s)）。
+    不能用 communicate()：它一开始就关 stdin，引擎会把管道 EOF 当成「调用方退出」而取消。
+
+    参数:
+    engine (Path): 引擎可执行文件
+    args (List[str]): 命令行参数
+    timeout (int): 超时秒数，超时则结束引擎并报错退出
+
+    返回:
+    subprocess.CompletedProcess: stdout/stderr 为 bytes
+
+    异常:
+    SystemExit: 超时
+
+    Run the engine the way the shell does: stdin is a pipe that stays open until the
+    engine exits. The shell keeps that pipe for `cancel`, so `process --jsonl` must finish
+    with stdin open; a DEVNULL-only check missed the Windows bug where the stdin listener
+    stalled child processes (5.0.0-rc1, "ExifTool timeout (5s)"). communicate() is not
+    used because it closes stdin at once, which the engine treats as the caller exiting.
+    """
+    print(f"[run] {engine.name} {' '.join(args)}  (stdin 管道保持打开 / stdin pipe held open)", flush=True)
+    flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW，与外壳一致 / as the shell
+    proc = subprocess.Popen([str(engine), *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, creationflags=flags)
+    chunks: Dict[str, bytes] = {}
+
+    def drain(name: str, pipe) -> None:
+        """后台读完一个输出管道，防止缓冲区写满卡住引擎 / Drain one pipe so the engine never blocks."""
+        chunks[name] = pipe.read()
+
+    readers = [threading.Thread(target=drain, args=(n, p), daemon=True)
+               for n, p in (("stdout", proc.stdout), ("stderr", proc.stderr))]
+    for r in readers:
+        r.start()
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        raise SystemExit(f"{args[0]} 超时 / timed out after {timeout}s (stdin 开着 / stdin held open)")
+    finally:
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        for r in readers:
+            r.join(timeout=30)
+    return subprocess.CompletedProcess(proc.args, proc.returncode,
+                                       chunks.get("stdout", b""), chunks.get("stderr", b""))
 
 
 def json_lines(raw: bytes, what: str) -> List[Dict]:
@@ -140,7 +199,8 @@ def check_process(engine: Path, photo: Path) -> None:
     work = Path(tempfile.mkdtemp(prefix="sp_engine_check_"))
     try:
         shutil.copy2(photo, work / photo.name)
-        res = run_engine(engine, ["process", str(work), "--jsonl", "-i"], 900)
+        # 与外壳相同的启动方式（stdin 管道开着）/ launched like the shell (stdin pipe open)
+        res = run_engine_like_shell(engine, ["process", str(work), "--jsonl", "-i"], 900)
         events = json_lines(res.stdout, "process")
         done: Optional[Dict] = next((ev for ev in reversed(events) if ev.get("event") == "done"), None)
         log = work / "superpicky.log"
