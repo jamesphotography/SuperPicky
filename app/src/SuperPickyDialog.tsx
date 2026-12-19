@@ -8,6 +8,7 @@ import {
   superpickyPlan,
   superpickyProbe,
   superpickyWritebackForget,
+  type ExportKind,
   type SuperPickyEvent,
   type SuperPickyFolderStatus,
   type SuperPickyPlan,
@@ -168,6 +169,12 @@ interface Props {
   onClose: () => void;
   onOpenSettings: () => void;
   onViewResults: (dir: string, organized: boolean) => void;
+  /** 引擎是否支持导出报告（capabilities 含 "report"）。Whether the engine supports report export. */
+  canExportReport?: boolean;
+  /** 引擎是否支持导出 eBird 清单（capabilities 含 "export-ebird"）。Whether the engine supports eBird export. */
+  canExportEbird?: boolean;
+  /** 从完成面板打开报告或 eBird 导出对话框。Open the report or eBird export dialog from the finish panel. */
+  onExport?: (kind: ExportKind, dir: string) => void;
 }
 
 type FlightChoice = "default" | "on" | "off";
@@ -184,6 +191,9 @@ export function SuperPickyDialog({
   onClose,
   onOpenSettings,
   onViewResults,
+  canExportReport = false,
+  canExportEbird = false,
+  onExport,
 }: Props) {
   const { t, i18n } = useTranslation();
   const settings = useSettings();
@@ -456,6 +466,18 @@ export function SuperPickyDialog({
   }, [activeDir]);
 
   const planSupported = probe?.status === "ready" && probe.capabilities.includes("plan");
+  // 完成面板的导出按钮：需同时满足对应实验室开关开着且引擎具备对应能力。
+  // Export buttons on the finish panel require both the lab toggle and engine capability.
+  const showExportReport = Boolean(
+    onExport &&
+      settings.labReportExport &&
+      (canExportReport || (probe?.status === "ready" && probe.capabilities.includes("report"))),
+  );
+  const showExportEbird = Boolean(
+    onExport &&
+      settings.labEbirdExport &&
+      (canExportEbird || (probe?.status === "ready" && probe.capabilities.includes("export-ebird"))),
+  );
 
   // Re-ask the engine for its summary whenever an option that changes it changes
   // (debounced; a stale answer from an earlier request is dropped). With several
@@ -769,10 +791,20 @@ export function SuperPickyDialog({
               </ErrorBanner>
             )}
 
-            <div className="flex justify-end gap-2 pt-1">
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
               <Button variant="ghost" onClick={onClose}>
                 {t("batches.close")}
               </Button>
+              {outcome.status === "ok" && showExportReport && (
+                <Button variant="secondary" onClick={() => onExport!("report", activeDir)}>
+                  {t("spRun.exportReport")}
+                </Button>
+              )}
+              {outcome.status === "ok" && showExportEbird && (
+                <Button variant="secondary" onClick={() => onExport!("ebird", activeDir)}>
+                  {t("spRun.exportEbird")}
+                </Button>
+              )}
               {(outcome.status === "ok" || outcome.status === "paused") && (
                 <Button
                   variant="primary"
@@ -824,9 +856,21 @@ export function SuperPickyDialog({
                       </span>
                       <span className={`shrink-0 ${resultColorFor(item.result)}`}>{resultLabelFor(item.result)}</span>
                       {item.result === "done" && (
-                        <Button size="sm" variant="ghost" onClick={() => onViewResults(item.dir, summaryOrganized)}>
-                          {t("spRun.viewResults")}
-                        </Button>
+                        <div className="flex shrink-0 flex-wrap items-center gap-1">
+                          {showExportReport && (
+                            <Button size="sm" variant="ghost" onClick={() => onExport!("report", item.dir)}>
+                              {t("spRun.exportReport")}
+                            </Button>
+                          )}
+                          {showExportEbird && (
+                            <Button size="sm" variant="ghost" onClick={() => onExport!("ebird", item.dir)}>
+                              {t("spRun.exportEbird")}
+                            </Button>
+                          )}
+                          <Button size="sm" variant="ghost" onClick={() => onViewResults(item.dir, summaryOrganized)}>
+                            {t("spRun.viewResults")}
+                          </Button>
+                        </div>
                       )}
                     </div>
                     {item.result === "failed" && item.error && (

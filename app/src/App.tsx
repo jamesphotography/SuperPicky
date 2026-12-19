@@ -48,6 +48,7 @@ import {
   superpickySetRating,
   superpickySetSpecies,
   searchSpeciesRef,
+  superpickyProbe,
   superpickyStart,
   thumbStats,
   type AestheticsEvent,
@@ -55,6 +56,7 @@ import {
   type AestheticsRunOptions,
   type ConflictPolicy,
   type Editor,
+  type ExportKind,
   type FilterMetaItem,
   type MetaApplyResult,
   type PartialTrashFailure,
@@ -114,6 +116,7 @@ import { MoveCopyDialog, PermanentDeletePhotosDialog, TrashPhotosConfirm } from 
 import { replacePathPrefix } from "./favorites";
 import { invalidateFocus } from "./focus";
 import { SuperPickyDialog, applySuperPickyEvent, type SuperPickyRunState } from "./SuperPickyDialog";
+import { EbirdExportDialog, ReportExportDialog } from "./ExportDialogs";
 import { PanoramaDialog } from "./PanoramaDialog";
 import { ExifEditorDialog } from "./ExifEditorDialog";
 import { BatchRenameDialog } from "./BatchRenameDialog";
@@ -361,6 +364,10 @@ export default function App() {
   const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null);
   const [spDialogDir, setSpDialogDir] = useState<string | null>(null);
   const [spRun, setSpRun] = useState<SuperPickyRunState | null>(null);
+  /** 报告 / eBird 导出对话框状态。Report / eBird export dialog state. */
+  const [spExportDialog, setSpExportDialog] = useState<{ kind: ExportKind; dir: string } | null>(null);
+  /** 内置选片引擎声明的能力列表（用于判断是否显示导出入口）。Engine capabilities from superpickyProbe (gates export entries). */
+  const [spCapabilities, setSpCapabilities] = useState<string[]>([]);
   const spRunRef = useRef<SuperPickyRunState | null>(null);
   spRunRef.current = spRun;
   /** 多目录队列的取消标志：点取消后置 true，runQueue 据此停止后续文件夹。Cancellation flag for the multi-folder queue: set on cancel so runQueue stops the remaining folders. */
@@ -1496,6 +1503,27 @@ export default function App() {
     setAeRun((prev) => (prev ? { ...prev, cancelling: true } : prev));
     void aestheticsCancel();
   }, []);
+
+  const openSpExport = useCallback((kind: ExportKind, dir: string) => {
+    setSpExportDialog({ kind, dir });
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void superpickyProbe(getSuperPickyConfig())
+      .then((res) => {
+        if (!cancelled) setSpCapabilities(res.status === "ready" ? res.capabilities : []);
+      })
+      .catch(() => {
+        if (!cancelled) setSpCapabilities([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const canExportReport = spCapabilities.includes("report");
+  const canExportEbird = spCapabilities.includes("export-ebird");
 
   const openSuperPickyFor = useCallback((dir: string) => {
     if (spRunRef.current?.running) {
@@ -2800,6 +2828,10 @@ export default function App() {
             }}
             onDropPhotos={(indices, dest, mode) => void runMoveOrCopy(mode, indices, dest, "rename")}
             onRunSuperPicky={openSuperPickyFor}
+            spRunningDir={spRun?.running ? spRun.dir : null}
+            canExportReport={canExportReport}
+            canExportEbird={canExportEbird}
+            onExport={openSpExport}
             topSlot={
               folder &&
               !home &&
@@ -3421,7 +3453,16 @@ export default function App() {
             setSettingsPage("superpicky");
           }}
           onViewResults={handleViewSuperPickyResults}
+          canExportReport={canExportReport}
+          canExportEbird={canExportEbird}
+          onExport={openSpExport}
         />
+      )}
+      {spExportDialog?.kind === "report" && (
+        <ReportExportDialog dir={spExportDialog.dir} onClose={() => setSpExportDialog(null)} />
+      )}
+      {spExportDialog?.kind === "ebird" && (
+        <EbirdExportDialog dir={spExportDialog.dir} onClose={() => setSpExportDialog(null)} />
       )}
       {settingsPage && (
         <SettingsWindow

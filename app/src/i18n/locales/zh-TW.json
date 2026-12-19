@@ -510,6 +510,8 @@
     "resultStopped": "已停止，可接著選",
     "resultNotStarted": "未開始",
     "pickAgain": "再選一次",
+    "exportReport": "匯出報告…",
+    "exportEbird": "匯出 eBird 清單…",
     "stage": {
       "reset": "正在重設舊記錄…",
       "scan": "正在掃描照片…",
@@ -1384,6 +1386,7 @@
     "savedTo": "已儲存到 {{path}}",
     "revealMac": "在 Finder 中顯示",
     "revealWin": "在檔案總管中顯示",
-    "open": "開啟"
+    "open": "開啟",
+    "exportBusy": "正在選片，完成後再匯出"
   }
 }

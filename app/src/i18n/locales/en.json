@@ -530,6 +530,8 @@
     "resultStopped": "Stopped, can resume",
     "resultNotStarted": "Not started",
     "pickAgain": "Pick again",
+    "exportReport": "Export report…",
+    "exportEbird": "Export eBird checklist…",
     "stage": {
       "reset": "Resetting previous results…",
       "scan": "Scanning photos…",
@@ -1424,6 +1426,7 @@
     "savedTo": "Saved to {{path}}",
     "revealMac": "Reveal in Finder",
     "revealWin": "Show in Explorer",
-    "open": "Open"
+    "open": "Open",
+    "exportBusy": "Culling in progress — export once finished"
   }
 }
