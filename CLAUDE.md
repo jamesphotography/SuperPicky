@@ -215,5 +215,5 @@ All summary reports must meet the following specifications:
   Run shell commands inside `app/`: `pnpm install`, `pnpm test`, `pnpm build`, `cargo test`, `pnpm tauri build --debug --bundles app`.
 - Python 测试的扫描类代码必须排除 `app/`。
   Repo-scanning Python tests must exclude `app/`.
-- Birdsville 原仓库不再同步。
-  The original Birdsville repository is no longer synced with this repo.
+- Birdsville 原仓库 `jamesphotography/birdsville` 已于 2026-12-19 存档（只读，README 写明已并入本仓库 `app/`），不再同步。将来它可能重新独立发展为与选鸟无关的通用看图浏览器。外壳测试用的样张在 `app/samples/`（不入库，从原仓库本机目录复制而来）。
+  The original Birdsville repository was archived on 2026-12-19 (read-only; its README points here) and is no longer synced. It may one day continue as a standalone, non-birding image browser. Shell test samples live in `app/samples/` (untracked, copied from the old local checkout).
