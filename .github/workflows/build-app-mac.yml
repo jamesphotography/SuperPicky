@@ -27,6 +27,10 @@ on:
 permissions:
   contents: read
 
+# 第三方 action 锁到提交 SHA（本 job 接触签名证书与 Apple 凭据），升级时同时改 SHA 和注释。
+# Third-party actions are pinned to commit SHAs (this job handles the signing certificate
+# and Apple credentials); bump the SHA and the comment together.
+
 jobs:
   build-app-mac:
     runs-on: macos-15
@@ -64,7 +68,7 @@ jobs:
 
       # ---------- 外壳 / Shell ----------
       - name: Set up pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
 
@@ -76,10 +80,10 @@ jobs:
           cache-dependency-path: app/pnpm-lock.yaml
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Cache Rust build
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app
 
