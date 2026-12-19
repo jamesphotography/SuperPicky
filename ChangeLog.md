@@ -1,3 +1,33 @@
+# SuperPicky 5.0.0
+
+**What's new since 4.6.5 — a new app:**
+
+- **A new, much faster photo browser**: SuperPicky 5.0 replaces the old window. Folders of thousands of RAW files open straight away from the camera's own previews; grid, single view and side-by-side compare; stars, pick / reject and colour labels are saved to XMP so Lightroom reads them
+- **Culling runs inside the browser**: the "SuperPicky cull" button runs the same AI engine on the folder. Species, focus, head sharpness, aesthetics and burst groups then appear as filters and sorts, bursts are stacked, and changing a rating or species is written back to SuperPicky's results
+- **New tools**: card import with two backup copies and a read-back check; send to your editor; quick export; a bird statistics page (life list by year and region); panorama stitching on Mac (needs Hugin)
+- **The new AI engine from 4.7**: all models run on ONNX Runtime instead of PyTorch, with the same ratings and species. Windows uses almost any graphics card through DirectML; Mac uses the Apple GPU through CoreML (the first cull after installing takes about 30–40 seconds longer while macOS prepares the models)
+- **Your settings are kept**: 5.0 reads the settings of your current SuperPicky. On Mac it replaces 4.x
+- **Not in 5.0**: the old 4.x window (its results browser, crop workspace and video processing), the Lightroom plug-in, and Intel Macs — Intel Macs stay on the 4.6 series
+- **Windows**: the installer is not code-signed yet; if SmartScreen warns, choose "More info → Run anyway"
+- **System requirements**: Mac with Apple silicon on **macOS 14 Sonoma or newer**; Windows 10/11 64-bit
+
+---
+
+# SuperPicky 5.0.0（中文）
+
+**相比 4.6.5：全新的应用**
+
+- **全新的看图浏览器，快得多**：SuperPicky 5.0 取代了原来的窗口。几千张 RAW 的文件夹直接用相机内嵌预览打开，不用等；网格、单张、并排对比；星级、留用 / 排除、色标写进 XMP，Lightroom 能直接读到
+- **在浏览器里直接选片**：点「SuperPicky 选片」，对当前文件夹运行同一套 AI 引擎。完成后鸟种、对焦、头部锐度、美学分、连拍组都能用来筛选和排序，连拍自动堆叠；改星级、改鸟种会同步写回 SuperPicky 的结果
+- **新工具**：存储卡导入（同时备份两份并回读校验）、发送到修图软件、快速导出、鸟类统计页（按年份和地区的生涯鸟种）、Mac 上的接片（需安装 Hugin）
+- **沿用 4.7 的新 AI 引擎**：所有模型改用 ONNX Runtime，不再使用 PyTorch，评星和识鸟结果不变。Windows 通过 DirectML 几乎任何显卡都能加速；Mac 通过 CoreML 使用苹果 GPU（安装后第一次选片会多花约 30–40 秒，系统在为这台 Mac 准备模型）
+- **保留原有设置**：5.0 沿用你现在 SuperPicky 的设置。Mac 上安装后会替换 4.x
+- **5.0 不包含**：4.x 的旧窗口（结果浏览器、裁剪工作区、视频处理）、Lightroom 插件，也不支持 Intel Mac——Intel Mac 请继续使用 4.6 系列
+- **Windows**：安装包暂未代码签名，如果 SmartScreen 拦截，点「更多信息 → 仍要运行」
+- **系统要求**：Mac 需 Apple 芯片、**macOS 14 Sonoma 或更新**；Windows 10/11 64 位
+
+---
+
 # SuperPicky 4.7.0
 
 **What's new since 4.6.5:**

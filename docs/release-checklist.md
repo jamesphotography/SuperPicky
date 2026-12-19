@@ -9,6 +9,25 @@ user-visible defect.
 
 ---
 
+## 0. SuperPicky 5.0（`v5.*` tag）/ SuperPicky 5.0 releases
+
+5.0 不走下面 4.x 的 `build-release.yml`（它只认 `v4.*.*`），而是 `.github/workflows/release-app.yml`：
+5.0 does not use the 4.x flow below (`build-release.yml` only takes `v4.*.*` tags); it uses `release-app.yml`:
+
+1. 改四处版本号，写法 `5.0.0-rc1` / `5.0.0`（小写 rc、带连字符）：`constants.py` 的 `APP_VERSION`、
+   `app/src-tauri/tauri.conf.json`、`app/package.json`、`app/engine.lock.json`。不一致时发布第一步就失败。
+   Bump the four version fields; the first job fails if they differ.
+2. 在 `ChangeLog.md` 顶部写 `# SuperPicky 5.0.0` + `# SuperPicky 5.0.0（中文）` 两段（截取规则同 4.x）。
+3. 推 tag `v5.0.0-rc1`：校验版本 → Mac（签名+公证）与 Windows 打包 → 建 **Release 草稿**
+   （RC 标 prerelease；附件 DMG、`_setup.exe`、`SHA256SUMS.txt`；正文末尾自动加下载清单，含 gh-proxy 大陆镜像）。
+   Push the tag: versions checked, both platforms built, a **draft** release created.
+4. 下载草稿附件核对（Mac：`stapler validate` + `spctl`；两边核 SHA-256），确认后在 GitHub 上点 Publish。
+   Verify the draft's assets, then publish by hand.
+5. 公开后再改官网（测试版方框）；RC 不改 `downloads_github.json` 的 `latest`。
+6. 只想打包测试、不发布：推 `app-v*` tag（产物只存为运行的 Artifact）。
+
+---
+
 ## 1. 发版前 / Before tagging
 
 ### 1.1 版本号

@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+SuperPicky 5.0 发布辅助脚本（供 .github/workflows/release-app.yml 调用）。
+
+子命令:
+- check-version: 核对 tag 与四处版本号一致（constants.py、tauri.conf.json、package.json、
+  engine.lock.json），不一致直接失败，避免发出「包名是新版、里面是旧版」的安装包。
+- prepare: 把 Mac / Windows 打包工作流的产物整理成 Release 附件（统一命名、合并
+  SHA256SUMS），并在 ChangeLog 截出的说明末尾追加「Download / 下载」清单。
+
+Release helper for SuperPicky 5.0, used by .github/workflows/release-app.yml.
+
+Subcommands:
+- check-version: the tag must match the four version fields (constants.py,
+  tauri.conf.json, package.json, engine.lock.json); fail otherwise, so an installer
+  named as the new version never contains the old one.
+- prepare: turn the mac / Windows build artifacts into release assets (uniform names,
+  one SHA256SUMS) and append a "Download" list to the notes cut from ChangeLog.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# 版本号所在位置（相对仓库根）/ Where the version lives, relative to the repo root.
+VERSION_SOURCES = {
+    "constants.py": "constants.py",
+    "tauri.conf.json": "app/src-tauri/tauri.conf.json",
+    "package.json": "app/package.json",
+    "engine.lock.json": "app/engine.lock.json",
+}
+
+MIRROR_PREFIX = "https://gh-proxy.com/"
+
+
+def read_versions(root: Path) -> dict[str, str]:
+    """
+    读出四处版本号。
+
+    参数:
+    root (Path): 仓库根目录
+
+    返回:
+    dict[str, str]: 文件名 → 版本号
+
+    异常:
+    ValueError: constants.py 里找不到 APP_VERSION
+
+    Read the four version fields.
+
+    Parameters:
+    root (Path): Repository root
+
+    Return:
+    dict[str, str]: File name to version
+
+    Raises:
+    ValueError: APP_VERSION is missing from constants.py
+    """
+
+    versions: dict[str, str] = {}
+    text = (root / VERSION_SOURCES["constants.py"]).read_text(encoding="utf-8")
+    m = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"', text, re.M)
+    if not m:
+        raise ValueError("constants.py: APP_VERSION not found")
+    versions["constants.py"] = m.group(1)
+    for name in ("tauri.conf.json", "package.json", "engine.lock.json"):
+        data = json.loads((root / VERSION_SOURCES[name]).read_text(encoding="utf-8"))
+        versions[name] = str(data.get("version", ""))
+    return versions
+
+
+def version_mismatches(tag: str, versions: dict[str, str]) -> list[str]:
+    """
+    列出与 tag 不一致的版本号。
+
+    参数:
+    tag (str): Release tag，如 v5.0.0-rc1
+    versions (dict[str, str]): read_versions 的结果
+
+    返回:
+    list[str]: 每条不一致的说明；空列表表示全部一致
+
+    List the version fields that do not match the tag.
+
+    Parameters:
+    tag (str): Release tag, e.g. v5.0.0-rc1
+    versions (dict[str, str]): Result of read_versions
+
+    Return:
+    list[str]: One line per mismatch; empty when all match
+    """
+
+    want = tag[1:] if tag.startswith("v") else tag
+    problems = [f"{name}: {got!r} != {want!r}" for name, got in versions.items() if got != want]
+    if not re.fullmatch(r"v5\.\d+\.\d+(-rc\d+)?", tag):
+        problems.insert(0, f"tag {tag!r} is not v5.X.Y or v5.X.Y-rcN")
+    return problems
+
+
+def is_prerelease(tag: str) -> bool:
+    """
+    带 -rc 等后缀的 tag 视为预发布 / A tag with a suffix such as -rc1 is a prerelease.
+
+    参数 / Parameters:
+    tag (str): Release tag
+
+    返回 / Return:
+    bool: 是否预发布 / Whether it is a prerelease
+    """
+
+    return "-" in tag
+
+
+def sha256_of(path: Path) -> str:
+    """
+    计算文件 SHA-256 / SHA-256 of a file.
+
+    参数 / Parameters:
+    path (Path): 文件路径 / File path
+
+    返回 / Return:
+    str: 十六进制摘要 / Hex digest
+    """
+
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def display_size(size: int) -> str:
+    """
+    给人看的大小（十进制，与 GitHub 页面一致）/ Human size, decimal like GitHub.
+
+    参数 / Parameters:
+    size (int): 字节数 / Bytes
+
+    返回 / Return:
+    str: 如 "771 MB" / e.g. "771 MB"
+    """
+
+    if size >= 10**9:
+        return f"{size / 10**9:.2f} GB"
+    return f"{size / 10**6:.0f} MB"
+
+
+def single(directory: Path, pattern: str) -> Path:
+    """
+    在目录里找唯一一个匹配的文件。
+
+    参数:
+    directory (Path): 目录
+    pattern (str): glob
+
+    返回:
+    Path: 匹配到的文件
+
+    异常:
+    FileNotFoundError: 没有或多于一个匹配
+
+    Find exactly one file matching the pattern.
+
+    Raises:
+    FileNotFoundError: Zero or several matches
+    """
+
+    found = sorted(directory.rglob(pattern))
+    if len(found) != 1:
+        raise FileNotFoundError(f"{directory}: expected one {pattern}, found {[p.name for p in found]}")
+    return found[0]
+
+
+def asset_names(tag: str, sha: str) -> tuple[str, str]:
+    """
+    Release 附件的统一文件名（版本 + 平台 + 7 位提交号）。
+
+    参数:
+    tag (str): Release tag
+    sha (str): 构建所用提交
+
+    返回:
+    tuple[str, str]: (Mac DMG 名, Windows 安装器名)
+
+    Uniform asset names (version + platform + 7-char commit).
+
+    Return:
+    tuple[str, str]: (mac DMG name, Windows installer name)
+    """
+
+    short = sha[:7]
+    return f"SuperPicky_{tag}_arm64_{short}.dmg", f"SuperPicky_{tag}_x64_{short}_setup.exe"
+
+
+def render_downloads(tag: str, repo: str, files: list[tuple[str, str, int]]) -> str:
+    """
+    生成「Download / 下载」清单（GitHub 直链 + 大陆镜像）。
+
+    参数:
+    tag (str): Release tag
+    repo (str): owner/name
+    files (list[tuple[str, str, int]]): (平台说明, 文件名, 字节数)
+
+    返回:
+    str: Markdown，以换行结尾
+
+    Build the "Download" list (GitHub link + mainland China mirror).
+
+    Return:
+    str: Markdown, newline-terminated
+    """
+
+    base = f"https://github.com/{repo}/releases/download/{tag}"
+    lines = ["## Download / 下载", ""]
+    for label, name, size in files:
+        url = f"{base}/{name}"
+        lines.append(f"- {label} — [{name}]({url}) · {display_size(size)} · [中国大陆镜像]({MIRROR_PREFIX}{url})")
+    lines += [
+        "- Intel Mac — not available in 5.0; please keep using 4.6 / 5.0 不支持 Intel Mac，请继续使用 4.6 系列",
+        "",
+        "SHA-256: `SHA256SUMS.txt`",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def cmd_check_version(args: argparse.Namespace) -> int:
+    """
+    check-version 子命令：不一致时打印每一处并返回 1 / Print each mismatch and return 1.
+    """
+
+    problems = version_mismatches(args.tag, read_versions(Path(args.root)))
+    for p in problems:
+        print(f"::error::version mismatch: {p}")
+    if problems:
+        return 1
+    print(f"version ok: {args.tag} (prerelease={str(is_prerelease(args.tag)).lower()})")
+    if args.github_output:
+        with open(args.github_output, "a", encoding="utf-8") as f:
+            f.write(f"prerelease={str(is_prerelease(args.tag)).lower()}\n")
+    return 0
+
+
+def cmd_prepare(args: argparse.Namespace) -> int:
+    """
+    prepare 子命令：复制并改名两个安装包、写 SHA256SUMS.txt、追加下载清单。
+    The prepare subcommand: copy + rename both installers, write SHA256SUMS.txt, append downloads.
+    """
+
+    out = Path(args.out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    dmg_name, exe_name = asset_names(args.tag, args.sha)
+    dmg = out / dmg_name
+    exe = out / exe_name
+    shutil.copy2(single(Path(args.mac_dir), "*.dmg"), dmg)
+    shutil.copy2(single(Path(args.win_dir), "*-setup.exe"), exe)
+    sums = "".join(f"{sha256_of(p)}  {p.name}\n" for p in (dmg, exe))
+    (out / "SHA256SUMS.txt").write_text(sums, encoding="utf-8", newline="\n")
+
+    notes = Path(args.notes_in).read_text(encoding="utf-8").rstrip("\n")
+    section = render_downloads(
+        args.tag,
+        args.repo,
+        [
+            ("**Mac (Apple silicon, macOS 14+)**", dmg.name, dmg.stat().st_size),
+            ("**Windows 10/11 64-bit**", exe.name, exe.stat().st_size),
+        ],
+    )
+    Path(args.notes_out).write_text(f"{notes}\n\n{section}", encoding="utf-8", newline="\n")
+    print(sums, end="")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """
+    命令行解析器 / Command-line parser.
+    """
+
+    parser = argparse.ArgumentParser(description="SuperPicky 5.0 release helper")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("check-version", help="tag 与四处版本号一致 / tag matches all version fields")
+    p.add_argument("--tag", required=True)
+    p.add_argument("--root", default=str(REPO_ROOT))
+    p.add_argument("--github-output")
+    p.set_defaults(func=cmd_check_version)
+
+    p = sub.add_parser("prepare", help="整理 Release 附件与说明 / assemble assets and notes")
+    p.add_argument("--tag", required=True)
+    p.add_argument("--sha", required=True)
+    p.add_argument("--repo", required=True)
+    p.add_argument("--mac-dir", required=True)
+    p.add_argument("--win-dir", required=True)
+    p.add_argument("--out-dir", required=True)
+    p.add_argument("--notes-in", required=True)
+    p.add_argument("--notes-out", required=True)
+    p.set_defaults(func=cmd_prepare)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """
+    入口 / Entry point.
+    """
+
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    args = build_parser().parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

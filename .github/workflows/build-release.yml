@@ -1,9 +1,11 @@
 name: Build and Release SuperPicky
 
+# 只认 4.x tag：5.0（v5.*）由 release-app.yml 发布，sp5 上推 v5 tag 不能再打一遍 4.x 界面版。
+# 4.x tags only: 5.0 (v5.*) is released by release-app.yml; a v5 tag on sp5 must not also build the 4.x GUI.
 on:
   push:
     tags:
-      - 'v*.*.*'
+      - 'v4.*.*'
   workflow_dispatch:
     inputs:
       version:

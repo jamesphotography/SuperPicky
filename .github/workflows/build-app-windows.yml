@@ -15,6 +15,8 @@ on:
     tags:
       - 'app-v*'
   workflow_dispatch:
+  # 正式发布由 release-app.yml 调用 / Called by release-app.yml for v5.* tags.
+  workflow_call:
 
 permissions:
   contents: read

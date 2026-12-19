@@ -23,6 +23,13 @@ on:
         description: 'Notarize with Apple (off = Developer ID signed only)'
         type: boolean
         default: true
+  # 正式发布由 release-app.yml 调用（v5.* tag），产物仍是本次运行的 Artifact，由它上传到 Release。
+  # Called by release-app.yml for v5.* tags; it uploads this run's artifact to the Release.
+  workflow_call:
+    inputs:
+      notarize:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
