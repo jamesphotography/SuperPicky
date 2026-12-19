@@ -36,6 +36,17 @@ from tools.jsonl_events import start_stdin_cancel_listener
 cancelled = threading.Event()
 start_stdin_cancel_listener(cancelled.set)
 time.sleep(0.5)  # 让监听线程进入阻塞读 / let the reader block on stdin
+if sys.platform == "win32":
+    # 进程的 STD_INPUT_HANDLE 必须是 NUL（字符设备，FILE_TYPE_CHAR=2），而不是外壳的管道；
+    # 打包版不能靠 CRT 的 dup2 顺带更新它（CI 实测 WinError 6）。
+    # STD_INPUT_HANDLE must be NUL (a character device), not the shell's pipe.
+    import ctypes
+    k32 = ctypes.WinDLL("kernel32")
+    k32.GetStdHandle.restype = ctypes.c_void_p
+    k32.GetFileType.argtypes = (ctypes.c_void_p,)
+    print("STDTYPE:" + str(k32.GetFileType(k32.GetStdHandle(ctypes.c_uint32(-10 & 0xFFFFFFFF)))), flush=True)
+else:
+    print("STDTYPE:2", flush=True)
 flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW，与引擎一致
 try:
     r = subprocess.run([sys.executable, "-c", "print('grandchild-ok')"],
@@ -76,6 +87,7 @@ def test_grandchild_not_blocked_and_cancel_line_still_works() -> None:
     """
     proc = _launch_like_shell()
     try:
+        assert _read_line(proc) == "STDTYPE:2"
         assert _read_line(proc) == "SPAWN:grandchild-ok"
         proc.stdin.write(b"cancel\n")
         proc.stdin.flush()
@@ -92,6 +104,7 @@ def test_pipe_eof_still_cancels() -> None:
     """
     proc = _launch_like_shell()
     try:
+        assert _read_line(proc) == "STDTYPE:2"
         assert _read_line(proc) == "SPAWN:grandchild-ok"
         proc.stdin.close()
         assert _read_line(proc) == "CANCEL:yes"
