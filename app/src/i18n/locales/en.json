@@ -1407,5 +1407,23 @@
     "deepRunning": "Checking models…",
     "deepHint": "Loads each model once (up to ~30 s) and shows GPU or CPU.",
     "unsupported": "The built-in culling engine does not match this version and cannot run a health check. Please reinstall SuperPicky."
+  },
+  "export": {
+    "reportTitle": "Export report",
+    "reportTitleField": "Report title",
+    "reportTextOnly": "Omit photo previews (smaller file)",
+    "ebirdTitle": "Export eBird checklist",
+    "ebirdLocation": "Location name",
+    "ebirdLocationPlaceholder": "e.g. Kakadu NP – Yellow Water",
+    "ebirdCountry": "Country",
+    "ebirdCountryNone": "None",
+    "ebirdIncludeGps": "Include photo coordinates (median)",
+    "ebirdGpsWarning": "Exact coordinates can reveal sensitive locations such as nesting sites.",
+    "exportBtn": "Export…",
+    "exporting": "Exporting…",
+    "savedTo": "Saved to {{path}}",
+    "revealMac": "Reveal in Finder",
+    "revealWin": "Show in Explorer",
+    "open": "Open"
   }
 }

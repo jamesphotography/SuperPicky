@@ -1367,5 +1367,23 @@
     "deepRunning": "正在检查模型…",
     "deepHint": "逐个加载模型试跑一次（最多约 30 秒），显示用的是显卡还是 CPU。",
     "unsupported": "内置选片引擎版本不匹配，不支持体检。请重新安装 SuperPicky。"
+  },
+  "export": {
+    "reportTitle": "导出报告",
+    "reportTitleField": "报告标题",
+    "reportTextOnly": "不嵌入照片预览（文件更小）",
+    "ebirdTitle": "导出 eBird 清单",
+    "ebirdLocation": "地点名称",
+    "ebirdLocationPlaceholder": "例如：Kakadu NP – Yellow Water",
+    "ebirdCountry": "国家",
+    "ebirdCountryNone": "不填",
+    "ebirdIncludeGps": "写入照片坐标（中位位置）",
+    "ebirdGpsWarning": "精确坐标可能暴露敏感地点，例如繁殖地。",
+    "exportBtn": "导出…",
+    "exporting": "导出中…",
+    "savedTo": "已保存到 {{path}}",
+    "revealMac": "在 Finder 中显示",
+    "revealWin": "在资源管理器中显示",
+    "open": "打开"
   }
 }
