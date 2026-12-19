@@ -1503,6 +1503,27 @@ export default function App() {
     setSpDialogDir(dir);
   }, []);
 
+  /**
+   * 选片完成后刷新目录树与当前视图：用户正看着该文件夹（或其子目录）时重新加载。
+   * Refresh the folder tree and the current view after a culling run: reload when the user is viewing this folder (or a subfolder of it).
+   */
+  const refreshAfterRun = useCallback(
+    (dir: string, organized: boolean) => {
+      setTreeVersion((v) => v + 1);
+      // Auto-refresh if the user is currently viewing this folder (or a subfolder of it).
+      const cur = folderRef.current;
+      if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
+        const nextRec = organized ? true : recursiveRef.current;
+        if (organized && !recursiveRef.current) {
+          setRecursive(true);
+          setSavedRecursive(cur.root, true);
+        }
+        void load(cur.root, nextRec, { refresh: true });
+      }
+    },
+    [load],
+  );
+
   const handleStartSuperPicky = useCallback(
     async (dir: string, options: SuperPickyRunOptions) => {
       await flushMarks();
@@ -1536,17 +1557,7 @@ export default function App() {
               }
             : prev,
         );
-        setTreeVersion((v) => v + 1);
-        // Auto-refresh if the user is currently viewing this folder (or a subfolder of it).
-        const cur = folderRef.current;
-        if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
-          const nextRec = options.organize ? true : recursiveRef.current;
-          if (options.organize && !recursiveRef.current) {
-            setRecursive(true);
-            setSavedRecursive(cur.root, true);
-          }
-          void load(cur.root, nextRec, { refresh: true });
-        }
+        refreshAfterRun(dir, options.organize);
       } catch (e) {
         setSpRun((prev) =>
           prev
@@ -1560,7 +1571,7 @@ export default function App() {
         );
       }
     },
-    [load],
+    [load, refreshAfterRun],
   );
 
   const handleResetSuperPicky = useCallback(
