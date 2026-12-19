@@ -1636,6 +1636,8 @@ export default function App() {
                 dir: item.dir,
                 done: 0,
                 total: 0,
+                current: "",
+                stage: "scan",
                 log: appendLog(prev.log, { level: "info", message: `[${i + 1}/${n}] ${item.dir}` }),
                 queue: { ...q, items: queueItems, index: i },
               };
@@ -1651,7 +1653,14 @@ export default function App() {
       });
       setSpRun((prev) =>
         prev && prev.queue
-          ? { ...prev, running: false, cancelling: false, dialogOpen: true, queue: { ...prev.queue, items: result } }
+          ? {
+              ...prev,
+              running: false,
+              cancelling: false,
+              minimized: false,
+              dialogOpen: true,
+              queue: { ...prev.queue, items: result },
+            }
           : prev,
       );
     },

@@ -217,10 +217,11 @@ export function SuperPickyDialog({
   // 「已选过的也重新处理」：已选过的文件夹重置重选，而不是跳过。
   // "Reprocess processed folders": reset and re-cull processed folders instead of skipping.
   const [reprocessAll, setReprocessAll] = useState(false);
-  // 额外文件夹的引擎状态与摘要，按目录缓存（入口/活动文件夹用上面的主状态）。
-  // Engine status and summary per extra folder, cached by dir (the active folder uses the main state above).
+  // 额外文件夹的引擎状态、摘要与摘要错误，按目录缓存（入口/活动文件夹用上面的主状态）。
+  // Engine status, summary and summary error per extra folder, cached by dir (the active folder uses the main state above).
   const [extraStatus, setExtraStatus] = useState<Record<string, SuperPickyFolderStatus>>({});
   const [extraPlans, setExtraPlans] = useState<Record<string, SuperPickyPlan | null>>({});
+  const [extraPlanErrs, setExtraPlanErrs] = useState<Record<string, string>>({});
   // 「再选一次」关掉了汇总面板：回到配置视图重新开始；新一轮运行开始时重置。
   // The summary panel was dismissed via "Pick again": back to the config view;
   // resets whenever a new run starts.
@@ -242,6 +243,8 @@ export function SuperPickyDialog({
     d === activeDir ? { hasReportDb, hasCheckpoint } : (extraStatus[d] ?? null);
   const planFor = (d: string): SuperPickyPlan | null =>
     d === activeDir ? plan : (extraPlans[d] ?? null);
+  const planErrFor = (d: string): string | null =>
+    d === activeDir ? planErr : (extraPlanErrs[d] ?? null);
 
   // 队列运行时 spRun.dir 随队列切换：只要运行状态带 queue 就属于本对话框。
   // During a queue run spRun.dir moves with the queue: any run state carrying a
@@ -364,6 +367,12 @@ export function SuperPickyDialog({
       delete next[target];
       return next;
     });
+    setExtraPlanErrs((prev) => {
+      if (!(target in prev)) return prev;
+      const next = { ...prev };
+      delete next[target];
+      return next;
+    });
     setRejectLines([]);
   };
 
@@ -403,6 +412,7 @@ export function SuperPickyDialog({
     setReprocessAll(false);
     setExtraStatus({});
     setExtraPlans({});
+    setExtraPlanErrs({});
     setSummaryDismissed(true);
   };
 
@@ -415,6 +425,7 @@ export function SuperPickyDialog({
     setReprocessAll(false);
     setExtraStatus({});
     setExtraPlans({});
+    setExtraPlanErrs({});
     setSummaryDismissed(false);
   }, [dir]);
 
@@ -444,6 +455,8 @@ export function SuperPickyDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDir]);
 
+  const planSupported = probe?.status === "ready" && probe.capabilities.includes("plan");
+
   // Re-ask the engine for its summary whenever an option that changes it changes
   // (debounced; a stale answer from an earlier request is dropped). With several
   // folders every folder's plan is refreshed too — at most 2 engine queries in
@@ -451,10 +464,11 @@ export function SuperPickyDialog({
   // 只要影响摘要的选项变化就重新向引擎询问摘要（防抖；丢弃过期回答）。多文件夹时
   // 同时刷新所有文件夹的 plan，同时在跑的查询最多 2 个，避免一次起太多引擎进程。
   useEffect(() => {
-    if (isRunning || outcome || probe?.status !== "ready" || !probe.capabilities.includes("plan")) {
+    if (isRunning || outcome || !planSupported) {
       setPlan(null);
       setPlanLoading(false);
       setPlanErr(null);
+      setExtraPlanErrs({});
       return;
     }
     let stale = false;
@@ -482,10 +496,19 @@ export function SuperPickyDialog({
         tasks.push(() =>
           superpickyPlan(d, options, config).then(
             (p) => {
-              if (!stale) setExtraPlans((prev) => ({ ...prev, [d]: p }));
+              if (stale) return;
+              setExtraPlans((prev) => ({ ...prev, [d]: p }));
+              setExtraPlanErrs((prev) => {
+                if (!(d in prev)) return prev;
+                const next = { ...prev };
+                delete next[d];
+                return next;
+              });
             },
-            () => {
-              if (!stale) setExtraPlans((prev) => ({ ...prev, [d]: null }));
+            (e) => {
+              if (stale) return;
+              setExtraPlans((prev) => ({ ...prev, [d]: null }));
+              setExtraPlanErrs((prev) => ({ ...prev, [d]: String(e) }));
             },
           ),
         );
@@ -502,9 +525,13 @@ export function SuperPickyDialog({
   }, [activeDir, folders, organize, autoIdentify, flight, probe, isRunning, outcome, resetDone, i18n.language]);
 
   const blocked = plan?.blocked != null;
-  // 多文件夹时任一 plan 被挡（危险目录 / 顶层无照片）都禁用「开始」。
-  // In multi mode any blocked plan (dangerous dir / no photos) disables "Start".
+  // 多文件夹时任一 plan 被挡（危险目录 / 顶层无照片）、摘要查询失败或尚未就绪都禁用「开始」。
+  // In multi mode any blocked plan, plan error, or pending status/plan disables "Start".
   const anyBlocked = folders.some((d) => planFor(d)?.blocked != null);
+  const anyPlanErr = planSupported && folders.some((d) => planErrFor(d) !== null);
+  const multiStatusPending = folders.some((d) => statusFor(d) === null);
+  const multiPlanPending =
+    planSupported && (planLoading || folders.some((d) => planFor(d) === null && planErrFor(d) === null));
 
   // 合计摘要：会处理的照片总数（skip 与被挡的不计）、任一非 skip 文件夹会搬文件。
   // Totals: photos to process (skip and blocked excluded) and whether any
@@ -588,13 +615,19 @@ export function SuperPickyDialog({
 
   const title = isRunning
     ? t("spRun.runningTitle")
-    : outcome
-      ? outcome.status === "ok"
-        ? t("spRun.doneTitle")
-        : outcome.status === "paused"
+    : showQueueSummary
+      ? summaryItems.some((it) => it.result === "failed") && !summaryItems.some((it) => it.result === "done")
+        ? t("spRun.failedTitle")
+        : summaryItems.some((it) => it.result === "stopped") && !summaryItems.some((it) => it.result === "done")
           ? t("spRun.pausedTitle")
-          : t("spRun.failedTitle")
-      : t("spRun.title");
+          : t("spRun.doneTitle")
+      : outcome
+        ? outcome.status === "ok"
+          ? t("spRun.doneTitle")
+          : outcome.status === "paused"
+            ? t("spRun.pausedTitle")
+            : t("spRun.failedTitle")
+        : t("spRun.title");
 
   return (
     <DialogShell
@@ -881,14 +914,23 @@ export function SuperPickyDialog({
               </div>
             )}
 
-            {/* 单目录时的「添加文件夹…」入口（多目录时按钮在列表卡片里）。
+            {/* 单目录时的「添加文件夹…」入口（多目录时按钮在列表卡片里）；
+                单目录添加被拒时也在按钮下方显示原因，避免静默吞掉提示。
                 The "Add folders…" entry in single mode (in multi mode the button
-                lives inside the list card). */}
+                lives inside the list card); rejection lines show below it so a
+                single-mode duplicate/overlap pick is never silently dropped. */}
             {!multiMode && (
-              <div>
-                <Button size="sm" variant="ghost" icon={FolderPlus} onClick={() => void handleAddFolders()}>
-                  {t("spRun.addFolders")}
-                </Button>
+              <div className="flex flex-col gap-1">
+                <div>
+                  <Button size="sm" variant="ghost" icon={FolderPlus} onClick={() => void handleAddFolders()}>
+                    {t("spRun.addFolders")}
+                  </Button>
+                </div>
+                {rejectLines.map((line, i) => (
+                  <span key={i} className="px-0.5 text-xs text-warning">
+                    {line}
+                  </span>
+                ))}
               </div>
             )}
 
@@ -993,6 +1035,7 @@ export function SuperPickyDialog({
               <div className="flex flex-col gap-1.5 rounded-md border border-border-color bg-bg-primary/40 p-2.5">
                 {folders.map((d) => {
                   const p = planFor(d);
+                  const err = planErrFor(d);
                   return (
                     <div key={d} className="flex flex-col gap-0.5 rounded-md bg-bg-primary/60 px-2 py-1.5">
                       <div className="flex items-center gap-2 text-xs">
@@ -1001,7 +1044,9 @@ export function SuperPickyDialog({
                         </span>
                         <span className="shrink-0 text-text-tertiary">{stateLabelFor(d)}</span>
                         <span className="w-16 shrink-0 text-right tabular text-text-secondary">
-                          {p === null ? (
+                          {!planSupported || err !== null ? (
+                            "—"
+                          ) : p === null ? (
                             <Loader2 size={ICON.xs} className="inline animate-spin" />
                           ) : p.blocked ? (
                             "—"
@@ -1023,6 +1068,12 @@ export function SuperPickyDialog({
                         <span className="flex items-start gap-1 pl-0.5 text-xs text-danger">
                           <AlertTriangle size={ICON.xs} className="mt-0.5 shrink-0" />
                           <span className="break-all">{p.blocked.message}</span>
+                        </span>
+                      )}
+                      {err !== null && !p?.blocked && (
+                        <span className="flex items-start gap-1 pl-0.5 text-xs text-danger">
+                          <AlertTriangle size={ICON.xs} className="mt-0.5 shrink-0" />
+                          <span className="break-all">{err}</span>
                         </span>
                       )}
                     </div>
@@ -1119,7 +1170,10 @@ export function SuperPickyDialog({
                 variant="primary"
                 icon={Sparkles}
                 disabled={
-                  probe?.status !== "ready" || probing || resetting || (multiMode ? anyBlocked : blocked)
+                  probe?.status !== "ready" ||
+                  probing ||
+                  resetting ||
+                  (multiMode ? anyBlocked || anyPlanErr || multiStatusPending || multiPlanPending : blocked)
                 }
                 onClick={
                   multiMode
