@@ -123,6 +123,8 @@ import { EMPTY_META_FILTER, isMetaFilterActive, matchesMetaFilter, type Metadata
 import { canStitch } from "./pano";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "./AestheticsDialog";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
+import { appendLog } from "./spRunLog";
+import { runQueue, type SpQueueItem, type SpSharedOptions } from "./spQueue";
 import { viewAfterOpen } from "./openView";
 import { buildTimeKeys, compareEntryIndices, loadSortOrder, saveSortOrder, type SortOrder } from "./sortOrder";
 import {
@@ -361,6 +363,8 @@ export default function App() {
   const [spRun, setSpRun] = useState<SuperPickyRunState | null>(null);
   const spRunRef = useRef<SuperPickyRunState | null>(null);
   spRunRef.current = spRun;
+  /** 多目录队列的取消标志：点取消后置 true，runQueue 据此停止后续文件夹。Cancellation flag for the multi-folder queue: set on cancel so runQueue stops the remaining folders. */
+  const spQueueCancelRef = useRef(false);
   const [aeDialogDir, setAeDialogDir] = useState<string | null>(null);
   const [aeRun, setAeRun] = useState<AestheticsRunState | null>(null);
   const aeRunRef = useRef<AestheticsRunState | null>(null);
@@ -1574,6 +1578,93 @@ export default function App() {
     [load, refreshAfterRun],
   );
 
+  /**
+   * 按队列逐个文件夹运行选片：先刷新标记一次，用 runQueue 串行调用引擎，
+   * 每项开始/完成时更新当前文件夹进度、队列日志与合计进度，全部结束后恢复队列完整结果。
+   *
+   * Run culling folder-by-folder as a queue: flush marks once, drive the engine
+   * serially through runQueue, update the current folder's progress, the queue
+   * log and the aggregate progress per item, and restore the full queue result
+   * when every folder has been processed.
+   */
+  const handleStartSuperPickyQueue = useCallback(
+    async (items: SpQueueItem[], shared: SpSharedOptions) => {
+      await flushMarks();
+      spQueueCancelRef.current = false;
+      const n = items.length;
+      // 照片总数只统计会处理的文件夹（skip 项的 photos 为 0）。
+      // The photo total counts only folders that will run (skip entries carry 0).
+      const totalPhotos = items.reduce((sum, it) => (it.action === "skip" ? sum : sum + it.photos), 0);
+      const firstRun = items.find((it) => it.action !== "skip");
+      setSpRun({
+        dir: firstRun?.dir ?? items[0]?.dir ?? "",
+        running: true,
+        minimized: false,
+        dialogOpen: true,
+        cancelling: false,
+        organized: shared.organize,
+        done: 0,
+        total: 0,
+        current: "",
+        stage: "scan",
+        warnings: 0,
+        log: [],
+        outcome: null,
+        launchError: null,
+        queue: { items, index: 0, totalPhotos, doneBefore: 0 },
+      });
+      const result = await runQueue(items, shared, {
+        start: (dir, opts) => superpickyStart(dir, opts, getSuperPickyConfig()),
+        isCancelled: () => spQueueCancelRef.current,
+        onItem: (i, item) => {
+          // 项结束且完成：先刷新目录树与当前视图（副作用放在状态更新之外，保持 updater 纯）。
+          // The entry finished as done: refresh the tree and the current view first (side effects stay outside the updater so it stays pure).
+          if (item.result === "done") {
+            refreshAfterRun(item.dir, shared.organize);
+          }
+          setSpRun((prev) => {
+            if (!prev || !prev.queue) return prev;
+            const q = prev.queue;
+            // 每次回调都把这一项换成最新状态。
+            // Replace this entry with its latest state on every callback.
+            const queueItems = q.items.map((it, k) => (k === i ? item : it));
+            // 项开始（还没有 result）且不是 skip：切到该文件夹、重置进度、插一行队列日志。
+            // Entry started (no result yet) and not a skip: switch to it, reset progress, log the queue line.
+            if (item.result === undefined && item.action !== "skip") {
+              return {
+                ...prev,
+                dir: item.dir,
+                done: 0,
+                total: 0,
+                log: appendLog(prev.log, { level: "info", message: `[${i + 1}/${n}] ${item.dir}` }),
+                queue: { ...q, items: queueItems, index: i },
+              };
+            }
+            // 项完成：把它的照片数计入总进度的已完成部分。
+            // Entry done: count its photos into the finished part of the overall progress.
+            if (item.result === "done") {
+              return { ...prev, queue: { ...q, items: queueItems, doneBefore: q.doneBefore + item.photos } };
+            }
+            return { ...prev, queue: { ...q, items: queueItems } };
+          });
+        },
+      });
+      setSpRun((prev) =>
+        prev && prev.queue
+          ? { ...prev, running: false, cancelling: false, dialogOpen: true, queue: { ...prev.queue, items: result } }
+          : prev,
+      );
+    },
+    [refreshAfterRun],
+  );
+
+  // 队列入口下一步接进选片对话框（「添加文件夹…」流程）；在此之前先显式引用一次，
+  // 满足 tsconfig 的 noUnusedLocals，避免这个尚未接线的处理函数让构建失败。
+  // The queue entry gets wired into the culling dialog next (the "add folders…" flow);
+  // until then, reference it explicitly once so noUnusedLocals doesn't fail the build
+  // over this not-yet-wired handler.
+  void handleStartSuperPickyQueue;
+
   const handleResetSuperPicky = useCallback(
     async (dir: string) => {
       await flushMarks();
@@ -1588,6 +1679,9 @@ export default function App() {
   );
 
   const handleCancelSuperPicky = useCallback(() => {
+    // 队列运行时同时置位取消标志，runQueue 据此把当前项记「已停止」、其余记「未开始」。
+    // While a queue runs, also raise the cancellation flag so runQueue marks the current entry stopped and the rest not started.
+    spQueueCancelRef.current = true;
     setSpRun((prev) => (prev ? { ...prev, cancelling: true } : prev));
     void superpickyCancel();
   }, []);
@@ -2383,6 +2477,7 @@ export default function App() {
               <Sparkles size={ICON.sm} className="animate-pulse text-select" />
               <span className="tabular">
                 SuperPicky {spRun.total > 0 ? `${Math.min(100, Math.round((spRun.done / spRun.total) * 100))}%` : "…"}
+                {spRun.queue && ` ${spRun.queue.index + 1}/${spRun.queue.items.length}`}
               </span>
             </button>
           )}

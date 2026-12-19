@@ -17,6 +17,7 @@ import { DialogShell } from "./FileOpsDialogs";
 import { updateSettings, useSettings } from "./settings";
 import { getSuperPickyConfig } from "./superpickyRunner";
 import { appendLog, logLevel, type SpLogLine } from "./spRunLog";
+import type { SpQueueItem } from "./spQueue";
 import { SuperPickyPlanCard, SuperPickyRunLog, SuperPickySummaryDetail } from "./SuperPickyRunPanels";
 import { Button, ErrorBanner, SegmentedControl, Switch, ICON } from "./ui";
 
@@ -36,6 +37,11 @@ export interface SuperPickyRunState {
   log: SpLogLine[];
   outcome: SuperPickyRunOutcome | null;
   launchError: string | null;
+  /**
+   * 多目录队列状态；没有该字段时一切照旧（单目录）。
+   * Multi-folder queue state; when absent everything behaves as before (single folder).
+   */
+  queue?: { items: SpQueueItem[]; index: number; totalPhotos: number; doneBefore: number };
 }
 
 export function applySuperPickyEvent(prev: SuperPickyRunState, ev: SuperPickyEvent): SuperPickyRunState {
