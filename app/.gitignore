@@ -10,3 +10,7 @@ dist/
 /src-tauri/gen/
 .superpowers/
 __pycache__/
+
+# Windows 发布构建时 CI 把引擎复制到这里（见 tauri.windows-engine.conf.json）
+# CI copies the engine here for Windows release builds
+/src-tauri/engine/

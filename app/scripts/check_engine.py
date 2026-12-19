@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+检查一个打好的 SuperPicky 引擎能否被外壳使用（跨平台，Windows CI 主要靠它）。
+Check that a built SuperPicky engine is usable by the shell (cross-platform; the Windows CI
+relies on it).
+
+用法 / Usage:
+    python scripts/check_engine.py <SuperPickyEngine 可执行文件> [--photo 照片] [--deep]
+
+检查项 / Checks:
+    1. `version --json` 的版本、api、能力与 engine.lock.json 一致（同 embed-engine.sh）。
+       Version, api and capabilities match engine.lock.json (same as embed-engine.sh).
+    2. `doctor --jsonl` 的 result.ok 为真；`--deep` 时逐个加载模型。
+       `doctor --jsonl` reports ok; `--deep` loads every model.
+    3. `--lang zh_CN regions --json` 的输出按 UTF-8 解码且含中文：外壳按 UTF-8 读引擎输出，
+       Windows 管道默认是本地代码页，编码不对就是乱码。
+       `--lang zh_CN regions --json` decodes as UTF-8 and contains Chinese: the shell reads
+       engine output as UTF-8, while Windows pipes default to the ANSI code page.
+    4. 给了 --photo 时：复制到临时目录，`process --jsonl -i` 跑完，done 事件 status=ok，
+       报告库里这张照片有评星（>=1），并打印推理后端。
+       With --photo: copy it to a temp dir, run `process --jsonl -i`, require a done event
+       with status ok and a rating >= 1 in the report DB, and print the inference backend.
+
+任何一项失败都以非零退出码结束 / Any failure exits non-zero.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Dict, List, Optional
+
+APP_ROOT = Path(__file__).resolve().parent.parent
+LOCK_FILE = APP_ROOT / "engine.lock.json"
+
+
+def run_engine(engine: Path, args: List[str], timeout: int) -> subprocess.CompletedProcess:
+    """
+    运行引擎并以字节形式取回输出（解码由调用方按 UTF-8 严格做）。
+
+    参数:
+    engine (Path): 引擎可执行文件
+    args (List[str]): 命令行参数
+    timeout (int): 超时秒数
+
+    返回:
+    subprocess.CompletedProcess: stdout/stderr 为 bytes
+
+    Run the engine and return raw bytes (callers decode strictly as UTF-8).
+    """
+    print(f"[run] {engine.name} {' '.join(args)}", flush=True)
+    return subprocess.run([str(engine), *args], stdin=subprocess.DEVNULL, capture_output=True,
+                          timeout=timeout)
+
+
+def json_lines(raw: bytes, what: str) -> List[Dict]:
+    """
+    把输出按 UTF-8 严格解码并取出所有 JSON 行。
+
+    参数:
+    raw (bytes): 引擎 stdout
+    what (str): 日志里的命令名
+
+    返回:
+    List[Dict]: 每个以 { 开头且能解析的行
+
+    异常:
+    SystemExit: 不是合法 UTF-8
+
+    Strictly decode as UTF-8 and return every parseable JSON line.
+    """
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise SystemExit(f"{what}: 输出不是 UTF-8 / output is not UTF-8: {exc}")
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                out.append(json.loads(line))
+            except json.JSONDecodeError:
+                pass
+    return out
+
+
+def check_version(engine: Path) -> None:
+    """版本/api/能力与锁文件一致 / Version, api, capabilities match the lock file."""
+    res = run_engine(engine, ["version", "--json"], 120)
+    lines = json_lines(res.stdout, "version")
+    if res.returncode != 0 or not lines:
+        raise SystemExit(f"version 失败 / failed ({res.returncode}): {res.stderr[-2000:]!r}")
+    info = lines[-1]
+    lock = json.loads(LOCK_FILE.read_text(encoding="utf-8"))
+    for key in ("version", "api"):
+        if info.get(key) != lock.get(key):
+            raise SystemExit(f"{key} 不一致 / mismatch: engine {info.get(key)!r}, lock {lock.get(key)!r}")
+    missing = sorted(set(lock.get("required_capabilities") or []) - set(info.get("capabilities") or []))
+    if missing:
+        raise SystemExit(f"缺少能力 / missing capabilities: {', '.join(missing)}")
+    print(f"[ok] version {info['version']} api {info['api']}", flush=True)
+
+
+def check_doctor(engine: Path, deep: bool) -> None:
+    """体检通过 / Doctor reports ok."""
+    args = ["doctor", "--jsonl"] + (["--deep"] if deep else [])
+    res = run_engine(engine, args, 900)
+    events = json_lines(res.stdout, "doctor")
+    for ev in events:
+        if ev.get("event") != "result":
+            print(f"  {json.dumps(ev, ensure_ascii=False)[:300]}", flush=True)
+    result = next((ev for ev in reversed(events) if ev.get("event") == "result"), None)
+    if result is None or result.get("ok") is not True:
+        raise SystemExit(f"doctor 未通过 / failed: {result!r}\n{res.stderr.decode('utf-8', 'replace')[-2000:]}")
+    print("[ok] doctor" + (" --deep" if deep else ""), flush=True)
+
+
+def check_utf8_regions(engine: Path) -> None:
+    """中文地区名按 UTF-8 输出 / Chinese region names come out as UTF-8."""
+    res = run_engine(engine, ["--lang", "zh_CN", "regions", "--json"], 120)
+    if res.returncode != 0:
+        raise SystemExit(f"regions 失败 / failed ({res.returncode}): {res.stderr[-2000:]!r}")
+    try:
+        text = res.stdout.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise SystemExit(f"regions 输出不是 UTF-8 / not UTF-8: {exc}")
+    if not any("\u4e00" <= ch <= "\u9fff" for ch in text):
+        raise SystemExit(f"regions 输出里没有中文 / no Chinese in output: {text[:300]!r}")
+    print("[ok] regions 中文 UTF-8 / Chinese UTF-8", flush=True)
+
+
+def check_process(engine: Path, photo: Path) -> None:
+    """处理一张鸟照并得到评星 / Cull one bird photo and get a rating."""
+    work = Path(tempfile.mkdtemp(prefix="sp_engine_check_"))
+    try:
+        shutil.copy2(photo, work / photo.name)
+        res = run_engine(engine, ["process", str(work), "--jsonl", "-i"], 900)
+        events = json_lines(res.stdout, "process")
+        done: Optional[Dict] = next((ev for ev in reversed(events) if ev.get("event") == "done"), None)
+        log = work / "superpicky.log"
+        if log.is_file():
+            tail = log.read_text(encoding="utf-8", errors="replace").splitlines()[-25:]
+            print("\n".join(f"  | {line}" for line in tail), flush=True)
+        if res.returncode != 0 or done is None or done.get("status") != "ok":
+            raise SystemExit(f"process 失败 / failed ({res.returncode}), done={done!r}\n"
+                             f"{res.stderr.decode('utf-8', 'replace')[-3000:]}")
+        db = work / ".superpicky" / "report.db"
+        conn = sqlite3.connect(str(db))
+        try:
+            rows = conn.execute("select filename, rating, bird_species_cn from photos").fetchall()
+        finally:
+            conn.close()
+        print(f"  rows: {rows}", flush=True)
+        if not rows or any(r[1] is None or r[1] < 1 for r in rows):
+            raise SystemExit("照片没有评星 / photo got no rating")
+        print("[ok] process", flush=True)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def main() -> None:
+    """命令行入口 / CLI entry point."""
+    parser = argparse.ArgumentParser(description="SuperPicky engine check")
+    parser.add_argument("engine", type=Path)
+    parser.add_argument("--photo", type=Path)
+    parser.add_argument("--deep", action="store_true")
+    args = parser.parse_args()
+    engine = args.engine.resolve()
+    if not engine.is_file():
+        raise SystemExit(f"找不到引擎 / engine not found: {engine}")
+    check_version(engine)
+    check_doctor(engine, args.deep)
+    check_utf8_regions(engine)
+    if args.photo:
+        check_process(engine, args.photo.resolve())
+    print("[done] 引擎检查通过 / engine check passed", flush=True)
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    main()
