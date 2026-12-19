@@ -2,16 +2,23 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { getVersion } from "@tauri-apps/api/app";
 import clsx from "clsx";
-import { AppWindow, Bird, Info, SlidersHorizontal } from "lucide-react";
+import { AppWindow, Bird, FlaskConical, Info, SlidersHorizontal } from "lucide-react";
 import { EngineDoctorPanel } from "./EngineDoctorPanel";
 import { EngineSettingsPage } from "./EngineSettingsPage";
 import { DialogShell } from "./FileOpsDialogs";
+import { LabsSettingsPage } from "./LabsSettingsPage";
 import { ICON } from "./ui";
 
-export const SETTINGS_PAGES = ["general", "apps", "superpicky", "about"] as const;
+export const SETTINGS_PAGES = ["general", "apps", "superpicky", "labs", "about"] as const;
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 
-const PAGE_ICON = { general: SlidersHorizontal, apps: AppWindow, superpicky: Bird, about: Info } as const;
+const PAGE_ICON = {
+  general: SlidersHorizontal,
+  apps: AppWindow,
+  superpicky: Bird,
+  labs: FlaskConical,
+  about: Info,
+} as const;
 
 /**
  * Birdsville's settings window: a page list on the left, one page on the right.
@@ -78,6 +85,7 @@ export function SettingsWindow({
           {page === "general" && <div className="flex flex-col gap-3">{general}</div>}
           {page === "apps" && <div className="flex flex-col gap-3">{apps}</div>}
           {page === "superpicky" && <EngineSettingsPage />}
+          {page === "labs" && <LabsSettingsPage />}
           {page === "about" && (
             <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-0.5 text-sm">

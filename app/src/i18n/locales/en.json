@@ -51,7 +51,13 @@
     "stagingMode": "Use staging area",
     "stagingAuto": "Auto",
     "stagingAlways": "Always",
-    "stagingNever": "Never"
+    "stagingNever": "Never",
+    "labsIntro": "Experimental features in progress; off by default.",
+    "labReportExport": "Export report",
+    "labReportExportDesc": "Export an HTML report with species, star stats and photo previews for culled folders",
+    "labEbirdExport": "Export eBird checklist",
+    "labEbirdExportDesc": "Export an eBird-importable CSV saved locally only (never uploaded)",
+    "labsEngineTooOld": "Current culling engine does not support this — please update"
   },
   "empty": {
     "title": "Open a folder to start culling",
@@ -1370,6 +1376,7 @@
     "general": "General",
     "apps": "Apps",
     "superpicky": "Culling",
+    "labs": "Labs",
     "about": "About",
     "aboutTagline": "Fast RAW browsing and bird photo culling",
     "engineHealth": "Culling engine"

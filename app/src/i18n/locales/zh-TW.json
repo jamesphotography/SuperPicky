@@ -50,7 +50,13 @@
     "stagingMode": "使用工作區",
     "stagingAuto": "自動",
     "stagingAlways": "總是",
-    "stagingNever": "從不"
+    "stagingNever": "從不",
+    "labsIntro": "這裡是還在完善的功能，預設關閉。",
+    "labReportExport": "匯出報告",
+    "labReportExportDesc": "選過的資料夾可以匯出一份 HTML 報告：鳥種、星級統計和照片預覽",
+    "labEbirdExport": "匯出 eBird 清單",
+    "labEbirdExportDesc": "選過的資料夾可以匯出 eBird 可匯入的 CSV，只保存在本機，不上傳",
+    "labsEngineTooOld": "目前選片引擎不支援，請更新"
   },
   "empty": {
     "title": "開啟一個資料夾開始選片",
@@ -1330,6 +1336,7 @@
     "general": "一般",
     "apps": "外部應用程式",
     "superpicky": "選片",
+    "labs": "實驗室",
     "about": "關於",
     "aboutTagline": "快速瀏覽 RAW 與鳥類照片選片",
     "engineHealth": "選片引擎"

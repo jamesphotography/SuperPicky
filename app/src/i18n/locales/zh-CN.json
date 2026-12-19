@@ -50,7 +50,13 @@
     "stagingMode": "使用工作区",
     "stagingAuto": "自动",
     "stagingAlways": "总是",
-    "stagingNever": "从不"
+    "stagingNever": "从不",
+    "labsIntro": "这里是还在完善的功能，默认关闭。",
+    "labReportExport": "导出报告",
+    "labReportExportDesc": "选过的文件夹可以导出一份 HTML 报告：鸟种、星级统计和照片预览",
+    "labEbirdExport": "导出 eBird 清单",
+    "labEbirdExportDesc": "选过的文件夹可以导出 eBird 可导入的 CSV，只保存在本机，不上传",
+    "labsEngineTooOld": "当前选片引擎不支持，请更新"
   },
   "empty": {
     "title": "打开一个文件夹开始选片",
@@ -1330,6 +1336,7 @@
     "general": "通用",
     "apps": "外部应用",
     "superpicky": "选片",
+    "labs": "实验室",
     "about": "关于",
     "aboutTagline": "快速浏览 RAW 与鸟类照片选片",
     "engineHealth": "选片引擎"
