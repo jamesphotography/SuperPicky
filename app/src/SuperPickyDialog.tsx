@@ -19,12 +19,13 @@ import { DialogShell } from "./FileOpsDialogs";
 import { spPlatform } from "./platform";
 import { updateSettings, useSettings } from "./settings";
 import { getSuperPickyConfig } from "./superpickyRunner";
-import { appendLog, logLevel, type SpLogLine } from "./spRunLog";
+import { appendLog, formatElapsed, logLevel, type SpLogLine } from "./spRunLog";
 import {
   folderAction,
   folderState,
   overallProgress,
   validateNewFolder,
+  type SpFolderResult,
   type SpQueueItem,
   type SpSharedOptions,
 } from "./spQueue";
@@ -131,6 +132,28 @@ async function runWithConcurrency(tasks: Array<() => Promise<unknown>>, limit: n
   await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, tasks.length)) }, () => worker()));
 }
 
+/**
+ * 汇总各文件夹的引擎用时（done.summary.elapsedSec）：一项都没有时返回 null。
+ *
+ * Sum the per-folder engine elapsed seconds (done.summary.elapsedSec);
+ * null when no entry carries one.
+ *
+ * @param items - 队列项 / Queue entries.
+ * @returns 总秒数，或没有可用数据时的 null / Total seconds, or null when no data.
+ */
+function sumElapsed(items: SpQueueItem[]): number | null {
+  let sum = 0;
+  let found = false;
+  for (const item of items) {
+    const sec = item.outcome?.summary?.elapsedSec;
+    if (sec != null) {
+      sum += sec;
+      found = true;
+    }
+  }
+  return found ? sum : null;
+}
+
 interface Props {
   dir: string;
   knownPhotoCount?: number | null;
@@ -198,6 +221,10 @@ export function SuperPickyDialog({
   // Engine status and summary per extra folder, cached by dir (the active folder uses the main state above).
   const [extraStatus, setExtraStatus] = useState<Record<string, SuperPickyFolderStatus>>({});
   const [extraPlans, setExtraPlans] = useState<Record<string, SuperPickyPlan | null>>({});
+  // 「再选一次」关掉了汇总面板：回到配置视图重新开始；新一轮运行开始时重置。
+  // The summary panel was dismissed via "Pick again": back to the config view;
+  // resets whenever a new run starts.
+  const [summaryDismissed, setSummaryDismissed] = useState(false);
 
   // 单目录界面操作的文件夹：列表只剩一项时就是它；入口文件夹被移除后取列表第一项。
   // The folder the single-folder UI operates on: the only entry left, or — once the
@@ -223,6 +250,31 @@ export function SuperPickyDialog({
   const isRunning = isActiveForDir && runState.running;
   const outcome = isActiveForDir ? runState.outcome : null;
   const launchError = isActiveForDir ? runState.launchError : null;
+
+  // 队列已结束（带 queue 且不再运行）：显示完成汇总，替代单目录完成面板与配置视图。
+  // The queue has finished (queue present and not running): show the finish
+  // summary instead of the single-folder finish panel and the config view.
+  const queueFinished = isActiveForDir && runState.queue !== undefined && !runState.running;
+  // 汇总当前是否显示：队列结束且没有被「再选一次」关掉。
+  // Whether the summary shows now: the queue is finished and "Pick again" hasn't closed it.
+  const showQueueSummary = queueFinished && !summaryDismissed;
+  // 汇总用的队列项与整理标志：在这里一次性收窄，行内回调不再判空。
+  // Queue entries and the organize flag for the summary: narrowed once here so
+  // the row callbacks need no further null checks.
+  const summaryItems = showQueueSummary ? (runState?.queue?.items ?? []) : [];
+  const summaryOrganized = runState?.organized ?? false;
+  // 汇总的总耗时（各文件夹引擎用时之和）；没有可用数据时为 null，显示「—」。
+  // Total elapsed of the summary (sum of the per-folder engine times); null
+  // when no data is available, shown as "—".
+  const summaryElapsed = showQueueSummary ? sumElapsed(summaryItems) : null;
+
+  // 新一轮运行开始（running 变 true）时重置「再选一次」的关闭状态，
+  // 这样这轮跑完汇总会重新显示。
+  // Reset the "Pick again" dismissal whenever a new run starts (running flips
+  // to true), so the summary shows again when this run finishes.
+  useEffect(() => {
+    if (runState?.running) setSummaryDismissed(false);
+  }, [runState?.running]);
 
   const runProbe = () => {
     setProbing(true);
@@ -337,6 +389,23 @@ export function SuperPickyDialog({
     });
   };
 
+  /**
+   * 汇总面板的「再选一次」：列表清空回到 [dir]（连带状态/摘要缓存与被拒提示），
+   * 并关掉汇总面板，回到配置视图重新安排一轮选片。
+   *
+   * "Pick again" on the summary panel: reset the list to [dir] (together with
+   * the status / plan caches and rejection lines) and close the summary, back
+   * to the config view to arrange a new run.
+   */
+  const handlePickAgain = (): void => {
+    setFolders([dir]);
+    setRejectLines([]);
+    setReprocessAll(false);
+    setExtraStatus({});
+    setExtraPlans({});
+    setSummaryDismissed(true);
+  };
+
   // 入口文件夹变化（换了个目录重新打开对话框）时，列表与额外的状态/摘要缓存重置。
   // When the entry folder changes (the dialog reopened for another folder), the
   // list and the extra status / plan caches reset.
@@ -346,6 +415,7 @@ export function SuperPickyDialog({
     setReprocessAll(false);
     setExtraStatus({});
     setExtraPlans({});
+    setSummaryDismissed(false);
   }, [dir]);
 
   useEffect(() => {
@@ -462,6 +532,39 @@ export function SuperPickyDialog({
     if (state === "fresh") return t("spRun.stateFresh");
     if (state === "resume") return t("spRun.stateResume");
     return folderAction(state, reprocessAll) === "reprocess" ? t("spRun.stateReprocess") : t("spRun.stateSkip");
+  };
+
+  // 队列结果标签：完成 / 跳过 / 失败 / 已停止（可接着选）/ 未开始；没有结果按未开始处理。
+  // Queue result label: done / skipped / failed / stopped (resumable) / not
+  // started; a missing result reads as not started.
+  const resultLabelFor = (r: SpFolderResult | undefined): string => {
+    switch (r) {
+      case "done":
+        return t("spRun.resultDone");
+      case "skipped":
+        return t("spRun.resultSkipped");
+      case "failed":
+        return t("spRun.resultFailed");
+      case "stopped":
+        return t("spRun.resultStopped");
+      default:
+        return t("spRun.resultNotStarted");
+    }
+  };
+
+  // 结果标签的颜色：完成=成功色、失败=拒绝色、已停止=警告色，其余弱化。
+  // Result label colour: done=success, failed=reject, stopped=warning, rest=tertiary.
+  const resultColorFor = (r: SpFolderResult | undefined): string => {
+    switch (r) {
+      case "done":
+        return "text-success";
+      case "failed":
+        return "text-reject";
+      case "stopped":
+        return "text-warning";
+      default:
+        return "text-text-tertiary";
+    }
   };
 
   const pct =
@@ -650,8 +753,77 @@ export function SuperPickyDialog({
           </div>
         )}
 
+        {/* 队列完成汇总：替代单目录完成面板。标题 + 每个文件夹一行（名字、结果标签、
+            张数与 3/2/1/0 星、失败时的错误行）；「完成」的行有「查看结果」按钮；
+            底部「关闭」与「再选一次」（列表回到 [dir] 并回到配置视图）。
+            Queue finish summary: replaces the single-folder finish panel. Title +
+            one row per folder (name, result label, count and 3/2/1/0 stars,
+            error line when failed); "done" rows carry a View Results button;
+            the bottom has Close and "Pick again" (list back to [dir], back to config). */}
+        {showQueueSummary && (
+          <div className="flex flex-col gap-3">
+            <div className="text-sm font-medium text-text-primary">
+              {t("spRun.queueSummaryTitle", { n: summaryItems.length })}
+            </div>
+
+            <div className="flex flex-col gap-1 rounded-md border border-border-color bg-bg-primary/40 p-2.5">
+              {summaryItems.map((item) => {
+                const summary = item.outcome?.summary ?? null;
+                // 第二行的统计文本：张数（grid.items）+ 3/2/1/0 星；两者都没有则不显示。
+                // Second-line stats text: the count (grid.items) plus the 3/2/1/0
+                // star breakdown; omitted when neither is available.
+                let stats: string | null = null;
+                if (summary !== null) {
+                  const parts: string[] = [];
+                  if (summary.total != null) parts.push(t("grid.items", { count: summary.total }));
+                  if (summary.stars) {
+                    parts.push(
+                      `★★★ ${summary.stars["3"] ?? 0} · ★★ ${summary.stars["2"] ?? 0} · ★ ${summary.stars["1"] ?? 0} · ${t("spRun.sumZeroStar")} ${summary.stars["0"] ?? 0}`,
+                    );
+                  }
+                  if (parts.length > 0) stats = parts.join(" · ");
+                }
+                return (
+                  <div key={item.dir} className="flex flex-col gap-1 rounded-md bg-bg-primary/60 px-2 py-1.5 text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate font-mono text-text-primary" title={item.dir}>
+                        {baseName(item.dir)}
+                      </span>
+                      <span className={`shrink-0 ${resultColorFor(item.result)}`}>{resultLabelFor(item.result)}</span>
+                      {item.result === "done" && (
+                        <Button size="sm" variant="ghost" onClick={() => onViewResults(item.dir, summaryOrganized)}>
+                          {t("spRun.viewResults")}
+                        </Button>
+                      )}
+                    </div>
+                    {item.result === "failed" && item.error && (
+                      <span className="truncate text-reject" title={item.error}>
+                        {item.error}
+                      </span>
+                    )}
+                    {stats !== null && <span className="text-text-secondary">{stats}</span>}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="text-xs text-text-tertiary">
+              {t("spRun.sumElapsed")}: {summaryElapsed != null ? formatElapsed(summaryElapsed) : "—"}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="ghost" onClick={onClose}>
+                {t("batches.close")}
+              </Button>
+              <Button variant="primary" icon={Sparkles} onClick={handlePickAgain}>
+                {t("spRun.pickAgain")}
+              </Button>
+            </div>
+          </div>
+        )}
+
         {/* Configure & Launch state */}
-        {!isRunning && !outcome && (
+        {!isRunning && !outcome && !showQueueSummary && (
           <div className="flex flex-col gap-3">
             {probing ? (
               <div className="text-xs text-text-tertiary">{t("spRun.probing")}</div>

@@ -497,6 +497,13 @@
     "stateReprocess": "已選過，重新處理",
     "queueProgress": "第 {{i}} / {{n}} 個：{{name}}",
     "queueTotal": "{{n}} 個資料夾，{{photos}} 張照片",
+    "queueSummaryTitle": "{{n}} 個資料夾",
+    "resultDone": "完成",
+    "resultSkipped": "跳過",
+    "resultFailed": "失敗",
+    "resultStopped": "已停止，可接著選",
+    "resultNotStarted": "未開始",
+    "pickAgain": "再選一次",
     "stage": {
       "reset": "正在重設舊記錄…",
       "scan": "正在掃描照片…",

@@ -517,6 +517,13 @@
     "stateReprocess": "Processed, reprocess",
     "queueProgress": "Folder {{i}} / {{n}}: {{name}}",
     "queueTotal": "{{n}} folders, {{photos}} photos",
+    "queueSummaryTitle": "{{n}} folders",
+    "resultDone": "Done",
+    "resultSkipped": "Skipped",
+    "resultFailed": "Failed",
+    "resultStopped": "Stopped, can resume",
+    "resultNotStarted": "Not started",
+    "pickAgain": "Pick again",
     "stage": {
       "reset": "Resetting previous results…",
       "scan": "Scanning photos…",

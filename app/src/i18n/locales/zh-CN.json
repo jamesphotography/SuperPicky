@@ -497,6 +497,13 @@
     "stateReprocess": "已选过，重新处理",
     "queueProgress": "第 {{i}} / {{n}} 个：{{name}}",
     "queueTotal": "{{n}} 个文件夹，{{photos}} 张照片",
+    "queueSummaryTitle": "{{n}} 个文件夹",
+    "resultDone": "完成",
+    "resultSkipped": "跳过",
+    "resultFailed": "失败",
+    "resultStopped": "已停止，可接着选",
+    "resultNotStarted": "未开始",
+    "pickAgain": "再选一次",
     "stage": {
       "reset": "正在重置旧记录…",
       "scan": "正在扫描照片…",
