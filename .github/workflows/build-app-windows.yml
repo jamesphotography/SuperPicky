@@ -43,14 +43,14 @@ jobs:
         with:
           python-version: '3.13'
           cache: 'pip'
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements_engine_lock.txt
 
-      # requirements.txt 在 Windows 上装 onnxruntime-directml（与 onnxruntime 互斥）。
-      # requirements.txt installs onnxruntime-directml on Windows (exclusive with onnxruntime).
+      # 只装锁定文件（Windows 上是 onnxruntime-directml，与 onnxruntime 互斥）。
+      # Install the lock file only (onnxruntime-directml on Windows, exclusive with onnxruntime).
       - name: Install engine dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
+          python -m pip install -r requirements_engine_lock.txt
           python -m pip freeze | Out-File -Encoding utf8 "$env:RUNNER_TEMP\pip-freeze.txt"
 
       - name: Download models

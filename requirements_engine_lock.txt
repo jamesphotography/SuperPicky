@@ -1,0 +1,75 @@
+# -*- coding: utf-8 -*-
+# SuperPicky 5.0 引擎打包用的锁定依赖（Mac + Windows 共用一份，平台专属包用环境标记区分）。
+# 来源：2026-12-19 两个打包工作流实际装上并验证通过的版本（mac run 50416092335、
+# Windows run 50424399207 的 engine-pip-freeze.txt），Python 3.13。
+# 打包工作流只装这一份，保证同一份代码任何时候打出来的引擎一致（之前 opencv 自动升级
+# 导致锐度/美学分数小数位漂移）。
+# 升级依赖：改 requirements.txt / requirements_mac.txt 后跑一次打包工作流，确认引擎检查与评星
+# 对比通过，再用新的 engine-pip-freeze.txt 重新生成本文件（两个平台共有的包版本必须一致）。
+# 源码开发环境仍用 requirements.txt / requirements_mac.txt。
+#
+# Locked dependencies for packaging the SuperPicky 5.0 engine (one file for Mac + Windows;
+# platform-only packages use environment markers). Taken from the versions the two build
+# workflows installed and verified on 2026-12-19 (Python 3.13). The build workflows install
+# only this file, so the same commit always yields the same engine. To upgrade: change
+# requirements*.txt, run a build, verify, then regenerate this file from the new
+# engine-pip-freeze.txt files. Source development keeps using requirements*.txt.
+altgraph==0.17.5
+anyio==4.16.0
+blinker==1.9.0
+certifi==2026.11.20
+cffi==2.1.1
+click==8.5.1
+colorama==0.4.6 ; sys_platform == "win32"
+cryptography==51.0.1
+filelock==4.7.0
+Flask==3.1.3
+flask-cors==6.0.5
+flatbuffers==26.12.11
+fsspec==2026.9.0
+h11==0.16.0
+hf-xet==1.8.2
+httpcore==1.0.9
+httpcore2==2.18.1
+httpx==0.29.0
+httpx2==2.18.1
+huggingface_hub==2.8.0
+idna==3.22
+ImageHash==5.0.3
+ImageIO==2.38.2
+itsdangerous==2.2.0
+Jinja2==3.1.6
+macholib==1.16.4 ; sys_platform == "darwin"
+MarkupSafe==3.0.4
+mpmath==1.3.0
+numpy==2.5.5
+onnxruntime==1.24.1 ; sys_platform == "darwin"
+onnxruntime-directml==1.24.4 ; sys_platform == "win32"
+opencv-python==5.1.0.95
+packaging==26.4
+pefile==2024.8.26 ; sys_platform == "win32"
+pi_heif==1.4.0
+pillow==13.0.0
+pillow_heif==1.9.0
+protobuf==7.37.1
+pycparser==3.12
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+PySide6==6.12.1
+PySide6_Addons==6.12.1
+PySide6_Essentials==6.12.1
+PySide6_Pdf==6.12.1.140
+PySide6_WebEngine==6.12.1.140
+PyWavelets==1.10.0
+pywin32-ctypes==0.2.3 ; sys_platform == "win32"
+PyYAML==6.0.5
+rawpy==0.28.0
+scipy==1.18.1
+setuptools==84.2.1
+shiboken6==6.12.1
+sympy==1.14.0
+tqdm==4.70.2
+truststore==0.10.5
+typing_extensions==4.16.0
+tzdata==2026.6
+Werkzeug==3.1.9

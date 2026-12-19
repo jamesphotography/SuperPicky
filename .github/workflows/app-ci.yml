@@ -1,0 +1,112 @@
+# SuperPicky 5.0 外壳（app/）推送时检查：前端测试+构建，Rust 测试+Clippy（macOS 与 Windows）。
+# 来源：Birdsville 原仓库的 ci.yml，并库后在 app/.github 下不生效，已删除；这里改为只在 app/ 有改动时运行。
+# 不打包、不签名、不碰引擎；打包见 build-app-mac.yml / build-app-windows.yml。
+#
+# Push-time checks for the SuperPicky 5.0 shell (app/): front-end test + build, Rust tests +
+# Clippy on macOS and Windows. Ported from Birdsville's ci.yml (which stopped running once it
+# moved under app/.github). Runs only when app/ changes; no packaging, signing or engine.
+name: App CI
+
+on:
+  push:
+    branches: [sp5, master]
+    paths:
+      - 'app/**'
+      - '.github/workflows/app-ci.yml'
+  pull_request:
+    paths:
+      - 'app/**'
+      - '.github/workflows/app-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: app
+
+jobs:
+  frontend:
+    name: Frontend (test & build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm build
+
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      TURBOJPEG_SOURCE: vendor
+      TURBOJPEG_STATIC: "1"
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app
+
+      - name: Install native build tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install cmake nasm
+
+      - name: Install native build tools (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install nasm -y --no-progress
+
+      - name: Add NASM to PATH (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      # 前端产物是 Tauri 编译的输入 / The front-end build is an input to the Tauri crate.
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+
+      - name: Run Rust tests
+        run: |
+          cargo test -p bv-xmp
+          cargo test -p bv-preview -p superpicky --features vendor-turbojpeg
+
+      - name: Run Clippy
+        run: |
+          cargo clippy -p bv-xmp --all-targets -- -D warnings
+          cargo clippy -p bv-preview -p superpicky --all-targets --features vendor-turbojpeg -- -D warnings

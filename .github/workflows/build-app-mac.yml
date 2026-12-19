@@ -47,12 +47,13 @@ jobs:
         with:
           python-version: '3.13'
           cache: 'pip'
-          cache-dependency-path: requirements_mac.txt
+          cache-dependency-path: requirements_engine_lock.txt
 
+      # 只装锁定文件，同一份代码任何时候打出的引擎一致 / Lock file only, for reproducible engines.
       - name: Install engine dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements_mac.txt
+          python -m pip install -r requirements_engine_lock.txt
           python -m pip freeze > "$RUNNER_TEMP/pip-freeze.txt"
 
       # 模型不在仓库里，从 Hugging Face 下到 models/（spec 按 MODELS_TO_DOWNLOAD 清单打包）。
