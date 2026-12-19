@@ -153,7 +153,11 @@ mod tests {
     fn tmp() -> PathBuf {
         let d = std::env::temp_dir().join(format!("bv-launch-{}-{}", std::process::id(), rand_suffix()));
         std::fs::create_dir_all(&d).unwrap();
-        std::fs::canonicalize(&d).unwrap()
+        // 与被测代码一样去掉 Windows 的 `\\?\` 前缀 / Strip `\\?\` like the code under test.
+        let d = std::fs::canonicalize(&d).unwrap();
+        #[cfg(windows)]
+        let d = strip_verbatim(d);
+        d
     }
 
     /// Unique per test in this process: tests run in parallel, and a clock

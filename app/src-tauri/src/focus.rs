@@ -725,8 +725,14 @@ mod tests {
 
     #[test]
     fn argfile_line_rejects_unsafe_paths() {
-        assert_eq!(argfile_line(Path::new("/Volumes/Card/DSC_0001.NEF")), Some("/Volumes/Card/DSC_0001.NEF"));
-        assert_eq!(argfile_line(Path::new("/a/鸟 1.NEF")), Some("/a/鸟 1.NEF"));
+        // 绝对路径的写法随平台：Windows 上 `/a` 不是绝对路径。
+        // What counts as absolute differs: on Windows `/a` is not absolute.
+        #[cfg(unix)]
+        let (card, cjk) = ("/Volumes/Card/DSC_0001.NEF", "/a/鸟 1.NEF");
+        #[cfg(windows)]
+        let (card, cjk) = (r"E:\DCIM\DSC_0001.NEF", r"C:\a\鸟 1.NEF");
+        assert_eq!(argfile_line(Path::new(card)), Some(card));
+        assert_eq!(argfile_line(Path::new(cjk)), Some(cjk));
         assert_eq!(argfile_line(Path::new("/a/x\n-Comment=x")), None);
         assert_eq!(argfile_line(Path::new("/a/x\r-Comment=x")), None);
         assert_eq!(argfile_line(Path::new("-Comment=x")), None);

@@ -274,7 +274,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("bv-sp-bad-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join(".superpicky")).unwrap();
-        let db = dir.join(".superpicky/report.db");
+        // 分段 join：Windows 上实际路径用 `\`，不能写成 ".superpicky/report.db"。
+        // Join per segment: on Windows the real path uses `\`.
+        let db = dir.join(".superpicky").join("report.db");
         fs::write(&db, b"this is not a sqlite database, just garbage bytes").unwrap();
 
         let folder = load_for_folder(&dir, &["DSC_0001.NEF".to_string()]).expect("reported, not None");

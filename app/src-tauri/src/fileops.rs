@@ -1752,6 +1752,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn folder_delete_refuses_protected_folders() {
         let home = Path::new("/Users/someone");
         for p in [
@@ -1772,6 +1773,20 @@ mod tests {
             assert!(protected_folder_reason(Path::new(p), Some(home)).is_some(), "{p} must be refused");
         }
         for p in ["/Users/someone/Pictures/2026-12", "/Users/someone/Photos", "/Volumes/990PRO4TB/Birds/2026"] {
+            assert_eq!(protected_folder_reason(Path::new(p), Some(home)), None, "{p} is an ordinary folder");
+        }
+    }
+
+    /// Windows 路径：盘符根、用户目录及其标准子目录、相对路径都拒绝；普通照片目录放行。
+    /// Windows paths: drive roots, the home folder and its standard folders, and relative paths are refused.
+    #[test]
+    #[cfg(windows)]
+    fn folder_delete_refuses_protected_folders_windows() {
+        let home = Path::new(r"C:\Users\someone");
+        for p in [r"C:\", r"D:\", r"C:\Users", r"C:\Users\someone", r"C:\Users\someone\Pictures", r"C:\Users\someone\desktop", r"relative\dir", r"C:\Users\someone\Pictures\..\Pictures"] {
+            assert!(protected_folder_reason(Path::new(p), Some(home)).is_some(), "{p} must be refused");
+        }
+        for p in [r"C:\Users\someone\Pictures\2026-12", r"D:\Birds\2026"] {
             assert_eq!(protected_folder_reason(Path::new(p), Some(home)), None, "{p} is an ordinary folder");
         }
     }
