@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bird, CheckCircle2, Minimize2, PauseCircle, RefreshCw, RotateCcw, Sparkles, XCircle } from "lucide-react";
+import { open as pickDirDialog } from "@tauri-apps/plugin-dialog";
+import { AlertTriangle, Bird, CheckCircle2, FolderPlus, Loader2, Minimize2, PauseCircle, RefreshCw, RotateCcw, Sparkles, X, XCircle } from "lucide-react";
 import {
   folderFileCount,
   superpickyFolderStatus,
@@ -8,16 +9,25 @@ import {
   superpickyProbe,
   superpickyWritebackForget,
   type SuperPickyEvent,
+  type SuperPickyFolderStatus,
   type SuperPickyPlan,
   type SuperPickyProbeStatus,
   type SuperPickyRunOptions,
   type SuperPickyRunOutcome,
 } from "./api";
 import { DialogShell } from "./FileOpsDialogs";
+import { spPlatform } from "./platform";
 import { updateSettings, useSettings } from "./settings";
 import { getSuperPickyConfig } from "./superpickyRunner";
 import { appendLog, logLevel, type SpLogLine } from "./spRunLog";
-import type { SpQueueItem } from "./spQueue";
+import {
+  folderAction,
+  folderState,
+  overallProgress,
+  validateNewFolder,
+  type SpQueueItem,
+  type SpSharedOptions,
+} from "./spQueue";
 import { SuperPickyPlanCard, SuperPickyRunLog, SuperPickySummaryDetail } from "./SuperPickyRunPanels";
 import { Button, ErrorBanner, SegmentedControl, Switch, ICON } from "./ui";
 
@@ -80,11 +90,55 @@ export function applySuperPickyEvent(prev: SuperPickyRunState, ev: SuperPickyEve
   }
 }
 
+/**
+ * 取路径最后一段作为显示名（"/" 与 "\" 分隔符都认）。
+ * Take the last path segment as a display name (both "/" and "\" separators).
+ *
+ * @param path - 完整路径 / The full path.
+ * @returns 文件夹名 / The folder name.
+ */
+function baseName(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts.length > 0 ? parts[parts.length - 1] : path;
+}
+
+/**
+ * 以不超过 limit 的并发运行任务队列，全部结束后 resolve；单个任务失败不影响
+ * 其余（任务自行处理错误，这里只兜底）。用于限制同时发起的引擎 plan 查询数。
+ *
+ * Run a queue of task factories with at most `limit` in flight, resolving once
+ * all settle; one failing task does not stop the rest (tasks handle their own
+ * errors, this is only a safety net). Used to cap concurrent engine plan queries.
+ *
+ * @param tasks - 任务工厂队列 / Queue of task factories.
+ * @param limit - 最大并发数 / Maximum concurrency.
+ * @returns 全部任务结束后 resolve / Resolves when every task has finished.
+ */
+async function runWithConcurrency(tasks: Array<() => Promise<unknown>>, limit: number): Promise<void> {
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < tasks.length) {
+      const task = tasks[next];
+      next += 1;
+      try {
+        await task();
+      } catch {
+        // 兜底：任务内部已处理错误，保证一个失败不中断整个队列。
+        // Safety net: tasks handle their own errors; one failure must not stop the queue.
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, tasks.length)) }, () => worker()));
+}
+
 interface Props {
   dir: string;
   knownPhotoCount?: number | null;
   runState: SuperPickyRunState | null;
   onStart: (dir: string, options: SuperPickyRunOptions) => void;
+  /** 队列入口：按列表顺序逐个文件夹运行选片（「添加文件夹…」流程触发）。
+   * Queue entry: runs culling folder by folder in list order (triggered by the "Add folders…" flow). */
+  onStartQueue: (items: SpQueueItem[], shared: SpSharedOptions) => void;
   onReset: (dir: string) => Promise<void>;
   onCancel: () => void;
   onMinimize: () => void;
@@ -100,6 +154,7 @@ export function SuperPickyDialog({
   knownPhotoCount,
   runState,
   onStart,
+  onStartQueue,
   onReset,
   onCancel,
   onMinimize,
@@ -129,7 +184,42 @@ export function SuperPickyDialog({
   const [planLoading, setPlanLoading] = useState(false);
   const [planErr, setPlanErr] = useState<string | null>(null);
 
-  const isActiveForDir = runState !== null && runState.dir === dir;
+  // ---- 多文件夹队列 / Multi-folder queue ----
+  // 队列中的文件夹（按添加顺序），初始只有入口文件夹；dir 变化时重置。
+  // Folders in the queue (in add order); starts as the entry folder, resets when dir changes.
+  const [folders, setFolders] = useState<string[]>([dir]);
+  // 加入被拒的原因行（重复 / 重叠），显示在列表下方。
+  // Rejection reason lines (duplicate / overlap), shown below the list.
+  const [rejectLines, setRejectLines] = useState<string[]>([]);
+  // 「已选过的也重新处理」：已选过的文件夹重置重选，而不是跳过。
+  // "Reprocess processed folders": reset and re-cull processed folders instead of skipping.
+  const [reprocessAll, setReprocessAll] = useState(false);
+  // 额外文件夹的引擎状态与摘要，按目录缓存（入口/活动文件夹用上面的主状态）。
+  // Engine status and summary per extra folder, cached by dir (the active folder uses the main state above).
+  const [extraStatus, setExtraStatus] = useState<Record<string, SuperPickyFolderStatus>>({});
+  const [extraPlans, setExtraPlans] = useState<Record<string, SuperPickyPlan | null>>({});
+
+  // 单目录界面操作的文件夹：列表只剩一项时就是它；入口文件夹被移除后取列表第一项。
+  // The folder the single-folder UI operates on: the only entry left, or — once the
+  // entry folder has been removed — the first folder of the list.
+  const activeDir = folders.length === 1 ? folders[0] : folders.includes(dir) ? dir : folders[0];
+  // 多于一个文件夹时显示列表与合计，隐藏单目录的续跑开关与重置按钮。
+  // With more than one folder the list and totals show, and the single-folder
+  // resume switch and reset buttons hide.
+  const multiMode = folders.length > 1;
+
+  // 列表中每个文件夹的引擎状态与摘要：活动文件夹用主状态，其余用按目录缓存的查询结果。
+  // Engine status and summary per list folder: the active folder uses the main
+  // state, the rest use per-dir cached query results.
+  const statusFor = (d: string): SuperPickyFolderStatus | null =>
+    d === activeDir ? { hasReportDb, hasCheckpoint } : (extraStatus[d] ?? null);
+  const planFor = (d: string): SuperPickyPlan | null =>
+    d === activeDir ? plan : (extraPlans[d] ?? null);
+
+  // 队列运行时 spRun.dir 随队列切换：只要运行状态带 queue 就属于本对话框。
+  // During a queue run spRun.dir moves with the queue: any run state carrying a
+  // queue belongs to this dialog regardless of the entry folder.
+  const isActiveForDir = runState !== null && (runState.queue !== undefined || runState.dir === activeDir);
   const isRunning = isActiveForDir && runState.running;
   const outcome = isActiveForDir ? runState.outcome : null;
   const launchError = isActiveForDir ? runState.launchError : null;
@@ -150,13 +240,121 @@ export function SuperPickyDialog({
       .finally(() => setProbing(false));
   };
 
+  /**
+   * 「添加文件夹…」：系统选择器可多选，返回的 string / string[] / null 统一成数组；
+   * 逐个用 validateNewFolder 校验，通过的追加进列表并立即查询引擎状态（行内状态
+   * 标签用），被拒的在列表下方显示一行原因（重复 / 与某文件夹重叠）。plan 由防抖
+   * effect 在文件夹列表变化后统一刷新。
+   *
+   * "Add folders…": the system picker allows multi-select; its string / string[]
+   * / null result is normalised to an array. Each pick is checked with
+   * validateNewFolder: accepted ones join the list and get their engine status
+   * queried right away (for the row label), rejected ones show a reason line
+   * below the list (duplicate / overlap with a folder). Plans are refreshed by
+   * the debounced effect once the folder list changed.
+   */
+  const handleAddFolders = async (): Promise<void> => {
+    let picked: string | string[] | null;
+    try {
+      picked = await pickDirDialog({ directory: true, multiple: true });
+    } catch (e) {
+      setRejectLines([String(e)]);
+      return;
+    }
+    const picks = picked === null ? [] : Array.isArray(picked) ? picked : [picked];
+    if (picks.length === 0) return;
+    const platform = spPlatform();
+    const proposed = [...folders];
+    const accepted: string[] = [];
+    const reasons: string[] = [];
+    for (const pick of picks) {
+      const reject = validateNewFolder(proposed, pick, platform);
+      if (reject === null) {
+        accepted.push(pick);
+        proposed.push(pick);
+      } else if (reject.code === "duplicate") {
+        reasons.push(t("spRun.rejectDuplicate"));
+      } else {
+        reasons.push(t("spRun.rejectOverlap", { name: baseName(reject.with) }));
+      }
+    }
+    setRejectLines(reasons);
+    if (accepted.length === 0) return;
+    setFolders(proposed);
+    for (const d of accepted) {
+      void superpickyFolderStatus(d)
+        .then((st) => setExtraStatus((prev) => ({ ...prev, [d]: st })))
+        .catch(() =>
+          setExtraStatus((prev) => ({ ...prev, [d]: { hasReportDb: false, hasCheckpoint: false } })),
+        );
+    }
+  };
+
+  /**
+   * 从列表移除一个文件夹（只剩一个时按钮禁用），连同它的额外状态与摘要缓存；
+   * 之前的被拒提示一并清空。
+   *
+   * Remove one folder from the list (the button is disabled when only one is
+   * left), together with its cached extra status and plan; previous rejection
+   * lines are cleared as well.
+   *
+   * @param target - 要移除的目录 / The directory to remove.
+   */
+  const handleRemoveFolder = (target: string): void => {
+    setFolders((prev) => prev.filter((d) => d !== target));
+    setExtraStatus((prev) => {
+      const next = { ...prev };
+      delete next[target];
+      return next;
+    });
+    setExtraPlans((prev) => {
+      const next = { ...prev };
+      delete next[target];
+      return next;
+    });
+    setRejectLines([]);
+  };
+
+  /**
+   * 多文件夹「开始」：按列表顺序组装 SpQueueItem[]（动作由状态与 reprocessAll
+   * 推导；skip 的照片数记 0），连同共用选项交给 onStartQueue 串行运行。
+   *
+   * Multi-folder "Start": assemble SpQueueItem[] in list order (action derived
+   * from state plus reprocessAll; skip entries carry 0 photos) and hand them,
+   * with the shared options, to onStartQueue for the sequential run.
+   */
+  const handleStartQueue = (): void => {
+    const items: SpQueueItem[] = folders.map((d) => {
+      const st = statusFor(d);
+      const action = folderAction(st ? folderState(st) : "fresh", reprocessAll);
+      const p = planFor(d);
+      return { dir: d, action, photos: action === "skip" ? 0 : (p?.photos.total ?? 0) };
+    });
+    onStartQueue(items, {
+      organize,
+      autoIdentify,
+      flight: flight === "default" ? null : flight === "on",
+    });
+  };
+
+  // 入口文件夹变化（换了个目录重新打开对话框）时，列表与额外的状态/摘要缓存重置。
+  // When the entry folder changes (the dialog reopened for another folder), the
+  // list and the extra status / plan caches reset.
+  useEffect(() => {
+    setFolders([dir]);
+    setRejectLines([]);
+    setReprocessAll(false);
+    setExtraStatus({});
+    setExtraPlans({});
+  }, [dir]);
+
   useEffect(() => {
     if (isRunning || outcome) return;
     setResetConfirm(null);
     setResetErr(null);
     setResetDone(false);
     runProbe();
-    void superpickyFolderStatus(dir)
+    void superpickyFolderStatus(activeDir)
       .then((st) => {
         setHasReportDb(st.hasReportDb);
         setHasCheckpoint(st.hasCheckpoint);
@@ -166,18 +364,22 @@ export function SuperPickyDialog({
         setHasReportDb(false);
         setHasCheckpoint(false);
       });
-    if (knownPhotoCount !== undefined && knownPhotoCount !== null) {
+    if (knownPhotoCount !== undefined && knownPhotoCount !== null && activeDir === dir) {
       setPhotoCount(knownPhotoCount);
     } else {
-      void folderFileCount(dir)
+      void folderFileCount(activeDir)
         .then((n) => setPhotoCount(n))
         .catch(() => setPhotoCount(null));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dir]);
+  }, [activeDir]);
 
   // Re-ask the engine for its summary whenever an option that changes it changes
-  // (debounced; a stale answer from an earlier request is dropped).
+  // (debounced; a stale answer from an earlier request is dropped). With several
+  // folders every folder's plan is refreshed too — at most 2 engine queries in
+  // flight, so many folders never start many engine processes at once.
+  // 只要影响摘要的选项变化就重新向引擎询问摘要（防抖；丢弃过期回答）。多文件夹时
+  // 同时刷新所有文件夹的 plan，同时在跑的查询最多 2 个，避免一次起太多引擎进程。
   useEffect(() => {
     if (isRunning || outcome || probe?.status !== "ready" || !probe.capabilities.includes("plan")) {
       setPlan(null);
@@ -189,34 +391,90 @@ export function SuperPickyDialog({
     setPlanLoading(true);
     const timer = window.setTimeout(() => {
       const options = { organize, autoIdentify, flight: flight === "default" ? null : flight === "on", resume: false };
-      void superpickyPlan(dir, options, getSuperPickyConfig(i18n.language))
-        .then((p) => {
-          if (stale) return;
-          setPlan(p);
-          setPlanErr(null);
-        })
-        .catch((e) => {
-          if (stale) return;
-          setPlan(null);
-          setPlanErr(String(e));
-        })
-        .finally(() => {
-          if (!stale) setPlanLoading(false);
-        });
+      const config = getSuperPickyConfig(i18n.language);
+      const tasks: Array<() => Promise<unknown>> = [
+        () =>
+          superpickyPlan(activeDir, options, config).then(
+            (p) => {
+              if (stale) return;
+              setPlan(p);
+              setPlanErr(null);
+            },
+            (e) => {
+              if (stale) return;
+              setPlan(null);
+              setPlanErr(String(e));
+            },
+          ),
+      ];
+      for (const d of folders) {
+        if (d === activeDir) continue;
+        tasks.push(() =>
+          superpickyPlan(d, options, config).then(
+            (p) => {
+              if (!stale) setExtraPlans((prev) => ({ ...prev, [d]: p }));
+            },
+            () => {
+              if (!stale) setExtraPlans((prev) => ({ ...prev, [d]: null }));
+            },
+          ),
+        );
+      }
+      void runWithConcurrency(tasks, 2).finally(() => {
+        if (!stale) setPlanLoading(false);
+      });
     }, 250);
     return () => {
       stale = true;
       window.clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dir, organize, autoIdentify, flight, probe, isRunning, outcome, resetDone, i18n.language]);
+  }, [activeDir, folders, organize, autoIdentify, flight, probe, isRunning, outcome, resetDone, i18n.language]);
 
   const blocked = plan?.blocked != null;
+  // 多文件夹时任一 plan 被挡（危险目录 / 顶层无照片）都禁用「开始」。
+  // In multi mode any blocked plan (dangerous dir / no photos) disables "Start".
+  const anyBlocked = folders.some((d) => planFor(d)?.blocked != null);
+
+  // 合计摘要：会处理的照片总数（skip 与被挡的不计）、任一非 skip 文件夹会搬文件。
+  // Totals: photos to process (skip and blocked excluded) and whether any
+  // non-skip folder moves files.
+  let totalPhotos = 0;
+  let anyMovesFiles = false;
+  for (const d of folders) {
+    const st = statusFor(d);
+    const action = folderAction(st ? folderState(st) : "fresh", reprocessAll);
+    if (action === "skip") continue;
+    const p = planFor(d);
+    if (p !== null && !p.blocked) {
+      totalPhotos += p.photos.total;
+      if (p.movesFiles) anyMovesFiles = true;
+    }
+  }
+
+  // 行的状态标签：新 / 接着上次 / 已选过·跳过 / 已选过·重新处理；状态未知时显示「…」。
+  // Row status label: new / resume / processed-skip / processed-reprocess;
+  // "…" while the engine status is still unknown.
+  const stateLabelFor = (d: string): string => {
+    const st = statusFor(d);
+    if (st === null) return "…";
+    const state = folderState(st);
+    if (state === "fresh") return t("spRun.stateFresh");
+    if (state === "resume") return t("spRun.stateResume");
+    return folderAction(state, reprocessAll) === "reprocess" ? t("spRun.stateReprocess") : t("spRun.stateSkip");
+  };
 
   const pct =
     runState && runState.total > 0
       ? Math.min(100, Math.round((runState.done / runState.total) * 100))
       : 0;
+
+  // 队列进度条：已完成文件夹的照片数加当前文件夹的 done，除以照片总数。
+  // Queue progress bar: photos done in earlier folders plus the current
+  // folder's done, over the photo total.
+  const barPct = runState?.queue
+    ? Math.round(overallProgress(runState.queue.doneBefore, runState.done, runState.queue.totalPhotos) * 100)
+    : pct;
 
   const stageLabel = (stage: string | null) => {
     if (!stage) return "";
@@ -242,36 +500,48 @@ export function SuperPickyDialog({
       widthClass="max-w-lg"
     >
       <div className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1 rounded-md border border-border-color bg-bg-primary/60 px-3 py-2 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-text-tertiary">{t("spRun.folder")}</span>
-            {photoCount !== null && (
-              <span className="tabular text-text-secondary">
-                {t("grid.items", { count: photoCount })}
-              </span>
-            )}
+        {!multiMode && (
+          <div className="flex flex-col gap-1 rounded-md border border-border-color bg-bg-primary/60 px-3 py-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-text-tertiary">{t("spRun.folder")}</span>
+              {photoCount !== null && (
+                <span className="tabular text-text-secondary">
+                  {t("grid.items", { count: photoCount })}
+                </span>
+              )}
+            </div>
+            <span className="break-all font-mono text-text-primary">{activeDir}</span>
           </div>
-          <span className="break-all font-mono text-text-primary">{dir}</span>
-        </div>
+        )}
 
         {/* Running state */}
         {isRunning && runState && (
           <div className="flex flex-col gap-2.5">
             <div className="flex items-center justify-between text-xs text-text-secondary">
-              <span className="flex items-center gap-1.5 font-medium text-text-primary">
+              <span className="flex shrink-0 items-center gap-1.5 font-medium text-text-primary">
                 <Sparkles size={ICON.sm} className="animate-pulse text-select" />
                 {stageLabel(runState.stage) || t("spRun.stage.scan")}
               </span>
-              <span className="tabular">
-                {runState.total > 0
-                  ? `${runState.done.toLocaleString()} / ${runState.total.toLocaleString()} (${pct}%)`
-                  : "…"}
-              </span>
+              {runState.queue ? (
+                <span className="min-w-0 flex-1 truncate pl-2 text-right" title={runState.dir}>
+                  {t("spRun.queueProgress", {
+                    i: runState.queue.index + 1,
+                    n: runState.queue.items.length,
+                    name: baseName(runState.dir),
+                  })}
+                </span>
+              ) : (
+                <span className="tabular">
+                  {runState.total > 0
+                    ? `${runState.done.toLocaleString()} / ${runState.total.toLocaleString()} (${pct}%)`
+                    : "…"}
+                </span>
+              )}
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-bg-primary">
               <div
                 className="h-full rounded-full bg-select transition-[width] duration-150"
-                style={{ width: `${pct}%` }}
+                style={{ width: `${barPct}%` }}
               />
             </div>
             {runState.current && (
@@ -371,7 +641,7 @@ export function SuperPickyDialog({
                 <Button
                   variant="primary"
                   icon={Sparkles}
-                  onClick={() => onViewResults(dir, runState?.organized ?? false)}
+                  onClick={() => onViewResults(activeDir, runState?.organized ?? false)}
                 >
                   {t("spRun.viewResults")}
                 </Button>
@@ -439,7 +709,23 @@ export function SuperPickyDialog({
               </div>
             )}
 
-            {hasReportDb && !resetDone && (
+            {/* 单目录时的「添加文件夹…」入口（多目录时按钮在列表卡片里）。
+                The "Add folders…" entry in single mode (in multi mode the button
+                lives inside the list card). */}
+            {!multiMode && (
+              <div>
+                <Button size="sm" variant="ghost" icon={FolderPlus} onClick={() => void handleAddFolders()}>
+                  {t("spRun.addFolders")}
+                </Button>
+              </div>
+            )}
+
+            {/* 单目录才显示「已选过」卡片与重置按钮；多文件夹用列表里的状态标签与
+                「已选过的也重新处理」开关代替。
+                The "already processed" card with its reset buttons shows only for a
+                single folder; in multi mode the row status labels and the
+                "reprocess processed folders" switch take over. */}
+            {!multiMode && hasReportDb && !resetDone && (
               <div className="flex flex-col gap-2 rounded-md border border-success/35 bg-success/10 p-2.5 text-xs">
                 <div className="flex items-center gap-1.5 font-medium text-success">
                   <Bird size={ICON.sm} />
@@ -470,7 +756,7 @@ export function SuperPickyDialog({
                         onClick={() => {
                           if (resetConfirm === "resetAndRun") {
                             setResetConfirm(null);
-                            onStart(dir, {
+                            onStart(activeDir, {
                               organize,
                               autoIdentify,
                               flight: flight === "default" ? null : flight === "on",
@@ -480,7 +766,7 @@ export function SuperPickyDialog({
                           } else {
                             setResetting(true);
                             setResetErr(null);
-                            void onReset(dir)
+                            void onReset(activeDir)
                               .then(() => {
                                 setHasReportDb(false);
                                 setHasCheckpoint(false);
@@ -526,6 +812,63 @@ export function SuperPickyDialog({
               </div>
             )}
 
+            {/* 多文件夹列表：每行 = 名字（title 为完整路径）+ 状态标签 + 照片数 +
+                移除按钮；被拒原因显示在列表下方；被挡的行显示引擎的 blocked.message。
+                Multi-folder list: each row = name (title carries the full path) +
+                status label + photo count + remove button; rejection reasons show
+                below the list; blocked rows show the engine's blocked.message. */}
+            {multiMode && (
+              <div className="flex flex-col gap-1.5 rounded-md border border-border-color bg-bg-primary/40 p-2.5">
+                {folders.map((d) => {
+                  const p = planFor(d);
+                  return (
+                    <div key={d} className="flex flex-col gap-0.5 rounded-md bg-bg-primary/60 px-2 py-1.5">
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="min-w-0 flex-1 truncate font-mono text-text-primary" title={d}>
+                          {baseName(d)}
+                        </span>
+                        <span className="shrink-0 text-text-tertiary">{stateLabelFor(d)}</span>
+                        <span className="w-16 shrink-0 text-right tabular text-text-secondary">
+                          {p === null ? (
+                            <Loader2 size={ICON.xs} className="inline animate-spin" />
+                          ) : p.blocked ? (
+                            "—"
+                          ) : (
+                            p.photos.total.toLocaleString()
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveFolder(d)}
+                          disabled={folders.length <= 1}
+                          title={t("spRun.removeFolder")}
+                          className="shrink-0 rounded p-0.5 text-text-tertiary transition-colors hover:text-reject disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-text-tertiary"
+                        >
+                          <X size={ICON.xs} />
+                        </button>
+                      </div>
+                      {p?.blocked && (
+                        <span className="flex items-start gap-1 pl-0.5 text-xs text-danger">
+                          <AlertTriangle size={ICON.xs} className="mt-0.5 shrink-0" />
+                          <span className="break-all">{p.blocked.message}</span>
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+                {rejectLines.map((line, i) => (
+                  <span key={i} className="px-0.5 text-xs text-warning">
+                    {line}
+                  </span>
+                ))}
+                <div className="pt-0.5">
+                  <Button size="sm" variant="ghost" icon={FolderPlus} onClick={() => void handleAddFolders()}>
+                    {t("spRun.addFolders")}
+                  </Button>
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-col gap-2.5 rounded-md border border-border-color bg-bg-primary/40 p-3">
               <div className="flex flex-col gap-1">
                 <Switch
@@ -561,16 +904,38 @@ export function SuperPickyDialog({
                 />
               </div>
 
-              {hasCheckpoint && (
+              {multiMode ? (
                 <Switch
-                  checked={resume}
-                  onChange={setResume}
-                  label={t("spRun.optResume")}
+                  checked={reprocessAll}
+                  onChange={setReprocessAll}
+                  label={t("spRun.reprocessAll")}
                 />
+              ) : (
+                hasCheckpoint && (
+                  <Switch
+                    checked={resume}
+                    onChange={setResume}
+                    label={t("spRun.optResume")}
+                  />
+                )
               )}
             </div>
 
-            <SuperPickyPlanCard plan={plan} loading={planLoading} error={planErr} />
+            {multiMode ? (
+              <>
+                <div className="flex flex-col gap-1 rounded-md border border-border-color bg-bg-primary/40 p-3 text-xs">
+                  <span className="font-medium text-text-primary">
+                    {t("spRun.queueTotal", { n: folders.length, photos: totalPhotos.toLocaleString() })}
+                  </span>
+                  {anyMovesFiles && (
+                    <span className="text-warning">{t("spRun.optOrganizeWarn")}</span>
+                  )}
+                </div>
+                {planErr && <ErrorBanner compact message={planErr} />}
+              </>
+            ) : (
+              <SuperPickyPlanCard plan={plan} loading={planLoading} error={planErr} />
+            )}
 
             <p className="m-0 text-xs text-text-tertiary">{t("spRun.metadataNote")}</p>
 
@@ -581,17 +946,22 @@ export function SuperPickyDialog({
               <Button
                 variant="primary"
                 icon={Sparkles}
-                disabled={probe?.status !== "ready" || probing || resetting || blocked}
-                onClick={() =>
-                  onStart(dir, {
-                    organize,
-                    autoIdentify,
-                    flight: flight === "default" ? null : flight === "on",
-                    resume: hasCheckpoint && resume,
-                  })
+                disabled={
+                  probe?.status !== "ready" || probing || resetting || (multiMode ? anyBlocked : blocked)
+                }
+                onClick={
+                  multiMode
+                    ? handleStartQueue
+                    : () =>
+                        onStart(activeDir, {
+                          organize,
+                          autoIdentify,
+                          flight: flight === "default" ? null : flight === "on",
+                          resume: hasCheckpoint && resume,
+                        })
                 }
               >
-                {hasReportDb ? t("spRun.startIncremental") : t("spRun.start")}
+                {multiMode ? t("spRun.start") : hasReportDb ? t("spRun.startIncremental") : t("spRun.start")}
               </Button>
             </div>
           </div>

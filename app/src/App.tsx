@@ -125,6 +125,7 @@ import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from 
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
 import { appendLog } from "./spRunLog";
 import { runQueue, type SpQueueItem, type SpSharedOptions } from "./spQueue";
+import { IS_MAC } from "./platform";
 import { viewAfterOpen } from "./openView";
 import { buildTimeKeys, compareEntryIndices, loadSortOrder, saveSortOrder, type SortOrder } from "./sortOrder";
 import {
@@ -154,7 +155,6 @@ import {
 } from "./collections";
 
 const APP_NAME = "SuperPicky";
-const IS_MAC = navigator.userAgent.includes("Mac");
 
 export default function App() {
   const [folder, setFolder] = useState<Opened | null>(null);
@@ -1657,13 +1657,6 @@ export default function App() {
     },
     [refreshAfterRun],
   );
-
-  // 队列入口下一步接进选片对话框（「添加文件夹…」流程）；在此之前先显式引用一次，
-  // 满足 tsconfig 的 noUnusedLocals，避免这个尚未接线的处理函数让构建失败。
-  // The queue entry gets wired into the culling dialog next (the "add folders…" flow);
-  // until then, reference it explicitly once so noUnusedLocals doesn't fail the build
-  // over this not-yet-wired handler.
-  void handleStartSuperPickyQueue;
 
   const handleResetSuperPicky = useCallback(
     async (dir: string) => {
@@ -3406,6 +3399,7 @@ export default function App() {
           knownPhotoCount={folder && folder.root === spDialogDir ? folder.entries.length : null}
           runState={spRun}
           onStart={(dir, opts) => void handleStartSuperPicky(dir, opts)}
+          onStartQueue={(items, shared) => void handleStartSuperPickyQueue(items, shared)}
           onReset={handleResetSuperPicky}
           onCancel={handleCancelSuperPicky}
           onMinimize={() => setSpRun((prev) => (prev ? { ...prev, minimized: true, dialogOpen: false } : prev))}
