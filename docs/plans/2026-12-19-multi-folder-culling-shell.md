@@ -1,7 +1,8 @@
 # 5.0 外壳：多目录选片 开发文档 / Multi-folder Culling in the 5.0 Shell
 
 > 给 Antigravity 的实现文档。Claude 写、Claude 审。完成后在本仓库 `app/docs/DELIVERY-<日期>-multi-folder.md` 写交付说明。
-> Implementation brief for Antigravity; reviewed by Claude. Write a delivery note in `app/docs/DELIVERY-<date>-multi-folder.md` when done.
+> 同批还有 `docs/plans/2026-12-19-labs-report-ebird-shell.md`（实验室页 + 报告 / eBird 导出），**先做本文**，再做那份（两份都改选片完成面板）。
+> Implementation brief for Antigravity; reviewed by Claude. Do this one before the labs / export brief. Write a delivery note in `app/docs/DELIVERY-<date>-multi-folder.md` when done.
 
 ## 1. 背景与目标 / Background and goal
 
