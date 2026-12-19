@@ -1376,6 +1376,32 @@ async fn superpicky_reset(
         .map_err(|e| e.to_string())?
 }
 
+/// 导出报告或 eBird 清单（阻塞子进程放在后台线程池，不卡住界面）。
+/// Export a report or eBird checklist (runs the blocking subprocess on a worker thread).
+#[tauri::command]
+async fn superpicky_export(
+    kind: superpicky_run::ExportKind,
+    dir: String,
+    output: String,
+    options: superpicky_run::ExportOptions,
+    config: Option<superpicky_run::SuperPickyConfig>,
+    runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>,
+) -> Result<String, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    let runner = Arc::clone(&runner);
+    tauri::async_runtime::spawn_blocking(move || {
+        runner.export(
+            &cfg,
+            kind,
+            std::path::Path::new(&dir),
+            std::path::Path::new(&output),
+            &options,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn superpicky_start(
     dir: String,
@@ -1988,6 +2014,7 @@ pub fn run() {
             superpicky_has_checkpoint,
             superpicky_folder_status,
             superpicky_reset,
+            superpicky_export,
             superpicky_start,
             superpicky_cancel,
             superpicky_plan,

@@ -88,6 +88,34 @@ pub struct RunOptions {
     pub reset_first: bool,
 }
 
+/// 导出类型：HTML 报告或 eBird CSV 清单。
+/// Export kind: HTML report or eBird CSV checklist.
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(rename_all = "camelCase")]
+pub enum ExportKind {
+    Report,
+    Ebird,
+}
+
+/// 导出命令选项（camelCase 对应前端参数）。
+/// Options for the export command (camelCase for the front end).
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportOptions {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub text_only: bool,
+    #[serde(default)]
+    pub location: Option<String>,
+    #[serde(default)]
+    pub country: Option<String>,
+    #[serde(default)]
+    pub include_gps: bool,
+    #[serde(default)]
+    pub force: bool,
+}
+
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderSpStatus {
@@ -565,6 +593,66 @@ impl Drop for BusyGuard<'_> {
     }
 }
 
+/// 构造传给引擎导出子命令（`report` / `export-ebird`）的参数列表；不经 shell，逐个作为独立参数传递。
+/// Build the argument vector for the engine's `report` / `export-ebird` subcommand; each entry is a discrete OS argument with no shell.
+fn export_args(
+    kind: ExportKind,
+    dir: &Path,
+    output: &Path,
+    opts: &ExportOptions,
+) -> Result<Vec<OsString>, String> {
+    let mut args: Vec<OsString> = Vec::new();
+    match kind {
+        ExportKind::Report => {
+            args.push(OsString::from("report"));
+            args.push(dir.as_os_str().to_os_string());
+            args.push(OsString::from("-o"));
+            args.push(output.as_os_str().to_os_string());
+            if let Some(title) = opts.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                args.push(OsString::from("--title"));
+                args.push(OsString::from(title));
+            }
+            if opts.text_only {
+                args.push(OsString::from("--text-only"));
+            }
+            if opts.force {
+                args.push(OsString::from("--force"));
+            }
+        }
+        ExportKind::Ebird => {
+            let location = opts
+                .location
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "eBird location is required".to_string())?;
+            args.push(OsString::from("export-ebird"));
+            args.push(dir.as_os_str().to_os_string());
+            args.push(OsString::from("-o"));
+            args.push(output.as_os_str().to_os_string());
+            args.push(OsString::from("--location"));
+            args.push(OsString::from(location));
+            if let Some(country) = opts.country.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                args.push(OsString::from("--country"));
+                args.push(OsString::from(country));
+            }
+            if opts.include_gps {
+                args.push(OsString::from("--include-gps"));
+            }
+            if opts.force {
+                args.push(OsString::from("--force"));
+            }
+        }
+    }
+    Ok(args)
+}
+
+/// 取输出文本中最后一个非空行（去掉首尾空白）。
+/// Return the last non-empty trimmed line from command output.
+fn last_non_empty_line(text: &str) -> Option<&str> {
+    text.lines().rev().map(str::trim).find(|l| !l.is_empty())
+}
+
 impl SuperPickyRunner {
     pub fn new() -> Self {
         Self::default()
@@ -608,6 +696,43 @@ impl SuperPickyRunner {
         }
         let _guard = BusyGuard(self);
         Self::run_reset_inner(cfg, dir)
+    }
+
+    /// 同步调用引擎导出报告（`report`）或 eBird 清单（`export-ebird`）；不占用选片运行锁。
+    /// Runs the engine's `report` or `export-ebird` subcommand synchronously without taking the culling run lock.
+    pub fn export(
+        &self,
+        cfg: &SuperPickyConfig,
+        kind: ExportKind,
+        dir: &Path,
+        output: &Path,
+        opts: &ExportOptions,
+    ) -> Result<String, String> {
+        if !dir.is_dir() {
+            return Err(format!("folder does not exist: {}", dir.display()));
+        }
+        if cfg.program.trim().is_empty() {
+            return Err("culling engine path is not configured".into());
+        }
+        let args = export_args(kind, dir, output, opts)?;
+        let mut cmd = engine_command(cfg);
+        cmd.args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let out = cmd
+            .output()
+            .map_err(|e| format!("failed to launch culling engine export ({}): {e}", cfg.program))?;
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if out.status.success() {
+            return Ok(last_non_empty_line(&stdout).unwrap_or("").to_string());
+        }
+        Err(last_non_empty_line(&stderr)
+            .or_else(|| last_non_empty_line(&stdout))
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("culling engine export failed ({})", out.status)))
     }
 
     /// Runs `SuperPicky process <dir> --jsonl ...` synchronously on the calling thread,
@@ -1320,5 +1445,187 @@ exit 0
             Some(Event::Log { level: "info".into(), message: "[1/3] a.NEF".into() })
         );
         assert_eq!(parse_event(r#"{"event":"plan","dir":"/a"}"#), None);
+    }
+
+    #[test]
+    fn export_args_report_minimal_and_full() {
+        let dir = Path::new("/tmp/photos");
+        let out = Path::new("/tmp/out.html");
+        let minimal = export_args(ExportKind::Report, dir, out, &ExportOptions::default()).unwrap();
+        assert_eq!(
+            minimal,
+            vec![
+                OsString::from("report"),
+                OsString::from("/tmp/photos"),
+                OsString::from("-o"),
+                OsString::from("/tmp/out.html"),
+            ]
+        );
+
+        let full = export_args(
+            ExportKind::Report,
+            dir,
+            out,
+            &ExportOptions {
+                title: Some("卡卡杜观鸟".into()),
+                text_only: true,
+                force: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            full,
+            vec![
+                OsString::from("report"),
+                OsString::from("/tmp/photos"),
+                OsString::from("-o"),
+                OsString::from("/tmp/out.html"),
+                OsString::from("--title"),
+                OsString::from("卡卡杜观鸟"),
+                OsString::from("--text-only"),
+                OsString::from("--force"),
+            ]
+        );
+    }
+
+    #[test]
+    fn export_args_ebird_location_optional_flags_and_validation() {
+        let dir = Path::new("/tmp/photos");
+        let out = Path::new("/tmp/ebird.csv");
+
+        // 带中文与空格的地点作为一个独立参数；不带 country 与 include_gps=false 时不出现对应标志。
+        let args = export_args(
+            ExportKind::Ebird,
+            dir,
+            out,
+            &ExportOptions {
+                location: Some("卡卡杜 Yellow Water".into()),
+                country: None,
+                include_gps: false,
+                force: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            args,
+            vec![
+                OsString::from("export-ebird"),
+                OsString::from("/tmp/photos"),
+                OsString::from("-o"),
+                OsString::from("/tmp/ebird.csv"),
+                OsString::from("--location"),
+                OsString::from("卡卡杜 Yellow Water"),
+            ]
+        );
+        assert!(!args.contains(&OsString::from("--country")));
+        assert!(!args.contains(&OsString::from("--include-gps")));
+
+        let args_full = export_args(
+            ExportKind::Ebird,
+            dir,
+            out,
+            &ExportOptions {
+                location: Some("卡卡杜 Yellow Water".into()),
+                country: Some("AU".into()),
+                include_gps: true,
+                force: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            args_full,
+            vec![
+                OsString::from("export-ebird"),
+                OsString::from("/tmp/photos"),
+                OsString::from("-o"),
+                OsString::from("/tmp/ebird.csv"),
+                OsString::from("--location"),
+                OsString::from("卡卡杜 Yellow Water"),
+                OsString::from("--country"),
+                OsString::from("AU"),
+                OsString::from("--include-gps"),
+                OsString::from("--force"),
+            ]
+        );
+
+        assert!(export_args(ExportKind::Ebird, dir, out, &ExportOptions::default()).is_err());
+        assert!(export_args(
+            ExportKind::Ebird,
+            dir,
+            out,
+            &ExportOptions {
+                location: Some("   ".into()),
+                ..Default::default()
+            }
+        )
+        .is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn export_returns_last_stdout_line_on_success_and_stderr_on_failure() {
+        let dir = tmp("export");
+        let target = dir.join("photos");
+        let out_file = dir.join("out.csv");
+        fs::create_dir_all(&target).unwrap();
+
+        let ok_script = write_script(
+            &dir,
+            "fake_export_ok.sh",
+            r#"#!/bin/sh
+echo "arg6=$6"
+echo "已保存到 $4"
+exit 0
+"#,
+        );
+        let ok_cfg = SuperPickyConfig {
+            program: ok_script.to_string_lossy().into_owned(),
+            prefix_args: vec![],
+            lang: None,
+        };
+        let runner = SuperPickyRunner::new();
+        let msg = runner
+            .export(
+                &ok_cfg,
+                ExportKind::Ebird,
+                &target,
+                &out_file,
+                &ExportOptions {
+                    location: Some("卡卡杜 Yellow Water".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(msg, format!("已保存到 {}", out_file.display()));
+
+        let err_script = write_script(
+            &dir,
+            "fake_export_err.sh",
+            r#"#!/bin/sh
+echo "warning line" >&2
+echo "目标文件已存在，请确认覆盖" >&2
+exit 1
+"#,
+        );
+        let err_cfg = SuperPickyConfig {
+            program: err_script.to_string_lossy().into_owned(),
+            prefix_args: vec![],
+            lang: None,
+        };
+        let err = runner
+            .export(
+                &err_cfg,
+                ExportKind::Report,
+                &target,
+                &out_file,
+                &ExportOptions::default(),
+            )
+            .unwrap_err();
+        assert_eq!(err, "目标文件已存在，请确认覆盖");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
