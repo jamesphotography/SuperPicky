@@ -481,8 +481,61 @@ const PROTECTED_EXACT: &[&str] = &[
 const PROTECTED_TREES: &[&str] =
     &["/System", "/Library", "/Applications", "/bin", "/sbin", "/usr", "/etc", "/private/etc", "/dev", "/boot", "/proc"];
 /// The user's standard folders (direct children of home).
-const HOME_STANDARD: &[&str] =
-    &["Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Library", "Applications", "Public", "Sites"];
+const HOME_STANDARD: &[&str] = &[
+    "Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Library", "Applications", "Public", "Sites",
+    // Windows 用户目录下的标准文件夹 / Windows standard folders of the home folder.
+    "AppData", "Videos", "OneDrive",
+];
+/// Windows 系统目录（盘符根下的第一级，不分大小写）：连同其内部一律拒删。
+/// Windows system folders (first level under a drive root, case-insensitive): refused with everything inside.
+const WINDOWS_SYSTEM_TREES: &[&str] = &[
+    "Windows",
+    "Program Files",
+    "Program Files (x86)",
+    "ProgramData",
+    "$Recycle.Bin",
+    "System Volume Information",
+    "Recovery",
+    "Boot",
+    "PerfLogs",
+];
+/// Windows 盘符根下只拒绝本身的目录（里面的用户目录由 home 规则处理）。
+/// Windows folders refused only themselves (the home folders inside follow the home rules).
+const WINDOWS_SYSTEM_EXACT: &[&[&str]] = &[&["Users"], &["Users", "Public"], &["Users", "Default"], &["Users", "All Users"]];
+
+/// 按路径文字判断是不是 Windows 系统目录（`None`：不是）。接受 `C:\x`、`C:/x`、`\\?\C:\x` 写法，
+/// 网络路径（`\\server\share`）和非盘符路径一律返回 `None`。只看文字，所以各平台都能测试。
+///
+/// 参数:
+/// path (&str): 要判断的路径文字
+///
+/// 返回:
+/// Option<&'static str>: 拒绝原因；`None` 表示不是系统目录
+///
+/// Whether `path` names a Windows system folder, judged on the text (`None`: it does not).
+/// Accepts `C:\x`, `C:/x` and `\\?\C:\x`; network paths and paths without a drive return `None`.
+/// Text only, so it is tested on every platform.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_system_folder_reason(path: &str) -> Option<&'static str> {
+    let s = path.replace('/', "\\");
+    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
+    let b = s.as_bytes();
+    if b.len() < 3 || !b[0].is_ascii_alphabetic() || b[1] != b':' || b[2] != b'\\' {
+        return None;
+    }
+    let segs: Vec<&str> = s[3..].split('\\').filter(|x| !x.is_empty()).collect();
+    let first = segs.first()?;
+    if WINDOWS_SYSTEM_TREES.iter().any(|t| t.eq_ignore_ascii_case(first)) {
+        return Some("a Windows system folder");
+    }
+    if WINDOWS_SYSTEM_EXACT
+        .iter()
+        .any(|e| e.len() == segs.len() && e.iter().zip(&segs).all(|(a, b)| a.eq_ignore_ascii_case(b)))
+    {
+        return Some("a Windows system folder");
+    }
+    None
+}
 
 /// Why `path` must not be deleted, judged on the path text alone (`None`: an ordinary folder).
 fn protected_folder_reason(path: &Path, home: Option<&Path>) -> Option<&'static str> {
@@ -498,6 +551,10 @@ fn protected_folder_reason(path: &Path, home: Option<&Path>) -> Option<&'static 
     }
     if PROTECTED_EXACT.iter().any(|p| path == Path::new(p)) || PROTECTED_TREES.iter().any(|p| path.starts_with(p)) {
         return Some("a system folder");
+    }
+    #[cfg(windows)]
+    if let Some(why) = path.to_str().and_then(windows_system_folder_reason) {
+        return Some(why);
     }
     if let Some(home) = home {
         if path == home || home.starts_with(path) {
@@ -1777,6 +1834,40 @@ mod tests {
         }
     }
 
+    /// Windows 系统目录（任意盘符、大小写、`/` 或 `\\?\` 写法）连同其内部一律拒删；照片目录放行。
+    /// 按路径文字判断，Mac 上也能跑。
+    /// Windows system folders (any drive, any case, `/` or `\\?\` forms) and everything inside
+    /// them are refused; photo folders pass. Judged on the text, so it runs on every platform.
+    #[test]
+    fn windows_system_folders_are_recognised() {
+        for p in [
+            r"C:\Windows",
+            r"c:\windows\System32",
+            r"C:/Program Files/Adobe",
+            r"C:\Program Files (x86)",
+            r"C:\ProgramData\Microsoft",
+            r"\\?\C:\Windows\WinSxS",
+            r"D:\$Recycle.Bin",
+            r"E:\System Volume Information",
+            r"C:\Users",
+            r"C:\Users\Public",
+            r"C:\Users\Default",
+            r"C:\Recovery",
+        ] {
+            assert!(windows_system_folder_reason(p).is_some(), "{p} must be refused");
+        }
+        for p in [
+            r"C:\Users\someone\Pictures\2026-12",
+            r"D:\Birds\Windows",
+            r"D:\Program Files Backup",
+            r"C:\WindowsPhotos",
+            r"\\server\share\Windows",
+            "/Users/someone/Pictures",
+        ] {
+            assert_eq!(windows_system_folder_reason(p), None, "{p} is an ordinary folder");
+        }
+    }
+
     /// Windows 路径：盘符根、用户目录及其标准子目录、相对路径都拒绝；普通照片目录放行。
     /// Windows paths: drive roots, the home folder and its standard folders, and relative paths are refused.
     #[test]
@@ -1784,6 +1875,9 @@ mod tests {
     fn folder_delete_refuses_protected_folders_windows() {
         let home = Path::new(r"C:\Users\someone");
         for p in [r"C:\", r"D:\", r"C:\Users", r"C:\Users\someone", r"C:\Users\someone\Pictures", r"C:\Users\someone\desktop", r"relative\dir", r"C:\Users\someone\Pictures\..\Pictures"] {
+            assert!(protected_folder_reason(Path::new(p), Some(home)).is_some(), "{p} must be refused");
+        }
+        for p in [r"C:\Windows\System32", r"C:\Program Files\SuperPicky", r"C:\Users\someone\AppData"] {
             assert!(protected_folder_reason(Path::new(p), Some(home)).is_some(), "{p} must be refused");
         }
         for p in [r"C:\Users\someone\Pictures\2026-12", r"D:\Birds\2026"] {
