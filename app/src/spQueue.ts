@@ -1,12 +1,14 @@
-import type { SuperPickyRunOptions } from "./api";
+import type { SuperPickyRunOutcome, SuperPickyRunOptions } from "./api";
 
 /**
  * 多目录选片队列的纯逻辑模块（无 React 依赖）：路径规范化与重叠校验、
- * 文件夹状态与动作推导、引擎运行选项组装、队列总进度计算。
+ * 文件夹状态与动作推导、引擎运行选项组装、队列总进度计算，
+ * 以及依赖注入式的串行队列编排 runQueue。
  *
  * Pure logic for the multi-folder culling queue (no React): path
  * canonicalisation and overlap checks, folder state / action mapping,
- * engine run-option assembly, and overall queue progress.
+ * engine run-option assembly, overall queue progress, and the
+ * dependency-injected sequential queue runner runQueue.
  */
 
 /** 平台类型，决定路径比较是否忽略大小写。Platform kind, decides whether path comparison is case-insensitive. */
@@ -175,4 +177,146 @@ export function overallProgress(doneBefore: number, currentDone: number, total: 
   if (total <= 0) return 0;
   const ratio = (doneBefore + currentDone) / total;
   return Math.min(1, Math.max(0, ratio));
+}
+
+/** 队列中的一项：目录、动作、照片数，以及运行后填上的结果 / 引擎回执 / 错误。One queue entry: folder, action, photo count, plus the result / engine outcome / error filled in after the run. */
+export interface SpQueueItem {
+  dir: string;
+  action: SpFolderAction;
+  /** 这个文件夹要处理的照片数（来自 plan 的 photos.total；skip 的填 0）。Photos this folder will process (plan's photos.total; 0 for skip). */
+  photos: number;
+  result?: SpFolderResult;
+  outcome?: SuperPickyRunOutcome;
+  error?: string;
+}
+
+/** runQueue 的依赖注入：启动引擎、查询取消、逐项回调。Dependency injection for runQueue: start the engine, query cancellation, per-item callback. */
+export interface SpQueueDeps {
+  /** 启动一次引擎选片（一次只调用一个）。Start one engine run (only one at a time). */
+  start: (dir: string, options: SuperPickyRunOptions) => Promise<SuperPickyRunOutcome>;
+  /** 用户是否已点取消。Whether the user has cancelled. */
+  isCancelled: () => boolean;
+  /** 某一项开始或结束时调用，参数是更新后的那一项；未开始的项不回调。Fired when an item starts or ends with the updated item; never-started items are not fired. */
+  onItem: (index: number, item: SpQueueItem) => void;
+}
+
+/**
+ * 取 stderr 尾巴的最后一行非空内容，作为失败原因。
+ *
+ * Take the last non-empty line of the stderr tail as the failure reason.
+ *
+ * @param tail - 引擎返回的 stderrTail / The outcome's stderrTail.
+ * @returns 最后一行非空文本，全空则为空串 / The last non-empty line, or "" when all blank.
+ */
+function lastLogLine(tail: string): string {
+  const lines = tail.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (line) return line;
+  }
+  return "";
+}
+
+/**
+ * 把 results 中 from 及之后的项统一记为 not_started。
+ *
+ * Mark every entry from `from` onwards as not_started.
+ *
+ * @param results - 已在复制后的队列数组 / The copied queue array being filled in.
+ * @param from - 起始下标（含）/ Index to start from (inclusive).
+ */
+function markNotStarted(results: SpQueueItem[], from: number): void {
+  for (let i = from; i < results.length; i++) {
+    results[i] = { ...results[i], result: "not_started" };
+  }
+}
+
+/**
+ * 串行运行队列：一次只有一个 start 在进行；进入每项前先查取消（已取消则本项
+ * 及之后全部记 not_started 并结束）；skip 不调引擎直接记 skipped；start 抛异常
+ * 记 failed 并停止整个队列；取消后当前项一律记 stopped（哪怕 outcome 是
+ * failed / 被强制结束），之后全部 not_started；其余按 outcome.status 记
+ * done / stopped / failed（failed 继续下一项）。每项开始时回调一次 onItem
+ * （无 result），结束时再回调一次（有 result）；返回新数组，不改传入的 items。
+ *
+ * Run the queue sequentially: only one start at a time; check cancellation
+ * before each entry (cancelled → this and all later entries not_started,
+ * stop); skip never calls start; a throwing start marks failed and stops
+ * the whole queue; after cancellation the current entry is always stopped
+ * (even a failed / force-killed outcome) and the rest not_started;
+ * otherwise map outcome.status to done / stopped / failed (failed continues
+ * to the next). onItem fires once at the start (no result) and once at the
+ * end (with result) of each processed entry; returns a new array and never
+ * mutates the input.
+ *
+ * @param items - 队列项（不会被修改）/ Queue entries (never mutated).
+ * @param shared - 共用选片选项 / Options shared by all folders.
+ * @param deps - start / isCancelled / onItem 依赖 / The injected dependencies.
+ * @returns 带结果的队列新数组 / A new array of entries with results.
+ */
+export async function runQueue(
+  items: SpQueueItem[],
+  shared: SpSharedOptions,
+  deps: SpQueueDeps,
+): Promise<SpQueueItem[]> {
+  const results: SpQueueItem[] = items.map((item) => ({ ...item }));
+
+  for (let i = 0; i < results.length; i++) {
+    // 进入每一项之前先查取消：已取消则本项及之后全部记未开始。
+    // Check cancellation before entering an entry: cancelled → this and all later entries are not started.
+    if (deps.isCancelled()) {
+      markNotStarted(results, i);
+      break;
+    }
+
+    const entry = results[i];
+
+    // skip：不调用引擎，直接记为已跳过。
+    // skip: never calls the engine, records skipped directly.
+    if (entry.action === "skip") {
+      deps.onItem(i, { ...entry });
+      results[i] = { ...entry, result: "skipped" };
+      deps.onItem(i, results[i]);
+      continue;
+    }
+
+    // 该项开始：回调一次（此时还没有 result）。
+    // The entry starts: fire onItem once (no result yet).
+    deps.onItem(i, { ...entry });
+
+    try {
+      const outcome = await deps.start(entry.dir, runOptionsFor(entry.action, shared)!);
+
+      // 用户取消过：当前项一律记「已停止」（强制结束时 outcome 可能是 failed），之后全部未开始。
+      // Cancelled: the current entry is always stopped (a force-killed outcome may read failed); the rest are not started.
+      if (deps.isCancelled()) {
+        results[i] = { ...entry, result: "stopped", outcome };
+        deps.onItem(i, results[i]);
+        markNotStarted(results, i + 1);
+        break;
+      }
+
+      if (outcome.status === "ok") {
+        results[i] = { ...entry, result: "done", outcome };
+      } else if (outcome.status === "paused") {
+        // 未取消但引擎暂停（留了断点）：记已停止，继续下一项。
+        // Not cancelled but the engine paused (checkpoint kept): stopped, continue with the next entry.
+        results[i] = { ...entry, result: "stopped", outcome };
+      } else {
+        // 单个文件夹失败：记失败与 stderr 最后一行，继续下一项。
+        // A single folder failed: record it with the last stderr line and continue.
+        results[i] = { ...entry, result: "failed", outcome, error: lastLogLine(outcome.stderrTail) };
+      }
+      deps.onItem(i, results[i]);
+    } catch (e) {
+      // 引擎起不来：本项记失败，后面的必然也失败——全部记未开始并结束队列。
+      // The engine cannot start: this entry fails, the rest would fail too → not_started, queue stops.
+      results[i] = { ...entry, result: "failed", error: String(e) };
+      deps.onItem(i, results[i]);
+      markNotStarted(results, i + 1);
+      break;
+    }
+  }
+
+  return results;
 }
