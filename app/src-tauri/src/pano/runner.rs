@@ -58,6 +58,9 @@ pub struct PanoRunner {
     preview: Mutex<Option<(u64, Arc<Vec<u8>>)>>,
 }
 
+/// 退出时最多等多久 / How long the exit path waits for a running job.
+const EXIT_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 impl Default for PanoRunner {
     fn default() -> Self {
         Self::new()
@@ -91,8 +94,25 @@ impl PanoRunner {
         }
     }
 
+    /// 退出时取消正在跑的拼接，并最多等 2 秒让任务收尾。Hugin 工具由 `process::run_tool`
+    /// 的轮询线程（每 100 ms 查一次取消）结束；不等的话那个线程会跟 app 一起消失，
+    /// Hugin 子进程留成孤儿继续跑。
+    ///
+    /// On exit, cancel a running stitch and wait up to 2 s for the job to wind down. The
+    /// Hugin tool is killed by `process::run_tool`'s poll loop (checks cancel every 100 ms);
+    /// without waiting that thread dies with the app and the Hugin child is orphaned.
     pub fn cancel_on_exit(&self) {
-        self.cancel.store(true, Ordering::Release);
+        self.cancel_on_exit_within(EXIT_WAIT_TIMEOUT);
+    }
+
+    fn cancel_on_exit_within(&self, wait: std::time::Duration) {
+        if !self.cancel() {
+            return;
+        }
+        let start = std::time::Instant::now();
+        while self.busy.load(Ordering::Acquire) && start.elapsed() < wait {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     /// Run one job; a second call while one runs fails with `pano.error.busy`.
@@ -172,6 +192,42 @@ mod tests {
         assert_eq!(classify_error("enblend: excessive image overlap detected"), "pano.error.overlap");
         assert_eq!(classify_error("no matching features found between frames"), "pano.error.noMatch");
         assert_eq!(classify_error("boom"), "boom");
+    }
+
+    /// 退出时正在跑的 Hugin 工具必须被结束，任务在等待时间内收尾。
+    /// On exit a running Hugin tool is killed and the job winds down within the wait.
+    #[cfg(unix)]
+    #[test]
+    fn exit_kills_a_running_tool() {
+        let r = std::sync::Arc::new(PanoRunner::new());
+        let r2 = std::sync::Arc::clone(&r);
+        let dir = std::env::temp_dir().join(format!("bv-pano-exit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let d2 = dir.clone();
+        let job = std::thread::spawn(move || {
+            r2.run_job(|cancel| {
+                let res = super::super::process::run_tool(
+                    std::path::Path::new("/bin/sleep"),
+                    &[std::ffi::OsString::from("30")],
+                    &d2,
+                    cancel,
+                );
+                assert!(res.is_err(), "sleep should have been cancelled");
+                Err(pipeline::CANCELLED.to_string())
+            })
+        });
+        let start = std::time::Instant::now();
+        while !r.busy.load(Ordering::Acquire) && start.elapsed() < std::time::Duration::from_secs(5) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let t = std::time::Instant::now();
+        r.cancel_on_exit();
+        assert!(t.elapsed() < EXIT_WAIT_TIMEOUT, "job did not wind down before the exit wait ran out");
+        assert!(!r.busy.load(Ordering::Acquire));
+        assert!(job.join().unwrap().is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

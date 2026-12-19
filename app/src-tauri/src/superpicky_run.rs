@@ -863,19 +863,48 @@ impl SuperPickyRunner {
         true
     }
 
-    /// Called on app exit: requests cancellation if running and waits up to 3 seconds.
+    /// Called on app exit: requests cancellation if running, waits up to 3 seconds, then
+    /// kills the engine. See [`Self::cancel_on_exit_within`].
     pub fn cancel_on_exit(&self) {
-        let finished = {
+        self.cancel_on_exit_within(EXIT_WAIT_TIMEOUT);
+    }
+
+    /// 退出时先请引擎自己停（`cancel` + 关 stdin），最多等 `wait`；还没停就直接结束进程。
+    /// `cancel()` 自带的 15 秒强杀看门狗是个线程，app 退出时会跟着进程一起消失，所以退出路径
+    /// 必须自己收尾。引擎卡在 CoreML 模型编译这类整块调用里时看不到取消，实测会多活约 20 秒；
+    /// 这时它没在写照片，报告库是事务写入，直接结束是安全的。
+    ///
+    /// On exit, ask the engine to stop (`cancel` + closed stdin), wait up to `wait`, then kill
+    /// it. The 15-second watchdog from `cancel()` is a thread that dies with the app, so the
+    /// exit path must finish the job itself. An engine inside a blocking call such as a
+    /// CoreML compile cannot see the cancel (it lingered ~20 s in testing); it is not writing
+    /// photos then and the report DB is transactional, so killing it is safe.
+    pub fn cancel_on_exit_within(&self, wait: Duration) {
+        let handles = {
             let active = self.active.lock().unwrap();
-            active.as_ref().map(|h| Arc::clone(&h.finished))
+            active
+                .as_ref()
+                .map(|h| (Arc::clone(&h.finished), Arc::clone(&h.child), Arc::clone(&h.force_killed)))
         };
-        let Some(finished) = finished else {
+        let Some((finished, child_arc, force_killed)) = handles else {
             return;
         };
         self.cancel();
         let (lock, cv) = &*finished;
         let done = lock.lock().unwrap();
-        let _ = cv.wait_timeout_while(done, EXIT_WAIT_TIMEOUT, |d| !*d);
+        let (done, _) = cv.wait_timeout_while(done, wait, |d| !*d).unwrap();
+        if *done {
+            return;
+        }
+        drop(done);
+        force_killed.store(true, Ordering::Release);
+        if let Ok(mut guard) = child_arc.lock()
+            && let Some(c) = guard.as_mut()
+        {
+            let _ = c.kill();
+            // 回收进程，避免留下僵尸 / Reap it so no zombie is left behind.
+            let _ = c.wait();
+        }
     }
 }
 
@@ -1099,6 +1128,60 @@ exit 0
         assert_eq!(out3.status, "failed");
         assert!(out3.stderr_tail.contains("crash detail on stderr"));
         assert!(matches!(evs3.last(), Some(Event::Done { status, .. }) if status == "failed"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 退出时引擎不理取消（例如卡在 CoreML 模型编译里）：等满后必须被结束，不能留成孤儿。
+    /// On exit an engine that ignores cancel (e.g. stuck compiling a CoreML model) must be
+    /// killed once the wait runs out, not left behind as an orphan.
+    #[cfg(unix)]
+    #[test]
+    fn exit_kills_an_engine_that_ignores_cancel() {
+        let dir = tmp("exit-kill");
+        let target = dir.join("photos");
+        fs::create_dir_all(&target).unwrap();
+        let pid_file = dir.join("engine.pid");
+        let script = write_script(
+            &dir,
+            "fake_stuck.sh",
+            &format!(
+                "#!/bin/sh\necho $$ > '{}'\necho '{{\"event\":\"start\",\"api\":1,\"version\":\"5.0.0\",\"dir\":\"x\",\"total\":9}}'\nexec sleep 30\n",
+                pid_file.display()
+            ),
+        );
+        let cfg = SuperPickyConfig {
+            program: script.to_string_lossy().into_owned(),
+            prefix_args: vec![],
+            lang: None,
+        };
+        let runner = Arc::new(SuperPickyRunner::new());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let r2 = Arc::clone(&runner);
+        let t2 = target.clone();
+        let handle = std::thread::spawn(move || {
+            r2.run(&cfg, &t2, &RunOptions::default(), |ev| {
+                if matches!(ev, Event::Start { .. }) {
+                    let _ = tx.send(());
+                }
+            })
+        });
+        rx.recv_timeout(Duration::from_secs(10)).expect("engine never started");
+        let pid = fs::read_to_string(&pid_file).unwrap().trim().to_string();
+
+        let started = Instant::now();
+        runner.cancel_on_exit_within(Duration::from_millis(300));
+        assert!(started.elapsed() < Duration::from_secs(3), "exit wait overran");
+
+        // 结束后 run 线程能收尾，进程已不存在 / run finishes and the process is gone.
+        let outcome = handle.join().unwrap().unwrap();
+        assert!(outcome.force_killed);
+        let alive = std::process::Command::new("kill")
+            .args(["-0", &pid])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(!alive, "engine process {pid} still alive after exit");
 
         let _ = fs::remove_dir_all(&dir);
     }
