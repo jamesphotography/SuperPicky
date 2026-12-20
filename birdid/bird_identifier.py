@@ -1098,7 +1098,9 @@ def identify_bird(
             image = preloaded_crop
             is_yolo_cropped = True
             result["yolo_info"] = {"preloaded": True}
-            result["image_size"] = [int(image.size[0]), int(image.size[1])]
+            size = getattr(image, "size", None)
+            if isinstance(size, (tuple, list)) and len(size) == 2:
+                result["image_size"] = [int(size[0]), int(size[1])]
         else:
             image = load_image(image_path)
             result["image_size"] = [int(image.size[0]), int(image.size[1])]
