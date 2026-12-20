@@ -38,6 +38,7 @@ import {
   reveal,
   rotateEntries,
   sendCancel,
+  setBirdidMenuEnabled,
   setFileMenuEnabled,
   setMenuLabels,
   superpickyCancel,
@@ -115,6 +116,7 @@ import { MoveCopyDialog, PermanentDeletePhotosDialog, TrashPhotosConfirm } from 
 import { replacePathPrefix } from "./favorites";
 import { invalidateFocus } from "./focus";
 import { SuperPickyDialog, applySuperPickyEvent, type SuperPickyRunState } from "./SuperPickyDialog";
+import { BirdIdPanel } from "./BirdIdPanel";
 import { EbirdExportDialog, ReportExportDialog } from "./ExportDialogs";
 import { PanoramaDialog } from "./PanoramaDialog";
 import { ExifEditorDialog } from "./ExifEditorDialog";
@@ -366,6 +368,8 @@ export default function App() {
   const [spRun, setSpRun] = useState<SuperPickyRunState | null>(null);
   /** 报告 / eBird 导出对话框状态。Report / eBird export dialog state. */
   const [spExportDialog, setSpExportDialog] = useState<{ kind: ExportKind; dir: string } | null>(null);
+  /** 单张识鸟面板状态。Single-photo BirdID dialog state. */
+  const [birdIdDialog, setBirdIdDialog] = useState<{ initialImage: string | null } | null>(null);
   const spRunRef = useRef<SuperPickyRunState | null>(null);
   spRunRef.current = spRun;
   /** 多目录队列的取消标志：点取消后置 true，runQueue 据此停止后续文件夹。Cancellation flag for the multi-folder queue: set on cancel so runQueue stops the remaining folders. */
@@ -1508,9 +1512,15 @@ export default function App() {
 
   const labExportEnabled = settings.labReportExport || settings.labEbirdExport;
   const labCaps = useEngineCapabilities(labExportEnabled);
+  const engineCaps = useEngineCapabilities(true);
 
   const canExportReport = labCaps.has("report");
   const canExportEbird = labCaps.has("export-ebird");
+  const canIdentify = engineCaps.has("identify-json");
+
+  useEffect(() => {
+    void setBirdidMenuEnabled(canIdentify).catch(() => {});
+  }, [canIdentify]);
 
   const openSuperPickyFor = useCallback((dir: string) => {
     if (spRunRef.current?.running) {
@@ -1890,6 +1900,7 @@ export default function App() {
       batchRename: t("menu.batchRename"),
       editMetadata: t("menu.editMetadata"),
       metadataFilter: t("menu.metadataFilter"),
+      birdid: t("menu.birdid"),
       moveTo: t("fileops.moveTo"),
       copyTo: t("fileops.copyTo"),
       moveToTrash: t("fileops.moveToTrash"),
@@ -1933,6 +1944,7 @@ export default function App() {
     move: () => {},
     copy: () => {},
     trash: () => {},
+    birdid: () => {},
   });
   menuHandlersRef.current = {
     open: () => void pick(),
@@ -1975,10 +1987,20 @@ export default function App() {
       const idxs = targets(sel);
       if (folder && idxs.length > 0) setFileOpDialog({ kind: "trash", indices: idxs });
     },
+    birdid: () => {
+      if (!canIdentify) return;
+      const entry = selected !== null && folder ? folder.entries[selected] : null;
+      const activePath = entry && folder ? fullPathOfEntry(folder.root, entry.rel) : null;
+      setBirdIdDialog({ initialImage: activePath });
+    },
   };
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     void listen<string>("menu-action", ({ payload }) => {
+      if (payload === "birdid") {
+        menuHandlersRef.current.birdid();
+        return;
+      }
       if (statsOpenRef.current && payload !== "open-folder" && payload !== "ingest") return;
       if (payload === "open-folder") menuHandlersRef.current.open();
       else if (payload === "ingest") menuHandlersRef.current.ingest();
@@ -3233,10 +3255,23 @@ export default function App() {
                 ? () => setPanoDialog({ generation: folder.generation, indices: idxs, autoPreview: false })
                 : undefined
             }
+            onIdentify={
+              activePath && sendable.length > 0
+                ? () => setBirdIdDialog({ initialImage: activePath })
+                : undefined
+            }
+            identifyDisabled={!canIdentify}
+            identifyTooltip={t("birdid.engineUnsupported")}
             onClose={() => setCtxMenu(null)}
           />
         );
       })()}
+      {birdIdDialog && (
+        <BirdIdPanel
+          initialImage={birdIdDialog.initialImage}
+          onClose={() => setBirdIdDialog(null)}
+        />
+      )}
       {panoDialog && (
         <PanoramaDialog
           generation={panoDialog.generation}

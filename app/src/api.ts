@@ -362,6 +362,7 @@ export interface MenuLabels {
   batchRename: string;
   editMetadata: string;
   metadataFilter: string;
+  birdid?: string;
   moveTo: string;
   copyTo: string;
   moveToTrash: string;
@@ -387,6 +388,8 @@ export interface MenuLabels {
 
 export const setFileMenuEnabled = (hasSelection: boolean) =>
   invoke<void>("set_file_menu_enabled", { hasSelection });
+export const setBirdidMenuEnabled = (enabled: boolean) =>
+  invoke<void>("set_birdid_menu_enabled", { enabled });
 export const setMenuLabels = (labels: MenuLabels) =>
   invoke<void>("set_menu_labels", { labels });
 export const folderCreate = (parent: string, name: string) =>
@@ -758,6 +761,72 @@ export const superpickyPlan = async (
   const raw = await invoke<Record<string, unknown> | null>("superpicky_plan", { dir, options, config: config ?? null });
   return raw ? toSuperPickyPlan(raw) : null;
 };
+
+/** Options for single-image `identify --json`. */
+export interface IdentifyOptions {
+  top?: number;
+  useYolo: boolean;
+  useGps: boolean;
+  useEbird: boolean;
+  country?: string | null;
+  region?: string | null;
+}
+
+export interface IdentifyCandidate {
+  cn_name: string | null;
+  en_name: string | null;
+  scientific_name: string | null;
+  confidence: number;
+  ebird_code: string | null;
+  class_id: number | null;
+  pinyin: string | null;
+  rarity_tier: "common" | "occasional" | "uncommon" | "rare" | "legendary" | string | null;
+  iucn: string | null;
+  china_protection: string | null;
+}
+
+export interface IdentifyGps {
+  lat: number;
+  lon: number;
+  country_code: string | null;
+  subnational_code: string | null;
+}
+
+export interface IdentifyGeoFilter {
+  enabled: boolean;
+  tier: string | null;
+  region_code: string | null;
+  species_count: number | null;
+}
+
+export interface IdentifyResult {
+  image: string;
+  results: IdentifyCandidate[];
+  bbox: [number, number, number, number] | null;
+  image_size: [number, number] | null;
+  gps: IdentifyGps | null;
+  geo_filter: IdentifyGeoFilter | null;
+}
+
+export const superpickyIdentify = (
+  image: string,
+  options: IdentifyOptions,
+  config?: SuperPickyConfig | null,
+) =>
+  invoke<IdentifyResult | null>("superpicky_identify", {
+    image,
+    options,
+    config: config ?? null,
+  });
+
+export const birdidPasteImage = () => invoke<string | null>("birdid_paste_image");
+export const birdidScreenshot = () => invoke<string | null>("birdid_screenshot");
+export const birdidCleanupPaste = () => invoke<void>("birdid_cleanup_paste");
+export const birdidPreviewToken = (path: string) =>
+  invoke<number>("birdid_preview_token", { path });
+
+export const adhocPreviewUrl = (token: number, size = 1600) =>
+  convertFileSrc(`adhoc-${token}-${size}`, "preview");
 
 /** A condition on another field's value (`equals` one value or `in` a list). */
 export interface EngineFieldCondition {
