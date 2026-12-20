@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bird, Bookmark, BookmarkCheck, BookmarkMinus, CheckSquare, ChevronRight, Columns2, Copy, FolderInput, FolderOpen, ImageDown, Layers, PanelsLeftRight, Pencil, RotateCcw, RotateCw, Send, Tag, Trash2, XCircle } from "lucide-react";
+import { Bird, Bookmark, BookmarkCheck, BookmarkMinus, CheckSquare, ChevronRight, Columns2, Copy, FolderInput, FolderOpen, ImageDown, ImagePlus, Layers, PanelsLeftRight, Pencil, RotateCcw, RotateCw, Send, Tag, Trash2, XCircle } from "lucide-react";
 import clsx from "clsx";
 import { existingDirs, reveal, type Editor } from "./api";
 import { ContextMenu, Kbd, ICON } from "./ui";
@@ -91,6 +91,7 @@ export function SendContextMenu({
   paths,
   activePath,
   onPick,
+  onApplePhotos,
   onExport,
   onEditMeta,
   onRename,
@@ -117,6 +118,8 @@ export function SendContextMenu({
   /** Full path of the right-clicked / active photo (for Reveal). */
   activePath: string | null;
   onPick: (editor: Editor) => void;
+  /** macOS-only: open the Apple Photos import dialog. */
+  onApplePhotos?: () => void;
   onExport?: () => void;
   onEditMeta?: () => void;
   onRename?: () => void;
@@ -344,6 +347,19 @@ export function SendContextMenu({
           </div>
         )}
       </div>
+      {onApplePhotos && (
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onApplePhotos();
+          }}
+          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+        >
+          <ImagePlus size={ICON.sm} className="text-text-secondary" />
+          <span>{t("applePhotos.menuItem")}</span>
+        </button>
+      )}
       {onExport && (
         <button
           type="button"

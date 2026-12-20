@@ -883,6 +883,70 @@ export const superpickySpeciesInfo = (
     config: config ?? null,
   });
 
+export interface ApplePhotosCandidate {
+  path: string;
+  title: string | null;
+  description: string | null;
+  keywords: string[];
+}
+
+export interface ApplePhotosRepairTarget {
+  candidateIndex: number;
+  photosId: string;
+  failedMask: number;
+  title: string | null;
+  description: string | null;
+  keywords: string[];
+}
+
+export interface ApplePhotosProgress {
+  phase: "importing" | "repairing" | string;
+  batchIndex: number;
+  batchTotal: number;
+  imported: number;
+  failed: number;
+  metadataFailed: number;
+  total: number;
+}
+
+export interface ApplePhotosResult {
+  albumName: string;
+  imported: number;
+  skipped: number;
+  failed: number;
+  metadataOk: number;
+  metadataFailed: number;
+  cancelled: boolean;
+  permissionDenied: boolean;
+  retryableTargets: ApplePhotosRepairTarget[];
+  error: string | null;
+}
+
+export const applePhotosImport = (
+  albumName: string,
+  items: ApplePhotosCandidate[],
+  skipDuplicates: boolean,
+) =>
+  invoke<ApplePhotosResult>("apple_photos_import", {
+    albumName,
+    items,
+    skipDuplicates,
+  });
+
+export const applePhotosRetryMetadata = (
+  albumName: string,
+  targets: ApplePhotosRepairTarget[],
+) =>
+  invoke<ApplePhotosResult>("apple_photos_retry_metadata", {
+    albumName,
+    targets,
+  });
+
+export const applePhotosCancel = () => invoke<void>("apple_photos_cancel");
+
+export const applePhotosOpenAutomationSettings = () =>
+  invoke<void>("apple_photos_open_automation_settings");
+
 /** A condition on another field's value (`equals` one value or `in` a list). */
 export interface EngineFieldCondition {
   key: string;

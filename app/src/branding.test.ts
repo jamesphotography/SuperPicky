@@ -37,6 +37,8 @@ describe("SuperPicky branding", () => {
     "spSpecies.unsupported",
     "engineSettings.unsupported",
     "doctor.unsupported",
+    "applePhotos.folderHint",
+    "applePhotos.permBody",
   ]);
 
   for (const [name, locale] of locales) {

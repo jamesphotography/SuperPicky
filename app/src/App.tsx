@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Bird, Columns2, Compass, Contrast, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, Inbox, Info, LayoutGrid, Maximize2, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Search, Send, Settings2, Sparkles, Square, Tag, X } from "lucide-react";
+import { Bird, Columns2, Compass, Contrast, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, ImagePlus, Inbox, Info, LayoutGrid, Maximize2, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Search, Send, Settings2, Sparkles, Square, Tag, X } from "lucide-react";
 import clsx from "clsx";
 import { DevHud, type OpenTiming } from "./DevHud";
 import {
@@ -124,6 +124,8 @@ import { PanoramaDialog } from "./PanoramaDialog";
 import { ExifEditorDialog } from "./ExifEditorDialog";
 import { BatchRenameDialog } from "./BatchRenameDialog";
 import { QuickExportDialog } from "./QuickExportDialog";
+import { ApplePhotosDialog, type ApplePhotosScope } from "./ApplePhotosDialog";
+import type { PhotoMetadataInput } from "./applePhotos";
 import { MetadataFilterBar } from "./MetadataFilterBar";
 import { EMPTY_META_FILTER, isMetaFilterActive, matchesMetaFilter, type MetadataFilterState } from "./metadataFilter";
 import { canStitch } from "./pano";
@@ -393,6 +395,7 @@ export default function App() {
   const [exifDialog, setExifDialog] = useState<{ generation: number; indices: number[] } | null>(null);
   const [renameDialog, setRenameDialog] = useState<{ generation: number; indices: number[] } | null>(null);
   const [exportDialog, setExportDialog] = useState<{ generation: number; indices: number[] } | null>(null);
+  const [applePhotosDialog, setApplePhotosDialog] = useState<{ scope: ApplePhotosScope } | null>(null);
   const [metaFilterOpen, setMetaFilterOpen] = useState(false);
   const [clipHover, setClipHover] = useState<ClippingHover>(null);
   const collections = useCollections();
@@ -2183,6 +2186,7 @@ export default function App() {
     exifDialog !== null ||
     renameDialog !== null ||
     exportDialog !== null ||
+    applePhotosDialog !== null ||
     spExportDialog !== null ||
     speciesDialog !== null ||
     batchesOpen;
@@ -2190,7 +2194,7 @@ export default function App() {
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (settingsPage !== null || ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || spExportDialog !== null || speciesDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
+      if (settingsPage !== null || ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || applePhotosDialog !== null || spExportDialog !== null || speciesDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       const key = shortcutKey(e);
@@ -2463,7 +2467,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, spExportDialog, speciesDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen, settingsPage]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, applePhotosDialog, spExportDialog, speciesDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen, settingsPage]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {
@@ -2653,28 +2657,48 @@ export default function App() {
               onClick={() => setExifDialog({ generation: folder.generation, indices: targets(sel) })}
             />
           )}
-          {folder && targets(sel).length > 0 && (
+          {folder && (targets(sel).length > 0 || (IS_MAC && photoItemsCount > 0)) && (
             <Popover
               trigger={(isOpen, toggle) => (
                 <IconButton
                   icon={Send}
                   label={t("send.sendTo")}
                   active={isOpen}
-                  disabled={sendableCount === 0}
+                  disabled={sendableCount === 0 && !(IS_MAC && photoItemsCount > 0)}
                   onClick={toggle}
                 />
               )}
             >
               {(close) => (
                 <div className="w-56">
-                  <EditorMenuList
-                    editors={settings.editors ?? []}
-                    count={sendableCount}
-                    onPick={(ed) => {
-                      close();
-                      void handleSend(ed);
-                    }}
-                  />
+                  {sendableCount > 0 && (
+                    <EditorMenuList
+                      editors={settings.editors ?? []}
+                      count={sendableCount}
+                      onPick={(ed) => {
+                        close();
+                        void handleSend(ed);
+                      }}
+                    />
+                  )}
+                  {IS_MAC && photoItemsCount > 0 && (
+                    <>
+                      {sendableCount > 0 && <div className="my-1 border-t border-border-color" />}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          close();
+                          setApplePhotosDialog({
+                            scope: sendableCount > 0 ? "selected" : "filtered",
+                          });
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+                      >
+                        <ImagePlus size={ICON.sm} className="text-text-secondary" />
+                        <span>{t("applePhotos.menuItem")}</span>
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
             </Popover>
@@ -3265,6 +3289,14 @@ export default function App() {
                 : undefined
             }
             onPick={(ed) => void handleSend(ed)}
+            onApplePhotos={
+              IS_MAC && (sendable.length > 0 || photoItemsCount > 0)
+                ? () =>
+                    setApplePhotosDialog({
+                      scope: sendable.length > 0 ? "selected" : "filtered",
+                    })
+                : undefined
+            }
             onExport={sendable.length > 0 ? () => setExportDialog({ generation: folder.generation, indices: idxs }) : undefined}
             onEditMeta={() => setExifDialog({ generation: folder.generation, indices: idxs })}
             onRename={() => setRenameDialog({ generation: folder.generation, indices: idxs })}
@@ -3392,6 +3424,23 @@ export default function App() {
           onClose={() => setExportDialog(null)}
         />
       )}
+      {IS_MAC && applePhotosDialog && folder && (() => {
+        const toInputs = (idxs: readonly number[]): PhotoMetadataInput[] =>
+          filterSendableIndices(idxs, folder.entries).map((idx) => ({
+            path: fullPathOfEntry(folder.root, folder.entries[idx].rel),
+            sp: sp?.records[idx] ?? null,
+            mark: getMark(idx) ?? null,
+          }));
+        return (
+          <ApplePhotosDialog
+            rootDir={folder.root}
+            selectedPhotos={toInputs(targets(sel))}
+            filteredPhotos={toInputs(items)}
+            defaultScope={applePhotosDialog.scope}
+            onClose={() => setApplePhotosDialog(null)}
+          />
+        );
+      })()}
       {renameUndoBanner && folder && (
         <div className="fixed bottom-10 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-border-color bg-bg-secondary px-4 py-2.5 text-sm text-text-primary shadow-lg">
           <span>
