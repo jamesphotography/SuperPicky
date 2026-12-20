@@ -286,6 +286,89 @@ def _eof_means_caller_gone(stream: TextIO) -> bool:
     return stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)
 
 
+# 子进程用的 NUL 句柄（进程存活期间一直开着）；None 表示还没做隔离。
+# NUL handle given to child processes (kept open for the life of the process); None = not done.
+_CHILD_STDIN_NUL_FD: Optional[int] = None
+
+
+def _isolate_stdin_from_children() -> bool:
+    """
+    Windows 专用：不让本进程之后启动的子进程继承真实 stdin，改给它们 NUL。
+
+    原因：Windows 上同步打开的管道 / 控制台句柄，其 I/O 在同一文件对象上是串行的。
+    取消监听线程阻塞在 stdin.readline() 时，任何继承了这个 stdin 的子进程（exiftool -ver、
+    attrib、RAW 预览提取等）启动时查询该句柄都会一直等下去，表现为
+    「ExifTool timeout (5s) / ExifTool不可用」（5.0.0-rc1 外壳选片实测）。
+
+    做法（不动 fd 0，监听线程照旧读 sys.stdin）：
+    1. fd 0 的系统句柄设为不可继承，子进程不再拿到外壳的管道；
+    2. 打开一个 NUL 句柄并一直开着，用 SetStdHandle 设为进程的 STD_INPUT_HANDLE——
+       subprocess 给子进程的默认 stdin 取自这里（不是 fd 0）。
+    不用 os.dup2：UCRT 的 dup2 只在认定是控制台程序时才顺带 SetStdHandle，PyInstaller
+    引导程序不声明，打包版里 STD_INPUT_HANDLE 会留着已关闭的旧句柄，子进程报
+    「WinError 6 句柄无效」（CI 实测）。
+    任何一步失败都还原并返回 False，调用方照旧工作（stderr 记一行，注明组件 StdinCancel）。
+    macOS / Linux 的读不会这样阻塞别的进程，不走这里。
+
+    返回:
+    bool: 隔离已生效（含先前已生效）返回 True；没有可用的 stdin 或失败返回 False
+
+    Windows only: stop child processes started from now on from inheriting the real stdin;
+    give them NUL instead. While the cancel listener blocks in stdin.readline(), any child
+    that inherits that synchronous handle (exiftool -ver, attrib, RAW preview extraction...)
+    stalls at startup ("ExifTool timeout (5s)", seen with the 5.0.0-rc1 shell). Steps, with
+    fd 0 left alone so the listener still reads sys.stdin: make fd 0's OS handle
+    non-inheritable, then open a NUL handle that stays open and make it the process
+    STD_INPUT_HANDLE via SetStdHandle, which is where subprocess takes a child's default
+    stdin from. os.dup2 is not used: the UCRT only calls SetStdHandle from dup2 for programs
+    it knows are console apps, which the PyInstaller bootloader does not declare, so the
+    packaged engine kept a stale closed handle ("WinError 6", seen in CI). Any failure is
+    rolled back and returns False; the caller carries on as before.
+
+    Returns:
+    bool: True when isolation is in effect (now or already), False if there is no usable
+        stdin or a step failed.
+    """
+    global _CHILD_STDIN_NUL_FD
+    if _CHILD_STDIN_NUL_FD is not None:
+        return True
+    try:
+        os.fstat(0)
+    except OSError:
+        return False  # 没有 stdin（如窗口模式）/ no stdin at all (e.g. windowed mode)
+
+    import ctypes
+    import msvcrt
+
+    nul_fd: Optional[int] = None
+    was_inheritable: Optional[bool] = None
+    try:
+        was_inheritable = os.get_inheritable(0)
+        os.set_inheritable(0, False)
+        nul_fd = os.open(os.devnull, os.O_RDONLY)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.SetStdHandle.argtypes = (ctypes.c_uint32, ctypes.c_void_p)
+        kernel32.SetStdHandle.restype = ctypes.c_int
+        std_input_handle = ctypes.c_uint32(-10 & 0xFFFFFFFF)  # STD_INPUT_HANDLE
+        if not kernel32.SetStdHandle(std_input_handle, ctypes.c_void_p(msvcrt.get_osfhandle(nul_fd))):
+            raise ctypes.WinError(ctypes.get_last_error())
+        _CHILD_STDIN_NUL_FD = nul_fd
+        return True
+    except Exception as exc:  # noqa: BLE001 - 任何失败都还原 / roll back on any failure
+        if nul_fd is not None:
+            try:
+                os.close(nul_fd)
+            except OSError:
+                pass
+        if was_inheritable is not None:
+            try:
+                os.set_inheritable(0, was_inheritable)
+            except OSError:
+                pass
+        print(f"StdinCancel: could not isolate stdin from child processes: {exc}", file=sys.stderr)
+        return False
+
+
 def start_stdin_cancel_listener(
     on_cancel: Callable[[], None],
     *,
@@ -302,6 +385,12 @@ def start_stdin_cancel_listener(
     Callers should `.set()` the returned Event before normal exit so closing the pipe
     after completion does not trigger cancellation.
 
+    Windows 上不传 stream 时，先让之后启动的子进程拿 NUL 当 stdin、不再继承真实 stdin
+    （见 _isolate_stdin_from_children），监听线程照旧读 sys.stdin。
+    On Windows without `stream`, child processes started afterwards get NUL as stdin
+    instead of inheriting the real one (see _isolate_stdin_from_children); the listener
+    still reads sys.stdin.
+
     参数 / Parameters:
         on_cancel (Callable[[], None]): 取消回调 / Cancellation callback
         stream (Optional[TextIO]): 可选输入流（测试用；默认使用 sys.stdin）
@@ -310,6 +399,10 @@ def start_stdin_cancel_listener(
         threading.Event: 停止标记事件 / Stop-flag event
     """
     stop_event = threading.Event()
+    if stream is None and sys.platform == "win32":
+        # Windows：子进程改拿 NUL，别被阻塞中的读卡住（见 _isolate_stdin_from_children）。
+        # Windows: children get NUL so the blocked read cannot stall them.
+        _isolate_stdin_from_children()
     target_stream = stream if stream is not None else sys.stdin
     if target_stream is None:
         target_stream = _reopen_fd_utf8(0, "r")

@@ -21,6 +21,16 @@ M1（布局、XMP、单张、胶片条、对比、多选、目录树）、M2（�
 
 ---
 
+## Windows 5.0.0-rc1 选片失败：ExifTool timeout (5s)（2026-12-19，已修，待 Windows 重新打包 + mac 实测）
+
+- **现象**：Windows 安装包（ci.4，327191b8）装好后在外壳里选片，引擎报「ExifTool不可用 / ExifTool timeout (5s)」直接失败；引擎单独跑、CI 检查都通过。
+- **根因**：外壳以 stdin 管道一直开着的方式启动 `process --jsonl`（`superpicky_run.rs` 留着发 `cancel`），引擎的 stdin 取消监听线程阻塞在 `readline()`。Windows 上同步句柄的 I/O 串行，任何继承这个 stdin 的子进程（`exiftool -ver`、`attrib`、RAW 预览提取……）启动时都被卡住。CI 的 `check_engine.py` 用 DEVNULL 启动引擎，所以没测出来。macOS/Linux 不受影响。
+- **修复**：`tools/jsonl_events.py` 的 `_isolate_stdin_from_children()`——Windows 上把 fd 0 的句柄设为不可继承，再用 `SetStdHandle` 把进程的 STD_INPUT_HANDLE 设成一个常开的 NUL 句柄（subprocess 给子进程的默认 stdin 取自这里），监听线程照旧读 sys.stdin；任何一步失败都还原并记一行日志。只在 Windows、只在读真实 stdin 时生效；mac 代码路径不变。
+  - 第一版（b3d874aa）用 `os.dup2` 把 fd 0 换成 NUL，源码跑通过，但打包版 CI 报 `WinError 6 句柄无效`：UCRT 的 dup2 只在认定是控制台程序时才顺带 `SetStdHandle`，PyInstaller 引导程序不声明，STD_INPUT_HANDLE 留着已关闭的旧句柄。第二版不再依赖 CRT，本地 PyInstaller 打包后按外壳方式检查通过。
+- **CI 补洞**：`app/scripts/check_engine.py` 的 process 检查改成和外壳一样「stdin 管道开着」启动（`run_engine_like_shell`）；对旧安装包跑这个检查会如实失败。
+- **测试**：`tests/test_stdin_listener_child_spawn.py`（按外壳方式起子进程 → 孙进程不能卡住、`cancel` 与管道 EOF 仍能取消），修复前失败、修复后通过；源码引擎按外壳方式在英文/中文目录实跑通过（DirectML，XMP 评星与中文标题回读正确）。
+- **待办**：Windows 重新打包后装机复测界面选片；mac 上实测选片与取消。
+
 ## 设置窗口 + SuperPicky 设置 / 体检 + 按 SuperPicky 连拍组堆叠（2026-12-18，本地提交，未推送，待真机实测）
 
 - **设置窗口**（`SettingsWindow.tsx`）取代工具栏的设置弹出框：左侧四页「通用 / 外部应用 / SuperPicky 选片 / 关于」，Esc 关闭，打开时全局快捷键不作用于网格。通用页 = 原弹出框内容（除外部编辑器）；外部应用页 = `EditorsSettings`（含 SuperPicky 程序路径）；选片对话框的「设置」打开到外部应用页。
