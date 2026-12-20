@@ -1,5 +1,6 @@
 mod aesthetics;
 mod aesthetics_run;
+mod apple_photos;
 mod batch_rename;
 mod birdid_media;
 mod camera_device;
@@ -1609,6 +1610,55 @@ async fn superpicky_species_search(
     .map_err(|e| e.to_string())?
 }
 
+/// Opens macOS System Settings -> Privacy & Security -> Automation.
+#[tauri::command]
+fn apple_photos_open_automation_settings() -> Result<(), String> {
+    apple_photos::open_automation_settings()
+}
+
+/// Cancels an in-flight Apple Photos import (gives `osascript` a 5s grace period).
+#[tauri::command]
+fn apple_photos_cancel(state: State<'_, Arc<apple_photos::ApplePhotosState>>) {
+    state.cancel();
+}
+
+/// Imports selected / filtered photos into Apple Photos (`SuperPicky Imports / <album>`).
+#[tauri::command]
+async fn apple_photos_import(
+    app: tauri::AppHandle,
+    album_name: String,
+    items: Vec<apple_photos::ApplePhotosCandidate>,
+    skip_duplicates: bool,
+    state: State<'_, Arc<apple_photos::ApplePhotosState>>,
+) -> Result<apple_photos::ApplePhotosResult, String> {
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        apple_photos::run_import(&state, &album_name, &items, skip_duplicates, |p| {
+            let _ = app.emit("apple-photos-progress", p);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Retries metadata writes for Photos media items that failed on first write.
+#[tauri::command]
+async fn apple_photos_retry_metadata(
+    app: tauri::AppHandle,
+    album_name: String,
+    targets: Vec<apple_photos::ApplePhotosRepairTarget>,
+    state: State<'_, Arc<apple_photos::ApplePhotosState>>,
+) -> Result<apple_photos::ApplePhotosResult, String> {
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        apple_photos::run_retry_metadata(&state, &album_name, &targets, |p| {
+            let _ = app.emit("apple-photos-progress", p);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Fetches species details via `species info <key> --json`.
 #[tauri::command]
 async fn superpicky_species_info(
@@ -1927,6 +1977,7 @@ pub fn run() {
         .manage(Arc::new(IngestState::default()))
         .manage(Arc::new(FolderMoveState::default()))
         .manage(Arc::new(BirdIdState::default()))
+        .manage(Arc::new(apple_photos::ApplePhotosState::default()))
         .manage(Arc::new(focus::FocusStore::new()))
         .manage(sp_runner)
         // Rating write-back to SuperPicky; a write-back still running at exit is left to
@@ -2232,6 +2283,10 @@ pub fn run() {
             birdid_preview_token,
             superpicky_species_search,
             superpicky_species_info,
+            apple_photos_import,
+            apple_photos_retry_metadata,
+            apple_photos_cancel,
+            apple_photos_open_automation_settings,
             superpicky_config_get,
             superpicky_config_set,
             superpicky_config_restore,
