@@ -106,6 +106,49 @@ export function validateNewFolder(
 }
 
 /**
+ * 把一批待加入路径按顺序校验并合并到现有列表；可选先移除一个目录（例如把无照片的上级目录
+ * 替换为它的子文件夹）。重复或重叠的项记入 rejected，顺序与去重都与逐个 validateNewFolder 一致。
+ * 若没有一个通过且指定了 removeDir，保留原列表避免变成空列表。
+ *
+ * Validate and merge a batch of candidate paths into the existing list in
+ * order, optionally removing one folder first (e.g. replacing an empty parent
+ * with its subfolders). Duplicates and overlaps are collected in `rejected`.
+ * If none are accepted while `removeDir` was set, keeps `existing` non-empty.
+ *
+ * @param existing - 已有文件夹列表 / Existing folders.
+ * @param incoming - 待加入文件夹列表（按顺序）/ Incoming folders in order.
+ * @param platform - 平台 / Platform.
+ * @param removeDir - 可选：合并前先移除的目录 / Optional directory to remove first.
+ * @returns 合并后的列表、通过的项、被拒原因 / Merged list, accepted items, rejection reasons.
+ */
+export function mergeFolders(
+  existing: string[],
+  incoming: string[],
+  platform: SpPlatform,
+  removeDir?: string,
+): { next: string[]; accepted: string[]; rejected: SpRejectReason[] } {
+  const removeKey = removeDir !== undefined ? folderKey(removeDir, platform) : null;
+  const proposed =
+    removeKey !== null ? existing.filter((d) => folderKey(d, platform) !== removeKey) : [...existing];
+  const accepted: string[] = [];
+  const rejected: SpRejectReason[] = [];
+  for (const path of incoming) {
+    const reason = validateNewFolder(proposed, path, platform);
+    if (reason === null) {
+      accepted.push(path);
+      proposed.push(path);
+    } else {
+      rejected.push(reason);
+    }
+  }
+  return {
+    next: accepted.length > 0 ? proposed : existing,
+    accepted,
+    rejected,
+  };
+}
+
+/**
  * 由引擎的文件夹状态推导队列状态：有断点→续跑，否则有结果库→已选过，否则新。
  *
  * Derive the queue state from engine status: checkpoint → resume,

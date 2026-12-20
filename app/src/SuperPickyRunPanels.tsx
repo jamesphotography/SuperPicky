@@ -1,16 +1,26 @@
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, FolderTree, Loader2 } from "lucide-react";
+import { AlertTriangle, FolderPlus, FolderTree, Loader2 } from "lucide-react";
 import type { SuperPickyPlan, SuperPickyRunSummary } from "./api";
 import { formatElapsed, type SpLogLine } from "./spRunLog";
-import { ICON } from "./ui";
+import { Button, ICON } from "./ui";
 
 /**
  * The engine's pre-run summary (`process DIR --plan`): photo count by format, where each
  * rating goes when files are organized, and the engine's translated notes. A blocked plan
  * (protected folder / no photos at the top level) shows the reason instead.
  */
-export function SuperPickyPlanCard({ plan, loading, error }: { plan: SuperPickyPlan | null; loading: boolean; error: string | null }) {
+export function SuperPickyPlanCard({
+  plan,
+  loading,
+  error,
+  onAddSubfolders,
+}: {
+  plan: SuperPickyPlan | null;
+  loading: boolean;
+  error: string | null;
+  onAddSubfolders?: (subfolders: string[]) => void;
+}) {
   const { t } = useTranslation();
   if (error) {
     return (
@@ -29,10 +39,28 @@ export function SuperPickyPlanCard({ plan, loading, error }: { plan: SuperPickyP
     ) : null;
   }
   if (plan.blocked) {
+    const subfolders = plan.blocked.code === "no_photos" ? (plan.subfolders ?? []) : [];
     return (
-      <div className="flex items-start gap-1.5 rounded-md border border-reject/40 bg-reject/10 px-3 py-2 text-xs text-reject">
-        <AlertTriangle size={ICON.sm} className="mt-0.5 shrink-0" />
-        <span className="whitespace-pre-wrap break-all">{plan.blocked.message}</span>
+      <div className="flex flex-col gap-2 rounded-md border border-reject/40 bg-reject/10 px-3 py-2 text-xs text-reject">
+        <div className="flex items-start gap-1.5">
+          <AlertTriangle size={ICON.sm} className="mt-0.5 shrink-0" />
+          <span className="whitespace-pre-wrap break-all">{plan.blocked.message}</span>
+        </div>
+        {subfolders.length > 0 && onAddSubfolders && (
+          <div className="flex flex-col items-start gap-1 pl-5">
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={FolderPlus}
+              onClick={() => onAddSubfolders(subfolders)}
+            >
+              {t("spRun.addSubfolders", { n: subfolders.length })}
+            </Button>
+            {plan.subfoldersTruncated && (
+              <span className="text-text-tertiary">{t("spRun.subfoldersTruncated")}</span>
+            )}
+          </div>
+        )}
       </div>
     );
   }

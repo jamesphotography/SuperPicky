@@ -710,6 +710,10 @@ export interface SuperPickyPlan {
   blocked: { code: "dangerous_dir" | "no_photos" | string; message: string } | null;
   photos: { total: number; byFormat: Record<string, number>; filteredOut: number };
   subfoldersWithPhotos: number;
+  /** Direct subfolders with top-level photos (sorted by name, abs paths; empty on older engines). */
+  subfolders?: string[];
+  /** True when `subfolders` was truncated to the engine's cap (200). */
+  subfoldersTruncated?: boolean;
   removable: boolean;
   resumeAvailable: boolean;
   processed: { existing: number; new: number } | null;
@@ -733,6 +737,8 @@ export function toSuperPickyPlan(raw: Record<string, unknown>): SuperPickyPlan {
       filteredOut: num(photos.filtered_out),
     },
     subfoldersWithPhotos: num(raw.subfolders_with_photos),
+    subfolders: Array.isArray(raw.subfolders) ? raw.subfolders.map(String) : [],
+    subfoldersTruncated: raw.subfolders_truncated === true,
     removable: raw.removable === true,
     resumeAvailable: raw.resume_available === true,
     processed: (raw.processed as SuperPickyPlan["processed"]) ?? null,

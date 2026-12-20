@@ -24,8 +24,8 @@ import { appendLog, formatElapsed, logLevel, type SpLogLine } from "./spRunLog";
 import {
   folderAction,
   folderState,
+  mergeFolders,
   overallProgress,
-  validateNewFolder,
   type SpFolderResult,
   type SpQueueItem,
   type SpSharedOptions,
@@ -306,17 +306,58 @@ export function SuperPickyDialog({
   };
 
   /**
-   * 「添加文件夹…」：系统选择器可多选，返回的 string / string[] / null 统一成数组；
-   * 逐个用 validateNewFolder 校验，通过的追加进列表并立即查询引擎状态（行内状态
-   * 标签用），被拒的在列表下方显示一行原因（重复 / 与某文件夹重叠）。plan 由防抖
-   * effect 在文件夹列表变化后统一刷新。
+   * 把一批路径按顺序校验后加入列表（可选先移除 removeDir，例如把无照片的上级目录替换为
+   * 它的子文件夹）。通过的追加进列表并立即查询引擎状态，被拒的在列表下方显示原因。
+   * plan 由防抖 effect 在列表变化后统一刷新。
    *
-   * "Add folders…": the system picker allows multi-select; its string / string[]
-   * / null result is normalised to an array. Each pick is checked with
-   * validateNewFolder: accepted ones join the list and get their engine status
-   * queried right away (for the row label), rejected ones show a reason line
-   * below the list (duplicate / overlap with a folder). Plans are refreshed by
-   * the debounced effect once the folder list changed.
+   * Validate and append a batch of paths in order (optionally removing
+   * `removeDir` first, e.g. replacing an empty parent with its subfolders).
+   * Accepted paths join the list and query engine status right away; rejected
+   * ones display reasons. Plans refresh via the debounced effect.
+   */
+  const addFolders = (paths: string[], removeDir?: string): void => {
+    if (paths.length === 0) return;
+    const { next, accepted, rejected } = mergeFolders(folders, paths, spPlatform(), removeDir);
+    const reasons = rejected.map((reject) =>
+      reject.code === "duplicate"
+        ? t("spRun.rejectDuplicate")
+        : t("spRun.rejectOverlap", { name: baseName(reject.with) }),
+    );
+    setRejectLines(reasons);
+    if (accepted.length === 0) return;
+    if (removeDir !== undefined) {
+      setExtraStatus((prev) => {
+        if (!(removeDir in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[removeDir];
+        return copy;
+      });
+      setExtraPlans((prev) => {
+        if (!(removeDir in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[removeDir];
+        return copy;
+      });
+      setExtraPlanErrs((prev) => {
+        if (!(removeDir in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[removeDir];
+        return copy;
+      });
+    }
+    setFolders(next);
+    for (const d of accepted) {
+      void superpickyFolderStatus(d)
+        .then((st) => setExtraStatus((prev) => ({ ...prev, [d]: st })))
+        .catch(() =>
+          setExtraStatus((prev) => ({ ...prev, [d]: { hasReportDb: false, hasCheckpoint: false } })),
+        );
+    }
+  };
+
+  /**
+   * 「添加文件夹…」：系统选择器可多选，返回的 string / string[] / null 统一成数组后交给 addFolders。
+   * "Add folders…": open the multi-select system folder picker and hand the picks to addFolders.
    */
   const handleAddFolders = async (): Promise<void> => {
     let picked: string | string[] | null;
@@ -327,32 +368,7 @@ export function SuperPickyDialog({
       return;
     }
     const picks = picked === null ? [] : Array.isArray(picked) ? picked : [picked];
-    if (picks.length === 0) return;
-    const platform = spPlatform();
-    const proposed = [...folders];
-    const accepted: string[] = [];
-    const reasons: string[] = [];
-    for (const pick of picks) {
-      const reject = validateNewFolder(proposed, pick, platform);
-      if (reject === null) {
-        accepted.push(pick);
-        proposed.push(pick);
-      } else if (reject.code === "duplicate") {
-        reasons.push(t("spRun.rejectDuplicate"));
-      } else {
-        reasons.push(t("spRun.rejectOverlap", { name: baseName(reject.with) }));
-      }
-    }
-    setRejectLines(reasons);
-    if (accepted.length === 0) return;
-    setFolders(proposed);
-    for (const d of accepted) {
-      void superpickyFolderStatus(d)
-        .then((st) => setExtraStatus((prev) => ({ ...prev, [d]: st })))
-        .catch(() =>
-          setExtraStatus((prev) => ({ ...prev, [d]: { hasReportDb: false, hasCheckpoint: false } })),
-        );
-    }
+    addFolders(picks);
   };
 
   /**
@@ -635,6 +651,8 @@ export function SuperPickyDialog({
     return tr === key ? stage : tr;
   };
 
+  const isConfiguring = !isRunning && !outcome && !showQueueSummary;
+
   const title = isRunning
     ? t("spRun.runningTitle")
     : showQueueSummary
@@ -649,7 +667,9 @@ export function SuperPickyDialog({
           : outcome.status === "paused"
             ? t("spRun.pausedTitle")
             : t("spRun.failedTitle")
-        : t("spRun.title");
+        : multiMode
+          ? t("spRun.queueSummaryTitle", { n: folders.length })
+          : t("spRun.title");
 
   return (
     <DialogShell
@@ -668,7 +688,29 @@ export function SuperPickyDialog({
                 </span>
               )}
             </div>
-            <span className="break-all font-mono text-text-primary">{activeDir}</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0 flex-1 break-all font-mono text-text-primary">{activeDir}</span>
+              {isConfiguring && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={FolderPlus}
+                  className="shrink-0"
+                  onClick={() => void handleAddFolders()}
+                >
+                  {t("spRun.addFolders")}
+                </Button>
+              )}
+            </div>
+            {isConfiguring && (
+              <span className="text-text-tertiary">{t("spRun.multiFolderHint")}</span>
+            )}
+            {isConfiguring &&
+              rejectLines.map((line, i) => (
+                <span key={i} className="text-warning">
+                  {line}
+                </span>
+              ))}
           </div>
         )}
 
@@ -958,26 +1000,6 @@ export function SuperPickyDialog({
               </div>
             )}
 
-            {/* 单目录时的「添加文件夹…」入口（多目录时按钮在列表卡片里）；
-                单目录添加被拒时也在按钮下方显示原因，避免静默吞掉提示。
-                The "Add folders…" entry in single mode (in multi mode the button
-                lives inside the list card); rejection lines show below it so a
-                single-mode duplicate/overlap pick is never silently dropped. */}
-            {!multiMode && (
-              <div className="flex flex-col gap-1">
-                <div>
-                  <Button size="sm" variant="ghost" icon={FolderPlus} onClick={() => void handleAddFolders()}>
-                    {t("spRun.addFolders")}
-                  </Button>
-                </div>
-                {rejectLines.map((line, i) => (
-                  <span key={i} className="px-0.5 text-xs text-warning">
-                    {line}
-                  </span>
-                ))}
-              </div>
-            )}
-
             {/* 单目录才显示「已选过」卡片与重置按钮；多文件夹用列表里的状态标签与
                 「已选过的也重新处理」开关代替。
                 The "already processed" card with its reset buttons shows only for a
@@ -1201,7 +1223,12 @@ export function SuperPickyDialog({
                 {planErr && <ErrorBanner compact message={planErr} />}
               </>
             ) : (
-              <SuperPickyPlanCard plan={plan} loading={planLoading} error={planErr} />
+              <SuperPickyPlanCard
+                plan={plan}
+                loading={planLoading}
+                error={planErr}
+                onAddSubfolders={(subs) => addFolders(subs, activeDir)}
+              />
             )}
 
             <p className="m-0 text-xs text-text-tertiary">{t("spRun.metadataNote")}</p>
