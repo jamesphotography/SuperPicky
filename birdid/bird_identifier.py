@@ -262,6 +262,7 @@ def get_yolo_detector():
 
 class YOLOBirdDetector:
     def __init__(self, model_path: Optional[str] = None):
+        self.last_bbox: Optional[List[int]] = None
         if not YOLO_AVAILABLE:
             self.model = None
             return
@@ -309,8 +310,10 @@ class YOLOBirdDetector:
         fall back to the highest-confidence detection.
         """
         if self.model is None:
+            self.last_bbox = None
             return None, "YOLO模型未可用"
 
+        self.last_bbox = None
         try:
             if isinstance(image_input, str):
                 image = load_image(image_input)
@@ -370,6 +373,7 @@ class YOLOBirdDetector:
                 best = max(detections, key=lambda x: x["confidence"])
 
             x1, y1, x2, y2 = best["bbox"]
+            self.last_bbox = [int(x1), int(y1), int(x2), int(y2)]
             bbox_width = x2 - x1
             bbox_height = y2 - y1
 
@@ -1081,6 +1085,8 @@ def identify_bird(
         "image_path": image_path,
         "results": [],
         "yolo_info": None,
+        "yolo_bbox": None,
+        "image_size": None,
         "gps_info": None,
         "geo_info": None,
         "error": None,
@@ -1092,8 +1098,10 @@ def identify_bird(
             image = preloaded_crop
             is_yolo_cropped = True
             result["yolo_info"] = {"preloaded": True}
+            result["image_size"] = [int(image.size[0]), int(image.size[1])]
         else:
             image = load_image(image_path)
+            result["image_size"] = [int(image.size[0]), int(image.size[1])]
 
         if preloaded_crop is None and use_yolo and YOLO_AVAILABLE:
             # 未显式传对焦点时，若输入是 RAW 则自动读取，用于多目标选框
@@ -1112,6 +1120,11 @@ def identify_bird(
                     if cropped:
                         image = cropped
                         result["yolo_info"] = info
+                        result["yolo_bbox"] = (
+                            list(detector.last_bbox)
+                            if getattr(detector, "last_bbox", None)
+                            else None
+                        )
                         result["cropped_image"] = cropped
                         is_yolo_cropped = True
                     else:

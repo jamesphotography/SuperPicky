@@ -162,7 +162,7 @@ def cmd_version(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
                              "set-species", "merge-species", "reidentify",
                              "forget-missing", "lang", "config", "regions", "plan",
                              "log-events", "doctor", "regions-system-country",
-                             "report", "export-ebird"],
+                             "report", "export-ebird", "identify-json"],
         }
         target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         target.flush()
@@ -554,14 +554,38 @@ def cmd_info(args):
     return 0
 
 
-def cmd_identify(args):
+def cmd_identify(args, *, out: Optional[Any] = None):
     """识别鸟类。
 
     委托给 birdid_cli 的共享实现（identify_single / display_result / write_exif），
     与 `birdid_cli identify` 完全同一套逻辑（支持 ebird/country/region），
     不再维护本地的简化版（已合并，消除分叉）。
+    --json 时标准输出仅输出一行 JSON，其余日志走 stderr。
     """
     import birdid_cli
+
+    if getattr(args, "json", False):
+        from tools.jsonl_events import ensure_cli_stdio
+
+        target = out if out is not None else ensure_cli_stdio()
+        saved_stdout = sys.stdout
+        if sys.stdout is not sys.stderr:
+            sys.stdout = sys.stderr
+        try:
+            result = birdid_cli.identify_single(args, args.image)
+            if not result.get("success"):
+                err_msg = result.get("error") or t("cli.identify_fail", error="Unknown")
+                print(str(err_msg).splitlines()[-1], file=sys.stderr)
+                return 1
+            payload = birdid_cli.format_identify_json(args.image, result, top_k=args.top)
+        except Exception as exc:  # noqa: BLE001
+            print(t("cli.identify_fail", error=str(exc)), file=sys.stderr)
+            return 1
+        finally:
+            sys.stdout = saved_stdout
+        target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+        target.flush()
+        return 0
 
     print_banner()
     print(t("cli.identify_title"))
@@ -904,7 +928,7 @@ def _apply_cli_language(lang_raw: Optional[str], argv: List[str],
 def main(argv: Optional[List[str]] = None) -> int:
     """主入口 / Main CLI entrypoint."""
     lang_raw, raw_argv = split_global_lang(list(sys.argv[1:] if argv is None else argv))
-    machine_output = "--jsonl" in raw_argv or ("version" in raw_argv and "--json" in raw_argv)
+    machine_output = "--jsonl" in raw_argv or "--json" in raw_argv
     real_stdout = None
     if machine_output:
         from tools.jsonl_events import ensure_cli_stdio
@@ -1091,7 +1115,7 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
     elif args.command == 'burst':
         return cmd_burst(args)
     elif args.command == 'identify':
-        return cmd_identify(args)
+        return cmd_identify(args, out=real_stdout)
     elif args.command == 'batch':
         return cmd_batch(args)
     elif args.command == 'batch-reset':
@@ -1112,6 +1136,6 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
 
 if __name__ == '__main__':
     _code = main()
-    if "--jsonl" in sys.argv[1:] or ("version" in sys.argv[1:] and "--json" in sys.argv[1:]):
+    if "--jsonl" in sys.argv[1:] or "--json" in sys.argv[1:]:
         sys.stdout = sys.stderr
     sys.exit(_code)
