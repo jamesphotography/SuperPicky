@@ -1,6 +1,7 @@
 mod aesthetics;
 mod aesthetics_run;
 mod batch_rename;
+mod birdid_media;
 mod camera_device;
 #[cfg(target_os = "macos")]
 mod camera_mac;
@@ -41,8 +42,8 @@ mod video_ffmpeg;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -896,6 +897,7 @@ struct MenuState {
     batch_rename_item: MenuItem<Wry>,
     edit_meta_item: MenuItem<Wry>,
     meta_filter_item: MenuItem<Wry>,
+    birdid_item: MenuItem<Wry>,
     move_item: MenuItem<Wry>,
     copy_item: MenuItem<Wry>,
     trash_item: MenuItem<Wry>,
@@ -928,6 +930,8 @@ struct MenuLabels {
     batch_rename: String,
     edit_metadata: String,
     metadata_filter: String,
+    #[serde(default)]
+    birdid: Option<String>,
     move_to: String,
     copy_to: String,
     move_to_trash: String,
@@ -977,11 +981,24 @@ impl Drop for FolderMoveGuard {
     }
 }
 
+#[derive(Default)]
+struct BirdIdState {
+    /// Monotonic request counter: a newer identify call supersedes an older in-flight one.
+    active_seq: AtomicU64,
+    /// Last temporary paste / screenshot file created in `birdid-paste/`, cleaned on next paste or close.
+    last_temp: Mutex<Option<PathBuf>>,
+}
+
 #[tauri::command]
 fn set_file_menu_enabled(has_selection: bool, menu: State<'_, MenuState>) {
     let _ = menu.move_item.set_enabled(has_selection);
     let _ = menu.copy_item.set_enabled(has_selection);
     let _ = menu.trash_item.set_enabled(has_selection);
+}
+
+#[tauri::command]
+fn set_birdid_menu_enabled(enabled: bool, menu: State<'_, MenuState>) {
+    let _ = menu.birdid_item.set_enabled(enabled);
 }
 
 #[tauri::command]
@@ -993,6 +1010,9 @@ fn set_menu_labels(labels: MenuLabels, menu: State<'_, MenuState>) {
     let _ = menu.batch_rename_item.set_text(&labels.batch_rename);
     let _ = menu.edit_meta_item.set_text(&labels.edit_metadata);
     let _ = menu.meta_filter_item.set_text(&labels.metadata_filter);
+    if let Some(label) = &labels.birdid {
+        let _ = menu.birdid_item.set_text(label);
+    }
     let _ = menu.move_item.set_text(&labels.move_to);
     let _ = menu.copy_item.set_text(&labels.copy_to);
     let _ = menu.trash_item.set_text(&labels.move_to_trash);
@@ -1435,6 +1455,111 @@ async fn superpicky_plan(
         .map_err(|e| e.to_string())?
 }
 
+/// Identifies a single photo via `identify <image> --json` without touching the photo or report.db.
+/// Does not take the culling mutex; if a newer identify request arrives while this one is running,
+/// returns `Ok(None)` so the superseded result is discarded.
+#[tauri::command]
+async fn superpicky_identify(
+    image: String,
+    options: superpicky_engine::IdentifyOptions,
+    config: Option<superpicky_run::SuperPickyConfig>,
+    state: State<'_, Arc<BirdIdState>>,
+) -> Result<Option<superpicky_engine::IdentifyResult>, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    let seq = state.active_seq.fetch_add(1, Ordering::AcqRel) + 1;
+    let state = Arc::clone(&state);
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        superpicky_engine::identify(&cfg, std::path::Path::new(&image), &options)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if state.active_seq.load(Ordering::Acquire) != seq {
+        return Ok(None);
+    }
+    res.map(Some)
+}
+
+fn birdid_paste_dir(app: &tauri::AppHandle) -> PathBuf {
+    use tauri::Manager;
+    let cache_root = app
+        .path()
+        .app_cache_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("superpicky"));
+    birdid_media::paste_dir(&cache_root)
+}
+
+/// Reads an image from the OS clipboard, saves it to `<cache>/birdid-paste/<ts>.png`,
+/// deletes any previous temporary paste file, and returns its path (`None` if no image).
+#[tauri::command]
+async fn birdid_paste_image(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<BirdIdState>>,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let dir = birdid_paste_dir(&app);
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let img = match app.clipboard().read_image() {
+            Ok(img) => img,
+            Err(_) => return Ok(None),
+        };
+        let width = img.width();
+        let height = img.height();
+        let rgba = img.rgba().to_vec();
+        let path = birdid_media::save_rgba_as_png(&dir, width, height, &rgba)?;
+        let prev = state.last_temp.lock().unwrap().replace(path.clone());
+        if let Some(old) = prev {
+            birdid_media::remove_paste_file(&dir, &old);
+        }
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Captures a screenshot via the OS tool (`screencapture -i -x` on macOS, `ms-screenclip:` on Windows).
+#[tauri::command]
+async fn birdid_screenshot(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<BirdIdState>>,
+) -> Result<Option<String>, String> {
+    let dir = birdid_paste_dir(&app);
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let maybe_path = birdid_media::capture_screenshot(&dir)?;
+        if let Some(path) = maybe_path {
+            let prev = state.last_temp.lock().unwrap().replace(path.clone());
+            if let Some(old) = prev {
+                birdid_media::remove_paste_file(&dir, &old);
+            }
+            Ok(Some(path.to_string_lossy().into_owned()))
+        } else {
+            Ok(None)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Deletes the temporary paste / screenshot file created by the BirdID panel (called on close).
+#[tauri::command]
+fn birdid_cleanup_paste(app: tauri::AppHandle, state: State<'_, Arc<BirdIdState>>) {
+    let dir = birdid_paste_dir(&app);
+    if let Some(old) = state.last_temp.lock().unwrap().take() {
+        birdid_media::remove_paste_file(&dir, &old);
+    }
+}
+
+/// Registers an existing image/RAW file for `preview://localhost/adhoc-<token>-<size>` display.
+#[tauri::command]
+fn birdid_preview_token(path: String, previews: State<'_, Arc<Previews>>) -> Result<u64, String> {
+    let p = PathBuf::from(&path);
+    if !p.is_file() {
+        return Err("File not found".into());
+    }
+    Ok(previews.register_adhoc(p))
+}
+
 type JsonMap = serde_json::Map<String, serde_json::Value>;
 
 /// The engine's culling settings for the settings window; `None` for an engine too old.
@@ -1731,6 +1856,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .manage(thumbs)
         .manage(ingest_thumbs)
         .manage(pano_runner)
@@ -1739,6 +1865,7 @@ pub fn run() {
         .manage(Arc::new(SendState::default()))
         .manage(Arc::new(IngestState::default()))
         .manage(Arc::new(FolderMoveState::default()))
+        .manage(Arc::new(BirdIdState::default()))
         .manage(Arc::new(focus::FocusStore::new()))
         .manage(sp_runner)
         // Rating write-back to SuperPicky; a write-back still running at exit is left to
@@ -1749,6 +1876,7 @@ pub fn run() {
         .setup(move |app| {
             use tauri::Manager;
             let cache_root = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir().join("superpicky"));
+            birdid_media::clear_paste_dir(&birdid_media::paste_dir(&cache_root));
             match diskcache::DiskCache::open_standalone(cache_root.join("thumbs"), thumbs::DISK_CAP) {
                 Ok(c) => thumbs_for_drives.attach_disk(c),
                 Err(e) => eprintln!("thumbnail disk cache disabled: {e}"),
@@ -1789,6 +1917,10 @@ pub fn run() {
             let meta_filter_item = MenuItemBuilder::with_id("meta-filter", "Metadata Filter")
                 .accelerator("CmdOrCtrl+F")
                 .build(app)?;
+            let birdid_item = MenuItemBuilder::with_id("birdid", "Identify Bird…")
+                .accelerator("CmdOrCtrl+Shift+I")
+                .enabled(false)
+                .build(app)?;
             let move_item = MenuItemBuilder::with_id("move-photos", "Move to…")
                 .enabled(false)
                 .build(app)?;
@@ -1806,6 +1938,8 @@ pub fn run() {
                 .item(&batch_rename_item)
                 .item(&edit_meta_item)
                 .item(&meta_filter_item)
+                .separator()
+                .item(&birdid_item)
                 .separator()
                 .item(&move_item)
                 .item(&copy_item)
@@ -1887,6 +2021,7 @@ pub fn run() {
                 batch_rename_item,
                 edit_meta_item,
                 meta_filter_item,
+                birdid_item,
                 move_item,
                 copy_item,
                 trash_item,
@@ -1918,6 +2053,7 @@ pub fn run() {
                         | "batch-rename"
                         | "edit-meta"
                         | "meta-filter"
+                        | "birdid"
                         | "move-photos"
                         | "copy-photos"
                         | "trash-photos"
@@ -1987,6 +2123,7 @@ pub fn run() {
             load_aesthetics,
             aesthetics_folder_status,
             set_file_menu_enabled,
+            set_birdid_menu_enabled,
             set_menu_labels,
             folder_create,
             folder_rename,
@@ -2018,6 +2155,11 @@ pub fn run() {
             superpicky_start,
             superpicky_cancel,
             superpicky_plan,
+            superpicky_identify,
+            birdid_paste_image,
+            birdid_screenshot,
+            birdid_cleanup_paste,
+            birdid_preview_token,
             superpicky_config_get,
             superpicky_config_set,
             superpicky_config_restore,
