@@ -1508,7 +1508,9 @@ export default function App() {
     setSpExportDialog({ kind, dir });
   }, []);
 
+  const labExportEnabled = settings.labReportExport || settings.labEbirdExport;
   useEffect(() => {
+    if (spCapabilities.length > 0) return;
     let cancelled = false;
     void superpickyProbe(getSuperPickyConfig())
       .then((res) => {
@@ -1520,7 +1522,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [labExportEnabled, spCapabilities.length]);
 
   const canExportReport = spCapabilities.includes("report");
   const canExportEbird = spCapabilities.includes("export-ebird");
@@ -2152,13 +2154,14 @@ export default function App() {
     exifDialog !== null ||
     renameDialog !== null ||
     exportDialog !== null ||
+    spExportDialog !== null ||
     speciesDialog !== null ||
     batchesOpen;
 
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (settingsPage !== null || ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || speciesDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
+      if (settingsPage !== null || ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || spExportDialog !== null || speciesDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       const key = shortcutKey(e);
@@ -2431,7 +2434,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, speciesDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen, settingsPage]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, spExportDialog, speciesDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen, settingsPage]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {
