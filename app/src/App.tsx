@@ -116,7 +116,9 @@ import { BatchesDialog } from "./Batches";
 import { MoveCopyDialog, PermanentDeletePhotosDialog, TrashPhotosConfirm } from "./FileOpsDialogs";
 import { replacePathPrefix } from "./favorites";
 import { invalidateFocus } from "./focus";
-import { SuperPickyDialog, applySuperPickyEvent, type SuperPickyRunState } from "./SuperPickyDialog";
+import { applySuperPickyEvent, type SuperPickyRunState } from "./SuperPickyDialog";
+import { SuperPickyWorkbench, type HomeViewMode } from "./SuperPickyWorkbench";
+import { HomeRightPanel } from "./HomeRightPanel";
 import { BirdIdPanel } from "./BirdIdPanel";
 import { BirdNameLookup } from "./BirdNameLookup";
 import { EbirdExportDialog, ReportExportDialog } from "./ExportDialogs";
@@ -368,7 +370,8 @@ export default function App() {
   const [batchesOpen, setBatchesOpen] = useState(false);
   // The settings window's page, or null when closed.
   const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null);
-  const [spDialogDir, setSpDialogDir] = useState<string | null>(null);
+  const [homeMode, setHomeMode] = useState<HomeViewMode>(() => settings.startupMode);
+  const [spSeed, setSpSeed] = useState<{ dir: string; nonce: number } | null>(null);
   const [spRun, setSpRun] = useState<SuperPickyRunState | null>(null);
   /** 报告 / eBird 导出对话框状态。Report / eBird export dialog state. */
   const [spExportDialog, setSpExportDialog] = useState<{ kind: ExportKind; dir: string } | null>(null);
@@ -1538,13 +1541,15 @@ export default function App() {
   }, [canLookupSpecies]);
 
   const openSuperPickyFor = useCallback((dir: string) => {
-    if (spRunRef.current?.running) {
-      setSpRun((prev) => (prev ? { ...prev, minimized: false, dialogOpen: true } : prev));
-      setSpDialogDir(spRunRef.current.dir);
-      return;
+    if (fullscreenRef.current) exitFullscreen();
+    setStatsOpen(false);
+    setLayout(exitFocus);
+    setHomeMode("cull");
+    setHome(true);
+    if (!spRunRef.current?.running) {
+      setSpRun(null);
+      setSpSeed((prev) => ({ dir, nonce: (prev?.nonce ?? 0) + 1 }));
     }
-    setSpRun(null);
-    setSpDialogDir(dir);
   }, []);
 
   /**
@@ -1730,7 +1735,7 @@ export default function App() {
 
   const handleViewSuperPickyResults = useCallback(
     (dir: string, organized: boolean) => {
-      setSpDialogDir(null);
+      setHome(false);
       setSpRun(null);
       const cur = folderRef.current;
       if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
@@ -2180,7 +2185,6 @@ export default function App() {
   const appDialogOpen =
     ingestSources !== null ||
     panoDialog !== null ||
-    (spDialogDir !== null && !spRun?.minimized) ||
     (aeDialogDir !== null && !aeRun?.minimized) ||
     fileOpDialog !== null ||
     exifDialog !== null ||
@@ -2194,7 +2198,7 @@ export default function App() {
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (settingsPage !== null || ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || applePhotosDialog !== null || spExportDialog !== null || speciesDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
+      if (settingsPage !== null || ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || applePhotosDialog !== null || spExportDialog !== null || speciesDialog !== null) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       const key = shortcutKey(e);
@@ -2467,7 +2471,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, applePhotosDialog, spExportDialog, speciesDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen, settingsPage]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, applePhotosDialog, spExportDialog, speciesDialog, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen, settingsPage]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {
@@ -2503,6 +2507,7 @@ export default function App() {
             setStatsOpen(false);
             setLayout(exitFocus);
             setView("grid");
+            setHomeMode(spRun?.running ? "cull" : settings.startupMode);
             setHome(true);
           }}
         />
@@ -2530,17 +2535,19 @@ export default function App() {
           ]}
         />
         <div data-tauri-drag-region className="ml-auto flex items-center gap-1.5">
-          {spRun && spRun.running && spRun.minimized && (
+          {spRun && spRun.running && !((home || !folder) && homeMode === "cull") && (
             <button
               type="button"
               onClick={() => {
-                setSpRun((prev) => (prev ? { ...prev, minimized: false, dialogOpen: true } : prev));
-                setSpDialogDir(spRun.dir);
+                if (fullscreenRef.current) exitFullscreen();
+                setStatsOpen(false);
+                setHomeMode("cull");
+                setHome(true);
               }}
-              className="flex h-8 items-center gap-1.5 rounded-md bg-select/25 px-2.5 text-xs font-medium text-white transition-colors hover:bg-select/35"
+              className="flex h-8 items-center gap-1.5 rounded-md bg-accent/20 px-2.5 text-xs font-medium text-accent transition-colors hover:bg-accent/30"
               title={spRun.dir}
             >
-              <Sparkles size={ICON.sm} className="animate-pulse text-select" />
+              <Sparkles size={ICON.sm} className="animate-pulse text-accent" />
               <span className="tabular">
                 SuperPicky {spRun.total > 0 ? `${Math.min(100, Math.round((spRun.done / spRun.total) * 100))}%` : "…"}
                 {spRun.queue && ` ${spRun.queue.index + 1}/${spRun.queue.items.length}`}
@@ -3172,33 +3179,78 @@ export default function App() {
                 ) : null
               }
             />
+          ) : homeMode === "cull" ? (
+            <SuperPickyWorkbench
+              seedDir={spSeed?.dir ?? null}
+              seedNonce={spSeed?.nonce ?? 0}
+              homeMode={homeMode}
+              onHomeModeChange={setHomeMode}
+              runState={spRun}
+              onStart={(dir, opts) => void handleStartSuperPicky(dir, opts)}
+              onStartQueue={(items, shared) => void handleStartSuperPickyQueue(items, shared)}
+              onReset={handleResetSuperPicky}
+              onCancel={handleCancelSuperPicky}
+              onOpenSettings={() => setSettingsPage("superpicky")}
+              onViewResults={handleViewSuperPickyResults}
+              canExportReport={canExportReport}
+              canExportEbird={canExportEbird}
+              onExport={openSpExport}
+            />
           ) : (
-            <Welcome recent={recent} onOpen={openRecent} onPick={pick} />
+            <Welcome
+              recent={recent}
+              onOpen={openRecent}
+              onPick={pick}
+              modeToggle={
+                <SegmentedControl
+                  value={homeMode}
+                  onChange={setHomeMode}
+                  options={[
+                    { id: "cull", label: t("workbench.modeCull") },
+                    { id: "browse", label: t("workbench.modeBrowse") },
+                  ]}
+                />
+              }
+            />
           )
         }
         right={
-          <InfoPanel
-            generation={folder?.generation ?? 0}
-            idx={entry ? selected : null}
-            entry={entry}
-            mark={selected !== null ? getMark(selected) : getMark(-1)}
-            sp={sp && selected !== null ? (sp.records[selected] ?? null) : null}
-            aesthetics={aesthetics && selected !== null ? (aesthetics.records[selected] ?? null) : null}
-            rotVersion={rotVersion}
-            marksLocked={spMarksLocked}
-            onMarksLocked={notifySpMarksLocked}
-            clippingEnabled={settings.showClipping}
-            onToggleClipping={() => updateSettings({ showClipping: !settings.showClipping })}
-            onHoverClipping={setClipHover}
-            onEditSpecies={
-              folder && selected !== null && entry && !entry.isVideo && sp?.records[selected] ? openSpeciesEditor : undefined
-            }
-            onOpenExifEditor={
-              folder && targets(sel).length > 0
-                ? () => setExifDialog({ generation: folder.generation, indices: targets(sel) })
-                : undefined
-            }
-          />
+          !statsOpen && (home || !folder) ? (
+            <HomeRightPanel
+              spRun={spRun}
+              recent={recent}
+              onOpenRecent={openRecent}
+              onOpenBirdId={() => setBirdIdDialog({ initialImage: null })}
+              onOpenSpeciesLookup={() => setSpeciesLookupDialog({ initialQuery: null, initialKey: null })}
+              onOpenIngest={() => setIngestSources([])}
+              onOpenStats={() => setStatsOpen(true)}
+              canIdentify={canIdentify}
+              canLookupSpecies={canLookupSpecies}
+            />
+          ) : (
+            <InfoPanel
+              generation={folder?.generation ?? 0}
+              idx={entry ? selected : null}
+              entry={entry}
+              mark={selected !== null ? getMark(selected) : getMark(-1)}
+              sp={sp && selected !== null ? (sp.records[selected] ?? null) : null}
+              aesthetics={aesthetics && selected !== null ? (aesthetics.records[selected] ?? null) : null}
+              rotVersion={rotVersion}
+              marksLocked={spMarksLocked}
+              onMarksLocked={notifySpMarksLocked}
+              clippingEnabled={settings.showClipping}
+              onToggleClipping={() => updateSettings({ showClipping: !settings.showClipping })}
+              onHoverClipping={setClipHover}
+              onEditSpecies={
+                folder && selected !== null && entry && !entry.isVideo && sp?.records[selected] ? openSpeciesEditor : undefined
+              }
+              onOpenExifEditor={
+                folder && targets(sel).length > 0
+                  ? () => setExifDialog({ generation: folder.generation, indices: targets(sel) })
+                  : undefined
+              }
+            />
+          )
         }
         overlay={settings.devHud ? <DevHud timing={timing} bench={bench} /> : null}
       />
@@ -3539,30 +3591,6 @@ export default function App() {
           }}
         />
       )}
-      {spDialogDir && (!spRun || !spRun.minimized) && (
-        <SuperPickyDialog
-          dir={spDialogDir}
-          knownPhotoCount={folder && folder.root === spDialogDir ? folder.entries.length : null}
-          runState={spRun}
-          onStart={(dir, opts) => void handleStartSuperPicky(dir, opts)}
-          onStartQueue={(items, shared) => void handleStartSuperPickyQueue(items, shared)}
-          onReset={handleResetSuperPicky}
-          onCancel={handleCancelSuperPicky}
-          onMinimize={() => setSpRun((prev) => (prev ? { ...prev, minimized: true, dialogOpen: false } : prev))}
-          onClose={() => {
-            setSpDialogDir(null);
-            if (!spRun?.running) setSpRun(null);
-          }}
-          onOpenSettings={() => {
-            setSpDialogDir(null);
-            setSettingsPage("superpicky");
-          }}
-          onViewResults={handleViewSuperPickyResults}
-          canExportReport={canExportReport}
-          canExportEbird={canExportEbird}
-          onExport={openSpExport}
-        />
-      )}
       {spExportDialog?.kind === "report" && (
         <ReportExportDialog dir={spExportDialog.dir} onClose={() => setSpExportDialog(null)} />
       )}
@@ -3591,6 +3619,19 @@ export default function App() {
                   ]}
                   value={settings.theme}
                   onChange={(theme) => updateSettings({ theme })}
+                />
+              </SettingRow>
+              <SettingRow label={t("settings.startupMode")}>
+                <SegmentedControl
+                  options={[
+                    { id: "cull", label: t("workbench.modeCull") },
+                    { id: "browse", label: t("workbench.modeBrowse") },
+                  ]}
+                  value={settings.startupMode}
+                  onChange={(startupMode) => {
+                    updateSettings({ startupMode });
+                    if (home || !folder) setHomeMode(startupMode);
+                  }}
                 />
               </SettingRow>
               <SettingRow label={t("settings.uiSize")}>

@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { Editor } from "./api";
 
 export type Theme = "dark" | "grey";
+export type StartupMode = "cull" | "browse";
 export type UiSize = "standard" | "large" | "xlarge";
 export const UI_SCALE: Record<UiSize, number> = { standard: 1, large: 1.125, xlarge: 1.25 };
 export type StagingMode = "auto" | "always" | "never";
@@ -13,6 +14,8 @@ export function cycleInfoOverlay(mode: InfoOverlayMode): InfoOverlayMode {
 
 export interface Settings {
   theme: Theme;
+  /** Default Home mode on startup: "cull" (4.x-style bird culling workbench) or "browse" (quick browse). */
+  startupMode: StartupMode;
   /** Interface size: scales the root font size (text, buttons, icons), not photos. */
   uiSize: UiSize;
   devHud: boolean;
@@ -65,6 +68,7 @@ export interface Settings {
 const KEY = "bv.settings";
 const DEFAULTS: Settings = {
   theme: "dark",
+  startupMode: "cull",
   uiSize: "standard",
   devHud: false,
   showHidden: false,
