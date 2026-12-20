@@ -41,6 +41,7 @@ import {
   setBirdidMenuEnabled,
   setFileMenuEnabled,
   setMenuLabels,
+  setSpeciesLookupMenuEnabled,
   superpickyCancel,
   superpickyReset,
   superpickyForgetMissing,
@@ -117,6 +118,7 @@ import { replacePathPrefix } from "./favorites";
 import { invalidateFocus } from "./focus";
 import { SuperPickyDialog, applySuperPickyEvent, type SuperPickyRunState } from "./SuperPickyDialog";
 import { BirdIdPanel } from "./BirdIdPanel";
+import { BirdNameLookup } from "./BirdNameLookup";
 import { EbirdExportDialog, ReportExportDialog } from "./ExportDialogs";
 import { PanoramaDialog } from "./PanoramaDialog";
 import { ExifEditorDialog } from "./ExifEditorDialog";
@@ -370,6 +372,11 @@ export default function App() {
   const [spExportDialog, setSpExportDialog] = useState<{ kind: ExportKind; dir: string } | null>(null);
   /** 单张识鸟面板状态。Single-photo BirdID dialog state. */
   const [birdIdDialog, setBirdIdDialog] = useState<{ initialImage: string | null } | null>(null);
+  /** 鸟名查询对话框状态。Bird-name lookup dialog state. */
+  const [speciesLookupDialog, setSpeciesLookupDialog] = useState<{
+    initialQuery: string | null;
+    initialKey: string | null;
+  } | null>(null);
   const spRunRef = useRef<SuperPickyRunState | null>(null);
   spRunRef.current = spRun;
   /** 多目录队列的取消标志：点取消后置 true，runQueue 据此停止后续文件夹。Cancellation flag for the multi-folder queue: set on cancel so runQueue stops the remaining folders. */
@@ -1517,10 +1524,15 @@ export default function App() {
   const canExportReport = labCaps.has("report");
   const canExportEbird = labCaps.has("export-ebird");
   const canIdentify = engineCaps.has("identify-json");
+  const canLookupSpecies = engineCaps.has("species-search");
 
   useEffect(() => {
     void setBirdidMenuEnabled(canIdentify).catch(() => {});
   }, [canIdentify]);
+
+  useEffect(() => {
+    void setSpeciesLookupMenuEnabled(canLookupSpecies).catch(() => {});
+  }, [canLookupSpecies]);
 
   const openSuperPickyFor = useCallback((dir: string) => {
     if (spRunRef.current?.running) {
@@ -1901,6 +1913,7 @@ export default function App() {
       editMetadata: t("menu.editMetadata"),
       metadataFilter: t("menu.metadataFilter"),
       birdid: t("menu.birdid"),
+      speciesLookup: t("menu.speciesLookup"),
       moveTo: t("fileops.moveTo"),
       copyTo: t("fileops.copyTo"),
       moveToTrash: t("fileops.moveToTrash"),
@@ -1945,6 +1958,7 @@ export default function App() {
     copy: () => {},
     trash: () => {},
     birdid: () => {},
+    speciesLookup: () => {},
   });
   menuHandlersRef.current = {
     open: () => void pick(),
@@ -1993,12 +2007,20 @@ export default function App() {
       const activePath = entry && folder ? fullPathOfEntry(folder.root, entry.rel) : null;
       setBirdIdDialog({ initialImage: activePath });
     },
+    speciesLookup: () => {
+      if (!canLookupSpecies) return;
+      setSpeciesLookupDialog({ initialQuery: null, initialKey: null });
+    },
   };
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     void listen<string>("menu-action", ({ payload }) => {
       if (payload === "birdid") {
         menuHandlersRef.current.birdid();
+        return;
+      }
+      if (payload === "species-lookup") {
+        menuHandlersRef.current.speciesLookup();
         return;
       }
       if (statsOpenRef.current && payload !== "open-folder" && payload !== "ingest") return;
@@ -3269,7 +3291,18 @@ export default function App() {
       {birdIdDialog && (
         <BirdIdPanel
           initialImage={birdIdDialog.initialImage}
+          canLookupSpecies={canLookupSpecies}
+          onLookupSpecies={(query) =>
+            setSpeciesLookupDialog({ initialQuery: query, initialKey: query })
+          }
           onClose={() => setBirdIdDialog(null)}
+        />
+      )}
+      {speciesLookupDialog && (
+        <BirdNameLookup
+          initialQuery={speciesLookupDialog.initialQuery}
+          initialKey={speciesLookupDialog.initialKey}
+          onClose={() => setSpeciesLookupDialog(null)}
         />
       )}
       {panoDialog && (

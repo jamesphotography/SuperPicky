@@ -898,6 +898,7 @@ struct MenuState {
     edit_meta_item: MenuItem<Wry>,
     meta_filter_item: MenuItem<Wry>,
     birdid_item: MenuItem<Wry>,
+    species_lookup_item: MenuItem<Wry>,
     move_item: MenuItem<Wry>,
     copy_item: MenuItem<Wry>,
     trash_item: MenuItem<Wry>,
@@ -932,6 +933,8 @@ struct MenuLabels {
     metadata_filter: String,
     #[serde(default)]
     birdid: Option<String>,
+    #[serde(default)]
+    species_lookup: Option<String>,
     move_to: String,
     copy_to: String,
     move_to_trash: String,
@@ -1002,6 +1005,11 @@ fn set_birdid_menu_enabled(enabled: bool, menu: State<'_, MenuState>) {
 }
 
 #[tauri::command]
+fn set_species_lookup_menu_enabled(enabled: bool, menu: State<'_, MenuState>) {
+    let _ = menu.species_lookup_item.set_enabled(enabled);
+}
+
+#[tauri::command]
 fn set_menu_labels(labels: MenuLabels, menu: State<'_, MenuState>) {
     let _ = menu.file_submenu.set_text(&labels.file);
     let _ = menu.open_item.set_text(&labels.open_folder);
@@ -1012,6 +1020,9 @@ fn set_menu_labels(labels: MenuLabels, menu: State<'_, MenuState>) {
     let _ = menu.meta_filter_item.set_text(&labels.metadata_filter);
     if let Some(label) = &labels.birdid {
         let _ = menu.birdid_item.set_text(label);
+    }
+    if let Some(label) = &labels.species_lookup {
+        let _ = menu.species_lookup_item.set_text(label);
     }
     let _ = menu.move_item.set_text(&labels.move_to);
     let _ = menu.copy_item.set_text(&labels.copy_to);
@@ -1560,6 +1571,33 @@ fn birdid_preview_token(path: String, previews: State<'_, Arc<Previews>>) -> Res
     Ok(previews.register_adhoc(p))
 }
 
+/// Searches bird species via `species search <query> --json`.
+#[tauri::command]
+async fn superpicky_species_search(
+    query: String,
+    limit: Option<u32>,
+    config: Option<superpicky_run::SuperPickyConfig>,
+) -> Result<superpicky_engine::SpeciesSearchResult, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    tauri::async_runtime::spawn_blocking(move || {
+        superpicky_engine::species_search(&cfg, &query, limit)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Fetches species details via `species info <key> --json`.
+#[tauri::command]
+async fn superpicky_species_info(
+    key: String,
+    config: Option<superpicky_run::SuperPickyConfig>,
+) -> Result<superpicky_engine::SpeciesInfo, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    tauri::async_runtime::spawn_blocking(move || superpicky_engine::species_info(&cfg, &key))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 type JsonMap = serde_json::Map<String, serde_json::Value>;
 
 /// The engine's culling settings for the settings window; `None` for an engine too old.
@@ -1921,6 +1959,10 @@ pub fn run() {
                 .accelerator("CmdOrCtrl+Shift+I")
                 .enabled(false)
                 .build(app)?;
+            let species_lookup_item = MenuItemBuilder::with_id("species-lookup", "Bird Name Lookup…")
+                .accelerator("CmdOrCtrl+Shift+F")
+                .enabled(false)
+                .build(app)?;
             let move_item = MenuItemBuilder::with_id("move-photos", "Move to…")
                 .enabled(false)
                 .build(app)?;
@@ -1940,6 +1982,7 @@ pub fn run() {
                 .item(&meta_filter_item)
                 .separator()
                 .item(&birdid_item)
+                .item(&species_lookup_item)
                 .separator()
                 .item(&move_item)
                 .item(&copy_item)
@@ -2022,6 +2065,7 @@ pub fn run() {
                 edit_meta_item,
                 meta_filter_item,
                 birdid_item,
+                species_lookup_item,
                 move_item,
                 copy_item,
                 trash_item,
@@ -2054,6 +2098,7 @@ pub fn run() {
                         | "edit-meta"
                         | "meta-filter"
                         | "birdid"
+                        | "species-lookup"
                         | "move-photos"
                         | "copy-photos"
                         | "trash-photos"
@@ -2124,6 +2169,7 @@ pub fn run() {
             aesthetics_folder_status,
             set_file_menu_enabled,
             set_birdid_menu_enabled,
+            set_species_lookup_menu_enabled,
             set_menu_labels,
             folder_create,
             folder_rename,
@@ -2160,6 +2206,8 @@ pub fn run() {
             birdid_screenshot,
             birdid_cleanup_paste,
             birdid_preview_token,
+            superpicky_species_search,
+            superpicky_species_info,
             superpicky_config_get,
             superpicky_config_set,
             superpicky_config_restore,

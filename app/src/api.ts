@@ -363,6 +363,7 @@ export interface MenuLabels {
   editMetadata: string;
   metadataFilter: string;
   birdid?: string;
+  speciesLookup?: string;
   moveTo: string;
   copyTo: string;
   moveToTrash: string;
@@ -390,6 +391,8 @@ export const setFileMenuEnabled = (hasSelection: boolean) =>
   invoke<void>("set_file_menu_enabled", { hasSelection });
 export const setBirdidMenuEnabled = (enabled: boolean) =>
   invoke<void>("set_birdid_menu_enabled", { enabled });
+export const setSpeciesLookupMenuEnabled = (enabled: boolean) =>
+  invoke<void>("set_species_lookup_menu_enabled", { enabled });
 export const setMenuLabels = (labels: MenuLabels) =>
   invoke<void>("set_menu_labels", { labels });
 export const folderCreate = (parent: string, name: string) =>
@@ -827,6 +830,56 @@ export const birdidPreviewToken = (path: string) =>
 
 export const adhocPreviewUrl = (token: number, size = 1600) =>
   convertFileSrc(`adhoc-${token}-${size}`, "preview");
+
+export interface SpeciesSearchItem {
+  key: string;
+  cn_name: string | null;
+  en_name: string | null;
+  scientific_name: string | null;
+  ebird_code: string | null;
+  pinyin: string | null;
+  match: "cn" | "en" | "sci" | "pinyin" | "ebird" | "4letter" | string;
+}
+
+export interface SpeciesSearchResult {
+  query: string;
+  results: SpeciesSearchItem[];
+}
+
+export interface SpeciesInfo {
+  key: string;
+  cn_name: string | null;
+  en_name: string | null;
+  scientific_name: string | null;
+  family: string | null;
+  order: string | null;
+  rarity_tier: "common" | "occasional" | "uncommon" | "rare" | "legendary" | string | null;
+  iucn: string | null;
+  intro: string | null;
+  china_protection: string | null;
+  pinyin: string | null;
+  ebird_code: string | null;
+}
+
+export const superpickySpeciesSearch = (
+  query: string,
+  limit = 30,
+  config?: SuperPickyConfig | null,
+) =>
+  invoke<SpeciesSearchResult>("superpicky_species_search", {
+    query,
+    limit,
+    config: config ?? null,
+  });
+
+export const superpickySpeciesInfo = (
+  key: string,
+  config?: SuperPickyConfig | null,
+) =>
+  invoke<SpeciesInfo>("superpicky_species_info", {
+    key,
+    config: config ?? null,
+  });
 
 /** A condition on another field's value (`equals` one value or `in` a list). */
 export interface EngineFieldCondition {

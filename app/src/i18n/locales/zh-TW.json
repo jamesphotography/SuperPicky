@@ -321,6 +321,7 @@
     "editMetadata": "編輯中繼資料 / EXIF…",
     "metadataFilter": "中繼資料篩選",
     "birdid": "辨識鳥種…",
+    "speciesLookup": "鳥名查詢…",
     "edit": "編輯",
     "undo": "還原",
     "redo": "重做",
@@ -561,6 +562,32 @@
       "uncommon": "少見",
       "rare": "罕見",
       "legendary": "傳奇"
+    }
+  },
+  "speciesLookup": {
+    "title": "鳥名查詢",
+    "placeholder": "輸入中文名、英文名、學名、eBird 或四字母代碼…",
+    "clear": "清除",
+    "searching": "正在查詢…",
+    "prompt": "輸入鳥名、學名或代碼開始查詢",
+    "noMatch": "未找到符合的鳥種",
+    "loadingDetail": "正在載入詳情…",
+    "selectHint": "點擊左側鳥種檢視詳情",
+    "clickToCopy": "點擊複製",
+    "fieldCn": "中文名",
+    "fieldEn": "英文名",
+    "fieldSci": "學名",
+    "fieldRarity": "罕見度",
+    "fieldOrder": "目",
+    "fieldFamily": "科",
+    "fieldIntro": "簡介",
+    "match": {
+      "cn": "中文",
+      "en": "英文",
+      "sci": "學名",
+      "pinyin": "拼音",
+      "ebird": "eBird",
+      "4letter": "四字母"
     }
   },
   "send": {

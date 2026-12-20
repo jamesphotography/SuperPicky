@@ -96,6 +96,40 @@ pub struct IdentifyResult {
     pub geo_filter: Option<IdentifyGeoFilter>,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct SpeciesSearchItem {
+    pub key: String,
+    pub cn_name: Option<String>,
+    pub en_name: Option<String>,
+    pub scientific_name: Option<String>,
+    pub ebird_code: Option<String>,
+    pub pinyin: Option<String>,
+    #[serde(rename = "match")]
+    pub match_kind: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct SpeciesSearchResult {
+    pub query: String,
+    pub results: Vec<SpeciesSearchItem>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct SpeciesInfo {
+    pub key: String,
+    pub cn_name: Option<String>,
+    pub en_name: Option<String>,
+    pub scientific_name: Option<String>,
+    pub family: Option<String>,
+    pub order: Option<String>,
+    pub rarity_tier: Option<String>,
+    pub iucn: Option<String>,
+    pub intro: Option<String>,
+    pub china_protection: Option<String>,
+    pub pinyin: Option<String>,
+    pub ebird_code: Option<String>,
+}
+
 /// Picks the first `event` line of that name from JSON Lines output and returns its
 /// other fields. Otherwise reports the engine's fatal error message, or the stderr tail.
 pub fn pick_event(stdout: &str, stderr: &str, event: &str) -> Result<Map<String, Value>, String> {
@@ -305,6 +339,42 @@ pub fn identify(
     parse_single_json(&out, &err, code, "identify")
 }
 
+/// Builds argv for `species search <query> --json --limit N`.
+pub fn species_search_args(query: &str, limit: Option<u32>) -> Vec<OsString> {
+    let lim = limit.unwrap_or(30).clamp(1, 200);
+    vec![
+        "species".into(),
+        "search".into(),
+        query.into(),
+        "--json".into(),
+        "--limit".into(),
+        lim.to_string().into(),
+    ]
+}
+
+/// Builds argv for `species info <key> --json`.
+pub fn species_info_args(key: &str) -> Vec<OsString> {
+    vec!["species".into(), "info".into(), key.into(), "--json".into()]
+}
+
+/// Searches bird species via `species search <query> --json`.
+pub fn species_search(
+    cfg: &SuperPickyConfig,
+    query: &str,
+    limit: Option<u32>,
+) -> Result<SpeciesSearchResult, String> {
+    let args = species_search_args(query, limit);
+    let (code, out, err) = run_cli_with_status(cfg, &args, QUICK_TIMEOUT)?;
+    parse_single_json(&out, &err, code, "species search")
+}
+
+/// Fetches detailed info for one species via `species info <key> --json`.
+pub fn species_info(cfg: &SuperPickyConfig, key: &str) -> Result<SpeciesInfo, String> {
+    let args = species_info_args(key);
+    let (code, out, err) = run_cli_with_status(cfg, &args, QUICK_TIMEOUT)?;
+    parse_single_json(&out, &err, code, "species info")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -401,6 +471,30 @@ mod tests {
         let err = parse_single_json::<IdentifyResult>("", "warn\nFile not found\n", Some(1), "identify")
             .unwrap_err();
         assert_eq!(err, "File not found");
+    }
+
+    #[test]
+    fn species_args_pass_user_input_as_single_arg() {
+        assert_eq!(
+            species_search_args("Green-winged Teal", Some(20)),
+            vec![
+                OsString::from("species"),
+                OsString::from("search"),
+                OsString::from("Green-winged Teal"),
+                OsString::from("--json"),
+                OsString::from("--limit"),
+                OsString::from("20"),
+            ]
+        );
+        assert_eq!(
+            species_info_args("Nymphicus hollandicus"),
+            vec![
+                OsString::from("species"),
+                OsString::from("info"),
+                OsString::from("Nymphicus hollandicus"),
+                OsString::from("--json"),
+            ]
+        );
     }
 
     #[cfg(unix)]

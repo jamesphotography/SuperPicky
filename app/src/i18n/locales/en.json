@@ -330,6 +330,7 @@
     "editMetadata": "Edit Metadata / EXIF…",
     "metadataFilter": "Metadata Filter",
     "birdid": "Identify Bird…",
+    "speciesLookup": "Bird Name Lookup…",
     "edit": "Edit",
     "undo": "Undo",
     "redo": "Redo",
@@ -581,6 +582,32 @@
       "uncommon": "Uncommon",
       "rare": "Rare",
       "legendary": "Legendary"
+    }
+  },
+  "speciesLookup": {
+    "title": "Bird Name Lookup",
+    "placeholder": "Search by English, Chinese, scientific name, eBird or 4-letter code…",
+    "clear": "Clear",
+    "searching": "Searching…",
+    "prompt": "Type a species name, scientific name, or code to search",
+    "noMatch": "No matching species found",
+    "loadingDetail": "Loading details…",
+    "selectHint": "Select a species on the left to view details",
+    "clickToCopy": "Click to copy",
+    "fieldCn": "Chinese",
+    "fieldEn": "English",
+    "fieldSci": "Scientific",
+    "fieldRarity": "Rarity",
+    "fieldOrder": "Order",
+    "fieldFamily": "Family",
+    "fieldIntro": "Overview",
+    "match": {
+      "cn": "CN",
+      "en": "EN",
+      "sci": "Sci",
+      "pinyin": "Pinyin",
+      "ebird": "eBird",
+      "4letter": "4-letter"
     }
   },
   "send": {

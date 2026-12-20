@@ -321,6 +321,7 @@
     "editMetadata": "编辑元数据 / EXIF…",
     "metadataFilter": "元数据筛选",
     "birdid": "识鸟…",
+    "speciesLookup": "鸟名查询…",
     "edit": "编辑",
     "undo": "撤销",
     "redo": "重做",
@@ -561,6 +562,32 @@
       "uncommon": "少见",
       "rare": "罕见",
       "legendary": "传奇"
+    }
+  },
+  "speciesLookup": {
+    "title": "鸟名查询",
+    "placeholder": "输入中文名、拼音、英文名、学名、eBird 或四字母代码…",
+    "clear": "清空",
+    "searching": "正在查询…",
+    "prompt": "输入鸟名、拼音、学名或代码开始查询",
+    "noMatch": "未找到匹配的鸟种",
+    "loadingDetail": "正在加载详情…",
+    "selectHint": "点击左侧鸟种查看详情",
+    "clickToCopy": "点击复制",
+    "fieldCn": "中文名",
+    "fieldEn": "英文名",
+    "fieldSci": "学名",
+    "fieldRarity": "罕见度",
+    "fieldOrder": "目",
+    "fieldFamily": "科",
+    "fieldIntro": "简介",
+    "match": {
+      "cn": "中文",
+      "en": "英文",
+      "sci": "学名",
+      "pinyin": "拼音",
+      "ebird": "eBird",
+      "4letter": "四字母"
     }
   },
   "send": {
