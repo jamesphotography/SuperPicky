@@ -49,6 +49,7 @@ from typing import List, Sequence
 SCRIPT_DIR = Path(__file__).resolve().parent
 APP_ROOT = SCRIPT_DIR.parent
 ENGINE_ENTITLEMENTS = APP_ROOT / "src-tauri" / "entitlements" / "engine.plist"
+APP_ENTITLEMENTS = APP_ROOT / "src-tauri" / "entitlements" / "app.plist"
 ENGINE_REL = Path("Contents/Resources/engine/SuperPickyEngine")
 
 # Mach-O 魔数（含 fat/universal）/ Mach-O magic numbers (thin and fat)
@@ -215,13 +216,16 @@ def sign_app(app: Path, identity: str) -> None:
 
     for exe in sorted((app / "Contents" / "MacOS").iterdir()):
         if exe.is_file() and not exe.is_symlink():
-            codesign(exe, identity)
-    codesign(app, identity)
+            codesign(exe, identity, APP_ENTITLEMENTS)
+    codesign(app, identity, APP_ENTITLEMENTS)
 
     run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)], "verify")
     out = run(["codesign", "-d", "--entitlements", "-", "--xml", str(engine_exe)], "engine entitlements")
     if "disable-library-validation" not in out.stdout + out.stderr:
         raise SystemExit("引擎权限没写进签名 / engine entitlements missing")
+    app_out = run(["codesign", "-d", "--entitlements", "-", "--xml", str(app)], "app entitlements")
+    if "automation.apple-events" not in app_out.stdout + app_out.stderr:
+        raise SystemExit("主程序 Apple Events 权限没写进签名 / app Apple Events entitlement missing")
 
 
 def build_dmg(app: Path, out_dir: Path, version: str, identity: str) -> Path:
