@@ -6,7 +6,6 @@
 """
 
 import os
-import sqlite3
 import configparser
 from typing import List, Dict, Optional
 
@@ -30,43 +29,21 @@ from ui.combo_popup import style_combo_popup
 from ui.icon_utils import tinted_png_path, glyph_pixmap
 from tools.i18n import get_i18n
 from tools.pinyin_names import pinyin_for_ui
-from config import get_birdname_settings_path, get_install_scoped_resource_path
+from config import get_birdname_settings_path
 
 # 罕见度分级 / IUCN 展示复用既有组件（与识别详情面板保持一致的视觉与配色）
 # Reuse the existing rarity-tier and IUCN formatting helpers so this panel
 # matches the recognition detail panel visually.
-from core.rarity_tier import (gbif_score_to_tier, tier_name, tier_icon,
-                              tier_color, format_rarity_values)
+from core.rarity_tier import gbif_score_to_tier, tier_name, tier_icon, tier_color
+from core.species_lookup import (
+    create_reference_db_manager,
+    get_bird_reference_db_path,
+    get_birdname_db_path,
+    get_species_detail,
+    search_birds,
+)
 from ui.detail_panel import _format_iucn
-
-# 可选的自定义罕见指数（用户自备的 0-10 数据源）。文件缺席是常态，
-# lookup_index 此时返回 None，本面板显示与未装时逐字一致。
-# Optional user-supplied 0-10 rarity index; absent for most users, in which
-# case lookup_index returns None and the panel renders exactly as before.
-from core.custom_rarity import lookup_index as lookup_custom_rarity
 from core import china_protection as _china
-
-
-def get_birdname_db_path() -> str:
-    """获取鸟类名称数据库路径"""
-    return str(get_install_scoped_resource_path(os.path.join("ioc", "birdname.db")))
-
-
-def get_bird_reference_db_path() -> str:
-    """
-    获取 birdid 参考库 bird_reference.sqlite 的路径（罕见度/IUCN/简介数据源）。
-
-    与 get_birdname_db_path 一样借助 get_install_scoped_resource_path 跨
-    Windows Lite 安装目录、PyInstaller bundle、源码目录三种环境解析。
-
-    Return the path to the birdid reference DB (rarity / IUCN / intro source),
-    resolved across install-scoped, frozen and source environments.
-    """
-    return str(
-        get_install_scoped_resource_path(
-            os.path.join("birdid", "data", "bird_reference.sqlite")
-        )
-    )
 
 
 def get_birdname_ini_path() -> str:
@@ -321,15 +298,7 @@ class BirdNameSearchWidget(QWidget):
     @staticmethod
     def _init_db_manager():
         """尝试创建 BirdDatabaseManager；缺库或异常时返回 None（静默降级）。"""
-        try:
-            ref_path = get_bird_reference_db_path()
-            if not os.path.exists(ref_path):
-                return None
-            # 延迟导入：BirdDatabaseManager 仅依赖 sqlite3 + i18n，不引入 torch。
-            from birdid.bird_database_manager import BirdDatabaseManager
-            return BirdDatabaseManager(ref_path)
-        except Exception:
-            return None
+        return create_reference_db_manager(get_bird_reference_db_path())
 
     def _setup_ui(self):
         """设置UI"""
@@ -711,64 +680,13 @@ class BirdNameSearchWidget(QWidget):
         if not os.path.exists(self.db_path):
             return
         try:
-            conn = sqlite3.connect(self.db_path)
-            conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-            # 与改鸟种弹窗同一套附加条件：别名搜索 + 模型种优先（老库为空串）
-            # Same extras as the edit dialog: alias search + model-first order.
-            from tools.birdname_versions import catalog_search_extras
-            alias_where, model_order = catalog_search_extras(conn)
-            # 繁体 TW：台湾鸟名与名录繁体名都能搜（见 tools.zh_convert.tw_search_clause）
-            # zh_TW: search Taiwan names and the catalog's traditional names too.
-            from tools.zh_convert import tw_search_clause
-            tw_where, tw_params, exact_cn = tw_search_clause(query, conn)
-            # 鸟种代码：北美 4 位代码（CANG）与 eBird 代码（cangoo），见 issue #119
-            # Species codes: IBP four-letter (CANG) and eBird (cangoo); see #119.
-            from tools.birdname_versions import catalog_code_search
-            code = catalog_code_search(conn, query)
-            # 拼音全拼 / 首字母只在简体中文界面参与搜索（#155）
-            # Pinyin terms only in the Simplified Chinese UI (#155)
-            from tools.birdname_versions import catalog_pinyin_search
-            py = catalog_pinyin_search(query)
-            sql = f"""
-                SELECT * FROM birds
-                WHERE version_id = ? AND (
-                    chinese_name LIKE ? OR
-                    english_name LIKE ? OR
-                    latin_name LIKE ?{py.where}{alias_where}{tw_where}{code.where}
-                )
-                ORDER BY
-                    CASE
-                        WHEN chinese_name = ? THEN 1
-                        WHEN english_name = ? THEN 2{py.rank}{code.rank}
-                        WHEN chinese_name LIKE ? THEN 5
-                        WHEN english_name LIKE ? THEN 6{code.prefix_rank}
-                        ELSE 7
-                    END,
-                    {model_order}chinese_name
-                LIMIT 50
-            """
-            params = (
-                self.current_version_id,
-                f"%{query}%",
-                f"%{query}%",
-                f"%{query}%",
-                *py.where_params,
-                *((f"%{query}%",) if alias_where else ()),
-                *tw_params,
-                *code.where_params,
-                exact_cn,
+            results = search_birds(
                 query,
-                *py.rank_params,
-                *code.rank_params,
-                f"{query}%",
-                f"{query}%",
-                *code.prefix_rank_params,
+                version_id=self.current_version_id,
+                db_path=self.db_path,
+                limit=50,
             )
-            cursor.execute(sql, params)
-            results = cursor.fetchall()
             self._display_results(results)
-            conn.close()
         except Exception:
             self._clear_results()
 
@@ -794,7 +712,7 @@ class BirdNameSearchWidget(QWidget):
                 "abbreviation": row["abbreviation"],
                 # 只有「SuperPicky 名录」有这列：0 = IOC 补漏、识鸟模型未收录
                 # Only the master catalog has it: 0 = IOC-only species.
-                "in_model": row["in_model"] if "in_model" in row.keys() else None,
+                "in_model": row.get("in_model") if isinstance(row, dict) else (row["in_model"] if "in_model" in row.keys() else None),
             }
             for row in results
         ]
@@ -842,43 +760,21 @@ class BirdNameSearchWidget(QWidget):
 
     def _show_detail(self, bird_data: Dict):
         """查补充信息并填充详情区；无库/无匹配/无数据时各字段显示「—」。"""
-        cn = bird_data.get("chinese_name") or ""
-        en = bird_data.get("english_name") or ""
-        latin = (bird_data.get("latin_name") or "").strip()
+        lang = get_i18n().current_lang
+        detail = get_species_detail(bird_data, db_manager=self.db_manager, lang=lang)
 
-        # 标题：「中文名　拼音　学名」，无中文名时退回英文名。
-        # 拼音只在简体中文界面出现（用户 2026-09-19 要求），夹在中文名与学名
-        # 之间——它注解的是中文名，离得越近越好读。
-        # Title: name, pinyin (Simplified-Chinese UI only), then the Latin name.
-        from tools.zh_convert import species_cn, zh_text
-        title = (species_cn(cn) if cn else "") or en or latin or "—"
-        muted = COLORS['text_muted']
-        pinyin = pinyin_for_ui(cn, is_zh=not get_i18n().current_lang.startswith("en"))
-        if pinyin:
-            title = f"{title}　<span style='color:{muted};'>{pinyin}</span>"
-        if latin:
-            title = f"{title}　<span style='color:{muted};'>{latin}</span>"
+        title = detail["cn_name"] or detail["en_name"] or detail["scientific_name"] or "—"
+        muted = COLORS["text_muted"]
+        if detail["pinyin"]:
+            title = f"{title}　<span style='color:{muted};'>{detail['pinyin']}</span>"
+        if detail["scientific_name"]:
+            title = f"{title}　<span style='color:{muted};'>{detail['scientific_name']}</span>"
         self.detail_header.setText(title)
 
-        info = None
-        if self.db_manager and latin:
-            try:
-                info = self.db_manager.get_extra_info_by_scientific_name(latin)
-            except Exception:
-                info = None
-
-        # 罕见度。自定义指数独立于 GBIF 取值——**不能嵌在 GBIF 的分支里**：
-        # 内置库没有的鸟种（多是新拆分出的物种）正是自定义指数最该补位的地方。
-        # 此前嵌在里面，GBIF 一缺席整行就成了「—」（2026-09-23 用户反馈：
-        # 搜北鵙雀鹟什么都不显示，而同属的东鵙雀鹟因为内置库有它就正常）。
-        # 与选片详情页同一口径（见 ui/detail_panel.py 罕见度行），纯展示。
-        # The custom index is looked up independently; it exists precisely for
-        # species the bundled reference lacks.
-        score = info.get("gbif_rarity_100") if info else None
-        dn_idx = lookup_custom_rarity(cn, en)
-        score_text = format_rarity_values(score, dn_idx)
+        score = detail["gbif_rarity_100"]
+        score_text = detail["rarity_score_text"]
         if score is not None:
-            tier = gbif_score_to_tier(score)
+            tier = detail["rarity_tier_index"]
             color = tier_color(tier) or COLORS["text_primary"]
             self.detail_rarity_label.setText(
                 f"{tier_icon(tier)} {tier_name(tier)} ({score_text})"
@@ -888,8 +784,6 @@ class BirdNameSearchWidget(QWidget):
                 f"background: transparent; border: none;"
             )
         elif score_text:
-            # 只有自定义指数：没有 GBIF 就没有档位图标与颜色
-            # Custom index only: no GBIF means no tier glyph or colour.
             self.detail_rarity_label.setText(score_text)
             self.detail_rarity_label.setStyleSheet(
                 f"color: {COLORS['text_muted']}; font-size: 12px; "
@@ -898,8 +792,7 @@ class BirdNameSearchWidget(QWidget):
         else:
             self._reset_detail_value(self.detail_rarity_label)
 
-        # IUCN
-        iucn = info.get("iucn_category") if info else None
+        iucn = detail["iucn"]
         if iucn:
             text, color = _format_iucn(iucn, True)
             self.detail_iucn_label.setText(text)
@@ -910,26 +803,17 @@ class BirdNameSearchWidget(QWidget):
         else:
             self._reset_detail_value(self.detail_iucn_label)
 
-        # 国家保护等级：学名最准，再退到中英文名；不在名录里显示「—」
-        # China protection: try the Latin name first, then the Chinese / English names
         if self.detail_china_label is not None:
-            lang = get_i18n().current_lang
-            level = _china.get_level(latin, cn, en)
-            text = _china.label(level, lang)
-            if text:
-                self.detail_china_label.setText(text)
+            if detail["china_protection"]:
+                self.detail_china_label.setText(detail["china_protection"])
                 self.detail_china_label.setStyleSheet(
-                    f"color: {_china.color(level)}; font-size: 12px; font-weight: 600; "
+                    f"color: {detail['china_protection_color']}; font-size: 12px; font-weight: 600; "
                     f"background: transparent; border: none;"
                 )
             else:
                 self._reset_detail_value(self.detail_china_label)
 
-        # 简介
-        desc = (info.get("short_description_zh") if info else None) or ""
-        desc = zh_text(desc.strip())
-        self.detail_intro_label.setText(desc if desc else "—")
-
+        self.detail_intro_label.setText(detail["intro"] if detail["intro"] else "—")
         self.detail_frame.show()
 
     @staticmethod
