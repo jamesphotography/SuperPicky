@@ -275,7 +275,7 @@ def _run_cli(home: Path, *argv: str) -> subprocess.CompletedProcess:
     env = dict(os.environ)
     env.update({"HOME": str(home), "USERPROFILE": str(home), "PYTHONIOENCODING": "utf-8",
                 "PYTHONUTF8": "1"})
-    return subprocess.run([sys.executable, str(REPO_ROOT / "main.py"), "--cli", *argv],
+    return subprocess.run([sys.executable, str(REPO_ROOT / "engine_main.py"), "--cli", *argv],
                           cwd=str(REPO_ROOT), env=env, capture_output=True,
                           timeout=120, encoding="utf-8")
 

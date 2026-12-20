@@ -326,7 +326,7 @@ def test_main_dispatch_keeps_stdout_pure_jsonl(tmp_path):
                APPDATA=str(home), LOCALAPPDATA=str(home))
 
     proc = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "main.py"), "--cli", "set-rating",
+        [sys.executable, str(REPO_ROOT / "engine_main.py"), "--cli", "set-rating",
          str(root), "IMG_1", "--rating", "3", "--jsonl"],
         capture_output=True, text=True, encoding="utf-8", timeout=60,
         cwd=str(REPO_ROOT), env=env,
@@ -337,7 +337,7 @@ def test_main_dispatch_keeps_stdout_pure_jsonl(tmp_path):
     assert _rows(root)["IMG_1"]["rating"] == 3
 
     version = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "main.py"), "--cli", "version", "--json"],
+        [sys.executable, str(REPO_ROOT / "engine_main.py"), "--cli", "version", "--json"],
         capture_output=True, text=True, encoding="utf-8", timeout=20,
         cwd=str(REPO_ROOT), env=env,
     )

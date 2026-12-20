@@ -107,6 +107,7 @@ def test_pipe_eof_still_cancels() -> None:
         assert _read_line(proc) == "STDTYPE:2"
         assert _read_line(proc) == "SPAWN:grandchild-ok"
         proc.stdin.close()
+        proc.stdin = None
         assert _read_line(proc) == "CANCEL:yes"
     finally:
         proc.kill()

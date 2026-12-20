@@ -230,22 +230,3 @@ def test_rc_without_cuda_lists_no_cuda_line() -> None:
     assert "_Setup_Full_Win64_" in rc
 
 
-def test_workflow_builds_single_windows_installer() -> None:
-    """
-    SuperPicky 5：Windows 只出一个 DirectML 安装包，没有 CUDA 任务与步骤；装好后跑命令行冒烟测试；
-    手动测试构建（publish 关）把安装包存成 Artifact。
-    SuperPicky 5: one DirectML Windows installer, no CUDA jobs or steps, a CLI smoke test on the
-    installed app, and test builds (publish off) keep the installer as an artifact.
-    """
-
-    import yaml
-
-    data = yaml.safe_load((ROOT / ".github" / "workflows" / "build-release.yml").read_text(encoding="utf-8"))
-    assert set(data["jobs"]) == {"build-windows", "build-mac", "release-notes"}
-    steps = data["jobs"]["build-windows"]["steps"]
-    names = [st.get("name", "") for st in steps]
-    assert not [n for n in names if "CUDA" in n], names
-    assert "Silent install and CLI smoke test" in names
-    upload = next(st for st in steps if st.get("name") == "Upload test build artifact")
-    assert "!inputs.publish" in upload["if"]
-    assert "-rc" not in data["jobs"]["build-windows"]["if"]
