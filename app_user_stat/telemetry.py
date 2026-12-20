@@ -81,8 +81,6 @@ def bootstrap_telemetry(parent: Any = None, on_ready: Optional[Callable[[], None
 
     try:
         runner = _TelemetryBootstrap(on_ready=on_ready)
-        if _schedule_on_qt_event_loop(runner.run):
-            return
         runner.run()
     except Exception as exc:
         _debug_log(f"bootstrap failed: {exc}")
@@ -395,19 +393,6 @@ def _build_common_fields() -> Dict[str, str]:
         "python_version": platform.python_version(),
         "locale": _detect_locale(),
     }
-
-
-def _schedule_on_qt_event_loop(callback: Callable[[], None]) -> bool:
-    try:
-        from PySide6.QtCore import QTimer
-        from PySide6.QtWidgets import QApplication
-
-        if QApplication.instance() is None:
-            return False
-        QTimer.singleShot(0, callback)
-        return True
-    except Exception:
-        return False
 
 
 def _invoke_callback(callback: Optional[Callable[[], None]]) -> None:
