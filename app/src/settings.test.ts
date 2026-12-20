@@ -47,4 +47,14 @@ describe("loadSettings", () => {
     expect("superpickyProgram" in loaded).toBe(false);
     expect("superpickyPrefixArgs" in loaded).toBe(false);
   });
+
+  it("defaults labReportExport and labEbirdExport to false when missing from stored settings", () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => JSON.stringify({ theme: "dark", showHidden: true }),
+      setItem: () => {},
+    });
+    const loaded = loadSettings();
+    expect(loaded.labReportExport).toBe(false);
+    expect(loaded.labEbirdExport).toBe(false);
+  });
 });

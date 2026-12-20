@@ -48,6 +48,7 @@ import {
   superpickySetRating,
   superpickySetSpecies,
   searchSpeciesRef,
+  superpickyProbe,
   superpickyStart,
   thumbStats,
   type AestheticsEvent,
@@ -55,6 +56,7 @@ import {
   type AestheticsRunOptions,
   type ConflictPolicy,
   type Editor,
+  type ExportKind,
   type FilterMetaItem,
   type MetaApplyResult,
   type PartialTrashFailure,
@@ -114,6 +116,7 @@ import { MoveCopyDialog, PermanentDeletePhotosDialog, TrashPhotosConfirm } from 
 import { replacePathPrefix } from "./favorites";
 import { invalidateFocus } from "./focus";
 import { SuperPickyDialog, applySuperPickyEvent, type SuperPickyRunState } from "./SuperPickyDialog";
+import { EbirdExportDialog, ReportExportDialog } from "./ExportDialogs";
 import { PanoramaDialog } from "./PanoramaDialog";
 import { ExifEditorDialog } from "./ExifEditorDialog";
 import { BatchRenameDialog } from "./BatchRenameDialog";
@@ -123,6 +126,9 @@ import { EMPTY_META_FILTER, isMetaFilterActive, matchesMetaFilter, type Metadata
 import { canStitch } from "./pano";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "./AestheticsDialog";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
+import { appendLog } from "./spRunLog";
+import { runQueue, type SpQueueItem, type SpSharedOptions } from "./spQueue";
+import { IS_MAC } from "./platform";
 import { viewAfterOpen } from "./openView";
 import { buildTimeKeys, compareEntryIndices, loadSortOrder, saveSortOrder, type SortOrder } from "./sortOrder";
 import {
@@ -152,7 +158,6 @@ import {
 } from "./collections";
 
 const APP_NAME = "SuperPicky";
-const IS_MAC = navigator.userAgent.includes("Mac");
 
 export default function App() {
   const [folder, setFolder] = useState<Opened | null>(null);
@@ -359,8 +364,14 @@ export default function App() {
   const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null);
   const [spDialogDir, setSpDialogDir] = useState<string | null>(null);
   const [spRun, setSpRun] = useState<SuperPickyRunState | null>(null);
+  /** 报告 / eBird 导出对话框状态。Report / eBird export dialog state. */
+  const [spExportDialog, setSpExportDialog] = useState<{ kind: ExportKind; dir: string } | null>(null);
+  /** 内置选片引擎声明的能力列表（用于判断是否显示导出入口）。Engine capabilities from superpickyProbe (gates export entries). */
+  const [spCapabilities, setSpCapabilities] = useState<string[]>([]);
   const spRunRef = useRef<SuperPickyRunState | null>(null);
   spRunRef.current = spRun;
+  /** 多目录队列的取消标志：点取消后置 true，runQueue 据此停止后续文件夹。Cancellation flag for the multi-folder queue: set on cancel so runQueue stops the remaining folders. */
+  const spQueueCancelRef = useRef(false);
   const [aeDialogDir, setAeDialogDir] = useState<string | null>(null);
   const [aeRun, setAeRun] = useState<AestheticsRunState | null>(null);
   const aeRunRef = useRef<AestheticsRunState | null>(null);
@@ -1493,6 +1504,29 @@ export default function App() {
     void aestheticsCancel();
   }, []);
 
+  const openSpExport = useCallback((kind: ExportKind, dir: string) => {
+    setSpExportDialog({ kind, dir });
+  }, []);
+
+  const labExportEnabled = settings.labReportExport || settings.labEbirdExport;
+  useEffect(() => {
+    if (spCapabilities.length > 0) return;
+    let cancelled = false;
+    void superpickyProbe(getSuperPickyConfig())
+      .then((res) => {
+        if (!cancelled) setSpCapabilities(res.status === "ready" ? res.capabilities : []);
+      })
+      .catch(() => {
+        if (!cancelled) setSpCapabilities([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [labExportEnabled, spCapabilities.length]);
+
+  const canExportReport = spCapabilities.includes("report");
+  const canExportEbird = spCapabilities.includes("export-ebird");
+
   const openSuperPickyFor = useCallback((dir: string) => {
     if (spRunRef.current?.running) {
       setSpRun((prev) => (prev ? { ...prev, minimized: false, dialogOpen: true } : prev));
@@ -1502,6 +1536,27 @@ export default function App() {
     setSpRun(null);
     setSpDialogDir(dir);
   }, []);
+
+  /**
+   * 选片完成后刷新目录树与当前视图：用户正看着该文件夹（或其子目录）时重新加载。
+   * Refresh the folder tree and the current view after a culling run: reload when the user is viewing this folder (or a subfolder of it).
+   */
+  const refreshAfterRun = useCallback(
+    (dir: string, organized: boolean) => {
+      setTreeVersion((v) => v + 1);
+      // Auto-refresh if the user is currently viewing this folder (or a subfolder of it).
+      const cur = folderRef.current;
+      if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
+        const nextRec = organized ? true : recursiveRef.current;
+        if (organized && !recursiveRef.current) {
+          setRecursive(true);
+          setSavedRecursive(cur.root, true);
+        }
+        void load(cur.root, nextRec, { refresh: true });
+      }
+    },
+    [load],
+  );
 
   const handleStartSuperPicky = useCallback(
     async (dir: string, options: SuperPickyRunOptions) => {
@@ -1536,17 +1591,7 @@ export default function App() {
               }
             : prev,
         );
-        setTreeVersion((v) => v + 1);
-        // Auto-refresh if the user is currently viewing this folder (or a subfolder of it).
-        const cur = folderRef.current;
-        if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
-          const nextRec = options.organize ? true : recursiveRef.current;
-          if (options.organize && !recursiveRef.current) {
-            setRecursive(true);
-            setSavedRecursive(cur.root, true);
-          }
-          void load(cur.root, nextRec, { refresh: true });
-        }
+        refreshAfterRun(dir, options.organize);
       } catch (e) {
         setSpRun((prev) =>
           prev
@@ -1560,7 +1605,96 @@ export default function App() {
         );
       }
     },
-    [load],
+    [load, refreshAfterRun],
+  );
+
+  /**
+   * 按队列逐个文件夹运行选片：先刷新标记一次，用 runQueue 串行调用引擎，
+   * 每项开始/完成时更新当前文件夹进度、队列日志与合计进度，全部结束后恢复队列完整结果。
+   *
+   * Run culling folder-by-folder as a queue: flush marks once, drive the engine
+   * serially through runQueue, update the current folder's progress, the queue
+   * log and the aggregate progress per item, and restore the full queue result
+   * when every folder has been processed.
+   */
+  const handleStartSuperPickyQueue = useCallback(
+    async (items: SpQueueItem[], shared: SpSharedOptions) => {
+      await flushMarks();
+      spQueueCancelRef.current = false;
+      const n = items.length;
+      // 照片总数只统计会处理的文件夹（skip 项的 photos 为 0）。
+      // The photo total counts only folders that will run (skip entries carry 0).
+      const totalPhotos = items.reduce((sum, it) => (it.action === "skip" ? sum : sum + it.photos), 0);
+      const firstRun = items.find((it) => it.action !== "skip");
+      setSpRun({
+        dir: firstRun?.dir ?? items[0]?.dir ?? "",
+        running: true,
+        minimized: false,
+        dialogOpen: true,
+        cancelling: false,
+        organized: shared.organize,
+        done: 0,
+        total: 0,
+        current: "",
+        stage: "scan",
+        warnings: 0,
+        log: [],
+        outcome: null,
+        launchError: null,
+        queue: { items, index: 0, totalPhotos, doneBefore: 0 },
+      });
+      const result = await runQueue(items, shared, {
+        start: (dir, opts) => superpickyStart(dir, opts, getSuperPickyConfig()),
+        isCancelled: () => spQueueCancelRef.current,
+        onItem: (i, item) => {
+          // 项结束且完成：先刷新目录树与当前视图（副作用放在状态更新之外，保持 updater 纯）。
+          // The entry finished as done: refresh the tree and the current view first (side effects stay outside the updater so it stays pure).
+          if (item.result === "done") {
+            refreshAfterRun(item.dir, shared.organize);
+          }
+          setSpRun((prev) => {
+            if (!prev || !prev.queue) return prev;
+            const q = prev.queue;
+            // 每次回调都把这一项换成最新状态。
+            // Replace this entry with its latest state on every callback.
+            const queueItems = q.items.map((it, k) => (k === i ? item : it));
+            // 项开始（还没有 result）且不是 skip：切到该文件夹、重置进度、插一行队列日志。
+            // Entry started (no result yet) and not a skip: switch to it, reset progress, log the queue line.
+            if (item.result === undefined && item.action !== "skip") {
+              return {
+                ...prev,
+                dir: item.dir,
+                done: 0,
+                total: 0,
+                current: "",
+                stage: "scan",
+                log: appendLog(prev.log, { level: "info", message: `[${i + 1}/${n}] ${item.dir}` }),
+                queue: { ...q, items: queueItems, index: i },
+              };
+            }
+            // 项完成：把它的照片数计入总进度的已完成部分。
+            // Entry done: count its photos into the finished part of the overall progress.
+            if (item.result === "done") {
+              return { ...prev, queue: { ...q, items: queueItems, doneBefore: q.doneBefore + item.photos } };
+            }
+            return { ...prev, queue: { ...q, items: queueItems } };
+          });
+        },
+      });
+      setSpRun((prev) =>
+        prev && prev.queue
+          ? {
+              ...prev,
+              running: false,
+              cancelling: false,
+              minimized: false,
+              dialogOpen: true,
+              queue: { ...prev.queue, items: result },
+            }
+          : prev,
+      );
+    },
+    [refreshAfterRun],
   );
 
   const handleResetSuperPicky = useCallback(
@@ -1577,6 +1711,9 @@ export default function App() {
   );
 
   const handleCancelSuperPicky = useCallback(() => {
+    // 队列运行时同时置位取消标志，runQueue 据此把当前项记「已停止」、其余记「未开始」。
+    // While a queue runs, also raise the cancellation flag so runQueue marks the current entry stopped and the rest not started.
+    spQueueCancelRef.current = true;
     setSpRun((prev) => (prev ? { ...prev, cancelling: true } : prev));
     void superpickyCancel();
   }, []);
@@ -2017,13 +2154,14 @@ export default function App() {
     exifDialog !== null ||
     renameDialog !== null ||
     exportDialog !== null ||
+    spExportDialog !== null ||
     speciesDialog !== null ||
     batchesOpen;
 
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (settingsPage !== null || ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || speciesDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
+      if (settingsPage !== null || ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || spExportDialog !== null || speciesDialog !== null || (spDialogDir !== null && !spRun?.minimized)) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       const key = shortcutKey(e);
@@ -2296,7 +2434,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, speciesDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen, settingsPage]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, spExportDialog, speciesDialog, spDialogDir, spRun?.minimized, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen, settingsPage]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {
@@ -2372,6 +2510,7 @@ export default function App() {
               <Sparkles size={ICON.sm} className="animate-pulse text-select" />
               <span className="tabular">
                 SuperPicky {spRun.total > 0 ? `${Math.min(100, Math.round((spRun.done / spRun.total) * 100))}%` : "…"}
+                {spRun.queue && ` ${spRun.queue.index + 1}/${spRun.queue.items.length}`}
               </span>
             </button>
           )}
@@ -2692,6 +2831,10 @@ export default function App() {
             }}
             onDropPhotos={(indices, dest, mode) => void runMoveOrCopy(mode, indices, dest, "rename")}
             onRunSuperPicky={openSuperPickyFor}
+            spRunningDir={spRun?.running ? spRun.dir : null}
+            canExportReport={canExportReport}
+            canExportEbird={canExportEbird}
+            onExport={openSpExport}
             topSlot={
               folder &&
               !home &&
@@ -3300,6 +3443,7 @@ export default function App() {
           knownPhotoCount={folder && folder.root === spDialogDir ? folder.entries.length : null}
           runState={spRun}
           onStart={(dir, opts) => void handleStartSuperPicky(dir, opts)}
+          onStartQueue={(items, shared) => void handleStartSuperPickyQueue(items, shared)}
           onReset={handleResetSuperPicky}
           onCancel={handleCancelSuperPicky}
           onMinimize={() => setSpRun((prev) => (prev ? { ...prev, minimized: true, dialogOpen: false } : prev))}
@@ -3312,7 +3456,16 @@ export default function App() {
             setSettingsPage("superpicky");
           }}
           onViewResults={handleViewSuperPickyResults}
+          canExportReport={canExportReport}
+          canExportEbird={canExportEbird}
+          onExport={openSpExport}
         />
+      )}
+      {spExportDialog?.kind === "report" && (
+        <ReportExportDialog dir={spExportDialog.dir} onClose={() => setSpExportDialog(null)} />
+      )}
+      {spExportDialog?.kind === "ebird" && (
+        <EbirdExportDialog dir={spExportDialog.dir} onClose={() => setSpExportDialog(null)} />
       )}
       {settingsPage && (
         <SettingsWindow

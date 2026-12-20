@@ -56,6 +56,10 @@ export interface Settings {
   aestheticsModelId: string;
   /** Automatically unload other resident oMLX models before loading Q-ReAlign. */
   aestheticsAutoUnloadOther: boolean;
+  /** Enable the HTML report export entry for culled folders (Labs, default off). */
+  labReportExport: boolean;
+  /** Enable the eBird CSV checklist export entry for culled folders (Labs, default off). */
+  labEbirdExport: boolean;
 }
 
 const KEY = "bv.settings";
@@ -84,6 +88,8 @@ const DEFAULTS: Settings = {
   omlxBaseUrl: "http://127.0.0.1:18432",
   aestheticsModelId: "Q-ReAlign-Pro-9B-bf16",
   aestheticsAutoUnloadOther: false,
+  labReportExport: false,
+  labEbirdExport: false,
 };
 
 export function loadSettings(): Settings {

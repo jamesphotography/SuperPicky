@@ -1,0 +1,326 @@
+import { describe, expect, it } from "vitest";
+import type { SuperPickyRunOutcome, SuperPickyRunOptions } from "./api";
+import {
+  folderAction,
+  folderKey,
+  folderState,
+  foldersOverlap,
+  overallProgress,
+  runOptionsFor,
+  runQueue,
+  validateNewFolder,
+} from "./spQueue";
+import type { SpFolderResult, SpQueueItem } from "./spQueue";
+
+describe("folderKey", () => {
+  it("unifies separators and strips trailing slashes", () => {
+    expect(folderKey("/p/a/", "linux")).toBe("/p/a");
+    expect(folderKey("D:\\Photos\\Trip\\", "windows")).toBe("d:/photos/trip");
+  });
+
+  it("keeps root paths", () => {
+    expect(folderKey("/", "linux")).toBe("/");
+    expect(folderKey("C:/", "windows")).toBe("c:/");
+  });
+
+  it("lowercases only on Windows and mac", () => {
+    expect(folderKey("/Photos/A", "mac")).toBe("/photos/a");
+    expect(folderKey("/Photos/A", "linux")).toBe("/Photos/A");
+  });
+});
+
+describe("foldersOverlap", () => {
+  it("matches equal, parent and child folders", () => {
+    expect(foldersOverlap("/p/a", "/p/a", "linux")).toBe(true);
+    expect(foldersOverlap("/p/a", "/p/a/sub", "linux")).toBe(true);
+    expect(foldersOverlap("/p/a/sub", "/p/a", "linux")).toBe(true);
+  });
+
+  it("does not match sibling prefixes", () => {
+    expect(foldersOverlap("/p/ab", "/p/a", "linux")).toBe(false);
+  });
+
+  it("ignores trailing separators", () => {
+    expect(foldersOverlap("/p/a/", "/p/a", "linux")).toBe(true);
+  });
+
+  it("is case-insensitive on Windows and mac but not on Linux", () => {
+    expect(foldersOverlap("D:\\Photos\\Trip", "d:\\photos\\trip\\Sub", "windows")).toBe(true);
+    expect(foldersOverlap("/Volumes/A", "/volumes/a", "mac")).toBe(true);
+    expect(foldersOverlap("/Volumes/A", "/volumes/a", "linux")).toBe(false);
+  });
+
+  it("never matches across different Windows drives", () => {
+    expect(foldersOverlap("C:\\x", "D:\\x", "windows")).toBe(false);
+  });
+});
+
+describe("validateNewFolder", () => {
+  it("rejects a folder already in the list", () => {
+    expect(validateNewFolder(["/p/a"], "/p/a/", "linux")).toEqual({ code: "duplicate" });
+  });
+
+  it("rejects an overlap and names the existing folder as given", () => {
+    expect(validateNewFolder(["/p/a", "/p/b"], "/p/a/sub", "linux")).toEqual({
+      code: "overlap",
+      with: "/p/a",
+    });
+  });
+
+  it("checks duplicates before overlaps", () => {
+    expect(validateNewFolder(["/p/a/sub", "/p/a"], "/p/a", "linux")).toEqual({ code: "duplicate" });
+  });
+
+  it("accepts a new folder", () => {
+    expect(validateNewFolder(["/p/a"], "/p/b", "linux")).toBeNull();
+  });
+});
+
+describe("folderState", () => {
+  it("maps the four engine-status combinations", () => {
+    expect(folderState({ hasReportDb: false, hasCheckpoint: false })).toBe("fresh");
+    expect(folderState({ hasReportDb: true, hasCheckpoint: false })).toBe("processed");
+    expect(folderState({ hasReportDb: false, hasCheckpoint: true })).toBe("resume");
+    expect(folderState({ hasReportDb: true, hasCheckpoint: true })).toBe("resume");
+  });
+});
+
+describe("folderAction", () => {
+  it("maps every state with and without reprocessAll", () => {
+    expect(folderAction("fresh", false)).toBe("process");
+    expect(folderAction("fresh", true)).toBe("process");
+    expect(folderAction("resume", false)).toBe("resume");
+    expect(folderAction("resume", true)).toBe("resume");
+    expect(folderAction("processed", false)).toBe("skip");
+    expect(folderAction("processed", true)).toBe("reprocess");
+  });
+});
+
+describe("runOptionsFor", () => {
+  const shared = { organize: true, autoIdentify: false, flight: true };
+
+  it("returns null for skip", () => {
+    expect(runOptionsFor("skip", shared)).toBeNull();
+  });
+
+  it("carries shared options and sets resume for resume", () => {
+    expect(runOptionsFor("resume", shared)).toEqual({
+      organize: true,
+      autoIdentify: false,
+      flight: true,
+      resume: true,
+    });
+  });
+
+  it("sets resetFirst and clears resume for reprocess", () => {
+    expect(runOptionsFor("reprocess", shared)).toEqual({
+      organize: true,
+      autoIdentify: false,
+      flight: true,
+      resume: false,
+      resetFirst: true,
+    });
+  });
+
+  it("clears resume for process and keeps a null flight value", () => {
+    expect(runOptionsFor("process", shared)).toEqual({
+      organize: true,
+      autoIdentify: false,
+      flight: true,
+      resume: false,
+    });
+    expect(runOptionsFor("process", { ...shared, flight: null })).toEqual({
+      organize: true,
+      autoIdentify: false,
+      flight: null,
+      resume: false,
+    });
+  });
+});
+
+describe("overallProgress", () => {
+  it("returns 0 when the total is 0", () => {
+    expect(overallProgress(0, 0, 0)).toBe(0);
+    expect(overallProgress(5, 5, 0)).toBe(0);
+  });
+
+  it("computes (doneBefore + currentDone) / total", () => {
+    expect(overallProgress(10, 5, 20)).toBe(0.75);
+    expect(overallProgress(0, 0, 10)).toBe(0);
+  });
+
+  it("clamps the result to 0..1", () => {
+    expect(overallProgress(30, 5, 20)).toBe(1);
+    expect(overallProgress(-5, -5, 20)).toBe(0);
+  });
+});
+
+/** 构造假的引擎回执（仅测试用，绝不调用真引擎）。Build a fake engine outcome (test helper, never calls the real engine). */
+function fakeOutcome(
+  status: SuperPickyRunOutcome["status"],
+  overrides: Partial<SuperPickyRunOutcome> = {},
+): SuperPickyRunOutcome {
+  return { status, reportDb: null, summary: null, stderrTail: "", forceKilled: false, ...overrides };
+}
+
+/** 构造一个队列项（仅测试用）。Build one queue entry (test helper). */
+function queueItem(dir: string, action: SpQueueItem["action"], photos = 10): SpQueueItem {
+  return { dir, action, photos };
+}
+
+describe("runQueue", () => {
+  const shared = { organize: true, autoIdentify: false, flight: null };
+  const three = [queueItem("/p/a", "process"), queueItem("/p/b", "process"), queueItem("/p/c", "process")];
+
+  it("processes folders in order and continues after a failed one", async () => {
+    const started: string[] = [];
+    const start = async (dir: string) => {
+      started.push(dir);
+      return dir === "/p/b"
+        ? fakeOutcome("failed", { stderrTail: "first line\nlast line\n" })
+        : fakeOutcome("ok");
+    };
+    const results = await runQueue(three, shared, { start, isCancelled: () => false, onItem: () => {} });
+    expect(started).toEqual(["/p/a", "/p/b", "/p/c"]);
+    expect(results.map((r) => r.result)).toEqual(["done", "failed", "done"]);
+    expect(results[1].error).toBe("last line");
+    expect(results[0].outcome?.status).toBe("ok");
+  });
+
+  it("stops the whole queue when start throws", async () => {
+    let startCount = 0;
+    const start = async (dir: string) => {
+      startCount += 1;
+      if (dir === "/p/b") throw new Error("engine missing");
+      return fakeOutcome("ok");
+    };
+    const results = await runQueue(three, shared, { start, isCancelled: () => false, onItem: () => {} });
+    expect(startCount).toBe(2);
+    expect(results.map((r) => r.result)).toEqual(["done", "failed", "not_started"]);
+    expect(results[1].error).toBe("Error: engine missing");
+  });
+
+  it("marks the running folder stopped and the rest not_started when cancelled mid-run", async () => {
+    let cancelled = false;
+    let startCount = 0;
+    const fired: SpQueueItem[] = [];
+    const start = async () => {
+      startCount += 1;
+      if (startCount === 2) cancelled = true;
+      // 第 1 项正常完成；第 2 项运行中被取消，引擎留断点返回 paused。
+      // Entry 1 completes; entry 2 is cancelled mid-run and the engine returns paused.
+      return startCount === 2 ? fakeOutcome("paused") : fakeOutcome("ok");
+    };
+    const results = await runQueue(three, shared, {
+      start,
+      isCancelled: () => cancelled,
+      onItem: (_i, item) => {
+        fired.push(item);
+      },
+    });
+    expect(startCount).toBe(2);
+    expect(results.map((r) => r.result)).toEqual(["done", "stopped", "not_started"]);
+    // 未开始的项不触发 onItem：只有第 1、2 项的开始与结束共四次回调。
+    // Never-started entries never fire onItem: only the two processed entries, start + end each.
+    expect(fired.map((item) => item.dir)).toEqual(["/p/a", "/p/a", "/p/b", "/p/b"]);
+    expect(fired[3].result).toBe("stopped");
+  });
+
+  it("records stopped even when the outcome is failed after cancellation (force-killed)", async () => {
+    let cancelled = false;
+    const start = async (dir: string) => {
+      if (dir === "/p/b") {
+        cancelled = true;
+        return fakeOutcome("failed", { forceKilled: true, stderrTail: "killed by watchdog" });
+      }
+      return fakeOutcome("ok");
+    };
+    const results = await runQueue(three, shared, { start, isCancelled: () => cancelled, onItem: () => {} });
+    expect(results.map((r) => r.result)).toEqual(["done", "stopped", "not_started"]);
+    expect(results[1].error).toBeUndefined();
+  });
+
+  it("marks everything not_started when cancelled before the first entry", async () => {
+    const start = async () => fakeOutcome("ok");
+    const items = [queueItem("/p/a", "process"), queueItem("/p/b", "skip", 0)];
+    const results = await runQueue(items, shared, { start, isCancelled: () => true, onItem: () => {} });
+    expect(results.map((r) => r.result)).toEqual(["not_started", "not_started"]);
+  });
+
+  it("marks a skip folder without calling start", async () => {
+    const started: string[] = [];
+    const start = async (dir: string) => {
+      started.push(dir);
+      return fakeOutcome("ok");
+    };
+    const items = [queueItem("/p/a", "process"), queueItem("/p/b", "skip", 0), queueItem("/p/c", "resume")];
+    const results = await runQueue(items, shared, { start, isCancelled: () => false, onItem: () => {} });
+    expect(started).toEqual(["/p/a", "/p/c"]);
+    expect(results.map((r) => r.result)).toEqual(["done", "skipped", "done"]);
+    expect(results[1].photos).toBe(0);
+  });
+
+  it("runs at most one start at a time", async () => {
+    let active = 0;
+    let maxActive = 0;
+    const start = async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      active -= 1;
+      return fakeOutcome("ok");
+    };
+    await runQueue(three, shared, { start, isCancelled: () => false, onItem: () => {} });
+    expect(maxActive).toBe(1);
+  });
+
+  it("passes resume / resetFirst options derived from each action", async () => {
+    const seen: SuperPickyRunOptions[] = [];
+    const start = async (_dir: string, options: SuperPickyRunOptions) => {
+      seen.push(options);
+      return fakeOutcome("ok");
+    };
+    const items = [
+      queueItem("/p/a", "process"),
+      queueItem("/p/b", "resume"),
+      queueItem("/p/c", "reprocess"),
+      queueItem("/p/d", "skip", 0),
+    ];
+    await runQueue(items, shared, { start, isCancelled: () => false, onItem: () => {} });
+    expect(seen.map((o) => o.resume)).toEqual([false, true, false]);
+    expect(seen.map((o) => o.resetFirst)).toEqual([undefined, undefined, true]);
+    for (const options of seen) {
+      expect(options.organize).toBe(true);
+      expect(options.autoIdentify).toBe(false);
+      expect(options.flight).toBeNull();
+    }
+  });
+
+  it("fires onItem at the start and the end of every processed folder", async () => {
+    const calls: Array<{ index: number; dir: string; result: SpFolderResult | undefined }> = [];
+    const onItem = (index: number, item: SpQueueItem) => {
+      calls.push({ index, dir: item.dir, result: item.result });
+    };
+    const items = [queueItem("/p/a", "process"), queueItem("/p/b", "skip", 0)];
+    await runQueue(items, shared, { start: async () => fakeOutcome("ok"), isCancelled: () => false, onItem });
+    expect(calls).toEqual([
+      { index: 0, dir: "/p/a", result: undefined },
+      { index: 0, dir: "/p/a", result: "done" },
+      { index: 1, dir: "/p/b", result: undefined },
+      { index: 1, dir: "/p/b", result: "skipped" },
+    ]);
+  });
+
+  it("returns new items without mutating the input", async () => {
+    const items = [queueItem("/p/a", "process")];
+    const results = await runQueue(items, shared, {
+      start: async () => fakeOutcome("ok"),
+      isCancelled: () => false,
+      onItem: () => {},
+    });
+    expect(results).not.toBe(items);
+    expect(results[0]).not.toBe(items[0]);
+    expect(items[0].result).toBeUndefined();
+    expect(results[0].result).toBe("done");
+  });
+});

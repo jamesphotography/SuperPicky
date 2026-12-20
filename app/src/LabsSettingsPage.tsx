@@ -1,0 +1,65 @@
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { superpickyProbe, type SuperPickyProbeStatus } from "./api";
+import { updateSettings, useSettings } from "./settings";
+import { getSuperPickyConfig } from "./superpickyRunner";
+import { Switch } from "./ui";
+
+/**
+ * 实验室设置页：集中管理默认关闭的实验功能开关，并探测内置引擎是否具备对应能力。
+ * Labs settings page: holds experimental feature toggles (off by default) and probes engine capabilities.
+ */
+export function LabsSettingsPage() {
+  const { t } = useTranslation();
+  const settings = useSettings();
+  const [probe, setProbe] = useState<SuperPickyProbeStatus | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void superpickyProbe(getSuperPickyConfig())
+      .then((res) => {
+        if (!cancelled) setProbe(res);
+      })
+      .catch(() => {
+        if (!cancelled) setProbe(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const reportUnsupported = probe?.status === "ready" && !probe.capabilities.includes("report");
+  const ebirdUnsupported = probe?.status === "ready" && !probe.capabilities.includes("export-ebird");
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="m-0 text-xs text-text-tertiary">{t("settings.labsIntro")}</p>
+
+      <div className="flex flex-col gap-3 rounded-md border border-border-color bg-bg-primary/40 p-3">
+        <div className="flex flex-col gap-1">
+          <Switch
+            checked={settings.labReportExport}
+            onChange={(v) => updateSettings({ labReportExport: v })}
+            label={t("settings.labReportExport")}
+          />
+          <span className="pl-9 text-xs text-text-tertiary">{t("settings.labReportExportDesc")}</span>
+          {reportUnsupported && (
+            <span className="pl-9 text-xs text-warning">{t("settings.labsEngineTooOld")}</span>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <Switch
+            checked={settings.labEbirdExport}
+            onChange={(v) => updateSettings({ labEbirdExport: v })}
+            label={t("settings.labEbirdExport")}
+          />
+          <span className="pl-9 text-xs text-text-tertiary">{t("settings.labEbirdExportDesc")}</span>
+          {ebirdUnsupported && (
+            <span className="pl-9 text-xs text-warning">{t("settings.labsEngineTooOld")}</span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

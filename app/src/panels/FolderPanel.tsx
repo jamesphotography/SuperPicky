@@ -48,8 +48,10 @@ import {
   folderTrash,
   listFolders,
   reveal,
+  superpickyFolderStatus,
   type CardInfo,
   type ConflictPolicy,
+  type ExportKind,
   type FolderConflictStrategy,
   type FolderCopyVerifyReport,
   type FolderKind,
@@ -72,6 +74,8 @@ import {
   within,
 } from "../drives";
 import { folderCacheState, requestFolderCache, useFolderCache } from "../folderCache";
+import { useSettings } from "../settings";
+import { isPathUnderRunningSuperPicky } from "../superpickyRunner";
 import {
   addFavorite,
   isFavorite,
@@ -139,6 +143,14 @@ interface Props {
   onDropPhotos?: (indices: number[], dest: string, mode: "move" | "copy") => void;
   onRunSuperPicky?: (path: string) => void;
   onRunAesthetics?: (path: string) => void;
+  /** 当前正在选片的文件夹（非空时禁用该目录及子目录的导出入口）。Currently culling folder (disables export entries under it). */
+  spRunningDir?: string | null;
+  /** 引擎是否支持导出报告（capabilities 含 "report"）。Whether the engine supports report export. */
+  canExportReport?: boolean;
+  /** 引擎是否支持导出 eBird 清单（capabilities 含 "export-ebird"）。Whether the engine supports eBird export. */
+  canExportEbird?: boolean;
+  /** 打开导出报告或 eBird 对话框。Open the report or eBird export dialog. */
+  onExport?: (kind: ExportKind, dir: string) => void;
   /** Optional widget docked at the very top (e.g. Lightroom-style Navigator). */
   topSlot?: React.ReactNode;
   /** Optional collapsible Collections section rendered right below the navigator. */
@@ -180,10 +192,15 @@ export function FolderPanel({
   onDropPhotos,
   onRunSuperPicky,
   onRunAesthetics,
+  spRunningDir = null,
+  canExportReport = false,
+  canExportEbird = false,
+  onExport,
   topSlot,
   collectionsSlot,
 }: Props) {
   const { t } = useTranslation();
+  const settings = useSettings();
   const [roots, setRoots] = useState<FolderNode[]>([]);
   const [children, setChildren] = useState<Map<string, FolderNode[]>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -200,6 +217,28 @@ export function FolderPanel({
     fromFav?: boolean;
     favIdx?: number;
   } | null>(null);
+  // 当前右键文件夹是否直接含 .superpicky/report.db（查询中为 false，不显示导出项）。
+  // Whether the context-menu folder directly holds .superpicky/report.db (false while probing).
+  const [ctxHasReportDb, setCtxHasReportDb] = useState(false);
+
+  const exportEnabled =
+    (settings.labReportExport && canExportReport) || (settings.labEbirdExport && canExportEbird);
+
+  useEffect(() => {
+    setCtxHasReportDb(false);
+    if (!ctx || !exportEnabled) return;
+    let stale = false;
+    void superpickyFolderStatus(ctx.path)
+      .then((st) => {
+        if (!stale) setCtxHasReportDb(st.hasReportDb);
+      })
+      .catch(() => {
+        if (!stale) setCtxHasReportDb(false);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [ctx, exportEnabled]);
   const [dialog, setDialog] = useState<FolderDialog | null>(null);
   const [inputVal, setInputVal] = useState("");
   const [opErr, setOpErr] = useState<string | null>(null);
@@ -1027,6 +1066,32 @@ export function FolderPanel({
               }}
             />
           )}
+          {onExport && ctxHasReportDb && settings.labReportExport && canExportReport && (
+            <MenuBtn
+              icon={FileText}
+              label={t("spRun.exportReport")}
+              disabled={isPathUnderRunningSuperPicky(ctx.path, spRunningDir)}
+              title={isPathUnderRunningSuperPicky(ctx.path, spRunningDir) ? t("export.exportBusy") : undefined}
+              onClick={() => {
+                const target = ctx.path;
+                setCtx(null);
+                onExport("report", target);
+              }}
+            />
+          )}
+          {onExport && ctxHasReportDb && settings.labEbirdExport && canExportEbird && (
+            <MenuBtn
+              icon={Download}
+              label={t("spRun.exportEbird")}
+              disabled={isPathUnderRunningSuperPicky(ctx.path, spRunningDir)}
+              title={isPathUnderRunningSuperPicky(ctx.path, spRunningDir) ? t("export.exportBusy") : undefined}
+              onClick={() => {
+                const target = ctx.path;
+                setCtx(null);
+                onExport("ebird", target);
+              }}
+            />
+          )}
           {onRunAesthetics && (
             <MenuBtn
               icon={Sparkles}
@@ -1425,17 +1490,20 @@ function MenuBtn({
   icon: Icon,
   label,
   disabled,
+  title,
   onClick,
 }: {
   icon: LucideIcon;
   label: string;
   disabled?: boolean;
+  title?: string;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       disabled={disabled}
+      title={title}
       onClick={onClick}
       className={clsx(
         "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors",

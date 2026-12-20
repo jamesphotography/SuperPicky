@@ -1,0 +1,322 @@
+import type { SuperPickyRunOutcome, SuperPickyRunOptions } from "./api";
+
+/**
+ * 多目录选片队列的纯逻辑模块（无 React 依赖）：路径规范化与重叠校验、
+ * 文件夹状态与动作推导、引擎运行选项组装、队列总进度计算，
+ * 以及依赖注入式的串行队列编排 runQueue。
+ *
+ * Pure logic for the multi-folder culling queue (no React): path
+ * canonicalisation and overlap checks, folder state / action mapping,
+ * engine run-option assembly, overall queue progress, and the
+ * dependency-injected sequential queue runner runQueue.
+ */
+
+/** 平台类型，决定路径比较是否忽略大小写。Platform kind, decides whether path comparison is case-insensitive. */
+export type SpPlatform = "windows" | "mac" | "linux";
+/** 文件夹状态：新 / 有断点可续跑 / 已选过。Folder state: fresh / resumable checkpoint / already processed. */
+export type SpFolderState = "fresh" | "resume" | "processed";
+/** 文件夹动作：正常处理 / 续跑 / 重置后重选 / 跳过。Folder action: process / resume / reprocess / skip. */
+export type SpFolderAction = "process" | "resume" | "reprocess" | "skip";
+/** 队列中单个文件夹的最终结果。Final result of one folder in the queue. */
+export type SpFolderResult = "done" | "skipped" | "failed" | "stopped" | "not_started";
+/** 加入文件夹被拒的原因：重复或与已有文件夹重叠。Why a folder was rejected: duplicate or overlapping an existing one. */
+export type SpRejectReason = { code: "duplicate" } | { code: "overlap"; with: string };
+
+/** 所有文件夹共用的选片选项（整理 / 识鸟 / 飞版）。Options shared by every folder (organize / auto-identify / flight). */
+export interface SpSharedOptions {
+  organize: boolean;
+  autoIdentify: boolean;
+  flight: boolean | null;
+}
+
+/** 判断规范化键是否为根目录（"/" 或 "C:/"），根目录不去末尾分隔符。True for root keys ("/" or "C:/"), which keep the trailing separator. */
+function isRootKey(key: string): boolean {
+  return key === "/" || /^[A-Za-z]:\/$/.test(key);
+}
+
+/**
+ * 把路径规范化为比较键：\ 与 / 统一成 /，去掉末尾的 /（根目录保留），
+ * Windows 与 macOS 文件系统默认不区分大小写，转小写。
+ *
+ * Canonicalise a path into a comparison key: unify "\" and "/" to "/",
+ * strip trailing slashes (roots keep theirs), lowercase on Windows/mac.
+ *
+ * @param path - 原始路径 / Raw path.
+ * @param platform - 平台，决定是否忽略大小写 / Platform, decides case sensitivity.
+ * @returns 规范化后的键 / The canonicalised key.
+ */
+export function folderKey(path: string, platform: SpPlatform): string {
+  let key = path.replace(/\\/g, "/");
+  if (!isRootKey(key)) {
+    while (key.length > 1 && key.endsWith("/")) key = key.slice(0, -1);
+  }
+  return platform === "linux" ? key : key.toLowerCase();
+}
+
+/**
+ * 判断两个文件夹是否相同或互为父子目录：按路径段比较，
+ * 兄弟前缀（"/p/ab" 与 "/p/a"）与不同盘符（"C:/x" 与 "D:/x"）都不算重叠。
+ *
+ * True when two folders are equal or one contains the other: compared by
+ * path segments; sibling prefixes ("/p/ab" vs "/p/a") and different Windows
+ * drives ("C:/x" vs "D:/x") never overlap.
+ *
+ * @param a - 第一个路径 / First path.
+ * @param b - 第二个路径 / Second path.
+ * @param platform - 平台 / Platform.
+ * @returns 是否重叠 / Whether the folders overlap.
+ */
+export function foldersOverlap(a: string, b: string, platform: SpPlatform): boolean {
+  const ka = folderKey(a, platform);
+  const kb = folderKey(b, platform);
+  if (ka === kb) return true;
+  const segsA = ka.split("/");
+  const segsB = kb.split("/");
+  const [shorter, longer] = segsA.length <= segsB.length ? [segsA, segsB] : [segsB, segsA];
+  if (shorter.length === longer.length) return false;
+  return shorter.every((seg, i) => longer[i] === seg);
+}
+
+/**
+ * 校验新文件夹能否加入列表：先查重复（规范化后相同），再查与已有文件夹的重叠；
+ * 都不中返回 null（可加入）。危险目录与无照片由引擎 plan 判断，不在这里复制。
+ *
+ * Check whether a folder may join the list: duplicates first (same
+ * canonical key), then overlaps with existing folders; null means accepted.
+ * Dangerous dirs and empty folders are the engine plan's job, not here.
+ *
+ * @param existing - 已有文件夹的原始路径列表 / Existing folders, as given.
+ * @param next - 待加入的原始路径 / The candidate raw path.
+ * @param platform - 平台 / Platform.
+ * @returns 被拒原因，可加入则为 null / The rejection reason, or null when accepted.
+ */
+export function validateNewFolder(
+  existing: string[],
+  next: string,
+  platform: SpPlatform,
+): SpRejectReason | null {
+  const nextKey = folderKey(next, platform);
+  for (const dir of existing) {
+    if (folderKey(dir, platform) === nextKey) return { code: "duplicate" };
+  }
+  for (const dir of existing) {
+    if (foldersOverlap(dir, next, platform)) return { code: "overlap", with: dir };
+  }
+  return null;
+}
+
+/**
+ * 由引擎的文件夹状态推导队列状态：有断点→续跑，否则有结果库→已选过，否则新。
+ *
+ * Derive the queue state from engine status: checkpoint → resume,
+ * otherwise report DB → processed, otherwise fresh.
+ *
+ * @param s - 引擎返回的状态（结果库 / 断点）/ Engine folder status (report DB / checkpoint).
+ * @returns 文件夹状态 / The folder state.
+ */
+export function folderState(s: { hasReportDb: boolean; hasCheckpoint: boolean }): SpFolderState {
+  if (s.hasCheckpoint) return "resume";
+  if (s.hasReportDb) return "processed";
+  return "fresh";
+}
+
+/**
+ * 状态加「已选过的也重新处理」开关决定动作：续跑；已选过默认跳过、勾选后重置重选；新文件夹正常处理。
+ *
+ * Map state plus the reprocess-all switch to an action: resume; processed
+ * skips by default and reprocesses when ticked; fresh always processes.
+ *
+ * @param state - 文件夹状态 / Folder state.
+ * @param reprocessAll - 是否对已选过的也重新处理 / Whether to reprocess already-processed folders.
+ * @returns 动作 / The action.
+ */
+export function folderAction(state: SpFolderState, reprocessAll: boolean): SpFolderAction {
+  if (state === "resume") return "resume";
+  if (state === "processed") return reprocessAll ? "reprocess" : "skip";
+  return "process";
+}
+
+/**
+ * 动作转成传给引擎的运行选项：skip 不调用引擎返回 null；
+ * 其余在共用选项（整理 / 识鸟 / 飞版）基础上设 resume 或 resetFirst。
+ *
+ * Turn an action into engine run options: skip returns null (never starts);
+ * the others merge the shared options with resume or resetFirst.
+ *
+ * @param action - 文件夹动作 / Folder action.
+ * @param shared - 共用选项 / Options shared by all folders.
+ * @returns 运行选项，skip 为 null / Run options, or null for skip.
+ */
+export function runOptionsFor(action: SpFolderAction, shared: SpSharedOptions): SuperPickyRunOptions | null {
+  switch (action) {
+    case "skip":
+      return null;
+    case "resume":
+      return { ...shared, resume: true };
+    case "reprocess":
+      return { ...shared, resume: false, resetFirst: true };
+    case "process":
+      return { ...shared, resume: false };
+  }
+}
+
+/**
+ * 队列总进度：已完成文件夹的照片数加当前文件夹的 done，除以照片总数，
+ * 结果夹在 0 到 1 之间；总数 ≤ 0 时返回 0。
+ *
+ * Overall queue progress: photos done in earlier folders plus the current
+ * folder's done, divided by the photo total, clamped to 0..1; total ≤ 0
+ * yields 0.
+ *
+ * @param doneBefore - 之前文件夹已完成并计入总数的照片数 / Photos finished in earlier folders.
+ * @param currentDone - 当前文件夹已处理张数 / Photos done in the current folder.
+ * @param total - 全部要处理的照片总数 / Total photos to process.
+ * @returns 0 到 1 之间的进度 / Progress in 0..1.
+ */
+export function overallProgress(doneBefore: number, currentDone: number, total: number): number {
+  if (total <= 0) return 0;
+  const ratio = (doneBefore + currentDone) / total;
+  return Math.min(1, Math.max(0, ratio));
+}
+
+/** 队列中的一项：目录、动作、照片数，以及运行后填上的结果 / 引擎回执 / 错误。One queue entry: folder, action, photo count, plus the result / engine outcome / error filled in after the run. */
+export interface SpQueueItem {
+  dir: string;
+  action: SpFolderAction;
+  /** 这个文件夹要处理的照片数（来自 plan 的 photos.total；skip 的填 0）。Photos this folder will process (plan's photos.total; 0 for skip). */
+  photos: number;
+  result?: SpFolderResult;
+  outcome?: SuperPickyRunOutcome;
+  error?: string;
+}
+
+/** runQueue 的依赖注入：启动引擎、查询取消、逐项回调。Dependency injection for runQueue: start the engine, query cancellation, per-item callback. */
+export interface SpQueueDeps {
+  /** 启动一次引擎选片（一次只调用一个）。Start one engine run (only one at a time). */
+  start: (dir: string, options: SuperPickyRunOptions) => Promise<SuperPickyRunOutcome>;
+  /** 用户是否已点取消。Whether the user has cancelled. */
+  isCancelled: () => boolean;
+  /** 某一项开始或结束时调用，参数是更新后的那一项；未开始的项不回调。Fired when an item starts or ends with the updated item; never-started items are not fired. */
+  onItem: (index: number, item: SpQueueItem) => void;
+}
+
+/**
+ * 取 stderr 尾巴的最后一行非空内容，作为失败原因。
+ *
+ * Take the last non-empty line of the stderr tail as the failure reason.
+ *
+ * @param tail - 引擎返回的 stderrTail / The outcome's stderrTail.
+ * @returns 最后一行非空文本，全空则为空串 / The last non-empty line, or "" when all blank.
+ */
+function lastLogLine(tail: string): string {
+  const lines = tail.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (line) return line;
+  }
+  return "";
+}
+
+/**
+ * 把 results 中 from 及之后的项统一记为 not_started。
+ *
+ * Mark every entry from `from` onwards as not_started.
+ *
+ * @param results - 已在复制后的队列数组 / The copied queue array being filled in.
+ * @param from - 起始下标（含）/ Index to start from (inclusive).
+ */
+function markNotStarted(results: SpQueueItem[], from: number): void {
+  for (let i = from; i < results.length; i++) {
+    results[i] = { ...results[i], result: "not_started" };
+  }
+}
+
+/**
+ * 串行运行队列：一次只有一个 start 在进行；进入每项前先查取消（已取消则本项
+ * 及之后全部记 not_started 并结束）；skip 不调引擎直接记 skipped；start 抛异常
+ * 记 failed 并停止整个队列；取消后当前项一律记 stopped（哪怕 outcome 是
+ * failed / 被强制结束），之后全部 not_started；其余按 outcome.status 记
+ * done / stopped / failed（failed 继续下一项）。每项开始时回调一次 onItem
+ * （无 result），结束时再回调一次（有 result）；返回新数组，不改传入的 items。
+ *
+ * Run the queue sequentially: only one start at a time; check cancellation
+ * before each entry (cancelled → this and all later entries not_started,
+ * stop); skip never calls start; a throwing start marks failed and stops
+ * the whole queue; after cancellation the current entry is always stopped
+ * (even a failed / force-killed outcome) and the rest not_started;
+ * otherwise map outcome.status to done / stopped / failed (failed continues
+ * to the next). onItem fires once at the start (no result) and once at the
+ * end (with result) of each processed entry; returns a new array and never
+ * mutates the input.
+ *
+ * @param items - 队列项（不会被修改）/ Queue entries (never mutated).
+ * @param shared - 共用选片选项 / Options shared by all folders.
+ * @param deps - start / isCancelled / onItem 依赖 / The injected dependencies.
+ * @returns 带结果的队列新数组 / A new array of entries with results.
+ */
+export async function runQueue(
+  items: SpQueueItem[],
+  shared: SpSharedOptions,
+  deps: SpQueueDeps,
+): Promise<SpQueueItem[]> {
+  const results: SpQueueItem[] = items.map((item) => ({ ...item }));
+
+  for (let i = 0; i < results.length; i++) {
+    // 进入每一项之前先查取消：已取消则本项及之后全部记未开始。
+    // Check cancellation before entering an entry: cancelled → this and all later entries are not started.
+    if (deps.isCancelled()) {
+      markNotStarted(results, i);
+      break;
+    }
+
+    const entry = results[i];
+
+    // skip：不调用引擎，直接记为已跳过。
+    // skip: never calls the engine, records skipped directly.
+    if (entry.action === "skip") {
+      deps.onItem(i, { ...entry });
+      results[i] = { ...entry, result: "skipped" };
+      deps.onItem(i, results[i]);
+      continue;
+    }
+
+    // 该项开始：回调一次（此时还没有 result）。
+    // The entry starts: fire onItem once (no result yet).
+    deps.onItem(i, { ...entry });
+
+    try {
+      const outcome = await deps.start(entry.dir, runOptionsFor(entry.action, shared)!);
+
+      // 用户取消过：当前项一律记「已停止」（强制结束时 outcome 可能是 failed），之后全部未开始。
+      // Cancelled: the current entry is always stopped (a force-killed outcome may read failed); the rest are not started.
+      if (deps.isCancelled()) {
+        results[i] = { ...entry, result: "stopped", outcome };
+        deps.onItem(i, results[i]);
+        markNotStarted(results, i + 1);
+        break;
+      }
+
+      if (outcome.status === "ok") {
+        results[i] = { ...entry, result: "done", outcome };
+      } else if (outcome.status === "paused") {
+        // 未取消但引擎暂停（留了断点）：记已停止，继续下一项。
+        // Not cancelled but the engine paused (checkpoint kept): stopped, continue with the next entry.
+        results[i] = { ...entry, result: "stopped", outcome };
+      } else {
+        // 单个文件夹失败：记失败与 stderr 最后一行，继续下一项。
+        // A single folder failed: record it with the last stderr line and continue.
+        results[i] = { ...entry, result: "failed", outcome, error: lastLogLine(outcome.stderrTail) };
+      }
+      deps.onItem(i, results[i]);
+    } catch (e) {
+      // 引擎起不来：本项记失败，后面的必然也失败——全部记未开始并结束队列。
+      // The engine cannot start: this entry fails, the rest would fail too → not_started, queue stops.
+      results[i] = { ...entry, result: "failed", error: String(e) };
+      deps.onItem(i, results[i]);
+      markNotStarted(results, i + 1);
+      break;
+    }
+  }
+
+  return results;
+}
