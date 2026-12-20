@@ -94,12 +94,34 @@ def test_format_filter_is_reported(tmp_path: Path) -> None:
 
 
 def test_empty_top_level_is_blocked_and_counts_subfolders(tmp_path: Path) -> None:
-    _touch(tmp_path / "day1", "a.NEF")
     _touch(tmp_path / "day2", "b.NEF")
+    _touch(tmp_path / "day1", "a.NEF")
+    _touch(tmp_path / "empty_dir", "notes.txt")
+    _touch(tmp_path / "nested_only" / "deep", "c.NEF")
     plan = _plan(tmp_path)
     assert plan["blocked"]["code"] == "no_photos"
     assert plan["blocked"]["message"]
-    assert plan["subfolders_with_photos"] == 2
+    assert plan["subfolders_with_photos"] == 3
+    assert plan["subfolders"] == [
+        os.path.abspath(str(tmp_path / "day1")),
+        os.path.abspath(str(tmp_path / "day2")),
+    ]
+    assert plan["subfolders_truncated"] is False
+
+
+def test_subfolders_truncation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import core.process_plan as pp
+
+    monkeypatch.setattr(pp, "MAX_PLAN_SUBFOLDERS", 2)
+    _touch(tmp_path / "d1", "a.JPG")
+    _touch(tmp_path / "d2", "b.JPG")
+    _touch(tmp_path / "d3", "c.JPG")
+    plan = _plan(tmp_path)
+    assert plan["subfolders"] == [
+        os.path.abspath(str(tmp_path / "d1")),
+        os.path.abspath(str(tmp_path / "d2")),
+    ]
+    assert plan["subfolders_truncated"] is True
 
 
 def test_dangerous_root_is_blocked() -> None:
@@ -107,6 +129,8 @@ def test_dangerous_root_is_blocked() -> None:
     plan = _plan(Path(protected))
     assert plan["blocked"]["code"] == "dangerous_dir"
     assert plan["blocked"]["message"]
+    assert plan["subfolders"] == []
+    assert plan["subfolders_truncated"] is False
 
 
 def test_organize_off_moves_nothing(tmp_path: Path) -> None:
