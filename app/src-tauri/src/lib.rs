@@ -1561,6 +1561,29 @@ fn birdid_cleanup_paste(app: tauri::AppHandle, state: State<'_, Arc<BirdIdState>
     }
 }
 
+/// Saves a dropped file (HTML5 drag-and-drop fallback when `dragDropEnabled` is false)
+/// into `<cache>/birdid-paste/` and returns its path.
+#[tauri::command]
+async fn birdid_save_dropped_file(
+    app: tauri::AppHandle,
+    name: String,
+    bytes: Vec<u8>,
+    state: State<'_, Arc<BirdIdState>>,
+) -> Result<String, String> {
+    let dir = birdid_paste_dir(&app);
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = birdid_media::save_dropped_bytes(&dir, &name, &bytes)?;
+        let prev = state.last_temp.lock().unwrap().replace(path.clone());
+        if let Some(old) = prev {
+            birdid_media::remove_paste_file(&dir, &old);
+        }
+        Ok(path.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Registers an existing image/RAW file for `preview://localhost/adhoc-<token>-<size>` display.
 #[tauri::command]
 fn birdid_preview_token(path: String, previews: State<'_, Arc<Previews>>) -> Result<u64, String> {
@@ -2205,6 +2228,7 @@ pub fn run() {
             birdid_paste_image,
             birdid_screenshot,
             birdid_cleanup_paste,
+            birdid_save_dropped_file,
             birdid_preview_token,
             superpicky_species_search,
             superpicky_species_info,

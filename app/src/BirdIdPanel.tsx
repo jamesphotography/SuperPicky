@@ -20,6 +20,7 @@ import {
   birdidCleanupPaste,
   birdidPasteImage,
   birdidPreviewToken,
+  birdidSaveDroppedFile,
   birdidScreenshot,
   superpickyConfigGet,
   superpickyCountries,
@@ -511,6 +512,33 @@ export function BirdIdPanel({
           <div className="flex flex-col gap-2">
             <div
               ref={previewBoxRef}
+              onDragOver={(e) => {
+                if (e.dataTransfer.types.includes("Files")) {
+                  e.preventDefault();
+                  setDragging(true);
+                }
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                const files = Array.from(e.dataTransfer.files);
+                if (files.length === 0) return;
+                const match = files.find((f) => isBirdIdImagePath(f.name));
+                if (!match) {
+                  setHint(t("birdid.unsupportedDrop"));
+                  return;
+                }
+                void match
+                  .arrayBuffer()
+                  .then((buf) => birdidSaveDroppedFile(match.name, new Uint8Array(buf)))
+                  .then((savedPath) => {
+                    setImagePath(savedPath);
+                    setResult(null);
+                    setHint(null);
+                  })
+                  .catch((err) => setError(String(err)));
+              }}
               className={`relative flex h-72 w-full items-center justify-center overflow-hidden rounded-md border bg-bg-primary/80 transition-colors ${
                 dragging ? "border-select bg-select/10" : "border-border-color"
               }`}

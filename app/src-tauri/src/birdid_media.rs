@@ -74,6 +74,29 @@ pub fn save_rgba_as_png(dir: &Path, width: u32, height: u32, rgba: &[u8]) -> Res
     Ok(target)
 }
 
+const MAX_DROPPED_BYTES: usize = 128 * 1024 * 1024;
+
+/// Saves a dropped image/RAW file's raw bytes into `dir` with its sanitized extension.
+pub fn save_dropped_bytes(dir: &Path, file_name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    if bytes.is_empty() {
+        return Err("Dropped file is empty".into());
+    }
+    if bytes.len() > MAX_DROPPED_BYTES {
+        return Err("Dropped file exceeds 128 MB limit".into());
+    }
+    let ext = Path::new(file_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect::<String>())
+        .filter(|e| !e.is_empty())
+        .unwrap_or_else(|| "jpg".into())
+        .to_ascii_lowercase();
+    fs::create_dir_all(dir).map_err(|e| format!("Failed to create paste cache dir: {e}"))?;
+    let target = dir.join(format!("drop-{}.{}", timestamp_ms(), ext));
+    fs::write(&target, bytes).map_err(|e| format!("Failed to write dropped file: {e}"))?;
+    Ok(target)
+}
+
 /// Captures a screenshot via the OS tool:
 /// - macOS: `screencapture -i -x <dir>/<ts>.png` (returns `Ok(None)` if user cancels).
 /// - Windows: launches `explorer.exe ms-screenclip:` and returns `Ok(None)` immediately.

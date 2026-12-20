@@ -825,6 +825,8 @@ export const superpickyIdentify = (
 export const birdidPasteImage = () => invoke<string | null>("birdid_paste_image");
 export const birdidScreenshot = () => invoke<string | null>("birdid_screenshot");
 export const birdidCleanupPaste = () => invoke<void>("birdid_cleanup_paste");
+export const birdidSaveDroppedFile = (name: string, bytes: Uint8Array) =>
+  invoke<string>("birdid_save_dropped_file", { name, bytes: Array.from(bytes) });
 export const birdidPreviewToken = (path: string) =>
   invoke<number>("birdid_preview_token", { path });
 
