@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bookmark, BookmarkCheck, BookmarkMinus, CheckSquare, ChevronRight, Columns2, Copy, FolderInput, FolderOpen, ImageDown, Layers, PanelsLeftRight, Pencil, RotateCcw, RotateCw, Send, Tag, Trash2, XCircle } from "lucide-react";
+import { Bird, Bookmark, BookmarkCheck, BookmarkMinus, CheckSquare, ChevronRight, Columns2, Copy, FolderInput, FolderOpen, ImageDown, Layers, PanelsLeftRight, Pencil, RotateCcw, RotateCw, Send, Tag, Trash2, XCircle } from "lucide-react";
 import clsx from "clsx";
 import { existingDirs, reveal, type Editor } from "./api";
 import { ContextMenu, Kbd, ICON } from "./ui";
@@ -99,6 +99,9 @@ export function SendContextMenu({
   onCopy,
   onTrash,
   onStitch,
+  onIdentify,
+  identifyDisabled = false,
+  identifyTooltip,
   burstStack,
   collectionMenu,
   onClose,
@@ -123,6 +126,10 @@ export function SendContextMenu({
   onTrash?: () => void;
   /** Set when the selection can be stitched into a panorama. */
   onStitch?: () => void;
+  /** Open the BirdID panel for the active photo. */
+  onIdentify?: () => void;
+  identifyDisabled?: boolean;
+  identifyTooltip?: string;
   /** Set when the right-clicked photo belongs to an active burst stack. */
   burstStack?: {
     count: number;
@@ -396,6 +403,30 @@ export function SendContextMenu({
         >
           <PanelsLeftRight size={ICON.sm} className="text-text-secondary" />
           <span>{t("pano.menuItem")}</span>
+        </button>
+      )}
+      {onIdentify && (
+        <button
+          type="button"
+          disabled={identifyDisabled}
+          title={identifyDisabled ? identifyTooltip : undefined}
+          onClick={() => {
+            if (identifyDisabled) return;
+            onClose();
+            onIdentify();
+          }}
+          className={clsx(
+            "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm",
+            identifyDisabled
+              ? "cursor-not-allowed text-text-tertiary opacity-50"
+              : "text-text-primary hover:bg-bg-tertiary",
+          )}
+        >
+          <span className="flex items-center gap-2">
+            <Bird size={ICON.sm} className={identifyDisabled ? "text-text-tertiary" : "text-text-secondary"} />
+            <span>{t("menu.birdid")}</span>
+          </span>
+          <Kbd>{`${MOD}⇧I`}</Kbd>
         </button>
       )}
       {onRotate && (

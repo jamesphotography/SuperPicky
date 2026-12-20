@@ -1,7 +1,7 @@
 {
   "version": "5.0.0-rc1",
   "api": 1,
-  "source": "SuperPicky sp5 c7286f3e",
+  "source": "SuperPicky feat/birdid-panel",
   "required_capabilities": [
     "process",
     "resume",
@@ -19,6 +19,8 @@
     "doctor",
     "regions-system-country",
     "report",
-    "export-ebird"
+    "export-ebird",
+    "identify-json",
+    "species-search"
   ]
 }

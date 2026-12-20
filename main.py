@@ -139,7 +139,7 @@ def _run_cli_if_requested() -> None:
     import superpicky_cli
 
     code = superpicky_cli.main(sys.argv[2:])
-    if "--jsonl" in sys.argv[2:] or ("version" in sys.argv[2:] and "--json" in sys.argv[2:]):
+    if "--jsonl" in sys.argv[2:] or "--json" in sys.argv[2:]:
         # 防止 atexit 钩子在进程退出阶段向 JSON/JSONL 的 stdout 写入非 JSON 日志。
         # Keep stdout redirected to stderr during interpreter shutdown so atexit logs cannot pollute JSON stdout.
         sys.stdout = sys.stderr

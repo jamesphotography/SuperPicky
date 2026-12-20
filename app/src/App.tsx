@@ -38,8 +38,10 @@ import {
   reveal,
   rotateEntries,
   sendCancel,
+  setBirdidMenuEnabled,
   setFileMenuEnabled,
   setMenuLabels,
+  setSpeciesLookupMenuEnabled,
   superpickyCancel,
   superpickyReset,
   superpickyForgetMissing,
@@ -48,7 +50,6 @@ import {
   superpickySetRating,
   superpickySetSpecies,
   searchSpeciesRef,
-  superpickyProbe,
   superpickyStart,
   thumbStats,
   type AestheticsEvent,
@@ -116,6 +117,8 @@ import { MoveCopyDialog, PermanentDeletePhotosDialog, TrashPhotosConfirm } from 
 import { replacePathPrefix } from "./favorites";
 import { invalidateFocus } from "./focus";
 import { SuperPickyDialog, applySuperPickyEvent, type SuperPickyRunState } from "./SuperPickyDialog";
+import { BirdIdPanel } from "./BirdIdPanel";
+import { BirdNameLookup } from "./BirdNameLookup";
 import { EbirdExportDialog, ReportExportDialog } from "./ExportDialogs";
 import { PanoramaDialog } from "./PanoramaDialog";
 import { ExifEditorDialog } from "./ExifEditorDialog";
@@ -126,6 +129,7 @@ import { EMPTY_META_FILTER, isMetaFilterActive, matchesMetaFilter, type Metadata
 import { canStitch } from "./pano";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "./AestheticsDialog";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
+import { useEngineCapabilities } from "./useEngineCapabilities";
 import { appendLog } from "./spRunLog";
 import { runQueue, type SpQueueItem, type SpSharedOptions } from "./spQueue";
 import { IS_MAC } from "./platform";
@@ -366,8 +370,13 @@ export default function App() {
   const [spRun, setSpRun] = useState<SuperPickyRunState | null>(null);
   /** 报告 / eBird 导出对话框状态。Report / eBird export dialog state. */
   const [spExportDialog, setSpExportDialog] = useState<{ kind: ExportKind; dir: string } | null>(null);
-  /** 内置选片引擎声明的能力列表（用于判断是否显示导出入口）。Engine capabilities from superpickyProbe (gates export entries). */
-  const [spCapabilities, setSpCapabilities] = useState<string[]>([]);
+  /** 单张识鸟面板状态。Single-photo BirdID dialog state. */
+  const [birdIdDialog, setBirdIdDialog] = useState<{ initialImage: string | null } | null>(null);
+  /** 鸟名查询对话框状态。Bird-name lookup dialog state. */
+  const [speciesLookupDialog, setSpeciesLookupDialog] = useState<{
+    initialQuery: string | null;
+    initialKey: string | null;
+  } | null>(null);
   const spRunRef = useRef<SuperPickyRunState | null>(null);
   spRunRef.current = spRun;
   /** 多目录队列的取消标志：点取消后置 true，runQueue 据此停止后续文件夹。Cancellation flag for the multi-folder queue: set on cancel so runQueue stops the remaining folders. */
@@ -1509,23 +1518,21 @@ export default function App() {
   }, []);
 
   const labExportEnabled = settings.labReportExport || settings.labEbirdExport;
-  useEffect(() => {
-    if (spCapabilities.length > 0) return;
-    let cancelled = false;
-    void superpickyProbe(getSuperPickyConfig())
-      .then((res) => {
-        if (!cancelled) setSpCapabilities(res.status === "ready" ? res.capabilities : []);
-      })
-      .catch(() => {
-        if (!cancelled) setSpCapabilities([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [labExportEnabled, spCapabilities.length]);
+  const labCaps = useEngineCapabilities(labExportEnabled);
+  const engineCaps = useEngineCapabilities(true);
 
-  const canExportReport = spCapabilities.includes("report");
-  const canExportEbird = spCapabilities.includes("export-ebird");
+  const canExportReport = labCaps.has("report");
+  const canExportEbird = labCaps.has("export-ebird");
+  const canIdentify = engineCaps.has("identify-json");
+  const canLookupSpecies = engineCaps.has("species-search");
+
+  useEffect(() => {
+    void setBirdidMenuEnabled(canIdentify).catch(() => {});
+  }, [canIdentify]);
+
+  useEffect(() => {
+    void setSpeciesLookupMenuEnabled(canLookupSpecies).catch(() => {});
+  }, [canLookupSpecies]);
 
   const openSuperPickyFor = useCallback((dir: string) => {
     if (spRunRef.current?.running) {
@@ -1905,6 +1912,8 @@ export default function App() {
       batchRename: t("menu.batchRename"),
       editMetadata: t("menu.editMetadata"),
       metadataFilter: t("menu.metadataFilter"),
+      birdid: t("menu.birdid"),
+      speciesLookup: t("menu.speciesLookup"),
       moveTo: t("fileops.moveTo"),
       copyTo: t("fileops.copyTo"),
       moveToTrash: t("fileops.moveToTrash"),
@@ -1948,6 +1957,8 @@ export default function App() {
     move: () => {},
     copy: () => {},
     trash: () => {},
+    birdid: () => {},
+    speciesLookup: () => {},
   });
   menuHandlersRef.current = {
     open: () => void pick(),
@@ -1990,10 +2001,28 @@ export default function App() {
       const idxs = targets(sel);
       if (folder && idxs.length > 0) setFileOpDialog({ kind: "trash", indices: idxs });
     },
+    birdid: () => {
+      if (!canIdentify) return;
+      const entry = selected !== null && folder ? folder.entries[selected] : null;
+      const activePath = entry && folder ? fullPathOfEntry(folder.root, entry.rel) : null;
+      setBirdIdDialog({ initialImage: activePath });
+    },
+    speciesLookup: () => {
+      if (!canLookupSpecies) return;
+      setSpeciesLookupDialog({ initialQuery: null, initialKey: null });
+    },
   };
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     void listen<string>("menu-action", ({ payload }) => {
+      if (payload === "birdid") {
+        menuHandlersRef.current.birdid();
+        return;
+      }
+      if (payload === "species-lookup") {
+        menuHandlersRef.current.speciesLookup();
+        return;
+      }
       if (statsOpenRef.current && payload !== "open-folder" && payload !== "ingest") return;
       if (payload === "open-folder") menuHandlersRef.current.open();
       else if (payload === "ingest") menuHandlersRef.current.ingest();
@@ -3248,10 +3277,34 @@ export default function App() {
                 ? () => setPanoDialog({ generation: folder.generation, indices: idxs, autoPreview: false })
                 : undefined
             }
+            onIdentify={
+              activePath && sendable.length > 0
+                ? () => setBirdIdDialog({ initialImage: activePath })
+                : undefined
+            }
+            identifyDisabled={!canIdentify}
+            identifyTooltip={t("birdid.engineUnsupported")}
             onClose={() => setCtxMenu(null)}
           />
         );
       })()}
+      {birdIdDialog && (
+        <BirdIdPanel
+          initialImage={birdIdDialog.initialImage}
+          canLookupSpecies={canLookupSpecies}
+          onLookupSpecies={(query) =>
+            setSpeciesLookupDialog({ initialQuery: query, initialKey: query })
+          }
+          onClose={() => setBirdIdDialog(null)}
+        />
+      )}
+      {speciesLookupDialog && (
+        <BirdNameLookup
+          initialQuery={speciesLookupDialog.initialQuery}
+          initialKey={speciesLookupDialog.initialKey}
+          onClose={() => setSpeciesLookupDialog(null)}
+        />
+      )}
       {panoDialog && (
         <PanoramaDialog
           generation={panoDialog.generation}

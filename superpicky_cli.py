@@ -162,7 +162,8 @@ def cmd_version(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
                              "set-species", "merge-species", "reidentify",
                              "forget-missing", "lang", "config", "regions", "plan",
                              "log-events", "doctor", "regions-system-country",
-                             "report", "export-ebird"],
+                             "report", "export-ebird", "identify-json",
+                             "species-search"],
         }
         target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         target.flush()
@@ -554,14 +555,38 @@ def cmd_info(args):
     return 0
 
 
-def cmd_identify(args):
+def cmd_identify(args, *, out: Optional[Any] = None):
     """识别鸟类。
 
     委托给 birdid_cli 的共享实现（identify_single / display_result / write_exif），
     与 `birdid_cli identify` 完全同一套逻辑（支持 ebird/country/region），
     不再维护本地的简化版（已合并，消除分叉）。
+    --json 时标准输出仅输出一行 JSON，其余日志走 stderr。
     """
     import birdid_cli
+
+    if getattr(args, "json", False):
+        from tools.jsonl_events import ensure_cli_stdio
+
+        target = out if out is not None else ensure_cli_stdio()
+        saved_stdout = sys.stdout
+        if sys.stdout is not sys.stderr:
+            sys.stdout = sys.stderr
+        try:
+            result = birdid_cli.identify_single(args, args.image)
+            if not result.get("success"):
+                err_msg = result.get("error") or t("cli.identify_fail", error="Unknown")
+                print(str(err_msg).splitlines()[-1], file=sys.stderr)
+                return 1
+            payload = birdid_cli.format_identify_json(args.image, result, top_k=args.top)
+        except Exception as exc:  # noqa: BLE001
+            print(t("cli.identify_fail", error=str(exc)), file=sys.stderr)
+            return 1
+        finally:
+            sys.stdout = saved_stdout
+        target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+        target.flush()
+        return 0
 
     print_banner()
     print(t("cli.identify_title"))
@@ -582,6 +607,50 @@ def cmd_identify(args):
 
     print()
     return 0 if success else 1
+
+
+def cmd_species(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
+    """
+    鸟名查询子命令：`species search <query> --json [--limit 30]` 与 `species info <key> --json`。
+    --json 时 stdout 仅输出一行 JSON，日志一律走 stderr。
+
+    Species lookup subcommands (`species search` and `species info`).
+    With `--json`, stdout carries a single JSON line and logs go to stderr.
+    """
+    from core.species_lookup import search_species_json, species_info_json
+    from tools.jsonl_events import ensure_cli_stdio
+
+    action = getattr(args, "species_action", None)
+    use_json = bool(getattr(args, "json", False))
+    target = out if out is not None else ensure_cli_stdio()
+
+    if action == "search":
+        payload = search_species_json(args.query, limit=getattr(args, "limit", 30))
+        if use_json:
+            target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+            target.flush()
+            return 0
+        for item in payload["results"]:
+            name = item["cn_name"] or item["en_name"] or item["scientific_name"] or ""
+            print(f"{name}\t{item['en_name'] or ''}\t{item['scientific_name'] or ''}")
+        return 0
+
+    if action == "info":
+        payload = species_info_json(args.key)
+        if payload is None:
+            print(f"Species not found: {args.key}", file=sys.stderr)
+            return 1
+        if use_json:
+            target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+            target.flush()
+            return 0
+        print(f"{payload['cn_name'] or ''} / {payload['en_name'] or ''} ({payload['scientific_name'] or ''})")
+        if payload["intro"]:
+            print(payload["intro"])
+        return 0
+
+    print("Unknown species action", file=sys.stderr)
+    return 1
 
 
 def cmd_batch(args):
@@ -904,7 +973,7 @@ def _apply_cli_language(lang_raw: Optional[str], argv: List[str],
 def main(argv: Optional[List[str]] = None) -> int:
     """主入口 / Main CLI entrypoint."""
     lang_raw, raw_argv = split_global_lang(list(sys.argv[1:] if argv is None else argv))
-    machine_output = "--jsonl" in raw_argv or ("version" in raw_argv and "--json" in raw_argv)
+    machine_output = "--jsonl" in raw_argv or "--json" in raw_argv
     real_stdout = None
     if machine_output:
         from tools.jsonl_events import ensure_cli_stdio
@@ -1031,6 +1100,17 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
     p_doctor.add_argument('--jsonl', action='store_true',
                           help='Output JSON Lines events to stdout (logs go to stderr)')
 
+    # ===== 鸟名查询 / Species lookup（core/species_lookup.py）=====
+    p_species = subparsers.add_parser('species', help='Search bird species names and details')
+    sp_sub = p_species.add_subparsers(dest='species_action')
+    p_sp_search = sp_sub.add_parser('search', help='Search bird species by name, pinyin or code')
+    p_sp_search.add_argument('query', help='Search query')
+    p_sp_search.add_argument('--limit', type=int, default=30, help='Maximum number of results')
+    p_sp_search.add_argument('--json', action='store_true', help='Output single-line JSON to stdout')
+    p_sp_info = sp_sub.add_parser('info', help='Get details for one species by key (scientific name)')
+    p_sp_info.add_argument('key', help='Species key (scientific name)')
+    p_sp_info.add_argument('--json', action='store_true', help='Output single-line JSON to stdout')
+
     # 解析参数
     args = parser.parse_args(raw_argv)
 
@@ -1051,6 +1131,9 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
 
     if args.command == 'doctor':
         return cmd_doctor(args, out=real_stdout)
+
+    if args.command == 'species':
+        return cmd_species(args, out=real_stdout)
 
     # video 可接收文件或目录，由视频命令验证 / Let video validate its file or folder.
     if args.command == 'video':
@@ -1091,7 +1174,7 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
     elif args.command == 'burst':
         return cmd_burst(args)
     elif args.command == 'identify':
-        return cmd_identify(args)
+        return cmd_identify(args, out=real_stdout)
     elif args.command == 'batch':
         return cmd_batch(args)
     elif args.command == 'batch-reset':
@@ -1112,6 +1195,6 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
 
 if __name__ == '__main__':
     _code = main()
-    if "--jsonl" in sys.argv[1:] or ("version" in sys.argv[1:] and "--json" in sys.argv[1:]):
+    if "--jsonl" in sys.argv[1:] or "--json" in sys.argv[1:]:
         sys.stdout = sys.stderr
     sys.exit(_code)

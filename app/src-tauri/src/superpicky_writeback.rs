@@ -178,12 +178,12 @@ fn tail(text: &str, lines: usize) -> String {
     all[all.len().saturating_sub(lines)..].join("\n")
 }
 
-/// Runs one SuperPicky CLI command to completion (or `timeout`), returning stdout and stderr.
-pub(crate) fn run_cli(
+/// Runs one SuperPicky CLI command to completion (or `timeout`), returning exit code, stdout and stderr.
+pub(crate) fn run_cli_with_status(
     cfg: &SuperPickyConfig,
     args: &[OsString],
     timeout: Duration,
-) -> Result<(String, String), String> {
+) -> Result<(Option<i32>, String, String), String> {
     let mut cmd = crate::superpicky_run::engine_command(cfg);
     cmd.args(args)
         .stdin(Stdio::null())
@@ -209,9 +209,9 @@ pub(crate) fn run_cli(
         s
     });
     let start = Instant::now();
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(st)) => break st,
             Ok(None) => {
                 if start.elapsed() >= timeout {
                     let _ = child.kill();
@@ -225,11 +225,21 @@ pub(crate) fn run_cli(
             }
             Err(e) => return Err(format!("failed waiting for the culling engine: {e}")),
         }
-    }
+    };
     Ok((
+        status.code(),
         out_handle.join().unwrap_or_default(),
         err_handle.join().unwrap_or_default(),
     ))
+}
+
+/// Runs one SuperPicky CLI command to completion (or `timeout`), returning stdout and stderr.
+pub(crate) fn run_cli(
+    cfg: &SuperPickyConfig,
+    args: &[OsString],
+    timeout: Duration,
+) -> Result<(String, String), String> {
+    run_cli_with_status(cfg, args, timeout).map(|(_, out, err)| (out, err))
 }
 
 /// A species to write: any of the names may be empty, but not all of them

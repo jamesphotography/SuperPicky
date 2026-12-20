@@ -59,7 +59,7 @@ def main() -> int:
     if argv and argv[0] == "--cli":
         argv = argv[1:]
     code = superpicky_cli.main(argv)
-    if "--jsonl" in argv or ("version" in argv and "--json" in argv):
+    if "--jsonl" in argv or "--json" in argv:
         sys.stdout = sys.stderr
     return int(code or 0)
 

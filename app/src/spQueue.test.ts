@@ -5,6 +5,7 @@ import {
   folderKey,
   folderState,
   foldersOverlap,
+  mergeFolders,
   overallProgress,
   runOptionsFor,
   runQueue,
@@ -52,6 +53,14 @@ describe("foldersOverlap", () => {
 
   it("never matches across different Windows drives", () => {
     expect(foldersOverlap("C:\\x", "D:\\x", "windows")).toBe(false);
+    expect(foldersOverlap("C:\\", "D:\\x", "windows")).toBe(false);
+  });
+
+  it("treats root folders as overlapping any descendant", () => {
+    expect(foldersOverlap("/", "/p/a", "linux")).toBe(true);
+    expect(foldersOverlap("/p/a", "/", "mac")).toBe(true);
+    expect(foldersOverlap("C:/", "C:/Photos/Day1", "windows")).toBe(true);
+    expect(foldersOverlap("c:\\photos", "C:\\", "windows")).toBe(true);
   });
 });
 
@@ -73,6 +82,40 @@ describe("validateNewFolder", () => {
 
   it("accepts a new folder", () => {
     expect(validateNewFolder(["/p/a"], "/p/b", "linux")).toBeNull();
+  });
+});
+
+describe("mergeFolders", () => {
+  it("preserves order and deduplicates incoming folders", () => {
+    const res = mergeFolders(["/p/a"], ["/p/b", "/p/a/", "/p/c", "/p/b"], "linux");
+    expect(res.next).toEqual(["/p/a", "/p/b", "/p/c"]);
+    expect(res.accepted).toEqual(["/p/b", "/p/c"]);
+    expect(res.rejected).toEqual([{ code: "duplicate" }, { code: "duplicate" }]);
+  });
+
+  it("replaces an empty parent folder with its subfolders in order", () => {
+    const res = mergeFolders(
+      ["/trip"],
+      ["/trip/day1", "/trip/day2", "/trip/day1/sub"],
+      "linux",
+      "/trip",
+    );
+    expect(res.next).toEqual(["/trip/day1", "/trip/day2"]);
+    expect(res.accepted).toEqual(["/trip/day1", "/trip/day2"]);
+    expect(res.rejected).toEqual([{ code: "overlap", with: "/trip/day1" }]);
+  });
+
+  it("turns a single subfolder replacement into a single-folder list", () => {
+    const res = mergeFolders(["/trip"], ["/trip/only"], "mac", "/trip");
+    expect(res.next).toEqual(["/trip/only"]);
+    expect(res.accepted).toEqual(["/trip/only"]);
+    expect(res.rejected).toEqual([]);
+  });
+
+  it("keeps existing list if nothing is accepted when removing a parent", () => {
+    const res = mergeFolders(["/trip"], [], "linux", "/trip");
+    expect(res.next).toEqual(["/trip"]);
+    expect(res.accepted).toEqual([]);
   });
 });
 

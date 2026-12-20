@@ -268,9 +268,11 @@ def catalog_pinyin_search(query: str, lang: Optional[str] = None) -> PinyinSearc
         return PinyinSearch("", (), "", ())
     q = query or ""
     q_lower = q.lower()
+    q_nospace = q_lower.replace(" ", "")
     where = (" OR pinyin_name LIKE ? OR abbreviation LIKE ?"
-             " OR LOWER(pinyin_name) LIKE ? OR LOWER(abbreviation) LIKE ?")
-    where_params = (f"%{q}%", f"%{q}%", f"%{q_lower}%", f"%{q_lower}%")
+             " OR LOWER(pinyin_name) LIKE ? OR LOWER(abbreviation) LIKE ?"
+             " OR REPLACE(LOWER(pinyin_name), ' ', '') LIKE ?")
+    where_params = (f"%{q}%", f"%{q}%", f"%{q_lower}%", f"%{q_lower}%", f"%{q_nospace}%")
     rank = " WHEN abbreviation = ? THEN 3 WHEN LOWER(abbreviation) = ? THEN 4"
     return PinyinSearch(where, where_params, rank, (q, q_lower))
 

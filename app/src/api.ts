@@ -362,6 +362,8 @@ export interface MenuLabels {
   batchRename: string;
   editMetadata: string;
   metadataFilter: string;
+  birdid?: string;
+  speciesLookup?: string;
   moveTo: string;
   copyTo: string;
   moveToTrash: string;
@@ -387,6 +389,10 @@ export interface MenuLabels {
 
 export const setFileMenuEnabled = (hasSelection: boolean) =>
   invoke<void>("set_file_menu_enabled", { hasSelection });
+export const setBirdidMenuEnabled = (enabled: boolean) =>
+  invoke<void>("set_birdid_menu_enabled", { enabled });
+export const setSpeciesLookupMenuEnabled = (enabled: boolean) =>
+  invoke<void>("set_species_lookup_menu_enabled", { enabled });
 export const setMenuLabels = (labels: MenuLabels) =>
   invoke<void>("set_menu_labels", { labels });
 export const folderCreate = (parent: string, name: string) =>
@@ -710,6 +716,10 @@ export interface SuperPickyPlan {
   blocked: { code: "dangerous_dir" | "no_photos" | string; message: string } | null;
   photos: { total: number; byFormat: Record<string, number>; filteredOut: number };
   subfoldersWithPhotos: number;
+  /** Direct subfolders with top-level photos (sorted by name, abs paths; empty on older engines). */
+  subfolders?: string[];
+  /** True when `subfolders` was truncated to the engine's cap (200). */
+  subfoldersTruncated?: boolean;
   removable: boolean;
   resumeAvailable: boolean;
   processed: { existing: number; new: number } | null;
@@ -733,6 +743,8 @@ export function toSuperPickyPlan(raw: Record<string, unknown>): SuperPickyPlan {
       filteredOut: num(photos.filtered_out),
     },
     subfoldersWithPhotos: num(raw.subfolders_with_photos),
+    subfolders: Array.isArray(raw.subfolders) ? raw.subfolders.map(String) : [],
+    subfoldersTruncated: raw.subfolders_truncated === true,
     removable: raw.removable === true,
     resumeAvailable: raw.resume_available === true,
     processed: (raw.processed as SuperPickyPlan["processed"]) ?? null,
@@ -752,6 +764,124 @@ export const superpickyPlan = async (
   const raw = await invoke<Record<string, unknown> | null>("superpicky_plan", { dir, options, config: config ?? null });
   return raw ? toSuperPickyPlan(raw) : null;
 };
+
+/** Options for single-image `identify --json`. */
+export interface IdentifyOptions {
+  top?: number;
+  useYolo: boolean;
+  useGps: boolean;
+  useEbird: boolean;
+  country?: string | null;
+  region?: string | null;
+}
+
+export interface IdentifyCandidate {
+  cn_name: string | null;
+  en_name: string | null;
+  scientific_name: string | null;
+  confidence: number;
+  ebird_code: string | null;
+  class_id: number | null;
+  pinyin: string | null;
+  rarity_tier: "common" | "occasional" | "uncommon" | "rare" | "legendary" | string | null;
+  iucn: string | null;
+  china_protection: string | null;
+}
+
+export interface IdentifyGps {
+  lat: number;
+  lon: number;
+  country_code: string | null;
+  subnational_code: string | null;
+}
+
+export interface IdentifyGeoFilter {
+  enabled: boolean;
+  tier: string | null;
+  region_code: string | null;
+  species_count: number | null;
+}
+
+export interface IdentifyResult {
+  image: string;
+  results: IdentifyCandidate[];
+  bbox: [number, number, number, number] | null;
+  image_size: [number, number] | null;
+  gps: IdentifyGps | null;
+  geo_filter: IdentifyGeoFilter | null;
+}
+
+export const superpickyIdentify = (
+  image: string,
+  options: IdentifyOptions,
+  config?: SuperPickyConfig | null,
+) =>
+  invoke<IdentifyResult | null>("superpicky_identify", {
+    image,
+    options,
+    config: config ?? null,
+  });
+
+export const birdidPasteImage = () => invoke<string | null>("birdid_paste_image");
+export const birdidScreenshot = () => invoke<string | null>("birdid_screenshot");
+export const birdidCleanupPaste = () => invoke<void>("birdid_cleanup_paste");
+export const birdidSaveDroppedFile = (name: string, bytes: Uint8Array) =>
+  invoke<string>("birdid_save_dropped_file", { name, bytes: Array.from(bytes) });
+export const birdidPreviewToken = (path: string) =>
+  invoke<number>("birdid_preview_token", { path });
+
+export const adhocPreviewUrl = (token: number, size = 1600) =>
+  convertFileSrc(`adhoc-${token}-${size}`, "preview");
+
+export interface SpeciesSearchItem {
+  key: string;
+  cn_name: string | null;
+  en_name: string | null;
+  scientific_name: string | null;
+  ebird_code: string | null;
+  pinyin: string | null;
+  match: "cn" | "en" | "sci" | "pinyin" | "ebird" | "4letter" | string;
+}
+
+export interface SpeciesSearchResult {
+  query: string;
+  results: SpeciesSearchItem[];
+}
+
+export interface SpeciesInfo {
+  key: string;
+  cn_name: string | null;
+  en_name: string | null;
+  scientific_name: string | null;
+  family: string | null;
+  order: string | null;
+  rarity_tier: "common" | "occasional" | "uncommon" | "rare" | "legendary" | string | null;
+  iucn: string | null;
+  intro: string | null;
+  china_protection: string | null;
+  pinyin: string | null;
+  ebird_code: string | null;
+}
+
+export const superpickySpeciesSearch = (
+  query: string,
+  limit = 30,
+  config?: SuperPickyConfig | null,
+) =>
+  invoke<SpeciesSearchResult>("superpicky_species_search", {
+    query,
+    limit,
+    config: config ?? null,
+  });
+
+export const superpickySpeciesInfo = (
+  key: string,
+  config?: SuperPickyConfig | null,
+) =>
+  invoke<SpeciesInfo>("superpicky_species_info", {
+    key,
+    config: config ?? null,
+  });
 
 /** A condition on another field's value (`equals` one value or `in` a list). */
 export interface EngineFieldCondition {

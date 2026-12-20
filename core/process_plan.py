@@ -28,6 +28,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 Translator = Callable[..., str]
 
+# plan 返回的直接子文件夹列表上限 / Max direct subfolders returned by build_plan
+MAX_PLAN_SUBFOLDERS = 200
+
 
 # ---------------------------------------------------------------------------
 # 从主窗口搬来的几段逻辑 / Pieces moved out of the main window
@@ -258,7 +261,8 @@ def build_plan(directory: str, settings: Any, *, organize: bool, cfg: Any,
     plan: Dict[str, Any] = {
         "dir": directory, "blocked": None,
         "photos": {"total": 0, "by_format": {}, "filtered_out": 0},
-        "subfolders_with_photos": 0, "removable": False, "resume_available": False,
+        "subfolders_with_photos": 0, "subfolders": [], "subfolders_truncated": False,
+        "removable": False, "resume_available": False,
         "processed": None, "moves_files": False, "folders": [], "settings": {}, "notes": [],
     }
 
@@ -278,6 +282,14 @@ def build_plan(directory: str, settings: Any, *, organize: bool, cfg: Any,
         except Exception:
             subs = []
         plan["subfolders_with_photos"] = len(subs)
+        # 直接子文件夹中顶层有照片的那些（按名称排序，绝对路径，最多 MAX_PLAN_SUBFOLDERS 个）
+        # Direct subfolders whose top level has photos (sorted by name, abs paths, capped)
+        direct_subs = sorted(
+            (os.path.abspath(d.path) for d in subs if d.depth == 1 and d.photo_count > 0),
+            key=lambda p: os.path.basename(p).casefold(),
+        )
+        plan["subfolders"] = direct_subs[:MAX_PLAN_SUBFOLDERS]
+        plan["subfolders_truncated"] = len(direct_subs) > MAX_PLAN_SUBFOLDERS
         message = t("cli.plan_no_photos_root", directory=directory)
         if subs:
             message += "\n" + t("cli.plan_subfolders_hint", count=len(subs))

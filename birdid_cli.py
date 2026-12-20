@@ -12,9 +12,11 @@ Usage:
 """
 
 import argparse
+import json
 import sys
 import os
 from pathlib import Path
+from typing import Any, Dict, List, Optional
 
 # 确保模块路径正确
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -70,6 +72,117 @@ def identify_single(args, image_path: str) -> dict:
         region_code=args.region,
         top_k=args.top
     )
+
+
+_RARITY_TIER_KEYS = ("common", "occasional", "uncommon", "rare", "legendary")
+
+
+def format_identify_json(
+    image_path: str,
+    result: Dict[str, Any],
+    top_k: int = 5,
+    lang: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    将 identify_bird 的结果字典转换为 `identify --json` 固定契约的字典。
+
+    参数:
+        image_path (str): 图片路径
+        result (Dict[str, Any]): identify_bird 返回值
+        top_k (int): 最多返回候选条数
+        lang (Optional[str]): 界面语言（默认取当前 i18n.current_lang）
+
+    返回:
+        Dict[str, Any]: 含 image / results / bbox / image_size / gps / geo_filter 的字典
+
+    Format identify_bird() output into the fixed `identify --json` contract.
+    """
+    from core import china_protection
+    from core.rarity_tier import gbif_score_to_tier, get_score_override
+    from tools.i18n import get_i18n
+    from tools.pinyin_names import pinyin_for
+    from tools.zh_convert import species_cn
+
+    current_lang = lang if lang is not None else get_i18n().current_lang
+    is_zh_cn = current_lang == "zh_CN"
+
+    raw_results = list(result.get("results") or [])
+    raw_results.sort(key=lambda item: float(item.get("confidence", 0.0)), reverse=True)
+    if top_k > 0:
+        raw_results = raw_results[:top_k]
+
+    items: List[Dict[str, Any]] = []
+    for r in raw_results:
+        cn_raw = r.get("cn_name") or None
+        en_name = r.get("en_name") or None
+        scientific_name = r.get("scientific_name") or None
+        cn_name = species_cn(cn_raw, lang=current_lang) if cn_raw else None
+
+        override = get_score_override(scientific_name)
+        score = override if override is not None else r.get("gbif_rarity_100")
+        tier_idx = gbif_score_to_tier(score)
+        rarity_tier = _RARITY_TIER_KEYS[tier_idx] if tier_idx is not None else None
+
+        pinyin = (pinyin_for(cn_raw) or None) if (is_zh_cn and cn_raw) else None
+        prot_level = china_protection.get_level(scientific_name, cn_raw, en_name)
+        protection_label = china_protection.label(prot_level, current_lang)
+
+        class_id_raw = r.get("class_id")
+        items.append(
+            {
+                "cn_name": cn_name,
+                "en_name": en_name,
+                "scientific_name": scientific_name,
+                "confidence": round(float(r.get("confidence", 0.0)), 1),
+                "ebird_code": r.get("ebird_code") or None,
+                "class_id": int(class_id_raw) if class_id_raw is not None else None,
+                "pinyin": pinyin,
+                "rarity_tier": rarity_tier,
+                "iucn": r.get("iucn_category") or None,
+                "china_protection": protection_label,
+            }
+        )
+
+    bbox_raw = result.get("yolo_bbox")
+    bbox = [int(v) for v in bbox_raw] if isinstance(bbox_raw, (list, tuple)) and len(bbox_raw) == 4 else None
+
+    size_raw = result.get("image_size")
+    image_size = [int(v) for v in size_raw] if isinstance(size_raw, (list, tuple)) and len(size_raw) == 2 else None
+
+    gps_info = result.get("gps_info")
+    gps = (
+        {
+            "lat": round(float(gps_info["latitude"]), 6),
+            "lon": round(float(gps_info["longitude"]), 6),
+            "country_code": gps_info.get("country_code") or None,
+            "subnational_code": gps_info.get("subnational_code") or None,
+        }
+        if isinstance(gps_info, dict)
+        and gps_info.get("latitude") is not None
+        and gps_info.get("longitude") is not None
+        else None
+    )
+
+    geo_info = result.get("geo_info")
+    geo_filter = (
+        {
+            "enabled": bool(geo_info.get("enabled", False)),
+            "tier": geo_info.get("tier") or None,
+            "region_code": geo_info.get("region_code") or None,
+            "species_count": geo_info.get("species_count"),
+        }
+        if isinstance(geo_info, dict)
+        else None
+    )
+
+    return {
+        "image": os.path.abspath(image_path),
+        "results": items,
+        "bbox": bbox,
+        "image_size": image_size,
+        "gps": gps,
+        "geo_filter": geo_filter,
+    }
 
 
 def display_result(result: dict, verbose: bool = True):
@@ -634,6 +747,8 @@ def add_identify_arguments(parser, multi: bool = True):
                         help=t("cli.bid_help_write_exif"))
     parser.add_argument('--threshold', type=float, default=70.0,
                         help=t("cli.bid_help_exif_threshold"))
+    parser.add_argument('--json', action='store_true',
+                        help='Output a single-line JSON result to stdout (logs go to stderr)')
     if multi:
         parser.add_argument('--batch', '-b', action='store_true',
                             help=t("cli.bid_help_batch"))

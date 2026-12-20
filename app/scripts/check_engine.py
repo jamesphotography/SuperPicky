@@ -194,6 +194,50 @@ def check_utf8_regions(engine: Path) -> None:
     print("[ok] regions 中文 UTF-8 / Chinese UTF-8", flush=True)
 
 
+def check_species(engine: Path) -> None:
+    """检查鸟名查询命令 `species search / info --json` / Smoke-check `species search / info --json`."""
+    res = run_engine(engine, ["--lang", "zh_CN", "species", "search", "鸡尾", "--json", "--limit", "5"], 120)
+    lines = json_lines(res.stdout, "species search")
+    if res.returncode != 0 or not lines:
+        raise SystemExit(f"species search 失败 / failed ({res.returncode}): {res.stderr[-2000:]!r}")
+    payload = lines[-1]
+    scis = [r.get("scientific_name") for r in (payload.get("results") or [])]
+    if "Nymphicus hollandicus" not in scis:
+        raise SystemExit(f"species search 未命中鸡尾鹦鹉 / missing Cockatiel: {scis!r}")
+
+    info_res = run_engine(engine, ["--lang", "zh_CN", "species", "info", "Grus japonensis", "--json"], 120)
+    info_lines = json_lines(info_res.stdout, "species info")
+    if info_res.returncode != 0 or not info_lines:
+        raise SystemExit(f"species info 失败 / failed ({info_res.returncode}): {info_res.stderr[-2000:]!r}")
+    info = info_lines[-1]
+    if info.get("china_protection") != "国家一级" or not info.get("pinyin"):
+        raise SystemExit(f"species info 字段异常 / unexpected info payload: {info!r}")
+    print("[ok] species search / info", flush=True)
+
+
+def check_identify(engine: Path, photo: Path) -> None:
+    """检查单张识鸟 `identify --json`（只用临时副本）/ Smoke-check `identify --json` on a temp copy."""
+    work = Path(tempfile.mkdtemp(prefix="sp_engine_id_"))
+    try:
+        copy = work / photo.name
+        shutil.copy2(photo, copy)
+        res = run_engine(engine, ["--lang", "zh_CN", "identify", str(copy), "--json", "--top", "3"], 300)
+        lines = json_lines(res.stdout, "identify")
+        if res.returncode != 0 or not lines:
+            raise SystemExit(f"identify 失败 / failed ({res.returncode}): {res.stderr[-2000:]!r}")
+        payload = lines[-1]
+        results = payload.get("results") or []
+        if not results or not results[0].get("scientific_name"):
+            raise SystemExit(f"identify 未返回候选 / no candidates: {payload!r}")
+        bbox = payload.get("bbox")
+        size = payload.get("image_size")
+        if not (isinstance(bbox, list) and len(bbox) == 4 and isinstance(size, list) and len(size) == 2):
+            raise SystemExit(f"identify bbox/image_size 异常 / invalid bbox or image_size: {payload!r}")
+        print(f"[ok] identify ({results[0].get('scientific_name')}, bbox={bbox})", flush=True)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def check_process(engine: Path, photo: Path) -> None:
     """处理一张鸟照并得到评星 / Cull one bird photo and get a rating."""
     work = Path(tempfile.mkdtemp(prefix="sp_engine_check_"))
@@ -237,7 +281,9 @@ def main() -> None:
     check_version(engine)
     check_doctor(engine, args.deep)
     check_utf8_regions(engine)
+    check_species(engine)
     if args.photo:
+        check_identify(engine, args.photo.resolve())
         check_process(engine, args.photo.resolve())
     print("[done] 引擎检查通过 / engine check passed", flush=True)
 

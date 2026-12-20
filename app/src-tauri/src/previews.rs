@@ -10,8 +10,9 @@
 //! current one and its prefetch neighbours); a queued job for anything else
 //! is answered with 503 and dropped.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use lru::LruCache;
@@ -73,7 +74,13 @@ pub struct Previews {
     /// Responders per key, for queued and running jobs.
     pending: Mutex<HashMap<Key, Vec<UriSchemeResponder>>>,
     cache: Mutex<Cache>,
+    /// Whitelisted ad-hoc image paths (e.g. BirdID panel dropped/pasted/screenshot files),
+    /// keyed by an opaque token so `preview://` never accepts arbitrary paths from the URL.
+    adhoc: Mutex<(HashMap<u64, PathBuf>, VecDeque<u64>)>,
+    adhoc_seq: AtomicU64,
 }
+
+const MAX_ADHOC_TOKENS: usize = 32;
 
 impl Previews {
     pub fn new(thumbs: Arc<Thumbs>) -> Arc<Self> {
@@ -86,6 +93,8 @@ impl Previews {
             raw_ready: Condvar::new(),
             pending: Mutex::new(HashMap::new()),
             cache: Mutex::new(Cache { lru: LruCache::unbounded(), bytes: 0 }),
+            adhoc: Mutex::new((HashMap::new(), VecDeque::new())),
+            adhoc_seq: AtomicU64::new(1),
         });
         for i in 0..WORKERS {
             let w = Arc::clone(&me);
@@ -135,10 +144,36 @@ impl Previews {
         }
     }
 
+    /// Registers an ad-hoc file path (for the BirdID panel) and returns an opaque token.
+    pub fn register_adhoc(&self, path: PathBuf) -> u64 {
+        let id = self.adhoc_seq.fetch_add(1, Ordering::Relaxed);
+        let mut guard = self.adhoc.lock().unwrap();
+        guard.0.insert(id, path);
+        guard.1.push_back(id);
+        while guard.1.len() > MAX_ADHOC_TOKENS {
+            if let Some(old) = guard.1.pop_front() {
+                guard.0.remove(&old);
+            }
+        }
+        id
+    }
+
     /// Protocol entry point. Must not block: answers from cache or queues.
     pub fn handle(&self, req: Request<Vec<u8>>, responder: UriSchemeResponder) {
         self.thumbs.note_activity();
-        let Some(key) = parse_key(req.uri().path()) else {
+        let req_path = req.uri().path();
+        if let Some((id, size)) = parse_adhoc_key(req_path) {
+            let path = self.adhoc.lock().unwrap().0.get(&id).cloned();
+            let Some(path) = path else {
+                responder.respond(status(StatusCode::NOT_FOUND));
+                return;
+            };
+            std::thread::spawn(move || {
+                responder.respond(serve_adhoc(&path, size));
+            });
+            return;
+        }
+        let Some(key) = parse_key(req_path) else {
             responder.respond(status(StatusCode::BAD_REQUEST));
             return;
         };
@@ -429,6 +464,63 @@ fn extract_embedded(raw: &bv_preview::RawFile, size: u32, orientation: u16) -> O
     bv_preview::thumb::make_preview_oriented(&bytes, target, QUALITY, orientation)
         .ok()
         .map(|t| t.jpeg)
+}
+
+/// `/adhoc-<id>-<size>` → (id, size) for whitelisted BirdID panel files.
+fn parse_adhoc_key(path: &str) -> Option<(u64, u32)> {
+    let rest = path.trim_start_matches('/').strip_prefix("adhoc-")?;
+    let mut it = rest.splitn(2, '-');
+    let id = it.next()?.parse().ok()?;
+    let s: u32 = it.next()?.parse().ok()?;
+    (s <= MAX_SIZE).then_some((id, s))
+}
+
+fn direct_image_mime(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
+/// Renders one whitelisted ad-hoc image (PNG/WebP/GIF directly, JPEG/RAW via embedded preview or RAW decode).
+fn serve_adhoc(path: &Path, size: u32) -> Response<Vec<u8>> {
+    if let Some(mime) = direct_image_mime(path) {
+        return match std::fs::read(path) {
+            Ok(bytes) => Response::builder()
+                .header(header::CONTENT_TYPE, mime)
+                .header(header::CACHE_CONTROL, "no-store")
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .body(bytes)
+                .unwrap(),
+            Err(_) => no_preview(),
+        };
+    }
+    match make_fast(path, size, None) {
+        FastResult::Ready(bytes) => jpeg(bytes),
+        FastResult::NeedsRawDecode { orientation } => {
+            match bv_preview::raw_decode::decode_raw_to_jpeg(path, QUALITY, orientation) {
+                Ok(decoded) => {
+                    let bytes = if size == 0 {
+                        decoded
+                    } else {
+                        bv_preview::thumb::make_preview_oriented(&decoded, size, QUALITY, 1)
+                            .map(|t| t.jpeg)
+                            .unwrap_or(decoded)
+                    };
+                    jpeg(bytes)
+                }
+                Err(_) => match make_embedded(path, size, orientation) {
+                    Some(bytes) => jpeg(bytes),
+                    None => no_preview(),
+                },
+            }
+        }
+        FastResult::VideoSvg(bytes) => svg(bytes),
+        FastResult::Fail(_) => no_preview(),
+    }
 }
 
 /// `/<generation>-<index>-<size>` → key.
