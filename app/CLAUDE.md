@@ -1,11 +1,15 @@
-# Birdsville
+# SuperPicky 5.0 外壳 / Shell (`app/`)
 
-> 本目录是 SuperPicky 5.0 的外壳，产品名是 SuperPicky，旧文中的 Birdsville 指的是这份代码的前身。
+本目录是 SuperPicky 5.0 的桌面外壳（Rust + Tauri 2 + React）。产品名、包标识（`com.jamesphotography.superpicky`）、安装包都是 SuperPicky；
+「Birdsville」是这份代码并库前（2026-12-18）的名字，旧文档、crate 名（`bv-preview`、`bv-xmp`）、环境变量（`BV_*`）和部分注释里仍保留，不必为改名去动它们。
+仓库根目录的 Python 代码是**内置选片引擎**（无界面 sidecar，`engine_main.py` + `SuperPicky_engine.spec`），由外壳以子进程调用；根目录 `CLAUDE.md` 的规则同样适用。
 
-Fast cross-platform RAW browser ("speed picking") for bird/wildlife photographers.
-SuperPicky (separate Python project) plugs in later as the bird-selection engine.
-Full design: `docs/Design.md` (Chinese). Read it before architectural changes.
-**Current status and next steps: `docs/PROGRESS.md` — read it first in a new session, update it at the end.**
+This directory is the SuperPicky 5.0 desktop shell. "Birdsville" is its pre-merge name (kept in old docs, crate names and `BV_*` env vars).
+The Python code at the repo root is the embedded culling engine, run by the shell as a subprocess; the root `CLAUDE.md` rules apply here too.
+
+- 设计 / Design：`docs/Design.md`（中文，架构改动前先读）。进度 / Progress：`docs/PROGRESS.md`。
+- 引擎接口 / Engine interface：根目录 `docs/plans/2026-12-18-engine-interface.md`；内置引擎开发与验证：`docs/embedded-engine.md`。
+- 分工 / Workflow：功能代码一般由 Antigravity 按 Claude 写的开发文档（`docs/plans/`）在单独分支实现，交付说明写 `docs/DELIVERY-<日期>-<主题>.md`；Claude 审核、重建引擎、签名公证、CI 与发布。
 
 ## Layout
 
@@ -16,7 +20,7 @@ Full design: `docs/Design.md` (Chinese). Read it before architectural changes.
   - `cr3.rs` Canon ISO-BMFF (+ `CMT1/2/4` EXIF) · `raf.rs` Fujifilm (EXIF from the embedded JPEG) · `thumb.rs` turbojpeg scaled decode → resize → encode
 - `crates/bv-xmp/` — culling marks in XMP: read, merge into an existing packet keeping
   everything else, JPEG APP1 embed. Test files: `samples/xmp-test/` (copies only).
-- `src-tauri/` — Tauri 2 app crate `birdsville` (workspace member).
+- `src-tauri/` — Tauri 2 app crate `superpicky` (lib `superpicky_lib`, workspace member).
   - `scanner.rs` folder listing (no file opens) · `marks.rs` XMP load/save · `thumbs.rs` `thumb://` protocol, LIFO worker pool, visible-range cancel, memory LRU, disk cache for slow drives (<500 MB/s) · `capture.rs` EXIF capture times for time sort (fast drives read on open, slow drives cached in `capture.sqlite`, filled when thumbnails idle) · `diskcache.rs` shared SQLite-indexed JPEG disk cache (LRU cap, age purge, per-folder counts for the tree's green/amber marks; grid + bird crops) · `video.rs` video poster (1 s in) + 12-frame skim strip (`thumb://…-strip`) · `video_mac.rs` AVFoundation frames · `video_ffmpeg.rs` ffmpeg fallback (demuxer pinned by extension, file protocol only)
   - `drives.rs` drive read-speed tests for the folder tree (uncached reads, SSDs at startup, other drives only when used)
   - `staging.rs` local staging batches (manifest, chunked copy with `sync_all` + mtime, output classify, `_bv` write-back, discard) · `fileops.rs` atomic File Bundle move/copy/trash (`NsFileManager`)/delete & folder ops · `ingest.rs` camera card detection, 6-category scan & dual-card/dest JPG pairing, date-layout planning with dedupe & `-2` collision suffixes, single-read dual-backup copy with `xxh3` read-back verify & `diskutil eject` · `editors.rs` macOS `.app` defaults & `open -a` · `focus.rs` persistent `exiftool -stay_open` AF focus point parser (6 brands, LRU cache) · `superpicky.rs` read-only `.superpicky/report.db` SQLite loader (WAL immutable fallback, ancestor & child DB merge)
@@ -27,6 +31,9 @@ Full design: `docs/Design.md` (Chinese). Read it before architectural changes.
   - `Loupe.tsx` single view + reusable `Viewer`/`useZoom` · `Compare.tsx` · `Filmstrip.tsx` · `ShortcutBar.tsx` (per-view shortcuts — update when keys change) · `Welcome.tsx` + `recent.ts` default page / recent folders
   - `stats/` 鸟类统计 page: `StatsPage.tsx` (tabs), `NewSpeciesTab.tsx` 新鸟种 cards (✓是 / 改为 / 不算) + `SpeciesPicker.tsx` + `PhotoLightbox.tsx`; `SpeciesDetail` lists records, `Overview`/`LifeList`/`TimeStats`/`RegionStats`/`SpeciesDetail`, `statsApi.ts` typed commands
   - `sendto.ts` + `SendMenu.tsx` + `EditorsSettings.tsx` + `Batches.tsx` send-to-editor & staging batches UI · `ingest.ts` + `IngestDialog.tsx` card ingest UI & preferences
+- 选片引擎接线 / Engine wiring：`src-tauri/src/superpicky_run.rs`（`process --jsonl` 选片、取消、重置、`report` / `export-ebird` 导出；一次只允许一个选片）· `superpicky_engine.rs`（一次性查询：`--plan`、`config`、`regions`、`doctor`，按能力判断）· `superpicky_writeback.rs`（改星 / 改种 / 合并 / 重新识别 / 删除后清记录写回）· `superpicky.rs`（只读 `report.db`）
+  - 前端 / Front end：`SuperPickyDialog.tsx`（选片对话框，含多目录列表）· `spQueue.ts`（多目录队列纯逻辑 + `runQueue`）· `SuperPickyRunPanels.tsx` · `EngineSettingsPage.tsx`（按 `config get` 渲染选片设置）· `LabsSettingsPage.tsx` + `ExportDialogs.tsx`（实验室：报告 / eBird 导出）· `superpickyRunner.ts`（运行中文件夹锁定标记）
+  - 内置引擎 / Embedded engine：`engine.lock.json`（版本、api、`required_capabilities`）· `scripts/check_engine.py`（锁文件校验 + doctor + 处理一张鸟照）· `scripts/embed-engine.sh`（mac：ditto 放进 `.app` 后重签）· `scripts/sign_notarize_mac.py`（签名公证）
 - `samples/raw-pixls/` — CC0 RAW samples from raw.pixls.us, gitignored. Re-download if missing.
 
 ## Commands
@@ -45,8 +52,8 @@ cargo build --release
 ```bash
 pnpm install
 pnpm tauri dev                  # dev app
-pnpm tauri build --no-bundle    # release binary: target/release/birdsville
-BV_OPEN=DIR [BV_RECURSIVE=1] [BV_BENCH=1] [BV_LOUPE=fit|full] [BV_COMPARE=1] [BV_PANO=1|preview] [BV_UI_SIZE=standard|large|xlarge] [BV_THEME=dark|grey] [BV_PANELS=noleft|noright|none|focus] ./target/release/birdsville   # auto-open; BV_BENCH prints timings to stderr
+pnpm tauri build --no-bundle    # release binary: target/release/superpicky
+BV_OPEN=DIR [BV_RECURSIVE=1] [BV_BENCH=1] [BV_LOUPE=fit|full] [BV_COMPARE=1] [BV_PANO=1|preview] [BV_UI_SIZE=standard|large|xlarge] [BV_THEME=dark|grey] [BV_PANELS=noleft|noright|none|focus] ./target/release/superpicky   # auto-open; BV_BENCH prints timings to stderr
 ```
 
 Native deps: `brew install jpeg-turbo` (turbojpeg crate uses pkg-config).
@@ -61,3 +68,15 @@ Edition 2024: `gen` is a reserved keyword — use `generation`.
 - Never decode RAW sensor data when an embedded JPEG is big enough (design §4).
 - Images reach the WebView via custom protocols (`thumb://`, `preview://`), never base64 over IPC.
 - Parsers must treat files as untrusted: bound every loop/allocation, never panic on bad input.
+
+## 引擎与发布规则 / Engine and release rules
+
+- **引擎能力变了就要重建内置引擎并更新 `engine.lock.json`**（由 Claude 做）：外壳新用到的引擎命令先加进根目录 `superpicky_cli.py` 的 `version --json` 能力列表；锁文件不跟着改，CI 打包校验必然失败或漏检。外壳对较旧引擎要按能力隐藏入口，不报错。
+  When the shell needs a new engine command, add it to the engine's capability list; Claude rebuilds the engine and updates `engine.lock.json`. Hide entry points when a capability is missing.
+- 引擎命令一律逐个 `.arg()` 传参，不拼字符串、不经 shell（文件夹名、地点名都是用户输入）。所有引擎命令都经 `engine_command(cfg)` 建，带同一个 `--lang`。
+- 正式版忽略 `SUPERPICKY_ENGINE` / `SUPERPICKY_ENGINE_ARGS`，只用包内引擎；调试版可用它们指向源码引擎（`python3` + `<仓库>/main.py --cli`）。
+- 本机跑 `check_engine.py --deep` 用干净的 `HOME`：用户真实设置的格式过滤可能不含 JPEG，测试样张会被跳过（0 张）。
+- mac 发布构建必须 `TURBOJPEG_SOURCE=vendor TURBOJPEG_STATIC=1 pnpm tauri build --bundles app --features vendor-turbojpeg`：动态链接 Homebrew 的 libturbojpeg 在签名版（hardened runtime）启动即崩。公证前先启动签名版冒烟。
+- 实验室页（设置窗口 `labs`）放默认关闭的功能，开关存外壳 `settings.ts` 的 `lab*` 字段，**不读** 4.x 的 `lab_*`。功能进出实验室由用户决定。
+- 测试不得写死 Unix 路径：Windows 也跑 `cargo test`（根目录 `.github/workflows/app-ci.yml`）。
+- 发布：推 `v5.*` tag 触发 `release-app.yml`（校验四处版本 → mac / Windows 打包 → Release 草稿，人工确认后公开）；只想打包验证推 `app-v*` tag。

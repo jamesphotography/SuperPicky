@@ -4,9 +4,12 @@
 
 - **A new, much faster photo browser**: SuperPicky 5.0 replaces the old window. Folders of thousands of RAW files open straight away from the camera's own previews; grid, single view and side-by-side compare; stars, pick / reject and colour labels are saved to XMP so Lightroom reads them
 - **Culling runs inside the browser**: the "SuperPicky cull" button runs the same AI engine on the folder. Species, focus, head sharpness, aesthetics and burst groups then appear as filters and sorts, bursts are stacked, and changing a rating or species is written back to SuperPicky's results
+- **Cull several folders in one go**: in the culling window, **Add folders…** puts more folders in the list; they are culled one after another. A folder that was stopped midway continues where it left off, a folder already culled is skipped unless you tick **Reprocess processed folders**, and at the end each folder has its own result line
+- **Labs**: **Settings → Labs** can turn on two features for culled folders: an HTML report (species, star counts and photo previews) and an eBird checklist (CSV, saved only on your computer; photo coordinates are left out unless you choose to add them)
 - **New tools**: card import with two backup copies and a read-back check; send to your editor; quick export; a bird statistics page (life list by year and region); panorama stitching on Mac (needs Hugin)
 - **The new AI engine from 4.7**: all models run on ONNX Runtime instead of PyTorch, with the same ratings and species. Windows uses almost any graphics card through DirectML; Mac uses the Apple GPU through CoreML (the first cull after installing takes about 30–40 seconds longer while macOS prepares the models)
 - **Your settings are kept**: 5.0 reads the settings of your current SuperPicky. On Mac it replaces 4.x
+- **Not in this release candidate**: the Bird ID panel (drop or paste any photo to identify it) and the bird-name lookup — both return before 5.0 final
 - **Not in 5.0**: the old 4.x window (its results browser, crop workspace and video processing), the Lightroom plug-in, and Intel Macs — Intel Macs stay on the 4.6 series
 - **Windows**: the installer is not code-signed yet; if SmartScreen warns, choose "More info → Run anyway"
 - **System requirements**: Mac with Apple silicon on **macOS 14 Sonoma or newer**; Windows 10/11 64-bit
@@ -19,9 +22,12 @@
 
 - **全新的看图浏览器，快得多**：SuperPicky 5.0 取代了原来的窗口。几千张 RAW 的文件夹直接用相机内嵌预览打开，不用等；网格、单张、并排对比；星级、留用 / 排除、色标写进 XMP，Lightroom 能直接读到
 - **在浏览器里直接选片**：点「SuperPicky 选片」，对当前文件夹运行同一套 AI 引擎。完成后鸟种、对焦、头部锐度、美学分、连拍组都能用来筛选和排序，连拍自动堆叠；改星级、改鸟种会同步写回 SuperPicky 的结果
+- **一次选多个文件夹**：选片窗口里点「添加文件夹…」把更多文件夹加进列表，按顺序一个个选片。中途停过的接着上次继续，已选过的默认跳过（勾「已选过的也重新处理」则重选），结束后每个文件夹单独列出结果
+- **实验室**：「设置 → 实验室」可以为选过的文件夹打开两项功能：导出 HTML 报告（鸟种、星级统计和照片预览）、导出 eBird 清单（CSV，只保存在本机；默认不写照片坐标，需要时再勾选）
 - **新工具**：存储卡导入（同时备份两份并回读校验）、发送到修图软件、快速导出、鸟类统计页（按年份和地区的生涯鸟种）、Mac 上的接片（需安装 Hugin）
 - **沿用 4.7 的新 AI 引擎**：所有模型改用 ONNX Runtime，不再使用 PyTorch，评星和识鸟结果不变。Windows 通过 DirectML 几乎任何显卡都能加速；Mac 通过 CoreML 使用苹果 GPU（安装后第一次选片会多花约 30–40 秒，系统在为这台 Mac 准备模型）
 - **保留原有设置**：5.0 沿用你现在 SuperPicky 的设置。Mac 上安装后会替换 4.x
+- **本测试版暂缺**：识鸟面板（拖入或粘贴任意照片识鸟）和鸟名查询，正式版前补上
 - **5.0 不包含**：4.x 的旧窗口（结果浏览器、裁剪工作区、视频处理）、Lightroom 插件，也不支持 Intel Mac——Intel Mac 请继续使用 4.6 系列
 - **Windows**：安装包暂未代码签名，如果 SmartScreen 拦截，点「更多信息 → 仍要运行」
 - **系统要求**：Mac 需 Apple 芯片、**macOS 14 Sonoma 或更新**；Windows 10/11 64 位
