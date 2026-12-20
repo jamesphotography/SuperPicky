@@ -1,7 +1,7 @@
 {
   "version": "5.0.0-rc1",
   "api": 1,
-  "source": "SuperPicky sp5 9d2c0550",
+  "source": "SuperPicky sp5 c7286f3e",
   "required_capabilities": [
     "process",
     "resume",
@@ -17,6 +17,8 @@
     "plan",
     "log-events",
     "doctor",
-    "regions-system-country"
+    "regions-system-country",
+    "report",
+    "export-ebird"
   ]
 }
