@@ -57,7 +57,7 @@ def _run_cli(home: Path, *argv: str) -> subprocess.CompletedProcess:
         }
     )
     return subprocess.run(
-        [sys.executable, str(REPO_ROOT / "main.py"), "--cli", *argv],
+        [sys.executable, str(REPO_ROOT / "engine_main.py"), "--cli", *argv],
         cwd=str(REPO_ROOT),
         env=env,
         capture_output=True,

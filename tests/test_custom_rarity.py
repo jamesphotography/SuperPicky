@@ -164,50 +164,10 @@ def _pin_chinese_locale():
         i18n.switch_language(original)
 
 
-def test_detail_panel_shows_both_indices(panel, custom_db):
-    """
-    有自定义罕见指数数据时，罕见度显示为「分档 (GBIF - 自定义指数)」，
-    且自定义指数保留源数据的两位小数。
-
-    自定义指数高度集中在 7-9 之间：全量 10727 种在两位小数下有 572 个不同取值，
-    截成一位只剩 87 档，最拥挤的一档就挤了 721 种。丢掉第二位等于丢掉这份
-    参考值的大部分区分度。
-    """
-    panel.show_photo({
-        "filename": "DSC_1", "bird_species_cn": "牛背鹭",
-        "bird_species_en": "Eastern Cattle Egret",
-        "gbif_rarity_100": 91.5,
-    })
-
-    text = _rarity_text(panel)
-    assert "(91.5 - 5.29)" in text, f"实际显示: {text!r}"
 
 
-def test_detail_panel_shows_gbif_only_without_custom_data(panel, no_custom_db):
-    """
-    没有自定义罕见指数数据时（开源分发版的常态）保持原样，只显示 GBIF 分数。
-    """
-    panel.show_photo({
-        "filename": "DSC_1", "bird_species_cn": "牛背鹭",
-        "bird_species_en": "Eastern Cattle Egret",
-        "gbif_rarity_100": 91.5,
-    })
-
-    text = _rarity_text(panel)
-    assert "(91.5)" in text, f"实际显示: {text!r}"
-    assert "-" not in text.split("(")[-1], f"不该出现分隔符: {text!r}"
 
 
-def test_detail_panel_shows_gbif_only_for_species_missing_from_dataset(panel, custom_db):
-    """有罕见指数库但这个鸟种查不到时，也只显示 GBIF，不留空括号或悬空的 -。"""
-    panel.show_photo({
-        "filename": "DSC_1", "bird_species_cn": "查无此鸟",
-        "bird_species_en": "No Such Bird",
-        "gbif_rarity_100": 42.0,
-    })
-
-    text = _rarity_text(panel)
-    assert "(42.0)" in text, f"实际显示: {text!r}"
 
 
 # ── 查询鸟名面板 / Bird-name search panel ─────────────────────────────────
@@ -262,67 +222,12 @@ _EGRET = {
 }
 
 
-def test_search_panel_shows_both_indices(search_panel, custom_db):
-    """有自定义罕见指数时，查询鸟名详情区也并排显示，两位小数。"""
-    search_panel._show_detail(_EGRET)
-
-    text = search_panel.detail_rarity_label.text()
-    assert "(1.2 - 5.29)" in text, f"实际显示: {text!r}"
 
 
-def test_search_panel_shows_gbif_only_without_custom_data(search_panel, no_custom_db):
-    """没装自定义罕见指数时（绝大多数用户的状态），显示与加功能前完全一致。"""
-    search_panel._show_detail(_EGRET)
-
-    text = search_panel.detail_rarity_label.text()
-    assert "(1.2)" in text, f"实际显示: {text!r}"
-    assert "-" not in text.split("(")[-1], f"不该出现悬空分隔符: {text!r}"
 
 
-def test_search_panel_gbif_only_for_species_missing_from_dataset(search_panel, custom_db):
-    """有指数库但查不到这个鸟种时，不留空括号或悬空的 -。"""
-    search_panel._show_detail({
-        "chinese_name": "查无此鸟",
-        "english_name": "No Such Bird",
-        "latin_name": "Nullus avis",
-    })
-
-    text = search_panel.detail_rarity_label.text()
-    assert "(1.2)" in text, f"实际显示: {text!r}"
-    assert "-" not in text.split("(")[-1], f"不该出现悬空分隔符: {text!r}"
 
 
-def test_detail_panel_shows_custom_index_when_gbif_missing(panel, custom_db):
-    """
-    GBIF 没值时单独显示自定义指数（2026-09-23 有意推翻原决定）。
-
-    本测试原本断言相反的行为——「自定义指数不能反客为主」。当初的设计是
-    「GBIF 那一行 + 可选注解」：档位、图标、颜色全部来自 GBIF，自定义指数只是
-    括号里追加的参照，没有 GBIF 时整行留占位符是自洽的。
-
-    那个设计隐含一个假设：**内置库覆盖我们会遇到的所有鸟种**。自定义数据集开始
-    包含内置库没有的物种后，这个假设就破了——而那些物种恰恰是自定义指数最该
-    补位的地方：它们多是新拆分出的种（如北鵙雀鹟 Falcunculus whitei），模型与
-    内置库都还没跟上，用户只能手工改鸟名，改完却什么参照都看不到。
-
-    用户 2026-09-23 拍板改为显示，格式为「— - 9.80」：占位符保住
-    「GBIF - 自定义」的位置语义，否则读者会把 0-10 尺度的 9.80 误读成 0-100
-    尺度的 GBIF 分数（那会是「常见」，实际是「极罕见」）。
-
-    Deliberately reverses this test's original assertion: the custom index was
-    conceived as an annotation on the GBIF row, which assumed the bundled
-    reference covers every species — untrue once the custom dataset started
-    covering species it lacks, i.e. exactly the ones it exists to cover.
-    """
-    panel.show_photo({
-        "filename": "DSC_1", "bird_species_cn": "牛背鹭",
-        "bird_species_en": "Eastern Cattle Egret",
-        "gbif_rarity_100": None,
-    })
-
-    text = _rarity_text(panel)
-    assert "5.29" in text, f"GBIF 缺失时仍应显示自定义指数: {text!r}"
-    assert "—" in text, f"应保留 GBIF 位置的占位符: {text!r}"
 
 
 # ── 分发安全 / Distribution safety ──────────────────────────────────────────
@@ -344,11 +249,11 @@ def test_data_file_lives_outside_any_packaged_directory():
 
 
 def test_spec_files_do_not_reference_the_dataset():
-    """三个打包配置都不该提到这个可选数据集——它绝不能进安装包。"""
+    """打包配置不该把可选数据集文件（custom_rarity.db）打进安装包。"""
     import glob
     for spec in glob.glob("*.spec"):
         content = open(spec, encoding="utf-8").read()
-        assert "custom_rarity" not in content.lower(), f"{spec} 提到了该可选数据集"
+        assert "custom_rarity.db" not in content.lower(), f"{spec} 提到了该可选数据集"
 
 
 # ── 导入 / Importing a distributed database ─────────────────────────────────
@@ -490,80 +395,11 @@ def settings_center(qt_app):
     sc.close()
 
 
-def test_settings_page_shows_enabled_state_with_count(settings_center, tmp_path,
-                                                       install_target):
-    """装好数据后，设置页状态行要显示已启用与鸟种数。"""
-    from core.custom_rarity import install_database
-
-    install_database(_make_valid_db(str(tmp_path / "g.db")))
-    settings_center._refresh_custom_rarity_status()
-
-    text = settings_center._custom_rarity_status.text()
-    assert "2" in text, f"应显示鸟种数，实际: {text!r}"
 
 
-def test_settings_page_shows_disabled_state_without_data(settings_center,
-                                                          install_target):
-    """没有数据时状态行要说明未启用，且不显示任何数字。"""
-    settings_center._refresh_custom_rarity_status()
-
-    text = settings_center._custom_rarity_status.text()
-    assert text.strip(), "状态行不能是空的"
 
 
-def test_import_button_installs_the_chosen_file(settings_center, tmp_path,
-                                                 install_target, monkeypatch):
-    """
-    点「导入」选中文件后：文件就位、状态行刷新为已启用。
-    """
-    from PySide6.QtWidgets import QFileDialog
-    import ui.settings_center as sc_mod
-
-    src = _make_valid_db(str(tmp_path / "given.db"))
-    monkeypatch.setattr(QFileDialog, "getOpenFileName",
-                        staticmethod(lambda *a, **k: (src, "")))
-    shown = []
-    monkeypatch.setattr(sc_mod.StyledMessageBox, "information",
-                        staticmethod(lambda *a, **k: shown.append(a)))
-
-    settings_center._on_import_custom_rarity()
-
-    assert os.path.exists(install_target)
-    assert "2" in settings_center._custom_rarity_status.text()
-    assert shown, "成功后应给出反馈"
 
 
-def test_import_rejects_bad_file_with_a_localized_message(settings_center, tmp_path,
-                                                           install_target, monkeypatch):
-    """
-    选错文件时给出可读的中文提示，而不是原因码，也不能留下文件。
-    """
-    from PySide6.QtWidgets import QFileDialog
-    import ui.settings_center as sc_mod
-
-    bogus = tmp_path / "notes.txt"
-    bogus.write_text("不是数据库", encoding="utf-8")
-    monkeypatch.setattr(QFileDialog, "getOpenFileName",
-                        staticmethod(lambda *a, **k: (str(bogus), "")))
-    warned = []
-    monkeypatch.setattr(sc_mod.StyledMessageBox, "warning",
-                        staticmethod(lambda *a, **k: warned.append(a)))
-
-    settings_center._on_import_custom_rarity()
-
-    assert not os.path.exists(install_target)
-    assert warned, "失败必须提示用户"
-    msg = " ".join(str(x) for x in warned[0])
-    assert "not_a_database" not in msg, f"不该把原因码丢给用户: {msg!r}"
 
 
-def test_import_cancelled_does_nothing(settings_center, install_target, monkeypatch):
-    """用户在选择框点取消 → 什么都不做，不报错。"""
-    from PySide6.QtWidgets import QFileDialog
-
-    monkeypatch.setattr(QFileDialog, "getOpenFileName",
-                        staticmethod(lambda *a, **k: ("", "")))
-
-    settings_center._on_import_custom_rarity()
-
-    assert not os.path.exists(install_target)

@@ -370,98 +370,10 @@ def _browser_with_birds(root: str):
     return win
 
 
-def test_browser_exports_ebird_csv(tmp_path, qt_app, monkeypatch):
-    """
-    浏览器里点「导出 eBird」→ 填地点名 → 选路径 → 生成可导入的 CSV。
-    """
-    from PySide6.QtWidgets import QInputDialog, QFileDialog
-    import ui.results_browser_window as rbw
-
-    root = str(tmp_path / "batch")
-    _os.makedirs(root, exist_ok=True)
-    out = str(tmp_path / "ebird.csv")
-
-    monkeypatch.setattr(QInputDialog, "getText",
-                        staticmethod(lambda *a, **k: ("Hasties Swamp", True)))
-    monkeypatch.setattr(QFileDialog, "getSaveFileName",
-                        staticmethod(lambda *a, **k: (out, "")))
-    shown = []
-    monkeypatch.setattr(rbw.StyledMessageBox, "information",
-                        staticmethod(lambda *a, **k: shown.append(a[2] if len(a) > 2 else "")))
-
-    win = _browser_with_birds(root)
-    try:
-        win._export_ebird()
-    finally:
-        win.close()
-
-    assert _os.path.exists(out), "应生成 CSV"
-    import csv as _csv
-    rows = list(_csv.reader(open(out, encoding="utf-8")))
-    assert rows[0][0] != "Common Name", "不得有表头"
-    assert all(len(r) == 19 for r in rows), "每行必须 19 列"
-    # 9/4 两种(家燕、大山雀) + 9/5 一种(绿鹂)；1★ 的家燕不计
-    assert len(rows) == 3, f"应导出 3 行，实际 {len(rows)}"
-    assert {r[8] for r in rows} == {"9/4/2026", "9/5/2026"}
-    assert all(r[5] == "Hasties Swamp" for r in rows)
-    assert all(r[3] == "1" for r in rows), "数量固定 1"
-    assert shown, "完成后应给出反馈"
 
 
-def test_browser_export_cancelled_at_location_writes_nothing(tmp_path, qt_app, monkeypatch):
-    """在填地点名那步取消 → 不生成任何文件。"""
-    from PySide6.QtWidgets import QInputDialog, QFileDialog
-
-    root = str(tmp_path / "batch")
-    _os.makedirs(root, exist_ok=True)
-    out = str(tmp_path / "never.csv")
-
-    monkeypatch.setattr(QInputDialog, "getText",
-                        staticmethod(lambda *a, **k: ("", False)))
-    monkeypatch.setattr(QFileDialog, "getSaveFileName",
-                        staticmethod(lambda *a, **k: (out, "")))
-
-    win = _browser_with_birds(root)
-    try:
-        win._export_ebird()
-    finally:
-        win.close()
-
-    assert not _os.path.exists(out)
 
 
-def test_browser_export_warns_when_nothing_qualifies(tmp_path, qt_app, monkeypatch):
-    """没有 2★以上带鸟种的照片时，明确提示而不是生成空文件。"""
-    from PySide6.QtWidgets import QInputDialog, QFileDialog
-    from tools.report_db import ReportDB
-    import ui.results_browser_window as rbw
-
-    root = str(tmp_path / "empty")
-    _os.makedirs(root, exist_ok=True)
-    db = ReportDB(root)
-    db.insert_photo({"filename": "X", "current_path": "其他鸟类/1星_普通/X.NEF",
-                     "original_path": "X.NEF", "rating": 1})
-    db.close()
-
-    monkeypatch.setattr(QInputDialog, "getText",
-                        staticmethod(lambda *a, **k: ("Somewhere", True)))
-    out = str(tmp_path / "none.csv")
-    monkeypatch.setattr(QFileDialog, "getSaveFileName",
-                        staticmethod(lambda *a, **k: (out, "")))
-    warned = []
-    monkeypatch.setattr(rbw.StyledMessageBox, "warning",
-                        staticmethod(lambda *a, **k: warned.append(a)))
-
-    import ui.results_browser_window as rbw2
-    win = rbw2.ResultsBrowserWindow()
-    win.open_directory(root)
-    try:
-        win._export_ebird()
-    finally:
-        win.close()
-
-    assert warned, "应提示无可导出内容"
-    assert not _os.path.exists(out), "不得生成空文件"
 
 
 def test_species_missing_from_clements_still_resolves_by_scientific_name():

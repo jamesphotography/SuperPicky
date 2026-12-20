@@ -26,11 +26,14 @@ def test_workflow_has_no_countly_secrets() -> None:
 
     No Countly secrets in CI, and no telemetry-build-override wiring at all.
     """
-    workflow = (ROOT / ".github/workflows/build-release.yml").read_text(encoding="utf-8")
-    assert "COUNTLY_APP_KEY" not in workflow
-    assert "COUNTLY_SERVER_URL" not in workflow
-    assert "prepare_telemetry_build" not in workflow
-    assert "_telemetry_build" not in workflow
+    workflows = sorted((ROOT / ".github/workflows").glob("*.yml"))
+    assert workflows, "expected at least one GitHub Actions workflow"
+    for wf in workflows:
+        text = wf.read_text(encoding="utf-8")
+        assert "COUNTLY_APP_KEY" not in text, wf.name
+        assert "COUNTLY_SERVER_URL" not in text, wf.name
+        assert "prepare_telemetry_build" not in text, wf.name
+        assert "_telemetry_build" not in text, wf.name
 
 
 def test_prepare_script_removed() -> None:
@@ -55,9 +58,11 @@ def test_specs_have_no_consent_texts_hidden_imports() -> None:
     removed. The cost is that "consent_texts" tells the next reader there is
     still a consent dialog.
     """
-    for spec_name in ("SuperPicky.spec", "SuperPicky_win64.spec"):
-        source = (ROOT / spec_name).read_text(encoding="utf-8")
-        assert "consent_texts" not in source, f"{spec_name} 仍引用已删除的 consent_texts"
+    specs = sorted(ROOT.glob("*.spec"))
+    assert specs, "expected at least one .spec file"
+    for spec in specs:
+        source = spec.read_text(encoding="utf-8")
+        assert "consent_texts" not in source, f"{spec.name} 仍引用已删除的 consent_texts"
 
 
 def test_consent_texts_package_is_gone() -> None:

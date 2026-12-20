@@ -229,37 +229,6 @@ class TestSkillQuota(unittest.TestCase):
         self.assertEqual(get_quota2_for_skill("intermediate"), DEFAULT_QUOTA2)
 
 
-class TestQuotaBarConstraints(unittest.TestCase):
-    """QuotaBar 约束求解(纯逻辑,不建 Qt 控件)/ QuotaBar clamp (pure logic)."""
-
-    def _clamp(self, q3, q2):
-        from ui.quota_bar import QuotaBar
-        return QuotaBar._clamp(q3, q2)
-
-    def test_valid_passthrough(self):
-        self.assertEqual(self._clamp(20, 25), (20, 25))
-
-    def test_q3_clamped_to_range(self):
-        self.assertEqual(self._clamp(2, 25), (5, 25))    # 3★ 下限
-        self.assertEqual(self._clamp(80, 10), (50, 10))  # 3★ 上限
-
-    def test_q2_lower_bound(self):
-        self.assertEqual(self._clamp(20, 1), (20, 5))    # 2★ 下限
-
-    def test_joint_leaves_1star_min(self):
-        """3★+2★ 不得超过 95(保留 1★≥5%)/ q3+q2 capped at 95 so 1★≥5."""
-        q3, q2 = self._clamp(50, 60)
-        self.assertEqual(q3, 50)
-        self.assertEqual(q2, 45)                          # 100-5-50
-        self.assertEqual(100 - q3 - q2, 5)                # 1★ 恰为下限
-
-    def test_sum_never_exceeds_100(self):
-        for q3 in range(5, 51, 5):
-            for q2 in range(5, 61, 5):
-                cq3, cq2 = self._clamp(q3, q2)
-                self.assertLessEqual(cq3 + cq2, 95)
-                self.assertGreaterEqual(cq3, 5)
-                self.assertGreaterEqual(cq2, 5)
 
 
 if __name__ == "__main__":

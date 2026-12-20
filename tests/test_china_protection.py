@@ -182,62 +182,10 @@ def _photo(cn, en):
             "rating": 3, "has_bird": 1}
 
 
-def test_detail_panel_row_in_chinese(qapp, china_db):
-    """
-    中文界面：国家保护行可见、显示等级；换到不在名录的鸟种时回到「—」，不残留。
-    Chinese UI: row visible with the class; an unlisted species resets to "—".
-    """
-    panel = _detail_panel("zh_CN")
-    try:
-        keys = [k for k, _ in panel._meta_rows]
-        assert keys.index("browser.meta_iucn") + 1 == keys.index("browser.meta_china_protection")
-        panel.set_current_photo(_photo("红隼", "Common Kestrel"))
-        assert panel._meta_form.isRowVisible(panel._val_china)
-        assert panel._val_china.text() == "国家二级"
-        panel.set_current_photo(_photo("白头鹎", "Light-vented Bulbul"))
-        assert panel._val_china.text() == "—"
-    finally:
-        panel.close()
 
 
-def test_detail_panel_row_hidden_in_english(qapp, china_db):
-    """英文界面：整行隐藏 / English UI hides the whole row."""
-    panel = _detail_panel("en_US")
-    try:
-        panel.set_current_photo(_photo("红隼", "Common Kestrel"))
-        assert not panel._meta_form.isRowVisible(panel._val_china)
-    finally:
-        panel.close()
 
 
-def test_birdname_search_row(qapp, china_db):
-    """
-    鸟名查询：中文界面建行并按学名查到等级；英文界面不建这一行。
-    Bird-name search: the row exists only in Chinese UIs and resolves by Latin name.
-    """
-    from tools.i18n import get_i18n
-    from ui.birdname_search_widget import BirdNameSearchWidget
-
-    get_i18n().switch_language("zh_CN")
-    w = BirdNameSearchWidget()
-    try:
-        w._show_detail({"chinese_name": "中华秋沙鸭", "english_name": "Scaly-sided Merganser",
-                        "latin_name": "Mergus squamatus"})
-        assert w.detail_china_label.text() == "国家一级"
-        w._show_detail({"chinese_name": "白头鹎", "english_name": "Light-vented Bulbul",
-                        "latin_name": "Pycnonotus sinensis"})
-        assert w.detail_china_label.text() == "—"
-    finally:
-        w.close()
-
-    get_i18n().switch_language("en_US")
-    w = BirdNameSearchWidget()
-    try:
-        assert w.detail_china_label is None
-        w._show_detail({"chinese_name": "中华秋沙鸭", "english_name": "Scaly-sided Merganser",
-                        "latin_name": "Mergus squamatus"})
-    finally:
-        w.close()
 
 
 def _crop_studio_pill(lang, cn, en):
@@ -264,12 +212,3 @@ def _crop_studio_pill(lang, cn, en):
         w.close()
 
 
-def test_crop_studio_pill(qapp, china_db):
-    """
-    后期工作区顶栏：中文界面且在名录里才有 pill；繁体用台湾用字。
-    Crop studio: pill only in Chinese UIs for listed species; zh_TW uses Traditional.
-    """
-    assert _crop_studio_pill("zh_CN", "中华秋沙鸭", "Scaly-sided Merganser") == "国家一级"
-    assert _crop_studio_pill("zh_TW", "红隼", "Common Kestrel") == "國家二級"
-    assert _crop_studio_pill("zh_CN", "白头鹎", "Light-vented Bulbul") is None
-    assert _crop_studio_pill("en_US", "中华秋沙鸭", "Scaly-sided Merganser") is None

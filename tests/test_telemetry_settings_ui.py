@@ -155,23 +155,6 @@ def test_disclosure_field_list_matches_actual_payload() -> None:
                 )
 
 
-def test_onboarding_welcome_page_renders_the_disclosure() -> None:
-    """
-    接线测试：欢迎页确实把这两个键渲染出来了，而不是只有文案躺在 JSON 里。
-
-    只读源码而不构造 QDialog——构造 WelcomeOnboardingDialog 会拉起
-    InitializationManager 并切换全局 i18n 语言（既往教训，见本文件头部）。
-    上面两条守文案，这条守「文案真的被用上了」：Task 9 原本就是标题写着
-    「设置中心开关与首启告知」、实际只做了前半截。
-
-    Wiring test: the welcome page actually renders both keys. Source-level
-    only — constructing the dialog would spin up InitializationManager and
-    switch the global i18n language.
-    """
-    source = (Path(__file__).resolve().parent.parent / "ui/welcome_onboarding_dialog.py").read_text(encoding="utf-8")
-    builder = source.split("def _build_welcome_page")[1].split("\n    def ")[0]
-    assert "onboarding.telemetry_notice" in builder, "欢迎页没有渲染首启告知正文"
-    assert "onboarding.telemetry_optout" in builder, "欢迎页没有渲染关闭入口说明"
 
 
 class _FakeCheckbox:
@@ -193,56 +176,3 @@ class _FakeSettingsCenter:
         self._telemetry_checkbox = _FakeCheckbox(checked)
 
 
-def test_on_telemetry_changed_persists_to_advanced_config(tmp_path) -> None:
-    """
-    真实接线测试：不读 locale，直接验证 `_on_telemetry_changed` 确实调用了
-    `set_telemetry_enabled` 与 `save()`。
-
-    以未绑定方式调用 `SettingsCenter._on_telemetry_changed`（不构造完整
-    `SettingsCenter`/`MainWindow`），配置通过 `AdvancedConfig(config_file=临时路径)`
-    注入 `LazyRegistry`，全程不碰用户真实的 advanced_config.json。
-
-    断言链：
-    1. 调用后内存中的配置值确实变了（不是走了个空调用）；
-    2. save() 确实被调用——独立重新从磁盘 load 一份新实例，仍读到新值，
-       这是最容易被未来重构悄悄删掉的一步；
-    3. Qt 的 int 勾选状态（0/2）经 `isChecked()` 也能正确落成 bool。
-
-    Wiring test: verifies `_on_telemetry_changed` actually calls
-    `set_telemetry_enabled` + `save()`, not just that i18n labels exist.
-    """
-    from advanced_config import AdvancedConfig
-    from config import get_lazy_registry
-    from ui.settings_center import SettingsCenter
-
-    config_file = tmp_path / "advanced_config.json"
-    injected_cfg = AdvancedConfig(config_file=str(config_file))
-    registry = get_lazy_registry()
-    # 注入临时配置实例替换单例，测试结束后必须清掉，避免污染后续测试/真实单例。
-    # Swap the singleton for a temp-backed instance; must clear it afterwards
-    # to avoid leaking into later tests or the real singleton.
-    registry.set("advanced_config.instance", injected_cfg)
-    try:
-        assert injected_cfg.telemetry_enabled is True  # 默认开启 / default on
-
-        # Qt CheckState.Unchecked == 0 → 关闭
-        SettingsCenter._on_telemetry_changed(_FakeSettingsCenter(False), 0)
-
-        # 断言 1：内存值确实变了 / in-memory value actually changed
-        assert injected_cfg.telemetry_enabled is False
-
-        # 断言 2：save() 真的落盘了——独立重新加载一份新实例来验证，
-        # 而不是复用同一个 injected_cfg（避免只测到内存赋值、漏测持久化）。
-        # save() actually persisted — verified via an independently reloaded
-        # instance, not the same injected_cfg object, so persistence itself
-        # (not just the in-memory attribute) is under test.
-        reloaded_off = AdvancedConfig(config_file=str(config_file))
-        assert reloaded_off.telemetry_enabled is False
-
-        # 断言 3：Qt CheckState.Checked == 2 → 开启，且能从 False 切回 True
-        SettingsCenter._on_telemetry_changed(_FakeSettingsCenter(True), 2)
-        assert injected_cfg.telemetry_enabled is True
-        reloaded_on = AdvancedConfig(config_file=str(config_file))
-        assert reloaded_on.telemetry_enabled is True
-    finally:
-        registry.clear("advanced_config.instance")

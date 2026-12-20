@@ -78,7 +78,7 @@ def test_stdin_cancel_listener_on_cancel_and_eof() -> None:
 def test_version_json_cli_and_main_dispatch() -> None:
     """`main.py --cli version --json` 输出合法 JSON 且 api==1 / Dispatch version --json."""
     proc = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "main.py"), "--cli", "version", "--json"],
+        [sys.executable, str(REPO_ROOT / "engine_main.py"), "--cli", "version", "--json"],
         capture_output=True,
         text=True,
         encoding="utf-8",

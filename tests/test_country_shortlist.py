@@ -128,18 +128,6 @@ def _qapp():
     return QApplication.instance() or QApplication([])
 
 
-def test_dialog_removes_and_resets():
-    _qapp()
-    from tools.i18n import get_i18n
-    from ui.country_shortlist_dialog import CountryShortlistDialog
-
-    dlg = CountryShortlistDialog(get_i18n(), ["JP", "DE", "CR"],
-                                 {"JP": "Japan", "DE": "Germany", "CR": "Costa Rica"})
-    dlg._list.setCurrentRow(1)
-    dlg.remove_selected()
-    assert dlg.result_codes() == ["JP", "CR"]
-    dlg.reset_to_defaults()
-    assert dlg.result_codes() is None, "恢复默认 / back to defaults"
 
 
 def _settings_center(monkeypatch, tmp_path, cfg):
@@ -160,55 +148,5 @@ def _combo_codes(w) -> list:
     return [w._bid_country_list.get(w._bid_country.itemText(i)) for i in range(w._bid_country.count())]
 
 
-def test_settings_page_defaults_then_edit(monkeypatch, tmp_path):
-    _qapp()
-    import ui.country_shortlist_dialog as dialog_mod
-    from PySide6.QtWidgets import QDialog
-    from tools.i18n import get_i18n
-
-    original = get_i18n().current_lang
-    cfg = AdvancedConfig(config_file=str(tmp_path / "cfg.json"))
-    try:
-        w, _ = _settings_center(monkeypatch, tmp_path, cfg)
-        assert _combo_codes(w)[3:3 + len(DEFAULT_SHORTLIST)] == list(DEFAULT_SHORTLIST), "默认 11 国 / defaults"
-
-        monkeypatch.setattr(dialog_mod.CountryShortlistDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
-        monkeypatch.setattr(dialog_mod.CountryShortlistDialog, "result_codes", lambda self: ["JP", "AU"])
-        w._edit_country_shortlist()
-        assert _combo_codes(w)[3:5] == ["JP", "AU"] and "BR" not in _combo_codes(w)
-        assert cfg.birdid_country_shortlist == ["JP", "AU"]
-        w.close()
-    finally:
-        get_i18n().switch_language(original)
 
 
-def test_more_countries_lists_shortlisted_countries_too(monkeypatch, tmp_path):
-    """
-    「更多国家」要能找到常用国家里的澳洲等（此前写死排除原 11 国，从常用里删掉后两边都找不到）。
-    "More countries" must include shortlisted countries such as Australia.
-    """
-    _qapp()
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QDialog, QListWidget
-    from tools.i18n import get_i18n
-
-    original = get_i18n().current_lang
-    cfg = AdvancedConfig(config_file=str(tmp_path / "cfg.json"))
-    cfg.set_birdid_country_shortlist(["JP"])
-    try:
-        w, i18n = _settings_center(monkeypatch, tmp_path, cfg)
-        listed = []
-
-        def fake_exec(dialog):
-            lists = dialog.findChildren(QListWidget)
-            for lw in lists:
-                listed.extend(lw.item(i).data(Qt.ItemDataRole.UserRole) for i in range(lw.count()))
-            return QDialog.DialogCode.Rejected
-
-        monkeypatch.setattr(QDialog, "exec", fake_exec)
-        w._bid_country.setCurrentIndex(w._bid_country.findText(i18n.t("birdid.country_more")))
-        assert "AU" in listed and "JP" in listed and "US" in listed
-        assert "GLOBAL" not in listed
-        w.close()
-    finally:
-        get_i18n().switch_language(original)

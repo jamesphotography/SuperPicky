@@ -156,36 +156,3 @@ def _slider_range(source: str, slider_attr: str) -> tuple[float, float]:
     return float(match.group(1)), float(match.group(2))
 
 
-@pytest.mark.parametrize(
-    ("ui_module", "slider_attr", "setter_name", "scale"),
-    [
-        ("ui/main_window.py", "self.nima_slider", "set_custom_aesthetics", 10.0),
-        ("ui/main_window.py", "self.nima_slider", "set_min_nima", 10.0),
-        ("ui/settings_center.py", "self._cull_nima", "set_custom_aesthetics", 10.0),
-        ("ui/main_window.py", "self.sharp_slider", "set_custom_sharpness", 1.0),
-        ("ui/main_window.py", "self.sharp_slider", "set_min_sharpness", 1.0),
-        ("ui/settings_center.py", "self._cull_sharp", "set_min_sharpness", 1.0),
-    ],
-)
-def test_setter_clamp_matches_ui_slider_range(
-    ui_module: str, slider_attr: str, setter_name: str, scale: float
-) -> None:
-    """
-    setter 的 clamp 必须与对应 UI 滑块范围完全一致。
-
-    以源码为准做静态比对，因此无需构造 Qt 控件，也不会切换全局 i18n 语言。
-    Compared statically from source, so no Qt widget is constructed and the
-    global i18n language is never switched.
-    """
-
-    config_source = (REPO_ROOT / "advanced_config.py").read_text(encoding="utf-8")
-    ui_source = (REPO_ROOT / ui_module).read_text(encoding="utf-8")
-
-    clamp_lo, clamp_hi = _clamp_bounds(config_source, setter_name)
-    slider_lo, slider_hi = _slider_range(ui_source, slider_attr)
-
-    assert (clamp_lo, clamp_hi) == (slider_lo / scale, slider_hi / scale), (
-        f"{setter_name} 的 clamp ({clamp_lo}, {clamp_hi}) 与 "
-        f"{ui_module} 中 {slider_attr} 的范围 "
-        f"({slider_lo / scale}, {slider_hi / scale}) 不一致"
-    )

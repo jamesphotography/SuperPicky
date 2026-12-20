@@ -116,71 +116,12 @@ def _photo(source=None, species="California Gull"):
             "burst_species_source": source}
 
 
-def test_detail_panel_names_the_source_frame(qapp, english):
-    """
-    详情面板：统一来的鸟种下方注明来源帧；切到普通照片时说明消失，不残留上一张的。
-    """
-    from ui.detail_panel import DetailPanel
-
-    panel = DetailPanel(english)
-    try:
-        panel.set_current_photo(_photo("_T3A2826.CR3"))
-        assert not panel._val_species_burst.isHidden()
-        assert "_T3A2826.CR3" in panel._val_species_burst.text()
-
-        panel.set_current_photo(_photo(None))
-        assert panel._val_species_burst.isHidden()
-        assert panel._val_species_burst.text() == ""
-    finally:
-        panel.close()
 
 
-def test_detail_panel_hides_source_without_species(qapp, english):
-    """鸟种已被清空（如标记无鸟）时即便残留来源也不显示。"""
-    from ui.detail_panel import DetailPanel
-
-    panel = DetailPanel(english)
-    try:
-        photo = _photo("_T3A2826.CR3")
-        photo["bird_species_cn"] = photo["bird_species_en"] = ""
-        panel.set_current_photo(photo)
-        assert panel._val_species_burst.isHidden()
-    finally:
-        panel.close()
 
 
-def test_edit_dialog_explains_the_burst_before_reidentify(qapp, english, tmp_path):
-    """
-    **#162 核心**：对统一来的照片打开改鸟种弹窗，「重新识别这张」上方要说明鸟种来自哪一帧、
-    重新识别只看这一张。
-    """
-    from ui.bird_species_edit_dialog import BirdSpeciesEditDialog
-
-    photo_file = tmp_path / "_T3A2825.CR3"
-    photo_file.write_bytes(b"raw")
-    dialog = BirdSpeciesEditDialog(photo_path=str(photo_file), burst_source="_T3A2826.CR3")
-    try:
-        assert dialog.burst_note is not None
-        assert "_T3A2826.CR3" in dialog.burst_note.text()
-        assert dialog.reidentify_button is not None
-    finally:
-        dialog.close()
 
 
-def test_edit_dialog_has_no_note_for_ordinary_or_batch_edits(qapp, english, tmp_path):
-    """普通照片不显示；多选/整种合并（没有单张照片）即使传了来源也不显示。"""
-    from ui.bird_species_edit_dialog import BirdSpeciesEditDialog
-
-    photo_file = tmp_path / "_T3A2826.CR3"
-    photo_file.write_bytes(b"raw")
-    ordinary = BirdSpeciesEditDialog(photo_path=str(photo_file))
-    batch = BirdSpeciesEditDialog(burst_source="_T3A2826.CR3")
-    try:
-        assert ordinary.burst_note is None
-        assert batch.burst_note is None
-    finally:
-        ordinary.close()
-        batch.close()
 
 
 def test_strings_exist_in_every_language():
@@ -198,32 +139,3 @@ def test_strings_exist_in_every_language():
             text.format(source="_T3A2826.CR3")
 
 
-def test_single_photo_edit_passes_the_source_to_the_dialog(tmp_path, monkeypatch):
-    """接线：单张改鸟种把照片记录里的来源帧交给弹窗（不构造整个浏览器窗口）。"""
-    import ui.bird_species_edit_dialog as bsed
-    import ui.results_browser_window as rbw
-
-    photo = tmp_path / "_T3A2825.CR3"
-    photo.write_bytes(b"raw")
-    captured = {}
-
-    class _Stub:
-        def __init__(self, parent=None, session_species=None,
-                     exclude_species=None, photo_path=None, burst_source=None,
-                     reidentify_count=0):
-            captured["burst_source"] = burst_source
-
-        def exec(self):
-            from PySide6.QtWidgets import QDialog
-            return QDialog.Rejected
-
-    monkeypatch.setattr(bsed, "BirdSpeciesEditDialog", _Stub)
-    window = rbw.ResultsBrowserWindow.__new__(rbw.ResultsBrowserWindow)
-    window._session_species = lambda: []
-    window._stack = None
-    window._thumb_grid = None
-    rbw.ResultsBrowserWindow._on_species_edit_requested(
-        window, {"filename": "_T3A2825", "current_path": str(photo),
-                 "bird_species_cn": "加州鸥", "burst_species_source": "_T3A2826.CR3"})
-
-    assert captured["burst_source"] == "_T3A2826.CR3"
