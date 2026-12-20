@@ -138,23 +138,3 @@ def test_cli_summary_bursts_uses_detected_groups():
     assert s["bursts"] == 3
 
 
-def test_old_browser_keeps_engine_groups_in_single_dir(tmp_path):
-    """
-    旧浏览器单目录载入：库里已有引擎写的分组就不清空重算（未整理文件夹没有
-    burst_NNN 目录，重算会把分组全清掉）；一个分组都没有时才按目录反推。
-    The old browser keeps engine-written groups when loading a single folder;
-    it only derives groups from burst_NNN folders when the database has none.
-    """
-    from ui.results_browser_window import ResultsBrowserWindow
-
-    d = str(tmp_path)
-    db = _db_with(d, ["A1", "A2", "S"])
-    try:
-        db.update_burst_ids({"A1": (1, 1), "A2": (1, 2)})
-        fake = types.SimpleNamespace(_db=db, _is_merged=False, _all_photos=[])
-        ResultsBrowserWindow._compute_burst_ids(fake)
-        rows = {r["filename"]: r["burst_id"] for r in db.get_all_photos()}
-        assert rows == {"A1": 1, "A2": 1, "S": None}
-        assert fake._burst_totals[1] == 2
-    finally:
-        db.close()

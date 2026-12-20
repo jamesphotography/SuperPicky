@@ -48,8 +48,8 @@ def _app_python_files() -> list:
 def test_app_files_found() -> None:
     """扫描必须真的扫到应用代码，避免静默假绿 / The scan must actually see app code."""
     names = {p.relative_to(REPO_ROOT).as_posix() for p in _app_python_files()}
-    assert "main.py" in names
-    assert "ui/main_window.py" in names
+    assert "superpicky_cli.py" in names
+    assert "core/photo_processor.py" in names
 
 
 def test_no_raw_atexit_register() -> None:
@@ -102,13 +102,3 @@ def test_run_all_lifo_once_and_isolates_failures(clean_registry) -> None:
     exit_hooks.run_all()
 
     assert calls == ["last", "boom", "first"]
-
-
-def test_main_window_exit_helper_uses_exit(monkeypatch) -> None:
-    """_exit_event_loop 必须走 QApplication.exit（不经 AppKit terminate）。"""
-    import ui.main_window as mw
-
-    seen = []
-    monkeypatch.setattr(mw.QApplication, "exit", staticmethod(lambda code=0: seen.append(code)))
-    mw._exit_event_loop()
-    assert seen == [0]

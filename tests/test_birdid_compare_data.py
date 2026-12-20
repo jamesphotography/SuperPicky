@@ -39,16 +39,3 @@ def test_disagree_filter_key_is_ignored(tmp_path):
         db.close()
 
 
-def test_filter_panel_has_no_disagree_switch():
-    pytest.importorskip("PySide6")
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication
-
-    _ = QApplication.instance() or QApplication([])
-    from tools.i18n import get_i18n
-    from ui.filter_panel import FilterPanel
-
-    panel = FilterPanel(get_i18n())
-    assert not hasattr(panel, "_disagree_only_cb")
-    assert "disagree_only" not in panel.get_filters()
-    panel.deleteLater()

@@ -143,33 +143,5 @@ def center(monkeypatch, tmp_path):
     w.close()
 
 
-def test_settings_center_persists_mode_and_groups(center):
-    w, cfg = center
-    assert w._format_mode_combo.currentData() == "all"
-    assert w._format_groups_box.isHidden()
-    assert not w._format_checks["jpeg"].isChecked()          # 默认不勾 / unchecked by default
-
-    w._format_mode_combo.setCurrentIndex(w._format_mode_combo.findData("selected"))
-    assert cfg.format_filter_mode == "selected"
-    assert not w._format_groups_box.isHidden()
-
-    w._format_checks["nikon"].setChecked(False)
-    assert "nikon" not in cfg.format_filter_groups
-    assert "canon" in cfg.format_filter_groups
 
 
-def test_start_dialog_mentions_active_filter(tmp_path):
-    from advanced_config import AdvancedConfig
-    from tools.i18n import get_i18n
-    from ui.main_window import SuperPickyMainWindow
-    fake = types.SimpleNamespace(i18n=get_i18n())
-    cfg = AdvancedConfig(config_file=str(tmp_path / "cfg.json"))
-
-    assert SuperPickyMainWindow._format_filter_summary(fake, cfg) == ""
-    cfg.set_format_filter_mode("selected")
-    cfg.set_format_filter_groups(["canon", "dng"])
-    text = SuperPickyMainWindow._format_filter_summary(fake, cfg)
-    assert "Canon" in text and "DNG" in text
-    cfg.set_format_filter_groups([])
-    assert SuperPickyMainWindow._format_filter_summary(fake, cfg) == \
-        get_i18n().t("dialogs.note_format_filter_none")

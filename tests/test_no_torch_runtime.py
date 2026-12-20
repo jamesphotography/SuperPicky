@@ -55,8 +55,8 @@ def test_main_modules_import_without_torch(tmp_path):
     """主要模块在没有 torch 的环境下都能导入 / Main modules import without torch."""
     code = (
         "import ai_model, iqa_scorer, core.keypoint_detector, core.flight_detector\n"
-        "import birdid.bird_identifier, core.photo_processor, core.crop_advisor, core.video_analyzer\n"
-        "import ui.main_window, ui.results_browser_window, ui.crop_studio\n"
+        "import birdid.bird_identifier, core.photo_processor, core.species_lookup, core.video_analyzer\n"
+        "import superpicky_cli\n"
         "print('OK', 'torch' in sys.modules)\n"
     )
     r = _run(code, tmp_path)

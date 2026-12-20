@@ -227,43 +227,6 @@ def test_picked_stage_appends_suffix_and_keeps_db_prefix(monkeypatch):
     assert proc.report_db.rows["IMG_1"]["picked"] == 1
 
 
-def test_mark_no_bird_marks_caption_everywhere(tmp_path):
-    """标记无鸟：DB、内存记录与写给 Lightroom 的题注都在首行标明「手动标记为无鸟」。"""
-    import os
-    from ui.results_browser_window import _run_mark_no_bird
-
-    nef = tmp_path / "IMG_2.NEF"
-    nef.write_bytes(b"x")
-    original = build_caption(_ranked(), ZH)
-    photo = {"filename": "IMG_2", "current_path": str(nef), "rating": 3,
-             "bird_species_cn": "铜翅鸠", "caption": original}
-
-    class _DB:
-        def __init__(self):
-            self.data = {}
-
-        def update_photo(self, key, data):
-            self.data.update(data)
-
-    class _Writer:
-        def __init__(self):
-            self.captions = []
-
-        def clear_species_metadata(self, *a, **k):
-            return True
-
-        def set_rating_and_pick(self, path, rating, caption=None, **k):
-            self.captions.append((rating, caption))
-            return True
-
-    db, writer = _DB(), _Writer()
-    _run_mark_no_bird(str(tmp_path), photo, db, "IMG_2", I18n("zh_CN"),
-                      old_bird_cn="铜翅鸠", metadata_writer=writer)
-    expected = f"{MANUAL_MARK} 手动标记为无鸟（下面是原评分说明）\n" + original
-    assert db.data["caption"] == expected
-    assert photo["caption"] == expected
-    assert writer.captions == [(-1, expected)]
-    assert os.path.exists(str(nef))
 
 
 def test_display_metrics_match_caption_basis():
@@ -298,23 +261,6 @@ def test_sharpness_sort_uses_iso_normalized_head_sharpness(tmp_path):
         db.close()
 
 
-def test_detail_panel_shows_caption_numbers():
-    """详情面板「头部锐度」「美学分」与题注里的数字一致（整数 / 一位小数）。"""
-    import os
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication
-    _app = QApplication.instance() or QApplication([])
-    from ui.detail_panel import DetailPanel
-    panel = DetailPanel(I18n("zh_CN"))
-    try:
-        panel._current_photo = {"filename": "IMG_3", "head_sharp": 608.0, "iso": 1600,
-                                "nima_score": 5.96, "adj_sharpness": 504.1, "adj_topiq": 6.55,
-                                "focus_status": "GOOD", "rating": 3}
-        panel._refresh_metadata()
-        assert panel._val_sharpness.text() == "578"    # 608 × 0.95
-        assert panel._val_aesthetic.text() == "6.0"
-    finally:
-        panel.close()
 
 
 def test_tiny_pool_shows_values_without_percentiles():

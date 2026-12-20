@@ -150,45 +150,9 @@ def _panel():
     return FilterPanel(get_i18n())
 
 
-def test_rating_chips_are_pure_union():
-    """
-    评分筹码那一排必须只剩并集分支——「精选」不能再混在里面。
-
-    混排是原来的病根：4 个筹码是并集、1 个是 AND 收窄，外观却一模一样，勾上
-    「精选」不是多包含一批而是把结果塌成十几张。
-    """
-    from ui.filter_panel import _RATING_OPTIONS
-
-    modes = {mode for mode, _, _ in _RATING_OPTIONS}
-    assert "picked" not in modes, f"精选不应在并集筹码里: {modes}"
-    assert modes == {"3", "2", "1", "nobird"}, modes
 
 
-def test_picked_only_switch_drives_the_filter():
-    """「只看精选」开关直接决定 picked_only，且默认关闭。"""
-    panel = _panel()
-    assert panel.get_filters()["picked_only"] is False
-
-    panel._picked_only_cb.setChecked(True)
-    assert panel.get_filters()["picked_only"] is True
 
 
-def test_reset_clears_picked_only():
-    """重置筛选必须解除收窄，否则「重置」后结果反而更少。"""
-    panel = _panel()
-    panel._picked_only_cb.setChecked(True)
-    panel.reset_all()
-    assert panel.get_filters()["picked_only"] is False
 
 
-def test_empty_result_fallback_clears_picked_only():
-    """
-    无结果回退必须解除收窄。
-
-    否则 picked_only 作为 AND 条件会继续把结果卡成空集——放宽星级根本救不
-    回来（旧目录 picked 全为 0 时尤其明显）。
-    """
-    panel = _panel()
-    panel._picked_only_cb.setChecked(True)
-    panel.select_all_ratings()
-    assert panel.get_filters()["picked_only"] is False

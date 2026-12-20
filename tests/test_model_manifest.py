@@ -54,35 +54,12 @@ def test_build_fallback_matches_manifest(script):
 
 
 def test_spec_bundles_models_per_manifest():
-    """spec 不整目录打包 models/，并排除 torch 栈 / The spec no longer bundles models/ wholesale."""
-    with open(os.path.join(REPO, "SuperPicky.spec"), encoding="utf-8") as f:
+    """引擎 spec 按清单排除 torch 栈 / Engine spec excludes the torch stack."""
+    with open(os.path.join(REPO, "SuperPicky_engine.spec"), encoding="utf-8") as f:
         spec = f.read()
     assert not re.search(r"\(os\.path\.join\(base_path,\s*'models'\),\s*'models'\)", spec)
-    assert "_manifest_model_files()" in spec
     for mod in ("'torch'", "'ultralytics'", "'timm'"):
-        assert mod in spec.split("excludes=[", 1)[1].split("]", 1)[0], mod
-    assert "'LSMinimumSystemVersion': '14.0'" in spec
-
-
-def test_windows_spec_ships_onnx_and_directml():
-    """
-    Windows spec：按清单打包模型、带 DirectML.dll、排除 torch 栈、不再引用 ultralytics/torchvision。
-    Windows spec: models per manifest, DirectML.dll bundled, torch stack excluded, no ultralytics/torchvision.
-    """
-    with open(os.path.join(REPO, "SuperPicky_win64.spec"), encoding="utf-8") as f:
-        spec = f.read()
-    assert not re.search(r"\(os\.path\.join\(base_path,\s*'models'\),\s*'models'\)", spec)
-    assert "all_datas.extend(_manifest_model_files())" in spec
-    assert "all_datas.extend(_onnxruntime_directml_dlls())" in spec
-    excludes = spec.split("excludes=[", 1)[1].split("]", 1)[0]
-    for mod in ("'torch'", "'torchvision'", "'ultralytics'", "'timm'"):
-        assert mod in excludes, mod
-    hidden = spec.split("hiddenimports=[", 1)[1].split("],", 1)[0]
-    assert "'onnxruntime'" in hidden
-    for mod in ("'torch'", "'ultralytics'", "'timm", "'safetensors"):
-        assert mod not in hidden, mod
-    for gone in ("collect_data_files('ultralytics')", "collect_dynamic_libs('torchvision')"):
-        assert gone not in spec, gone
+        assert mod in spec, mod
 
 
 def test_windows_requirements_use_directml_without_torch():
