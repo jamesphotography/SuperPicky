@@ -38,6 +38,7 @@ def test_version_without_qt() -> None:
     assert "capabilities" in payload and "regions-system-country" in payload["capabilities"]
     assert "report" in payload["capabilities"] and "export-ebird" in payload["capabilities"]
     assert "identify-json" in payload["capabilities"]
+    assert "species-search" in payload["capabilities"]
 
 
 def test_leading_cli_flag_is_optional() -> None:

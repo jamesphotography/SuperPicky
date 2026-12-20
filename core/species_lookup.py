@@ -256,7 +256,8 @@ def classify_match(row: Dict[str, Any], query: str) -> str:
         return "en"
     if sci and ql in sci:
         return "sci"
-    if (py and ql in py) or (abbr and ql in abbr):
+    q_nospace = ql.replace(" ", "")
+    if (py and (ql in py or (q_nospace and q_nospace in py.replace(" ", "")))) or (abbr and ql in abbr):
         return "pinyin"
     return "en"
 
