@@ -53,6 +53,14 @@ describe("foldersOverlap", () => {
 
   it("never matches across different Windows drives", () => {
     expect(foldersOverlap("C:\\x", "D:\\x", "windows")).toBe(false);
+    expect(foldersOverlap("C:\\", "D:\\x", "windows")).toBe(false);
+  });
+
+  it("treats root folders as overlapping any descendant", () => {
+    expect(foldersOverlap("/", "/p/a", "linux")).toBe(true);
+    expect(foldersOverlap("/p/a", "/", "mac")).toBe(true);
+    expect(foldersOverlap("C:/", "C:/Photos/Day1", "windows")).toBe(true);
+    expect(foldersOverlap("c:\\photos", "C:\\", "windows")).toBe(true);
   });
 });
 

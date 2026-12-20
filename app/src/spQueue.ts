@@ -70,6 +70,10 @@ export function foldersOverlap(a: string, b: string, platform: SpPlatform): bool
   const ka = folderKey(a, platform);
   const kb = folderKey(b, platform);
   if (ka === kb) return true;
+  // 根目录（"/" 或 "C:/"）与其下任何路径都重叠，但不同盘符（"C:/" 与 "D:/x"）不重叠。
+  // A root ("/" or "C:/") overlaps any path beneath it, but not another drive ("C:/" vs "D:/x").
+  if (isRootKey(ka)) return kb.startsWith(ka);
+  if (isRootKey(kb)) return ka.startsWith(kb);
   const segsA = ka.split("/");
   const segsB = kb.split("/");
   const [shorter, longer] = segsA.length <= segsB.length ? [segsA, segsB] : [segsB, segsA];

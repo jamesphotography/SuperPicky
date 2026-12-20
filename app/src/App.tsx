@@ -48,7 +48,6 @@ import {
   superpickySetRating,
   superpickySetSpecies,
   searchSpeciesRef,
-  superpickyProbe,
   superpickyStart,
   thumbStats,
   type AestheticsEvent,
@@ -126,6 +125,7 @@ import { EMPTY_META_FILTER, isMetaFilterActive, matchesMetaFilter, type Metadata
 import { canStitch } from "./pano";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "./AestheticsDialog";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
+import { useEngineCapabilities } from "./useEngineCapabilities";
 import { appendLog } from "./spRunLog";
 import { runQueue, type SpQueueItem, type SpSharedOptions } from "./spQueue";
 import { IS_MAC } from "./platform";
@@ -366,8 +366,6 @@ export default function App() {
   const [spRun, setSpRun] = useState<SuperPickyRunState | null>(null);
   /** 报告 / eBird 导出对话框状态。Report / eBird export dialog state. */
   const [spExportDialog, setSpExportDialog] = useState<{ kind: ExportKind; dir: string } | null>(null);
-  /** 内置选片引擎声明的能力列表（用于判断是否显示导出入口）。Engine capabilities from superpickyProbe (gates export entries). */
-  const [spCapabilities, setSpCapabilities] = useState<string[]>([]);
   const spRunRef = useRef<SuperPickyRunState | null>(null);
   spRunRef.current = spRun;
   /** 多目录队列的取消标志：点取消后置 true，runQueue 据此停止后续文件夹。Cancellation flag for the multi-folder queue: set on cancel so runQueue stops the remaining folders. */
@@ -1509,23 +1507,10 @@ export default function App() {
   }, []);
 
   const labExportEnabled = settings.labReportExport || settings.labEbirdExport;
-  useEffect(() => {
-    if (spCapabilities.length > 0) return;
-    let cancelled = false;
-    void superpickyProbe(getSuperPickyConfig())
-      .then((res) => {
-        if (!cancelled) setSpCapabilities(res.status === "ready" ? res.capabilities : []);
-      })
-      .catch(() => {
-        if (!cancelled) setSpCapabilities([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [labExportEnabled, spCapabilities.length]);
+  const labCaps = useEngineCapabilities(labExportEnabled);
 
-  const canExportReport = spCapabilities.includes("report");
-  const canExportEbird = spCapabilities.includes("export-ebird");
+  const canExportReport = labCaps.has("report");
+  const canExportEbird = labCaps.has("export-ebird");
 
   const openSuperPickyFor = useCallback((dir: string) => {
     if (spRunRef.current?.running) {
