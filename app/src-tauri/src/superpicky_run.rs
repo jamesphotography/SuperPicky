@@ -726,7 +726,7 @@ impl SuperPickyRunner {
         Self::default()
     }
 
-    fn run_reset_inner(
+    pub(crate) fn run_reset_inner(
         cfg: &SuperPickyConfig,
         dir: &Path,
         clear_species_locks: bool,

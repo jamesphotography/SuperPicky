@@ -25,6 +25,7 @@ import {
   type SuperPickyPlan,
   type SuperPickyProbeStatus,
   type SuperPickyRunOptions,
+  type SuperPickyWorkerStatus,
 } from "./api";
 import appIcon from "./assets/app-icon.png";
 import { QuotaBar } from "./QuotaBar";
@@ -98,6 +99,7 @@ interface Props {
   canExportReport: boolean;
   canExportEbird: boolean;
   onExport: (kind: ExportKind, dir: string) => void;
+  workerStatus?: SuperPickyWorkerStatus | null;
   tipsBar?: React.ReactNode;
 }
 
@@ -129,6 +131,7 @@ export function SuperPickyWorkbench({
   canExportReport,
   canExportEbird,
   onExport,
+  workerStatus,
   tipsBar,
 }: Props) {
   const { t, i18n } = useTranslation();
@@ -856,8 +859,23 @@ export function SuperPickyWorkbench({
             <ErrorBanner compact message={actionError ?? runState?.launchError ?? ""} />
           </div>
         ) : (
-          <div className="flex h-7 shrink-0 items-center justify-center rounded-md border border-border-color bg-surface px-3 text-2xs text-text-tertiary">
-            {t("workbench.formatBanner")}
+          <div className="flex h-7 shrink-0 items-center justify-between gap-2 rounded-md border border-border-color bg-surface px-3 text-2xs text-text-tertiary">
+            <span className="truncate">{t("workbench.formatBanner")}</span>
+            {workerStatus && workerStatus.phase !== "stopped" && (
+              <span className="flex shrink-0 items-center gap-1.5 text-2xs">
+                {workerStatus.phase === "warming" ? (
+                  <>
+                    <Loader2 size={ICON.xs} className="animate-spin text-accent" />
+                    <span className="text-text-secondary">{t("workbench.workerWarming")}</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                    <span className="text-text-tertiary">{t("workbench.workerReady")}</span>
+                  </>
+                )}
+              </span>
+            )}
           </div>
         )}
 

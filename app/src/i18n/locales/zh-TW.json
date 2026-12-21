@@ -1642,7 +1642,9 @@
     "focusBest": "精焦",
     "focusGood": "合焦",
     "focusBad": "失焦",
-    "focusWorst": "脫焦"
+    "focusWorst": "脫焦",
+    "workerWarming": "模型預熱中…",
+    "workerReady": "引擎已就緒"
   },
   "splash": {
     "tagline": "極速看圖 · 智慧選鳥",

@@ -53,6 +53,9 @@ import {
   superpickySetSpecies,
   searchSpeciesRef,
   superpickyStart,
+  superpickyWarmup,
+  superpickyWorkerStatus,
+  type SuperPickyWorkerStatus,
   thumbStats,
   type AestheticsEvent,
   type AestheticsFolder,
@@ -417,6 +420,39 @@ export default function App() {
   const [splashVisible, setSplashVisible] = useState<boolean>(() => settings.showSplash);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [workerStatus, setWorkerStatus] = useState<SuperPickyWorkerStatus | null>(null);
+
+  // Subscribe to resident engine warmup status updates.
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    void superpickyWorkerStatus()
+      .then(setWorkerStatus)
+      .catch(() => {});
+    void listen<SuperPickyWorkerStatus>("superpicky-worker-status", (ev) => {
+      setWorkerStatus(ev.payload);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
+  // Lazily warm culling ONNX models in the background as soon as the user is on Culling Home
+  // (never spawned when starting in pure Fast Photo Browser mode).
+  useEffect(() => {
+    if ((home || !folder) && homeMode === "cull") {
+      const targets = settings.superpickyAutoIdentify ? ["cull", "birdid"] : ["cull"];
+      void superpickyWarmup(targets, getSuperPickyConfig(i18n.language)).catch(() => {});
+    }
+  }, [home, folder, homeMode, settings.superpickyAutoIdentify, i18n.language]);
+
+  // Warm BirdTrace model when the user opens the single-photo BirdID dialog.
+  useEffect(() => {
+    if (birdIdDialog) {
+      void superpickyWarmup(["birdid"], getSuperPickyConfig(i18n.language)).catch(() => {});
+    }
+  }, [birdIdDialog, i18n.language]);
 
   // Sync native Tools → Bird Stats menu enabled state with Labs setting, and close if turned off.
   useEffect(() => {
@@ -3511,6 +3547,7 @@ export default function App() {
               canExportReport={canExportReport}
               canExportEbird={canExportEbird}
               onExport={openSpExport}
+              workerStatus={workerStatus}
               tipsBar={
                 settings.showHomeTips ? (
                   <HomeTipsBar

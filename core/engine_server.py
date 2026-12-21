@@ -1,0 +1,463 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+SuperPicky 常驻引擎服务（`engine serve`）：
+通过 stdin/stdout 单行 JSONL 协议常驻运行，支持：
+1. 后台按需懒加载与预热选鸟/识鸟 ONNX 模型单例（`warmup`）；
+2. 零冷启动复用已热好的模型执行一键识鸟（`identify`）；
+3. 零冷启动复用已热好的模型流式执行目录选片（`process`）与优雅取消（`cancel`）；
+4. 确定性优雅退出与资源回收（`shutdown` / stdin EOF）。
+
+SuperPicky resident engine server (`engine serve`):
+Long-lived stdin/stdout JSONL worker that lazily warms ONNX model singletons
+(`warmup`), runs near-instant single-photo BirdID (`identify`), streams
+zero-cold-start folder culling (`process`) with live `cancel`, and exits
+deterministically on `shutdown` or stdin EOF.
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import sys
+import threading
+import time
+from typing import Any, Callable, Dict, List, Optional, Set
+
+
+class _ReqTaggedStream:
+    """
+    轻量级 JSONL 流适配器：将 `cmd_process` 输出的每行 JSON 事件附加上 `req_id`
+    后通过服务端写锁发送到真实 stdout。
+
+    Lightweight JSONL stream adapter that injects `req_id` into each JSON line
+    emitted by `cmd_process` and forwards it through the server's locked writer.
+    """
+
+    def __init__(self, req_id: str, emit_fn: Callable[[Dict[str, Any]], None]) -> None:
+        self._req_id = req_id
+        self._emit = emit_fn
+        self._buf = ""
+
+    def write(self, data: str) -> int:
+        if not data:
+            return 0
+        self._buf += data
+        while "\n" in self._buf:
+            line, self._buf = self._buf.split("\n", 1)
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+                if isinstance(obj, dict):
+                    obj["req_id"] = self._req_id
+                    self._emit(obj)
+            except json.JSONDecodeError:
+                # 非 JSON 行转到 stderr，避免破坏协议帧 / Forward non-JSON lines to stderr.
+                print(line, file=sys.stderr)
+        return len(data)
+
+    def flush(self) -> None:
+        if self._buf.strip():
+            self.write("\n")
+
+
+class EngineServer:
+    """
+    常驻引擎核心控制器（无全局变量，全部状态封装在实例内）。
+
+    Resident engine server controller encapsulating all worker state without
+    module-level mutable globals.
+    """
+
+    def __init__(
+        self,
+        stdin_stream: Optional[io.TextIOBase] = None,
+        stdout_stream: Optional[io.TextIOBase] = None,
+        *,
+        warmup_loaders: Optional[Dict[str, Callable[[Callable[[str], None]], None]]] = None,
+    ) -> None:
+        self._stdin = stdin_stream if stdin_stream is not None else sys.stdin
+        self._stdout = stdout_stream if stdout_stream is not None else sys.stdout
+        self._write_lock = threading.Lock()
+        self._warmed: Set[str] = set()
+        self._warm_lock = threading.Lock()
+        self._active_lock = threading.Lock()
+        self._active_req_id: Optional[str] = None
+        self._active_cancel: Optional[Callable[[], None]] = None
+        self._active_thread: Optional[threading.Thread] = None
+        self._warmup_loaders = warmup_loaders if warmup_loaders is not None else {
+            "cull": self._load_cull_models,
+            "birdid": self._load_birdid_models,
+        }
+
+    def _emit(self, payload: Dict[str, Any]) -> None:
+        """
+        线程安全地向协议 stdout 写入一行紧凑 UTF-8 JSON。
+
+        Thread-safely write one compact UTF-8 JSON line to the protocol stdout.
+        """
+        line = json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
+        with self._write_lock:
+            try:
+                self._stdout.write(line)
+                self._stdout.flush()
+            except BrokenPipeError:
+                pass
+
+    @staticmethod
+    def _load_cull_models(on_step: Callable[[str], None]) -> None:
+        """
+        预热选鸟主流程所需的全部 ONNX 单例（YOLO + Keypoint + TOPIQ + Flight）。
+
+        Warm up all ONNX model singletons required by the culling pipeline
+        (YOLO, Keypoint, TOPIQ, and Flight detectors).
+        """
+        on_step("yolo")
+        import ai_model
+        ai_model.load_yolo_model()
+
+        on_step("keypoint")
+        from core.keypoint_detector import get_keypoint_detector
+        kp = get_keypoint_detector()
+        kp.load_model()
+
+        on_step("iqa")
+        ai_model._get_iqa_scorer()
+
+        on_step("flight")
+        from core.flight_detector import get_flight_detector
+        fd = get_flight_detector()
+        fd.load_model()
+
+    @staticmethod
+    def _load_birdid_models(on_step: Callable[[str], None]) -> None:
+        """
+        预热一键识鸟所需的 BirdTrace 分类模型与本地鸟类名录数据库单例。
+
+        Warm up the BirdTrace classifier and local bird database singletons.
+        """
+        on_step("birdid_db")
+        from birdid.bird_identifier import get_classifier, get_database_manager
+        get_database_manager()
+
+        on_step("birdid_classifier")
+        get_classifier()
+
+    def _handle_warmup(self, req_id: str, targets: List[str]) -> None:
+        """
+        按需预热指定模型组，已预热的目标直接跳过；过程通过 warmup_progress 上报。
+
+        Warm requested target groups idempotently, streaming warmup_progress events.
+        """
+        t0 = time.monotonic()
+        clean_targets = [t for t in targets if t in self._warmup_loaders]
+        if not clean_targets:
+            clean_targets = ["cull"]
+
+        errors: List[str] = []
+        with self._warm_lock:
+            for idx, target in enumerate(clean_targets, start=1):
+                if target in self._warmed:
+                    self._emit({
+                        "req_id": req_id,
+                        "type": "warmup_progress",
+                        "target": target,
+                        "step": "cached",
+                        "done": idx,
+                        "total": len(clean_targets),
+                    })
+                    continue
+
+                def _report(step: str, _target: str = target, _idx: int = idx) -> None:
+                    self._emit({
+                        "req_id": req_id,
+                        "type": "warmup_progress",
+                        "target": _target,
+                        "step": step,
+                        "done": _idx - 1,
+                        "total": len(clean_targets),
+                    })
+
+                try:
+                    self._warmup_loaders[target](_report)
+                    self._warmed.add(target)
+                    self._emit({
+                        "req_id": req_id,
+                        "type": "warmup_progress",
+                        "target": target,
+                        "step": "ready",
+                        "done": idx,
+                        "total": len(clean_targets),
+                    })
+                except Exception as exc:  # noqa: BLE001
+                    errors.append(f"{target}: {exc}")
+
+        elapsed_ms = int(round((time.monotonic() - t0) * 1000))
+        self._emit({
+            "req_id": req_id,
+            "type": "warmup_done",
+            "ok": len(errors) == 0,
+            "warmed": sorted(self._warmed),
+            "elapsed_ms": elapsed_ms,
+            **({"error": "; ".join(errors)} if errors else {}),
+        })
+
+    def _handle_identify(self, req_id: str, msg: Dict[str, Any]) -> None:
+        """
+        在常驻进程内执行单张识鸟，直接复用已热好的 BirdTrace / YOLO 单例。
+
+        Execute single-photo bird identification in-process reusing warmed singletons.
+        """
+        image = str(msg.get("image") or "").strip()
+        if not image:
+            self._emit({
+                "req_id": req_id,
+                "type": "identify_done",
+                "ok": False,
+                "error": "missing image path",
+            })
+            return
+
+        opts = msg.get("options") if isinstance(msg.get("options"), dict) else {}
+        top = int(opts.get("top") or 5)
+        ns = argparse.Namespace(
+            image=image,
+            top=top,
+            yolo=bool(opts.get("use_yolo", True)),
+            gps=bool(opts.get("use_gps", True)),
+            ebird=bool(opts.get("use_ebird", True)),
+            country=opts.get("country") or None,
+            region=opts.get("region") or None,
+            json=True,
+            write_exif=False,
+            threshold=70.0,
+        )
+
+        try:
+            import birdid_cli
+
+            result = birdid_cli.identify_single(ns, image)
+            if not result.get("success"):
+                err = str(result.get("error") or "Identification failed")
+                self._emit({
+                    "req_id": req_id,
+                    "type": "identify_done",
+                    "ok": False,
+                    "error": err,
+                })
+                return
+
+            payload = birdid_cli.format_identify_json(image, result, top_k=top)
+            with self._warm_lock:
+                self._warmed.add("birdid")
+            self._emit({
+                "req_id": req_id,
+                "type": "identify_done",
+                "ok": True,
+                "result": payload,
+            })
+        except Exception as exc:  # noqa: BLE001
+            self._emit({
+                "req_id": req_id,
+                "type": "identify_done",
+                "ok": False,
+                "error": str(exc),
+            })
+
+    def _handle_process(self, req_id: str, msg: Dict[str, Any]) -> None:
+        """
+        在后台工作线程内运行 `cmd_process`，使 stdin 监听循环可随时响应 `cancel`。
+
+        Run `cmd_process` on a worker thread so the stdin loop stays responsive
+        to `cancel` requests.
+        """
+        raw_argv = msg.get("argv")
+        if not isinstance(raw_argv, list) or not raw_argv:
+            self._emit({
+                "req_id": req_id,
+                "type": "process_exit",
+                "exit_code": 1,
+                "error": "missing process argv",
+            })
+            return
+
+        argv = [str(a) for a in raw_argv]
+        lang = msg.get("lang")
+
+        with self._active_lock:
+            if self._active_thread is not None and self._active_thread.is_alive():
+                self._emit({
+                    "req_id": req_id,
+                    "type": "process_exit",
+                    "exit_code": 1,
+                    "error": "engine worker busy",
+                })
+                return
+            self._active_req_id = req_id
+            self._active_cancel = None
+
+        def _register_cancel(fn: Callable[[], None]) -> None:
+            with self._active_lock:
+                if self._active_req_id == req_id:
+                    self._active_cancel = fn
+
+        def _worker() -> None:
+            exit_code = 1
+            try:
+                import superpicky_cli
+
+                if isinstance(lang, str) and lang.strip():
+                    try:
+                        from tools.i18n import set_language
+                        set_language(lang.strip())
+                    except Exception:
+                        pass
+
+                parser = superpicky_cli.build_parser()
+                parsed = parser.parse_args(argv)
+                stream = _ReqTaggedStream(req_id, self._emit)
+                exit_code = int(
+                    superpicky_cli.cmd_process(
+                        parsed,
+                        jsonl_stdout=stream,
+                        external_cancel_hook=_register_cancel,
+                    )
+                    or 0
+                )
+                with self._warm_lock:
+                    self._warmed.add("cull")
+            except SystemExit as exc:
+                exit_code = int(exc.code) if isinstance(exc.code, int) else 1
+            except Exception as exc:  # noqa: BLE001
+                self._emit({
+                    "req_id": req_id,
+                    "type": "error",
+                    "message": str(exc),
+                    "fatal": True,
+                })
+                self._emit({
+                    "req_id": req_id,
+                    "type": "done",
+                    "status": "failed",
+                })
+                exit_code = 1
+            finally:
+                with self._active_lock:
+                    if self._active_req_id == req_id:
+                        self._active_req_id = None
+                        self._active_cancel = None
+                self._emit({
+                    "req_id": req_id,
+                    "type": "process_exit",
+                    "exit_code": exit_code,
+                })
+
+        th = threading.Thread(target=_worker, name=f"engine-process-{req_id}", daemon=True)
+        with self._active_lock:
+            self._active_thread = th
+        th.start()
+
+    def _handle_cancel(self, req_id: Optional[str]) -> None:
+        """
+        触发当前正在运行的 `process` 任务的取消回调。
+
+        Trigger the cancel callback of the currently active `process` job.
+        """
+        cb: Optional[Callable[[], None]] = None
+        with self._active_lock:
+            if self._active_cancel is not None and (
+                not req_id or self._active_req_id == req_id
+            ):
+                cb = self._active_cancel
+        if cb is not None:
+            try:
+                cb()
+            except Exception:
+                pass
+
+    def _cleanup(self) -> None:
+        """
+        退出前的确定性资源回收：取消运行中任务并清理 ExifTool 常驻子进程。
+
+        Deterministic cleanup before exit: cancel active work and shut down
+        any resident ExifTool subprocess.
+        """
+        self._handle_cancel(None)
+        th: Optional[threading.Thread] = None
+        with self._active_lock:
+            th = self._active_thread
+        if th is not None and th.is_alive():
+            th.join(timeout=2.0)
+
+        try:
+            from tools.exiftool_manager import cleanup_exiftool
+            cleanup_exiftool()
+        except Exception:
+            pass
+
+    def serve_forever(self) -> int:
+        """
+        主事件循环：先输出 `ready` 握手帧，然后逐行消费 stdin JSON 指令直到 `shutdown` 或 EOF。
+
+        Main loop: emits an initial `ready` handshake line, then consumes JSON
+        commands line by line until `shutdown` or stdin EOF.
+        """
+        self._emit({"type": "ready", "pid": os.getpid()})
+
+        for raw_line in self._stdin:
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError as exc:
+                self._emit({"type": "protocol_error", "error": str(exc)})
+                continue
+
+            if not isinstance(msg, dict):
+                continue
+
+            cmd = str(msg.get("cmd") or "").strip().lower()
+            req_id = str(msg.get("req_id") or "")
+
+            if cmd == "ping":
+                with self._warm_lock:
+                    warmed = sorted(self._warmed)
+                self._emit({"req_id": req_id, "type": "pong", "warmed": warmed})
+            elif cmd == "warmup":
+                targets = msg.get("targets")
+                target_list = [str(t) for t in targets] if isinstance(targets, list) else ["cull"]
+                # Run warmup on a worker thread so `ping` / `shutdown` remain responsive.
+                threading.Thread(
+                    target=self._handle_warmup,
+                    args=(req_id, target_list),
+                    name="engine-warmup",
+                    daemon=True,
+                ).start()
+            elif cmd == "identify":
+                threading.Thread(
+                    target=self._handle_identify,
+                    args=(req_id, msg),
+                    name=f"engine-identify-{req_id}",
+                    daemon=True,
+                ).start()
+            elif cmd == "process":
+                self._handle_process(req_id, msg)
+            elif cmd == "cancel":
+                self._handle_cancel(req_id or None)
+            elif cmd == "shutdown":
+                break
+            else:
+                self._emit({
+                    "req_id": req_id,
+                    "type": "protocol_error",
+                    "error": f"unknown command: {cmd}",
+                })
+
+        self._cleanup()
+        self._emit({"type": "bye"})
+        return 0

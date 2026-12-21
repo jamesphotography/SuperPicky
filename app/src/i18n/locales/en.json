@@ -1682,7 +1682,9 @@
     "focusBest": "Critical",
     "focusGood": "Sharp",
     "focusBad": "Soft",
-    "focusWorst": "Blurred"
+    "focusWorst": "Blurred",
+    "workerWarming": "Warming models…",
+    "workerReady": "Engine ready"
   },
   "splash": {
     "tagline": "Ultra-Fast Photo Browser · Smart Bird Culling",

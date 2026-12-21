@@ -35,7 +35,7 @@ import sys
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from core.recursive_scanner import DEFAULT_SCAN_MAX_DEPTH
 from tools.i18n import apply_saved_language, t
 from constants import APP_VERSION
@@ -163,7 +163,7 @@ def cmd_version(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
                              "forget-missing", "lang", "config", "regions", "plan",
                              "log-events", "doctor", "regions-system-country",
                              "report", "export-ebird", "identify-json",
-                             "species-search"],
+                             "species-search", "serve"],
         }
         target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         target.flush()
@@ -214,7 +214,12 @@ def _build_jsonl_summary(stats: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def cmd_process(args, *, jsonl_stdout: Optional[Any] = None):
+def cmd_process(
+    args,
+    *,
+    jsonl_stdout: Optional[Any] = None,
+    external_cancel_hook: Optional[Callable[[Callable[[], None]], None]] = None,
+):
     """处理照片目录"""
     from tools.cli_processor import CLIProcessingPaused, CLIProcessor, CLIResumeError
     from tools.cli_settings import resolve_processing_settings, apply_config_overrides
@@ -272,7 +277,9 @@ def cmd_process(args, *, jsonl_stdout: Optional[Any] = None):
             jsonl_emitter=emitter,
         )
 
-        if jsonl_mode:
+        if external_cancel_hook is not None:
+            external_cancel_hook(processor.request_stop)
+        elif jsonl_mode:
             stdin_stop = start_stdin_cancel_listener(processor.request_stop)
 
         # 处理期间防休眠（core/keep_awake.py）；失败只记一行日志，不影响处理
@@ -978,7 +985,11 @@ def _apply_cli_language(lang_raw: Optional[str], argv: List[str],
 def main(argv: Optional[List[str]] = None) -> int:
     """主入口 / Main CLI entrypoint."""
     lang_raw, raw_argv = split_global_lang(list(sys.argv[1:] if argv is None else argv))
-    machine_output = "--jsonl" in raw_argv or "--json" in raw_argv
+    machine_output = (
+        "--jsonl" in raw_argv
+        or "--json" in raw_argv
+        or (len(raw_argv) > 0 and raw_argv[0] == "serve")
+    )
     real_stdout = None
     if machine_output:
         from tools.jsonl_events import ensure_cli_stdio
@@ -995,11 +1006,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             sys.stdout = real_stdout
 
 
-def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
-                lang_raw: Optional[str] = None) -> int:
-    lang_code = _apply_cli_language(lang_raw, raw_argv, real_stdout)
-    if lang_code is not None:
-        return lang_code
+def build_parser() -> argparse.ArgumentParser:
+    """
+    构建 SuperPicky 命令行参数解析器（供 CLI 主入口与常驻引擎 `serve` 共用）。
+
+    Build the SuperPicky CLI argument parser (shared by main CLI and resident `serve`).
+    """
     parser = argparse.ArgumentParser(
         prog='superpicky_cli',
         description=t("cli.sp_description"),
@@ -1012,6 +1024,9 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
     # ===== version 命令 =====
     p_version = subparsers.add_parser('version', help='Show SuperPicky version and CLI capabilities')
     p_version.add_argument('--json', action='store_true', help='Output machine-readable JSON')
+
+    # ===== serve 常驻引擎命令 =====
+    subparsers.add_parser('serve', help='Run persistent JSONL worker for warm model reuse')
 
     # ===== process 命令 =====
     # 设计：可覆盖项一律 default=None（哨兵）。None = 用户未指定 → 由 tools/cli_settings
@@ -1118,6 +1133,16 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
     p_sp_info.add_argument('key', help='Species key (scientific name)')
     p_sp_info.add_argument('--json', action='store_true', help='Output single-line JSON to stdout')
 
+    return parser
+
+
+def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
+                lang_raw: Optional[str] = None) -> int:
+    lang_code = _apply_cli_language(lang_raw, raw_argv, real_stdout)
+    if lang_code is not None:
+        return lang_code
+    parser = build_parser()
+
     # 解析参数
     args = parser.parse_args(raw_argv)
 
@@ -1127,6 +1152,10 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
 
     if args.command == 'version':
         return cmd_version(args, out=real_stdout)
+
+    if args.command == 'serve':
+        from core.engine_server import EngineServer
+        return EngineServer(stdout_stream=real_stdout).serve_forever()
 
     if args.command == 'config':
         from tools.cli_config import run_config

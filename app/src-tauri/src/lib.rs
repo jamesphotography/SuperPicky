@@ -32,6 +32,7 @@ mod stats;
 mod superpicky;
 mod pano;
 mod superpicky_engine;
+mod engine_worker;
 mod superpicky_run;
 mod superpicky_writeback;
 mod thumbs;
@@ -1698,17 +1699,47 @@ async fn superpicky_export(
 }
 
 #[tauri::command]
+fn superpicky_warmup(
+    targets: Option<Vec<String>>,
+    config: Option<superpicky_run::SuperPickyConfig>,
+    app: AppHandle,
+    worker: State<'_, Arc<engine_worker::EngineWorker>>,
+) {
+    let cfg = superpicky_run::resolve_config(config);
+    let target_list = targets.unwrap_or_else(|| vec!["cull".into()]);
+    let worker = Arc::clone(&worker);
+    worker.warmup(cfg, target_list, move |status| {
+        let _ = app.emit("superpicky-worker-status", status);
+    });
+}
+
+#[tauri::command]
+fn superpicky_worker_status(
+    worker: State<'_, Arc<engine_worker::EngineWorker>>,
+) -> engine_worker::WorkerStatus {
+    worker.status()
+}
+
+#[tauri::command]
 async fn superpicky_start(
     dir: String,
     options: superpicky_run::RunOptions,
     config: Option<superpicky_run::SuperPickyConfig>,
     app: AppHandle,
     runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>,
+    worker: State<'_, Arc<engine_worker::EngineWorker>>,
 ) -> Result<superpicky_run::RunOutcome, String> {
     let cfg = superpicky_run::resolve_config(config);
     let runner = Arc::clone(&runner);
+    let worker = Arc::clone(&worker);
     tauri::async_runtime::spawn_blocking(move || {
-        runner.run(&cfg, std::path::Path::new(&dir), &options, |ev| {
+        let path = std::path::Path::new(&dir);
+        if let Some(outcome) = worker.run_process(&cfg, path, &options, |ev| {
+            let _ = app.emit("superpicky-progress", ev);
+        })? {
+            return Ok(outcome);
+        }
+        runner.run(&cfg, path, &options, |ev| {
             let _ = app.emit("superpicky-progress", ev);
         })
     })
@@ -1739,12 +1770,18 @@ async fn superpicky_identify(
     options: superpicky_engine::IdentifyOptions,
     config: Option<superpicky_run::SuperPickyConfig>,
     state: State<'_, Arc<BirdIdState>>,
+    worker: State<'_, Arc<engine_worker::EngineWorker>>,
 ) -> Result<Option<superpicky_engine::IdentifyResult>, String> {
     let cfg = superpicky_run::resolve_config(config);
     let seq = state.active_seq.fetch_add(1, Ordering::AcqRel) + 1;
     let state = Arc::clone(&state);
+    let worker = Arc::clone(&worker);
     let res = tauri::async_runtime::spawn_blocking(move || {
-        superpicky_engine::identify(&cfg, std::path::Path::new(&image), &options)
+        let path = std::path::Path::new(&image);
+        if let Some(warm_res) = worker.identify(&cfg, path, &options)? {
+            return Ok(warm_res);
+        }
+        superpicky_engine::identify(&cfg, path, &options)
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -2018,8 +2055,11 @@ async fn superpicky_doctor(deep: bool, config: Option<superpicky_run::SuperPicky
 }
 
 #[tauri::command]
-fn superpicky_cancel(runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>) -> bool {
-    runner.cancel()
+fn superpicky_cancel(
+    runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>,
+    worker: State<'_, Arc<engine_worker::EngineWorker>>,
+) -> bool {
+    worker.cancel_process() || runner.cancel()
 }
 
 /// Writes a rating change back into the SuperPicky results holding `paths`
@@ -2234,6 +2274,8 @@ pub fn run() {
     let thumbs_exit = Arc::clone(&thumbs);
     let sp_runner = Arc::new(superpicky_run::SuperPickyRunner::new());
     let sp_runner_exit = Arc::clone(&sp_runner);
+    let sp_worker = Arc::new(engine_worker::EngineWorker::new());
+    let sp_worker_exit = Arc::clone(&sp_worker);
     let ae_runner = Arc::new(aesthetics_run::AestheticsRunner::new());
     let ae_runner_exit = Arc::clone(&ae_runner);
     let pano_runner = Arc::new(pano::runner::PanoRunner::new());
@@ -2271,6 +2313,7 @@ pub fn run() {
         .manage(Arc::new(apple_photos::ApplePhotosState::default()))
         .manage(Arc::new(focus::FocusStore::new()))
         .manage(sp_runner)
+        .manage(sp_worker)
         // Rating write-back to SuperPicky; a write-back still running at exit is left to
         // finish (it is short, and stopping it mid-move would split a photo from its sidecar).
         .manage(Arc::new(superpicky_writeback::WritebackState::new()))
@@ -2735,6 +2778,8 @@ pub fn run() {
             superpicky_reset,
             superpicky_analyze_video,
             superpicky_export,
+            superpicky_warmup,
+            superpicky_worker_status,
             superpicky_start,
             superpicky_cancel,
             superpicky_plan,
@@ -2826,6 +2871,7 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Exit) {
                 thumbs_exit.flush_disk();
                 sp_runner_exit.cancel_on_exit();
+                sp_worker_exit.shutdown_on_exit();
                 ae_runner_exit.cancel_on_exit();
                 pano_runner_exit.cancel_on_exit();
             }

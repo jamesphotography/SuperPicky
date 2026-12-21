@@ -1218,6 +1218,19 @@ export const superpickyAnalyzeVideo = (
     options,
     config: config ?? null,
   });
+export interface SuperPickyWorkerStatus {
+  phase: "stopped" | "warming" | "ready" | "busy";
+  warmed: string[];
+}
+
+export const superpickyWarmup = (
+  targets?: string[],
+  config?: SuperPickyConfig | null,
+) => invoke<void>("superpicky_warmup", { targets: targets ?? null, config: config ?? null });
+
+export const superpickyWorkerStatus = () =>
+  invoke<SuperPickyWorkerStatus>("superpicky_worker_status");
+
 export const superpickyStart = (
   dir: string,
   options: SuperPickyRunOptions,
