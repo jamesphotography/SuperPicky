@@ -1578,6 +1578,13 @@ export default function App() {
   const handleStartSuperPicky = useCallback(
     async (dir: string, options: SuperPickyRunOptions) => {
       await flushMarks();
+      const prevLog =
+        options.resume && spRunRef.current?.dir === dir
+          ? appendLog(spRunRef.current.log, {
+              level: "info",
+              message: t("workbench.logResuming"),
+            })
+          : [];
       setSpRun({
         dir,
         running: true,
@@ -1590,7 +1597,9 @@ export default function App() {
         current: "",
         stage: "scan",
         warnings: 0,
-        log: [],
+        log: prevLog,
+        preview: options.resume ? (spRunRef.current?.preview ?? null) : null,
+        recentPicks: options.resume ? (spRunRef.current?.recentPicks ?? []) : [],
         outcome: null,
         launchError: null,
       });

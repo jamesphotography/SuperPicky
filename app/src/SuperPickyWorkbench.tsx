@@ -5,6 +5,8 @@ import {
   AlertTriangle,
   ArrowRight,
   Bird,
+  Check,
+  Copy,
   FileSpreadsheet,
   FileText,
   FolderPlus,
@@ -132,6 +134,7 @@ export function SuperPickyWorkbench({
   const [pathInput, setPathInput] = useState("");
   const [params, setParams] = useState<QuickParams>(DEFAULT_PARAMS);
   const [resetting, setResetting] = useState(false);
+  const [copiedLog, setCopiedLog] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const logEndRef = useRef<HTMLDivElement>(null);
 
@@ -349,6 +352,12 @@ export function SuperPickyWorkbench({
     return folderAction(st, e.mode === "rerun");
   };
 
+  const isResumable = useMemo(() => {
+    if (running) return false;
+    if (doneOutcome?.status === "paused") return true;
+    return runnableEntries.some((e) => Boolean(e.plan?.resumeAvailable));
+  }, [running, doneOutcome?.status, runnableEntries]);
+
   const handleStartClick = () => {
     if (running) {
       onCancel();
@@ -363,28 +372,41 @@ export function SuperPickyWorkbench({
     };
     if (runnableEntries.length === 1) {
       const only = runnableEntries[0];
-      const wasPaused = doneOutcome?.status === "paused" && runState?.dir === only.dir;
-      const action = wasPaused ? "reprocess" : entryAction(only);
+      const shouldResume =
+        (doneOutcome?.status === "paused" && runState?.dir === only.dir) ||
+        Boolean(only.plan?.resumeAvailable);
+      const action = shouldResume ? "resume" : entryAction(only);
       onStart(only.dir, {
         autoIdentify: shared.autoIdentify,
         organize: shared.organize,
         flight: shared.flight,
-        resume: false,
-        resetFirst: wasPaused || action === "reprocess" || Boolean(only.plan?.resumeAvailable),
+        resume: action === "resume",
+        resetFirst: action === "reprocess",
       });
       return;
     }
     const items: SpQueueItem[] = runnableEntries.map((e) => {
-      const action = e.plan?.resumeAvailable ? "reprocess" : entryAction(e);
+      const action = entryAction(e);
       const photos =
         action === "skip"
           ? 0
-          : e.plan?.processed && e.mode === "incremental" && !e.plan.resumeAvailable
+          : e.plan?.processed && e.mode === "incremental"
             ? e.plan.processed.new
             : (e.plan?.photos.total ?? 0);
       return { dir: e.dir, action, photos };
     });
     onStartQueue(items, shared);
+  };
+
+  const handleCopyLog = () => {
+    const text =
+      runState && runState.log.length > 0
+        ? runState.log.map((l) => l.message).join("\n")
+        : `${t("workbench.consoleWelcome")}\n${t("workbench.consoleReadyTip")}`;
+    void navigator.clipboard.writeText(text).then(() => {
+      setCopiedLog(true);
+      window.setTimeout(() => setCopiedLog(false), 1500);
+    });
   };
 
   const handleResetClick = async () => {
@@ -729,31 +751,41 @@ export function SuperPickyWorkbench({
         <section className="flex min-h-0 flex-1 flex-col gap-1.5">
           <div className="flex shrink-0 items-center justify-between text-2xs">
             <span className="font-semibold tracking-wider text-text-tertiary">CONSOLE</span>
-            <span className="flex items-center gap-1.5 text-text-tertiary">
-              <span
-                className={clsx(
-                  "h-1.5 w-1.5 rounded-full",
-                  running
-                    ? "animate-pulse bg-accent"
-                    : doneOutcome?.status === "failed"
-                      ? "bg-danger"
-                      : doneOutcome?.status === "paused"
-                        ? "bg-warning"
-                        : "bg-accent",
-                )}
-              />
-              <span>
-                {running
-                  ? t("workbench.statusRunning")
-                  : doneOutcome?.status === "paused"
-                    ? t("workbench.statusPaused")
-                    : doneOutcome
-                      ? t("workbench.statusDone")
-                      : t("workbench.statusReady")}
+            <div className="flex items-center gap-3 text-text-tertiary">
+              <button
+                type="button"
+                onClick={handleCopyLog}
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-text-tertiary transition-colors hover:bg-bg-tertiary hover:text-text-primary"
+              >
+                {copiedLog ? <Check size={ICON.xs} className="text-accent" /> : <Copy size={ICON.xs} />}
+                <span>{copiedLog ? t("workbench.copiedLog") : t("workbench.copyLog")}</span>
+              </button>
+              <span className="flex items-center gap-1.5">
+                <span
+                  className={clsx(
+                    "h-1.5 w-1.5 rounded-full",
+                    running
+                      ? "animate-pulse bg-accent"
+                      : doneOutcome?.status === "failed"
+                        ? "bg-danger"
+                        : doneOutcome?.status === "paused"
+                          ? "bg-warning"
+                          : "bg-accent",
+                  )}
+                />
+                <span>
+                  {running
+                    ? t("workbench.statusRunning")
+                    : doneOutcome?.status === "paused"
+                      ? t("workbench.statusPaused")
+                      : doneOutcome
+                        ? t("workbench.statusDone")
+                        : t("workbench.statusReady")}
+                </span>
               </span>
-            </span>
+            </div>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-border-color bg-bg-primary p-3 font-mono text-xs leading-relaxed text-text-secondary">
+          <div className="min-h-0 flex-1 cursor-text select-text overflow-y-auto rounded-lg border border-border-color bg-bg-primary p-3 font-mono text-xs leading-relaxed text-text-secondary">
             {runState && runState.log.length > 0 ? (
               runState.log.map((line, idx) => (
                 <div
@@ -860,12 +892,14 @@ export function SuperPickyWorkbench({
               ? runState?.cancelling
                 ? t("spRun.cancelling")
                 : t("workbench.stopBtn")
-              : runnableEntries.length > 1
-                ? t("workbench.startQueueBtn", {
-                    folders: runnableEntries.length,
-                    photos: totalRunPhotos,
-                  })
-                : t("workbench.startBtn")}
+              : isResumable
+                ? t("workbench.resumeBtn")
+                : runnableEntries.length > 1
+                  ? t("workbench.startQueueBtn", {
+                      folders: runnableEntries.length,
+                      photos: totalRunPhotos,
+                    })
+                  : t("workbench.startBtn")}
           </Button>
         </footer>
       </div>
