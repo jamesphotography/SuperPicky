@@ -3306,6 +3306,11 @@ export default function App() {
               onEditSpecies={
                 folder && selected !== null && entry && !entry.isVideo && sp?.records[selected] ? openSpeciesEditor : undefined
               }
+              onIdentifyBird={
+                canIdentify && folder && entry && !entry.isVideo
+                  ? () => setBirdIdDialog({ initialImage: fullPathOfEntry(folder.root, entry.rel) })
+                  : undefined
+              }
               onOpenExifEditor={
                 folder && targets(sel).length > 0
                   ? () => setExifDialog({ generation: folder.generation, indices: targets(sel) })

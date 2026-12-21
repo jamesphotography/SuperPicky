@@ -42,6 +42,8 @@ interface Props {
   onHoverClipping?: (mode: ClippingHover) => void;
   /** Opens the SuperPicky species editor; omitted when it is not available. */
   onEditSpecies?: () => void;
+  /** Opens the BirdID panel pre-loaded with the current photo. */
+  onIdentifyBird?: () => void;
 }
 
 /** Wait this long after the selection settles before reading EXIF. */
@@ -80,6 +82,7 @@ export function InfoPanel({
   onToggleClipping,
   onHoverClipping,
   onEditSpecies,
+  onIdentifyBird,
 }: Props) {
   const { t, i18n } = useTranslation();
   const [info, setInfo] = useState<FileInfo | null>(null);
@@ -407,7 +410,15 @@ export function InfoPanel({
         </>
       )}
 
-      {sp && <SuperPickyCard sp={sp} isEn={i18n.language === "en"} onEditSpecies={onEditSpecies} onCopy={copyField} />}
+      {sp && (
+        <SuperPickyCard
+          sp={sp}
+          isEn={i18n.language === "en"}
+          onEditSpecies={onEditSpecies}
+          onIdentifyBird={onIdentifyBird}
+          onCopy={copyField}
+        />
+      )}
       {aesthetics && <AestheticsCard ae={aesthetics} />}
 
       <dl className="grid grid-cols-[max-content_1fr] gap-x-2 gap-y-1.5 text-sm">
@@ -508,11 +519,13 @@ function SuperPickyCard({
   sp,
   isEn,
   onEditSpecies,
+  onIdentifyBird,
   onCopy,
 }: {
   sp: SuperPickyRecord;
   isEn: boolean;
   onEditSpecies?: () => void;
+  onIdentifyBird?: () => void;
   onCopy?: (text: string) => void;
 }) {
   const { t } = useTranslation();
@@ -548,6 +561,33 @@ function SuperPickyCard({
   }
   if (sp.exposureStatus) metrics.push([t("sp.exposure"), sp.exposureStatus]);
 
+  const speciesActions = (
+    <>
+      {onIdentifyBird && (
+        <button
+          type="button"
+          onClick={onIdentifyBird}
+          title={t("birdid.title")}
+          aria-label={t("birdid.title")}
+          className="rounded p-0.5 text-text-tertiary hover:bg-bg-tertiary hover:text-text-primary"
+        >
+          <Bird size={ICON.xs} />
+        </button>
+      )}
+      {onEditSpecies && (
+        <button
+          type="button"
+          onClick={onEditSpecies}
+          title={t("spSpecies.edit")}
+          aria-label={t("spSpecies.edit")}
+          className="rounded p-0.5 text-text-tertiary hover:bg-bg-tertiary hover:text-text-primary"
+        >
+          <Pencil size={ICON.xs} />
+        </button>
+      )}
+    </>
+  );
+
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border-color bg-bg-primary/60 p-2.5 text-xs">
       <div className="flex items-center justify-between gap-2">
@@ -581,17 +621,7 @@ function SuperPickyCard({
                 {Math.round(sp.speciesConf <= 1 ? sp.speciesConf * 100 : sp.speciesConf)}%
               </span>
             )}
-            {onEditSpecies && (
-              <button
-                type="button"
-                onClick={onEditSpecies}
-                title={t("spSpecies.edit")}
-                aria-label={t("spSpecies.edit")}
-                className="rounded p-0.5 text-text-tertiary hover:bg-bg-tertiary hover:text-text-primary"
-              >
-                <Pencil size={ICON.xs} />
-              </button>
-            )}
+            {speciesActions}
           </div>
         </div>
       ) : altSpecies ? (
@@ -612,48 +642,18 @@ function SuperPickyCard({
                 {Math.round(sp.altConf <= 1 ? sp.altConf * 100 : sp.altConf)}%
               </span>
             )}
-            {onEditSpecies && (
-              <button
-                type="button"
-                onClick={onEditSpecies}
-                title={t("spSpecies.edit")}
-                aria-label={t("spSpecies.edit")}
-                className="rounded p-0.5 text-text-tertiary hover:bg-bg-tertiary hover:text-text-primary"
-              >
-                <Pencil size={ICON.xs} />
-              </button>
-            )}
+            {speciesActions}
           </div>
         </div>
       ) : !sp.hasBird ? (
         <div className="flex items-center justify-between gap-1.5 text-text-tertiary">
           <span>{t("sp.noBird")}</span>
-          {onEditSpecies && (
-            <button
-              type="button"
-              onClick={onEditSpecies}
-              title={t("spSpecies.edit")}
-              aria-label={t("spSpecies.edit")}
-              className="rounded p-0.5 text-text-tertiary hover:bg-bg-tertiary hover:text-text-primary"
-            >
-              <Pencil size={ICON.xs} />
-            </button>
-          )}
+          <div className="flex shrink-0 items-center gap-1">{speciesActions}</div>
         </div>
       ) : (
         <div className="flex items-center justify-between gap-1.5 text-text-tertiary">
           <span>{t("sp.unidentified")}</span>
-          {onEditSpecies && (
-            <button
-              type="button"
-              onClick={onEditSpecies}
-              title={t("spSpecies.edit")}
-              aria-label={t("spSpecies.edit")}
-              className="rounded p-0.5 text-text-tertiary hover:bg-bg-tertiary hover:text-text-primary"
-            >
-              <Pencil size={ICON.xs} />
-            </button>
-          )}
+          <div className="flex shrink-0 items-center gap-1">{speciesActions}</div>
         </div>
       )}
 
