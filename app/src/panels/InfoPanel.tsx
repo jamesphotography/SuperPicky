@@ -84,6 +84,31 @@ export function InfoPanel({
   const { t, i18n } = useTranslation();
   const [info, setInfo] = useState<FileInfo | null>(null);
   const [gpsCopied, setGpsCopied] = useState(false);
+  const [copiedText, setCopiedText] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+  const copyField = (text: string | null | undefined) => {
+    const val = text?.trim();
+    if (!val) return;
+    void navigator.clipboard
+      .writeText(val)
+      .then(() => {
+        setCopiedText(val);
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopiedText(null);
+          copyTimerRef.current = null;
+        }, 1500);
+      })
+      .catch(() => {});
+  };
+  const copyableCls = "cursor-copy rounded px-1 -mx-1 hover:bg-surface/80 transition-colors";
+  const copyTitle = (val: string | null | undefined) =>
+    val ? `${val} · ${t("info.doubleClickCopy")}` : undefined;
   const [moreExifOpen, setMoreExifOpen] = useState<boolean>(() => {
     try {
       return localStorage.getItem(MORE_EXIF_KEY) === "1";
@@ -273,16 +298,28 @@ export function InfoPanel({
       )}
 
       <div className="min-w-0 space-y-1">
-        <div className="truncate text-md font-semibold" title={entry.rel}>
+        <div
+          onDoubleClick={() => copyField(name)}
+          className={clsx("truncate text-md font-semibold", copyableCls)}
+          title={copyTitle(entry.rel)}
+        >
           {name}
         </div>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-text-secondary tabular">
+        <div
+          onDoubleClick={() => copyField([dimsText, sizeText, formatText].filter(Boolean).join(" · "))}
+          title={copyTitle([dimsText, sizeText, formatText].filter(Boolean).join(" · "))}
+          className={clsx("flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-text-secondary tabular", copyableCls)}
+        >
           {dimsText && <span>{dimsText}</span>}
           {sizeText && <span>{sizeText}</span>}
           <span className="text-text-tertiary">{formatText}</span>
         </div>
         {entry.rel.includes("/") && (
-          <div className="truncate text-2xs text-text-tertiary" title={entry.rel}>
+          <div
+            onDoubleClick={() => copyField(entry.rel.slice(0, entry.rel.lastIndexOf("/")))}
+            className={clsx("truncate text-2xs text-text-tertiary", copyableCls)}
+            title={copyTitle(entry.rel)}
+          >
             {entry.rel.slice(0, entry.rel.lastIndexOf("/"))}
           </div>
         )}
@@ -370,14 +407,18 @@ export function InfoPanel({
         </>
       )}
 
-      {sp && <SuperPickyCard sp={sp} isEn={i18n.language === "en"} onEditSpecies={onEditSpecies} />}
+      {sp && <SuperPickyCard sp={sp} isEn={i18n.language === "en"} onEditSpecies={onEditSpecies} onCopy={copyField} />}
       {aesthetics && <AestheticsCard ae={aesthetics} />}
 
       <dl className="grid grid-cols-[max-content_1fr] gap-x-2 gap-y-1.5 text-sm">
         {rows.map(([k, v]) => (
           <div key={k} className="contents">
             <dt className="whitespace-nowrap text-text-tertiary">{k}</dt>
-            <dd className="m-0 min-w-0 truncate" title={v ?? undefined}>
+            <dd
+              onDoubleClick={v ? () => copyField(v) : undefined}
+              className={clsx("m-0 min-w-0 truncate", v && copyableCls)}
+              title={copyTitle(v)}
+            >
               {v || <span className="text-text-tertiary">—</span>}
             </dd>
           </div>
@@ -427,7 +468,11 @@ export function InfoPanel({
               {extraRows.map(([k, v]) => (
                 <div key={k} className="contents">
                   <dt className="whitespace-nowrap text-text-tertiary">{k}</dt>
-                  <dd className="m-0 min-w-0 truncate text-text-secondary" title={v}>
+                  <dd
+                    onDoubleClick={() => copyField(v)}
+                    className={clsx("m-0 min-w-0 truncate text-text-secondary", copyableCls)}
+                    title={copyTitle(v)}
+                  >
                     {v}
                   </dd>
                 </div>
@@ -446,6 +491,14 @@ export function InfoPanel({
           onOpenExifEditor={onOpenExifEditor}
         />
       )}
+
+      {copiedText && (
+        <div className="pointer-events-none sticky bottom-1 z-20 mx-auto flex max-w-full items-center gap-1.5 rounded-full border border-border-color bg-bg-primary/95 px-2.5 py-1 text-xs text-text-primary shadow-lg">
+          <Check size={ICON.xs} className="shrink-0 text-success" />
+          <span className="shrink-0 font-medium">{t("send.copied")}</span>
+          <span className="truncate text-text-tertiary">{copiedText}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -455,10 +508,12 @@ function SuperPickyCard({
   sp,
   isEn,
   onEditSpecies,
+  onCopy,
 }: {
   sp: SuperPickyRecord;
   isEn: boolean;
   onEditSpecies?: () => void;
+  onCopy?: (text: string) => void;
 }) {
   const { t } = useTranslation();
   const [captionExpanded, setCaptionExpanded] = useState(false);
@@ -513,7 +568,11 @@ function SuperPickyCard({
 
       {species ? (
         <div className="flex items-center justify-between gap-1.5">
-          <span className="min-w-0 truncate text-sm font-semibold text-text-primary" title={species}>
+          <span
+            onDoubleClick={() => onCopy?.(species)}
+            className="min-w-0 cursor-copy truncate rounded px-1 -mx-1 text-sm font-semibold text-text-primary hover:bg-surface/80 transition-colors"
+            title={`${species} · ${t("info.doubleClickCopy")}`}
+          >
             {species}
           </span>
           <div className="flex shrink-0 items-center gap-1">
@@ -537,7 +596,11 @@ function SuperPickyCard({
         </div>
       ) : altSpecies ? (
         <div className="flex items-center justify-between gap-1.5 text-text-secondary">
-          <span className="min-w-0 truncate" title={altSpecies}>
+          <span
+            onDoubleClick={() => onCopy?.(altSpecies)}
+            className="min-w-0 cursor-copy truncate rounded px-1 -mx-1 hover:bg-surface/80 transition-colors"
+            title={`${altSpecies} · ${t("info.doubleClickCopy")}`}
+          >
             {t("sp.candidatePrefix")} {altSpecies}
           </span>
           <div className="flex shrink-0 items-center gap-1">
@@ -610,7 +673,13 @@ function SuperPickyCard({
           {metrics.map(([k, v]) => (
             <div key={k} className="flex items-baseline justify-between gap-1">
               <dt className="text-text-tertiary">{k}</dt>
-              <dd className="tabular m-0 font-medium text-text-primary">{v}</dd>
+              <dd
+                onDoubleClick={() => onCopy?.(`${k}: ${v}`)}
+                title={`${k}: ${v} · ${t("info.doubleClickCopy")}`}
+                className="tabular m-0 cursor-copy rounded px-1 -mx-1 font-medium text-text-primary hover:bg-surface/80 transition-colors"
+              >
+                {v}
+              </dd>
             </div>
           ))}
         </dl>
@@ -620,9 +689,14 @@ function SuperPickyCard({
         <button
           type="button"
           onClick={() => setCaptionExpanded((v) => !v)}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            onCopy?.(sp.caption!);
+          }}
           aria-expanded={captionExpanded}
+          title={t("info.doubleClickCopy")}
           className={clsx(
-            "m-0 w-full border-t border-border-color pt-1.5 text-left text-xs leading-relaxed text-text-secondary whitespace-pre-wrap hover:text-text-primary transition-colors",
+            "m-0 w-full cursor-copy border-t border-border-color pt-1.5 text-left text-xs leading-relaxed text-text-secondary whitespace-pre-wrap hover:text-text-primary transition-colors",
             !captionExpanded && "line-clamp-2",
           )}
         >

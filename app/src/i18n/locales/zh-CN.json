@@ -182,6 +182,7 @@
     "metaAuthor": "作者",
     "metaLocation": "地点",
     "doubleClickEdit": "双击编辑",
+    "doubleClickCopy": "双击复制",
     "eq35": "等效 {{mm}} mm",
     "moreExif": "更多拍摄信息",
     "expProgramLabel": "拍摄模式",

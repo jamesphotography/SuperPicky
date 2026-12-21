@@ -191,6 +191,7 @@
     "metaAuthor": "Creator",
     "metaLocation": "Location",
     "doubleClickEdit": "Double-click to edit",
+    "doubleClickCopy": "Double-click to copy",
     "eq35": "{{mm}} mm eq.",
     "moreExif": "More shooting info",
     "expProgramLabel": "Mode",
