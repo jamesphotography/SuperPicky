@@ -1,6 +1,8 @@
 {
   "app": {
-    "name": "SuperPicky"
+    "name": "SuperPicky",
+    "brandTitle": "慧眼选鸟 SuperPicky",
+    "byline": "By 詹姆斯于震 James Yu"
   },
   "toolbar": {
     "stats": "鸟类统计",
@@ -1487,7 +1489,7 @@
     "retryMetadata": "重试写入元数据"
   },
   "workbench": {
-    "subtitle": "AI 生态摄影智能选片",
+    "subtitle": "生态摄影智能选片",
     "skillChipTip": "点击打开设置中心调整评星档位",
     "skillBeginner": "入门摄影师",
     "skillIntermediate": "进阶摄影师",

@@ -4,7 +4,6 @@ import { open as pickDirDialog } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
   ArrowRight,
-  Bird,
   Check,
   Copy,
   FileSpreadsheet,
@@ -27,6 +26,7 @@ import {
   type SuperPickyProbeStatus,
   type SuperPickyRunOptions,
 } from "./api";
+import appIcon from "./assets/app-icon.png";
 import { QuotaBar } from "./QuotaBar";
 import { valuesOf } from "./engineSettings";
 import { spPlatform } from "./platform";
@@ -486,12 +486,17 @@ export function SuperPickyWorkbench({
         {/* 1. Brand Header (4.x parity + startup mode switch) */}
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent text-button-text">
-              <Bird size={ICON.lg} strokeWidth={2} />
-            </div>
+            <img
+              src={appIcon}
+              alt={t("app.name")}
+              className="h-11 w-11 shrink-0 rounded-lg object-contain"
+            />
             <div>
-              <div className="text-lg font-bold tracking-tight text-text-primary">
-                {t("app.name")}
+              <div className="flex items-baseline gap-2">
+                <span className="text-lg font-bold tracking-tight text-text-primary">
+                  {t("app.brandTitle")}
+                </span>
+                <span className="text-2xs text-text-tertiary">{t("app.byline")}</span>
               </div>
               <div className="text-xs text-text-secondary">{t("workbench.subtitle")}</div>
             </div>

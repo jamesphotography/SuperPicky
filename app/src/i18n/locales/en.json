@@ -1,6 +1,8 @@
 {
   "app": {
-    "name": "SuperPicky"
+    "name": "SuperPicky",
+    "brandTitle": "SuperPicky",
+    "byline": "By James Yu"
   },
   "toolbar": {
     "stats": "Bird stats",
@@ -1527,7 +1529,7 @@
     "retryMetadata": "Retry metadata"
   },
   "workbench": {
-    "subtitle": "AI Bird Photography Culling",
+    "subtitle": "Smart Bird Photography Culling",
     "skillChipTip": "Click to adjust rating skill preset in Settings",
     "skillBeginner": "Beginner",
     "skillIntermediate": "Intermediate",

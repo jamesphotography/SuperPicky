@@ -30,6 +30,7 @@ describe("SuperPicky branding", () => {
 
   const SUPERPICKY_WHITELIST = new Set([
     "app.name",
+    "app.brandTitle",
     "spRun.notInstalledBody",
     "spRun.needsUpgradeBody",
     "exifEditor.spKwPicked",
