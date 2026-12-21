@@ -274,6 +274,18 @@ export const openDefault = (path: string) => invoke<void>("open_default", { path
 export const openInMaps = (lat: number, lon: number, label?: string) =>
   invoke<void>("open_in_maps", { lat, lon, label: label ?? null });
 
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string | null;
+  hasUpdate: boolean;
+  downloadUrl: string;
+  error: string | null;
+}
+
+export const checkForUpdates = () => invoke<UpdateCheckResult>("check_for_updates");
+
+export const openExternalUrl = (url: string) => invoke<void>("open_external_url", { url });
+
 export interface FocusBox {
   x: number;
   y: number;
@@ -368,6 +380,7 @@ export interface MenuLabels {
   speciesLookup?: string;
   panoStitch?: string;
   settings?: string;
+  checkUpdates?: string;
   moveTo: string;
   copyTo: string;
   moveToTrash: string;

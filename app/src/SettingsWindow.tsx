@@ -2,12 +2,12 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { getVersion } from "@tauri-apps/api/app";
 import clsx from "clsx";
-import { AppWindow, Bird, FlaskConical, Info, SlidersHorizontal } from "lucide-react";
+import { AppWindow, Bird, FlaskConical, Info, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { EngineDoctorPanel } from "./EngineDoctorPanel";
 import { EngineSettingsPage } from "./EngineSettingsPage";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { LabsSettingsPage } from "./LabsSettingsPage";
-import { ICON } from "./ui";
+import { Button, ICON } from "./ui";
 
 export const SETTINGS_PAGES = ["general", "apps", "superpicky", "labs", "about"] as const;
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
@@ -30,12 +30,14 @@ export function SettingsWindow({
   page,
   onPage,
   onClose,
+  onCheckUpdates,
   general,
   apps,
 }: {
   page: SettingsPage;
   onPage: (page: SettingsPage) => void;
   onClose: () => void;
+  onCheckUpdates?: () => void;
   general: ReactNode;
   apps: ReactNode;
 }) {
@@ -88,9 +90,16 @@ export function SettingsWindow({
           {page === "labs" && <LabsSettingsPage />}
           {page === "about" && (
             <div className="flex flex-col gap-4">
-              <div className="flex flex-col gap-0.5 text-sm">
-                <span className="font-semibold text-text-primary">SuperPicky {version ?? ""}</span>
-                <span className="text-xs text-text-tertiary">{t("settingsWindow.aboutTagline")}</span>
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex flex-col gap-0.5 text-sm">
+                  <span className="font-semibold text-text-primary">SuperPicky {version ?? ""}</span>
+                  <span className="text-xs text-text-tertiary">{t("settingsWindow.aboutTagline")}</span>
+                </div>
+                {onCheckUpdates && (
+                  <Button size="sm" variant="secondary" icon={RefreshCw} onClick={onCheckUpdates}>
+                    {t("update.checkBtn")}
+                  </Button>
+                )}
               </div>
               <div className="flex flex-col gap-2">
                 <span className="text-xs font-semibold uppercase tracking-wide text-text-tertiary">

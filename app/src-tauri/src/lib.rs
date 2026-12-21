@@ -36,6 +36,7 @@ mod superpicky_run;
 mod superpicky_writeback;
 mod thumbs;
 mod uncached;
+mod update_check;
 mod video;
 #[cfg(target_os = "macos")]
 mod video_mac;
@@ -798,6 +799,28 @@ fn percent_encode(s: &str) -> String {
 }
 
 #[tauri::command]
+async fn check_for_updates() -> update_check::UpdateCheckResult {
+    tauri::async_runtime::spawn_blocking(|| {
+        update_check::check_site_version(env!("CARGO_PKG_VERSION"))
+    })
+    .await
+    .unwrap_or_else(|e| update_check::UpdateCheckResult {
+        current_version: env!("CARGO_PKG_VERSION").to_string(),
+        latest_version: None,
+        has_update: false,
+        download_url: update_check::download_page_url(),
+        error: Some(e.to_string()),
+    })
+}
+
+#[tauri::command]
+async fn open_external_url(url: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || update_check::open_http_url(&url))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn open_in_maps(lat: f64, lon: f64, label: Option<String>) -> Result<(), String> {
     if !lat.is_finite() || !lon.is_finite() || lat.abs() > 90.0 || lon.abs() > 180.0 {
         return Err("invalid GPS coordinates".into());
@@ -900,6 +923,7 @@ struct MenuState {
     copy_item: MenuItem<Wry>,
     trash_item: MenuItem<Wry>,
     settings_item: MenuItem<Wry>,
+    check_updates_item: MenuItem<Wry>,
     edit_submenu: Submenu<Wry>,
     undo_item: PredefinedMenuItem<Wry>,
     redo_item: PredefinedMenuItem<Wry>,
@@ -965,6 +989,8 @@ struct MenuLabels {
     pano_stitch: Option<String>,
     #[serde(default)]
     settings: Option<String>,
+    #[serde(default)]
+    check_updates: Option<String>,
     move_to: String,
     copy_to: String,
     move_to_trash: String,
@@ -1099,6 +1125,9 @@ fn set_menu_labels(labels: MenuLabels, menu: State<'_, MenuState>) {
     let _ = menu.trash_item.set_text(&labels.move_to_trash);
     if let Some(label) = &labels.settings {
         let _ = menu.settings_item.set_text(label);
+    }
+    if let Some(label) = &labels.check_updates {
+        let _ = menu.check_updates_item.set_text(label);
     }
 
     let _ = menu.edit_submenu.set_text(&labels.edit);
@@ -2208,6 +2237,8 @@ pub fn run() {
             let settings_item = MenuItemBuilder::with_id("settings", "Settings…")
                 .accelerator("CmdOrCtrl+,")
                 .build(app)?;
+            let check_updates_item = MenuItemBuilder::with_id("check-updates", "Check for Updates…")
+                .build(app)?;
             let batch_rename_item = MenuItemBuilder::with_id("batch-rename", "Batch Rename…")
                 .accelerator("CmdOrCtrl+Shift+R")
                 .build(app)?;
@@ -2334,14 +2365,19 @@ pub fn run() {
             let pano_stitch_item = MenuItemBuilder::with_id("pano-stitch", "Panorama Stitch…")
                 .accelerator("CmdOrCtrl+Shift+P")
                 .build(app)?;
-            let tools_menu = SubmenuBuilder::new(app, "Tools")
+            #[allow(unused_mut)]
+            let mut tools_builder = SubmenuBuilder::new(app, "Tools")
                 .item(&open_workbench_item)
                 .item(&open_stats_item)
                 .separator()
                 .item(&birdid_item)
                 .item(&species_lookup_item)
-                .item(&pano_stitch_item)
-                .build()?;
+                .item(&pano_stitch_item);
+            #[cfg(not(target_os = "macos"))]
+            {
+                tools_builder = tools_builder.separator().item(&check_updates_item);
+            }
+            let tools_menu = tools_builder.build()?;
 
             let minimize_item = PredefinedMenuItem::minimize(app, None)?;
             let maximize_item = PredefinedMenuItem::maximize(app, None)?;
@@ -2365,6 +2401,7 @@ pub fn run() {
                 let quit_item = PredefinedMenuItem::quit(app, None)?;
                 let app_menu = SubmenuBuilder::new(app, "SuperPicky")
                     .item(&about_item)
+                    .item(&check_updates_item)
                     .separator()
                     .item(&settings_item)
                     .separator()
@@ -2409,6 +2446,7 @@ pub fn run() {
                 copy_item,
                 trash_item,
                 settings_item,
+                check_updates_item,
                 edit_submenu: edit_menu,
                 undo_item,
                 redo_item,
@@ -2462,6 +2500,7 @@ pub fn run() {
                         | "quick-export"
                         | "apple-photos"
                         | "settings"
+                        | "check-updates"
                         | "batch-rename"
                         | "edit-meta"
                         | "meta-filter"
@@ -2548,6 +2587,8 @@ pub fn run() {
             reveal,
             open_default,
             open_in_maps,
+            check_for_updates,
+            open_external_url,
             focus_point,
             rotate_entries,
             load_superpicky,

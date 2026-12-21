@@ -129,6 +129,7 @@ import { ExifEditorDialog } from "./ExifEditorDialog";
 import { BatchRenameDialog } from "./BatchRenameDialog";
 import { QuickExportDialog } from "./QuickExportDialog";
 import { ApplePhotosDialog, type ApplePhotosScope } from "./ApplePhotosDialog";
+import { UpdateCheckDialog } from "./UpdateCheckDialog";
 import type { PhotoMetadataInput } from "./applePhotos";
 import { MetadataFilterBar } from "./MetadataFilterBar";
 import { EMPTY_META_FILTER, isMetaFilterActive, matchesMetaFilter, type MetadataFilterState } from "./metadataFilter";
@@ -404,6 +405,7 @@ export default function App() {
   const [renameDialog, setRenameDialog] = useState<{ generation: number; indices: number[] } | null>(null);
   const [exportDialog, setExportDialog] = useState<{ generation: number; indices: number[] } | null>(null);
   const [applePhotosDialog, setApplePhotosDialog] = useState<{ scope: ApplePhotosScope } | null>(null);
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [metaFilterOpen, setMetaFilterOpen] = useState(false);
   const [clipHover, setClipHover] = useState<ClippingHover>(null);
   const collections = useCollections();
@@ -1984,6 +1986,7 @@ export default function App() {
       quickExport: t("menu.quickExport"),
       applePhotos: t("menu.applePhotos"),
       settings: t("menu.settings"),
+      checkUpdates: t("menu.checkUpdates"),
       batchRename: t("menu.batchRename"),
       editMetadata: t("menu.editMetadata"),
       metadataFilter: t("menu.metadataFilter"),
@@ -2049,6 +2052,7 @@ export default function App() {
     quickExport: () => {},
     applePhotos: () => {},
     settings: () => {},
+    checkUpdates: () => {},
     batchRename: () => {},
     editMeta: () => {},
     metaFilter: () => {},
@@ -2092,6 +2096,9 @@ export default function App() {
     },
     settings: () => {
       setSettingsPage((p) => (p === null ? "general" : p));
+    },
+    checkUpdates: () => {
+      setUpdateDialogOpen(true);
     },
     batchRename: () => {
       const idxs = targets(sel);
@@ -2247,6 +2254,7 @@ export default function App() {
       if (payload === "birdid") return h.birdid();
       if (payload === "species-lookup") return h.speciesLookup();
       if (payload === "settings") return h.settings();
+      if (payload === "check-updates") return h.checkUpdates();
       if (payload === "open-workbench") return h.openWorkbench();
       if (payload === "open-stats") return h.openStats();
       if (payload === "open-folder") return h.open();
@@ -3888,11 +3896,13 @@ export default function App() {
       {spExportDialog?.kind === "ebird" && (
         <EbirdExportDialog dir={spExportDialog.dir} onClose={() => setSpExportDialog(null)} />
       )}
+      {updateDialogOpen && <UpdateCheckDialog onClose={() => setUpdateDialogOpen(false)} />}
       {settingsPage && (
         <SettingsWindow
           page={settingsPage}
           onPage={setSettingsPage}
           onClose={() => setSettingsPage(null)}
+          onCheckUpdates={() => setUpdateDialogOpen(true)}
           general={
             <>
               <SettingRow label={t("settings.language")}>

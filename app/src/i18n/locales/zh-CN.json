@@ -325,6 +325,7 @@
     "quickExport": "快速导出…",
     "applePhotos": "导入到 Apple 照片…",
     "settings": "偏好设置…",
+    "checkUpdates": "检查更新…",
     "batchRename": "批量重命名…",
     "editMetadata": "编辑元数据 / EXIF…",
     "metadataFilter": "元数据筛选",
@@ -369,6 +370,20 @@
     "hideOthers": "隐藏其他",
     "showAll": "全部显示",
     "quit": "退出 {{app}}"
+  },
+  "update": {
+    "title": "检查更新",
+    "checkBtn": "检查更新",
+    "checking": "正在检查最新版本…",
+    "upToDate": "当前已是最新版本",
+    "availableTitle": "发现新版本 {{version}}",
+    "currentVersion": "当前版本：{{version}}",
+    "latestVersion": "官网最新：{{version}}",
+    "downloadHint": "请前往官网下载最新安装包并覆盖安装。",
+    "downloadBtn": "前往官网下载",
+    "openSite": "打开官网",
+    "recheck": "重新检查",
+    "failed": "检查更新失败：{{detail}}"
   },
   "fileops": {
     "moveTo": "目标位置",

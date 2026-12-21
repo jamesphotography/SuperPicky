@@ -334,6 +334,7 @@
     "quickExport": "Quick Export…",
     "applePhotos": "Import to Apple Photos…",
     "settings": "Settings…",
+    "checkUpdates": "Check for Updates…",
     "batchRename": "Batch Rename…",
     "editMetadata": "Edit Metadata / EXIF…",
     "metadataFilter": "Metadata Filter",
@@ -378,6 +379,20 @@
     "hideOthers": "Hide Others",
     "showAll": "Show All",
     "quit": "Quit {{app}}"
+  },
+  "update": {
+    "title": "Check for Updates",
+    "checkBtn": "Check for Updates",
+    "checking": "Checking for the latest version…",
+    "upToDate": "You're up to date",
+    "availableTitle": "New version {{version}} available",
+    "currentVersion": "Current version: {{version}}",
+    "latestVersion": "Latest on site: {{version}}",
+    "downloadHint": "Visit the official website to download and install the latest release.",
+    "downloadBtn": "Download from Website",
+    "openSite": "Open Website",
+    "recheck": "Check Again",
+    "failed": "Update check failed: {{detail}}"
   },
   "fileops": {
     "moveTo": "Destination",

@@ -325,6 +325,7 @@
     "quickExport": "快速匯出…",
     "applePhotos": "匯入至 Apple 照片…",
     "settings": "偏好設定…",
+    "checkUpdates": "檢查更新…",
     "batchRename": "批次重新命名…",
     "editMetadata": "編輯中繼資料 / EXIF…",
     "metadataFilter": "中繼資料篩選",
@@ -369,6 +370,20 @@
     "hideOthers": "隱藏其他",
     "showAll": "顯示全部",
     "quit": "結束 {{app}}"
+  },
+  "update": {
+    "title": "檢查更新",
+    "checkBtn": "檢查更新",
+    "checking": "正在檢查最新版本…",
+    "upToDate": "目前已是最新版本",
+    "availableTitle": "發現新版本 {{version}}",
+    "currentVersion": "目前版本：{{version}}",
+    "latestVersion": "官網最新：{{version}}",
+    "downloadHint": "請前往官網下載最新安裝包並覆蓋安裝。",
+    "downloadBtn": "前往官網下載",
+    "openSite": "開啟官網",
+    "recheck": "重新檢查",
+    "failed": "檢查更新失敗：{{detail}}"
   },
   "fileops": {
     "moveTo": "目標位置",
