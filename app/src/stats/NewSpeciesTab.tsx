@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { Ban, Check, ChevronDown, ChevronRight, Maximize2, Pencil, Undo2 } from "lucide-react";
 import clsx from "clsx";
+import { useUiScale } from "../settings";
 import { Button, ErrorBanner, ICON } from "../ui";
 import type { Language } from "../i18n";
 import { SpeciesPicker } from "./SpeciesPicker";
@@ -25,7 +27,8 @@ import {
   type SpeciesDecision,
 } from "./statsApi";
 
-const PAGE = 24;
+const MIN_CARD = 260;
+const BASE_GAP = 12;
 
 interface Props {
   /** Called after every successful decision so the page can refresh its counts. */
@@ -38,7 +41,7 @@ interface Props {
 
 const isUnmatched = (c: NewSpecies) => c.classId === null;
 
-/** The 新鸟种 page: one card per SuperPicky species with no decision; yes / change to / not counted. */
+/** The 新鸟种 page: virtualised wall of cards, one per SuperPicky species with no decision; yes / change to / not counted. */
 export function NewSpeciesTab({ onChanged, blocked = false, dataVersion = 0 }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
@@ -46,7 +49,6 @@ export function NewSpeciesTab({ onChanged, blocked = false, dataVersion = 0 }: P
   const [rejected, setRejected] = useState<RejectedSpecies[]>([]);
   const [unidentified, setUnidentified] = useState(0);
   const [rejectedOpen, setRejectedOpen] = useState(false);
-  const [limit, setLimit] = useState(PAGE);
   const [cur, setCur] = useState(0);
   const [picker, setPicker] = useState<NewSpecies | null>(null);
   const [large, setLarge] = useState<{ card: NewSpecies; photos: PhotoBrief[] | null; index: number } | null>(null);
@@ -54,8 +56,8 @@ export function NewSpeciesTab({ onChanged, blocked = false, dataVersion = 0 }: P
   const live = useRef(true);
   const seq = useRef(0);
   const decided = useRef(new Set<string>());
-  const gridRef = useRef<HTMLUListElement>(null);
-  const cardRefs = useRef(new Map<string, HTMLElement>());
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
   const onErr = useCallback((e: unknown) => live.current && setError(statsErrorText(e, t)), [t]);
 
   const load = useCallback(async () => {
@@ -91,9 +93,44 @@ export function NewSpeciesTab({ onChanged, blocked = false, dataVersion = 0 }: P
     void load();
   }, [dataVersion, load]);
 
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setWidth(el.clientWidth);
+    const ro = new ResizeObserver(() => el.clientWidth > 0 && setWidth(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   const cards = list ?? [];
-  const shown = cards.slice(0, limit);
-  const curCard: NewSpecies | undefined = shown[cur];
+  const curCard: NewSpecies | undefined = cards[cur];
+
+  const scale = useUiScale();
+  const GAP = Math.round(BASE_GAP * scale);
+  const cols = Math.max(1, Math.floor((width + GAP) / (MIN_CARD + GAP)));
+  const rowCount = Math.ceil(cards.length / cols);
+  const cardW = width > 0 ? Math.max(MIN_CARD, (width - GAP * (cols - 1)) / cols) : MIN_CARD;
+  const estRowH = Math.round(cardW * 0.75 + (cardW / 3) * 0.75 + 170 * scale);
+  const v = useVirtualizer({
+    count: rowCount,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => estRowH + GAP,
+    overscan: 2,
+  });
+  useLayoutEffect(() => {
+    v.measure();
+  }, [cols, estRowH, GAP, v]);
+  const rows = v.getVirtualItems();
+
+  const visibleCards = useMemo(() => {
+    const out: NewSpecies[] = [];
+    for (const r of rows) {
+      for (let i = r.index * cols; i < Math.min(cards.length, (r.index + 1) * cols); i++) {
+        out.push(cards[i]);
+      }
+    }
+    return out;
+  }, [rows, cols, cards]);
 
   const classIds = useMemo(
     () => [
@@ -104,9 +141,12 @@ export function NewSpeciesTab({ onChanged, blocked = false, dataVersion = 0 }: P
     [cards, rejected],
   );
   const infos = useSpeciesInfos(classIds, onErr);
-  const regionCodes = useMemo(() => shown.flatMap((c) => [c.firstRegion ?? c.firstCountry]), [shown]);
+  const regionCodes = useMemo(() => visibleCards.flatMap((c) => [c.firstRegion ?? c.firstCountry]), [visibleCards]);
   const regions = useRegionNames(regionCodes, onErr);
-  const wanted = useMemo(() => shown.flatMap((c) => [c.bestPhotoId, ...c.samplePhotoIds.slice(0, 3)]), [shown]);
+  const wanted = useMemo(
+    () => visibleCards.flatMap((c) => [c.bestPhotoId, ...c.samplePhotoIds.slice(0, 3)]),
+    [visibleCards],
+  );
   useThumbsWanted(wanted);
 
   const nameOf = (c: NewSpecies): { title: string; sub: string | null } => {
@@ -182,11 +222,6 @@ export function NewSpeciesTab({ onChanged, blocked = false, dataVersion = 0 }: P
     }
   };
 
-  const columns = () => {
-    const cols = gridRef.current ? getComputedStyle(gridRef.current).gridTemplateColumns.split(" ").filter(Boolean).length : 1;
-    return Math.max(1, cols);
-  };
-
   // Keys: only while nothing text-like or dialog-like has focus (picker and lightbox own theirs).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -194,7 +229,7 @@ export function NewSpeciesTab({ onChanged, blocked = false, dataVersion = 0 }: P
       const target = e.target as HTMLElement;
       if (target.closest?.("input, textarea, select, [contenteditable], button")) return;
       if (document.querySelector('[data-popover-open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]')) return;
-      if (target !== document.body && !gridRef.current?.parentElement?.contains(target)) return;
+      if (target !== document.body && !scrollRef.current?.contains(target)) return;
       const swallow = () => {
         e.preventDefault();
         e.stopPropagation();
@@ -202,10 +237,9 @@ export function NewSpeciesTab({ onChanged, blocked = false, dataVersion = 0 }: P
       const key = e.key.toLowerCase();
       if (e.key.startsWith("Arrow") && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
         swallow();
-        const n = moveFocus(cur, shown.length, columns(), e.key as ArrowKey);
+        const n = moveFocus(cur, cards.length, cols, e.key as ArrowKey);
         setCur(n);
-        const c = shown[n];
-        if (c) cardRefs.current.get(c.spKey)?.scrollIntoView({ block: "nearest" });
+        if (cards.length > 0) v.scrollToIndex(Math.floor(n / cols), { align: "auto" });
         return;
       }
       const card = curCard;
@@ -232,107 +266,113 @@ export function NewSpeciesTab({ onChanged, blocked = false, dataVersion = 0 }: P
 
   const unknown = t("stats.unknownRegion");
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex h-full min-h-[24rem] flex-col gap-3">
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
-      {list === null ? (
-        <p className="text-sm text-text-secondary">{t("stats.loading")}</p>
-      ) : cards.length === 0 ? (
-        <p className="text-sm text-text-secondary">{t("stats.new.empty")}</p>
-      ) : (
-        <ul ref={gridRef} className="grid grid-cols-[repeat(auto-fill,minmax(16.25rem,1fr))] gap-3">
-          {shown.map((c, i) => {
-            const { title, sub } = nameOf(c);
-            const alt = altText(c);
-            const unmatched = isUnmatched(c);
-            const place = regionLabel(c.firstRegion ?? c.firstCountry, regions, lang, unknown);
-            const line = [
-              t("stats.photoCount", { count: c.photos }),
-              t("stats.dayCount", { count: c.days }),
-              t("stats.new.first", { date: formatShotDate(c.firstShotAt, lang) }),
-              place,
-            ].join(" · ");
-            return (
-              <li
-                key={c.spKey}
-                ref={(el) => {
-                  if (el) cardRefs.current.set(c.spKey, el);
-                  else cardRefs.current.delete(c.spKey);
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto pr-1">
+        {list === null ? (
+          <p className="text-sm text-text-secondary">{t("stats.loading")}</p>
+        ) : cards.length === 0 ? (
+          <p className="text-sm text-text-secondary">{t("stats.new.empty")}</p>
+        ) : (
+          <div style={{ height: v.getTotalSize(), position: "relative" }}>
+            {rows.map((r) => (
+              <div
+                key={r.key}
+                data-index={r.index}
+                ref={v.measureElement}
+                className="absolute right-0 left-0 grid"
+                style={{
+                  top: r.start,
+                  gap: GAP,
+                  paddingBottom: GAP,
+                  gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
                 }}
-                onMouseDown={() => setCur(i)}
-                onFocus={() => setCur(i)}
-                className={clsx("flex flex-col gap-2 rounded-lg bg-bg-secondary p-3", i === cur && "ring-1 ring-accent")}
               >
-                <button
-                  type="button"
-                  onClick={() => openLarge(c, c.bestPhotoId)}
-                  title={t("stats.new.viewLarge")}
-                  className="group relative block aspect-[4/3] w-full overflow-hidden rounded-md"
-                >
-                  <BirdThumb id={c.bestPhotoId} className="size-full" />
-                  <Maximize2
-                    size={ICON.sm}
-                    className="absolute top-2 right-2 text-white opacity-0 drop-shadow transition-opacity group-hover:opacity-80"
-                  />
-                </button>
-                {c.samplePhotoIds.length > 0 && (
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {c.samplePhotoIds.slice(0, 3).map((id) => (
+                {cards.slice(r.index * cols, (r.index + 1) * cols).map((c, offset) => {
+                  const i = r.index * cols + offset;
+                  const { title, sub } = nameOf(c);
+                  const alt = altText(c);
+                  const unmatched = isUnmatched(c);
+                  const place = regionLabel(c.firstRegion ?? c.firstCountry, regions, lang, unknown);
+                  const line = [
+                    t("stats.photoCount", { count: c.photos }),
+                    t("stats.dayCount", { count: c.days }),
+                    t("stats.new.first", { date: formatShotDate(c.firstShotAt, lang) }),
+                    place,
+                  ].join(" · ");
+                  return (
+                    <div
+                      key={c.spKey}
+                      onMouseDown={() => setCur(i)}
+                      onFocus={() => setCur(i)}
+                      className={clsx("flex min-w-0 flex-col gap-2 rounded-lg bg-bg-secondary p-3", i === cur && "ring-1 ring-accent")}
+                    >
                       <button
-                        key={id}
                         type="button"
-                        onClick={() => openLarge(c, id)}
+                        onClick={() => openLarge(c, c.bestPhotoId)}
                         title={t("stats.new.viewLarge")}
-                        className="aspect-[4/3] overflow-hidden rounded-sm"
+                        className="group relative block aspect-[4/3] w-full overflow-hidden rounded-md"
                       >
-                        <BirdThumb id={id} className="size-full" />
+                        <BirdThumb id={c.bestPhotoId} className="size-full" />
+                        <Maximize2
+                          size={ICON.sm}
+                          className="absolute top-2 right-2 text-white opacity-0 drop-shadow transition-opacity group-hover:opacity-80"
+                        />
                       </button>
-                    ))}
-                  </div>
-                )}
-                <div className="flex flex-col gap-0.5">
-                  <div className="flex flex-wrap items-baseline gap-x-2">
-                    <span className="text-base font-medium">{title}</span>
-                    {sub && <span className="text-sm text-text-secondary">{sub}</span>}
-                  </div>
-                  <span className="text-sm text-text-secondary tabular-nums">{line}</span>
-                  <span className="text-xs text-text-secondary tabular-nums">
-                    {[
-                      c.avgConf !== null ? t("stats.new.conf", { conf: Math.round(c.avgConf * 100) }) : null,
-                      alt,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                  {unmatched && <span className="text-xs text-star">{t("stats.new.unmatchedNote")}</span>}
-                </div>
-                <div className="mt-auto flex flex-wrap items-center gap-2">
-                  {!unmatched && (
-                    <Button size="sm" variant="primary" icon={Check} onClick={() => void decide(c, { kind: "accept" })}>
-                      {t("stats.new.yes")}
-                    </Button>
-                  )}
-                  <Button size="sm" icon={Pencil} onClick={() => setPicker(c)}>
-                    {t("stats.new.reassign")}
-                  </Button>
-                  <Button size="sm" icon={Ban} onClick={() => void decide(c, { kind: "reject" })}>
-                    {t("stats.new.reject")}
-                  </Button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {cards.length > limit && (
-        <div>
-          <Button size="sm" onClick={() => setLimit((l) => l + PAGE)}>
-            {t("stats.showMore")}
-          </Button>
-        </div>
-      )}
+                      {c.samplePhotoIds.length > 0 && (
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {c.samplePhotoIds.slice(0, 3).map((id) => (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => openLarge(c, id)}
+                              title={t("stats.new.viewLarge")}
+                              className="aspect-[4/3] overflow-hidden rounded-sm"
+                            >
+                              <BirdThumb id={id} className="size-full" />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="flex flex-col gap-0.5">
+                        <div className="flex flex-wrap items-baseline gap-x-2">
+                          <span className="text-base font-medium">{title}</span>
+                          {sub && <span className="text-sm text-text-secondary">{sub}</span>}
+                        </div>
+                        <span className="text-sm text-text-secondary tabular-nums">{line}</span>
+                        <span className="text-xs text-text-secondary tabular-nums">
+                          {[
+                            c.avgConf !== null ? t("stats.new.conf", { conf: Math.round(c.avgConf * 100) }) : null,
+                            alt,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                        {unmatched && <span className="text-xs text-star">{t("stats.new.unmatchedNote")}</span>}
+                      </div>
+                      <div className="mt-auto flex flex-wrap items-center gap-2">
+                        {!unmatched && (
+                          <Button size="sm" variant="primary" icon={Check} onClick={() => void decide(c, { kind: "accept" })}>
+                            {t("stats.new.yes")}
+                          </Button>
+                        )}
+                        <Button size="sm" icon={Pencil} onClick={() => setPicker(c)}>
+                          {t("stats.new.reassign")}
+                        </Button>
+                        <Button size="sm" icon={Ban} onClick={() => void decide(c, { kind: "reject" })}>
+                          {t("stats.new.reject")}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        )}
 
-      {(unidentified > 0 || rejected.length > 0) && (
-        <footer className="flex flex-col gap-2 border-t border-border-color pt-3">
+        {(unidentified > 0 || rejected.length > 0) && (
+          <footer className="mt-4 flex flex-col gap-2 border-t border-border-color pt-3">
           {unidentified > 0 && (
             <p className="text-sm text-text-secondary">{t("stats.new.unidentified", { count: unidentified })}</p>
           )}
@@ -366,8 +406,9 @@ export function NewSpeciesTab({ onChanged, blocked = false, dataVersion = 0 }: P
               )}
             </div>
           )}
-        </footer>
-      )}
+          </footer>
+        )}
+      </div>
 
       {large && large.photos && large.photos.length > 0 && (
         <PhotoLightbox
