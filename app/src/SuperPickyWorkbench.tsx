@@ -246,6 +246,15 @@ export function SuperPickyWorkbench({
     logEndRef.current?.scrollIntoView({ block: "end" });
   }, [runState?.log.length]);
 
+  // Refresh plan when a run finishes or is paused so "Resume" / "View results" updates immediately.
+  const prevRunningRef = useRef(false);
+  useEffect(() => {
+    if (prevRunningRef.current && !running && runState?.dir) {
+      fetchPlanFor(runState.dir);
+    }
+    prevRunningRef.current = running;
+  }, [running, runState?.dir, fetchPlanFor]);
+
   const persistConfig = useCallback(
     async (pairs: [string, string][]) => {
       try {
@@ -340,6 +349,12 @@ export function SuperPickyWorkbench({
     return folderAction(st, e.mode === "rerun");
   };
 
+  const isResumable = useMemo(() => {
+    if (running) return false;
+    if (doneOutcome?.status === "paused") return true;
+    return runnableEntries.some((e) => Boolean(e.plan?.resumeAvailable));
+  }, [running, doneOutcome?.status, runnableEntries]);
+
   const handleStartClick = () => {
     if (running) {
       onCancel();
@@ -354,7 +369,10 @@ export function SuperPickyWorkbench({
     };
     if (runnableEntries.length === 1) {
       const only = runnableEntries[0];
-      const action = entryAction(only);
+      const action =
+        doneOutcome?.status === "paused" && runState?.dir === only.dir
+          ? "resume"
+          : entryAction(only);
       onStart(only.dir, {
         autoIdentify: shared.autoIdentify,
         organize: shared.organize,
@@ -449,10 +467,10 @@ export function SuperPickyWorkbench({
   const engineMissing = probe && probe.status !== "ready";
 
   return (
-    <div className="flex h-full flex-col overflow-y-auto px-6 py-5">
-      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4">
+    <div className="flex h-full flex-col overflow-hidden px-6 py-4">
+      <div className="mx-auto flex h-full w-full max-w-3xl min-h-0 flex-col gap-3">
         {/* 1. Brand Header (4.x parity + startup mode switch) */}
-        <header className="flex flex-wrap items-center justify-between gap-3">
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent text-button-text">
               <Bird size={ICON.lg} strokeWidth={2} />
@@ -496,7 +514,7 @@ export function SuperPickyWorkbench({
         )}
 
         {/* 2. Directory Bar + Multi-folder Queue */}
-        <section className="flex flex-col gap-2">
+        <section className="flex shrink-0 flex-col gap-2">
           <form onSubmit={handlePathSubmit} className="flex items-center gap-2">
             <input
               type="text"
@@ -596,7 +614,7 @@ export function SuperPickyWorkbench({
         </section>
 
         {/* 3. Parameters Card (4.x exact parity: 3 toggles + QuotaBar / v1 sliders) */}
-        <section className="rounded-lg border border-border-color bg-surface px-4 py-3.5">
+        <section className="shrink-0 rounded-lg border border-border-color bg-surface px-4 py-3">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-text-primary">
               {t("workbench.paramsTitle")}
@@ -715,9 +733,9 @@ export function SuperPickyWorkbench({
           )}
         </section>
 
-        {/* 4. Always-visible CONSOLE log box (4.x signature dashboard feel) */}
-        <section className="flex min-h-44 flex-1 flex-col gap-1.5">
-          <div className="flex items-center justify-between text-2xs">
+        {/* 4. Always-visible CONSOLE log box (scrolls internally, never pushes footer off-screen) */}
+        <section className="flex min-h-0 flex-1 flex-col gap-1.5">
+          <div className="flex shrink-0 items-center justify-between text-2xs">
             <span className="font-semibold tracking-wider text-text-tertiary">CONSOLE</span>
             <span className="flex items-center gap-1.5 text-text-tertiary">
               <span
@@ -727,19 +745,23 @@ export function SuperPickyWorkbench({
                     ? "animate-pulse bg-accent"
                     : doneOutcome?.status === "failed"
                       ? "bg-danger"
-                      : "bg-accent",
+                      : doneOutcome?.status === "paused"
+                        ? "bg-warning"
+                        : "bg-accent",
                 )}
               />
               <span>
                 {running
                   ? t("workbench.statusRunning")
-                  : doneOutcome
-                    ? t("workbench.statusDone")
-                    : t("workbench.statusReady")}
+                  : doneOutcome?.status === "paused"
+                    ? t("workbench.statusPaused")
+                    : doneOutcome
+                      ? t("workbench.statusDone")
+                      : t("workbench.statusReady")}
               </span>
             </span>
           </div>
-          <div className="flex-1 overflow-y-auto rounded-lg border border-border-color bg-bg-primary p-3 font-mono text-xs leading-relaxed text-text-secondary">
+          <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-border-color bg-bg-primary p-3 font-mono text-xs leading-relaxed text-text-secondary">
             {runState && runState.log.length > 0 ? (
               runState.log.map((line, idx) => (
                 <div
@@ -763,31 +785,36 @@ export function SuperPickyWorkbench({
           </div>
         </section>
 
-        {/* 5. Thin 4px Progress bar */}
-        <section className="flex flex-col gap-1">
-          <div className="h-1 w-full overflow-hidden rounded-full bg-bg-tertiary">
+        {/* 5. Pinned Progress bar (always visible, shows subtle pulse during scan) */}
+        <section className="flex shrink-0 flex-col gap-1">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-bg-tertiary">
             <div
-              className="h-full rounded-full bg-accent transition-[width] duration-200"
-              style={{ width: `${prog.pct}%` }}
+              className={clsx(
+                "h-full rounded-full bg-accent transition-[width] duration-200",
+                running && prog.pct === 0 && "animate-pulse opacity-70",
+              )}
+              style={{ width: `${running && prog.pct === 0 ? 15 : prog.pct}%` }}
             />
           </div>
           <div className="flex min-h-4 items-center justify-between text-2xs text-text-tertiary">
             <span className="truncate">{prog.info}</span>
-            <span className="tabular">{prog.pct > 0 ? `${prog.pct}%` : ""}</span>
+            <span className="tabular">{running || prog.pct > 0 ? `${prog.pct}%` : ""}</span>
           </div>
         </section>
 
         {/* 6. Status Banner / Error */}
         {actionError || runState?.launchError ? (
-          <ErrorBanner compact message={actionError ?? runState?.launchError ?? ""} />
+          <div className="shrink-0">
+            <ErrorBanner compact message={actionError ?? runState?.launchError ?? ""} />
+          </div>
         ) : (
-          <div className="flex h-8 items-center justify-center rounded-md border border-border-color bg-surface px-3 text-2xs text-text-tertiary">
+          <div className="flex h-7 shrink-0 items-center justify-center rounded-md border border-border-color bg-surface px-3 text-2xs text-text-tertiary">
             {t("workbench.formatBanner")}
           </div>
         )}
 
-        {/* 7. Bottom Control Buttons (exact 4.x layout) */}
-        <footer className="flex flex-wrap items-center gap-2 pt-0.5">
+        {/* 7. Bottom Control Buttons (always pinned, exact 4.x Start / Stop / Resume / Reset / View Results) */}
+        <footer className="flex shrink-0 flex-wrap items-center gap-2 pt-0.5">
           <Button
             variant="ghost"
             icon={RotateCcw}
@@ -831,7 +858,8 @@ export function SuperPickyWorkbench({
           )}
 
           <Button
-            variant="primary"
+            variant={running ? "secondary" : "primary"}
+            className={running ? "border-danger/50 text-danger hover:bg-danger/15" : undefined}
             icon={running ? Square : Play}
             disabled={(!running && (runnableEntries.length === 0 || Boolean(engineMissing))) || Boolean(runState?.cancelling)}
             onClick={handleStartClick}
@@ -840,12 +868,14 @@ export function SuperPickyWorkbench({
               ? runState?.cancelling
                 ? t("spRun.cancelling")
                 : t("workbench.stopBtn")
-              : runnableEntries.length > 1
-                ? t("workbench.startQueueBtn", {
-                    folders: runnableEntries.length,
-                    photos: totalRunPhotos,
-                  })
-                : t("workbench.startBtn")}
+              : isResumable
+                ? t("workbench.resumeBtn")
+                : runnableEntries.length > 1
+                  ? t("workbench.startQueueBtn", {
+                      folders: runnableEntries.length,
+                      photos: totalRunPhotos,
+                    })
+                  : t("workbench.startBtn")}
           </Button>
         </footer>
       </div>

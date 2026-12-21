@@ -23,18 +23,18 @@ function baseName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 }
 
-function focusStyle(focus: string | null): { labelKey: string; cls: string } {
+function focusLabelKey(focus: string | null): string {
   const f = (focus ?? "").toUpperCase();
   if (f.includes("BEST") || f.includes("CRITICAL") || f.includes("精焦")) {
-    return { labelKey: "workbench.focusBest", cls: "text-pick" };
+    return "workbench.focusBest";
   }
   if (f.includes("GOOD") || f.includes("合焦")) {
-    return { labelKey: "workbench.focusGood", cls: "text-accent" };
+    return "workbench.focusGood";
   }
   if (f.includes("BAD") || f.includes("失焦")) {
-    return { labelKey: "workbench.focusBad", cls: "text-warning" };
+    return "workbench.focusBad";
   }
-  return { labelKey: "workbench.focusWorst", cls: "text-text-tertiary" };
+  return "workbench.focusWorst";
 }
 
 /**
@@ -67,36 +67,32 @@ export function HomeRightPanel({
   useEffect(() => {
     if (!preview?.seq) return;
     setFlash(true);
-    const id = window.setTimeout(() => setFlash(false), 450);
+    const id = window.setTimeout(() => setFlash(false), 260);
     return () => window.clearTimeout(id);
   }, [preview?.seq]);
 
-  const fStyle = focusStyle(preview?.focus ?? null);
+  const fLabelKey = focusLabelKey(preview?.focus ?? null);
   const starsText =
     preview?.rating && preview.rating > 0 ? "★".repeat(Math.min(5, preview.rating)) : null;
 
   return (
     <div className="flex h-full flex-col gap-3 overflow-y-auto p-3">
-      {/* Live YOLO Bird Crop Monitor */}
+      {/* Live YOLO Bird Crop Monitor (restrained monochrome grey aesthetic) */}
       {showMonitor && (
         <section className="rounded-lg border border-border-color bg-surface p-2.5">
           <div className="mb-2 flex items-center justify-between text-2xs font-semibold tracking-wide text-text-tertiary">
             <span>{t("workbench.liveMonitor")}</span>
             {spRun?.running && (
-              <span className="flex items-center gap-1.5 text-accent">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
+              <span className="flex items-center gap-1.5 text-text-secondary">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-text-secondary" />
                 {t("workbench.liveTag")}
               </span>
             )}
           </div>
           <div
             className={clsx(
-              "relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-md border-2 bg-bg-primary transition-all duration-200",
-              flash
-                ? (preview?.rating ?? 0) >= 3
-                  ? "border-star shadow-shiny"
-                  : "border-accent shadow-shiny"
-                : "border-border-color",
+              "relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-md border bg-bg-primary transition-colors duration-200",
+              flash ? "border-text-secondary/70" : "border-border-color",
             )}
           >
             {preview ? (
@@ -108,17 +104,12 @@ export function HomeRightPanel({
                 />
                 <div className="pointer-events-none absolute top-2 right-2 left-2 flex items-center justify-between gap-1">
                   {preview.focus && (
-                    <span
-                      className={clsx(
-                        "rounded-full border border-border-color bg-bg-primary/80 px-2 py-0.5 text-2xs font-semibold backdrop-blur-xs",
-                        fStyle.cls,
-                      )}
-                    >
-                      {t(fStyle.labelKey)}
+                    <span className="rounded-full border border-border-color bg-bg-primary/80 px-2 py-0.5 text-2xs font-medium text-text-primary backdrop-blur-xs">
+                      {t(fLabelKey)}
                     </span>
                   )}
                   {starsText && (
-                    <span className="rounded-full border border-border-color bg-bg-primary/80 px-2 py-0.5 text-2xs font-semibold text-star backdrop-blur-xs">
+                    <span className="rounded-full border border-border-color bg-bg-primary/80 px-2 py-0.5 text-2xs font-medium text-text-secondary backdrop-blur-xs">
                       {starsText}
                     </span>
                   )}
@@ -131,7 +122,7 @@ export function HomeRightPanel({
               </>
             ) : (
               <div className="flex flex-col items-center gap-1.5 px-4 text-center text-xs text-text-tertiary">
-                <Bird size={ICON.lg} className="text-accent/60" />
+                <Bird size={ICON.lg} className="text-text-tertiary" />
                 <span>{t("workbench.waitingCrop")}</span>
               </div>
             )}
@@ -141,7 +132,7 @@ export function HomeRightPanel({
             <div className="mt-2.5">
               <div className="mb-1.5 flex items-center justify-between text-2xs text-text-tertiary">
                 <span>{t("workbench.recentPicks")}</span>
-                <span className="font-semibold text-star">3★</span>
+                <span className="font-medium text-text-secondary">3★</span>
               </div>
               <div className="grid grid-cols-3 gap-1.5">
                 {picks.slice(0, 6).map((p, idx) => (
@@ -151,7 +142,7 @@ export function HomeRightPanel({
                     className="relative aspect-square overflow-hidden rounded border border-border-color bg-bg-primary"
                   >
                     <img src={p.image} alt={p.file ?? "3-star pick"} className="h-full w-full object-cover" />
-                    <span className="absolute right-1 bottom-0.5 text-2xs font-bold text-star">
+                    <span className="absolute right-1 bottom-0.5 text-2xs font-semibold text-text-primary">
                       3★
                     </span>
                   </div>
