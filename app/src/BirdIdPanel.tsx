@@ -32,7 +32,7 @@ import {
   type IdentifyResult,
 } from "./api";
 import { isBirdIdImagePath, mapBboxToDisplay } from "./birdidBbox";
-import { DialogShell } from "./FileOpsDialogs";
+import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { IS_MAC } from "./platform";
 import { getSuperPickyConfig } from "./superpickyRunner";
 import { Button, ErrorBanner, Switch, ICON } from "./ui";
@@ -414,7 +414,7 @@ export function BirdIdPanel({
   };
 
   return (
-    <DialogShell title={t("birdid.title")} onClose={onClose} widthClass="max-w-3xl">
+    <DialogShell title={t("birdid.title")} onClose={onClose} widthClass={DIALOG_WIDTH.xxl} expandable>
       <div className="flex flex-col gap-3">
         {/* 工具栏：图片来源按钮 / Image source actions */}
         <div className="flex flex-wrap items-center justify-between gap-2">

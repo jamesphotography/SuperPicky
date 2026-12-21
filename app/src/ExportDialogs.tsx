@@ -11,7 +11,7 @@ import {
   type EngineCountryList,
 } from "./api";
 import { ebirdFileName, reportFileName } from "./exportNames";
-import { DialogShell } from "./FileOpsDialogs";
+import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { IS_WINDOWS } from "./platform";
 import { getSuperPickyConfig } from "./superpickyRunner";
 import { Button, ErrorBanner, ICON, Switch } from "./ui";
@@ -111,7 +111,7 @@ export function ReportExportDialog({ dir, onClose }: { dir: string; onClose: () 
   };
 
   return (
-    <DialogShell title={t("export.reportTitle")} onClose={onClose} widthClass="max-w-md">
+    <DialogShell title={t("export.reportTitle")} onClose={onClose} widthClass={DIALOG_WIDTH.md}>
       <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
           <label className="text-xs text-text-secondary" htmlFor="export-report-title">
@@ -232,7 +232,7 @@ export function EbirdExportDialog({ dir, onClose }: { dir: string; onClose: () =
   };
 
   return (
-    <DialogShell title={t("export.ebirdTitle")} onClose={onClose} widthClass="max-w-md">
+    <DialogShell title={t("export.ebirdTitle")} onClose={onClose} widthClass={DIALOG_WIDTH.md}>
       <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
           <label className="text-xs text-text-secondary" htmlFor="export-ebird-location">

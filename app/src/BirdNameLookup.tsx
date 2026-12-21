@@ -7,7 +7,7 @@ import {
   type SpeciesInfo,
   type SpeciesSearchItem,
 } from "./api";
-import { DialogShell } from "./FileOpsDialogs";
+import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { getSuperPickyConfig } from "./superpickyRunner";
 import { ErrorBanner, ICON } from "./ui";
 
@@ -149,7 +149,7 @@ export function BirdNameLookup({ initialQuery = null, initialKey = null, onClose
       : item.en_name || item.scientific_name;
 
   return (
-    <DialogShell title={t("speciesLookup.title")} onClose={onClose} widthClass="max-w-3xl">
+    <DialogShell title={t("speciesLookup.title")} onClose={onClose} widthClass={DIALOG_WIDTH.xxl} expandable>
       <div className="flex flex-col gap-3">
         {/* 顶部搜索框 / Top search bar */}
         <div className="relative flex items-center">

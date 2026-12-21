@@ -1530,14 +1530,41 @@ async fn birdid_paste_image(
 }
 
 /// Captures a screenshot via the OS tool (`screencapture -i -x` on macOS, `ms-screenclip:` on Windows).
+/// On macOS, temporarily hides the calling window before launching `screencapture` and
+/// unconditionally restores + focuses it via a Drop guard when capture finishes or cancels.
 #[tauri::command]
 async fn birdid_screenshot(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     state: State<'_, Arc<BirdIdState>>,
 ) -> Result<Option<String>, String> {
     let dir = birdid_paste_dir(&app);
     let state = Arc::clone(&state);
     tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        struct WindowRestoreGuard(tauri::WebviewWindow);
+        #[cfg(target_os = "macos")]
+        impl Drop for WindowRestoreGuard {
+            fn drop(&mut self) {
+                let _ = self.0.show();
+                let _ = self.0.set_focus();
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        let _restore_guard = {
+            let _ = window.hide();
+            std::thread::sleep(std::time::Duration::from_millis(220));
+            WindowRestoreGuard(window)
+        };
+        #[cfg(target_os = "windows")]
+        {
+            let _ = window.minimize();
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let _ = window;
+
         let maybe_path = birdid_media::capture_screenshot(&dir)?;
         if let Some(path) = maybe_path {
             let prev = state.last_temp.lock().unwrap().replace(path.clone());

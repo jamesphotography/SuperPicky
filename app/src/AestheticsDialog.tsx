@@ -8,7 +8,7 @@ import {
   type AestheticsRunOptions,
   type AestheticsRunOutcome,
 } from "./api";
-import { DialogShell } from "./FileOpsDialogs";
+import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { updateSettings, useSettings } from "./settings";
 import { Button, ErrorBanner, Switch, ICON } from "./ui";
 
@@ -159,7 +159,7 @@ export function AestheticsDialog({
     <DialogShell
       title={title}
       onClose={isRunning ? onMinimize : onClose}
-      widthClass="max-w-lg"
+      widthClass={DIALOG_WIDTH.lg}
     >
       <div className="flex flex-col gap-3">
         <div className="rounded bg-bg-primary/60 px-2.5 py-2 text-xs">

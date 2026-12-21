@@ -13,7 +13,7 @@ import {
   type SpeciesRefInfo,
   type SuperPickyRecord,
 } from "./api";
-import { DialogShell } from "./FileOpsDialogs";
+import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { ExifInspectorTab } from "./ExifInspectorTab";
 import { PlaceEditor, hasCoords, type PlaceDraft } from "./metadata/PlaceEditor";
 import { PresetManager } from "./metadata/PresetManager";
@@ -342,7 +342,7 @@ export function ExifEditorDialog({
         onClose={() => {
           if (!applying) onClose();
         }}
-        widthClass="max-w-3xl"
+        widthClass={DIALOG_WIDTH.xl}
         expandable
       >
         <div className="flex min-h-0 flex-1 flex-col gap-5 text-sm text-text-primary">

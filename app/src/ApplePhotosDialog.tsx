@@ -16,7 +16,7 @@ import {
   sanitizeAlbumName,
   type PhotoMetadataInput,
 } from "./applePhotos";
-import { DialogShell } from "./FileOpsDialogs";
+import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { Button, ErrorBanner, SegmentedControl, Switch, ICON } from "./ui";
 
 export type ApplePhotosScope = "selected" | "filtered";
@@ -137,7 +137,7 @@ export function ApplePhotosDialog({
     <DialogShell
       title={t("applePhotos.title")}
       onClose={running ? () => {} : onClose}
-      widthClass="max-w-lg"
+      widthClass={DIALOG_WIDTH.lg}
     >
       <div className="flex flex-col gap-3">
         {!running && !result && (

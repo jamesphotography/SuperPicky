@@ -63,7 +63,7 @@ export function MoveCopyDialog({
     <DialogShell
       title={mode === "move" ? t("fileops.moveTitle", { count }) : t("fileops.copyTitle", { count })}
       onClose={onClose}
-      widthClass="max-w-lg"
+      widthClass={DIALOG_WIDTH.md}
     >
       <div className="flex flex-col gap-3 text-sm">
         <div className="flex items-center gap-2">
@@ -157,7 +157,7 @@ export function TrashPhotosConfirm({
 }) {
   const { t } = useTranslation();
   return (
-    <DialogShell title={t("fileops.trashTitle")} onClose={onClose} widthClass="max-w-md">
+    <DialogShell title={t("fileops.trashTitle")} onClose={onClose} widthClass={DIALOG_WIDTH.sm}>
       <div className="flex flex-col gap-3 text-sm">
         <p className="m-0 text-text-secondary">{t("fileops.trashBody", { count })}</p>
         <div className="flex justify-end gap-2 pt-1">
@@ -187,7 +187,7 @@ export function PermanentDeletePhotosDialog({
   const partialCount = failures.reduce((acc, f) => acc + f.partialTrashed, 0);
 
   return (
-    <DialogShell title={t("fileops.permTitle")} onClose={onClose} widthClass="max-w-lg">
+    <DialogShell title={t("fileops.permTitle")} onClose={onClose} widthClass={DIALOG_WIDTH.md}>
       <div className="flex flex-col gap-3 text-sm">
         <ErrorBanner
           copyText={failures.map((f) => `${f.label}: ${f.error}`).join("\n")}
@@ -219,6 +219,24 @@ export function PermanentDeletePhotosDialog({
     </DialogShell>
   );
 }
+
+/**
+ * 通用弹窗宽度梯度（约比旧版放大 25%，视觉更舒展一致）：
+ * - sm: 确认/轻提示弹窗 (512px)
+ * - md: 导出/文件操作弹窗 (576px)
+ * - lg: Apple Photos / 改鸟种 / 美学打分 (672px)
+ * - xl: 设置中心 / EXIF 编辑 / 批量重命名 / 接片 (896px)
+ * - xxl: 识鸟面板 / 鸟名查询 / 快速导出 (1024px)
+ *
+ * Shared dialog width presets (+~25% roomier across the app).
+ */
+export const DIALOG_WIDTH = {
+  sm: "max-w-lg",
+  md: "max-w-xl",
+  lg: "max-w-2xl",
+  xl: "max-w-4xl",
+  xxl: "max-w-5xl",
+} as const;
 
 export function DialogShell({
   title,
