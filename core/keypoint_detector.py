@@ -181,7 +181,16 @@ class KeypointDetector:
         from core.onnx_runtime import FP16W_SUFFIX  # noqa: PLC0415
 
         weights = Path(self.model_path)
-        return str(weights.with_name(weights.stem + FP16W_SUFFIX + ".onnx"))
+        onnx_name = weights.stem + FP16W_SUFFIX + ".onnx"
+        try:
+            from core.model_paths import get_user_models_dir  # noqa: PLC0415
+
+            user_candidate = get_user_models_dir() / onnx_name
+            if user_candidate.is_file() and user_candidate.stat().st_size > 0:
+                return str(user_candidate)
+        except Exception:
+            pass
+        return str(weights.with_name(onnx_name))
 
     def load_model(self):
         """

@@ -72,9 +72,17 @@ def _model_search_paths(names):
     """
     base_dir = os.path.dirname(os.path.abspath(__file__))
     exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+    user_models_dir = None
+    try:
+        from core.model_paths import get_user_models_dir
+        user_models_dir = str(get_user_models_dir())
+    except Exception:
+        pass
     search_paths = []
     for weight_name in names:
         candidates = []
+        if user_models_dir:
+            candidates.append(os.path.join(user_models_dir, weight_name))
         if hasattr(sys, '_MEIPASS'):
             candidates.append(os.path.join(sys._MEIPASS, 'models', weight_name))
         candidates.append(os.path.join(base_dir, 'models', weight_name))

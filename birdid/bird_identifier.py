@@ -143,12 +143,22 @@ def get_project_path(relative_path: str) -> str:
     返回项目级资源路径。
     Return a project-level resource path.
 
-    这里统一兼容 Windows Lite 安装目录、普通 PyInstaller bundle 与源码目录，
-    避免各调用方再自行拼接 `_MEIPASS` 路径。
-    This helper centralizes path selection for Windows Lite installs, regular
-    PyInstaller bundles, and source checkouts so callers do not rebuild
-    `_MEIPASS`-based paths themselves.
+    对 `models/` 下的文件优先检查用户数据目录外置模型（支持无模型轻量更新包），
+    找不到再回退到安装目录 / PyInstaller bundle / 源码目录。
+    For `models/` files, checks the externalized user-data models dir first
+    (enabling lightweight no-model updates), then falls back to bundled/source paths.
     """
+    normalized_rel = relative_path.replace("\\", "/")
+    if normalized_rel.startswith("models/"):
+        try:
+            from core.model_paths import get_user_models_dir
+
+            model_name = normalized_rel.split("/", 1)[1]
+            user_candidate = get_user_models_dir() / model_name
+            if user_candidate.is_file() and user_candidate.stat().st_size > 0:
+                return str(user_candidate)
+        except Exception:
+            pass
     if getattr(sys, "frozen", False) and sys.platform == "win32":
         packaged_relative_path = None
         if relative_path.startswith("models/"):

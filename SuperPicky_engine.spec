@@ -73,7 +73,11 @@ all_datas = [
     # 鸟名数据库 / bird name database
     (os.path.join(base_path, 'ioc'), 'ioc'),
 ]
-all_datas.extend(_manifest_model_files())
+# 默认打包随包 ONNX 模型（完整安装包）；设 SUPERPICKY_BUNDLE_MODELS=0 可打出不含模型的轻量更新包引擎。
+# Bundle ONNX models by default (Full installer); set SUPERPICKY_BUNDLE_MODELS=0 for a lightweight update build.
+_bundle_models = (_env_or_none('SUPERPICKY_BUNDLE_MODELS') or '1').lower() not in ('0', 'false', 'no')
+if _bundle_models:
+    all_datas.extend(_manifest_model_files())
 all_datas.extend(imageio_datas)
 all_datas.extend(rawpy_datas)
 all_datas.extend(pillow_heif_datas)

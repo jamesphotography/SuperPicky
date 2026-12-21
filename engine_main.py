@@ -53,11 +53,19 @@ def main() -> int:
 
     ensure_cli_stdio()
     _init_runtime_root()
-    import superpicky_cli
-
     argv = sys.argv[1:]
     if argv and argv[0] == "--cli":
         argv = argv[1:]
+    # 完整安装包首次启动时将随包 ONNX 模型同步到用户数据目录，供后续无模型轻量更新包复用。
+    # Sync bundled ONNX models into user data dir on frozen startup (skipped for fast `version` probe).
+    if getattr(sys, "frozen", False) and (not argv or argv[0] != "version"):
+        try:
+            from core.model_paths import sync_bundled_models_to_user_dir
+            sync_bundled_models_to_user_dir()
+        except Exception:
+            pass
+    import superpicky_cli
+
     code = superpicky_cli.main(argv)
     if "--jsonl" in argv or "--json" in argv:
         sys.stdout = sys.stderr

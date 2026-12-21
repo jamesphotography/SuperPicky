@@ -294,7 +294,8 @@ class OnnxYolo:
 
 def yolo_onnx_path(pt_path: str) -> str:
     """
-    与 .pt 同目录、同名的 .onnx / The .onnx next to the .pt, same stem.
+    与 .pt 同目录、同名的 .onnx；优先查找用户数据目录外置模型（支持无模型轻量更新包）。
+    The .onnx next to the .pt (same stem), preferring externalized user-data models first.
 
     参数 / Parameters:
         pt_path (str): .pt 路径 / Weights path.
@@ -302,7 +303,16 @@ def yolo_onnx_path(pt_path: str) -> str:
     返回 / Returns:
         str
     """
-    return os.path.splitext(pt_path)[0] + ".onnx"
+    sibling = os.path.splitext(pt_path)[0] + ".onnx"
+    try:
+        from core.model_paths import get_user_models_dir  # noqa: PLC0415
+
+        user_candidate = get_user_models_dir() / os.path.basename(sibling)
+        if user_candidate.is_file() and user_candidate.stat().st_size > 0:
+            return str(user_candidate)
+    except Exception:
+        pass
+    return sibling
 
 
 def load_yolo(pt_path: str):
