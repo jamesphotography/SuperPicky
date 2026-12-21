@@ -123,24 +123,6 @@ def test_nothing_checked_warns_explicitly(tmp_path, monkeypatch):
     assert get_i18n().t("logs.format_filter_nothing_left") in _warnings(logs)
 
 
-@pytest.fixture
-def center(monkeypatch, tmp_path):
-    """
-    全新配置的设置中心，停在精选页 / Settings Center with a fresh config.
-    """
-    from PySide6.QtWidgets import QApplication
-    QApplication.instance() or QApplication([])
-    from advanced_config import AdvancedConfig
-    import advanced_config as _ac_mod
-    from tools.i18n import get_i18n
-    from ui.settings_center import SettingsCenter
-
-    cfg = AdvancedConfig(config_file=str(tmp_path / "cfg.json"))
-    monkeypatch.setattr(_ac_mod, "get_advanced_config", lambda: cfg)
-    w = SettingsCenter(get_i18n())
-    w.show_page("culling")
-    yield w, cfg
-    w.close()
 
 
 

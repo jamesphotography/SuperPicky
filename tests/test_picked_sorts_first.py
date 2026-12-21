@@ -140,14 +140,6 @@ def test_legacy_db_without_picked_values_still_sorts():
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-def _panel():
-    """构造筛选面板（离屏）。"""
-    from PySide6.QtWidgets import QApplication
-    from tools.i18n import get_i18n
-    from ui.filter_panel import FilterPanel
-
-    QApplication.instance() or QApplication([])
-    return FilterPanel(get_i18n())
 
 
 

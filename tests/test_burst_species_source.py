@@ -92,11 +92,6 @@ def test_manual_species_change_clears_the_source():
 
 # ---------------------------------------------------------------- 界面 / UI
 
-@pytest.fixture
-def qapp():
-    """共享 QApplication / shared QApplication."""
-    from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
 
 
 @pytest.fixture

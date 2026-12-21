@@ -123,9 +123,6 @@ def test_reset_to_defaults(tmp_path):
 
 # ---------- 界面 / UI ----------
 
-def _qapp():
-    from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
 
 
 

@@ -145,10 +145,6 @@ def panel(qt_app):
     p.close()
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
 
 
 @pytest.fixture(autouse=True)

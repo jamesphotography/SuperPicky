@@ -161,11 +161,6 @@ def test_report_badge_only_in_chinese(china_db):
 
 # ---------------------------------------------------------------- 界面 / UI
 
-@pytest.fixture
-def qapp():
-    """共享 QApplication / shared QApplication."""
-    from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
 
 
 def _detail_panel(lang):
@@ -188,27 +183,5 @@ def _photo(cn, en):
 
 
 
-def _crop_studio_pill(lang, cn, en):
-    """
-    构造后期工作区并取顶栏的国家保护 pill 文字（没有则为 None）。
-    Build a CropStudio and return the China-protection pill text, or None.
-    """
-    from PySide6.QtWidgets import QApplication, QLabel
-    from tools.i18n import get_i18n
-    from ui.crop_studio import CropStudio
-
-    i18n = get_i18n()
-    i18n.switch_language(lang)
-    w = CropStudio({"filename": "a.NEF", "current_path": "/nonexist/a.NEF",
-                    "bird_species_cn": cn, "bird_species_en": en, "rating": 3}, i18n)
-    try:
-        pill = w.findChild(QLabel, "cropStudioChinaProtection")
-        return pill.text() if pill is not None else None
-    finally:
-        # 等后台线程结束再关，避免 QThread 被回收时仍在运行
-        # Join the worker before closing so no QThread is destroyed mid-run
-        w._worker.wait(5000)
-        QApplication.processEvents()
-        w.close()
 
 

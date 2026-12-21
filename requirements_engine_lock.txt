@@ -55,18 +55,12 @@ protobuf==7.37.1
 pycparser==3.12
 pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.11
-PySide6==6.12.1
-PySide6_Addons==6.12.1
-PySide6_Essentials==6.12.1
-PySide6_Pdf==6.12.1.140
-PySide6_WebEngine==6.12.1.140
 PyWavelets==1.10.0
 pywin32-ctypes==0.2.3 ; sys_platform == "win32"
 PyYAML==6.0.5
 rawpy==0.28.0
 scipy==1.18.1
 setuptools==84.2.1
-shiboken6==6.12.1
 sympy==1.14.0
 tqdm==4.70.2
 truststore==0.10.5
