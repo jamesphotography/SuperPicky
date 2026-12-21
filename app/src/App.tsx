@@ -455,7 +455,7 @@ export default function App() {
   });
 
   const load = useCallback(
-    async (path: string, rec: boolean, opts?: { refresh?: boolean; keepPos?: number }) => {
+    async (path: string, rec: boolean, opts?: { refresh?: boolean; keepPos?: number; keepHome?: boolean }) => {
       setError(null);
       setBench(null);
       openStart.current = performance.now();
@@ -466,8 +466,10 @@ export default function App() {
         // Nothing open yet (launch, BV_LOUPE): keep the view that was asked for.
         const sameFolder = !folderRef.current || folderRef.current.root === path;
         const opened = await openFolder(path, rec, getSettings().showHidden, thumbDiskCacheFor(path));
-        setHome(false);
-        setStatsOpen(false);
+        if (!opts?.keepHome) {
+          setHome(false);
+          setStatsOpen(false);
+        }
         setCmp(null);
         setView((v) => viewAfterOpen(v, { sameFolder, refresh: !!opts?.refresh }));
         if (opts?.refresh) {
@@ -1567,7 +1569,7 @@ export default function App() {
           setRecursive(true);
           setSavedRecursive(cur.root, true);
         }
-        void load(cur.root, nextRec, { refresh: true });
+        void load(cur.root, nextRec, { refresh: true, keepHome: true });
       }
     },
     [load],
@@ -1715,14 +1717,48 @@ export default function App() {
   const handleResetSuperPicky = useCallback(
     async (dir: string) => {
       await flushMarks();
+      setSpRun({
+        dir,
+        running: false,
+        minimized: false,
+        dialogOpen: false,
+        cancelling: false,
+        organized: false,
+        done: 0,
+        total: 0,
+        current: "",
+        stage: null,
+        warnings: 0,
+        log: [
+          {
+            level: "info",
+            message: t("workbench.logResetStart", { dir }),
+          },
+        ],
+        preview: null,
+        recentPicks: [],
+        outcome: null,
+        launchError: null,
+      });
       await superpickyReset(dir, getSuperPickyConfig());
       setTreeVersion((v) => v + 1);
+      setSpRun((prev) =>
+        prev
+          ? {
+              ...prev,
+              log: appendLog(prev.log, {
+                level: "success",
+                message: t("workbench.logResetDone", { dir }),
+              }),
+            }
+          : prev,
+      );
       const cur = folderRef.current;
       if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
-        void load(cur.root, recursiveRef.current, { refresh: true });
+        void load(cur.root, recursiveRef.current, { refresh: true, keepHome: true });
       }
     },
-    [load],
+    [load, t],
   );
 
   const handleCancelSuperPicky = useCallback(() => {
@@ -1744,7 +1780,7 @@ export default function App() {
           setRecursive(true);
           setSavedRecursive(cur.root, true);
         }
-        void load(cur.root, nextRec, { refresh: true });
+        void load(cur.root, nextRec, { refresh: true, keepHome: true });
       } else if (organized) {
         setSavedRecursive(dir, true);
         void load(dir, true);

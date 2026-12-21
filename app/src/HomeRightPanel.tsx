@@ -99,7 +99,7 @@ export function HomeRightPanel({
               <>
                 <img
                   src={preview.image}
-                  alt={preview.file ?? "YOLO crop"}
+                  alt={preview.file ?? "bird crop"}
                   className="h-full w-full object-contain"
                 />
                 <div className="pointer-events-none absolute top-2 right-2 left-2 flex items-center justify-between gap-1">

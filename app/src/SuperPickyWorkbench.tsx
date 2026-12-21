@@ -349,12 +349,6 @@ export function SuperPickyWorkbench({
     return folderAction(st, e.mode === "rerun");
   };
 
-  const isResumable = useMemo(() => {
-    if (running) return false;
-    if (doneOutcome?.status === "paused") return true;
-    return runnableEntries.some((e) => Boolean(e.plan?.resumeAvailable));
-  }, [running, doneOutcome?.status, runnableEntries]);
-
   const handleStartClick = () => {
     if (running) {
       onCancel();
@@ -369,25 +363,23 @@ export function SuperPickyWorkbench({
     };
     if (runnableEntries.length === 1) {
       const only = runnableEntries[0];
-      const action =
-        doneOutcome?.status === "paused" && runState?.dir === only.dir
-          ? "resume"
-          : entryAction(only);
+      const wasPaused = doneOutcome?.status === "paused" && runState?.dir === only.dir;
+      const action = wasPaused ? "reprocess" : entryAction(only);
       onStart(only.dir, {
         autoIdentify: shared.autoIdentify,
         organize: shared.organize,
         flight: shared.flight,
-        resume: action === "resume",
-        resetFirst: action === "reprocess",
+        resume: false,
+        resetFirst: wasPaused || action === "reprocess" || Boolean(only.plan?.resumeAvailable),
       });
       return;
     }
     const items: SpQueueItem[] = runnableEntries.map((e) => {
-      const action = entryAction(e);
+      const action = e.plan?.resumeAvailable ? "reprocess" : entryAction(e);
       const photos =
         action === "skip"
           ? 0
-          : e.plan?.processed && e.mode === "incremental"
+          : e.plan?.processed && e.mode === "incremental" && !e.plan.resumeAvailable
             ? e.plan.processed.new
             : (e.plan?.photos.total ?? 0);
       return { dir: e.dir, action, photos };
@@ -868,14 +860,12 @@ export function SuperPickyWorkbench({
               ? runState?.cancelling
                 ? t("spRun.cancelling")
                 : t("workbench.stopBtn")
-              : isResumable
-                ? t("workbench.resumeBtn")
-                : runnableEntries.length > 1
-                  ? t("workbench.startQueueBtn", {
-                      folders: runnableEntries.length,
-                      photos: totalRunPhotos,
-                    })
-                  : t("workbench.startBtn")}
+              : runnableEntries.length > 1
+                ? t("workbench.startQueueBtn", {
+                    folders: runnableEntries.length,
+                    photos: totalRunPhotos,
+                  })
+                : t("workbench.startBtn")}
           </Button>
         </footer>
       </div>
