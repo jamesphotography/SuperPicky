@@ -59,6 +59,8 @@
     "labReportExportDesc": "選過的資料夾可以匯出一份 HTML 報告：鳥種、星級統計和照片預覽",
     "labEbirdExport": "匯出 eBird 清單",
     "labEbirdExportDesc": "選過的資料夾可以匯出 eBird 可匯入的 CSV，只保存在本機，不上傳",
+    "labVideoAnalysis": "獨立影片分析",
+    "labVideoAnalysisDesc": "開啟後可在實驗室或首頁快捷工具中對拍鳥影片抽幀找鳥、辨識鳥種並依鳥種歸類",
     "labsEngineTooOld": "目前選片引擎不支援，請更新"
   },
   "empty": {
@@ -395,6 +397,30 @@
     "openSite": "開啟官網",
     "recheck": "重新檢查",
     "failed": "檢查更新失敗：{{detail}}"
+  },
+  "videoLab": {
+    "title": "獨立影片分析（實驗室）",
+    "openBtn": "開啟影片分析…",
+    "intro": "對單支影片或影片資料夾抽幀偵測鳥類、辨識鳥種；預設唯讀分析，不移動原檔。",
+    "emptyPath": "請選擇單支影片或包含影片的資料夾…",
+    "pickFile": "選擇影片…",
+    "pickFolder": "選擇資料夾…",
+    "optSpecies": "辨識鳥種",
+    "optFlight": "飛版偵測",
+    "optOrganize": "依鳥種歸類移動",
+    "modeLabel": "辨識模式",
+    "modeInstant": "極速",
+    "modeFast": "均衡",
+    "modeFull": "精細",
+    "startBtn": "開始分析",
+    "runningBtn": "分析中…",
+    "running": "正在抽幀分析影片，請稍候…",
+    "idleHint": "選好影片或資料夾後點擊「開始分析」",
+    "noResults": "找不到可分析的影片檔案",
+    "statusHasBird": "偵測到鳥類",
+    "statusNoBird": "未偵測到鳥",
+    "statusError": "分析失敗",
+    "summaryLine": "抽幀 {{frames}} 幀 · 有鳥片段 {{segments}} 段"
   },
   "fileops": {
     "moveTo": "目標位置",

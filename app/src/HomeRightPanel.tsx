@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BarChart3, Bird, BookOpen, Download, Folder, History } from "lucide-react";
+import { BarChart3, Bird, BookOpen, Download, Film, Folder, History } from "lucide-react";
 import clsx from "clsx";
 import type { Recent } from "./recent";
 import type { SuperPickyRunState } from "./SuperPickyDialog";
@@ -15,6 +15,7 @@ interface Props {
   onOpenSpeciesLookup: () => void;
   onOpenIngest: () => void;
   onOpenStats: () => void;
+  onOpenVideoAnalysis?: () => void;
   canIdentify: boolean;
   canLookupSpecies: boolean;
 }
@@ -53,6 +54,7 @@ export function HomeRightPanel({
   onOpenSpeciesLookup,
   onOpenIngest,
   onOpenStats,
+  onOpenVideoAnalysis,
   canIdentify,
   canLookupSpecies,
 }: Props) {
@@ -193,6 +195,16 @@ export function HomeRightPanel({
             <BarChart3 size={ICON.sm} className="shrink-0 text-text-secondary" />
             <span className="truncate">{t("toolbar.stats")}</span>
           </button>
+          {onOpenVideoAnalysis && (
+            <button
+              type="button"
+              onClick={onOpenVideoAnalysis}
+              className="col-span-2 flex items-center gap-1.5 rounded-md border border-border-color bg-bg-primary px-2.5 py-2 text-left text-xs text-text-primary transition-colors hover:border-accent/60 hover:text-accent"
+            >
+              <Film size={ICON.sm} className="shrink-0 text-text-secondary" />
+              <span className="truncate">{t("videoLab.title")}</span>
+            </button>
+          )}
         </div>
       </section>
 

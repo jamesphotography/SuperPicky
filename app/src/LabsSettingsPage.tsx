@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Film } from "lucide-react";
 import { superpickyProbe, type SuperPickyProbeStatus } from "./api";
 import { updateSettings, useSettings } from "./settings";
 import { getSuperPickyConfig } from "./superpickyRunner";
-import { Switch } from "./ui";
+import { Button, Switch } from "./ui";
 
 /**
  * 实验室设置页：集中管理默认关闭的实验功能开关，并探测内置引擎是否具备对应能力。
  * Labs settings page: holds experimental feature toggles (off by default) and probes engine capabilities.
  */
-export function LabsSettingsPage() {
+export function LabsSettingsPage({ onOpenVideoAnalysis }: { onOpenVideoAnalysis?: () => void }) {
   const { t } = useTranslation();
   const settings = useSettings();
   const [probe, setProbe] = useState<SuperPickyProbeStatus | null>(null);
@@ -58,6 +59,22 @@ export function LabsSettingsPage() {
           {ebirdUnsupported && (
             <span className="pl-9 text-xs text-warning">{t("settings.labsEngineTooOld")}</span>
           )}
+        </div>
+
+        <div className="flex flex-col gap-1.5 border-t border-border-color pt-3">
+          <div className="flex items-center justify-between gap-2">
+            <Switch
+              checked={settings.labVideoAnalysis}
+              onChange={(v) => updateSettings({ labVideoAnalysis: v })}
+              label={t("settings.labVideoAnalysis")}
+            />
+            {settings.labVideoAnalysis && onOpenVideoAnalysis && (
+              <Button size="sm" variant="secondary" icon={Film} onClick={onOpenVideoAnalysis}>
+                {t("videoLab.openBtn")}
+              </Button>
+            )}
+          </div>
+          <span className="pl-9 text-xs text-text-tertiary">{t("settings.labVideoAnalysisDesc")}</span>
         </div>
       </div>
     </div>

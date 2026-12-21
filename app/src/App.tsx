@@ -130,6 +130,7 @@ import { BatchRenameDialog } from "./BatchRenameDialog";
 import { QuickExportDialog } from "./QuickExportDialog";
 import { ApplePhotosDialog, type ApplePhotosScope } from "./ApplePhotosDialog";
 import { UpdateCheckDialog } from "./UpdateCheckDialog";
+import { VideoAnalysisDialog } from "./VideoAnalysisDialog";
 import type { PhotoMetadataInput } from "./applePhotos";
 import { MetadataFilterBar } from "./MetadataFilterBar";
 import { EMPTY_META_FILTER, isMetaFilterActive, matchesMetaFilter, type MetadataFilterState } from "./metadataFilter";
@@ -406,6 +407,7 @@ export default function App() {
   const [exportDialog, setExportDialog] = useState<{ generation: number; indices: number[] } | null>(null);
   const [applePhotosDialog, setApplePhotosDialog] = useState<{ scope: ApplePhotosScope } | null>(null);
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
+  const [videoAnalysisOpen, setVideoAnalysisOpen] = useState(false);
   const [metaFilterOpen, setMetaFilterOpen] = useState(false);
   const [clipHover, setClipHover] = useState<ClippingHover>(null);
   const collections = useCollections();
@@ -3469,6 +3471,7 @@ export default function App() {
               onOpenSpeciesLookup={() => setSpeciesLookupDialog({ initialQuery: null, initialKey: null })}
               onOpenIngest={() => setIngestSources([])}
               onOpenStats={() => setStatsOpen(true)}
+              onOpenVideoAnalysis={settings.labVideoAnalysis ? () => setVideoAnalysisOpen(true) : undefined}
               canIdentify={canIdentify}
               canLookupSpecies={canLookupSpecies}
             />
@@ -3897,12 +3900,17 @@ export default function App() {
         <EbirdExportDialog dir={spExportDialog.dir} onClose={() => setSpExportDialog(null)} />
       )}
       {updateDialogOpen && <UpdateCheckDialog onClose={() => setUpdateDialogOpen(false)} />}
+      {videoAnalysisOpen && <VideoAnalysisDialog onClose={() => setVideoAnalysisOpen(false)} />}
       {settingsPage && (
         <SettingsWindow
           page={settingsPage}
           onPage={setSettingsPage}
           onClose={() => setSettingsPage(null)}
           onCheckUpdates={() => setUpdateDialogOpen(true)}
+          onOpenVideoAnalysis={() => {
+            setSettingsPage(null);
+            setVideoAnalysisOpen(true);
+          }}
           general={
             <>
               <SettingRow label={t("settings.language")}>

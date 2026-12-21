@@ -60,6 +60,8 @@
     "labReportExportDesc": "Export an HTML report with species, star stats and photo previews for culled folders",
     "labEbirdExport": "Export eBird checklist",
     "labEbirdExportDesc": "Export an eBird-importable CSV saved locally only (never uploaded)",
+    "labVideoAnalysis": "Standalone video analysis",
+    "labVideoAnalysisDesc": "Enable smart bird detection and species identification for wildlife videos in Labs and Home quick tools",
     "labsEngineTooOld": "Current culling engine does not support this — please update"
   },
   "empty": {
@@ -404,6 +406,30 @@
     "openSite": "Open Website",
     "recheck": "Check Again",
     "failed": "Update check failed: {{detail}}"
+  },
+  "videoLab": {
+    "title": "Standalone Video Analysis (Labs)",
+    "openBtn": "Open Video Analysis…",
+    "intro": "Sample frames from a video or folder to detect birds and identify species. Read-only by default.",
+    "emptyPath": "Choose a video file or folder containing videos…",
+    "pickFile": "Choose Video…",
+    "pickFolder": "Choose Folder…",
+    "optSpecies": "Identify species",
+    "optFlight": "Flight detection",
+    "optOrganize": "Organize by species",
+    "modeLabel": "ID Mode",
+    "modeInstant": "Instant",
+    "modeFast": "Balanced",
+    "modeFull": "Thorough",
+    "startBtn": "Start Analysis",
+    "runningBtn": "Analyzing…",
+    "running": "Sampling and analyzing video frames…",
+    "idleHint": "Select a video or folder and click Start Analysis",
+    "noResults": "No supported video files found",
+    "statusHasBird": "Bird detected",
+    "statusNoBird": "No bird detected",
+    "statusError": "Failed",
+    "summaryLine": "{{frames}} frames sampled · {{segments}} bird segment(s)"
   },
   "fileops": {
     "moveTo": "Destination",

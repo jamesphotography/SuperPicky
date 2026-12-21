@@ -31,6 +31,7 @@ export function SettingsWindow({
   onPage,
   onClose,
   onCheckUpdates,
+  onOpenVideoAnalysis,
   general,
   apps,
 }: {
@@ -38,6 +39,7 @@ export function SettingsWindow({
   onPage: (page: SettingsPage) => void;
   onClose: () => void;
   onCheckUpdates?: () => void;
+  onOpenVideoAnalysis?: () => void;
   general: ReactNode;
   apps: ReactNode;
 }) {
@@ -87,7 +89,7 @@ export function SettingsWindow({
           {page === "general" && <div className="flex flex-col gap-3">{general}</div>}
           {page === "apps" && <div className="flex flex-col gap-3">{apps}</div>}
           {page === "superpicky" && <EngineSettingsPage />}
-          {page === "labs" && <LabsSettingsPage />}
+          {page === "labs" && <LabsSettingsPage onOpenVideoAnalysis={onOpenVideoAnalysis} />}
           {page === "about" && (
             <div className="flex flex-col gap-4">
               <div className="flex items-start justify-between gap-3">

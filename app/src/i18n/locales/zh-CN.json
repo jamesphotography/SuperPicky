@@ -59,6 +59,8 @@
     "labReportExportDesc": "选过的文件夹可以导出一份 HTML 报告：鸟种、星级统计和照片预览",
     "labEbirdExport": "导出 eBird 清单",
     "labEbirdExportDesc": "选过的文件夹可以导出 eBird 可导入的 CSV，只保存在本机，不上传",
+    "labVideoAnalysis": "独立视频分析",
+    "labVideoAnalysisDesc": "开启后可在实验室或首页快捷工具中对拍鸟视频抽帧找鸟、识鸟并按鸟种归类",
     "labsEngineTooOld": "当前选片引擎不支持，请更新"
   },
   "empty": {
@@ -395,6 +397,30 @@
     "openSite": "打开官网",
     "recheck": "重新检查",
     "failed": "检查更新失败：{{detail}}"
+  },
+  "videoLab": {
+    "title": "独立视频分析（实验室）",
+    "openBtn": "打开视频分析…",
+    "intro": "对单个视频或视频文件夹抽帧检测鸟类、识别鸟种；默认只读分析，不移动原文件。",
+    "emptyPath": "请选择单个视频文件或包含视频的文件夹…",
+    "pickFile": "选择视频…",
+    "pickFolder": "选择文件夹…",
+    "optSpecies": "识别鸟种",
+    "optFlight": "飞版检测",
+    "optOrganize": "按鸟种归类移动",
+    "modeLabel": "识鸟模式",
+    "modeInstant": "极速",
+    "modeFast": "均衡",
+    "modeFull": "精细",
+    "startBtn": "开始分析",
+    "runningBtn": "分析中…",
+    "running": "正在抽帧分析视频，请稍候…",
+    "idleHint": "选好视频或目录后点击「开始分析」",
+    "noResults": "未找到可分析的视频文件",
+    "statusHasBird": "检测到鸟类",
+    "statusNoBird": "未检测到鸟",
+    "statusError": "分析失败",
+    "summaryLine": "抽帧 {{frames}} 帧 · 有鸟片段 {{segments}} 段"
   },
   "fileops": {
     "moveTo": "目标位置",

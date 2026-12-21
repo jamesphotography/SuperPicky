@@ -663,6 +663,64 @@ fn last_non_empty_line(text: &str) -> Option<&str> {
     text.lines().rev().map(str::trim).find(|l| !l.is_empty())
 }
 
+#[derive(Deserialize, Debug, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoAnalyzeOptions {
+    #[serde(default)]
+    pub organize: bool,
+    #[serde(default)]
+    pub species: bool,
+    #[serde(default)]
+    pub flight: bool,
+    #[serde(default)]
+    pub species_mode: Option<String>,
+}
+
+/// 同步调用引擎运行独立视频分析（`video <path> --json`）。
+/// Runs the engine's `video` subcommand synchronously and returns parsed JSON results.
+pub fn run_video_analysis(
+    cfg: &SuperPickyConfig,
+    target: &Path,
+    opts: &VideoAnalyzeOptions,
+) -> Result<serde_json::Value, String> {
+    if !target.exists() {
+        return Err(format!("path does not exist: {}", target.display()));
+    }
+    if cfg.program.trim().is_empty() {
+        return Err("culling engine path is not configured".into());
+    }
+    let mut cmd = engine_command(cfg);
+    cmd.arg("video").arg(target).arg("--json");
+    if opts.organize {
+        cmd.arg("--organize");
+    }
+    cmd.arg(if opts.species { "--species" } else { "--no-species" });
+    cmd.arg(if opts.flight { "--flight" } else { "--no-flight" });
+    if let Some(mode) = opts.species_mode.as_deref()
+        && matches!(mode, "instant" | "fast" | "full")
+    {
+        cmd.arg("--species-mode").arg(mode);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let out = cmd
+        .output()
+        .map_err(|e| format!("failed to launch video analysis ({}): {e}", cfg.program))?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if let Some(line) = last_non_empty_line(&stdout)
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(line)
+    {
+        return Ok(val);
+    }
+    Err(last_non_empty_line(&stderr)
+        .or_else(|| last_non_empty_line(&stdout))
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("video analysis failed ({})", out.status)))
+}
+
 impl SuperPickyRunner {
     pub fn new() -> Self {
         Self::default()

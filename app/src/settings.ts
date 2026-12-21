@@ -63,6 +63,8 @@ export interface Settings {
   labReportExport: boolean;
   /** Enable the eBird CSV checklist export entry for culled folders (Labs, default off). */
   labEbirdExport: boolean;
+  /** Enable standalone AI video bird analysis (Labs, default off). */
+  labVideoAnalysis: boolean;
 }
 
 const KEY = "bv.settings";
@@ -94,6 +96,7 @@ const DEFAULTS: Settings = {
   aestheticsAutoUnloadOther: false,
   labReportExport: false,
   labEbirdExport: false,
+  labVideoAnalysis: false,
 };
 
 export function loadSettings(): Settings {

@@ -1627,6 +1627,20 @@ async fn superpicky_reset(
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn superpicky_analyze_video(
+    path: String,
+    options: superpicky_run::VideoAnalyzeOptions,
+    config: Option<superpicky_run::SuperPickyConfig>,
+) -> Result<serde_json::Value, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    tauri::async_runtime::spawn_blocking(move || {
+        superpicky_run::run_video_analysis(&cfg, std::path::Path::new(&path), &options)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// 导出报告或 eBird 清单（阻塞子进程放在后台线程池，不卡住界面）。
 /// Export a report or eBird checklist (runs the blocking subprocess on a worker thread).
 #[tauri::command]
@@ -2666,6 +2680,7 @@ pub fn run() {
             superpicky_has_checkpoint,
             superpicky_folder_status,
             superpicky_reset,
+            superpicky_analyze_video,
             superpicky_export,
             superpicky_start,
             superpicky_cancel,

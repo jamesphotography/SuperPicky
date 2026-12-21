@@ -1166,6 +1166,52 @@ export const superpickyExport = (
   options: ExportOptions,
   config?: SuperPickyConfig | null,
 ) => invoke<string>("superpicky_export", { kind, dir, output, options, config: config ?? null });
+
+export interface VideoAnalyzeOptions {
+  organize: boolean;
+  species: boolean;
+  flight: boolean;
+  speciesMode?: "instant" | "fast" | "full";
+}
+
+export interface VideoSegment {
+  has_bird: boolean;
+  species_zh?: string | null;
+  species_en?: string | null;
+  start_sec?: number;
+  end_sec?: number;
+  is_flying?: boolean;
+}
+
+export interface VideoAnalysisRow {
+  path: string;
+  target?: string | null;
+  skipped?: boolean;
+  error?: string | null;
+  analysis?: {
+    has_bird: boolean;
+    sampled_frames: number;
+    duration?: number;
+    segments: VideoSegment[];
+  } | null;
+}
+
+export interface VideoAnalysisResponse {
+  videos: VideoAnalysisRow[];
+  failed: boolean;
+  cancelled: boolean;
+}
+
+export const superpickyAnalyzeVideo = (
+  path: string,
+  options: VideoAnalyzeOptions,
+  config?: SuperPickyConfig | null,
+) =>
+  invoke<VideoAnalysisResponse>("superpicky_analyze_video", {
+    path,
+    options,
+    config: config ?? null,
+  });
 export const superpickyStart = (
   dir: string,
   options: SuperPickyRunOptions,
