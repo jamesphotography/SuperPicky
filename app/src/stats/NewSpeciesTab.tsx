@@ -268,7 +268,7 @@ export function NewSpeciesTab({ onChanged, blocked = false, dataVersion = 0 }: P
   return (
     <div className="flex h-full min-h-[24rem] flex-col gap-3">
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto pr-1">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto p-1">
         {list === null ? (
           <p className="text-sm text-text-secondary">{t("stats.loading")}</p>
         ) : cards.length === 0 ? (
