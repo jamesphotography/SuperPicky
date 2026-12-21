@@ -44,6 +44,12 @@ const CONTRIBUTORS: readonly Contributor[] = [
   { name: "Sun Jiao", handle: "@sun-jiao", url: "https://github.com/sun-jiao" },
   { name: "alkali", handle: "@alkalimc", url: "https://github.com/alkalimc" },
   { name: "lhy1024", handle: "@lhy1024", url: "https://github.com/lhy1024" },
+  {
+    name: "Al Caughey",
+    handle: "@al-caughey",
+    url: "https://github.com/al-caughey",
+    roleKey: "about.roleCommunityQa",
+  },
   { name: "lincleejun", handle: "@lincleejun", url: "https://github.com/lincleejun" },
 ];
 
