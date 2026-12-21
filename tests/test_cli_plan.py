@@ -216,3 +216,17 @@ def test_cli_plan_is_read_only(home: Path, tmp_path: Path) -> None:
 def test_cli_version_lists_plan(home: Path) -> None:
     caps = json.loads(_run_cli(home, "version", "--json").stdout)["capabilities"]
     assert "plan" in caps
+
+
+def test_plan_counts_manually_rated_photos(tmp_path: Path) -> None:
+    """重选前的确认要写明会丢掉几张手动星级 / The rerun prompt needs this count."""
+    from core.rating_caption import MANUAL_MARK
+    from tools.report_db import ReportDB
+
+    _touch(tmp_path, "a.jpg", "b.jpg", "c.jpg")
+    db = ReportDB(str(tmp_path))
+    for stem, caption in (("a", f"{MANUAL_MARK} 5"), ("b", "auto")):
+        db.insert_photo({"filename": stem, "original_path": f"{stem}.jpg",
+                         "current_path": f"{stem}.jpg", "rating": 1, "caption": caption})
+    db.close()
+    assert _plan(tmp_path)["processed"] == {"existing": 2, "new": 1, "manual": 1}

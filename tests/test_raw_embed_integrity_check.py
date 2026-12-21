@@ -564,7 +564,7 @@ class TestOtherBodyWritePaths(unittest.TestCase):
         manager._filter_reset_args = lambda args: list(args)
         manager.read_metadata = lambda path, extra_args=None: (
             probe if probe is not None else {"SourceFile": path, "Rating": 4})
-        manager._reset_xmp_sidecar = lambda path: True
+        manager._reset_xmp_sidecar = lambda path, preserve_species=False: True
         self.targets = []
 
         def mutate(path):

@@ -7,9 +7,9 @@ interface Props {
   /** 2-star quota percentage (5..60), with q3 + q2 <= 95. */
   q2: number;
   disabled?: boolean;
-  /** Called live while dragging and on commit. */
+  /** Called live while dragging or pressing the arrow keys. */
   onChange: (q3: number, q2: number) => void;
-  /** Called once on pointer release to persist to engine config. */
+  /** Called on pointer release, key release and blur to persist to engine config. */
   onCommit: (q3: number, q2: number) => void;
 }
 
@@ -98,6 +98,17 @@ export function QuotaBar({ q3, q2, disabled = false, onChange, onCommit }: Props
     onCommit(c3, c2);
   };
 
+  const handleKeyDown = (handle: "h1" | "h2", e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1 : 0;
+    if (step === 0 || disabled) return;
+    e.preventDefault();
+    const [curQ3, curQ2] = latestRef.current;
+    const next = handle === "h1" ? clampQuotas(curQ3 + step, curQ2, "q3") : clampQuotas(curQ3, curQ2 + step, "q2");
+    latestRef.current = next;
+    onChange(next[0], next[1]);
+  };
+  const commitLatest = () => onCommit(latestRef.current[0], latestRef.current[1]);
+
   return (
     <div className="flex flex-1 flex-col gap-1.5">
       <div
@@ -134,6 +145,9 @@ export function QuotaBar({ q3, q2, disabled = false, onChange, onCommit }: Props
           onPointerDown={(e) => handlePointerDown("h1", e)}
           onPointerMove={(e) => handlePointerMove("h1", e)}
           onPointerUp={(e) => handlePointerUp("h1", e)}
+          onKeyDown={(e) => handleKeyDown("h1", e)}
+          onKeyUp={commitLatest}
+          onBlur={commitLatest}
           className="absolute top-0 bottom-0 -ml-2 w-4 cursor-ew-resize"
           style={{ left: `${q3}%` }}
         />
@@ -148,6 +162,9 @@ export function QuotaBar({ q3, q2, disabled = false, onChange, onCommit }: Props
           onPointerDown={(e) => handlePointerDown("h2", e)}
           onPointerMove={(e) => handlePointerMove("h2", e)}
           onPointerUp={(e) => handlePointerUp("h2", e)}
+          onKeyDown={(e) => handleKeyDown("h2", e)}
+          onKeyUp={commitLatest}
+          onBlur={commitLatest}
           className="absolute top-0 bottom-0 -ml-2 w-4 cursor-ew-resize"
           style={{ left: `${q3 + q2}%` }}
         />

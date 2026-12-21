@@ -71,14 +71,31 @@ pub fn replace_file(
         check(&tmp)?;
         if let Some(m) = &old {
             // Extended attributes are best effort (some network shares have none);
-            // permissions are not: a file must not become readable to others.
+            // set mtime before restoring permissions so read-only permissions never
+            // block `set_modified`.
             let _ = copy_xattrs(path, &tmp);
-            fs::set_permissions(&tmp, m.permissions())?;
             if keep_mtime && let Ok(t) = m.modified() {
                 File::options().write(true).open(&tmp)?.set_modified(t)?;
             }
+            fs::set_permissions(&tmp, m.permissions())?;
         }
-        fs::rename(&tmp, path)
+        #[cfg(windows)]
+        if let Some(m) = &old
+            && m.permissions().readonly()
+        {
+            let mut perms = m.permissions();
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(path, perms);
+        }
+        let rename_res = fs::rename(&tmp, path);
+        #[cfg(windows)]
+        if rename_res.is_err()
+            && let Some(m) = &old
+            && m.permissions().readonly()
+        {
+            let _ = fs::set_permissions(path, m.permissions());
+        }
+        rename_res
     })();
     if res.is_err() {
         let _ = fs::remove_file(&tmp);
@@ -178,6 +195,38 @@ mod tests {
         assert!(n >= 0, "tag lost: {}", io::Error::last_os_error());
         assert_eq!(&buf[..n as usize], value);
         assert_eq!(fs::read(&p).unwrap(), b"rewritten");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn replaces_readonly_file_preserving_mtime_and_readonly() {
+        let d = dir("readonly-mtime");
+        let p = d.join("ro.jpg");
+        fs::write(&p, b"original-ro").unwrap();
+        let old = SystemTime::now() - Duration::from_secs(7200);
+        File::options().write(true).open(&p).unwrap().set_modified(old).unwrap();
+        let mut perms = fs::metadata(&p).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&p, perms).unwrap();
+
+        replace_file(&p, b"updated-ro", true, |_| Ok(())).unwrap();
+        assert_eq!(fs::read(&p).unwrap(), b"updated-ro");
+        let meta = fs::metadata(&p).unwrap();
+        assert!(meta.permissions().readonly(), "readonly bit should be preserved");
+        assert_eq!(meta.modified().unwrap(), old, "mtime should be preserved");
+
+        // Clear readonly before cleanup so Windows CI can remove the temp dir.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o644));
+        }
+        #[cfg(windows)]
+        {
+            let mut cleanup = meta.permissions();
+            cleanup.set_readonly(false);
+            let _ = fs::set_permissions(&p, cleanup);
+        }
         let _ = fs::remove_dir_all(&d);
     }
 }

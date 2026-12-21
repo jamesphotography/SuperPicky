@@ -160,6 +160,7 @@ pub fn read(xml: &str) -> Marks {
             }
             Event::Empty(e) => read_attrs(&r, &e, &mut m),
             Event::Text(t) if current.is_some() => text.push_str(&t.xml_content(XML10)),
+            Event::CData(c) if current.is_some() => text.push_str(&c.into_inner()),
             Event::GeneralRef(g) if current.is_some() => match g.resolve_char_ref() {
                 Ok(Some(c)) => text.push(c),
                 _ => text.push_str(unescape_entity(&g.into_inner())),

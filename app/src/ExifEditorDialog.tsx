@@ -48,6 +48,8 @@ export interface ExifEditorDialogProps {
   spRecords: (SuperPickyRecord | null)[] | null;
   onClose: () => void;
   onApplied: (result: MetaApplyResult) => void;
+  /** Throws when the photos may not be changed now (shown in the dialog). */
+  beforeApply: () => void;
 }
 
 type TabId = "general" | "place" | "inspect";
@@ -82,6 +84,7 @@ export function ExifEditorDialog({
   indices,
   entryNames,
   spRecords,
+  beforeApply,
   onClose,
   onApplied,
 }: ExifEditorDialogProps) {
@@ -312,6 +315,7 @@ export function ExifEditorDialog({
     setApplying(true);
     setApplyError(null);
     try {
+      beforeApply();
       let res: MetaApplyResult;
       if (spSyncEnabled && syncableSpCount > 0) {
         const perItem = buildSuperPickyPerItemPatches(

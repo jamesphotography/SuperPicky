@@ -124,7 +124,14 @@ fn argfile_line(path: &Path) -> Option<&str> {
 
 impl ExifToolProc {
     fn spawn(bin: &Path) -> std::io::Result<Self> {
-        let mut child = Command::new(bin)
+        let mut cmd = Command::new(bin);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = cmd
             .args(["-stay_open", "True", "-@", "-"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -163,6 +170,8 @@ impl ExifToolProc {
         writeln!(self.stdin, "-n")?;
         writeln!(self.stdin, "-charset")?;
         writeln!(self.stdin, "utf8")?;
+        writeln!(self.stdin, "-charset")?;
+        writeln!(self.stdin, "filename=utf8")?;
         for tag in TAGS {
             writeln!(self.stdin, "-{tag}")?;
         }
@@ -210,27 +219,26 @@ impl Drop for ExifToolProc {
     fn drop(&mut self) {
         let _ = writeln!(self.stdin, "-stay_open\nFalse");
         let _ = self.stdin.flush();
-        let _ = self.child.wait();
+        // Wait briefly for graceful exit, then force-kill so app shutdown never hangs.
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(_)) | Err(_) => return,
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = self.child.kill();
+                        let _ = self.child.wait();
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+            }
+        }
     }
 }
 
 fn find_exiftool() -> Option<PathBuf> {
-    let candidates = [
-        PathBuf::from("exiftool"),
-        PathBuf::from("/opt/homebrew/bin/exiftool"),
-        PathBuf::from("/usr/local/bin/exiftool"),
-        PathBuf::from("/usr/bin/exiftool"),
-    ];
-    for c in candidates {
-        if c.is_absolute() {
-            if c.is_file() {
-                return Some(c);
-            }
-        } else if Command::new(&c).arg("-ver").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success()) {
-            return Some(c);
-        }
-    }
-    None
+    crate::exiftool::find_exiftool(None)
 }
 
 type CacheKey = (PathBuf, u64, u64, Option<u16>);
@@ -253,6 +261,13 @@ impl FocusStore {
             bin: find_exiftool(),
             proc: Mutex::new(None),
             cache: Mutex::new(LruCache::new(NonZeroUsize::new(CACHE_CAP).unwrap())),
+        }
+    }
+
+    /// Explicitly shuts down the persistent ExifTool process on app exit.
+    pub fn shutdown_on_exit(&self) {
+        if let Ok(mut guard) = self.proc.lock() {
+            guard.take();
         }
     }
 

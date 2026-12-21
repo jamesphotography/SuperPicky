@@ -387,6 +387,36 @@ class AdvancedConfig:
             print(_t("logs.config_save_failed", e=e))
             return False
 
+    def reload(self) -> bool:
+        """
+        丢弃内存里的设置，换成磁盘上的最新内容（对象本身不变，各处持有的引用继续有效）。
+
+        常驻引擎每次任务前调用：设置由另一个进程（`config set`）写盘，不重读就会一直用
+        启动时的旧值；同时清掉上一次任务只改内存的命令行覆盖。文件损坏或读不出时保留
+        当前设置，不退回默认值。
+
+        返回:
+        bool: 已换成磁盘内容为 True；文件读不出、保留原设置为 False
+
+        Replace the in-memory settings with what is on disk, keeping this object. The
+        resident engine calls it before every job: settings are written by another
+        process (`config set`), and command-line overrides of the previous job only
+        live in memory. An unreadable file keeps the current settings.
+
+        Return:
+        bool: True when reloaded, False when the file could not be read
+        """
+        if os.path.exists(self.config_file):
+            try:
+                with open(self.config_file, 'r', encoding='utf-8') as f:
+                    if not isinstance(json.load(f), dict):
+                        raise ValueError("not a JSON object")
+            except (OSError, ValueError) as e:
+                print(_t("logs.config_load_failed", e=e))
+                return False
+        self.config = AdvancedConfig(config_file=self.config_file).config
+        return True
+
     @contextlib.contextmanager
     def hold_saves(self) -> Iterator[None]:
         """

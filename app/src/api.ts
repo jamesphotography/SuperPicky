@@ -729,6 +729,8 @@ export interface SuperPickyRunOptions {
   autoIdentify: boolean;
   flight: boolean | null;
   resume: boolean;
+  /** Cull only photos without results yet; existing results stay as they are. */
+  incremental?: boolean;
   resetFirst?: boolean;
 }
 
@@ -788,7 +790,8 @@ export interface SuperPickyPlan {
   subfoldersTruncated?: boolean;
   removable: boolean;
   resumeAvailable: boolean;
-  processed: { existing: number; new: number } | null;
+  /** `manual`: photos whose rating was changed by hand (missing on older engines). */
+  processed: { existing: number; new: number; manual?: number } | null;
   movesFiles: boolean;
   folders: SuperPickyPlanFolder[];
   settings: Record<string, unknown>;
@@ -1256,8 +1259,8 @@ export const superpickyReidentify = (paths: string[], top: number, config?: Supe
 /** Forgets the cached SuperPicky capabilities (call after re-checking SuperPicky). */
 export const superpickyWritebackForget = () => invoke<void>("superpicky_writeback_forget");
 /** After `paths` (absolute) were deleted: drops their SuperPicky records (only files really gone). */
-export const superpickyForgetMissing = (paths: string[], config?: SuperPickyConfig | null) =>
-  invoke<WritebackOutcome>("superpicky_forget_missing", { paths, config: config ?? null });
+export const superpickyForgetMissing = (paths: string[], config?: SuperPickyConfig | null, movedTo?: string) =>
+  invoke<WritebackOutcome>("superpicky_forget_missing", { paths, movedTo: movedTo ?? null, config: config ?? null });
 
 export interface AestheticsRecord {
   iaaScore: number;
@@ -1568,16 +1571,19 @@ export interface RenameReport {
   skipped: number;
   failed: [string, string][];
   undoPairs: [string, string][];
+  /** Set when the files were renamed but their culling results did not follow. */
+  recordsError: string | null;
 }
 
 export const renameReadTokens = (generation: number, items: [number, string[]][]) =>
   invoke<RenameTokensResponse>("rename_read_tokens", { generation, items });
 
-export const renameApply = (generation: number, items: RenameApplyItem[]) =>
-  invoke<RenameReport>("rename_apply", { generation, items });
+export const renameApply = (generation: number, items: RenameApplyItem[], config?: SuperPickyConfig | null) =>
+  invoke<RenameReport>("rename_apply", { generation, items, config: config ?? null });
 
-export const renameUndo = (pairs: [string, string][]) =>
-  invoke<number>("rename_undo", { pairs });
+/** Resolves to why the culling results did not follow, or null. */
+export const renameUndo = (pairs: [string, string][], config?: SuperPickyConfig | null) =>
+  invoke<string | null>("rename_undo", { pairs, config: config ?? null });
 
 // ---- Quick Export & Text Watermark ----
 

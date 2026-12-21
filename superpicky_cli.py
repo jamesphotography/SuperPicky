@@ -163,7 +163,7 @@ def cmd_version(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
                              "forget-missing", "lang", "config", "regions", "plan",
                              "log-events", "doctor", "regions-system-country",
                              "report", "export-ebird", "identify-json",
-                             "species-search", "serve"],
+                             "species-search", "serve", "incremental", "rename-photos"],
         }
         target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         target.flush()
@@ -227,6 +227,7 @@ def cmd_process(
     from advanced_config import get_advanced_config
 
     jsonl_mode = bool(getattr(args, "jsonl", False))
+    saved_stdout = sys.stdout
     real_stdout = (jsonl_stdout if jsonl_stdout is not None else ensure_cli_stdio()) if jsonl_mode else None
     emitter = JsonlEmitter(real_stdout) if real_stdout is not None else None
     stdin_stop = None
@@ -300,6 +301,7 @@ def cmd_process(
                 organize_files=args.organize,
                 cleanup_temp=not adv_config.keep_temp_files,
                 resume=args.resume,
+                incremental=bool(getattr(args, "incremental", False)),
             )
         except CLIResumeError as exc:
             msg = t(f'cli.resume_{exc.reason}')
@@ -342,8 +344,8 @@ def cmd_process(
             stdin_stop.set()
         if emitter is not None and not emitter.done_emitted:
             emitter.emit_done("failed")
-        if real_stdout is not None:
-            sys.stdout = real_stdout
+        if jsonl_mode:
+            sys.stdout = saved_stdout
 
 
 def cmd_process_plan(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
@@ -912,6 +914,7 @@ _WRITEBACK_COMMANDS = {
     'merge-species': 'cmd_merge_species',
     'reidentify': 'cmd_reidentify',
     'forget-missing': 'cmd_forget_missing',
+    'rename-photos': 'cmd_rename_photos',
 }
 
 
@@ -1041,6 +1044,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_process.add_argument('--cleanup-days', type=int, default=30,
                           help=t("cli.help_cleanup_days"))
     p_process.add_argument('--resume', action='store_true', help=t('cli.help_resume'))
+    p_process.add_argument('--incremental', action='store_true', help=t('cli.help_incremental'))
     p_process.add_argument('--jsonl', action='store_true',
                           help='Output JSON Lines progress events to stdout (logs go to stderr)')
     p_process.add_argument('--plan', action='store_true', help=t('cli.help_plan'))

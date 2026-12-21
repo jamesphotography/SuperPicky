@@ -15,8 +15,9 @@ import os
 import sqlite3
 import time
 import threading
+import uuid
 from datetime import datetime, timezone
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from .file_utils import ensure_hidden_directory
 
 
@@ -1231,6 +1232,52 @@ class ReportDB:
             cursor = self._conn.execute(sql, [filename])
             self._safe_commit()
             return cursor.rowcount > 0
+
+    def rename_photos(
+        self,
+        renames: List[Tuple[str, str, Dict[str, Optional[str]]]],
+        drop: Tuple[str, ...] = (),
+    ) -> None:
+        """
+        照片改名后把记录换到新主键，单个事务，全成或全不成。支持互换（A↔B）与链式
+        （A→B、B→C）：filename 有唯一约束，先全部换成临时名，再换成目标名。
+
+        参数:
+            renames (List[Tuple[str, str, Dict[str, Optional[str]]]]):
+                (旧主键, 新主键, 要一并更新的路径字段)
+            drop (Tuple[str, ...]): 先删掉的失效记录（文件已不在、占着目标名）
+
+        异常:
+            sqlite3.Error: 目标名已被别的记录占用等，数据库保持原样
+
+        Move records to their photos' new names in one transaction (all or nothing).
+        Swaps and chains work: filename is UNIQUE, so every record first takes a
+        temporary name. `drop` lists dead records that hold a target name. Raises
+        sqlite3.Error (e.g. a target is taken) and leaves the database unchanged.
+        """
+        path_columns = ("original_path", "current_path", "temp_jpeg_path")
+        now = _now_iso()
+        token = uuid.uuid4().hex
+        with self._lock:
+            with self._conn:
+                for key in drop:
+                    self._conn.execute("DELETE FROM photos WHERE filename = ?", (key,))
+                for table in ("photos", "corrections"):
+                    self._conn.executemany(
+                        f"UPDATE {table} SET filename = ? WHERE filename = ?",
+                        [(f"{token}:{i}", old) for i, (old, _n, _p) in enumerate(renames)],
+                    )
+                for i, (_old, new, paths) in enumerate(renames):
+                    columns = [c for c in path_columns if c in paths]
+                    sets = "".join(f", {c} = ?" for c in columns)
+                    self._conn.execute(
+                        f"UPDATE photos SET filename = ?, updated_at = ?{sets} WHERE filename = ?",
+                        [new, now, *(paths[c] for c in columns), f"{token}:{i}"],
+                    )
+                    self._conn.execute(
+                        "UPDATE corrections SET filename = ? WHERE filename = ?",
+                        (new, f"{token}:{i}"),
+                    )
 
     def clear_cache_paths(self) -> int:
         """清空缓存相关路径字段（临时 JPG、调试裁切、YOLO 调试图）。"""

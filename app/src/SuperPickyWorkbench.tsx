@@ -29,15 +29,17 @@ import {
 } from "./api";
 import appIcon from "./assets/app-icon.png";
 import { QuotaBar } from "./QuotaBar";
+import { createConfigSaver, engineConfigJobs, onEngineConfigChanged } from "./engineConfigSaver";
 import { valuesOf } from "./engineSettings";
 import { spPlatform } from "./platform";
 import { getSuperPickyConfig } from "./superpickyRunner";
 import {
-  folderAction,
-  folderState,
+  planStart,
+  runOptionsFor,
   mergeFolders,
   overallProgress,
   type SpQueueItem,
+  type SpRerunConfirm,
   type SpSharedOptions,
 } from "./spQueue";
 import { formatElapsed } from "./spRunLog";
@@ -82,11 +84,29 @@ const DEFAULT_PARAMS: QuickParams = {
   aesthetics: 5.0,
 };
 
+/** Takes engine setting values over into the quick parameters; other keys are ignored. */
+function applyEngineValues(prev: QuickParams, vals: Record<string, unknown>): QuickParams {
+  const pick = <T,>(key: string, convert: (v: unknown) => T, old: T): T =>
+    vals[key] !== undefined && vals[key] !== null ? convert(vals[key]) : old;
+  return {
+    ...prev,
+    skillLevel: pick("skill_level", String, prev.skillLevel),
+    ratingAlgorithm: pick("rating_algorithm", (v) => (v === "v1" ? "v1" : "v2"), prev.ratingAlgorithm),
+    flightCheck: pick("flight_check", Boolean, prev.flightCheck),
+    burstCheck: pick("burst_check", Boolean, prev.burstCheck),
+    birdidAuto: pick("birdid_auto_identify", Boolean, prev.birdidAuto),
+    quota3: pick("rating_quota3", Number, prev.quota3),
+    quota2: pick("rating_quota2", Number, prev.quota2),
+    sharpness: pick("rating_sharpness", Number, prev.sharpness),
+    aesthetics: pick("rating_aesthetics", Number, prev.aesthetics),
+  };
+}
+
 interface Props {
-  /** Optional folder injected from toolbar/sidebar "Cull" action. */
+  /** Folder injected by the toolbar / folder-tree "Cull" action, added to the list once. */
   seedDir: string | null;
-  /** Monotonic counter so re-triggering the same seedDir still adds/focuses it. */
-  seedNonce: number;
+  /** Called when `seedDir` was added; the owner clears it so it never comes back by itself. */
+  onSeedUsed: () => void;
   homeMode: HomeViewMode;
   onHomeModeChange: (mode: HomeViewMode) => void;
   runState: SuperPickyRunState | null;
@@ -118,7 +138,7 @@ function baseName(path: string): string {
  */
 export function SuperPickyWorkbench({
   seedDir,
-  seedNonce,
+  onSeedUsed,
   homeMode,
   onHomeModeChange,
   runState,
@@ -141,9 +161,15 @@ export function SuperPickyWorkbench({
   const [params, setParams] = useState<QuickParams>(DEFAULT_PARAMS);
   const [resetting, setResetting] = useState(false);
   const [resetConfirmDir, setResetConfirmDir] = useState<string | null>(null);
+  /** A start that clears existing results, waiting for the user's OK. */
+  const [rerunConfirm, setRerunConfirm] = useState<(SpRerunConfirm & { items: SpQueueItem[] }) | null>(null);
   const [clearLocksOnReset, setClearLocksOnReset] = useState(false);
   const [copiedLog, setCopiedLog] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  /** Start pressed: saving the settings first. */
+  const [starting, setStarting] = useState(false);
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
   const logEndRef = useRef<HTMLDivElement>(null);
 
   const running = Boolean(runState?.running);
@@ -158,28 +184,44 @@ export function SuperPickyWorkbench({
         if (live) setProbe(res);
       })
       .catch(() => {});
-    void superpickyConfigGet(cfg)
-      .then((got) => {
-        if (!live || !got) return;
-        const vals = valuesOf(got);
-        setParams({
-          loaded: true,
-          skillLevel: String(vals.skill_level ?? "intermediate"),
-          ratingAlgorithm: vals.rating_algorithm === "v1" ? "v1" : "v2",
-          flightCheck: Boolean(vals.flight_check ?? true),
-          burstCheck: Boolean(vals.burst_check ?? true),
-          birdidAuto: Boolean(vals.birdid_auto_identify ?? true),
-          quota3: Number(vals.rating_quota3 ?? 15),
-          quota2: Number(vals.rating_quota2 ?? 25),
-          sharpness: Number(vals.rating_sharpness ?? 400),
-          aesthetics: Number(vals.rating_aesthetics ?? 5.0),
-        });
-      })
-      .catch(() => {});
     return () => {
       live = false;
     };
   }, [i18n.language]);
+
+  const saver = useMemo(
+    () =>
+      createConfigSaver({
+        serial: engineConfigJobs,
+        set: (pairs) => superpickyConfigSet(pairs, getSuperPickyConfig()),
+        onApplied: (values) => setParams((prev) => applyEngineValues(prev, values)),
+        onError: (e) => setActionError(String(e)),
+      }),
+    [],
+  );
+  // Leaving the home page must not drop a value still being edited.
+  useEffect(() => () => saver.commit(), [saver]);
+
+  // Quick parameters mirror the engine's settings: read them at the start and whenever the
+  // settings page changed something. What the user is editing here is left alone.
+  useEffect(() => {
+    let live = true;
+    const read = () => {
+      void superpickyConfigGet(getSuperPickyConfig(i18n.language))
+        .then((got) => {
+          if (!live || !got) return;
+          const fresh = Object.fromEntries(Object.entries(valuesOf(got)).filter(([key]) => !saver.isDirty(key)));
+          setParams((prev) => ({ ...applyEngineValues(prev, fresh), loaded: true }));
+        })
+        .catch(() => {});
+    };
+    read();
+    const stop = onEngineConfigChanged(read);
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [i18n.language, saver]);
 
   const fetchPlanFor = useCallback(
     (dir: string) => {
@@ -200,10 +242,6 @@ export function SuperPickyWorkbench({
                     plan,
                     loading: false,
                     error: null,
-                    mode:
-                      plan && (plan.resumeAvailable || (plan.processed && plan.processed.new > 0))
-                        ? "incremental"
-                        : "rerun",
                   }
                 : e,
             ),
@@ -246,11 +284,13 @@ export function SuperPickyWorkbench({
     [fetchPlanFor],
   );
 
-  // Seed directory when invoked from toolbar / folder-tree "Cull".
+  // Folder handed over by the toolbar / folder tree: taken once. A folder the user removed
+  // must not return when `addDirs` changes (bird-ID switch, language) or the page remounts.
   useEffect(() => {
     if (!seedDir) return;
     addDirs([seedDir]);
-  }, [seedDir, seedNonce, addDirs]);
+    onSeedUsed();
+  }, [seedDir, onSeedUsed, addDirs]);
 
   // Auto-scroll console log to bottom as lines arrive.
   useEffect(() => {
@@ -261,53 +301,18 @@ export function SuperPickyWorkbench({
   const prevRunningRef = useRef(false);
   useEffect(() => {
     if (prevRunningRef.current && !running && runState?.dir) {
-      fetchPlanFor(runState.dir);
+      // Every folder of the queue changed, and until its new plan arrives the old one is
+      // wrong ("new" for a folder just culled): drop it so Start cannot act on it.
+      const dirs = new Set(runState.queue ? runState.queue.items.map((i) => i.dir) : [runState.dir]);
+      setEntries((prev) =>
+        prev.map((e) =>
+          dirs.has(e.dir) ? { ...e, plan: null, loading: true, error: null, mode: "incremental" } : e,
+        ),
+      );
+      dirs.forEach(fetchPlanFor);
     }
     prevRunningRef.current = running;
-  }, [running, runState?.dir, fetchPlanFor]);
-
-  const persistConfig = useCallback(
-    async (pairs: [string, string][]) => {
-      try {
-        const cfg = getSuperPickyConfig(i18n.language);
-        const res = await superpickyConfigSet(pairs, cfg);
-        const vals: Record<string, unknown> = {
-          ...(res.changed ?? {}),
-          ...(res.clamped ?? {}),
-          ...(res.linked ?? {}),
-        };
-        setParams((prev) => ({
-          ...prev,
-          skillLevel: vals.skill_level !== undefined ? String(vals.skill_level) : prev.skillLevel,
-          ratingAlgorithm:
-            vals.rating_algorithm !== undefined
-              ? vals.rating_algorithm === "v1"
-                ? "v1"
-                : "v2"
-              : prev.ratingAlgorithm,
-          flightCheck:
-            vals.flight_check !== undefined ? Boolean(vals.flight_check) : prev.flightCheck,
-          burstCheck:
-            vals.burst_check !== undefined ? Boolean(vals.burst_check) : prev.burstCheck,
-          birdidAuto:
-            vals.birdid_auto_identify !== undefined
-              ? Boolean(vals.birdid_auto_identify)
-              : prev.birdidAuto,
-          quota3: vals.rating_quota3 !== undefined ? Number(vals.rating_quota3) : prev.quota3,
-          quota2: vals.rating_quota2 !== undefined ? Number(vals.rating_quota2) : prev.quota2,
-          sharpness:
-            vals.rating_sharpness !== undefined ? Number(vals.rating_sharpness) : prev.sharpness,
-          aesthetics:
-            vals.rating_aesthetics !== undefined
-              ? Number(vals.rating_aesthetics)
-              : prev.aesthetics,
-        }));
-      } catch (e) {
-        setActionError(String(e));
-      }
-    },
-    [i18n.language],
-  );
+  }, [running, runState?.dir, runState?.queue, fetchPlanFor]);
 
   const handleBrowse = async () => {
     const picked = await pickDirDialog({ directory: true, multiple: true });
@@ -346,63 +351,64 @@ export function SuperPickyWorkbench({
     () =>
       runnableEntries.reduce((sum, e) => {
         if (!e.plan) return sum;
-        if (e.plan.processed && e.mode === "incremental") return sum + e.plan.processed.new;
+        if (e.plan.processed && !e.plan.resumeAvailable && e.mode === "incremental") return sum + e.plan.processed.new;
         return sum + e.plan.photos.total;
       }, 0),
     [runnableEntries],
   );
 
-  const entryAction = (e: QueueEntry) => {
-    const st = folderState({
-      hasReportDb: Boolean(e.plan?.processed),
-      hasCheckpoint: Boolean(e.plan?.resumeAvailable),
-    });
-    return folderAction(st, e.mode === "rerun");
-  };
+  /** Stopped earlier with a checkpoint to continue from. */
+  const resumable = (e: QueueEntry): boolean =>
+    Boolean(e.plan?.resumeAvailable) ||
+    (runnableEntries.length === 1 && doneOutcome?.status === "paused" && runState?.dir === e.dir);
+  // The button says "Resume" only when Start really resumes.
+  const isResumable = !running && runnableEntries.some((e) => resumable(e) && e.mode !== "rerun");
 
-  const isResumable = useMemo(() => {
-    if (running) return false;
-    if (doneOutcome?.status === "paused") return true;
-    return runnableEntries.some((e) => Boolean(e.plan?.resumeAvailable));
-  }, [running, doneOutcome?.status, runnableEntries]);
-
-  const handleStartClick = () => {
+  const handleStartClick = async () => {
     if (running) {
       onCancel();
       return;
     }
-    if (runnableEntries.length === 0) return;
+    if (runnableEntries.length === 0 || starting) return;
     setActionError(null);
-    const shared: SpSharedOptions = {
-      autoIdentify: params.birdidAuto,
-      organize: false,
-      flight: params.flightCheck,
-    };
-    if (runnableEntries.length === 1) {
-      const only = runnableEntries[0];
-      const shouldResume =
-        (doneOutcome?.status === "paused" && runState?.dir === only.dir) ||
-        Boolean(only.plan?.resumeAvailable);
-      const action = shouldResume ? "resume" : entryAction(only);
-      onStart(only.dir, {
-        autoIdentify: shared.autoIdentify,
-        organize: shared.organize,
-        flight: shared.flight,
-        resume: action === "resume",
-        resetFirst: action === "reprocess",
-      });
+    // The engine reads its settings when the run starts: store every change first, and do
+    // not cull with the old ones when that fails.
+    setStarting(true);
+    try {
+      await saver.flush();
+    } catch (e) {
+      setActionError(t("workbench.saveBeforeStartFailed", { detail: String(e) }));
+      return;
+    } finally {
+      setStarting(false);
+    }
+    const { items, confirm } = planStart(
+      runnableEntries.map((e) => ({
+        dir: e.dir,
+        resumable: resumable(e),
+        processed: e.plan?.processed ?? null,
+        total: e.plan?.photos.total ?? 0,
+        rerun: e.mode === "rerun",
+      })),
+    );
+    if (confirm) {
+      setRerunConfirm({ items, ...confirm });
       return;
     }
-    const items: SpQueueItem[] = runnableEntries.map((e) => {
-      const action = entryAction(e);
-      const photos =
-        action === "skip"
-          ? 0
-          : e.plan?.processed && e.mode === "incremental"
-            ? e.plan.processed.new
-            : (e.plan?.photos.total ?? 0);
-      return { dir: e.dir, action, photos };
-    });
+    startItems(items);
+  };
+
+  const startItems = (items: SpQueueItem[]) => {
+    const shared: SpSharedOptions = {
+      autoIdentify: paramsRef.current.birdidAuto,
+      organize: false,
+      flight: paramsRef.current.flightCheck,
+    };
+    if (items.length === 1) {
+      const options = runOptionsFor(items[0].action, shared);
+      if (options) onStart(items[0].dir, options);
+      return;
+    }
     onStartQueue(items, shared);
   };
 
@@ -609,7 +615,7 @@ export function SuperPickyWorkbench({
                           </button>
                         )}
                       </>
-                    ) : e.plan?.processed ? (
+                    ) : e.plan && (e.plan.processed || e.plan.resumeAvailable) ? (
                       <button
                         type="button"
                         disabled={running}
@@ -626,11 +632,17 @@ export function SuperPickyWorkbench({
                           )
                         }
                         className="rounded bg-warning/15 px-1.5 py-0.5 text-2xs text-warning hover:bg-warning/25"
-                        title={t("workbench.toggleModeTip")}
+                        title={
+                          e.plan.resumeAvailable ? t("workbench.toggleResumeTip") : t("workbench.toggleModeTip")
+                        }
                       >
-                        {e.mode === "incremental" && (e.plan.resumeAvailable || e.plan.processed.new > 0)
-                          ? t("workbench.badgeIncremental", { count: e.plan.processed.new })
-                          : t("workbench.badgeRerun", { count: e.plan.photos.total })}
+                        {e.mode === "rerun"
+                          ? t("workbench.badgeRerun", { count: e.plan.photos.total })
+                          : e.plan.resumeAvailable
+                            ? t("workbench.badgeResume")
+                            : e.plan.processed && e.plan.processed.new > 0
+                              ? t("workbench.badgeIncremental", { count: e.plan.processed.new })
+                              : t("workbench.badgeDone")}
                       </button>
                     ) : e.plan ? (
                       <span className="text-2xs text-accent">
@@ -669,7 +681,7 @@ export function SuperPickyWorkbench({
                   onChange={(e) => {
                     const v = e.target.checked;
                     setParams((p) => ({ ...p, flightCheck: v }));
-                    void persistConfig([["flight_check", JSON.stringify(v)]]);
+                    saver.save([["flight_check", JSON.stringify(v)]]);
                   }}
                   className="h-3.5 w-3.5 accent-accent"
                 />
@@ -683,7 +695,7 @@ export function SuperPickyWorkbench({
                   onChange={(e) => {
                     const v = e.target.checked;
                     setParams((p) => ({ ...p, burstCheck: v }));
-                    void persistConfig([["burst_check", JSON.stringify(v)]]);
+                    saver.save([["burst_check", JSON.stringify(v)]]);
                   }}
                   className="h-3.5 w-3.5 accent-accent"
                 />
@@ -697,7 +709,7 @@ export function SuperPickyWorkbench({
                   onChange={(e) => {
                     const v = e.target.checked;
                     setParams((p) => ({ ...p, birdidAuto: v }));
-                    void persistConfig([["birdid_auto_identify", JSON.stringify(v)]]);
+                    saver.save([["birdid_auto_identify", JSON.stringify(v)]]);
                   }}
                   className="h-3.5 w-3.5 accent-accent"
                 />
@@ -715,13 +727,12 @@ export function SuperPickyWorkbench({
                 q3={params.quota3}
                 q2={params.quota2}
                 disabled={running}
-                onChange={(q3, q2) => setParams((p) => ({ ...p, quota3: q3, quota2: q2 }))}
-                onCommit={(q3, q2) =>
-                  void persistConfig([
-                    ["rating_quota3", String(q3)],
-                    ["rating_quota2", String(q2)],
-                  ])
-                }
+                onChange={(q3, q2) => {
+                  setParams((p) => ({ ...p, quota3: q3, quota2: q2 }));
+                  saver.edit("rating_quota3", String(q3));
+                  saver.edit("rating_quota2", String(q2));
+                }}
+                onCommit={saver.commit}
               />
             </div>
           ) : (
@@ -737,10 +748,14 @@ export function SuperPickyWorkbench({
                   step={10}
                   disabled={running}
                   value={params.sharpness}
-                  onChange={(e) => setParams((p) => ({ ...p, sharpness: Number(e.target.value) }))}
-                  onMouseUp={() =>
-                    void persistConfig([["rating_sharpness", String(params.sharpness)]])
-                  }
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setParams((p) => ({ ...p, sharpness: v }));
+                    saver.edit("rating_sharpness", String(v));
+                  }}
+                  onPointerUp={saver.commit}
+                  onKeyUp={saver.commit}
+                  onBlur={saver.commit}
                   className="flex-1 accent-accent"
                 />
                 <span className="w-10 text-right font-mono text-text-primary tabular">
@@ -758,12 +773,14 @@ export function SuperPickyWorkbench({
                   step={1}
                   disabled={running}
                   value={Math.round(params.aesthetics * 10)}
-                  onChange={(e) =>
-                    setParams((p) => ({ ...p, aesthetics: Number(e.target.value) / 10 }))
-                  }
-                  onMouseUp={() =>
-                    void persistConfig([["rating_aesthetics", params.aesthetics.toFixed(1)]])
-                  }
+                  onChange={(e) => {
+                    const v = Number(e.target.value) / 10;
+                    setParams((p) => ({ ...p, aesthetics: v }));
+                    saver.edit("rating_aesthetics", v.toFixed(1));
+                  }}
+                  onPointerUp={saver.commit}
+                  onKeyUp={saver.commit}
+                  onBlur={saver.commit}
                   className="flex-1 accent-accent"
                 />
                 <span className="w-10 text-right font-mono text-text-primary tabular">
@@ -927,8 +944,8 @@ export function SuperPickyWorkbench({
             variant={running ? "secondary" : "primary"}
             className={running ? "border-danger/50 text-danger hover:bg-danger/15" : undefined}
             icon={running ? Square : Play}
-            disabled={(!running && (runnableEntries.length === 0 || Boolean(engineMissing))) || Boolean(runState?.cancelling)}
-            onClick={handleStartClick}
+            disabled={(!running && (starting || runnableEntries.length === 0 || Boolean(engineMissing))) || Boolean(runState?.cancelling)}
+            onClick={() => void handleStartClick()}
           >
             {running
               ? runState?.cancelling
@@ -946,6 +963,40 @@ export function SuperPickyWorkbench({
         </footer>
         {tipsBar}
       </div>
+
+      {rerunConfirm && (
+        <DialogShell
+          title={t("workbench.rerunTitle")}
+          onClose={() => setRerunConfirm(null)}
+          widthClass={DIALOG_WIDTH.confirm}
+        >
+          <div className="space-y-4 text-sm text-text-secondary">
+            <p className="m-0 leading-relaxed">
+              {t("workbench.rerunBody", { folders: rerunConfirm.folders, photos: rerunConfirm.photos })}
+            </p>
+            {rerunConfirm.manual > 0 && (
+              <p className="m-0 leading-relaxed text-warning">
+                {t("workbench.rerunManual", { count: rerunConfirm.manual })}
+              </p>
+            )}
+            <p className="m-0 text-xs text-text-tertiary">{t("workbench.rerunKeeps")}</p>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="ghost" onClick={() => setRerunConfirm(null)}>
+                {t("common.cancel")}
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setRerunConfirm(null);
+                  startItems(rerunConfirm.items);
+                }}
+              >
+                {t("workbench.rerunBtn")}
+              </Button>
+            </div>
+          </div>
+        </DialogShell>
+      )}
 
       {resetConfirmDir && (
         <DialogShell

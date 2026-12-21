@@ -105,8 +105,10 @@ a = Analysis(
         # All CLI commands (some are imported lazily inside functions)
         'superpicky_cli', 'birdid_cli',
         'tools.cli_processor', 'tools.cli_settings', 'tools.cli_config', 'tools.cli_writeback',
-        'tools.cli_exports', 'tools.jsonl_events', 'tools.pinyin_names',
+        'tools.cli_exports', 'tools.cli_video', 'tools.jsonl_events', 'tools.pinyin_names',
         'tools.birdname_versions', 'tools.zh_convert',
+        'core.engine_server', 'core.video_batch_engine', 'core.video_analyzer',
+        'core.birdid_adapter', 'core.flight_adapter',
         'core.photo_processor', 'core.photo_edits', 'core.process_plan', 'core.doctor',
         'core.keep_awake', 'core.settings_schema', 'core.region_data', 'core.country_shortlist',
         'core.burst_detector', 'core.config_manager', 'core.exposure_detector',

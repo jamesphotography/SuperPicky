@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { assertPhotosFree } from "../photoLocks";
+import { listenSafe } from "../tauriListen";
 import { open as pickDirDialog } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
 import {
@@ -253,16 +254,13 @@ export function FolderPanel({
   const hoverExpandTimer = useRef<{ path: string; id: number } | null>(null);
 
   useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    void listen<FolderMoveProgress>("folder-move-progress", (ev) => {
+    const unlisten = listenSafe<FolderMoveProgress>("folder-move-progress", (ev) => {
       setDialog((prev) =>
         prev?.kind === "moveProgress" ? { ...prev, progress: ev.payload } : prev,
       );
-    }).then((fn) => {
-      unlisten = fn;
     });
     return () => {
-      unlisten?.();
+      unlisten();
       if (hoverExpandTimer.current) window.clearTimeout(hoverExpandTimer.current.id);
     };
   }, []);
@@ -479,6 +477,15 @@ export function FolderPanel({
     if (!dialog) return;
     setOpErr(null);
     try {
+      const changed =
+        dialog.kind === "rename" || dialog.kind === "trash" || dialog.kind === "permDelete"
+          ? dialog.path
+          : dialog.kind === "moveConfirm"
+            ? dialog.preflight.src
+            : dialog.kind === "moveVerifyDelete"
+              ? dialog.report.src
+              : null;
+      if (changed !== null) assertPhotosFree([changed]);
       if (dialog.kind === "new") {
         await folderCreate(dialog.parent, inputVal);
         setExpanded((s) => new Set(s).add(dialog.parent));

@@ -189,6 +189,32 @@ def record_species_locks(
     return len(stems)
 
 
+def rename_species_locks(directory: str, stems: Mapping[str, str]) -> int:
+    """
+    照片改名后，把人工确认的鸟种锁换到新文件名；支持互换与链式改名。
+
+    参数:
+    directory (str): 照片根目录路径
+    stems (Mapping[str, str]): 旧文件名（或主干）→ 新文件名（或主干）
+
+    返回:
+    int: 换了名字的锁数量
+
+    Move user-confirmed species locks to the photos' new names (swaps and chains work).
+    """
+    locks = load_species_locks(directory)
+    mapping = {normalize_stem(a): normalize_stem(b) for a, b in stems.items()}
+    moving = {old: locks[old] for old in mapping if old in locks}
+    if not moving:
+        return 0
+    # 目标名上的旧锁属于已经不在的照片，一并去掉 / A lock left on a target name is stale
+    gone = set(mapping) | set(mapping.values())
+    kept = {stem: lock for stem, lock in locks.items() if stem not in gone}
+    kept.update({mapping[old]: lock for old, lock in moving.items()})
+    save_species_locks(directory, kept)
+    return len(moving)
+
+
 def clear_species_locks(directory: str) -> bool:
     """
     彻底删除目录下的 `.superpicky_locks.json`。

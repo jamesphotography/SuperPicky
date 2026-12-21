@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { SuperPickyRunOutcome, SuperPickyRunOptions } from "./api";
 import {
   folderAction,
+  planStart,
+  type SpStartEntry,
   folderKey,
   folderState,
   foldersOverlap,
@@ -137,6 +139,71 @@ describe("folderAction", () => {
     expect(folderAction("processed", false)).toBe("skip");
     expect(folderAction("processed", true)).toBe("reprocess");
   });
+
+  it("culls only the new photos of a processed folder unless a full rerun was chosen", () => {
+    expect(folderAction("processed", false, 3)).toBe("incremental");
+    expect(folderAction("processed", true, 3)).toBe("reprocess");
+    expect(folderAction("resume", false, 3)).toBe("resume");
+  });
+});
+
+describe("planStart", () => {
+  const entry = (dir: string, over: Partial<SpStartEntry> = {}): SpStartEntry => ({
+    dir,
+    resumable: false,
+    processed: null,
+    total: 10,
+    rerun: false,
+    ...over,
+  });
+  const culled = (n: number, manual = 0) => ({ existing: 10 - n, new: n, manual });
+
+  it("starts a fresh folder and an incremental one without asking", () => {
+    const plan = planStart([entry("/a"), entry("/b", { processed: culled(2, 5) })]);
+    expect(plan.items).toEqual([
+      { dir: "/a", action: "process", photos: 10 },
+      { dir: "/b", action: "incremental", photos: 2 },
+    ]);
+    expect(plan.confirm).toBeNull();
+  });
+
+  it("asks before clearing results, counting the manual ratings that would be lost", () => {
+    const plan = planStart([
+      entry("/a", { processed: culled(0, 4), rerun: true }),
+      entry("/b", { processed: culled(1, 2), rerun: true }),
+      entry("/c"),
+    ]);
+    expect(plan.items.map((i) => i.action)).toEqual(["reprocess", "reprocess", "process"]);
+    expect(plan.confirm).toEqual({ folders: 2, photos: 20, manual: 6 });
+  });
+
+  it("offers a confirmed full rerun when every folder is already done", () => {
+    const plan = planStart([entry("/a", { processed: culled(0, 1) })]);
+    expect(plan.items).toEqual([{ dir: "/a", action: "reprocess", photos: 10 }]);
+    expect(plan.confirm).toEqual({ folders: 1, photos: 10, manual: 1 });
+  });
+
+  it("skips finished folders when others still have work", () => {
+    const plan = planStart([entry("/a", { processed: culled(0) }), entry("/b")]);
+    expect(plan.items.map((i) => [i.action, i.photos])).toEqual([["skip", 0], ["process", 10]]);
+    expect(plan.confirm).toBeNull();
+  });
+
+  it("resumes a stopped folder without asking", () => {
+    const plan = planStart([entry("/a", { resumable: true, processed: culled(3) })]);
+    expect(plan.items[0].action).toBe("resume");
+    expect(plan.confirm).toBeNull();
+  });
+
+  it("starts over, after asking, when the user chose a full rerun of a stopped folder", () => {
+    const plan = planStart([
+      entry("/a", { resumable: true, processed: culled(3, 2), rerun: true }),
+      entry("/b", { resumable: true, rerun: true }),
+      entry("/c", { resumable: true }),
+    ]);
+    expect(plan.items.map((i) => i.action)).toEqual(["reprocess", "reprocess", "resume"]);
+    expect(plan.confirm).toEqual({ folders: 2, photos: 20, manual: 2 });
+  });
 });
 
 describe("runOptionsFor", () => {
@@ -152,6 +219,16 @@ describe("runOptionsFor", () => {
       autoIdentify: false,
       flight: true,
       resume: true,
+    });
+  });
+
+  it("asks the engine for new photos only for incremental, never a reset", () => {
+    expect(runOptionsFor("incremental", shared)).toEqual({
+      organize: true,
+      autoIdentify: false,
+      flight: true,
+      resume: false,
+      incremental: true,
     });
   });
 

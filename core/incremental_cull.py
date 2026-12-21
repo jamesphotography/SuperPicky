@@ -20,6 +20,7 @@ from constants import HEIF_EXTENSIONS, JPG_EXTENSIONS, RAW_EXTENSIONS
 from core.folder_layout import LAYOUT_FLAT
 from core.iso_sharpness import display_aesthetic, display_head_sharpness
 from core.processed_lookup import _with_read_connection
+from core.rating_caption import MANUAL_MARK
 from core.rating_quota import PhotoMetricsV2, SPECIES_FLOOR_RATING
 from tools.resume_state import ResumeStateManager
 
@@ -54,6 +55,8 @@ class IncrementalDelta:
     has_valid_db: bool = False
     existing_count: int = 0
     existing_prefixes: Set[str] = field(default_factory=set)
+    # 手动改过星级的张数（题注首行带手动标记）/ Photos whose rating was changed by hand
+    manual_count: int = 0
     new_raw_dict: Dict[str, str] = field(default_factory=dict)
     new_jpg_dict: Dict[str, str] = field(default_factory=dict)
     new_files_tbr: List[str] = field(default_factory=list)
@@ -234,14 +237,20 @@ def inspect_directory_delta(
     db_rows_by_prefix: Dict[str, Tuple[str, str]] = {}
     if delta.has_report_db:
         def _query_existing(conn: sqlite3.Connection):
+            # 旧库可能没有 caption 列 / Older databases may lack the caption column
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(photos)")}
+            caption = "caption" if "caption" in columns else "NULL AS caption"
             return conn.execute(
-                "SELECT filename, original_path, current_path FROM photos"
+                f"SELECT filename, original_path, current_path, {caption} FROM photos"
             ).fetchall()
 
         fetched = _with_read_connection(db_path, _query_existing)
         if fetched is not None:
             delta.has_valid_db = True
             delta.existing_count = len(fetched)
+            delta.manual_count = sum(
+                1 for row in fetched if str(row["caption"] or "").startswith(MANUAL_MARK)
+            )
             for row in fetched:
                 stem = row["filename"]
                 if stem:

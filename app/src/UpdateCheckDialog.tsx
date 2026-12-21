@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { listen } from "@tauri-apps/api/event";
+import { listenSafe } from "./tauriListen";
 import { CheckCircle2, Download, ExternalLink, FolderOpen, Loader2, RefreshCw, X } from "lucide-react";
 import {
   cancelUpdateDownload,
@@ -68,15 +68,9 @@ export function UpdateCheckDialog({ onClose }: Props) {
   }, [runCheck]);
 
   useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    void listen<UpdateDownloadProgress>("update-download-progress", ({ payload }) => {
+    return listenSafe<UpdateDownloadProgress>("update-download-progress", ({ payload }) => {
       setProgress(payload);
-    }).then((fn) => {
-      unlisten = fn;
     });
-    return () => {
-      unlisten?.();
-    };
   }, []);
 
   const handleClose = () => {

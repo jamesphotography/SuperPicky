@@ -70,25 +70,31 @@ struct Walk<'a> {
     cmt: Vec<Cmt>,
 }
 
+/// Maximum ISO-BMFF container nesting depth to prevent stack exhaustion on hostile input.
+const MAX_DEPTH: usize = 32;
+
 /// Embedded JPEG candidates and the `CMTx` metadata boxes.
 pub fn walk(src: &Source) -> (Vec<Candidate>, Vec<Cmt>) {
     let mut w = Walk { src, boxes: 0, track_no: 0, out: Vec::new(), cmt: Vec::new() };
-    w.children(0, src.len(), None);
+    w.children(0, src.len(), None, 0);
     (w.out, w.cmt)
 }
 
 impl Walk<'_> {
-    fn children(&mut self, mut pos: u64, end: u64, mut track: Option<&mut Track>) {
+    fn children(&mut self, mut pos: u64, end: u64, mut track: Option<&mut Track>, depth: usize) {
+        if depth >= MAX_DEPTH {
+            return;
+        }
         while pos + 8 <= end && self.boxes < MAX_BOXES {
             self.boxes += 1;
             let Some(b) = read_box(self.src, pos, end) else { return };
             match &b.kind {
                 b"moov" | b"mdia" | b"minf" | b"stbl" => {
-                    self.children(b.body, b.end, track.as_deref_mut());
+                    self.children(b.body, b.end, track.as_deref_mut(), depth + 1);
                 }
                 b"trak" => {
                     let mut t = Track::default();
-                    self.children(b.body, b.end, Some(&mut t));
+                    self.children(b.body, b.end, Some(&mut t), depth + 1);
                     self.track_no = self.track_no.saturating_add(1);
                     if let (Some(offset), Some(length)) = (t.first_offset, t.first_size) {
                         self.out.push(Candidate { offset, length, origin: Origin::Cr3Track(self.track_no) });
@@ -122,7 +128,7 @@ impl Walk<'_> {
             // version/flags(4) sample_size(4) count(4) entries…
             b"stsz" => {
                 t.first_size = match u32_at(4) {
-                    Some(0) => u32_at(12),
+                    Some(0) => (u32_at(8).unwrap_or(0) > 0).then(|| u32_at(12)).flatten(),
                     s => s,
                 };
             }
@@ -160,12 +166,90 @@ impl Walk<'_> {
         let scan_len = (b.end - b.body).min(256);
         let Ok(buf) = self.src.read_vec(b.body, scan_len) else { return };
         let Some(p) = buf.windows(4).position(|w| w == b"PRVW") else { return };
-        let prvw_start = b.body + p as u64 - 4;
+        let Some(rel_start) = (p as u64).checked_sub(4) else { return };
+        let Some(prvw_start) = b.body.checked_add(rel_start) else { return };
         let Some(prvw) = read_box(self.src, prvw_start, b.end) else { return };
         let Some(soi) = buf[p..].windows(3).position(|w| w == [0xFF, 0xD8, 0xFF]) else { return };
         let offset = b.body + (p + soi) as u64;
         if offset < prvw.end {
             self.out.push(Candidate { offset, length: prvw.end - offset, origin: Origin::Cr3Prvw });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_src(tag: &str, bytes: &[u8]) -> (std::path::PathBuf, Source) {
+        let p = std::env::temp_dir().join(format!("bv-cr3-{tag}-{}.bin", std::process::id()));
+        std::fs::write(&p, bytes).unwrap();
+        let src = Source::open(&p).unwrap();
+        (p, src)
+    }
+
+    fn make_box(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(8 + payload.len());
+        out.extend_from_slice(&((8 + payload.len()) as u32).to_be_bytes());
+        out.extend_from_slice(kind);
+        out.extend_from_slice(payload);
+        out
+    }
+
+    #[test]
+    fn prvw_marker_at_offset_less_than_4_does_not_underflow() {
+        // PRVW_UUID followed immediately by b"PRVW" at p=16 (or even malformed where PRVW is at p<4):
+        // Construct a uuid box with PRVW_UUID (16 bytes) where the first 4 bytes of payload
+        // wouldn't match PRVW, so test directly by placing PRVW at offset 0 of a synthetic uuid?
+        // Actually PRVW_UUID starts with 0xEA,0xF4, so p>=16 normally; test checked_sub safety
+        // and also verify malformed truncated PRVW uuid box never panics.
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&PRVW_UUID);
+        payload.extend_from_slice(b"PRVW\xFF\xD8\xFF");
+        let data = make_box(b"uuid", &payload);
+        let (p, src) = temp_src("prvw-edge", &data);
+        let (cands, _) = walk(&src);
+        assert!(cands.is_empty());
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn deeply_nested_moov_boxes_stop_at_max_depth() {
+        // Nest 64 moov boxes (well above MAX_DEPTH=32) with a valid trak inside.
+        let mut inner = make_box(b"free", b"leaf");
+        for _ in 0..64 {
+            inner = make_box(b"moov", &inner);
+        }
+        let (p, src) = temp_src("deep-nest", &inner);
+        let (cands, cmts) = walk(&src);
+        assert!(cands.is_empty());
+        assert!(cmts.is_empty());
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn stsz_with_zero_sample_size_and_zero_count_ignores_trailing_bytes() {
+        // stco with 1 entry (offset 100), stsz with sample_size=0, sample_count=0,
+        // plus 4 trailing garbage bytes (999) that must NOT be read as first_size.
+        let mut stco_payload = Vec::new();
+        stco_payload.extend_from_slice(&0u32.to_be_bytes()); // version/flags
+        stco_payload.extend_from_slice(&1u32.to_be_bytes()); // count = 1
+        stco_payload.extend_from_slice(&100u32.to_be_bytes()); // offset = 100
+
+        let mut stsz_payload = Vec::new();
+        stsz_payload.extend_from_slice(&0u32.to_be_bytes()); // version/flags
+        stsz_payload.extend_from_slice(&0u32.to_be_bytes()); // sample_size = 0
+        stsz_payload.extend_from_slice(&0u32.to_be_bytes()); // sample_count = 0
+        stsz_payload.extend_from_slice(&999u32.to_be_bytes()); // trailing garbage
+
+        let mut trak_body = Vec::new();
+        trak_body.extend_from_slice(&make_box(b"stco", &stco_payload));
+        trak_body.extend_from_slice(&make_box(b"stsz", &stsz_payload));
+        let data = make_box(b"trak", &trak_body);
+
+        let (p, src) = temp_src("stsz-zero-count", &data);
+        let (cands, _) = walk(&src);
+        assert!(cands.is_empty(), "stsz with count=0 must not produce a candidate");
+        let _ = std::fs::remove_file(&p);
     }
 }

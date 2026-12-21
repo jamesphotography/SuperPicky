@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { listen } from "@tauri-apps/api/event";
+import { listenSafe } from "./tauriListen";
 import { AlertTriangle, CheckCircle2, ExternalLink, ImagePlus, Loader2, RefreshCw, XCircle } from "lucide-react";
 import {
   applePhotosCancel,
@@ -66,13 +66,9 @@ export function ApplePhotosDialog({
   const cleanAlbum = useMemo(() => sanitizeAlbumName(albumName), [albumName]);
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    void listen<ApplePhotosProgress>("apple-photos-progress", ({ payload }) => {
+    return listenSafe<ApplePhotosProgress>("apple-photos-progress", ({ payload }) => {
       setProgress(payload);
-    }).then((fn) => {
-      unlisten = fn;
     });
-    return () => unlisten?.();
   }, []);
 
   const handleStart = async () => {

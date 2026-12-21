@@ -442,14 +442,11 @@ pub fn classify(batch: &Path, m: &Manifest) -> io::Result<Vec<(String, u64)>> {
             continue;
         }
         let p = entry.path();
-        if is_xmp(p) {
-            continue;
-        }
         let Ok(rel) = rel_under(p, batch) else { continue };
         let Ok(meta) = entry.metadata() else { continue };
         let size = meta.len();
 
-        if is_dop(p) {
+        if is_dop(p) || is_xmp(p) {
             let changed = match manifest_map.get(rel.as_str()) {
                 None => true,
                 Some(rec) => size != rec.size || mtime_ms(&meta) != rec.mtime_ms,
@@ -501,7 +498,7 @@ pub fn plan_writeback(batch: &Path, m: &Manifest, source_root: &Path) -> io::Res
             Some(p) if !p.as_os_str().is_empty() => source_root.join(p),
             _ => source_root.to_path_buf(),
         };
-        let (to, kind) = if is_dop(rel_path) {
+        let (to, kind) = if is_dop(rel_path) || is_xmp(rel_path) {
             let to = dest_dir.join(file_name);
             let conflict = match fs::metadata(&to) {
                 Ok(meta) => match manifest_map.get(rel.as_str()) {
@@ -626,7 +623,40 @@ pub fn free_bytes(path: &Path) -> io::Result<u64> {
     Ok(u64::from(stat.f_bavail).saturating_mul(stat.f_frsize as u64))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub fn free_bytes(path: &Path) -> io::Result<u64> {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(
+            lp_directory_name: *const u16,
+            lp_free_bytes_available_to_caller: *mut u64,
+            lp_total_number_of_bytes: *mut u64,
+            lp_total_number_of_free_bytes: *mut u64,
+        ) -> i32;
+    }
+
+    let mut cur = path;
+    while !cur.exists() {
+        match cur.parent() {
+            Some(p) if p != cur => cur = p,
+            _ => break,
+        }
+    }
+    let wide: Vec<u16> = cur.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut avail = 0u64;
+    let mut total = 0u64;
+    let mut total_free = 0u64;
+    // SAFETY: `wide` is NUL-terminated UTF-16 and all out-pointers are valid aligned `u64`s.
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut total_free) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(avail)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn free_bytes(_path: &Path) -> io::Result<u64> {
     Ok(u64::MAX)
 }
@@ -803,7 +833,54 @@ mod tests {
 
         let items = classify(&batch, &m).unwrap();
         let rels: Vec<&str> = items.iter().map(|(r, _)| r.as_str()).collect();
-        assert_eq!(rels, vec!["DSC_1.psd", "x/DSC_1_DxO.jpg"]);
+        assert_eq!(rels, vec!["DSC_1.psd", "DSC_1.xmp", "x/DSC_1_DxO.jpg"]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn xmp_new_and_modified_written_back_without_losing_edits() {
+        let dir = tmp("xmp-wb");
+        let src = dir.join("src");
+        let ws = dir.join("ws");
+        fs::create_dir_all(&src).unwrap();
+        let raw1 = src.join("DSC_1.NEF");
+        let raw2 = src.join("DSC_2.NEF");
+        let xmp2 = src.join("DSC_2.xmp");
+        fs::write(&raw1, b"raw1").unwrap();
+        fs::write(&raw2, b"raw2").unwrap();
+        fs::write(&xmp2, b"<xmp>v1</xmp>").unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let batch = create_batch(
+            &ws,
+            "lr",
+            &src,
+            "Lightroom",
+            &[raw1, raw2, xmp2.clone()],
+            &cancel,
+            &mut |_, _| {},
+        )
+        .unwrap();
+        let m = read_manifest(&batch).unwrap();
+
+        // Unchanged existing xmp2 is not included in classify().
+        assert!(classify(&batch, &m).unwrap().is_empty());
+
+        // External editor creates a new xmp for DSC_1 and modifies DSC_2.xmp.
+        fs::write(batch.join("DSC_1.xmp"), b"<xmp>new-edit</xmp>").unwrap();
+        fs::write(batch.join("DSC_2.xmp"), b"<xmp>v2-edited-longer</xmp>").unwrap();
+
+        let items = classify(&batch, &m).unwrap();
+        let rels: Vec<&str> = items.iter().map(|(r, _)| r.as_str()).collect();
+        assert_eq!(rels, vec!["DSC_1.xmp", "DSC_2.xmp"]);
+
+        let report = write_back(&batch, &src, &HashSet::new()).unwrap();
+        assert_eq!(report.written, vec!["DSC_1.xmp", "DSC_2.xmp"]);
+        assert!(report.failed.is_empty());
+        assert!(report.removed);
+        assert_eq!(fs::read(src.join("DSC_1.xmp")).unwrap(), b"<xmp>new-edit</xmp>");
+        assert_eq!(fs::read(&xmp2).unwrap(), b"<xmp>v2-edited-longer</xmp>");
 
         let _ = fs::remove_dir_all(&dir);
     }

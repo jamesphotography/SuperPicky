@@ -203,3 +203,15 @@ fn absent_rating_is_not_written() {
     let zero = merge(Some(sp), &upd(0, 0, None)).unwrap();
     assert_eq!(read(&zero).rating, Some(0));
 }
+
+#[test]
+fn reads_cdata_in_element_form() {
+    let xml = "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>\
+<rdf:Description rdf:about='' xmlns:xmp='http://ns.adobe.com/xap/1.0/'>\
+<xmp:Label><![CDATA[Green]]></xmp:Label>\
+<xmp:Rating><![CDATA[5]]></xmp:Rating>\
+</rdf:Description></rdf:RDF></x:xmpmeta>";
+    let m = read(xml);
+    assert_eq!(m.label.as_deref(), Some("Green"));
+    assert_eq!(m.rating, Some(5));
+}

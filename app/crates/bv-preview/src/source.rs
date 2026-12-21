@@ -50,6 +50,10 @@ impl Source {
     }
 
     pub fn read_vec(&self, off: u64, len: u64) -> io::Result<Vec<u8>> {
+        let _end = off
+            .checked_add(len)
+            .filter(|&end| end <= self.len)
+            .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
         let len = usize::try_from(len).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
         let mut buf = vec![0; len];
         self.read_at(off, &mut buf)?;
@@ -84,4 +88,28 @@ fn read_exact_at(file: &File, mut buf: &mut [u8], mut off: u64) -> io::Result<()
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_vec_rejects_out_of_bounds_before_allocation() {
+        let p = std::env::temp_dir().join(format!("bv-source-oob-{}.bin", std::process::id()));
+        std::fs::write(&p, [1u8; 16]).unwrap();
+        let src = Source::open(&p).unwrap();
+
+        let err1 = src.read_vec(0, u64::MAX / 2).unwrap_err();
+        assert_eq!(err1.kind(), io::ErrorKind::UnexpectedEof);
+
+        let err2 = src.read_vec(10, 10).unwrap_err();
+        assert_eq!(err2.kind(), io::ErrorKind::UnexpectedEof);
+
+        let err3 = src.read_vec(u64::MAX - 2, 10).unwrap_err();
+        assert_eq!(err3.kind(), io::ErrorKind::UnexpectedEof);
+
+        assert_eq!(src.read_vec(4, 4).unwrap(), vec![1u8; 4]);
+        let _ = std::fs::remove_file(&p);
+    }
 }

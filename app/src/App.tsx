@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { listenSafe } from "./tauriListen";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
@@ -145,6 +146,7 @@ import { MetadataFilterBar } from "./MetadataFilterBar";
 import { EMPTY_META_FILTER, isMetaFilterActive, matchesMetaFilter, type MetadataFilterState } from "./metadataFilter";
 import { canStitch } from "./pano";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "./AestheticsDialog";
+import { assertPhotosFree, cullingDirs, photosLockedMessage, setPhotoLocks } from "./photoLocks";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
 import { useEngineCapabilities } from "./useEngineCapabilities";
 import { appendLog } from "./spRunLog";
@@ -384,7 +386,8 @@ export default function App() {
   // The settings window's page, or null when closed.
   const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null);
   const [homeMode, setHomeMode] = useState<HomeViewMode>(() => settings.startupMode);
-  const [spSeed, setSpSeed] = useState<{ dir: string; nonce: number } | null>(null);
+  const [spSeed, setSpSeed] = useState<string | null>(null);
+  const clearSpSeed = useCallback(() => setSpSeed(null), []);
   const [spRun, setSpRun] = useState<SuperPickyRunState | null>(null);
   /** 报告 / eBird 导出对话框状态。Report / eBird export dialog state. */
   const [spExportDialog, setSpExportDialog] = useState<{ kind: ExportKind; dir: string } | null>(null);
@@ -424,18 +427,12 @@ export default function App() {
 
   // Subscribe to resident engine warmup status updates.
   useEffect(() => {
-    let unlisten: (() => void) | null = null;
     void superpickyWorkerStatus()
       .then(setWorkerStatus)
       .catch(() => {});
-    void listen<SuperPickyWorkerStatus>("superpicky-worker-status", (ev) => {
+    return listenSafe<SuperPickyWorkerStatus>("superpicky-worker-status", (ev) => {
       setWorkerStatus(ev.payload);
-    }).then((fn) => {
-      unlisten = fn;
     });
-    return () => {
-      unlisten?.();
-    };
   }, []);
 
   // Lazily warm culling ONNX models in the background as soon as the user is on Culling Home
@@ -1310,6 +1307,17 @@ export default function App() {
     setFileOpNotice(t("spRun.marksLocked"));
   }, [t]);
 
+  // What the running jobs use right now, for every action that changes photo files.
+  setPhotoLocks({ culling: cullingDirs(spRun), aesthetics: aeRun?.running ? aeRun.dir : null });
+  /** Shows why and returns true when a running job uses any of these photos. */
+  const refuseIfLocked = useCallback((paths: (string | null)[]): boolean => {
+    const message = photosLockedMessage(paths.filter((p): p is string => p !== null));
+    if (message === null) return false;
+    setFileOpDialog(null);
+    setFileOpNotice(message);
+    return true;
+  }, []);
+
   // Star changes in a SuperPicky folder are also written back to SuperPicky
   // (report.db, caption, rating folders; see spWriteback.ts). Only files with a
   // SuperPicky record are sent; the XMP rating is written by Birdsville as usual.
@@ -1343,12 +1351,12 @@ export default function App() {
    * records whose file is really gone, so every path meant to go may be passed.
    * The caller re-lists afterwards (which re-reads report.db).
    */
-  const forgetDeleted = useRef<(paths: string[]) => Promise<void>>(async () => {});
-  forgetDeleted.current = async (paths) => {
+  const forgetDeleted = useRef<(paths: string[], movedTo?: string) => Promise<void>>(async () => {});
+  forgetDeleted.current = async (paths, movedTo) => {
     if (!spRef.current || paths.length === 0) return;
     const report: WritebackReport = { sent: 0, moved: 0, failed: [], unsupported: null, error: null };
     try {
-      const out = await superpickyForgetMissing(paths, getSuperPickyConfig());
+      const out = await superpickyForgetMissing(paths, getSuperPickyConfig(), movedTo);
       if (out.status === "unsupported") report.unsupported = out.detail ?? "unsupported";
       report.failed = out.items.filter((i) => !i.ok);
       if (out.status === "failed" && out.items.length === 0) report.error = out.detail ?? "failed";
@@ -1388,6 +1396,8 @@ export default function App() {
     const base = cur.root.endsWith("/") || cur.root.endsWith("\\") ? cur.root.slice(0, -1) : cur.root;
     return `${base}${sep}${entry.rel}`;
   };
+  const pathsOf = (indices: number[]): string[] =>
+    folder ? indices.map((i) => entryPath(folder, i)).filter((p): p is string => p !== null) : [];
   const ratingWriteback = useMemo(
     () =>
       createRatingWriteback({
@@ -1420,6 +1430,8 @@ export default function App() {
       const paths = dlg.indices.map((i) => entryPath(cur, i)).filter((p): p is string => p !== null);
       const refPath = entryPath(cur, dlg.ref);
       const refRec = spRef.current?.records[dlg.ref];
+      // "Whole species" changes the folder's other photos too, so check the folder itself.
+      assertPhotosFree(whole && refPath ? [...paths, cur.root] : paths);
       // Pending star changes and XMP writes first: SuperPicky may move these files.
       await ratingWriteback.flush();
       await flushMarks();
@@ -1462,6 +1474,8 @@ export default function App() {
     const cur = folderRef.current;
     const path = cur && speciesDialog ? entryPath(cur, speciesDialog.ref) : null;
     if (!path) return Promise.reject(new Error(t("spSpecies.folderChanged")));
+    const locked = photosLockedMessage([path]);
+    if (locked !== null) return Promise.reject(new Error(locked));
     return superpickyReidentify([path], 5, getSuperPickyConfig());
   }, [speciesDialog, t]);
 
@@ -1486,20 +1500,13 @@ export default function App() {
   }, [ratingWriteback]);
 
   useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    void listen<SuperPickyEvent>("superpicky-progress", ({ payload }) => {
+    return listenSafe<SuperPickyEvent>("superpicky-progress", ({ payload }) => {
       setSpRun((prev) => (prev && prev.running ? applySuperPickyEvent(prev, payload) : prev));
-    }).then((fn) => {
-      unlisten = fn;
     });
-    return () => {
-      unlisten?.();
-    };
   }, []);
 
   useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    void listen<AestheticsEvent>("aesthetics-progress", ({ payload }) => {
+    return listenSafe<AestheticsEvent>("aesthetics-progress", ({ payload }) => {
       setAeRun((prev) => (prev && prev.running ? applyAestheticsEvent(prev, payload) : prev));
       if (payload.event === "item_done") {
         const cur = folderRef.current;
@@ -1531,12 +1538,7 @@ export default function App() {
           }
         }
       }
-    }).then((fn) => {
-      unlisten = fn;
     });
-    return () => {
-      unlisten?.();
-    };
   }, []);
 
   const openAestheticsFor = useCallback((dir: string) => {
@@ -1648,7 +1650,7 @@ export default function App() {
     setHome(true);
     if (!spRunRef.current?.running) {
       setSpRun(null);
-      setSpSeed((prev) => ({ dir, nonce: (prev?.nonce ?? 0) + 1 }));
+      setSpSeed(dir);
     }
   }, []);
 
@@ -1918,7 +1920,7 @@ export default function App() {
       }
       const rawIdxs = indicesOverride ?? (view === "grid" ? targets(sel) : selected !== null ? [selected] : []);
       const idxs = rawIdxs.filter((i) => !folder.entries[i]?.isVideo);
-      if (idxs.length === 0) return;
+      if (idxs.length === 0 || refuseIfLocked(idxs.map((i) => entryPath(folder, i)))) return;
       try {
         await rotateEntries(folder.generation, idxs, deltaCw);
         bumpImageVersions(folder.generation, idxs);
@@ -1944,10 +1946,7 @@ export default function App() {
   const runMoveOrCopy = useCallback(
     async (mode: "move" | "copy", indices: number[], dest: string, policy: ConflictPolicy) => {
       if (!folder || indices.length === 0) return;
-      if (mode === "move" && aeRunRef.current?.running && isPathUnderRunningSuperPicky(folder.root, aeRunRef.current.dir)) {
-        setFileOpNotice(t("aesthetics.marksLocked"));
-        return;
-      }
+      if (mode === "move" && refuseIfLocked(indices.map((i) => entryPath(folder, i)))) return;
       setFileOpDialog(null);
       setFileOpNotice(null);
       const keepPos = Math.max(0, selectedPos);
@@ -1959,6 +1958,15 @@ export default function App() {
           mode === "move"
             ? await photosMove(folder.generation, itemsArg, dest, policy)
             : await photosCopy(folder.generation, itemsArg, dest, policy);
+        if (mode === "move" && rep.succeeded.length > 0) {
+          // Photos that left their culling batch: their results do not move along, so drop
+          // the records (the engine keeps those whose file is still there).
+          const culled = indices
+            .filter((i) => spRef.current?.records[i])
+            .map((i) => entryPath(folder, i))
+            .filter((p): p is string => p !== null);
+          await forgetDeleted.current(culled, dest);
+        }
         if (rep.failed.length > 0) {
           setSendError(rep.failed.map(([f, e]) => `${f}: ${e}`).join("; "));
         } else if (rep.succeeded.length > 0) {
@@ -1986,10 +1994,7 @@ export default function App() {
   const runTrashPhotos = useCallback(
     async (indices: number[]) => {
       if (!folder || indices.length === 0) return;
-      if (aeRunRef.current?.running && isPathUnderRunningSuperPicky(folder.root, aeRunRef.current.dir)) {
-        setFileOpNotice(t("aesthetics.marksLocked"));
-        return;
-      }
+      if (refuseIfLocked(indices.map((i) => entryPath(folder, i)))) return;
       setFileOpDialog(null);
       setFileOpNotice(null);
       const keepPos = Math.max(0, selectedPos);
@@ -2023,10 +2028,7 @@ export default function App() {
   const runPermDeletePaths = useCallback(
     async (paths: string[]) => {
       if (!folder || paths.length === 0) return;
-      if (aeRunRef.current?.running && isPathUnderRunningSuperPicky(folder.root, aeRunRef.current.dir)) {
-        setFileOpNotice(t("aesthetics.marksLocked"));
-        return;
-      }
+      if (refuseIfLocked(paths)) return;
       setFileOpDialog(null);
       const keepPos = Math.max(0, selectedPos);
       fileOpBusy.current = true;
@@ -2347,8 +2349,7 @@ export default function App() {
     },
   };
   useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    void listen<string>("menu-action", ({ payload }) => {
+    return listenSafe<string>("menu-action", ({ payload }) => {
       const h = menuHandlersRef.current;
       // Global actions available even while Stats is open
       if (payload === "birdid") return h.birdid();
@@ -2390,12 +2391,7 @@ export default function App() {
         case "toggle-clipping": h.toggleClipping(); break;
         case "pano-stitch": h.panoStitch(); break;
       }
-    }).then((fn) => {
-      unlisten = fn;
     });
-    return () => {
-      unlisten?.();
-    };
   }, []);
 
   const handleSend = useCallback(
@@ -3538,8 +3534,8 @@ export default function App() {
             />
           ) : homeMode === "cull" ? (
             <SuperPickyWorkbench
-              seedDir={spSeed?.dir ?? null}
-              seedNonce={spSeed?.nonce ?? 0}
+              seedDir={spSeed}
+              onSeedUsed={clearSpSeed}
               homeMode={homeMode}
               onHomeModeChange={setHomeMode}
               runState={spRun}
@@ -3836,6 +3832,7 @@ export default function App() {
             return rel ? (rel.split(/[\\/]/).pop() ?? rel) : `#${i + 1}`;
           })}
           spRecords={sp?.records ?? null}
+          beforeApply={() => assertPhotosFree(pathsOf(exifDialog.indices))}
           onClose={() => setExifDialog(null)}
           onApplied={(res: MetaApplyResult) => {
             setRotVersion((v) => v + 1);
@@ -3868,6 +3865,11 @@ export default function App() {
           indices={renameDialog.indices}
           entries={folder.entries}
           spRecords={sp?.records ?? null}
+          beforeApply={async () => {
+            assertPhotosFree(pathsOf(renameDialog.indices));
+            // Star changes still queued carry the old file names.
+            await ratingWriteback.flush();
+          }}
           onClose={() => setRenameDialog(null)}
           onRenamed={(report: RenameReport) => {
             if (report.renamedEntries > 0) {
@@ -3883,6 +3885,9 @@ export default function App() {
                   pairs: report.undoPairs,
                 });
               }
+            }
+            if (report.recordsError !== null) {
+              setSendError(t("batchRename.recordsFailed", { detail: report.recordsError }));
             }
             if (report.failed.length > 0) {
               setFileOpNotice(
@@ -3935,10 +3940,14 @@ export default function App() {
             disabled={renameUndoBanner.busy}
             onClick={() => {
               const pairs = renameUndoBanner.pairs;
+              if (refuseIfLocked(pairs.map(([, now]) => now))) return;
               setRenameUndoBanner((b) => (b ? { ...b, busy: true } : null));
-              void renameUndo(pairs)
-                .then(() => {
+              void renameUndo(pairs, getSuperPickyConfig())
+                .then((recordsError) => {
                   setRenameUndoBanner(null);
+                  if (recordsError !== null) {
+                    setSendError(t("batchRename.recordsFailed", { detail: recordsError }));
+                  }
                   setFileOpNotice(t("batchRename.undoneToast"));
                   if (activeCollectionId) {
                     void openCollectionById(activeCollectionId, { refresh: true, keepPos: Math.max(0, selectedPos) });
@@ -3948,7 +3957,8 @@ export default function App() {
                 })
                 .catch((e) => {
                   setRenameUndoBanner(null);
-                  setError(i18n.t("error.renameUndoFailed", { detail: String(e) }));
+                  const detail = e === "cullUnfinished" ? t("batchRename.cullUnfinished") : String(e);
+                  setError(i18n.t("error.renameUndoFailed", { detail }));
                 });
             }}
             className="rounded-md bg-select px-2.5 py-1 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"

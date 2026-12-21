@@ -22,7 +22,7 @@ const PROGRESS_THROTTLE: Duration = Duration::from_millis(100);
 // A cold first launch (fresh .pyc compile, Gatekeeper check of a new sidecar) can take
 // well over 10 s; a timeout is reported as "needs upgrade", so leave generous room.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
-const CANCEL_KILL_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const CANCEL_KILL_TIMEOUT: Duration = Duration::from_secs(15);
 const EXIT_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
@@ -83,6 +83,9 @@ pub struct RunOptions {
     /// Pass `--resume` to continue from an existing checkpoint.
     #[serde(default)]
     pub resume: bool,
+    /// Pass `--incremental`: cull only photos without results, leave existing ones alone.
+    #[serde(default)]
+    pub incremental: bool,
     /// Run `reset <dir> --yes` before `process` to clear previous SuperPicky results and re-cull.
     #[serde(default)]
     pub reset_first: bool,
@@ -441,6 +444,30 @@ pub fn run_flag_args(opts: &RunOptions) -> Vec<OsString> {
     args
 }
 
+/// The flag that picks what a real run works on: continue a stopped batch, only new
+/// photos, or (no flag) the whole folder. Not used by `--plan`.
+pub fn run_mode_args(opts: &RunOptions) -> Vec<OsString> {
+    if opts.reset_first {
+        return Vec::new();
+    }
+    if opts.resume {
+        return vec!["--resume".into()];
+    }
+    if opts.incremental {
+        return vec!["--incremental".into()];
+    }
+    Vec::new()
+}
+
+/// An engine without `--incremental` would cull the whole folder and overwrite manual
+/// ratings, so refuse instead of falling back.
+pub fn check_mode_supported(cfg: &SuperPickyConfig, opts: &RunOptions) -> Result<(), String> {
+    if opts.incremental && !opts.resume && !opts.reset_first && !engine_supports(cfg, "incremental") {
+        return Err("The culling engine cannot cull only new photos; please reinstall SuperPicky".into());
+    }
+    Ok(())
+}
+
 /// Classifies SuperPicky availability into `Ready`, `NotInstalled`, or `NeedsUpgrade`.
 pub fn probe_status(cfg: &SuperPickyConfig) -> ProbeStatus {
     let prog = cfg.program.trim();
@@ -578,6 +605,67 @@ pub fn probe(cfg: &SuperPickyConfig) -> Result<ProbeResult, String> {
     })
 }
 
+/// 选片 / 重置的唯一占用标记，由常驻引擎与一次性进程两条路径共用；同时记住「已请求取消」，
+/// 这样在重置或启动引擎阶段（还没有任务可取消）点停止也不会丢。
+///
+/// The one slot for culling and reset, shared by the resident worker and the one-shot
+/// runner. It also remembers a cancel request, so pressing Stop while the folder is being
+/// reset or the engine is starting (nothing to cancel yet) is not lost.
+#[derive(Default)]
+pub struct RunSlot {
+    busy: AtomicBool,
+    cancel: AtomicBool,
+}
+
+impl RunSlot {
+    /// Takes the slot, or `None` when a run or reset already holds it.
+    pub(crate) fn acquire(self: &Arc<Self>) -> Option<RunSlotGuard> {
+        if self.busy.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        self.cancel.store(false, Ordering::SeqCst);
+        Some(RunSlotGuard(Arc::clone(self)))
+    }
+
+    pub(crate) fn is_busy(&self) -> bool {
+        self.busy.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn cancel_requested(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+
+    /// Remembers a cancel for the current run; false when nothing is running.
+    pub(crate) fn request_cancel(&self) -> bool {
+        if !self.is_busy() {
+            return false;
+        }
+        self.cancel.store(true, Ordering::SeqCst);
+        true
+    }
+}
+
+/// Frees the [`RunSlot`] on every exit path, panics included.
+pub(crate) struct RunSlotGuard(Arc<RunSlot>);
+
+impl Drop for RunSlotGuard {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Reports a run stopped before any photo was sent to the engine.
+pub(crate) fn paused_before_start(on_event: &mut impl FnMut(&Event)) -> RunOutcome {
+    on_event(&Event::Done { status: "paused".into(), report_db: None, summary: None });
+    RunOutcome {
+        status: "paused".into(),
+        report_db: None,
+        summary: None,
+        stderr_tail: String::new(),
+        force_killed: false,
+    }
+}
+
 struct ActiveHandle {
     stdin: Option<ChildStdin>,
     child: Arc<Mutex<Option<Child>>>,
@@ -588,18 +676,21 @@ struct ActiveHandle {
 /// Manages the single active SuperPicky CLI process.
 #[derive(Default)]
 pub struct SuperPickyRunner {
-    busy: AtomicBool,
+    slot: Arc<RunSlot>,
     active: Mutex<Option<ActiveHandle>>,
 }
 
-struct BusyGuard<'a>(&'a SuperPickyRunner);
+/// Clears the active child handle, then (field drop) frees the slot.
+struct BusyGuard<'a> {
+    runner: &'a SuperPickyRunner,
+    _slot: RunSlotGuard,
+}
 
 impl Drop for BusyGuard<'_> {
     fn drop(&mut self) {
-        if let Ok(mut guard) = self.0.active.lock() {
+        if let Ok(mut guard) = self.runner.active.lock() {
             *guard = None;
         }
-        self.0.busy.store(false, Ordering::Release);
     }
 }
 
@@ -722,8 +813,19 @@ pub fn run_video_analysis(
 }
 
 impl SuperPickyRunner {
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Shares `slot` with the resident worker, so only one cull or reset runs at a time.
+    pub fn with_slot(slot: Arc<RunSlot>) -> Self {
+        Self { slot, active: Mutex::new(None) }
+    }
+
+    fn begin(&self) -> Result<BusyGuard<'_>, String> {
+        let slot = self.slot.acquire().ok_or("The culling engine is already running")?;
+        Ok(BusyGuard { runner: self, _slot: slot })
     }
 
     pub(crate) fn run_reset_inner(
@@ -771,10 +873,7 @@ impl SuperPickyRunner {
         dir: &Path,
         clear_species_locks: bool,
     ) -> Result<(), String> {
-        if self.busy.swap(true, Ordering::AcqRel) {
-            return Err("The culling engine is already running".into());
-        }
-        let _guard = BusyGuard(self);
+        let _guard = self.begin()?;
         Self::run_reset_inner(cfg, dir, clear_species_locks)
     }
 
@@ -824,10 +923,7 @@ impl SuperPickyRunner {
         opts: &RunOptions,
         mut on_event: impl FnMut(&Event),
     ) -> Result<RunOutcome, String> {
-        if self.busy.swap(true, Ordering::AcqRel) {
-            return Err("The culling engine is already running".into());
-        }
-        let _guard = BusyGuard(self);
+        let _guard = self.begin()?;
 
         if !dir.is_dir() {
             return Err(format!("folder does not exist: {}", dir.display()));
@@ -835,6 +931,7 @@ impl SuperPickyRunner {
         if cfg.program.trim().is_empty() {
             return Err("culling engine path is not configured".into());
         }
+        check_mode_supported(cfg, opts)?;
 
         if opts.reset_first {
             on_event(&Event::Progress {
@@ -845,13 +942,14 @@ impl SuperPickyRunner {
             });
             Self::run_reset_inner(cfg, dir, false)?;
         }
+        if self.slot.cancel_requested() {
+            return Ok(paused_before_start(&mut on_event));
+        }
 
         let mut cmd = engine_command(cfg);
         cmd.arg("process").arg(dir).arg("--jsonl");
         cmd.args(run_flag_args(opts));
-        if opts.resume && !opts.reset_first {
-            cmd.arg("--resume");
-        }
+        cmd.args(run_mode_args(opts));
 
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -883,6 +981,10 @@ impl SuperPickyRunner {
                 finished: Arc::clone(&finished),
                 force_killed: Arc::clone(&force_killed),
             });
+        }
+        // Stop pressed while the process was being launched.
+        if self.slot.cancel_requested() {
+            self.cancel();
         }
 
         // Reader thread for stderr: retain only the last 200 lines.
@@ -1026,11 +1128,13 @@ impl SuperPickyRunner {
     }
 
     /// Sends `cancel\n` + closes stdin; spawns a 15-second watchdog to force-kill if still alive.
+    /// While the folder is still being reset the request is remembered (see [`RunSlot`]).
     pub fn cancel(&self) -> bool {
+        let busy = self.slot.request_cancel();
         let (stdin_opt, child_arc, finished, force_killed) = {
             let mut active = self.active.lock().unwrap();
             let Some(h) = active.as_mut() else {
-                return false;
+                return busy;
             };
             (
                 h.stdin.take(),
@@ -1114,12 +1218,12 @@ impl SuperPickyRunner {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::fs;
     use std::path::PathBuf;
 
-    fn tmp(name: &str) -> PathBuf {
+    pub(crate) fn tmp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("bv-sp-run-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -1185,6 +1289,22 @@ mod tests {
     }
 
     #[test]
+    fn mode_args_pick_exactly_one_mode() {
+        let args = |o: RunOptions| -> Vec<String> {
+            run_mode_args(&o).iter().map(|a| a.to_string_lossy().into_owned()).collect()
+        };
+        assert!(args(RunOptions::default()).is_empty());
+        assert_eq!(args(RunOptions { resume: true, ..Default::default() }), ["--resume"]);
+        assert_eq!(args(RunOptions { incremental: true, ..Default::default() }), ["--incremental"]);
+        // Results were just cleared: nothing to resume or to keep.
+        assert!(
+            args(RunOptions { reset_first: true, resume: true, incremental: true, ..Default::default() }).is_empty()
+        );
+        let opts: RunOptions = serde_json::from_str(r#"{"incremental":true}"#).unwrap();
+        assert!(opts.incremental);
+    }
+
+    #[test]
     fn read_line_capped_truncates_overlong_lines() {
         let mut payload = vec![b'a'; MAX_LINE_BYTES + 128];
         payload.push(b'\n');
@@ -1222,7 +1342,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+    pub(crate) fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let p = dir.join(name);
         fs::write(&p, body).unwrap();
@@ -1334,6 +1454,39 @@ exit 0
         assert!(out3.stderr_tail.contains("crash detail on stderr"));
         assert!(matches!(evs3.last(), Some(Event::Done { status, .. }) if status == "failed"));
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 重置阶段点停止：重置照常做完，但不再启动选片。
+    /// Stop pressed during the reset: the reset finishes, but no cull is started.
+    #[cfg(unix)]
+    #[test]
+    fn cancel_during_reset_stops_before_processing() {
+        let dir = tmp("cancel-reset");
+        let target = dir.join("photos");
+        fs::create_dir_all(&target).unwrap();
+        let log = dir.join("log");
+        let script = write_script(
+            &dir,
+            "fake.sh",
+            &format!("#!/bin/sh\necho \"$1\" >> '{}'\n[ \"$1\" = reset ] && sleep 0.3\nexit 0\n", log.display()),
+        );
+        let cfg = SuperPickyConfig { program: script.to_string_lossy().into_owned(), prefix_args: vec![], lang: None };
+        let runner = SuperPickyRunner::new();
+        let mut events = Vec::new();
+        let opts = RunOptions { reset_first: true, ..Default::default() };
+        let out = runner
+            .run(&cfg, &target, &opts, |ev| {
+                if matches!(ev, Event::Progress { stage: Some(s), .. } if s == "reset") {
+                    assert!(runner.cancel());
+                }
+                events.push(ev.clone());
+            })
+            .unwrap();
+        assert_eq!(out.status, "paused");
+        assert!(matches!(events.last(), Some(Event::Done { status, .. }) if status == "paused"));
+        assert!(!fs::read_to_string(&log).unwrap().contains("process"));
+        assert!(!runner.cancel(), "the slot is free again");
         let _ = fs::remove_dir_all(&dir);
     }
 

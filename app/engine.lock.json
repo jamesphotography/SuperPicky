@@ -1,7 +1,7 @@
 {
   "version": "5.0.0-rc1",
   "api": 1,
-  "source": "SuperPicky feat/birdid-panel",
+  "source": "SuperPicky sp5",
   "required_capabilities": [
     "process",
     "resume",
@@ -21,6 +21,9 @@
     "report",
     "export-ebird",
     "identify-json",
-    "species-search"
+    "species-search",
+    "serve",
+    "incremental",
+    "rename-photos"
   ]
 }

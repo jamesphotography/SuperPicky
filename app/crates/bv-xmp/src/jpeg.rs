@@ -74,9 +74,14 @@ pub fn jpeg_xmp_packet<R: Read + Seek>(r: &mut R) -> Result<Option<String>> {
     let mut buf = vec![0u8; len];
     r.seek(SeekFrom::Start(s.start + 4 + SIG.len() as u64))?;
     r.read_exact(&mut buf)?;
-    // Trailing padding and NULs are allowed after the packet.
-    while buf.last() == Some(&0) {
-        buf.pop();
+    // Trailing padding (NULs, including mixed `\0   `) is allowed after the packet.
+    // Only trim trailing whitespace when NUL padding is present so normal packets keep
+    // their exact trailing newline; also strip any stray embedded NUL bytes (illegal in XML 1.0).
+    if buf.contains(&0) {
+        while buf.last().is_some_and(|&b| b == 0 || b.is_ascii_whitespace()) {
+            buf.pop();
+        }
+        buf.retain(|&b| b != 0);
     }
     Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
 }
@@ -127,4 +132,35 @@ pub fn without_xmp(jpeg: &[u8]) -> Result<Vec<u8>> {
     out.extend_from_slice(&jpeg[..a]);
     out.extend_from_slice(&jpeg[b..]);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jpeg_xmp_packet_strips_mixed_nul_and_whitespace_padding() {
+        let packet = b"<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:Rating=\"4\"/></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>\0   \n\0 ";
+        let seg_len = (2 + SIG.len() + packet.len()) as u16;
+        let mut jpeg = Vec::new();
+        jpeg.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xE1]);
+        jpeg.extend_from_slice(&seg_len.to_be_bytes());
+        jpeg.extend_from_slice(SIG);
+        jpeg.extend_from_slice(packet);
+        jpeg.extend_from_slice(&[0xFF, 0xD9]);
+
+        let extracted = jpeg_xmp_packet(&mut std::io::Cursor::new(&jpeg))
+            .unwrap()
+            .expect("xmp packet");
+        assert!(!extracted.contains('\0'));
+        assert_eq!(crate::read(&extracted).rating, Some(4));
+    }
+
+    #[test]
+    fn embed_in_jpeg_rejects_oversized_packet_cleanly() {
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xD9];
+        let oversized = "x".repeat(MAX_JPEG_PACKET + 1);
+        let err = embed_in_jpeg(&jpeg, &oversized).unwrap_err();
+        assert!(matches!(err, Error::TooLarge));
+    }
 }

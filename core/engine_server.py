@@ -88,6 +88,9 @@ class EngineServer:
         self._active_lock = threading.Lock()
         self._active_req_id: Optional[str] = None
         self._active_cancel: Optional[Callable[[], None]] = None
+        # 任务已开始、取消回调还没登记时收到的取消；登记时补发。
+        # A cancel received before the job registered its callback; fired on registration.
+        self._cancel_pending: bool = False
         self._active_thread: Optional[threading.Thread] = None
         self._warmup_loaders = warmup_loaders if warmup_loaders is not None else {
             "cull": self._load_cull_models,
@@ -206,6 +209,39 @@ class EngineServer:
             **({"error": "; ".join(errors)} if errors else {}),
         })
 
+    @staticmethod
+    def _refresh_settings() -> None:
+        """
+        任务开始前重读磁盘上的设置（设置窗口由另一个进程写盘），并清掉上次任务的临时覆盖。
+
+        Re-read the saved settings before a job: the settings window writes them from
+        another process. Also drops the previous job's in-memory overrides.
+        """
+        from advanced_config import get_advanced_config
+        get_advanced_config().reload()
+
+    @staticmethod
+    def _apply_language(lang: Any) -> None:
+        """
+        把界面语言切到外壳传来的语言；写法与命令行 --lang 一样先归一（zh-CN → zh_CN）。
+        为空或不认识时保持当前语言。
+
+        参数:
+        lang (Any): 外壳传来的语言代码
+
+        Switch to the language sent by the shell, normalized like --lang
+        (zh-CN -> zh_CN); empty or unknown values keep the current language.
+
+        Parameters:
+        lang (Any): Language tag from the shell
+        """
+        from tools.i18n import get_i18n, normalize_lang, set_primary_language
+        code = normalize_lang(lang) if isinstance(lang, str) else None
+        if code is None:
+            return
+        get_i18n(code)
+        set_primary_language(code)
+
     def _handle_identify(self, req_id: str, msg: Dict[str, Any]) -> None:
         """
         在常驻进程内执行单张识鸟，直接复用已热好的 BirdTrace / YOLO 单例。
@@ -239,6 +275,13 @@ class EngineServer:
 
         try:
             import birdid_cli
+
+            # 选片进行中不重读：会改掉正在跑的那一批的设置
+            # Not while culling: it would change the settings of the running batch
+            with self._active_lock:
+                culling = self._active_req_id is not None
+            if not culling:
+                self._refresh_settings()
 
             result = birdid_cli.identify_single(ns, image)
             if not result.get("success"):
@@ -289,7 +332,11 @@ class EngineServer:
         lang = msg.get("lang")
 
         with self._active_lock:
-            if self._active_thread is not None and self._active_thread.is_alive():
+            # 以 req_id 判断占用：上一个任务发出 process_exit 后线程可能还没完全退出，
+            # 按线程存活判断会误拒紧接着的下一个目录。
+            # Busy is decided by req_id: the previous thread may still be winding down
+            # right after its process_exit, and must not reject the next folder.
+            if self._active_req_id is not None:
                 self._emit({
                     "req_id": req_id,
                     "type": "process_exit",
@@ -299,23 +346,25 @@ class EngineServer:
                 return
             self._active_req_id = req_id
             self._active_cancel = None
+            self._cancel_pending = False
 
         def _register_cancel(fn: Callable[[], None]) -> None:
+            fire = False
             with self._active_lock:
                 if self._active_req_id == req_id:
                     self._active_cancel = fn
+                    fire = self._cancel_pending
+                    self._cancel_pending = False
+            if fire:
+                fn()
 
         def _worker() -> None:
             exit_code = 1
             try:
                 import superpicky_cli
 
-                if isinstance(lang, str) and lang.strip():
-                    try:
-                        from tools.i18n import set_language
-                        set_language(lang.strip())
-                    except Exception:
-                        pass
+                self._refresh_settings()
+                self._apply_language(lang)
 
                 parser = superpicky_cli.build_parser()
                 parsed = parser.parse_args(argv)
@@ -335,13 +384,13 @@ class EngineServer:
             except Exception as exc:  # noqa: BLE001
                 self._emit({
                     "req_id": req_id,
-                    "type": "error",
+                    "event": "error",
                     "message": str(exc),
                     "fatal": True,
                 })
                 self._emit({
                     "req_id": req_id,
-                    "type": "done",
+                    "event": "done",
                     "status": "failed",
                 })
                 exit_code = 1
@@ -350,6 +399,7 @@ class EngineServer:
                     if self._active_req_id == req_id:
                         self._active_req_id = None
                         self._active_cancel = None
+                        self._cancel_pending = False
                 self._emit({
                     "req_id": req_id,
                     "type": "process_exit",
@@ -363,16 +413,19 @@ class EngineServer:
 
     def _handle_cancel(self, req_id: Optional[str]) -> None:
         """
-        触发当前正在运行的 `process` 任务的取消回调。
+        触发当前正在运行的 `process` 任务的取消回调；回调尚未登记时先记下，登记时补发。
 
-        Trigger the cancel callback of the currently active `process` job.
+        Trigger the cancel callback of the currently active `process` job; when the
+        callback is not registered yet the request is remembered and fired then.
         """
         cb: Optional[Callable[[], None]] = None
         with self._active_lock:
-            if self._active_cancel is not None and (
+            if self._active_req_id is not None and (
                 not req_id or self._active_req_id == req_id
             ):
                 cb = self._active_cancel
+                if cb is None:
+                    self._cancel_pending = True
         if cb is not None:
             try:
                 cb()

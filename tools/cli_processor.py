@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 
 from advanced_config import get_advanced_config
 from constants import APP_VERSION
-from core.incremental_cull import scan_root_photos
+from core.incremental_cull import inspect_directory_delta, scan_root_photos
 from core.photo_processor import (
     PhotoProcessor,
     ProcessingCancelled,
@@ -303,7 +303,8 @@ class CLIProcessor:
         return sorted(stems, key=lambda name: (name.lower(), name))
 
     def process(
-        self, organize_files: bool = True, cleanup_temp: bool = True, *, resume: bool = False
+        self, organize_files: bool = True, cleanup_temp: bool = True, *, resume: bool = False,
+        incremental: bool = False,
     ) -> Dict:
         """
         主处理流程
@@ -312,6 +313,11 @@ class CLIProcessor:
             organize_files: 是否移动文件到分类文件夹
             cleanup_temp: 是否清理临时JPG
             resume: 仅继续可用的已有进度 / Continue only an existing usable checkpoint
+            incremental: 只处理 report.db 里没有的新照片，已有结果不动。续跑时若停下的
+                那一批之外还有更早的结果，会自动按增量继续。
+                / Only cull photos missing from report.db and leave existing results
+                alone. A resume switches to this by itself when report.db holds
+                results from outside the interrupted batch.
             
         Returns:
             处理统计字典
@@ -327,7 +333,14 @@ class CLIProcessor:
             self._resume_state.validate(available)
             self._resume_state.active = True
 
-        self._last_total = len(available)
+        delta = inspect_directory_delta(self.dir_path) if resume or incremental else None
+        if delta is not None and resume and not incremental:
+            planned = set(self._resume_state.planned_prefixes() or [])
+            incremental = bool(planned and delta.existing_prefixes - planned)
+
+        self._last_total = (
+            delta.new_count if delta is not None and incremental and not resume else len(available)
+        )
         if self._jsonl_emitter is not None:
             self._jsonl_emitter.emit_start(
                 APP_VERSION,
@@ -353,6 +366,7 @@ class CLIProcessor:
                 organize_files=organize_files,
                 cleanup_temp=cleanup_temp,
                 resume=resume,
+                incremental=incremental,
             )
         except ProcessingCancelled as exc:
             # RAW 预览提取可能比核心写检查点更早停止。此时没有开始评分，
@@ -361,6 +375,11 @@ class CLIProcessor:
             # photos have been scored yet; record candidates without replacing old state.
             if not self._resume_state.active and not self._resume_state.exists():
                 pending = self._available_stems()
+                if incremental:
+                    # 已有结果的照片不进断点，否则续跑会重评它们
+                    # Culled photos must not enter the checkpoint: resuming would redo them
+                    culled = inspect_directory_delta(self.dir_path).existing_prefixes
+                    pending = [stem for stem in pending if stem not in culled]
                 if pending:
                     self._resume_state.start(pending)
             raise CLIProcessingPaused(self._resume_state.can_continue()) from exc

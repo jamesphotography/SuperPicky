@@ -230,12 +230,16 @@ fn move_bundle_via_copy_with(pairs: &[(PathBuf, PathBuf)], read_back: &dyn Fn(&P
 fn is_cross_device(e: &io::Error) -> bool {
     #[cfg(unix)]
     {
-        e.raw_os_error() == Some(libc::EXDEV)
+        e.raw_os_error() == Some(libc::EXDEV) || e.kind() == io::ErrorKind::CrossesDevices
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = e;
-        false
+        // ERROR_NOT_SAME_DEVICE = 17
+        e.raw_os_error() == Some(17) || e.kind() == io::ErrorKind::CrossesDevices
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        e.kind() == io::ErrorKind::CrossesDevices
     }
 }
 

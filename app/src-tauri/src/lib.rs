@@ -2058,7 +2058,9 @@ fn superpicky_cancel(
     runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>,
     worker: State<'_, Arc<engine_worker::EngineWorker>>,
 ) -> bool {
-    worker.cancel_process() || runner.cancel()
+    // Not short-circuited: while falling back to the one-shot engine only the runner has a job.
+    let worker_hit = worker.cancel_process();
+    runner.cancel() || worker_hit
 }
 
 /// Writes a rating change back into the SuperPicky results holding `paths`
@@ -2131,18 +2133,24 @@ async fn superpicky_reidentify(
         .map_err(|e| e.to_string())
 }
 
-/// After photos were deleted: drops their SuperPicky records (report.db), so
+/// After photos were deleted, or moved to `moved_to` outside their batch: drops their SuperPicky records (report.db), so
 /// SuperPicky's reports stop counting them; see `superpicky_writeback::forget_missing`.
 #[tauri::command]
 async fn superpicky_forget_missing(
     paths: Vec<String>,
+    moved_to: Option<String>,
     config: Option<superpicky_run::SuperPickyConfig>,
     state: State<'_, Arc<superpicky_writeback::WritebackState>>,
 ) -> Result<superpicky_writeback::WritebackOutcome, String> {
     let cfg = superpicky_run::resolve_config(config);
     let state = Arc::clone(&state);
-    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
-    tauri::async_runtime::spawn_blocking(move || superpicky_writeback::forget_missing(&state, &cfg, &paths))
+    let mut paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(dest) = moved_to {
+            paths = superpicky_writeback::moved_out_of_batch(&paths, std::path::Path::new(&dest));
+        }
+        superpicky_writeback::forget_missing(&state, &cfg, &paths)
+    })
         .await
         .map_err(|e| e.to_string())
 }
@@ -2271,10 +2279,14 @@ pub fn run() {
     let previews_protocol = Arc::clone(&previews);
     let thumbs_for_drives = Arc::clone(&thumbs);
     let thumbs_exit = Arc::clone(&thumbs);
-    let sp_runner = Arc::new(superpicky_run::SuperPickyRunner::new());
+    // One slot for both culling paths: a cull (resident or one-shot) and a reset never overlap.
+    let sp_slot: Arc<superpicky_run::RunSlot> = Arc::default();
+    let sp_runner = Arc::new(superpicky_run::SuperPickyRunner::with_slot(Arc::clone(&sp_slot)));
     let sp_runner_exit = Arc::clone(&sp_runner);
-    let sp_worker = Arc::new(engine_worker::EngineWorker::new());
+    let sp_worker = Arc::new(engine_worker::EngineWorker::with_slot(sp_slot));
     let sp_worker_exit = Arc::clone(&sp_worker);
+    let focus_store = Arc::new(focus::FocusStore::new());
+    let focus_exit = Arc::clone(&focus_store);
     let ae_runner = Arc::new(aesthetics_run::AestheticsRunner::new());
     let ae_runner_exit = Arc::clone(&ae_runner);
     let pano_runner = Arc::new(pano::runner::PanoRunner::new());
@@ -2310,7 +2322,7 @@ pub fn run() {
         .manage(Arc::new(BirdIdState::default()))
         .manage(Arc::new(update_check::UpdateDownloadState::default()))
         .manage(Arc::new(apple_photos::ApplePhotosState::default()))
-        .manage(Arc::new(focus::FocusStore::new()))
+        .manage(focus_store)
         .manage(sp_runner)
         .manage(sp_worker)
         // Rating write-back to SuperPicky; a write-back still running at exit is left to
@@ -2877,6 +2889,7 @@ pub fn run() {
                 thumbs_exit.flush_disk();
                 sp_runner_exit.cancel_on_exit();
                 sp_worker_exit.shutdown_on_exit();
+                focus_exit.shutdown_on_exit();
                 ae_runner_exit.cancel_on_exit();
                 pano_runner_exit.cancel_on_exit();
             }

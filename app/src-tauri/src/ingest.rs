@@ -189,7 +189,33 @@ fn volume_space(path: &Path) -> (u64, u64) {
     (total, free)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+fn volume_space(path: &Path) -> (u64, u64) {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(
+            lp_directory_name: *const u16,
+            lp_free_bytes_available_to_caller: *mut u64,
+            lp_total_number_of_bytes: *mut u64,
+            lp_total_number_of_free_bytes: *mut u64,
+        ) -> i32;
+    }
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut avail = 0u64;
+    let mut total = 0u64;
+    let mut total_free = 0u64;
+    // SAFETY: `wide` is NUL-terminated UTF-16 and all out-pointers are valid aligned `u64`s.
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut total_free) };
+    if ok == 0 {
+        return (0, 0);
+    }
+    (total, avail)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn volume_space(_path: &Path) -> (u64, u64) {
     (0, 0)
 }
@@ -998,6 +1024,9 @@ fn suffixed_name(primary_name: &str, file_name: &str, suffix: Option<u32>) -> St
 /// Plans all copy units for `scan` according to `opts`, applying date-template
 /// routing, `<date>/Video/` splitting, size+mtime (±2s) deduplication, and
 /// `-2` collision suffixes across both primary and backup destinations.
+///
+/// Paired RAW + JPEG shots sharing `(date, stem)` are planned as a single
+/// collision group so both receive the same `-k` suffix when either collides.
 pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
     let mut plan = IngestPlan::default();
     let mut reserved_primary: HashMap<PathBuf, (u64, u64)> = HashMap::new();
@@ -1006,6 +1035,11 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
         .selected_paths
         .as_ref()
         .map(|paths| paths.iter().map(String::as_str).collect());
+
+    // First filter included files and group Raw + PairedJpeg by (date, stem_lower)
+    // while preserving original scan order.
+    let mut groups: Vec<Vec<&ScannedFile>> = Vec::new();
+    let mut pair_group_idx: HashMap<(String, String), usize> = HashMap::new();
 
     for f in &scan.files {
         let include = match f.category {
@@ -1025,100 +1059,158 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
             continue;
         }
 
-        let is_video = f.category == FileCategory::Video;
-        let primary_dir = target_dir_for(&opts.dest_root, &f.date, opts.date_layout, is_video);
-        let backup_dir = opts
-            .backup_root
-            .as_ref()
-            .map(|b| target_dir_for(b, &f.date, opts.date_layout, is_video));
-
-        let base_dst = primary_dir.join(&f.file_name);
-
-        let primary_src = match &f.remote {
-            Some(rf) => SourceRef::Remote(rf.clone()),
-            None => SourceRef::Local(f.path.clone()),
-        };
-
-        // Dedupe against existing destination file or identical file from another card (backup slot).
-        if opts.skip_existing {
-            if is_same_file(&primary_src, f.size, f.mtime_ms, &base_dst) {
-                plan.skipped_existing += 1;
-                continue;
+        if matches!(f.category, FileCategory::Raw | FileCategory::PairedJpeg) {
+            let stem_lower = Path::new(&f.file_name)
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            let key = (f.date.clone(), stem_lower);
+            // Pair a RAW with its PairedJpeg into one collision group, but never merge
+            // a duplicate filename (e.g. second card's backup slot copy) into the same
+            // group so cross-card dedupe and collision numbering still see the first copy.
+            let attach_to = pair_group_idx.get(&key).copied().filter(|&gidx| {
+                !groups[gidx]
+                    .iter()
+                    .any(|existing| existing.file_name.eq_ignore_ascii_case(&f.file_name))
+            });
+            if let Some(gidx) = attach_to {
+                groups[gidx].push(f);
+            } else {
+                let gidx = groups.len();
+                pair_group_idx.insert(key, gidx);
+                groups.push(vec![f]);
             }
-            if let Some(&(prev_size, prev_mtime)) = reserved_primary.get(&base_dst)
-                && prev_size == f.size && prev_mtime.abs_diff(f.mtime_ms) <= 2_000 {
+        } else {
+            groups.push(vec![f]);
+        }
+    }
+
+    for group in groups {
+        // Prepare active (non-skipped) members in this group.
+        struct Member<'a> {
+            f: &'a ScannedFile,
+            is_video: bool,
+            primary_dir: PathBuf,
+            backup_dir: Option<PathBuf>,
+            src_list: Vec<(SourceRef, String, u64)>,
+            sidecar_kind: bool,
+        }
+
+        let mut members: Vec<Member<'_>> = Vec::with_capacity(group.len());
+        for f in group {
+            let is_video = f.category == FileCategory::Video;
+            let primary_dir = target_dir_for(&opts.dest_root, &f.date, opts.date_layout, is_video);
+            let backup_dir = opts
+                .backup_root
+                .as_ref()
+                .map(|b| target_dir_for(b, &f.date, opts.date_layout, is_video));
+
+            let base_dst = primary_dir.join(&f.file_name);
+
+            let primary_src = match &f.remote {
+                Some(rf) => SourceRef::Remote(rf.clone()),
+                None => SourceRef::Local(f.path.clone()),
+            };
+
+            // Dedupe against existing destination file or identical file from another card (backup slot).
+            if opts.skip_existing {
+                if is_same_file(&primary_src, f.size, f.mtime_ms, &base_dst) {
                     plan.skipped_existing += 1;
                     continue;
                 }
-        }
-
-        // Gather all source files in this unit: primary + companions + optional video_meta.
-        let mut src_list: Vec<(SourceRef, String, u64)> = Vec::new();
-        src_list.push((primary_src, f.file_name.clone(), f.size));
-        for comp in &f.companions {
-            if let Some(name) = comp.file_name() {
-                src_list.push((
-                    SourceRef::Local(comp.clone()),
-                    name.to_string_lossy().into_owned(),
-                    file_size(comp),
-                ));
-            }
-        }
-        if is_video && opts.include_video_meta {
-            if f.remote.is_some() {
-                for rv in &f.remote_video_meta {
-                    src_list.push((SourceRef::Remote(rv.clone()), rv.file_name.clone(), rv.size));
+                if let Some(&(prev_size, prev_mtime)) = reserved_primary.get(&base_dst)
+                    && prev_size == f.size
+                    && prev_mtime.abs_diff(f.mtime_ms) <= 2_000
+                {
+                    plan.skipped_existing += 1;
+                    continue;
                 }
-            } else {
-                for vm in &f.video_meta {
-                    if let Some(name) = vm.file_name() {
-                        src_list.push((
-                            SourceRef::Local(vm.clone()),
-                            name.to_string_lossy().into_owned(),
-                            file_size(vm),
-                        ));
+            }
+
+            // Gather all source files in this unit: primary + companions + optional video_meta.
+            let mut src_list: Vec<(SourceRef, String, u64)> = Vec::new();
+            src_list.push((primary_src, f.file_name.clone(), f.size));
+            for comp in &f.companions {
+                if let Some(name) = comp.file_name() {
+                    src_list.push((
+                        SourceRef::Local(comp.clone()),
+                        name.to_string_lossy().into_owned(),
+                        file_size(comp),
+                    ));
+                }
+            }
+            if is_video && opts.include_video_meta {
+                if f.remote.is_some() {
+                    for rv in &f.remote_video_meta {
+                        src_list.push((SourceRef::Remote(rv.clone()), rv.file_name.clone(), rv.size));
+                    }
+                } else {
+                    for vm in &f.video_meta {
+                        if let Some(name) = vm.file_name() {
+                            src_list.push((
+                                SourceRef::Local(vm.clone()),
+                                name.to_string_lossy().into_owned(),
+                                file_size(vm),
+                            ));
+                        }
                     }
                 }
             }
+
+            let sidecar_kind = !is_video
+                && !ext_is(Path::new(&f.file_name), "jpg")
+                && !ext_is(Path::new(&f.file_name), "jpeg");
+
+            members.push(Member {
+                f,
+                is_video,
+                primary_dir,
+                backup_dir,
+                src_list,
+                sidecar_kind,
+            });
         }
 
-        // Choose None (original name) or smallest k >= 2 such that no file in the unit collides.
-        let mut chosen: Option<u32> = None;
-        let sidecar_kind = !is_video
-            && !ext_is(Path::new(&f.file_name), "jpg")
-            && !ext_is(Path::new(&f.file_name), "jpeg");
+        if members.is_empty() {
+            continue;
+        }
+
+        // Choose None (original name) or smallest k >= 2 such that NO file across the entire
+        // group (RAW + PairedJpeg + companions) collides.
         let collides = |suffix: Option<u32>, reserved: &HashSet<PathBuf>| -> bool {
-            if sidecar_kind {
-                // A destination .xmp that is not one of this unit's own card
-                // companions belongs to another photo: never merge into it.
-                let target = suffixed_name(&f.file_name, &f.file_name, suffix);
-                let xmp_name = Path::new(&target).with_extension("xmp");
-                let own = src_list.iter().any(|(_, n, _)| {
-                    suffixed_name(&f.file_name, n, suffix).eq_ignore_ascii_case(&xmp_name.to_string_lossy())
-                });
-                if !own
-                    && (primary_dir.join(&xmp_name).exists()
-                        || backup_dir.as_ref().is_some_and(|b| b.join(&xmp_name).exists()))
-                {
-                    return true;
-                }
-            }
-            src_list.iter().any(|(_, fname, _)| {
-                let target_name = suffixed_name(&f.file_name, fname, suffix);
-                let p_dst = primary_dir.join(&target_name);
-                if p_dst.exists() || reserved.contains(&p_dst) {
-                    return true;
-                }
-                if let Some(ref b_dir) = backup_dir {
-                    let b_dst = b_dir.join(&target_name);
-                    if b_dst.exists() || reserved.contains(&b_dst) {
+            members.iter().any(|m| {
+                if m.sidecar_kind {
+                    let target = suffixed_name(&m.f.file_name, &m.f.file_name, suffix);
+                    let xmp_name = Path::new(&target).with_extension("xmp");
+                    let own = m.src_list.iter().any(|(_, n, _)| {
+                        suffixed_name(&m.f.file_name, n, suffix)
+                            .eq_ignore_ascii_case(&xmp_name.to_string_lossy())
+                    });
+                    if !own
+                        && (m.primary_dir.join(&xmp_name).exists()
+                            || m.backup_dir.as_ref().is_some_and(|b| b.join(&xmp_name).exists()))
+                    {
                         return true;
                     }
                 }
-                false
+                m.src_list.iter().any(|(_, fname, _)| {
+                    let target_name = suffixed_name(&m.f.file_name, fname, suffix);
+                    let p_dst = m.primary_dir.join(&target_name);
+                    if p_dst.exists() || reserved.contains(&p_dst) {
+                        return true;
+                    }
+                    if let Some(ref b_dir) = m.backup_dir {
+                        let b_dst = b_dir.join(&target_name);
+                        if b_dst.exists() || reserved.contains(&b_dst) {
+                            return true;
+                        }
+                    }
+                    false
+                })
             })
         };
 
+        let mut chosen: Option<u32> = None;
         if collides(None, &reserved_all) {
             let mut k = 2u32;
             while collides(Some(k), &reserved_all) && k < 10_000 {
@@ -1127,44 +1219,46 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
             chosen = Some(k);
         }
 
-        let mut unit_files = Vec::with_capacity(src_list.len());
-        let mut unit_bytes = 0u64;
-        for (idx, (src, fname, sz)) in src_list.into_iter().enumerate() {
-            let target_name = suffixed_name(&f.file_name, &fname, chosen);
-            let p_dst = primary_dir.join(&target_name);
-            let b_dst = backup_dir.as_ref().map(|b| b.join(&target_name));
-            if idx == 0 {
-                reserved_primary.insert(p_dst.clone(), (f.size, f.mtime_ms));
+        for m in members {
+            let mut unit_files = Vec::with_capacity(m.src_list.len());
+            let mut unit_bytes = 0u64;
+            for (idx, (src, fname, sz)) in m.src_list.into_iter().enumerate() {
+                let target_name = suffixed_name(&m.f.file_name, &fname, chosen);
+                let p_dst = m.primary_dir.join(&target_name);
+                let b_dst = m.backup_dir.as_ref().map(|b| b.join(&target_name));
+                if idx == 0 {
+                    reserved_primary.insert(p_dst.clone(), (m.f.size, m.f.mtime_ms));
+                }
+                reserved_all.insert(p_dst.clone());
+                if let Some(ref bd) = b_dst {
+                    reserved_all.insert(bd.clone());
+                }
+                unit_bytes = unit_bytes.saturating_add(sz);
+                unit_files.push((src, p_dst, b_dst));
             }
-            reserved_all.insert(p_dst.clone());
-            if let Some(ref bd) = b_dst {
-                reserved_all.insert(bd.clone());
-            }
-            unit_bytes = unit_bytes.saturating_add(sz);
-            unit_files.push((src, p_dst, b_dst));
-        }
 
-        plan.total_bytes = plan.total_bytes.saturating_add(unit_bytes);
-        let primary_ext = Path::new(&f.file_name)
-            .extension()
-            .map(|e| e.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
-        let kind = if is_video {
-            UnitKind::Video
-        } else if HEIF_EXTS.contains(&primary_ext.as_str()) {
-            UnitKind::Heif
-        } else if JPEG_EXTS.contains(&primary_ext.as_str()) {
-            UnitKind::Jpeg
-        } else {
-            UnitKind::Raw
-        };
-        plan.units.push(PlannedUnit {
-            is_video,
-            date: f.date.clone(),
-            gps: f.gps,
-            kind,
-            files: unit_files,
-        });
+            plan.total_bytes = plan.total_bytes.saturating_add(unit_bytes);
+            let primary_ext = Path::new(&m.f.file_name)
+                .extension()
+                .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            let kind = if m.is_video {
+                UnitKind::Video
+            } else if HEIF_EXTS.contains(&primary_ext.as_str()) {
+                UnitKind::Heif
+            } else if JPEG_EXTS.contains(&primary_ext.as_str()) {
+                UnitKind::Jpeg
+            } else {
+                UnitKind::Raw
+            };
+            plan.units.push(PlannedUnit {
+                is_video: m.is_video,
+                date: m.f.date.clone(),
+                gps: m.f.gps,
+                kind,
+                files: unit_files,
+            });
+        }
     }
 
     plan
@@ -2697,5 +2791,54 @@ mod tests {
         );
 
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn paired_raw_and_jpeg_share_collision_suffix() {
+        // Case 1: destination only has colliding RAW -> both RAW and PairedJpeg get -2.
+        let dir1 = tmp("pair-collision-raw");
+        let dcim1 = dir1.join("card/DCIM/100TEST");
+        let dest1 = dir1.join("dest");
+        fs::create_dir_all(&dcim1).unwrap();
+        fs::create_dir_all(&dest1).unwrap();
+        fs::write(dcim1.join("DSC_0001.NEF"), b"new-raw-bytes-123").unwrap();
+        fs::write(dcim1.join("DSC_0001.JPG"), b"new-jpg-bytes-123").unwrap();
+        fs::write(dest1.join("DSC_0001.NEF"), b"old-raw-diff").unwrap();
+
+        let scan1 = scan_sources(std::slice::from_ref(&dir1.join("card")), None, DateLayout::Flat);
+        let mut opts1 = meta_opts(&dest1, None, false);
+        opts1.include_paired_jpeg = true;
+        let plan1 = plan_ingest(&scan1, &opts1);
+        let names1: Vec<String> = plan1
+            .units
+            .iter()
+            .flat_map(|u| u.files.iter().map(|(_, p, _)| p.file_name().unwrap().to_string_lossy().into_owned()))
+            .collect();
+        assert!(names1.contains(&"DSC_0001-2.NEF".to_string()), "{names1:?}");
+        assert!(names1.contains(&"DSC_0001-2.JPG".to_string()), "{names1:?}");
+        let _ = fs::remove_dir_all(&dir1);
+
+        // Case 2: destination only has colliding JPG -> both RAW and PairedJpeg get -2.
+        let dir2 = tmp("pair-collision-jpg");
+        let dcim2 = dir2.join("card/DCIM/100TEST");
+        let dest2 = dir2.join("dest");
+        fs::create_dir_all(&dcim2).unwrap();
+        fs::create_dir_all(&dest2).unwrap();
+        fs::write(dcim2.join("DSC_0001.NEF"), b"new-raw-bytes-123").unwrap();
+        fs::write(dcim2.join("DSC_0001.JPG"), b"new-jpg-bytes-123").unwrap();
+        fs::write(dest2.join("DSC_0001.JPG"), b"old-jpg-diff").unwrap();
+
+        let scan2 = scan_sources(std::slice::from_ref(&dir2.join("card")), None, DateLayout::Flat);
+        let mut opts2 = meta_opts(&dest2, None, false);
+        opts2.include_paired_jpeg = true;
+        let plan2 = plan_ingest(&scan2, &opts2);
+        let names2: Vec<String> = plan2
+            .units
+            .iter()
+            .flat_map(|u| u.files.iter().map(|(_, p, _)| p.file_name().unwrap().to_string_lossy().into_owned()))
+            .collect();
+        assert!(names2.contains(&"DSC_0001-2.NEF".to_string()), "{names2:?}");
+        assert!(names2.contains(&"DSC_0001-2.JPG".to_string()), "{names2:?}");
+        let _ = fs::remove_dir_all(&dir2);
     }
 }

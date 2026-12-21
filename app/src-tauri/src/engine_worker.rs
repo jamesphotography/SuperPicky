@@ -22,8 +22,8 @@ use serde_json::{json, Value};
 
 use crate::superpicky_engine::{IdentifyOptions, IdentifyResult};
 use crate::superpicky_run::{
-    engine_command, engine_supports, parse_event, run_flag_args, Event, RunOptions, RunOutcome,
-    RunSummary, SuperPickyConfig, SuperPickyRunner,
+    check_mode_supported, engine_command, engine_supports, parse_event, paused_before_start, run_flag_args, run_mode_args, Event,
+    RunOptions, RunOutcome, RunSlot, RunSummary, SuperPickyConfig, SuperPickyRunner, CANCEL_KILL_TIMEOUT,
 };
 
 const READY_TIMEOUT: Duration = Duration::from_secs(20);
@@ -149,10 +149,24 @@ impl LiveWorker {
                 if let Ok(mut map) = out_worker.waiters.lock() {
                     map.clear();
                 }
-                if let Ok(mut c_guard) = out_worker.child.lock()
-                    && let Some(c) = c_guard.as_mut()
-                {
-                    let _ = c.wait();
+                // Never hold `child` lock across a blocking `wait()`: poll `try_wait()`
+                // briefly so `shutdown()` can always acquire the lock and kill the child.
+                // 不在持锁状态下阻塞 `wait()`，改用短轮询 `try_wait()`，避免与 `shutdown()` 强杀形成死锁。
+                loop {
+                    let exited_now = match out_worker.child.lock() {
+                        Ok(mut c_guard) => match c_guard.as_mut() {
+                            Some(c) => match c.try_wait() {
+                                Ok(Some(_)) | Err(_) => true,
+                                Ok(None) => false,
+                            },
+                            None => true,
+                        },
+                        Err(_) => true,
+                    };
+                    if exited_now {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
                 }
                 let (lock, cv) = &out_worker.exited;
                 if let Ok(mut done) = lock.lock() {
@@ -209,6 +223,17 @@ impl LiveWorker {
             .unwrap_or_default()
     }
 
+    /// Kills the process at once and wakes the caller waiting on `req_id`.
+    fn kill(&self, req_id: &str) {
+        self.alive.store(false, Ordering::Release);
+        if let Ok(mut guard) = self.child.lock()
+            && let Some(c) = guard.as_mut()
+        {
+            let _ = c.kill();
+        }
+        self.remove_waiter(req_id);
+    }
+
     fn shutdown(&self, wait_timeout: Duration) {
         let _ = self.send_json(&json!({ "cmd": "shutdown" }));
         if let Ok(mut guard) = self.stdin.lock() {
@@ -219,15 +244,56 @@ impl LiveWorker {
             let (done, _) = cv
                 .wait_timeout_while(done, wait_timeout, |d| !*d)
                 .unwrap();
-            if !*done
-                && let Ok(mut c_guard) = self.child.lock()
-                && let Some(c) = c_guard.as_mut()
-            {
-                let _ = c.kill();
-                let _ = c.wait();
+            if !*done {
+                let child_opt = self.child.lock().ok().and_then(|mut g| g.take());
+                if let Some(mut c) = child_opt {
+                    let _ = c.kill();
+                    let _ = c.wait();
+                }
             }
         }
         self.alive.store(false, Ordering::Release);
+    }
+}
+
+/// One `process` job sent to the worker. The cancel watchdog holds this very job, so a
+/// late watchdog can never touch the job that runs after it.
+struct ActiveJob {
+    req_id: String,
+    live: Arc<LiveWorker>,
+    finished: (Mutex<bool>, Condvar),
+    force_killed: AtomicBool,
+    watchdog: AtomicBool,
+}
+
+impl ActiveJob {
+    /// 发取消；`kill_after` 后任务仍未结束就强制结束引擎进程。
+    /// Sends the cancel; kills the engine if the job is still running after `kill_after`.
+    fn cancel(self: &Arc<Self>, kill_after: Duration) {
+        let _ = self.live.send_json(&json!({ "cmd": "cancel", "req_id": self.req_id }));
+        if self.watchdog.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let job = Arc::clone(self);
+        std::thread::Builder::new()
+            .name("sp-worker-cancel-watchdog".into())
+            .spawn(move || {
+                let (lock, cv) = &job.finished;
+                let done = lock.lock().unwrap();
+                // `done` stays locked while killing: the job cannot finish (and the next one
+                // cannot start) between the check and the kill.
+                let (done, _) = cv.wait_timeout_while(done, kill_after, |d| !*d).unwrap();
+                if !*done {
+                    job.force_killed.store(true, Ordering::Release);
+                    job.live.kill(&job.req_id);
+                }
+            })
+            .ok();
+    }
+
+    fn finish(&self) {
+        *self.finished.0.lock().unwrap() = true;
+        self.finished.1.notify_all();
     }
 }
 
@@ -236,33 +302,32 @@ struct WorkerInner {
     warmed: Vec<String>,
     last_activity: Instant,
     proc: Option<Arc<LiveWorker>>,
-    active_process_req: Option<String>,
+    active_job: Option<Arc<ActiveJob>>,
     idle_thread_started: bool,
 }
 
 /// Manages a single lazily-spawned resident SuperPicky engine subprocess.
 pub struct EngineWorker {
     inner: Mutex<WorkerInner>,
+    slot: Arc<RunSlot>,
+    cancel_kill_after: Duration,
     next_req: AtomicU64,
     exiting: AtomicBool,
     exit_cv: (Mutex<bool>, Condvar),
 }
 
-impl Default for EngineWorker {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl EngineWorker {
-    pub fn new() -> Self {
+    /// Shares `slot` with the one-shot runner, so only one cull or reset runs at a time.
+    pub fn with_slot(slot: Arc<RunSlot>) -> Self {
         Self {
+            slot,
+            cancel_kill_after: CANCEL_KILL_TIMEOUT,
             inner: Mutex::new(WorkerInner {
                 phase: "stopped".into(),
                 warmed: Vec::new(),
                 last_activity: Instant::now(),
                 proc: None,
-                active_process_req: None,
+                active_job: None,
                 idle_thread_started: false,
             }),
             next_req: AtomicU64::new(1),
@@ -284,7 +349,6 @@ impl EngineWorker {
             g.proc = None;
             g.phase = "stopped".into();
             g.warmed.clear();
-            g.active_process_req = None;
         }
         WorkerStatus {
             phase: g.phase.clone(),
@@ -318,7 +382,7 @@ impl EngineWorker {
                     let to_shutdown: Option<Arc<LiveWorker>> = {
                         let mut g = worker.inner.lock().unwrap();
                         let should_sleep = g.phase == "ready"
-                            && g.active_process_req.is_none()
+                            && !worker.slot.is_busy()
                             && g.last_activity.elapsed() >= IDLE_SLEEP_TIMEOUT;
                         if should_sleep {
                             g.phase = "stopped".into();
@@ -350,7 +414,6 @@ impl EngineWorker {
                 g.proc = None;
                 g.phase = "stopped".into();
                 g.warmed.clear();
-                g.active_process_req = None;
             }
         }
 
@@ -568,6 +631,10 @@ impl EngineWorker {
         opts: &RunOptions,
         mut on_event: impl FnMut(&Event),
     ) -> Result<Option<RunOutcome>, String> {
+        // One cull or reset at a time, across this worker and the one-shot runner. Taken
+        // first, so Stop works while the engine is still being probed; freed on every
+        // return, so the `Ok(None)` fallback can take it again.
+        let _slot = self.slot.acquire().ok_or("The culling engine is already running")?;
         if !engine_supports(cfg, "serve") {
             return Ok(None);
         }
@@ -575,13 +642,8 @@ impl EngineWorker {
             return Err(format!("folder does not exist: {}", dir.display()));
         }
 
-        // Reject overlapping culling runs.
-        {
-            let g = self.inner.lock().unwrap();
-            if g.active_process_req.is_some() {
-                return Err("The culling engine is already running".into());
-            }
-        }
+        check_mode_supported(cfg, opts)?;
+
 
         if opts.reset_first {
             on_event(&Event::Progress {
@@ -591,9 +653,16 @@ impl EngineWorker {
                 stage: Some("reset".into()),
             });
             SuperPickyRunner::run_reset_inner(cfg, dir, false)?;
+            if self.slot.cancel_requested() {
+                return Ok(Some(paused_before_start(&mut on_event)));
+            }
         }
 
-        let Ok(live) = self.ensure_live(cfg) else {
+        let live = self.ensure_live(cfg);
+        if self.slot.cancel_requested() {
+            return Ok(Some(paused_before_start(&mut on_event)));
+        }
+        let Ok(live) = live else {
             return Ok(None);
         };
 
@@ -605,16 +674,20 @@ impl EngineWorker {
             dir.to_string_lossy().into_owned(),
             "--jsonl".into(),
         ];
-        for flag in run_flag_args(opts) {
+        for flag in run_flag_args(opts).into_iter().chain(run_mode_args(opts)) {
             argv.push(flag.to_string_lossy().into_owned());
         }
-        if opts.resume && !opts.reset_first {
-            argv.push("--resume".into());
-        }
 
+        let job = Arc::new(ActiveJob {
+            req_id: req_id.clone(),
+            live: Arc::clone(&live),
+            finished: (Mutex::new(false), Condvar::new()),
+            force_killed: AtomicBool::new(false),
+            watchdog: AtomicBool::new(false),
+        });
         {
             let mut g = self.inner.lock().unwrap();
-            g.active_process_req = Some(req_id.clone());
+            g.active_job = Some(Arc::clone(&job));
             g.phase = "busy".into();
             g.last_activity = Instant::now();
         }
@@ -628,9 +701,19 @@ impl EngineWorker {
         if send_res.is_err() {
             live.remove_waiter(&req_id);
             let mut g = self.inner.lock().unwrap();
-            g.active_process_req = None;
+            g.active_job = None;
             g.phase = if live.is_alive() { "ready".into() } else { "stopped".into() };
+            drop(g);
+            job.finish();
+            if self.slot.cancel_requested() {
+                return Ok(Some(paused_before_start(&mut on_event)));
+            }
             return Ok(None);
+        }
+        // Stop pressed just before `process` was sent: that cancel reached the engine too
+        // early to match any job, so send it again.
+        if self.slot.cancel_requested() {
+            job.cancel(self.cancel_kill_after);
         }
 
         let mut last_progress = Instant::now() - PROGRESS_THROTTLE;
@@ -666,10 +749,11 @@ impl EngineWorker {
             }
         }
 
+        job.finish();
         live.remove_waiter(&req_id);
         {
             let mut g = self.inner.lock().unwrap();
-            g.active_process_req = None;
+            g.active_job = None;
             g.last_activity = Instant::now();
             if live.is_alive() {
                 g.phase = "ready".into();
@@ -685,12 +769,23 @@ impl EngineWorker {
 
         let stderr_tail = live.stderr_snapshot();
         let outcome = if let Some((status, report_db, summary)) = done_event {
+            // A finished `done` wins even if the watchdog fired while the engine wound down.
             RunOutcome {
                 status,
                 report_db,
                 summary,
                 stderr_tail,
                 force_killed: false,
+            }
+        } else if job.force_killed.load(Ordering::Acquire) {
+            on_event(&Event::Done { status: "failed".into(), report_db: None, summary: None });
+            let note = "The culling engine did not stop in time after cancel and was force-killed";
+            RunOutcome {
+                status: "failed".into(),
+                report_db: None,
+                summary: None,
+                stderr_tail: if stderr_tail.is_empty() { note.into() } else { format!("{stderr_tail}\n{note}") },
+                force_killed: true,
             }
         } else {
             let code_note = match exit_code {
@@ -719,17 +814,20 @@ impl EngineWorker {
         Ok(Some(outcome))
     }
 
-    /// Cancels the active `process` job on the resident worker without killing the worker.
+    /// 请求停止当前选片，不结束常驻引擎；15 秒内停不下来才强制结束。重置或启动引擎阶段
+    /// 还没有任务，请求会记在共用占用标记里，到下一个检查点生效。
+    ///
+    /// Asks the running cull to stop without ending the worker (force-killed only if it does
+    /// not stop in time). While the folder is being reset or the engine is starting, the
+    /// request is remembered in the shared slot and honoured at the next checkpoint.
     pub fn cancel_process(&self) -> bool {
-        let (live_opt, req_opt) = {
-            let g = self.inner.lock().unwrap();
-            (g.proc.clone(), g.active_process_req.clone())
-        };
-        let (Some(live), Some(req_id)) = (live_opt, req_opt) else {
-            return false;
-        };
-        live.send_json(&json!({ "cmd": "cancel", "req_id": req_id }))
-            .is_ok()
+        let busy = self.slot.request_cancel();
+        let job = self.inner.lock().unwrap().active_job.clone();
+        if let Some(job) = job {
+            job.cancel(self.cancel_kill_after);
+            return true;
+        }
+        busy
     }
 
     /// Deterministic shutdown on app exit: notifies watchdog, sends `shutdown`,
@@ -747,7 +845,7 @@ impl EngineWorker {
             let mut g = self.inner.lock().unwrap();
             g.phase = "stopped".into();
             g.warmed.clear();
-            g.active_process_req = None;
+            g.active_job = None;
             g.proc.take()
         };
         if let Some(live) = live_opt {
@@ -760,12 +858,236 @@ impl EngineWorker {
 mod tests {
     use super::*;
 
+    /// 假常驻引擎的公共部分：`$LOG` 记录收到的命令；`process` 时发 start，之后按 `on_cancel`。
+    /// A fake resident engine; `$LOG` lists what it was asked. `on_cancel` runs on `cancel`.
+    #[cfg(unix)]
+    fn fake_engine(name: &str, on_process: &str, on_cancel: &str) -> (std::path::PathBuf, std::path::PathBuf, SuperPickyConfig) {
+        let dir = crate::superpicky_run::tests::tmp(name);
+        let photos = dir.join("photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        let body = format!(
+            r#"#!/bin/sh
+LOG='{log}'
+echo "$1" >> "$LOG"
+case "$1" in
+  version) echo '{{"version":"5.0.0","api":1,"capabilities":["process","serve"]}}'; exit 0;;
+  reset) sleep 0.3; exit 0;;
+  serve) ;;
+  *) exit 1;;
+esac
+echo '{{"type":"ready"}}'
+while read -r line; do
+  id=$(printf '%s' "$line" | sed 's/.*"req_id":"\([^"]*\)".*/\1/')
+  case "$line" in
+    *'"cmd":"process"'*) echo job >> "$LOG"; echo '{{"req_id":"'$id'","event":"start","api":1,"version":"5","dir":"x","total":2}}'
+      {on_process} ;;
+    *'"cmd":"cancel"'*) echo cancel >> "$LOG"
+      {on_cancel} ;;
+    *'"cmd":"shutdown"'*) exit 0;;
+  esac
+done
+"#,
+            log = dir.join("log").display()
+        );
+        let script = crate::superpicky_run::tests::write_script(&dir, "fake.sh", &body);
+        let cfg = SuperPickyConfig { program: script.to_string_lossy().into_owned(), prefix_args: vec![], lang: None };
+        (dir, photos, cfg)
+    }
+
+    #[cfg(unix)]
+    const FINISH_OK: &str = r#"echo '{"req_id":"'$id'","event":"done","status":"ok"}'; echo '{"req_id":"'$id'","type":"process_exit","exit_code":0}'"#;
+    #[cfg(unix)]
+    const FINISH_PAUSED: &str = r#"echo '{"req_id":"'$id'","event":"done","status":"paused"}'; echo '{"req_id":"'$id'","type":"process_exit","exit_code":130}'"#;
+
+    #[cfg(unix)]
+    fn worker(kill_after_ms: u64) -> (Arc<EngineWorker>, Arc<RunSlot>) {
+        let slot: Arc<RunSlot> = Arc::default();
+        let mut w = EngineWorker::with_slot(Arc::clone(&slot));
+        w.cancel_kill_after = Duration::from_millis(kill_after_ms);
+        (Arc::new(w), slot)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancel_during_reset_never_sends_the_job() {
+        let (dir, photos, cfg) = fake_engine("w-cancel-reset", FINISH_OK, "");
+        let (w, slot) = worker(5000);
+        let opts = RunOptions { reset_first: true, ..Default::default() };
+        let mut last = None;
+        let out = w
+            .run_process(&cfg, &photos, &opts, |ev| {
+                if matches!(ev, Event::Progress { .. }) {
+                    assert!(w.cancel_process());
+                }
+                last = Some(ev.clone());
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(out.status, "paused");
+        assert!(matches!(last, Some(Event::Done { status, .. }) if status == "paused"));
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert!(log.contains("reset") && !log.contains("job"), "{log}");
+        assert!(!slot.is_busy());
+        w.shutdown_on_exit();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn engine_that_ignores_cancel_is_killed_and_the_next_run_works() {
+        let (dir, photos, cfg) = fake_engine("w-cancel-kill", &format!("[ $(grep -c job \"$LOG\") -gt 1 ] && {{ {FINISH_OK}; }}"), "");
+        let (w, _slot) = worker(300);
+        let cancel_on_start = |ev: &Event| {
+            if matches!(ev, Event::Start { .. }) {
+                assert!(w.cancel_process());
+            }
+        };
+        let t = Instant::now();
+        let out = w.run_process(&cfg, &photos, &RunOptions::default(), cancel_on_start).unwrap().unwrap();
+        assert!(out.force_killed, "{out:?}");
+        assert!(t.elapsed() < Duration::from_secs(10));
+        assert_eq!(w.status().phase, "stopped");
+        let out = w.run_process(&cfg, &photos, &RunOptions::default(), |_| {}).unwrap().unwrap();
+        assert_eq!((out.status.as_str(), out.force_killed), ("ok", false));
+        w.shutdown_on_exit();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_late_watchdog_does_not_touch_the_next_job() {
+        // Job 1 stops when asked; job 2 outlasts job 1's watchdog.
+        let on_process = format!("[ $(grep -c job \"$LOG\") -gt 1 ] && {{ sleep 0.8; {FINISH_OK}; }}");
+        let (dir, photos, cfg) = fake_engine("w-watchdog", &on_process, FINISH_PAUSED);
+        let (w, _slot) = worker(400);
+        let out = w
+            .run_process(&cfg, &photos, &RunOptions::default(), |ev| {
+                if matches!(ev, Event::Start { .. }) {
+                    w.cancel_process();
+                }
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!((out.status.as_str(), out.force_killed), ("paused", false));
+        let out = w.run_process(&cfg, &photos, &RunOptions::default(), |_| {}).unwrap().unwrap();
+        assert_eq!((out.status.as_str(), out.force_killed), ("ok", false));
+        w.shutdown_on_exit();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reset_is_refused_while_the_worker_culls_and_fallback_can_run() {
+        let (dir, photos, cfg) = fake_engine("w-exclusive", FINISH_OK, "");
+        let (w, slot) = worker(5000);
+        let runner = SuperPickyRunner::with_slot(Arc::clone(&slot));
+        let mut refused = None;
+        w.run_process(&cfg, &photos, &RunOptions::default(), |ev| {
+            if matches!(ev, Event::Start { .. }) {
+                refused = Some(runner.reset(&cfg, &photos, false));
+            }
+        })
+        .unwrap()
+        .unwrap();
+        assert!(refused.unwrap().is_err());
+        w.shutdown_on_exit();
+        // The worker cannot start any more: `None`, and the one-shot path is not blocked.
+        assert!(w.run_process(&cfg, &photos, &RunOptions::default(), |_| {}).unwrap().is_none());
+        assert!(runner.reset(&cfg, &photos, false).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn initial_status_is_stopped_and_cancel_returns_false() {
-        let w = EngineWorker::new();
+        let w = EngineWorker::with_slot(Arc::default());
         assert_eq!(w.status(), WorkerStatus::stopped());
         assert!(!w.cancel_process());
         w.shutdown_on_exit();
         assert_eq!(w.status(), WorkerStatus::stopped());
+    }
+
+    #[test]
+    fn shutdown_kills_hung_child_even_after_stdout_eof_without_deadlock() {
+        // Simulate a child that sends ready, closes stdout (so stdout reader exits and
+        // enters child-exit wait), and then keeps running/sleeping ignoring shutdown.
+        let mut cmd = if cfg!(windows) {
+            let mut c = std::process::Command::new("python");
+            c.args([
+                "-c",
+                "import sys, time; print('{\"type\":\"ready\"}', flush=True); sys.stdout.close(); time.sleep(30)",
+            ]);
+            c
+        } else {
+            let mut c = std::process::Command::new("sh");
+            c.args([
+                "-c",
+                "printf '{\"type\":\"ready\"}\\n'; exec 1>&-; sleep 30",
+            ]);
+            c
+        };
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = cmd.spawn().expect("spawn mock hung child");
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take().unwrap();
+
+        let (ready_tx, ready_rx) = mpsc::channel::<bool>();
+        let worker = Arc::new(LiveWorker {
+            stdin: Mutex::new(stdin),
+            child: Mutex::new(Some(child)),
+            waiters: Mutex::new(HashMap::new()),
+            stderr_tail: Mutex::new(VecDeque::new()),
+            alive: AtomicBool::new(true),
+            exited: (Mutex::new(false), Condvar::new()),
+        });
+
+        let out_worker = Arc::clone(&worker);
+        let handle = std::thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines().map_while(Result::ok) {
+                if let Ok(val) = serde_json::from_str::<Value>(line.trim())
+                    && val.get("type").and_then(|v| v.as_str()) == Some("ready")
+                {
+                    let _ = ready_tx.send(true);
+                }
+            }
+            out_worker.alive.store(false, Ordering::Release);
+            loop {
+                let exited_now = match out_worker.child.lock() {
+                    Ok(mut c_guard) => match c_guard.as_mut() {
+                        Some(c) => match c.try_wait() {
+                            Ok(Some(_)) | Err(_) => true,
+                            Ok(None) => false,
+                        },
+                        None => true,
+                    },
+                    Err(_) => true,
+                };
+                if exited_now {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let (lock, cv) = &out_worker.exited;
+            if let Ok(mut done) = lock.lock() {
+                *done = true;
+                cv.notify_all();
+            }
+        });
+
+        assert_eq!(ready_rx.recv_timeout(Duration::from_secs(5)), Ok(true));
+        // Give stdout thread a moment to see EOF and enter the wait loop.
+        std::thread::sleep(Duration::from_millis(80));
+
+        let start = Instant::now();
+        worker.shutdown(Duration::from_millis(200));
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "shutdown deadlocked or took too long: {elapsed:?}"
+        );
+        assert!(!worker.is_alive());
+        handle.join().expect("stdout thread should exit cleanly");
     }
 }

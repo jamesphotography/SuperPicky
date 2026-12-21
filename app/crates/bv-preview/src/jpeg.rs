@@ -80,6 +80,10 @@ pub fn exif_tiff_offset(head: &[u8]) -> Option<u64> {
         if marker == 0xDA || marker == 0xD9 {
             return None;
         }
+        if marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
+            pos += 2;
+            continue;
+        }
         let &[hi, lo] = head.get(pos + 2..pos + 4)? else { return None };
         let seg_len = u16::from_be_bytes([hi, lo]) as usize;
         if seg_len < 2 {
@@ -147,7 +151,7 @@ pub fn buffers_whole_image(jpeg: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::buffers_whole_image;
+    use super::{buffers_whole_image, exif_tiff_offset};
 
     fn jpeg(sof: u8, nf: u8, ns: u8) -> Vec<u8> {
         let mut j = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0, 0]; // APP0 stub
@@ -181,5 +185,13 @@ mod tests {
         assert!(buffers_whole_image(&[]));
         assert!(buffers_whole_image(&[0xFF, 0xD8, 0xFF]));
         assert!(buffers_whole_image(&[0xFF, 0xD8, 0x00, 0x00]));
+    }
+
+    #[test]
+    fn exif_tiff_offset_skips_standalone_markers() {
+        // SOI + TEM(0x01) + RST0(0xD0) + APP1("Exif\0\0" + TIFF header)
+        let mut buf = vec![0xFF, 0xD8, 0xFF, 0x01, 0xFF, 0xD0, 0xFF, 0xE1, 0x00, 0x10];
+        buf.extend_from_slice(b"Exif\0\0II*\0\x08\0\0\0");
+        assert_eq!(exif_tiff_offset(&buf), Some(16));
     }
 }

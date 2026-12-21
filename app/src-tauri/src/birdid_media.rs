@@ -7,9 +7,11 @@
 use std::fs;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const PASTE_SUBDIR: &str = "birdid-paste";
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Returns `<cache_root>/birdid-paste`.
 pub fn paste_dir(cache_root: &Path) -> PathBuf {
@@ -36,11 +38,13 @@ pub fn remove_paste_file(dir: &Path, file: &Path) {
     }
 }
 
-fn timestamp_ms() -> u128 {
-    SystemTime::now()
+fn unique_stamp() -> String {
+    let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
-        .unwrap_or(0)
+        .unwrap_or(0);
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{ts}-{seq}")
 }
 
 /// Encodes `rgba` pixels (`width * height * 4` bytes) as a PNG inside `dir` and returns its path.
@@ -59,7 +63,7 @@ pub fn save_rgba_as_png(dir: &Path, width: u32, height: u32, rgba: &[u8]) -> Res
         ));
     }
     fs::create_dir_all(dir).map_err(|e| format!("Failed to create paste cache dir: {e}"))?;
-    let target = dir.join(format!("{}.png", timestamp_ms()));
+    let target = dir.join(format!("{}.png", unique_stamp()));
     let file = fs::File::create(&target).map_err(|e| format!("Failed to create PNG file: {e}"))?;
     let writer = BufWriter::new(file);
     let mut encoder = png::Encoder::new(writer, width, height);
@@ -92,7 +96,7 @@ pub fn save_dropped_bytes(dir: &Path, file_name: &str, bytes: &[u8]) -> Result<P
         .unwrap_or_else(|| "jpg".into())
         .to_ascii_lowercase();
     fs::create_dir_all(dir).map_err(|e| format!("Failed to create paste cache dir: {e}"))?;
-    let target = dir.join(format!("drop-{}.{}", timestamp_ms(), ext));
+    let target = dir.join(format!("drop-{}.{}", unique_stamp(), ext));
     fs::write(&target, bytes).map_err(|e| format!("Failed to write dropped file: {e}"))?;
     Ok(target)
 }
@@ -105,7 +109,7 @@ pub fn capture_screenshot(dir: &Path) -> Result<Option<PathBuf>, String> {
     #[cfg(target_os = "macos")]
     {
         fs::create_dir_all(dir).map_err(|e| format!("Failed to create paste cache dir: {e}"))?;
-        let target = dir.join(format!("shot-{}.png", timestamp_ms()));
+        let target = dir.join(format!("shot-{}.png", unique_stamp()));
         let status = std::process::Command::new("screencapture")
             .arg("-i")
             .arg("-x")
@@ -177,6 +181,17 @@ mod tests {
         let dir = tmp("invalid");
         assert!(save_rgba_as_png(&dir, 0, 2, &[]).is_err());
         assert!(save_rgba_as_png(&dir, 2, 2, &[0u8; 4]).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rapid_saves_produce_distinct_filenames_without_collision() {
+        let dir = tmp("unique-seq");
+        let p1 = save_dropped_bytes(&dir, "a.jpg", b"first-payload").unwrap();
+        let p2 = save_dropped_bytes(&dir, "a.jpg", b"second-payload").unwrap();
+        assert_ne!(p1, p2, "same-millisecond saves must use distinct sequence numbers");
+        assert_eq!(fs::read(&p1).unwrap(), b"first-payload");
+        assert_eq!(fs::read(&p2).unwrap(), b"second-payload");
         let _ = fs::remove_dir_all(&dir);
     }
 }

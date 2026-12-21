@@ -302,7 +302,8 @@ def build_plan(directory: str, settings: Any, *, organize: bool, cfg: Any,
         plan["resume_available"] = False
     delta = inspect_directory_delta(directory)
     if delta.has_valid_db and delta.existing_count > 0:
-        plan["processed"] = {"existing": int(delta.existing_count), "new": int(delta.new_count)}
+        plan["processed"] = {"existing": int(delta.existing_count), "new": int(delta.new_count),
+                             "manual": int(delta.manual_count)}
 
     layout = normalize_layout(cfg.folder_layout)
     birdid = _birdid_summary(settings, cfg, i18n)

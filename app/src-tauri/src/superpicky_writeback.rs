@@ -293,6 +293,7 @@ pub const CAP_SET_SPECIES: &str = "set-species";
 pub const CAP_MERGE_SPECIES: &str = "merge-species";
 pub const CAP_REIDENTIFY: &str = "reidentify";
 pub const CAP_FORGET_MISSING: &str = "forget-missing";
+pub const CAP_RENAME_PHOTOS: &str = "rename-photos";
 
 /// Checks that the configured SuperPicky offers `cap`; the error explains why not.
 fn require(state: &WritebackState, cfg: &SuperPickyConfig, cap: &str) -> Result<(), String> {
@@ -431,6 +432,48 @@ pub fn forget_missing(
             files,
         )
     })
+}
+
+/// The photos of `paths` that `dest` takes out of their batch. A move inside the batch
+/// keeps the results, so those must not be forgotten.
+pub fn moved_out_of_batch(paths: &[PathBuf], dest: &Path) -> Vec<PathBuf> {
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let dest_root = find_db(dest).and_then(|db| db.parent().and_then(Path::parent).map(real));
+    let (groups, _) = group_by_batch(paths);
+    groups
+        .into_iter()
+        .filter(|(root, _)| dest_root.as_ref() != Some(&real(root)))
+        .flat_map(|(_, files)| files)
+        .collect()
+}
+
+/// 照片改名之后，让选片结果跟着换到新文件名。`pairs` 是改掉的全部文件 (旧, 新)。
+/// 映射经临时 JSON 文件传给引擎：几千个路径放不进命令行（Windows 上限 32 KB）。
+///
+/// After photos were renamed: moves their culling results to the new names. `pairs` lists
+/// every renamed file `(old, new)`. The mapping goes through a temporary JSON file, as
+/// thousands of paths do not fit a command line (32 KB on Windows).
+pub fn rename_photos(state: &WritebackState, cfg: &SuperPickyConfig, pairs: &[(PathBuf, PathBuf)]) -> WritebackOutcome {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let new_of: HashMap<&PathBuf, &PathBuf> = pairs.iter().map(|(a, b)| (a, b)).collect();
+    let old: Vec<PathBuf> = pairs.iter().map(|(a, _)| a.clone()).collect();
+    let maps = std::cell::RefCell::new(Vec::new());
+    let out = run_writeback(state, cfg, CAP_RENAME_PHOTOS, &old, |root, files| {
+        let list: Vec<_> = files
+            .iter()
+            .map(|f| serde_json::json!({ "from": f.to_string_lossy(), "to": new_of[f].to_string_lossy() }))
+            .collect();
+        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let map = std::env::temp_dir().join(format!("superpicky-rename-{}-{n}.json", std::process::id()));
+        // When this fails the engine reports that it cannot read the list.
+        let _ = std::fs::write(&map, serde_json::Value::Array(list).to_string());
+        maps.borrow_mut().push(map.clone());
+        vec!["rename-photos".into(), root.as_os_str().to_os_string(), "--map".into(), map.into_os_string()]
+    });
+    for map in maps.into_inner() {
+        let _ = std::fs::remove_file(map);
+    }
+    out
 }
 
 /// Changes the species of `paths` (a burst changes as a group, as in SuperPicky).
@@ -614,6 +657,23 @@ pub fn reidentify(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn only_photos_leaving_their_batch_are_forgotten() {
+        let dir = std::env::temp_dir().join(format!("bv-moved-out-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["a/.superpicky", "a/keep", "b/.superpicky", "plain"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        for d in ["a", "b"] {
+            std::fs::write(dir.join(d).join(".superpicky/report.db"), b"").unwrap();
+        }
+        let photos = vec![dir.join("a/X.NEF"), dir.join("plain/Y.NEF")];
+        assert!(moved_out_of_batch(&photos, &dir.join("a/keep")).is_empty());
+        assert_eq!(moved_out_of_batch(&photos, &dir.join("plain")), vec![dir.join("a/X.NEF")]);
+        assert_eq!(moved_out_of_batch(&photos, &dir.join("b")), vec![dir.join("a/X.NEF")]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("bv-writeback-{name}-{}", std::process::id()));

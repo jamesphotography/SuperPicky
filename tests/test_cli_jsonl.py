@@ -182,7 +182,8 @@ def test_process_jsonl_always_emits_done_on_ok_paused_and_exception(tmp_path: Pa
             def request_stop(self) -> None:
                 pass
 
-            def process(self, organize_files: bool = True, cleanup_temp: bool = True, *, resume: bool = False) -> Dict[str, Any]:
+            def process(self, organize_files: bool = True, cleanup_temp: bool = True, *, resume: bool = False,
+                        incremental: bool = False) -> Dict[str, Any]:
                 if self._emitter is not None:
                     self._emitter.emit_start("4.6.5", str(tmp_path), 2)
                     self._emitter.emit_progress(1, 2, "A.NEF", "detect", force=True)

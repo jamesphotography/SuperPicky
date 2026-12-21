@@ -57,19 +57,27 @@ pub struct UpdateDownloadState {
 }
 
 fn manifest_url() -> String {
-    std::env::var("SUPERPICKY_DOWNLOAD_MANIFEST_URL")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| DEFAULT_MANIFEST_URL.to_string())
+    if cfg!(debug_assertions)
+        && let Ok(val) = std::env::var("SUPERPICKY_DOWNLOAD_MANIFEST_URL")
+    {
+        let trimmed = val.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    DEFAULT_MANIFEST_URL.to_string()
 }
 
 pub fn download_page_url() -> String {
-    std::env::var("SUPERPICKY_DOWNLOAD_PAGE")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| DEFAULT_DOWNLOAD_PAGE.to_string())
+    if cfg!(debug_assertions)
+        && let Ok(val) = std::env::var("SUPERPICKY_DOWNLOAD_PAGE")
+    {
+        let trimmed = val.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    DEFAULT_DOWNLOAD_PAGE.to_string()
 }
 
 pub fn current_platform_key() -> &'static str {

@@ -14,6 +14,7 @@ import {
   type EngineSettingsChange,
 } from "./api";
 import { conditionHolds, encodeValue, pageSections, SHOWN_PAGES, snapToStep, valuesOf } from "./engineSettings";
+import { engineConfigJobs, notifyEngineConfigChanged } from "./engineConfigSaver";
 import { getSuperPickyConfig } from "./superpickyRunner";
 import { Button, ErrorBanner, ICON, SegmentedControl, Slider, Switch } from "./ui";
 
@@ -38,7 +39,7 @@ export function EngineSettingsPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [restoreConfirm, setRestoreConfirm] = useState(false);
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
-  const timers = useRef<Record<string, number>>({});
+  const timers = useRef<Record<string, { id: number; run: () => void }>>({});
 
   const config = useCallback(
     () => getSuperPickyConfig(i18n.language),
@@ -65,7 +66,12 @@ export function EngineSettingsPage() {
 
   useEffect(() => {
     const pending = timers.current;
-    return () => Object.values(pending).forEach((id) => window.clearTimeout(id));
+    // Closing the window within the slider delay must still save the value.
+    return () =>
+      Object.values(pending).forEach(({ id, run }) => {
+        window.clearTimeout(id);
+        run();
+      });
   }, []);
 
   /** Tells the user which settings the engine adjusted or changed along with this one. */
@@ -78,7 +84,10 @@ export function EngineSettingsPage() {
 
   const save = async (field: EngineSettingField, value: unknown) => {
     try {
-      const change = await superpickyConfigSet([[field.key, encodeValue(field, value)]], config());
+      const change = await engineConfigJobs(() =>
+        superpickyConfigSet([[field.key, encodeValue(field, value)]], config()),
+      );
+      notifyEngineConfigChanged();
       if (sections) describeChange(change, sections);
       setError(null);
     } catch (e) {
@@ -94,9 +103,14 @@ export function EngineSettingsPage() {
         ? prev.map((s) => ({ ...s, fields: s.fields.map((f) => (f.key === field.key ? { ...f, value } : f)) }))
         : prev,
     );
-    window.clearTimeout(timers.current[field.key]);
+    window.clearTimeout(timers.current[field.key]?.id);
+    delete timers.current[field.key];
     if (delayed) {
-      timers.current[field.key] = window.setTimeout(() => void save(field, value), SLIDER_SAVE_DELAY_MS);
+      const run = () => {
+        delete timers.current[field.key];
+        void save(field, value);
+      };
+      timers.current[field.key] = { id: window.setTimeout(run, SLIDER_SAVE_DELAY_MS), run };
     } else {
       void save(field, value);
     }
@@ -105,7 +119,8 @@ export function EngineSettingsPage() {
   const restore = async () => {
     setRestoreConfirm(false);
     try {
-      await superpickyConfigRestore(config());
+      await engineConfigJobs(() => superpickyConfigRestore(config()));
+      notifyEngineConfigChanged();
       setNotice(t("engineSettings.restored"));
       setError(null);
     } catch (e) {

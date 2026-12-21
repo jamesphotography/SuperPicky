@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-命令行写回命令：set-rating / set-species / merge-species / reidentify / forget-missing。
+命令行写回命令：set-rating / set-species / merge-species / reidentify / forget-missing /
+rename-photos。
 
 供外部浏览器（SuperPicky 5 起是 Birdsville）把用户在浏览器里做的修改写回
 SuperPicky 的选片结果。实现全部委托 core.photo_edits，与旧结果浏览器同一份
@@ -23,6 +24,7 @@ logic is delegated to core.photo_edits, shared with the legacy browser.
 """
 
 import argparse
+import json
 import os
 import sys
 from typing import Any, Dict, List, Optional, TextIO, Tuple
@@ -32,13 +34,13 @@ from tools.i18n import get_i18n, t
 
 def add_writeback_commands(subparsers: argparse._SubParsersAction) -> None:
     """
-    注册五个写回子命令。
+    注册写回子命令。
 
     参数 / Parameters:
         subparsers (argparse._SubParsersAction): 主解析器的子命令集合
             / The main parser's subcommands.
 
-    Register the five write-back subcommands.
+    Register the write-back subcommands.
     """
     def _common(cmd: argparse.ArgumentParser, with_files: bool = True) -> None:
         cmd.add_argument('directory', help=t('cli.help_wb_directory'))
@@ -73,6 +75,10 @@ def add_writeback_commands(subparsers: argparse._SubParsersAction) -> None:
 
     p_forget = subparsers.add_parser('forget-missing', help=t('cli.cmd_forget_missing'))
     _common(p_forget)
+
+    p_rename = subparsers.add_parser('rename-photos', help=t('cli.cmd_rename_photos'))
+    _common(p_rename, with_files=False)
+    p_rename.add_argument('--map', required=True, help=t('cli.help_wb_map'))
 
 
 class _Output:
@@ -502,5 +508,55 @@ def cmd_forget_missing(args: argparse.Namespace, *, out: Optional[TextIO] = None
         summary = {"total": len(photos), "forgotten": forgotten, "kept": kept,
                    "failed": failed}
         return o.done(failed, summary, t('cli.wb_forget_done', **summary))
+    finally:
+        db.close()
+
+
+def cmd_rename_photos(args: argparse.Namespace, *, out: Optional[TextIO] = None) -> int:
+    """
+    rename-photos：外部浏览器给照片改名之后，让选片结果跟着换到新文件名。
+
+    映射从 JSON 文件读（``[{"from": 旧绝对路径, "to": 新绝对路径}]``），照片多时命令行
+    放不下。没有选片记录的文件直接跳过，不算失败。
+
+    参数 / Parameters:
+        args (argparse.Namespace): directory / map / jsonl
+        out (Optional[TextIO]): 真实 stdout / The real stdout.
+
+    返回 / Returns:
+        int: 退出码，全部成功为 0 / Exit code, 0 when all succeeded.
+
+    Move culling results to the new names after an external browser renamed the
+    photos. The mapping is read from a JSON file, since many paths would not fit a
+    command line. Files without a record are skipped, not failures.
+    """
+    from core.photo_edits import rename_photos
+
+    o = _Output(bool(args.jsonl), out)
+    db = _open_db(args.directory)
+    if db is None:
+        return o.fatal(t('cli.wb_no_report_db', directory=args.directory))
+    try:
+        try:
+            with open(args.map, 'r', encoding='utf-8') as f:
+                pairs = [(str(m["from"]), str(m["to"])) for m in json.load(f)]
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            return o.fatal(t('cli.wb_bad_map', error=e))
+        o.start(args.directory, len(pairs))
+        try:
+            outcomes = rename_photos(db, args.directory, pairs)
+        except Exception as e:
+            # 单个事务，出错时记录全部保持原样 / One transaction: nothing changed
+            return o.fatal(t('cli.wb_rename_failed', error=e))
+        renamed = failed = 0
+        for r in outcomes:
+            ok = r["error"] is None
+            renamed += int(ok)
+            failed += int(not ok)
+            o.event({"event": "result", "file": r["file"], "ok": ok, "to": r["to"],
+                     "error": r["error"]},
+                    f"{r['file']} -> {r['to'] if ok else r['error']}")
+        summary = {"total": len(outcomes), "renamed": renamed, "failed": failed}
+        return o.done(failed, summary, t('cli.wb_rename_done', **summary))
     finally:
         db.close()

@@ -23,6 +23,7 @@ import {
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { flushMarks, getMark } from "./marks";
 import { useEscape } from "./metadata/shared";
+import { getSuperPickyConfig } from "./superpickyRunner";
 import { Button, ICON } from "./ui";
 
 const LAST_OPTS_KEY = "bv.batchRenameOpts";
@@ -47,6 +48,8 @@ export interface BatchRenameDialogProps {
   indices: number[];
   entries: Entry[];
   spRecords: (SuperPickyRecord | null)[] | null;
+  /** Runs before any file is renamed; throws when the photos may not be changed now. */
+  beforeApply: () => Promise<void>;
   onClose: () => void;
   onRenamed: (report: RenameReport) => void;
 }
@@ -56,6 +59,7 @@ export function BatchRenameDialog({
   indices,
   entries,
   spRecords,
+  beforeApply,
   onClose,
   onRenamed,
 }: BatchRenameDialogProps) {
@@ -172,6 +176,7 @@ export function BatchRenameDialog({
     setApplying(true);
     setApplyError(null);
     try {
+      await beforeApply();
       await flushMarks();
       const applyItems = preview
         .filter((r) => r.status === "ok" || r.status === "suffixed")
@@ -181,11 +186,11 @@ export function BatchRenameDialog({
           newStem: r.newStem,
           extCase: opts.extCase,
         }));
-      const report = await renameApply(generation, applyItems);
+      const report = await renameApply(generation, applyItems, getSuperPickyConfig());
       onRenamed(report);
       onClose();
     } catch (e) {
-      setApplyError(String(e));
+      setApplyError(e === "cullUnfinished" ? t("batchRename.cullUnfinished") : String(e));
       setApplying(false);
     }
   };

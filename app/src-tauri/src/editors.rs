@@ -71,12 +71,11 @@ pub fn reveal(path: &Path) -> io::Result<()> {
 
 #[cfg(target_os = "windows")]
 pub fn reveal(path: &Path) -> io::Result<()> {
-    let status = Command::new("explorer").arg(format!("/select,{}", path.display())).status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!("explorer /select exited with status {status}")))
-    }
+    // Explorer commonly returns exit code 1 even when /select succeeds; spawn without waiting.
+    Command::new("explorer.exe")
+        .arg(format!("/select,{}", path.display()))
+        .spawn()?;
+    Ok(())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]

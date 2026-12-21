@@ -19,7 +19,9 @@ Every operation writes the DB, then moves files (bursts move as a group, #173),
 then writes metadata at the post-move path.
 """
 
+import json
 import os
+import unicodedata
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 # report.db 里存相对路径的字段；解析时统一拼成绝对路径
@@ -441,6 +443,162 @@ def forget_missing(report_db, photos: List[Dict[str, Any]]) -> List[Dict[str, An
             except Exception as e:
                 outcome["error"] = f"error:{e}"
         outcomes.append(outcome)
+    return outcomes
+
+
+# ============================================================
+#  照片改名 / Renamed photos
+# ============================================================
+
+def _path_id(path: str) -> str:
+    """
+    用来比较两个路径是否同一个文件的键：统一分隔符、大小写与 Unicode 组合形式。
+
+    A key for comparing paths: separators, case and Unicode form are normalized.
+    """
+    return unicodedata.normalize("NFC", os.path.normpath(path)).lower()
+
+
+def _rename_in_manifest(base_dir: str, targets: Dict[str, str]) -> None:
+    """
+    把整理清单里的文件名改成新名字，否则重置时找不到文件、搬不回来。
+
+    参数 / Parameters:
+        base_dir (str): 批次根目录 / Batch root.
+        targets (Dict[str, str]): 旧路径键 → 新绝对路径 / Old path id -> new path.
+
+    Update file names in the organize manifest, or a reset could not move them back.
+    """
+    path = os.path.join(base_dir, ".superpicky_manifest.json")
+    if not os.path.isfile(path):
+        return
+    with open(path, "r", encoding="utf-8") as f:
+        manifest = json.load(f)
+    changed = False
+    for entry in manifest.get("files") or []:
+        if not isinstance(entry, dict) or not entry.get("filename"):
+            continue
+        new = targets.get(_path_id(os.path.join(
+            base_dir, entry.get("folder") or "", entry["filename"])))
+        if new:
+            entry["filename"] = os.path.basename(new)
+            changed = True
+    if not changed:
+        return
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(manifest, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def rename_photos(report_db, base_dir: str,
+                  pairs: Iterable[Tuple[str, str]]) -> List[Dict[str, Any]]:
+    """
+    外部浏览器给照片改名之后，让选片结果跟着走：report.db 的主键与路径、纠错样本、
+    人工确认的鸟种锁、整理清单。文件此时已经改完名，这里只改记录。
+
+    记录按「库里登记的文件路径」认领，所以别的子文件夹里同名但没选过的照片不会
+    牵连到它；登记的路径已失效时才退回按文件名认。目标名已被另一张还在的照片
+    占用时（例如 A.JPG 改成 X.JPG 而 X.NEF 是另一张），这张报 ``name_taken`` 并保持
+    原记录，等着用它旧名字的照片也一起报失败；其余照常更新。
+
+    参数 / Parameters:
+        report_db: ReportDB 实例 / A ReportDB instance.
+        base_dir (str): 批次根目录 / Batch root.
+        pairs (Iterable[Tuple[str, str]]): 改过名的全部文件（含 JPG、XMP 等伴随文件）
+            的 (旧绝对路径, 新绝对路径) / Every renamed file, companions included.
+
+    返回 / Returns:
+        List[Dict[str, Any]]: 每条有记录的照片 ``{"file", "to", "error"}``
+            / One outcome per photo that has a record.
+
+    After an external browser renamed photos, move the culling results to the new
+    names: report.db keys and paths, corrections, confirmed species locks and the
+    organize manifest. Records are claimed by their stored path, so an unculled photo
+    of the same name in another folder never drags them along; the name is used only
+    when the stored path is dead. A target name held by another existing photo gives
+    ``name_taken`` for that photo (and for any photo waiting for its old name).
+    """
+    targets: Dict[str, str] = {}
+    by_stem: Dict[str, str] = {}
+    for old, new in pairs:
+        targets[_path_id(old)] = new
+        # 照片本体排在伴随文件前面，取第一个 / The photo itself comes before its companions
+        by_stem.setdefault(os.path.splitext(os.path.basename(old))[0].lower(), new)
+    new_ids = {_path_id(b) for b in targets.values()}
+    rows = report_db.get_all_photos()
+
+    moves: Dict[str, Tuple[str, Dict[str, Optional[str]]]] = {}
+    for row in rows:
+        key = row.get("filename") or ""
+        photo = resolve_photo_paths(row, base_dir)
+        main = photo.get("current_path") or photo.get("original_path")
+        new = next((targets[_path_id(p)] for p in (main, photo.get("temp_jpeg_path"))
+                    if p and _path_id(p) in targets), None)
+        if new is None and not (main and os.path.exists(main)) and key.lower() in by_stem:
+            new = by_stem[key.lower()]
+        if new is None:
+            continue
+        new_key, new_ext = os.path.splitext(os.path.basename(new))
+        paths: Dict[str, Optional[str]] = {}
+        for column in ("original_path", "current_path", "temp_jpeg_path"):
+            old = row.get(column)
+            if not old:
+                continue
+            hit = targets.get(_path_id(photo[column]))
+            if hit:
+                paths[column] = hit if os.path.isabs(old) else os.path.relpath(hit, base_dir)
+            elif column == "original_path":
+                # 整理前的位置：目录不变，只换名字 / Where it was before organizing
+                same = [os.path.splitext(b)[1] for a, b in targets.items()
+                        if os.path.basename(a) == _path_id(os.path.basename(old))]
+                ext = same[0] if same else (os.path.splitext(old)[1] or new_ext)
+                paths[column] = os.path.join(os.path.dirname(old), new_key + ext)
+        moves[key] = (new_key, paths)
+
+    # 目标名被占用的退出；它一退出，等它旧名字的也得退出，直到稳定
+    # Drop moves whose target is taken; that may block others in turn, so repeat
+    others = {(r.get("filename") or ""): r for r in rows}
+    failed: Dict[str, str] = {}
+    dead: List[str] = []
+    while True:
+        blocked = []
+        dead = []
+        for key, (new_key, _paths) in moves.items():
+            holder = others.get(new_key)
+            if new_key in moves or holder is None:
+                continue
+            photo = resolve_photo_paths(holder, base_dir)
+            path = photo.get("current_path") or photo.get("original_path")
+            # 占着名字的记录，文件早已不在（现在那个位置是改名过来的照片）→ 失效记录
+            # The holder's own file is gone (what is there now is a renamed photo)
+            if new_key not in failed and path and (
+                    _path_id(path) in new_ids or not os.path.exists(path)):
+                dead.append(new_key)
+            else:
+                blocked.append(key)
+        if not blocked:
+            break
+        for key in blocked:
+            failed[key] = "name_taken"
+            del moves[key]
+
+    if moves:
+        report_db.rename_photos([(k, n, p) for k, (n, p) in moves.items()], tuple(dead))
+
+    outcomes = [{"file": k, "to": n, "error": None} for k, (n, _p) in moves.items()]
+    outcomes += [{"file": k, "to": None, "error": e} for k, e in failed.items()]
+    from core.species_locks import rename_species_locks
+    try:
+        rename_species_locks(base_dir, {k: n for k, (n, _p) in moves.items()})
+        _rename_in_manifest(base_dir, targets)
+    except (OSError, ValueError) as e:
+        _default_log(f"[rename-photos] species locks / manifest not updated: {e}")
+        outcomes.append({"file": "", "to": None, "error": f"error:{e}"})
     return outcomes
 
 

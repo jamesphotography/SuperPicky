@@ -607,7 +607,19 @@ fn apply_plan(xml: &str, pl: &Plan) -> Result<String> {
             }
             Event::Empty(e) => {
                 let nested = contact.as_ref().is_some_and(|c| c.container == c.idx && depth == c.idx + 1);
-                if (key == Some(CONTACT) && !pl.add_contact.is_empty()) || (desc && nested) {
+                let empty_subject_list = subject_at.is_some_and(|s| depth == s + 1)
+                    && matches!(e.local_name().as_ref(), "Bag" | "Seq" | "Alt")
+                    && !pl.add_subject.is_empty();
+                if empty_subject_list {
+                    let rdf_prefix = prefix_of(&e);
+                    let tag_name = e.name().as_ref().to_string();
+                    write(&mut w, Event::Start(e.into_owned()))?;
+                    let li = qname(&rdf_prefix, "li");
+                    for k in &pl.add_subject {
+                        raw(&mut w, &format!("<{li}>{}</{li}>", esc(k)));
+                    }
+                    raw(&mut w, &format!("</{tag_name}>"));
+                } else if (key == Some(CONTACT) && !pl.add_contact.is_empty()) || (desc && nested) {
                     let (out, here) = filter_attrs(&r, &e, &pl.drop);
                     let prefix = contact.as_ref().map_or_else(|| prefix_of(&e), |c| c.prefix.clone());
                     if let Some(c) = &mut contact {
@@ -693,9 +705,11 @@ pub fn read_meta(xml: &str) -> Result<ReadMeta> {
     }
     let mut out = ReadMeta::default();
     let mut r = NsReader::from_str(xml);
-    let mut stack: Vec<(Option<Key>, String)> = Vec::new();
+    // Each stack frame holds: (tracked key, direct text buffer, collected rdf:li (xml:lang, text) pairs).
+    type MetaFrame = (Option<Key>, String, Vec<(Option<String>, String)>);
+    let mut stack: Vec<MetaFrame> = Vec::new();
     let mut in_subject = 0usize;
-    let mut li_buf: Option<String> = None;
+    let mut li_buf: Option<(Option<String>, String)> = None;
 
     let set_simple = |out: &mut ReadMeta, k: Key, val: &str| {
         let v = val.trim();
@@ -741,10 +755,18 @@ pub fn read_meta(xml: &str) -> Result<ReadMeta> {
                 if key == Some(SUBJECT) {
                     in_subject += 1;
                 }
-                if in_subject > 0 && is_rdf(ns, local.as_ref(), "li") {
-                    li_buf = Some(String::new());
+                if is_rdf(ns, local.as_ref(), "li") {
+                    let lang = e.attributes().flatten().find_map(|a| {
+                        let k = a.key.as_ref();
+                        if k == "xml:lang" || a.key.local_name().as_ref() == "lang" {
+                            a.normalized_value(XML10).ok().map(|v| v.trim().to_string())
+                        } else {
+                            None
+                        }
+                    });
+                    li_buf = Some((lang, String::new()));
                 }
-                stack.push((key, String::new()));
+                stack.push((key, String::new(), Vec::new()));
             }
             Event::Empty(e) => {
                 read_attrs(&r, &e, &mut out);
@@ -756,20 +778,48 @@ pub fn read_meta(xml: &str) -> Result<ReadMeta> {
                 _ => text.push_str(unescape_entity(&g.into_inner())),
             },
             Event::End(e) => {
-                let (key, buf) = stack.pop().ok_or_else(|| Error::Xml("unbalanced end tag".into()))?;
+                let (key, buf, items) =
+                    stack.pop().ok_or_else(|| Error::Xml("unbalanced end tag".into()))?;
                 if let Some(k) = key {
                     if k == SUBJECT {
                         in_subject -= 1;
+                    } else if !items.is_empty() {
+                        // For rdf:Alt localized fields, prefer xml:lang="x-default",
+                        // otherwise pick the first non-empty rdf:li (never concatenate).
+                        let chosen = if matches!(k, TITLE | DESCRIPTION | RIGHTS | USAGE_TERMS) {
+                            items
+                                .iter()
+                                .find(|(lang, txt)| {
+                                    !txt.is_empty()
+                                        && lang
+                                            .as_deref()
+                                            .is_some_and(|l| l.eq_ignore_ascii_case("x-default"))
+                                })
+                                .or_else(|| items.iter().find(|(_, txt)| !txt.is_empty()))
+                                .map(|(_, txt)| txt.as_str())
+                        } else {
+                            items.iter().find(|(_, txt)| !txt.is_empty()).map(|(_, txt)| txt.as_str())
+                        };
+                        if let Some(val) = chosen {
+                            set_simple(&mut out, k, val);
+                        }
                     } else {
                         set_simple(&mut out, k, &buf);
                     }
                 }
                 if is_rdf(ns, e.local_name().as_ref(), "li")
-                    && let Some(item) = li_buf.take()
+                    && let Some((lang, item)) = li_buf.take()
                 {
                     let trimmed = item.trim();
-                    if !trimmed.is_empty() && !out.keywords.iter().any(|x| x == trimmed) {
-                        out.keywords.push(trimmed.to_string());
+                    if in_subject > 0 {
+                        if !trimmed.is_empty() && !out.keywords.iter().any(|x| x == trimmed) {
+                            out.keywords.push(trimmed.to_string());
+                        }
+                    } else if !trimmed.is_empty()
+                        && let Some((_, _, parent_items)) =
+                            stack.iter_mut().rev().find(|(k, _, _)| k.is_some())
+                    {
+                        parent_items.push((lang, trimmed.to_string()));
                     }
                 }
             }
@@ -777,12 +827,13 @@ pub fn read_meta(xml: &str) -> Result<ReadMeta> {
             _ => {}
         }
         if !text.is_empty() {
-            if let Some(buf) = &mut li_buf {
+            if let Some((_, buf)) = &mut li_buf {
                 buf.push_str(&text);
-            }
-            for (k, buf) in &mut stack {
-                if k.is_some() && *k != Some(SUBJECT) {
-                    buf.push_str(&text);
+            } else {
+                for (k, buf, _) in &mut stack {
+                    if k.is_some() && *k != Some(SUBJECT) {
+                        buf.push_str(&text);
+                    }
                 }
             }
         }
@@ -1375,5 +1426,135 @@ mod tests {
         assert_eq!(m2.keywords, vec!["鸟类"]);
         assert!(!m2.has_gps);
         assert_eq!(crate::read(&xml2).rating, Some(4));
+    }
+
+    #[test]
+    fn xml_special_chars_in_attributes_round_trip() {
+        // Test &, ", < and Chinese text in Label, Location, City, State, Country, Credit,
+        // WebStatement, and Contact attributes (both fresh and existing attribute-form contact).
+        let base = crate::merge(
+            None,
+            &crate::Update {
+                rating: Some(5),
+                label: Some("Red & \"Blue\" <绿>".into()),
+                pick: 1,
+                orientation: None,
+            },
+        )
+        .unwrap();
+        // Merge into existing packet so rewrite_description's push_attribute path is also exercised.
+        let merged_label = crate::merge(
+            Some(&base),
+            &crate::Update {
+                rating: Some(5),
+                label: Some("A&B \"C\" <鸟>".into()),
+                pick: 1,
+                orientation: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(crate::read(&merged_label).label.as_deref(), Some("A&B \"C\" <鸟>"));
+
+        let meta = MetaUpdate {
+            credit: Some("James & Co. \"Studio\" <摄>".into()),
+            web_statement: Some("https://example.com/license?a=1&b=\"2\"&c=<3>".into()),
+            contact: ContactInfo {
+                email: Some("bird&\"test\"<1>@example.com".into()),
+                url: Some("https://example.com/?x=1&y=2".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let p = PlaceUpdate {
+            lat: -33.8688,
+            lon: 151.2093,
+            alt: None,
+            location: Some("Park & \"Reserve\" <湿地>".into()),
+            city: Some("Sydney & <港>".into()),
+            state: Some("NSW \"East\"".into()),
+            country: Some("AU & <澳>".into()),
+            country_code: Some("AU".into()),
+        };
+        let out = merge_meta(Some(&merged_label), Some(&meta), Some(&p)).unwrap();
+        let read_back = read_meta(&out).unwrap();
+        assert_eq!(read_back.credit.as_deref(), Some("James & Co. \"Studio\" <摄>"));
+        assert!(out.contains("https://example.com/license?a=1&amp;b=&quot;2&quot;&amp;c=&lt;3&gt;"));
+        assert_eq!(read_back.location.as_deref(), Some("Park & \"Reserve\" <湿地>"));
+        assert_eq!(read_back.city.as_deref(), Some("Sydney & <港>"));
+        assert_eq!(read_back.state.as_deref(), Some("NSW \"East\""));
+        assert_eq!(read_back.country.as_deref(), Some("AU & <澳>"));
+
+        // Also test add_contact_attrs (existing attribute-form CreatorContactInfo)
+        let attr_contact_xml = wrap(
+            r#"<rdf:Description rdf:about="" xmlns:Iptc4xmpCore="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/">
+  <Iptc4xmpCore:CreatorContactInfo Iptc4xmpCore:CiAdrCity="Melbourne"/>
+</rdf:Description>"#,
+        );
+        let out2 = merge_meta(Some(&attr_contact_xml), Some(&meta), None).unwrap();
+        // Verify valid XML by parsing it with quick_xml / read_meta without error.
+        let _ = read_meta(&out2).unwrap();
+        assert!(out2.contains("bird&amp;&quot;test&quot;&lt;1&gt;@example.com"));
+    }
+
+    #[test]
+    fn read_meta_prefers_x_default_in_multilang_rdf_alt_without_concatenation() {
+        let xml = wrap(
+            r#"<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <dc:title>
+    <rdf:Alt>
+      <rdf:li xml:lang="zh-CN">紫冠细尾鹩莺</rdf:li>
+      <rdf:li xml:lang="x-default">Purple-crowned Fairywren</rdf:li>
+    </rdf:Alt>
+  </dc:title>
+  <dc:description>
+    <rdf:Alt>
+      <rdf:li xml:lang="en-US">First language</rdf:li>
+      <rdf:li xml:lang="zh-CN">第二语言</rdf:li>
+    </rdf:Alt>
+  </dc:description>
+  <dc:rights>
+    <rdf:Alt>
+      <rdf:li xml:lang="x-default">© 2026 James</rdf:li>
+      <rdf:li xml:lang="zh-CN">© 2026 詹姆斯</rdf:li>
+    </rdf:Alt>
+  </dc:rights>
+</rdf:Description>"#,
+        );
+        let m = read_meta(&xml).unwrap();
+        assert_eq!(m.title.as_deref(), Some("Purple-crowned Fairywren"));
+        assert_eq!(m.description.as_deref(), Some("First language"));
+        assert_eq!(m.rights.as_deref(), Some("© 2026 James"));
+
+        // Editing title and reading back should remain clean and un-concatenated.
+        let patched = apply_editor_patch(
+            Some(&xml),
+            &EditorPatch {
+                title: Some("Updated Title".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let m2 = read_meta(&patched).unwrap();
+        assert_eq!(m2.title.as_deref(), Some("Updated Title"));
+        assert_eq!(m2.description.as_deref(), Some("First language"));
+    }
+
+    #[test]
+    fn self_closing_rdf_bag_expands_when_appending_keywords() {
+        let xml = wrap(
+            r#"<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <dc:subject><rdf:Bag/></dc:subject>
+</rdf:Description>"#,
+        );
+        let out = apply_editor_patch(
+            Some(&xml),
+            &EditorPatch {
+                keywords: Some(KeywordsPatch::Append(vec!["翠鸟".into(), "Kingfisher".into()])),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let m = read_meta(&out).unwrap();
+        assert_eq!(m.keywords, vec!["翠鸟", "Kingfisher"]);
     }
 }

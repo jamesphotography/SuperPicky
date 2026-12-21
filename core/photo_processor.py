@@ -515,8 +515,22 @@ class PhotoProcessor:
         except Exception:
             return False
 
+    def _is_cancelled(self) -> bool:
+        """
+        检查处理任务是否已请求取消（纯布尔查询，不抛出异常）。
+
+        返回:
+        bool: 若已收到取消请求返回 True，否则返回 False。
+
+        Check whether processing cancellation has been requested without raising.
+
+        Return:
+        bool: True if cancellation was requested, False otherwise.
+        """
+        return self._should_stop()
+
     def _check_cancelled(self) -> None:
-        if self._should_stop():
+        if self._is_cancelled():
             raise ProcessingCancelled("Processing cancelled")
     
     def _perf_add_stage(self, stage: str, ms: float):

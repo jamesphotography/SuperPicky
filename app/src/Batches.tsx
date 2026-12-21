@@ -13,6 +13,7 @@ import {
   type WriteReport,
 } from "./api";
 import { DIALOG_WIDTH } from "./FileOpsDialogs";
+import { assertPhotosFree } from "./photoLocks";
 import { formatBytes, refreshBatches } from "./sendto";
 import { Button, ErrorBanner, IconButton, ICON } from "./ui";
 
@@ -208,6 +209,7 @@ function WriteBackView({
     setBusy(true);
     setPlanError(null);
     try {
+      if (effectiveSource) assertPhotosFree([effectiveSource]);
       const res = await batchWriteBack(batch.path, sourceOverride, [...overwrite]);
       setReport(res);
       if (res.written.length > 0 && effectiveSource) {

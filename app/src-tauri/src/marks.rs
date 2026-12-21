@@ -146,6 +146,31 @@ impl Store {
         f()
     }
 
+    /// 改名期间一直持有写锁，成功后在放锁前把路径表换成新名字：排在后面的星级写入
+    /// 会落到新文件名上，不会丢，也不会在旧名字下留下孤儿 `.xmp`。`rename` 返回实际改掉的
+    /// `(旧, 新)`；失败时路径表不变。
+    ///
+    /// Holds the write lock for the whole rename and moves the path table to the new names
+    /// before releasing it, so a star written right after lands on the renamed file instead
+    /// of being lost or leaving an orphan `.xmp` under the old name. `rename` returns the
+    /// `(old, new)` pairs it applied; on failure the table is untouched.
+    pub fn rename_files<E>(
+        &self,
+        rename: impl FnOnce() -> Result<Vec<(PathBuf, PathBuf)>, E>,
+    ) -> Result<Vec<(PathBuf, PathBuf)>, E> {
+        let _w = self.write.lock().unwrap();
+        let done = rename()?;
+        let moved: std::collections::HashMap<&Path, &PathBuf> = done.iter().map(|(a, b)| (a.as_path(), b)).collect();
+        if let Some(f) = self.folder.lock().unwrap().as_mut() {
+            for slot in f.paths.iter_mut().chain(f.xmp.iter_mut().flatten()) {
+                if let Some(&new) = moved.get(slot.as_path()) {
+                    *slot = new.clone();
+                }
+            }
+        }
+        Ok(done)
+    }
+
     /// Updates cached sidecar path and file stamp after an external XMP write.
     pub fn record_xmp_write(&self, generation: u64, index: usize, sidecar: Option<PathBuf>, stamp_path: &Path) {
         let new_stamp = file_stamp(stamp_path);
@@ -323,6 +348,8 @@ impl Store {
 
     /// Rotates one entry by `delta_cw` (+1 = 90° CW, -1 = 90° CCW), persisting `tiff:Orientation` in XMP.
     pub fn rotate(&self, generation: u64, index: usize, delta_cw: i8) -> Result<u16, String> {
+        // Locked before the path is read: a rename in progress is about to change it.
+        let _w = self.write.lock().unwrap();
         let (path, xmp, cur_override) = {
             let f = self.folder.lock().unwrap();
             let f = f.as_ref().filter(|f| f.generation == generation).ok_or("folder changed")?;
@@ -335,7 +362,6 @@ impl Store {
         if crate::scanner::is_video_path(&path) {
             return Ok(1);
         }
-        let _w = self.write.lock().unwrap();
         let existing_marks = read_marks(&path, xmp.as_deref()).unwrap_or_default();
         let base_ori = cur_override
             .or(existing_marks.orientation)
@@ -384,6 +410,8 @@ impl Store {
     }
 
     pub fn save(&self, generation: u64, index: usize, mark: &Mark) -> Result<(), String> {
+        // Locked before the path is read: a rename in progress is about to change it.
+        let _w = self.write.lock().unwrap();
         let (path, xmp) = {
             let f = self.folder.lock().unwrap();
             let f = f.as_ref().filter(|f| f.generation == generation).ok_or("folder changed")?;
@@ -397,7 +425,6 @@ impl Store {
         if !path.exists() {
             return Err(format!("{}: file is no longer there (moved or deleted); reload the folder", path.display()));
         }
-        let _w = self.write.lock().unwrap();
         let err = |e: std::io::Error| format!("{}: {e}", path.display());
         if is_jpeg(&path) {
             save_embedded(&path, mark).map_err(err)?;
@@ -554,6 +581,43 @@ mod tests {
 
     fn mark(rating: u8, flag: Option<&str>, label: Option<&str>) -> Mark {
         Mark { rating, flag: flag.map(String::from), label: label.map(String::from), no_rating: false }
+    }
+
+    /// A star set while the photo is being renamed ends up on the renamed file.
+    #[test]
+    fn a_rating_saved_during_a_rename_follows_the_new_name() {
+        let dir = std::env::temp_dir().join(format!("bv-rename-mark-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (old, new) = (dir.join("A.NEF"), dir.join("T.NEF"));
+        fs::write(&old, b"raw").unwrap();
+        let store = Store::default();
+        store.set_folder(1, vec![old.clone()], vec![None]);
+        std::thread::scope(|sc| {
+            store
+                .rename_files(|| -> std::io::Result<_> {
+                    // The save starts while the rename is under way, and has to wait for it.
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let store = &store;
+                    sc.spawn(move || {
+                        tx.send(()).unwrap();
+                        store.save(1, 0, &mark(4, None, None)).unwrap();
+                    });
+                    rx.recv().unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    fs::rename(&old, &new)?;
+                    Ok(vec![(old.clone(), new.clone())])
+                })
+                .unwrap();
+        });
+        assert!(!dir.join("A.xmp").exists());
+        assert_eq!(bv_xmp::read(&fs::read_to_string(dir.join("T.xmp")).unwrap()).rating, Some(4));
+
+        // A failed rename leaves the table alone.
+        assert!(store.rename_files(|| Err::<Vec<_>, _>("no")).is_err());
+        store.save(1, 0, &mark(2, None, None)).unwrap();
+        assert_eq!(bv_xmp::read(&fs::read_to_string(dir.join("T.xmp")).unwrap()).rating, Some(2));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// SuperPicky with "write rating" off leaves sidecars without `xmp:Rating`:

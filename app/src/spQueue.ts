@@ -15,8 +15,8 @@ import type { SuperPickyRunOutcome, SuperPickyRunOptions } from "./api";
 export type SpPlatform = "windows" | "mac" | "linux";
 /** 文件夹状态：新 / 有断点可续跑 / 已选过。Folder state: fresh / resumable checkpoint / already processed. */
 export type SpFolderState = "fresh" | "resume" | "processed";
-/** 文件夹动作：正常处理 / 续跑 / 重置后重选 / 跳过。Folder action: process / resume / reprocess / skip. */
-export type SpFolderAction = "process" | "resume" | "reprocess" | "skip";
+/** 文件夹动作：正常处理 / 续跑 / 只补跑新照片 / 重置后重选 / 跳过。Folder action: process / resume / only new photos / reset and reprocess / skip. */
+export type SpFolderAction = "process" | "resume" | "incremental" | "reprocess" | "skip";
 /** 队列中单个文件夹的最终结果。Final result of one folder in the queue. */
 export type SpFolderResult = "done" | "skipped" | "failed" | "stopped" | "not_started";
 /** 加入文件夹被拒的原因：重复或与已有文件夹重叠。Why a folder was rejected: duplicate or overlapping an existing one. */
@@ -168,27 +168,95 @@ export function folderState(s: { hasReportDb: boolean; hasCheckpoint: boolean })
 }
 
 /**
- * 状态加「已选过的也重新处理」开关决定动作：续跑；已选过默认跳过、勾选后重置重选；新文件夹正常处理。
+ * 状态加「已选过的也重新处理」开关决定动作：续跑；已选过的有新照片就只补跑新照片、
+ * 没有就跳过，勾选后重置重选；新文件夹正常处理。
  *
- * Map state plus the reprocess-all switch to an action: resume; processed
- * skips by default and reprocesses when ticked; fresh always processes.
+ * Map state plus the reprocess-all switch to an action: resume; processed culls
+ * only its new photos (skips when there are none) and reprocesses when ticked;
+ * fresh always processes.
  *
  * @param state - 文件夹状态 / Folder state.
  * @param reprocessAll - 是否对已选过的也重新处理 / Whether to reprocess already-processed folders.
+ * @param newPhotos - 已选过的文件夹里还没选过的照片数 / Photos of a processed folder not culled yet.
  * @returns 动作 / The action.
  */
-export function folderAction(state: SpFolderState, reprocessAll: boolean): SpFolderAction {
+export function folderAction(state: SpFolderState, reprocessAll: boolean, newPhotos = 0): SpFolderAction {
   if (state === "resume") return "resume";
-  if (state === "processed") return reprocessAll ? "reprocess" : "skip";
+  if (state === "processed") {
+    if (reprocessAll) return "reprocess";
+    return newPhotos > 0 ? "incremental" : "skip";
+  }
   return "process";
+}
+
+/** 点「开始」时列表里的一个文件夹。One listed folder at the moment Start is pressed. */
+export interface SpStartEntry {
+  dir: string;
+  /** 有可续跑的断点。Has a checkpoint to continue from. */
+  resumable: boolean;
+  /** 已有结果：已选 / 未选 / 手动改过星级的张数。Existing results: culled / not culled / manually rated. */
+  processed: { existing: number; new: number; manual?: number } | null;
+  /** 顶层照片总数。Photos at the folder's top level. */
+  total: number;
+  /** 用户选了「全部重选」。The user chose a full rerun. */
+  rerun: boolean;
+}
+
+/** 重选会清掉的内容，开始前必须给用户确认。What a full rerun clears; must be confirmed first. */
+export interface SpRerunConfirm {
+  folders: number;
+  photos: number;
+  manual: number;
+}
+
+/**
+ * 决定点「开始」后每个文件夹做什么。只有「全部重选」会清掉已有结果，这时返回 confirm，
+ * 调用方必须先让用户确认；补跑新照片、续跑、新文件夹都不需要。全部文件夹都已选完、
+ * 没有任何事可做时，改为提议全部重选（同样要确认）。
+ *
+ * Decide what Start does with each folder. Only a full rerun clears existing results;
+ * `confirm` is then set and the caller must ask first. Culling new photos, resuming and
+ * fresh folders never need it. When every folder is already done, a full rerun of all
+ * of them is offered instead (also confirmed).
+ *
+ * @param entries - 列表里可以开始的文件夹 / The startable folders.
+ * @returns 队列项与需要确认的内容（不需要时为 null）/ Queue items, and what to confirm or null.
+ */
+export function planStart(entries: SpStartEntry[]): { items: SpQueueItem[]; confirm: SpRerunConfirm | null } {
+  let actions = entries.map((e) =>
+    // A checkpoint resumes unless the user chose to start over.
+    e.resumable && e.rerun
+      ? ("reprocess" as const)
+      : folderAction(
+          folderState({ hasReportDb: e.processed !== null, hasCheckpoint: e.resumable }),
+          e.rerun,
+          e.processed?.new ?? 0,
+        ),
+  );
+  if (actions.every((a) => a === "skip")) actions = actions.map(() => "reprocess");
+  const items = entries.map((e, i): SpQueueItem => {
+    const action = actions[i];
+    const photos = action === "skip" ? 0 : action === "incremental" ? (e.processed?.new ?? 0) : e.total;
+    return { dir: e.dir, action, photos };
+  });
+  const cleared = entries.filter((_, i) => actions[i] === "reprocess");
+  const confirm =
+    cleared.length === 0
+      ? null
+      : {
+          folders: cleared.length,
+          photos: cleared.reduce((n, e) => n + e.total, 0),
+          manual: cleared.reduce((n, e) => n + (e.processed?.manual ?? 0), 0),
+        };
+  return { items, confirm };
 }
 
 /**
  * 动作转成传给引擎的运行选项：skip 不调用引擎返回 null；
- * 其余在共用选项（整理 / 识鸟 / 飞版）基础上设 resume 或 resetFirst。
+ * 其余在共用选项（整理 / 识鸟 / 飞版）基础上设 resume、incremental 或 resetFirst。
  *
  * Turn an action into engine run options: skip returns null (never starts);
- * the others merge the shared options with resume or resetFirst.
+ * the others merge the shared options with resume, incremental or resetFirst.
  *
  * @param action - 文件夹动作 / Folder action.
  * @param shared - 共用选项 / Options shared by all folders.
@@ -200,6 +268,8 @@ export function runOptionsFor(action: SpFolderAction, shared: SpSharedOptions): 
       return null;
     case "resume":
       return { ...shared, resume: true };
+    case "incremental":
+      return { ...shared, resume: false, incremental: true };
     case "reprocess":
       return { ...shared, resume: false, resetFirst: true };
     case "process":
