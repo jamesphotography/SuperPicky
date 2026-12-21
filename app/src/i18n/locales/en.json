@@ -1845,6 +1845,7 @@
     "creditsTitle": "Open-Source Models, Data & Credits",
     "ackBirdTrace": "Bird species identification model · CC BY-NC 4.0",
     "ackAviList": "The Global Avian Checklist (AviList Core Team, 2025) · CC BY 4.0",
-    "techStack": "Built with Rust + Tauri + React · ONNX Runtime · ExifTool · FFmpeg"
+    "techStack": "Built with Rust + Tauri + React · ONNX Runtime · ExifTool · FFmpeg",
+    "roleModelTraining": "Model Training"
   }
 }

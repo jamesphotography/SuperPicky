@@ -1805,6 +1805,7 @@
     "creditsTitle": "開源模型、資料與技術致謝",
     "ackBirdTrace": "鳥類物種辨識模型 · CC BY-NC 4.0",
     "ackAviList": "全球鳥類分類名錄（AviList Core Team, 2025）· CC BY 4.0",
-    "techStack": "核心技術棧：Rust + Tauri + React · ONNX Runtime · ExifTool · FFmpeg"
+    "techStack": "核心技術棧：Rust + Tauri + React · ONNX Runtime · ExifTool · FFmpeg",
+    "roleModelTraining": "模型訓練"
   }
 }

@@ -26,13 +26,18 @@ const CREATOR: Contributor = {
 };
 
 const CONTRIBUTORS: readonly Contributor[] = [
+  {
+    name: "Jordan Yu",
+    handle: "@triple333sR9",
+    url: "https://github.com/triple333sR9",
+    roleKey: "about.roleModelTraining",
+  },
   { name: "yblpoi", handle: "@yblpoi", url: "https://github.com/yblpoi" },
   { name: "Oscar Chen", handle: "@OscarKing888", url: "https://github.com/OscarKing888" },
   { name: "Leon", handle: "@xxxxxdfg", url: "https://github.com/xxxxxdfg" },
   { name: "thp2024", handle: "@thp2024", url: "https://github.com/thp2024" },
   { name: "orientaldollarbird", handle: "@orientaldollarbird", url: "https://github.com/orientaldollarbird" },
   { name: "Jianwen Chen (JCChan)", handle: "@jcchan23", url: "https://github.com/jcchan23" },
-  { name: "Jordan Yu" },
   { name: "Arunav Sanyal", handle: "@Khalian", url: "https://github.com/Khalian" },
   { name: "Christian Emilsson", handle: "@ChristianEmilsson", url: "https://github.com/ChristianEmilsson" },
   { name: "Bensonson", handle: "@Bensonson", url: "https://github.com/Bensonson" },
@@ -157,8 +162,15 @@ export function AboutSettingsPage({ onCheckUpdates }: { onCheckUpdates?: () => v
           {CONTRIBUTORS.map((c) => {
             const inner = (
               <>
-                <div className="flex min-w-0 flex-col">
-                  <span className="truncate text-xs font-medium text-text-primary">{c.name}</span>
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-xs font-medium text-text-primary">{c.name}</span>
+                    {c.roleKey && (
+                      <span className="shrink-0 rounded-sm bg-accent/15 px-1.5 py-0.5 text-2xs font-medium text-accent">
+                        {t(c.roleKey)}
+                      </span>
+                    )}
+                  </div>
                   {c.handle && (
                     <span className="truncate text-2xs text-text-tertiary">{c.handle}</span>
                   )}
