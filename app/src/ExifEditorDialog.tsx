@@ -13,6 +13,7 @@ import {
   type SpeciesRefInfo,
   type SuperPickyRecord,
 } from "./api";
+import { useCustomTags } from "./customTags";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { ExifInspectorTab } from "./ExifInspectorTab";
 import { PlaceEditor, hasCoords, type PlaceDraft } from "./metadata/PlaceEditor";
@@ -101,6 +102,7 @@ export function ExifEditorDialog({
   const [descDirty, setDescDirty] = useState(false);
 
   // Keywords
+  const customTags = useCustomTags();
   const [kwMode, setKwMode] = useState<KeywordEditMode>("append");
   const [kwInput, setKwInput] = useState("");
   const [kwDirty, setKwDirty] = useState(false);
@@ -542,6 +544,24 @@ export function ExifEditorDialog({
                               </button>
                             );
                           })}
+                        </div>
+                      )}
+                      {customTags.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <span className="text-xs text-text-tertiary mr-1">
+                            {t("spSpecies.customTagCloud")}:
+                          </span>
+                          {customTags.slice(0, 20).map((tag) => (
+                            <button
+                              key={tag.label}
+                              type="button"
+                              onClick={() => handleClickExistingKeyword(tag.label)}
+                              title={t("exifEditor.clickKeywordHint")}
+                              className="rounded-full border border-accent/35 bg-accent/5 px-2.5 py-0.5 text-xs text-text-primary transition-colors hover:border-accent hover:bg-accent/15"
+                            >
+                              {tag.label}
+                            </button>
+                          ))}
                         </div>
                       )}
                     </div>

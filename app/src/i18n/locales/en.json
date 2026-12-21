@@ -1523,7 +1523,7 @@
     "title_one": "Change species ({{count}} photo)",
     "title_other": "Change species ({{count}} photos)",
     "current": "Current species",
-    "searchPlaceholder": "Search species: English / Chinese / scientific name",
+    "searchPlaceholder": "Search bird species, or type any custom tag (e.g. Red Fox)…",
     "reidentify": "Re-identify",
     "confirm": "Confirm",
     "confirmHint": "Set as final species for this photo & its burst (kept on reset)",
@@ -1538,7 +1538,11 @@
     "unsupported": "The built-in culling engine does not match this version and cannot change species. Please reinstall SuperPicky.",
     "failed_one": "{{count}} photo could not be changed: {{detail}}",
     "failed_other": "{{count}} photos could not be changed: {{detail}}",
-    "folderChanged": "The folder changed; open Change species again."
+    "folderChanged": "The folder changed; open Change species again.",
+    "customTagCloud": "Frequent Custom Tags",
+    "useCustomTag": "Use custom tag: \"{{name}}\"",
+    "customTagBadge": "Custom",
+    "removeCustomTag": "Remove tag {{name}}"
   },
   "settingsWindow": {
     "general": "General",

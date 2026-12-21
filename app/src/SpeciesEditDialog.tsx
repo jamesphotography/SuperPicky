@@ -8,12 +8,13 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Pencil, ScanSearch } from "lucide-react";
+import { Pencil, Plus, ScanSearch, Tag, X } from "lucide-react";
 import clsx from "clsx";
 import type { SpeciesRefInfo } from "./api";
+import { recordCustomTag, removeCustomTag, useCustomTags } from "./customTags";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { speciesLabel, type ReidOutcome, type SpeciesCandidate, type SpeciesName } from "./spWriteback";
-import { Button, ErrorBanner } from "./ui";
+import { Button, ErrorBanner, ICON } from "./ui";
 
 interface Props {
   /** Photos the change applies to. */
@@ -32,6 +33,8 @@ interface Choice extends SpeciesName {
   /** Shown in the list and the apply button. */
   label: string;
   confidence?: number | null;
+  /** True when entered as a free-text custom (e.g. non-bird) tag rather than from the avian checklist. */
+  isCustom?: boolean;
 }
 
 export function SpeciesEditDialog({ count, current, onSearch, onReidentify, onApply, onClose }: Props) {
@@ -45,8 +48,13 @@ export function SpeciesEditDialog({ count, current, onSearch, onReidentify, onAp
   const [whole, setWhole] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const customTags = useCustomTags();
   const searchSeq = useRef(0);
   const currentLabel = speciesLabel(lang, current.cn, current.en);
+  const trimmedQuery = query.trim();
+  const customChoice: Choice | null = trimmedQuery
+    ? { cn: trimmedQuery, en: trimmedQuery, latin: "", label: trimmedQuery, isCustom: true }
+    : null;
 
   useEffect(() => {
     const q = query.trim();
@@ -101,6 +109,9 @@ export function SpeciesEditDialog({ count, current, onSearch, onReidentify, onAp
     setError(null);
     try {
       await onApply({ cn: chosen.cn, en: chosen.en, latin: chosen.latin }, whole);
+      if (chosen.isCustom) {
+        recordCustomTag(chosen.label);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setBusy(false);
@@ -148,6 +159,60 @@ export function SpeciesEditDialog({ count, current, onSearch, onReidentify, onAp
             </Button>
           )}
         </div>
+        {customTags.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <span className="flex items-center gap-1 text-2xs font-semibold tracking-wider text-text-tertiary uppercase">
+              <Tag size={ICON.xs} />
+              {t("spSpecies.customTagCloud")}
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {customTags.map((tag) => {
+                const selected = Boolean(
+                  chosen?.isCustom && chosen.label.toLowerCase() === tag.label.toLowerCase(),
+                );
+                return (
+                  <span
+                    key={tag.label}
+                    className={clsx(
+                      "group inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors",
+                      selected
+                        ? "border-accent bg-accent/20 text-text-primary"
+                        : "border-border-color bg-bg-primary/60 text-text-secondary hover:border-accent/60 hover:text-text-primary",
+                    )}
+                  >
+                    <button
+                      type="button"
+                      className="cursor-pointer"
+                      onClick={() =>
+                        setChosen({
+                          cn: tag.label,
+                          en: tag.label,
+                          latin: "",
+                          label: tag.label,
+                          isCustom: true,
+                        })
+                      }
+                    >
+                      {tag.label}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t("spSpecies.removeCustomTag", { name: tag.label })}
+                      title={t("spSpecies.removeCustomTag", { name: tag.label })}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        removeCustomTag(tag.label);
+                      }}
+                      className="rounded-full p-0.5 text-text-tertiary opacity-60 hover:bg-surface hover:text-text-primary hover:opacity-100"
+                    >
+                      <X size={ICON.xs} />
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
         {candidates && (
           <div className="flex flex-col gap-1">
             <span className="text-2xs font-semibold tracking-wider text-text-tertiary uppercase">
@@ -160,9 +225,33 @@ export function SpeciesEditDialog({ count, current, onSearch, onReidentify, onAp
             )}
           </div>
         )}
-        {results.length > 0 && (
+        {(results.length > 0 || customChoice) && (
           <ul className="m-0 max-h-56 list-none overflow-y-auto rounded-md border border-border-color bg-bg-primary/60 p-1">
             {results.map((c, i) => row(c, `r${i}`))}
+            {customChoice && (
+              <li className={results.length > 0 ? "mt-1 border-t border-border-color/60 pt-1" : undefined}>
+                <button
+                  type="button"
+                  className={clsx(
+                    "flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-bg-tertiary",
+                    chosen?.isCustom &&
+                      chosen.label.toLowerCase() === customChoice.label.toLowerCase() &&
+                      "bg-accent/20 text-text-primary",
+                  )}
+                  onClick={() => setChosen(customChoice)}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <Plus size={ICON.xs} className="shrink-0 text-accent" />
+                    <span className="truncate">
+                      {t("spSpecies.useCustomTag", { name: customChoice.label })}
+                    </span>
+                  </span>
+                  <span className="shrink-0 rounded-sm bg-surface px-1.5 py-0.5 text-2xs text-text-tertiary">
+                    {t("spSpecies.customTagBadge")}
+                  </span>
+                </button>
+              </li>
+            )}
           </ul>
         )}
         <label className={clsx("flex items-center gap-2", !currentLabel && "opacity-50")}>

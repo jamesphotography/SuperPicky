@@ -1484,7 +1484,7 @@
     "edit": "改鸟种…",
     "title_other": "改鸟种（{{count}} 张）",
     "current": "当前鸟种",
-    "searchPlaceholder": "搜索鸟种：中文 / 英文 / 学名",
+    "searchPlaceholder": "搜索鸟名，或直接输入自定义标签（如赤狐、松鼠）…",
     "reidentify": "重新识别",
     "confirm": "确认",
     "confirmHint": "设为当前照片及同连拍组的最终鸟种（重置时保留）",
@@ -1498,7 +1498,11 @@
     "applying": "正在写回…",
     "unsupported": "内置选片引擎版本不匹配，不支持改鸟种。请重新安装 SuperPicky。",
     "failed_other": "{{count}} 张照片没能改鸟种：{{detail}}",
-    "folderChanged": "文件夹已切换，请重新打开改鸟种。"
+    "folderChanged": "文件夹已切换，请重新打开改鸟种。",
+    "customTagCloud": "常用自定义标签",
+    "useCustomTag": "使用自定义标签：「{{name}}」",
+    "customTagBadge": "自定义",
+    "removeCustomTag": "移除常用标签 {{name}}"
   },
   "settingsWindow": {
     "general": "通用",
