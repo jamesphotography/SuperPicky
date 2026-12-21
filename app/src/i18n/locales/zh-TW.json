@@ -128,6 +128,7 @@
     "unflagged": "只看未標記",
     "unflaggedShort": "未標記",
     "clear": "清除",
+    "more": "進階篩選",
     "empty": "沒有符合篩選條件的照片",
     "media": {
       "all": "全部",
@@ -153,6 +154,7 @@
   },
   "info": {
     "none": "未選取照片",
+    "histogram": "直方圖",
     "inFolder": "目前資料夾",
     "rating": "星級",
     "stars_other": "{{count}} 星",
@@ -437,7 +439,9 @@
     "burst": "連拍組",
     "exposure": "曝光",
     "candidatePrefix": "疑似",
-    "sectionTitle": "選片結果"
+    "sectionTitle": "選片結果",
+    "focusLabel": "對焦狀態",
+    "birdLabel": "畫面主體"
   },
   "spRun": {
     "gridBtn": "選片",

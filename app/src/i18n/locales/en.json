@@ -131,6 +131,7 @@
     "unflagged": "Unflagged only",
     "unflaggedShort": "Unflagged",
     "clear": "Clear",
+    "more": "More filters",
     "empty": "No photos match the filter",
     "media": {
       "all": "All",
@@ -161,6 +162,7 @@
   },
   "info": {
     "none": "No photo selected",
+    "histogram": "Histogram",
     "inFolder": "This folder",
     "rating": "Rating",
     "stars_one": "{{count}} star",
@@ -456,7 +458,9 @@
     "burst": "Burst",
     "exposure": "Exposure",
     "candidatePrefix": "Maybe",
-    "sectionTitle": "Culling"
+    "sectionTitle": "Culling",
+    "focusLabel": "Focus",
+    "birdLabel": "Subject"
   },
   "spRun": {
     "gridBtn": "Cull",

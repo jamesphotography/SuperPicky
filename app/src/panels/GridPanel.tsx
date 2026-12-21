@@ -13,8 +13,8 @@ import {
   LayoutGrid,
   Minus,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
-  WandSparkles,
   X,
 } from "lucide-react";
 import clsx from "clsx";
@@ -27,7 +27,7 @@ import { LABELS, type Label } from "../marks";
 import type { MediaFilter } from "../mediaFilter";
 import { useSettings } from "../settings";
 import type { SortOrder } from "../sortOrder";
-import { Slider, ICON } from "../ui";
+import { Popover, Slider, ICON } from "../ui";
 
 export type FlagFilter = "all" | "pick" | "unflagged" | "reject";
 export type SpFocusFilter = "all" | "BEST" | "GOOD" | "BAD";
@@ -261,6 +261,17 @@ export function GridPanel(p: Props) {
     photos: <Image size={ICON.sm} />,
     videos: <Film size={ICON.sm} />,
   };
+  const hasVideos = folder.entries.some((e) => e.isVideo);
+  const showMediaFilter = hasVideos || filter.media !== "all";
+  const moreFilterCount =
+    filter.labels.length +
+    (p.sp && p.spFilter
+      ? (p.spFilter.focus !== "all" ? 1 : 0) + (p.spFilter.bird !== "all" ? 1 : 0)
+      : 0);
+  const unifiedSortValue =
+    p.sp && p.spFilter && p.spFilter.sort !== "name"
+      ? `sp:${p.spFilter.sort}`
+      : `base:${p.sortOrder}`;
 
   return (
     <div className="flex h-full flex-col">
@@ -332,43 +343,32 @@ export function GridPanel(p: Props) {
               badge: p.spRunning && p.spProgressPct !== undefined ? `${p.spProgressPct}%` : undefined,
               onClick: p.onRunSuperPicky,
             })}
-          {p.onRunAesthetics &&
-            actionBtn({
-              icon: <WandSparkles size={ICON.sm} className={p.aeRunning ? "animate-pulse text-warning" : "text-warning"} />,
-              label: t("aesthetics.gridBtn"),
-              title:
-                p.aeRunning && p.aeProgressPct !== undefined
-                  ? `${t("aesthetics.gridBtn")} ${p.aeProgressPct}%`
-                  : t("aesthetics.gridBtn"),
-              active: p.aeRunning,
-              activeCls: "bg-warning/25 text-warning hover:bg-warning/35",
-              badge: p.aeRunning && p.aeProgressPct !== undefined ? `${p.aeProgressPct}%` : undefined,
-              onClick: p.onRunAesthetics,
-            })}
         </div>
 
-        {/* Right: compact media, rating, flag, colour label filters + sort */}
+        {/* Right: compact media (when videos exist), rating, flag, more filters popover + unified sort */}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1.5 text-xs text-text-secondary">
-          <div className="flex rounded-md bg-bg-primary p-0.5" role="group" aria-label={t("filter.media.all")}>
-            {(["all", "photos", "videos"] as MediaFilter[]).map((m) => (
-              <button
-                key={m}
-                type="button"
-                title={t(`filter.media.${m}`)}
-                aria-label={t(`filter.media.${m}`)}
-                aria-pressed={filter.media === m}
-                onClick={() => onFilter({ ...filter, media: m })}
-                className={clsx(
-                  "flex items-center justify-center rounded-sm transition-colors",
-                  showToolbarLabels ? "flex-col gap-0.5 px-1.5 py-0.5" : "h-6 w-6",
-                  filter.media === m ? "bg-card-active text-text-primary" : "text-text-secondary hover:text-text-primary",
-                )}
-              >
-                {mediaIcons[m]}
-                {showToolbarLabels && <span className="text-2xs leading-none">{t(`filter.media.${m}`)}</span>}
-              </button>
-            ))}
-          </div>
+          {showMediaFilter && (
+            <div className="flex rounded-md bg-bg-primary p-0.5" role="group" aria-label={t("filter.media.all")}>
+              {(["all", "photos", "videos"] as MediaFilter[]).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  title={t(`filter.media.${m}`)}
+                  aria-label={t(`filter.media.${m}`)}
+                  aria-pressed={filter.media === m}
+                  onClick={() => onFilter({ ...filter, media: m })}
+                  className={clsx(
+                    "flex items-center justify-center rounded-sm transition-colors",
+                    showToolbarLabels ? "flex-col gap-0.5 px-1.5 py-0.5" : "h-6 w-6",
+                    filter.media === m ? "bg-card-active text-text-primary" : "text-text-secondary hover:text-text-primary",
+                  )}
+                >
+                  {mediaIcons[m]}
+                  {showToolbarLabels && <span className="text-2xs leading-none">{t(`filter.media.${m}`)}</span>}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="flex items-center" role="group" aria-label={t("filter.rating")}>
             {[1, 2, 3, 4, 5].map((n) => (
               <button
@@ -388,23 +388,104 @@ export function GridPanel(p: Props) {
             {flagBtn("unflagged", <Minus size={ICON.sm} />, t("filter.unflaggedShort"), t("filter.unflagged"))}
             {flagBtn("reject", <X size={ICON.sm} />, t("info.reject"), t("filter.rejects"))}
           </div>
-          <div className="flex gap-1" role="group" aria-label={t("info.label")}>
-            {LABELS.map((l) => {
-              const on = filter.labels.includes(l);
-              return (
-                <button
-                  key={l}
-                  type="button"
-                  title={t(`labels.${l}`)}
-                  aria-pressed={on}
-                  onClick={() =>
-                    onFilter({ ...filter, labels: on ? filter.labels.filter((x) => x !== l) : [...filter.labels, l] })
-                  }
-                  className={clsx(`label-${l} h-3 w-3 rounded-[3px]`, on ? "ring-2 ring-accent ring-offset-1 ring-offset-bg-secondary" : "opacity-40 hover:opacity-80")}
-                />
-              );
-            })}
-          </div>
+          <Popover
+            align="right"
+            className="w-64 space-y-3"
+            trigger={(open, toggle) => (
+              <button
+                type="button"
+                title={t("filter.more")}
+                aria-label={t("filter.more")}
+                aria-expanded={open}
+                onClick={toggle}
+                className={clsx(
+                  "flex items-center justify-center gap-1 rounded-md transition-colors",
+                  showToolbarLabels ? "flex-col gap-0.5 px-1.5 py-0.5" : "h-6 px-1.5",
+                  moreFilterCount > 0 || open
+                    ? "bg-select/20 text-select hover:bg-select/30"
+                    : "bg-bg-primary text-text-secondary hover:text-text-primary",
+                )}
+              >
+                <span className="flex items-center gap-1">
+                  <SlidersHorizontal size={ICON.xs} />
+                  {moreFilterCount > 0 && (
+                    <span className="tabular text-2xs font-medium leading-none">{moreFilterCount}</span>
+                  )}
+                </span>
+                {showToolbarLabels && <span className="text-2xs leading-none">{t("filter.more")}</span>}
+              </button>
+            )}
+          >
+            <div className="space-y-1.5">
+              <div className="text-2xs font-medium text-text-tertiary">{t("info.label")}</div>
+              <div className="flex items-center gap-2" role="group" aria-label={t("info.label")}>
+                {LABELS.map((l) => {
+                  const on = filter.labels.includes(l);
+                  return (
+                    <button
+                      key={l}
+                      type="button"
+                      title={t(`labels.${l}`)}
+                      aria-pressed={on}
+                      onClick={() =>
+                        onFilter({ ...filter, labels: on ? filter.labels.filter((x) => x !== l) : [...filter.labels, l] })
+                      }
+                      className={clsx(
+                        `label-${l} h-4 flex-1 rounded-sm transition-opacity`,
+                        on ? "opacity-100 ring-2 ring-accent ring-offset-2 ring-offset-bg-secondary" : "opacity-45 hover:opacity-85",
+                      )}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+            {p.sp && p.spFilter && p.onSpFilter && (
+              <>
+                <div className="space-y-1.5">
+                  <div className="text-2xs font-medium text-text-tertiary">{t("sp.focusLabel")}</div>
+                  <div className="flex rounded bg-bg-primary p-0.5">
+                    {(["all", "BEST", "GOOD", "BAD"] as SpFocusFilter[]).map((fk) => (
+                      <button
+                        key={fk}
+                        type="button"
+                        onClick={() => p.onSpFilter!({ ...p.spFilter!, focus: fk })}
+                        className={clsx(
+                          "h-6 flex-1 rounded-sm px-1.5 text-xs transition-colors",
+                          p.spFilter!.focus === fk ? "bg-card-active text-text-primary" : "text-text-tertiary hover:text-text-primary",
+                        )}
+                      >
+                        {fk === "all"
+                          ? t("sp.focusAll")
+                          : fk === "BEST"
+                            ? t("sp.focusBest")
+                            : fk === "GOOD"
+                              ? t("sp.focusGood")
+                              : t("sp.focusBad")}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="text-2xs font-medium text-text-tertiary">{t("sp.birdLabel")}</div>
+                  <div className="flex rounded bg-bg-primary p-0.5">
+                    {(["all", "bird", "nobird"] as SpBirdFilter[]).map((bk) => (
+                      <button
+                        key={bk}
+                        type="button"
+                        onClick={() => p.onSpFilter!({ ...p.spFilter!, bird: bk })}
+                        className={clsx(
+                          "h-6 flex-1 rounded-sm px-1.5 text-xs transition-colors",
+                          p.spFilter!.bird === bk ? "bg-card-active text-text-primary" : "text-text-tertiary hover:text-text-primary",
+                        )}
+                      >
+                        {bk === "all" ? t("sp.birdAll") : bk === "bird" ? t("sp.hasBird") : t("sp.noBird")}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </Popover>
           {isFiltering(filter) && (
             <button
               type="button"
@@ -417,19 +498,41 @@ export function GridPanel(p: Props) {
               {showToolbarLabels && <span className="text-2xs">{t("filter.clear")}</span>}
             </button>
           )}
-          <select
-            value={p.sortOrder}
-            onChange={(e) => p.onSortOrder(e.target.value as SortOrder)}
-            aria-label={t("sort.label")}
-            title={t("sort.label")}
-            className={clsx(
-              "h-6 rounded bg-bg-primary px-1.5 text-xs text-text-primary outline-none ring-1 ring-border-color focus:ring-accent",
-              p.sp && p.spFilter && p.spFilter.sort !== "name" && "opacity-60",
-            )}
-          >
-            <option value="name">{t("sort.name")}</option>
-            <option value="time">{t("sort.time")}</option>
-          </select>
+          {p.sp && p.spFilter && p.onSpFilter ? (
+            <select
+              value={unifiedSortValue}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v.startsWith("sp:")) {
+                  p.onSpFilter!({ ...p.spFilter!, sort: v.slice(3) as SpSort });
+                } else {
+                  p.onSpFilter!({ ...p.spFilter!, sort: "name" });
+                  p.onSortOrder(v.slice(5) as SortOrder);
+                }
+              }}
+              aria-label={t("sort.label")}
+              title={t("sort.label")}
+              className="h-6 rounded bg-bg-primary px-1.5 text-xs text-text-primary outline-none ring-1 ring-border-color focus:ring-accent"
+            >
+              <option value="sp:sharpness">{t("sp.sortSharpness")}</option>
+              <option value="sp:aesthetic">{t("sp.sortAesthetic")}</option>
+              <option value="sp:rarity">{t("sp.sortRarity")}</option>
+              <option value="sp:beauty">{t("sp.sortBeauty")}</option>
+              <option value="base:time">{t("sort.time")}</option>
+              <option value="base:name">{t("sort.name")}</option>
+            </select>
+          ) : (
+            <select
+              value={p.sortOrder}
+              onChange={(e) => p.onSortOrder(e.target.value as SortOrder)}
+              aria-label={t("sort.label")}
+              title={t("sort.label")}
+              className="h-6 rounded bg-bg-primary px-1.5 text-xs text-text-primary outline-none ring-1 ring-border-color focus:ring-accent"
+            >
+              <option value="name">{t("sort.name")}</option>
+              <option value="time">{t("sort.time")}</option>
+            </select>
+          )}
         </div>
       </div>
 
@@ -437,7 +540,7 @@ export function GridPanel(p: Props) {
         <div className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-border-color bg-bg-primary/40 px-3.5 py-1.5 text-xs text-text-secondary">
           <span className="inline-flex items-center gap-1 font-semibold text-success" title={p.sp.dbPath}>
             <Sparkles size={ICON.sm} />
-            SuperPicky
+            {t("sp.sectionTitle")}
             <span className="tabular font-normal text-text-tertiary">({p.sp.matched})</span>
           </span>
 
@@ -487,67 +590,15 @@ export function GridPanel(p: Props) {
             <span>{t("sp.flying")}</span>
           </button>
 
-          <div className="flex rounded bg-bg-secondary p-0.5">
-            {(["all", "BEST", "GOOD", "BAD"] as SpFocusFilter[]).map((fk) => (
-              <button
-                key={fk}
-                type="button"
-                onClick={() => p.onSpFilter!({ ...p.spFilter!, focus: fk })}
-                className={clsx(
-                  "h-5 rounded-sm px-1.5 text-xs transition-colors",
-                  p.spFilter!.focus === fk ? "bg-card-active text-text-primary" : "text-text-tertiary hover:text-text-primary",
-                )}
-              >
-                {fk === "all"
-                  ? t("sp.focusAll")
-                  : fk === "BEST"
-                    ? t("sp.focusBest")
-                    : fk === "GOOD"
-                      ? t("sp.focusGood")
-                      : t("sp.focusBad")}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex rounded bg-bg-secondary p-0.5">
-            {(["all", "bird", "nobird"] as SpBirdFilter[]).map((bk) => (
-              <button
-                key={bk}
-                type="button"
-                onClick={() => p.onSpFilter!({ ...p.spFilter!, bird: bk })}
-                className={clsx(
-                  "h-5 rounded-sm px-1.5 text-xs transition-colors",
-                  p.spFilter!.bird === bk ? "bg-card-active text-text-primary" : "text-text-tertiary hover:text-text-primary",
-                )}
-              >
-                {bk === "all" ? t("sp.birdAll") : bk === "bird" ? t("sp.hasBird") : t("sp.noBird")}
-              </button>
-            ))}
-          </div>
-
-          <div className="ml-auto flex items-center gap-2">
-            <select
-              value={p.spFilter.sort}
-              onChange={(e) => p.onSpFilter!({ ...p.spFilter!, sort: e.target.value as SpSort })}
-              aria-label={t("sp.sort")}
-              className="h-6 rounded bg-bg-secondary px-1.5 text-xs text-text-primary outline-none ring-1 ring-border-color focus:ring-accent"
+          {isSpFiltering(p.spFilter) && (
+            <button
+              type="button"
+              className="ml-auto text-text-secondary underline-offset-2 hover:underline"
+              onClick={() => p.onSpFilter!({ ...NO_SP_FILTER, sort: p.spFilter!.sort })}
             >
-              <option value="name">{t("sp.sortName")}</option>
-              <option value="sharpness">{t("sp.sortSharpness")}</option>
-              <option value="aesthetic">{t("sp.sortAesthetic")}</option>
-              <option value="rarity">{t("sp.sortRarity")}</option>
-              <option value="beauty">{t("sp.sortBeauty")}</option>
-            </select>
-            {isSpFiltering(p.spFilter) && (
-              <button
-                type="button"
-                className="text-text-secondary underline-offset-2 hover:underline"
-                onClick={() => p.onSpFilter!({ ...NO_SP_FILTER, sort: p.spFilter!.sort })}
-              >
-                {t("filter.clear")}
-              </button>
-            )}
-          </div>
+              {t("filter.clear")}
+            </button>
+          )}
         </div>
       )}
 

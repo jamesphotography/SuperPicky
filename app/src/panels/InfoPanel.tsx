@@ -47,6 +47,8 @@ interface Props {
 /** Wait this long after the selection settles before reading EXIF. */
 const INFO_DELAY_MS = 60;
 const MORE_EXIF_KEY = "bv.infoMoreExif";
+const HISTOGRAM_OPEN_KEY = "bv.infoHistogram";
+const META_OPEN_KEY = "bv.infoMetadata";
 
 function formatFileSize(bytes: number | null | undefined): string | null {
   if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return null;
@@ -89,11 +91,29 @@ export function InfoPanel({
       return false;
     }
   });
+  const [histogramOpen, setHistogramOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(HISTOGRAM_OPEN_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
   const toggleMoreExif = () => {
     setMoreExifOpen((prev) => {
       const next = !prev;
       try {
         localStorage.setItem(MORE_EXIF_KEY, next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+  const toggleHistogram = () => {
+    setHistogramOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(HISTOGRAM_OPEN_KEY, next ? "1" : "0");
       } catch {
         // ignore storage errors
       }
@@ -177,8 +197,6 @@ export function InfoPanel({
     [t("info.lens"), info?.lens],
     [t("info.focal"), focalText],
     [t("info.exposure"), exposure],
-    ...(shootingModeText ? [[t("info.expProgramLabel"), shootingModeText] as [string, string]] : []),
-    [t("info.taken"), info?.taken],
   ];
 
   const colorSpaceText =
@@ -188,6 +206,12 @@ export function InfoPanel({
         ? t("info.colorUncalibrated")
         : null;
   const extraRows: [string, string][] = [];
+  if (shootingModeText) {
+    extraRows.push([t("info.expProgramLabel"), shootingModeText]);
+  }
+  if (info?.taken) {
+    extraRows.push([t("info.taken"), info.taken]);
+  }
   if (info?.whiteBalance === 0 || info?.whiteBalance === 1) {
     extraRows.push([
       t("info.wbLabel"),
@@ -225,14 +249,27 @@ export function InfoPanel({
   return (
     <div className="flex h-full flex-col gap-3 overflow-y-auto p-3">
       {!entry.isVideo && (
-        <Histogram
-          generation={generation}
-          idx={idx}
-          rotVersion={rotVersion}
-          clippingEnabled={clippingEnabled}
-          onToggleClipping={onToggleClipping ?? (() => {})}
-          onHoverClipping={onHoverClipping}
-        />
+        <div className="flex flex-col gap-1.5">
+          <button
+            type="button"
+            onClick={toggleHistogram}
+            aria-expanded={histogramOpen}
+            className="flex items-center gap-1 self-start text-xs text-text-tertiary hover:text-text-primary transition-colors"
+          >
+            {histogramOpen ? <ChevronDown size={ICON.xs} /> : <ChevronRight size={ICON.xs} />}
+            <span>{t("info.histogram")}</span>
+          </button>
+          {histogramOpen && (
+            <Histogram
+              generation={generation}
+              idx={idx}
+              rotVersion={rotVersion}
+              clippingEnabled={clippingEnabled}
+              onToggleClipping={onToggleClipping ?? (() => {})}
+              onHoverClipping={onHoverClipping}
+            />
+          )}
+        </div>
       )}
 
       <div className="min-w-0 space-y-1">
@@ -317,7 +354,7 @@ export function InfoPanel({
                 title={`${t(`labels.${l}`)}${i < 4 ? ` (${i + 6})` : ""}`}
                 aria-pressed={mark.label === l}
                 className={clsx(
-                  `label-${l} h-4 flex-1 rounded-sm transition-opacity`,
+                  `label-${l} h-2.5 flex-1 rounded-sm transition-opacity`,
                   mark.label === l ? "opacity-100 ring-2 ring-accent ring-offset-2 ring-offset-bg-secondary" : "opacity-35 hover:opacity-70",
                 )}
                 onClick={() => {
@@ -409,8 +446,6 @@ export function InfoPanel({
           onOpenExifEditor={onOpenExifEditor}
         />
       )}
-
-      <p className="mt-auto text-2xs leading-relaxed text-text-tertiary">{t("info.savedTo")}</p>
     </div>
   );
 }
@@ -426,6 +461,7 @@ function SuperPickyCard({
   onEditSpecies?: () => void;
 }) {
   const { t } = useTranslation();
+  const [captionExpanded, setCaptionExpanded] = useState(false);
   const species = isEn ? sp.speciesEn || sp.speciesCn : sp.speciesCn || sp.speciesEn;
   const altSpecies = isEn ? sp.altSpeciesEn || sp.altSpeciesCn : sp.altSpeciesCn || sp.altSpeciesEn;
   const sharp = sp.adjSharpness ?? sp.headSharp;
@@ -476,31 +512,69 @@ function SuperPickyCard({
       </div>
 
       {species ? (
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="truncate text-sm font-semibold text-text-primary" title={species}>
+        <div className="flex items-center justify-between gap-1.5">
+          <span className="min-w-0 truncate text-sm font-semibold text-text-primary" title={species}>
             {species}
           </span>
-          {sp.speciesConf !== null && (
-            <span className="tabular shrink-0 text-xs text-text-tertiary">
-              {Math.round(sp.speciesConf <= 1 ? sp.speciesConf * 100 : sp.speciesConf)}%
-            </span>
-          )}
+          <div className="flex shrink-0 items-center gap-1">
+            {sp.speciesConf !== null && (
+              <span className="tabular text-xs text-text-tertiary">
+                {Math.round(sp.speciesConf <= 1 ? sp.speciesConf * 100 : sp.speciesConf)}%
+              </span>
+            )}
+            {onEditSpecies && (
+              <button
+                type="button"
+                onClick={onEditSpecies}
+                title={t("spSpecies.edit")}
+                aria-label={t("spSpecies.edit")}
+                className="rounded p-0.5 text-text-tertiary hover:bg-bg-tertiary hover:text-text-primary"
+              >
+                <Pencil size={ICON.xs} />
+              </button>
+            )}
+          </div>
         </div>
       ) : altSpecies ? (
-        <div className="flex items-baseline justify-between gap-2 text-text-secondary">
-          <span className="truncate" title={altSpecies}>
+        <div className="flex items-center justify-between gap-1.5 text-text-secondary">
+          <span className="min-w-0 truncate" title={altSpecies}>
             {t("sp.candidatePrefix")} {altSpecies}
           </span>
-          {sp.altConf !== null && (
-            <span className="tabular shrink-0 text-xs text-text-tertiary">
-              {Math.round(sp.altConf <= 1 ? sp.altConf * 100 : sp.altConf)}%
-            </span>
-          )}
+          <div className="flex shrink-0 items-center gap-1">
+            {sp.altConf !== null && (
+              <span className="tabular text-xs text-text-tertiary">
+                {Math.round(sp.altConf <= 1 ? sp.altConf * 100 : sp.altConf)}%
+              </span>
+            )}
+            {onEditSpecies && (
+              <button
+                type="button"
+                onClick={onEditSpecies}
+                title={t("spSpecies.edit")}
+                aria-label={t("spSpecies.edit")}
+                className="rounded p-0.5 text-text-tertiary hover:bg-bg-tertiary hover:text-text-primary"
+              >
+                <Pencil size={ICON.xs} />
+              </button>
+            )}
+          </div>
         </div>
       ) : !sp.hasBird ? (
-        <div className="text-text-tertiary">{t("sp.noBird")}</div>
-      ) : null}
-      {onEditSpecies && (
+        <div className="flex items-center justify-between gap-1.5 text-text-tertiary">
+          <span>{t("sp.noBird")}</span>
+          {onEditSpecies && (
+            <button
+              type="button"
+              onClick={onEditSpecies}
+              title={t("spSpecies.edit")}
+              aria-label={t("spSpecies.edit")}
+              className="rounded p-0.5 text-text-tertiary hover:bg-bg-tertiary hover:text-text-primary"
+            >
+              <Pencil size={ICON.xs} />
+            </button>
+          )}
+        </div>
+      ) : onEditSpecies ? (
         <button
           type="button"
           onClick={onEditSpecies}
@@ -509,7 +583,7 @@ function SuperPickyCard({
           <Pencil size={ICON.xs} />
           {t("spSpecies.edit")}
         </button>
-      )}
+      ) : null}
 
       <div className="flex flex-wrap items-center gap-1.5">
         {sp.picked && (
@@ -543,9 +617,17 @@ function SuperPickyCard({
       )}
 
       {sp.caption && (
-        <p className="m-0 border-t border-border-color pt-1.5 text-xs leading-relaxed text-text-secondary whitespace-pre-wrap">
+        <button
+          type="button"
+          onClick={() => setCaptionExpanded((v) => !v)}
+          aria-expanded={captionExpanded}
+          className={clsx(
+            "m-0 w-full border-t border-border-color pt-1.5 text-left text-xs leading-relaxed text-text-secondary whitespace-pre-wrap hover:text-text-primary transition-colors",
+            !captionExpanded && "line-clamp-2",
+          )}
+        >
           {sp.caption}
-        </p>
+        </button>
       )}
     </div>
   );
@@ -622,6 +704,24 @@ function InlineMetaEditor({
 }) {
   const { t, i18n } = useTranslation();
   const preferTw = i18n.language === "zh-TW";
+  const [metaOpen, setMetaOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(META_OPEN_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleMetaOpen = () => {
+    setMetaOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(META_OPEN_KEY, next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
   const [meta, setMeta] = useState<BatchMetaSummary | null>(null);
   const [editing, setEditing] = useState<"title" | "description" | "keywords" | null>(null);
   const [titleDraft, setTitleDraft] = useState("");
@@ -789,20 +889,33 @@ function InlineMetaEditor({
     .map((s) => s?.trim())
     .filter((s): s is string => Boolean(s));
   const locationText = [...new Set(locationParts)].join(" · ");
+  const hasAnyMeta = Boolean(meta?.title || meta?.description || keywords.length > 0 || authorText || locationText);
 
   return (
     <div className="flex flex-col gap-2 border-t border-border-color pt-2.5">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-medium text-text-secondary">
+        <button
+          type="button"
+          onClick={toggleMetaOpen}
+          aria-expanded={metaOpen}
+          className="flex items-center gap-1 text-xs font-medium text-text-secondary hover:text-text-primary transition-colors"
+        >
+          {metaOpen ? <ChevronDown size={ICON.xs} /> : <ChevronRight size={ICON.xs} />}
           <Tag size={ICON.xs} />
           <span>{t("info.metadata")}</span>
+          {!metaOpen && keywords.length > 0 && (
+            <span className="tabular text-2xs text-text-tertiary">({keywords.length})</span>
+          )}
+          {!metaOpen && keywords.length === 0 && hasAnyMeta && (
+            <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+          )}
           {savedFlash && (
             <span className="inline-flex items-center gap-0.5 text-success">
               <Check size={ICON.xs} />
               {t("info.metaSaved")}
             </span>
           )}
-        </div>
+        </button>
         <div className="flex items-center gap-1">
           {spPatch && (
             <button
@@ -827,6 +940,7 @@ function InlineMetaEditor({
         </div>
       </div>
 
+      {metaOpen && (
       <dl className="grid grid-cols-[max-content_1fr] gap-x-2 gap-y-1.5 text-sm">
         {/* Title */}
         <dt className="whitespace-nowrap pt-0.5 text-text-tertiary">{t("info.metaTitle")}</dt>
@@ -1031,6 +1145,7 @@ function InlineMetaEditor({
           </>
         )}
       </dl>
+      )}
 
       {saveErr && <div className="text-xs text-reject">{saveErr}</div>}
     </div>
