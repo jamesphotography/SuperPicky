@@ -1982,11 +1982,34 @@ export default function App() {
       openFolder: t("menu.openFolder"),
       ingest: t("menu.ingest"),
       quickExport: t("menu.quickExport"),
+      applePhotos: t("menu.applePhotos"),
+      settings: t("menu.settings"),
       batchRename: t("menu.batchRename"),
       editMetadata: t("menu.editMetadata"),
       metadataFilter: t("menu.metadataFilter"),
+      photo: t("menu.photo"),
+      rotateLeft: t("menu.rotateLeft"),
+      rotateRight: t("menu.rotateRight"),
+      markPick: t("menu.markPick"),
+      markReject: t("menu.markReject"),
+      markUnflag: t("menu.markUnflag"),
+      toggleQuick: t("menu.toggleQuick"),
+      view: t("menu.view"),
+      viewGrid: t("menu.viewGrid"),
+      viewLoupe: t("menu.viewLoupe"),
+      viewCompare: t("menu.viewCompare"),
+      togglePanels: t("menu.togglePanels"),
+      toggleFocus: t("menu.toggleFocus"),
+      toggleFullscreen: t("menu.toggleFullscreen"),
+      toggleFocusPoint: t("menu.toggleFocusPoint"),
+      toggleInfoOverlay: t("menu.toggleInfoOverlay"),
+      toggleClipping: t("menu.toggleClipping"),
+      tools: t("menu.tools"),
+      openWorkbench: t("menu.openWorkbench"),
+      openStats: t("menu.openStats"),
       birdid: t("menu.birdid"),
       speciesLookup: t("menu.speciesLookup"),
+      panoStitch: t("menu.panoStitch"),
       moveTo: t("fileops.moveTo"),
       copyTo: t("fileops.copyTo"),
       moveToTrash: t("fileops.moveToTrash"),
@@ -2024,14 +2047,34 @@ export default function App() {
     open: () => void pick(),
     ingest: () => setIngestSources([]),
     quickExport: () => {},
+    applePhotos: () => {},
+    settings: () => {},
     batchRename: () => {},
     editMeta: () => {},
     metaFilter: () => {},
     move: () => {},
     copy: () => {},
     trash: () => {},
+    rotateLeft: () => {},
+    rotateRight: () => {},
+    markPick: () => {},
+    markReject: () => {},
+    markUnflag: () => {},
+    toggleQuick: () => {},
+    viewGrid: () => {},
+    viewLoupe: () => {},
+    viewCompare: () => {},
+    togglePanels: () => {},
+    toggleFocus: () => {},
+    toggleFullscreen: () => {},
+    toggleFocusPoint: () => {},
+    toggleInfoOverlay: () => {},
+    toggleClipping: () => {},
+    openWorkbench: () => {},
+    openStats: () => {},
     birdid: () => {},
     speciesLookup: () => {},
+    panoStitch: () => {},
   });
   menuHandlersRef.current = {
     open: () => void pick(),
@@ -2041,6 +2084,14 @@ export default function App() {
       if (folder && !home && idxs.length > 0 && exportDialog === null) {
         setExportDialog({ generation: folder.generation, indices: idxs });
       }
+    },
+    applePhotos: () => {
+      if (!IS_MAC || !folder || home) return;
+      const idxs = targets(sel);
+      setApplePhotosDialog({ scope: idxs.length > 0 ? "selected" : "filtered" });
+    },
+    settings: () => {
+      setSettingsPage((p) => (p === null ? "general" : p));
     },
     batchRename: () => {
       const idxs = targets(sel);
@@ -2074,38 +2125,159 @@ export default function App() {
       const idxs = targets(sel);
       if (folder && idxs.length > 0) setFileOpDialog({ kind: "trash", indices: idxs });
     },
+    rotateLeft: () => {
+      if (folder && !home && !fileOpBusy.current) void handleRotate(-1);
+    },
+    rotateRight: () => {
+      if (folder && !home && !fileOpBusy.current) void handleRotate(1);
+    },
+    markPick: () => {
+      if (!folder || home) return;
+      if (spMarksLocked) {
+        notifySpMarksLocked();
+        return;
+      }
+      const idxs = view === "grid" ? targets(sel) : selected !== null ? [selected] : [];
+      for (const i of idxs) {
+        if (!folder.entries[i]?.isVideo) updateMark(i, { flag: "pick" });
+      }
+    },
+    markReject: () => {
+      if (!folder || home) return;
+      if (spMarksLocked) {
+        notifySpMarksLocked();
+        return;
+      }
+      const idxs = view === "grid" ? targets(sel) : selected !== null ? [selected] : [];
+      for (const i of idxs) {
+        if (!folder.entries[i]?.isVideo) updateMark(i, { flag: "reject" });
+      }
+    },
+    markUnflag: () => {
+      if (!folder || home) return;
+      if (spMarksLocked) {
+        notifySpMarksLocked();
+        return;
+      }
+      const idxs = view === "grid" ? targets(sel) : selected !== null ? [selected] : [];
+      for (const i of idxs) {
+        if (!folder.entries[i]?.isVideo) updateMark(i, { flag: null });
+      }
+    },
+    toggleQuick: () => {
+      if (!folder || home) return;
+      const idxs = view === "grid" ? targets(sel) : selected !== null ? [selected] : [];
+      if (idxs.length > 0) handleToggleQuickForSelection(idxs);
+    },
+    viewGrid: () => {
+      if (!folder) return;
+      setStatsOpen(false);
+      setHome(false);
+      setCmp(null);
+      setView("grid");
+    },
+    viewLoupe: () => {
+      if (!folder || items.length === 0) return;
+      setStatsOpen(false);
+      setHome(false);
+      if (selected === null) setSelected(items[0]);
+      setCmp(null);
+      setView("loupe");
+    },
+    viewCompare: () => {
+      if (!folder || items.length < 2) return;
+      setStatsOpen(false);
+      setHome(false);
+      enterCompare();
+    },
+    togglePanels: () => {
+      setLayout(toggleSides);
+    },
+    toggleFocus: () => {
+      setLayout(toggleFocus);
+    },
+    toggleFullscreen: () => {
+      if (!folder || home) return;
+      setFullscreen((f) => !f);
+    },
+    toggleFocusPoint: () => {
+      updateSettings({ showFocusPoint: !settings.showFocusPoint });
+    },
+    toggleInfoOverlay: () => {
+      updateSettings({ infoOverlay: cycleInfoOverlay(settings.infoOverlay) });
+    },
+    toggleClipping: () => {
+      updateSettings({ showClipping: !settings.showClipping });
+    },
+    openWorkbench: () => {
+      setStatsOpen(false);
+      setHomeMode("cull");
+      setHome(true);
+    },
+    openStats: () => {
+      setStatsOpen(true);
+    },
     birdid: () => {
       if (!canIdentify) return;
       const entry = selected !== null && folder ? folder.entries[selected] : null;
       const activePath = entry && folder ? fullPathOfEntry(folder.root, entry.rel) : null;
-      setBirdIdDialog({ initialImage: activePath });
+      const hasSpRec = selected !== null && Boolean(sp?.records[selected]);
+      setBirdIdDialog({
+        initialImage: activePath,
+        confirmPath: hasSpRec && activePath ? activePath : null,
+      });
     },
     speciesLookup: () => {
       if (!canLookupSpecies) return;
       setSpeciesLookupDialog({ initialQuery: null, initialKey: null });
     },
+    panoStitch: () => {
+      if (!folder || home || panoDialog !== null) return;
+      const idxs = targets(sel).filter((i) => !folder.entries[i]?.isVideo);
+      if (idxs.length >= 2) {
+        setPanoDialog({ generation: folder.generation, indices: idxs, autoPreview: false });
+      }
+    },
   };
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     void listen<string>("menu-action", ({ payload }) => {
-      if (payload === "birdid") {
-        menuHandlersRef.current.birdid();
-        return;
+      const h = menuHandlersRef.current;
+      // Global actions available even while Stats is open
+      if (payload === "birdid") return h.birdid();
+      if (payload === "species-lookup") return h.speciesLookup();
+      if (payload === "settings") return h.settings();
+      if (payload === "open-workbench") return h.openWorkbench();
+      if (payload === "open-stats") return h.openStats();
+      if (payload === "open-folder") return h.open();
+      if (payload === "ingest") return h.ingest();
+      if (statsOpenRef.current) return;
+      switch (payload) {
+        case "quick-export": h.quickExport(); break;
+        case "apple-photos": h.applePhotos(); break;
+        case "batch-rename": h.batchRename(); break;
+        case "edit-meta": h.editMeta(); break;
+        case "meta-filter": h.metaFilter(); break;
+        case "move-photos": h.move(); break;
+        case "copy-photos": h.copy(); break;
+        case "trash-photos": h.trash(); break;
+        case "rotate-left": h.rotateLeft(); break;
+        case "rotate-right": h.rotateRight(); break;
+        case "mark-pick": h.markPick(); break;
+        case "mark-reject": h.markReject(); break;
+        case "mark-unflag": h.markUnflag(); break;
+        case "toggle-quick": h.toggleQuick(); break;
+        case "view-grid": h.viewGrid(); break;
+        case "view-loupe": h.viewLoupe(); break;
+        case "view-compare": h.viewCompare(); break;
+        case "toggle-panels": h.togglePanels(); break;
+        case "toggle-focus": h.toggleFocus(); break;
+        case "toggle-fullscreen": h.toggleFullscreen(); break;
+        case "toggle-focus-point": h.toggleFocusPoint(); break;
+        case "toggle-info-overlay": h.toggleInfoOverlay(); break;
+        case "toggle-clipping": h.toggleClipping(); break;
+        case "pano-stitch": h.panoStitch(); break;
       }
-      if (payload === "species-lookup") {
-        menuHandlersRef.current.speciesLookup();
-        return;
-      }
-      if (statsOpenRef.current && payload !== "open-folder" && payload !== "ingest") return;
-      if (payload === "open-folder") menuHandlersRef.current.open();
-      else if (payload === "ingest") menuHandlersRef.current.ingest();
-      else if (payload === "quick-export") menuHandlersRef.current.quickExport();
-      else if (payload === "batch-rename") menuHandlersRef.current.batchRename();
-      else if (payload === "edit-meta") menuHandlersRef.current.editMeta();
-      else if (payload === "meta-filter") menuHandlersRef.current.metaFilter();
-      else if (payload === "move-photos") menuHandlersRef.current.move();
-      else if (payload === "copy-photos") menuHandlersRef.current.copy();
-      else if (payload === "trash-photos") menuHandlersRef.current.trash();
     }).then((fn) => {
       unlisten = fn;
     });

@@ -895,14 +895,11 @@ struct MenuState {
     open_item: MenuItem<Wry>,
     ingest_item: MenuItem<Wry>,
     quick_export_item: MenuItem<Wry>,
-    batch_rename_item: MenuItem<Wry>,
-    edit_meta_item: MenuItem<Wry>,
-    meta_filter_item: MenuItem<Wry>,
-    birdid_item: MenuItem<Wry>,
-    species_lookup_item: MenuItem<Wry>,
+    apple_photos_item: Option<MenuItem<Wry>>,
     move_item: MenuItem<Wry>,
     copy_item: MenuItem<Wry>,
     trash_item: MenuItem<Wry>,
+    settings_item: MenuItem<Wry>,
     edit_submenu: Submenu<Wry>,
     undo_item: PredefinedMenuItem<Wry>,
     redo_item: PredefinedMenuItem<Wry>,
@@ -910,6 +907,32 @@ struct MenuState {
     copy_edit_item: PredefinedMenuItem<Wry>,
     paste_item: PredefinedMenuItem<Wry>,
     select_all_item: PredefinedMenuItem<Wry>,
+    edit_meta_item: MenuItem<Wry>,
+    batch_rename_item: MenuItem<Wry>,
+    photo_submenu: Submenu<Wry>,
+    rotate_left_item: MenuItem<Wry>,
+    rotate_right_item: MenuItem<Wry>,
+    mark_pick_item: MenuItem<Wry>,
+    mark_reject_item: MenuItem<Wry>,
+    mark_unflag_item: MenuItem<Wry>,
+    toggle_quick_item: MenuItem<Wry>,
+    view_submenu: Submenu<Wry>,
+    view_grid_item: MenuItem<Wry>,
+    view_loupe_item: MenuItem<Wry>,
+    view_compare_item: MenuItem<Wry>,
+    meta_filter_item: MenuItem<Wry>,
+    toggle_panels_item: MenuItem<Wry>,
+    toggle_focus_item: MenuItem<Wry>,
+    toggle_fullscreen_item: MenuItem<Wry>,
+    toggle_focus_point_item: MenuItem<Wry>,
+    toggle_info_overlay_item: MenuItem<Wry>,
+    toggle_clipping_item: MenuItem<Wry>,
+    tools_submenu: Submenu<Wry>,
+    open_workbench_item: MenuItem<Wry>,
+    open_stats_item: MenuItem<Wry>,
+    birdid_item: MenuItem<Wry>,
+    species_lookup_item: MenuItem<Wry>,
+    pano_stitch_item: MenuItem<Wry>,
     window_submenu: Submenu<Wry>,
     minimize_item: PredefinedMenuItem<Wry>,
     maximize_item: PredefinedMenuItem<Wry>,
@@ -929,6 +952,8 @@ struct MenuLabels {
     open_folder: String,
     ingest: String,
     quick_export: String,
+    #[serde(default)]
+    apple_photos: Option<String>,
     batch_rename: String,
     edit_metadata: String,
     metadata_filter: String,
@@ -936,6 +961,10 @@ struct MenuLabels {
     birdid: Option<String>,
     #[serde(default)]
     species_lookup: Option<String>,
+    #[serde(default)]
+    pano_stitch: Option<String>,
+    #[serde(default)]
+    settings: Option<String>,
     move_to: String,
     copy_to: String,
     move_to_trash: String,
@@ -946,6 +975,46 @@ struct MenuLabels {
     copy: String,
     paste: String,
     select_all: String,
+    #[serde(default)]
+    photo: Option<String>,
+    #[serde(default)]
+    rotate_left: Option<String>,
+    #[serde(default)]
+    rotate_right: Option<String>,
+    #[serde(default)]
+    mark_pick: Option<String>,
+    #[serde(default)]
+    mark_reject: Option<String>,
+    #[serde(default)]
+    mark_unflag: Option<String>,
+    #[serde(default)]
+    toggle_quick: Option<String>,
+    #[serde(default)]
+    view: Option<String>,
+    #[serde(default)]
+    view_grid: Option<String>,
+    #[serde(default)]
+    view_loupe: Option<String>,
+    #[serde(default)]
+    view_compare: Option<String>,
+    #[serde(default)]
+    toggle_panels: Option<String>,
+    #[serde(default)]
+    toggle_focus: Option<String>,
+    #[serde(default)]
+    toggle_fullscreen: Option<String>,
+    #[serde(default)]
+    toggle_focus_point: Option<String>,
+    #[serde(default)]
+    toggle_info_overlay: Option<String>,
+    #[serde(default)]
+    toggle_clipping: Option<String>,
+    #[serde(default)]
+    tools: Option<String>,
+    #[serde(default)]
+    open_workbench: Option<String>,
+    #[serde(default)]
+    open_stats: Option<String>,
     window: String,
     minimize: String,
     zoom: String,
@@ -998,6 +1067,12 @@ fn set_file_menu_enabled(has_selection: bool, menu: State<'_, MenuState>) {
     let _ = menu.move_item.set_enabled(has_selection);
     let _ = menu.copy_item.set_enabled(has_selection);
     let _ = menu.trash_item.set_enabled(has_selection);
+    let _ = menu.rotate_left_item.set_enabled(has_selection);
+    let _ = menu.rotate_right_item.set_enabled(has_selection);
+    let _ = menu.mark_pick_item.set_enabled(has_selection);
+    let _ = menu.mark_reject_item.set_enabled(has_selection);
+    let _ = menu.mark_unflag_item.set_enabled(has_selection);
+    let _ = menu.toggle_quick_item.set_enabled(has_selection);
 }
 
 #[tauri::command]
@@ -1016,18 +1091,15 @@ fn set_menu_labels(labels: MenuLabels, menu: State<'_, MenuState>) {
     let _ = menu.open_item.set_text(&labels.open_folder);
     let _ = menu.ingest_item.set_text(&labels.ingest);
     let _ = menu.quick_export_item.set_text(&labels.quick_export);
-    let _ = menu.batch_rename_item.set_text(&labels.batch_rename);
-    let _ = menu.edit_meta_item.set_text(&labels.edit_metadata);
-    let _ = menu.meta_filter_item.set_text(&labels.metadata_filter);
-    if let Some(label) = &labels.birdid {
-        let _ = menu.birdid_item.set_text(label);
-    }
-    if let Some(label) = &labels.species_lookup {
-        let _ = menu.species_lookup_item.set_text(label);
+    if let (Some(item), Some(label)) = (&menu.apple_photos_item, &labels.apple_photos) {
+        let _ = item.set_text(label);
     }
     let _ = menu.move_item.set_text(&labels.move_to);
     let _ = menu.copy_item.set_text(&labels.copy_to);
     let _ = menu.trash_item.set_text(&labels.move_to_trash);
+    if let Some(label) = &labels.settings {
+        let _ = menu.settings_item.set_text(label);
+    }
 
     let _ = menu.edit_submenu.set_text(&labels.edit);
     let _ = menu.undo_item.set_text(&labels.undo);
@@ -1036,6 +1108,81 @@ fn set_menu_labels(labels: MenuLabels, menu: State<'_, MenuState>) {
     let _ = menu.copy_edit_item.set_text(&labels.copy);
     let _ = menu.paste_item.set_text(&labels.paste);
     let _ = menu.select_all_item.set_text(&labels.select_all);
+    let _ = menu.edit_meta_item.set_text(&labels.edit_metadata);
+    let _ = menu.batch_rename_item.set_text(&labels.batch_rename);
+
+    if let Some(label) = &labels.photo {
+        let _ = menu.photo_submenu.set_text(label);
+    }
+    if let Some(label) = &labels.rotate_left {
+        let _ = menu.rotate_left_item.set_text(label);
+    }
+    if let Some(label) = &labels.rotate_right {
+        let _ = menu.rotate_right_item.set_text(label);
+    }
+    if let Some(label) = &labels.mark_pick {
+        let _ = menu.mark_pick_item.set_text(label);
+    }
+    if let Some(label) = &labels.mark_reject {
+        let _ = menu.mark_reject_item.set_text(label);
+    }
+    if let Some(label) = &labels.mark_unflag {
+        let _ = menu.mark_unflag_item.set_text(label);
+    }
+    if let Some(label) = &labels.toggle_quick {
+        let _ = menu.toggle_quick_item.set_text(label);
+    }
+
+    if let Some(label) = &labels.view {
+        let _ = menu.view_submenu.set_text(label);
+    }
+    if let Some(label) = &labels.view_grid {
+        let _ = menu.view_grid_item.set_text(label);
+    }
+    if let Some(label) = &labels.view_loupe {
+        let _ = menu.view_loupe_item.set_text(label);
+    }
+    if let Some(label) = &labels.view_compare {
+        let _ = menu.view_compare_item.set_text(label);
+    }
+    let _ = menu.meta_filter_item.set_text(&labels.metadata_filter);
+    if let Some(label) = &labels.toggle_panels {
+        let _ = menu.toggle_panels_item.set_text(label);
+    }
+    if let Some(label) = &labels.toggle_focus {
+        let _ = menu.toggle_focus_item.set_text(label);
+    }
+    if let Some(label) = &labels.toggle_fullscreen {
+        let _ = menu.toggle_fullscreen_item.set_text(label);
+    }
+    if let Some(label) = &labels.toggle_focus_point {
+        let _ = menu.toggle_focus_point_item.set_text(label);
+    }
+    if let Some(label) = &labels.toggle_info_overlay {
+        let _ = menu.toggle_info_overlay_item.set_text(label);
+    }
+    if let Some(label) = &labels.toggle_clipping {
+        let _ = menu.toggle_clipping_item.set_text(label);
+    }
+
+    if let Some(label) = &labels.tools {
+        let _ = menu.tools_submenu.set_text(label);
+    }
+    if let Some(label) = &labels.open_workbench {
+        let _ = menu.open_workbench_item.set_text(label);
+    }
+    if let Some(label) = &labels.open_stats {
+        let _ = menu.open_stats_item.set_text(label);
+    }
+    if let Some(label) = &labels.birdid {
+        let _ = menu.birdid_item.set_text(label);
+    }
+    if let Some(label) = &labels.species_lookup {
+        let _ = menu.species_lookup_item.set_text(label);
+    }
+    if let Some(label) = &labels.pano_stitch {
+        let _ = menu.pano_stitch_item.set_text(label);
+    }
 
     let _ = menu.window_submenu.set_text(&labels.window);
     let _ = menu.minimize_item.set_text(&labels.minimize);
@@ -2051,6 +2198,16 @@ pub fn run() {
             let quick_export_item = MenuItemBuilder::with_id("quick-export", "Quick Export…")
                 .accelerator("CmdOrCtrl+Shift+E")
                 .build(app)?;
+            #[cfg(target_os = "macos")]
+            let apple_photos_item = Some(
+                MenuItemBuilder::with_id("apple-photos", "Import to Apple Photos…")
+                    .build(app)?,
+            );
+            #[cfg(not(target_os = "macos"))]
+            let apple_photos_item: Option<MenuItem<Wry>> = None;
+            let settings_item = MenuItemBuilder::with_id("settings", "Settings…")
+                .accelerator("CmdOrCtrl+,")
+                .build(app)?;
             let batch_rename_item = MenuItemBuilder::with_id("batch-rename", "Batch Rename…")
                 .accelerator("CmdOrCtrl+Shift+R")
                 .build(app)?;
@@ -2059,14 +2216,6 @@ pub fn run() {
                 .build(app)?;
             let meta_filter_item = MenuItemBuilder::with_id("meta-filter", "Metadata Filter")
                 .accelerator("CmdOrCtrl+F")
-                .build(app)?;
-            let birdid_item = MenuItemBuilder::with_id("birdid", "Identify Bird…")
-                .accelerator("CmdOrCtrl+Shift+I")
-                .enabled(false)
-                .build(app)?;
-            let species_lookup_item = MenuItemBuilder::with_id("species-lookup", "Bird Name Lookup…")
-                .accelerator("CmdOrCtrl+Shift+F")
-                .enabled(false)
                 .build(app)?;
             let move_item = MenuItemBuilder::with_id("move-photos", "Move to…")
                 .enabled(false)
@@ -2078,21 +2227,24 @@ pub fn run() {
                 .enabled(false)
                 .build(app)?;
 
-            let file_menu = SubmenuBuilder::new(app, "File")
+            let mut file_builder = SubmenuBuilder::new(app, "File")
                 .item(&open_item)
                 .item(&ingest_item)
-                .item(&quick_export_item)
-                .item(&batch_rename_item)
-                .item(&edit_meta_item)
-                .item(&meta_filter_item)
                 .separator()
-                .item(&birdid_item)
-                .item(&species_lookup_item)
+                .item(&quick_export_item);
+            if let Some(item) = &apple_photos_item {
+                file_builder = file_builder.item(item);
+            }
+            file_builder = file_builder
                 .separator()
                 .item(&move_item)
                 .item(&copy_item)
-                .item(&trash_item)
-                .build()?;
+                .item(&trash_item);
+            #[cfg(not(target_os = "macos"))]
+            {
+                file_builder = file_builder.separator().item(&settings_item);
+            }
+            let file_menu = file_builder.build()?;
 
             let undo_item = PredefinedMenuItem::undo(app, None)?;
             let redo_item = PredefinedMenuItem::redo(app, None)?;
@@ -2108,6 +2260,87 @@ pub fn run() {
                 .item(&copy_edit_item)
                 .item(&paste_item)
                 .item(&select_all_item)
+                .separator()
+                .item(&edit_meta_item)
+                .item(&batch_rename_item)
+                .build()?;
+
+            let rotate_left_item = MenuItemBuilder::with_id("rotate-left", "Rotate Left 90°")
+                .accelerator("CmdOrCtrl+[")
+                .enabled(false)
+                .build(app)?;
+            let rotate_right_item = MenuItemBuilder::with_id("rotate-right", "Rotate Right 90°")
+                .accelerator("CmdOrCtrl+]")
+                .enabled(false)
+                .build(app)?;
+            let mark_pick_item = MenuItemBuilder::with_id("mark-pick", "Flag as Pick (P)")
+                .enabled(false)
+                .build(app)?;
+            let mark_reject_item = MenuItemBuilder::with_id("mark-reject", "Flag as Reject (X)")
+                .enabled(false)
+                .build(app)?;
+            let mark_unflag_item = MenuItemBuilder::with_id("mark-unflag", "Clear Flag (U)")
+                .enabled(false)
+                .build(app)?;
+            let toggle_quick_item = MenuItemBuilder::with_id("toggle-quick", "Toggle Quick Collection (B)")
+                .enabled(false)
+                .build(app)?;
+            let photo_menu = SubmenuBuilder::new(app, "Photo")
+                .item(&rotate_left_item)
+                .item(&rotate_right_item)
+                .separator()
+                .item(&mark_pick_item)
+                .item(&mark_reject_item)
+                .item(&mark_unflag_item)
+                .separator()
+                .item(&toggle_quick_item)
+                .build()?;
+
+            let view_grid_item = MenuItemBuilder::with_id("view-grid", "Grid View (G)").build(app)?;
+            let view_loupe_item = MenuItemBuilder::with_id("view-loupe", "Loupe View (E)").build(app)?;
+            let view_compare_item = MenuItemBuilder::with_id("view-compare", "Compare View (C)").build(app)?;
+            let toggle_panels_item = MenuItemBuilder::with_id("toggle-panels", "Toggle Side Panels (Tab)").build(app)?;
+            let toggle_focus_item = MenuItemBuilder::with_id("toggle-focus", "Focus Mode (⇧Tab)").build(app)?;
+            let toggle_fullscreen_item = MenuItemBuilder::with_id("toggle-fullscreen", "Fullscreen (F)").build(app)?;
+            let toggle_focus_point_item = MenuItemBuilder::with_id("toggle-focus-point", "Focus Point Overlay (A)").build(app)?;
+            let toggle_info_overlay_item = MenuItemBuilder::with_id("toggle-info-overlay", "Info Overlay (I)").build(app)?;
+            let toggle_clipping_item = MenuItemBuilder::with_id("toggle-clipping", "Highlight/Shadow Clipping").build(app)?;
+            let view_menu = SubmenuBuilder::new(app, "View")
+                .item(&view_grid_item)
+                .item(&view_loupe_item)
+                .item(&view_compare_item)
+                .separator()
+                .item(&meta_filter_item)
+                .separator()
+                .item(&toggle_panels_item)
+                .item(&toggle_focus_item)
+                .item(&toggle_fullscreen_item)
+                .separator()
+                .item(&toggle_focus_point_item)
+                .item(&toggle_info_overlay_item)
+                .item(&toggle_clipping_item)
+                .build()?;
+
+            let open_workbench_item = MenuItemBuilder::with_id("open-workbench", "Smart Culling Workbench").build(app)?;
+            let open_stats_item = MenuItemBuilder::with_id("open-stats", "Bird Statistics").build(app)?;
+            let birdid_item = MenuItemBuilder::with_id("birdid", "Identify Bird…")
+                .accelerator("CmdOrCtrl+Shift+I")
+                .enabled(false)
+                .build(app)?;
+            let species_lookup_item = MenuItemBuilder::with_id("species-lookup", "Bird Name Lookup…")
+                .accelerator("CmdOrCtrl+Shift+F")
+                .enabled(false)
+                .build(app)?;
+            let pano_stitch_item = MenuItemBuilder::with_id("pano-stitch", "Panorama Stitch…")
+                .accelerator("CmdOrCtrl+Shift+P")
+                .build(app)?;
+            let tools_menu = SubmenuBuilder::new(app, "Tools")
+                .item(&open_workbench_item)
+                .item(&open_stats_item)
+                .separator()
+                .item(&birdid_item)
+                .item(&species_lookup_item)
+                .item(&pano_stitch_item)
                 .build()?;
 
             let minimize_item = PredefinedMenuItem::minimize(app, None)?;
@@ -2132,6 +2365,8 @@ pub fn run() {
                 let quit_item = PredefinedMenuItem::quit(app, None)?;
                 let app_menu = SubmenuBuilder::new(app, "SuperPicky")
                     .item(&about_item)
+                    .separator()
+                    .item(&settings_item)
                     .separator()
                     .item(&services_item)
                     .separator()
@@ -2158,6 +2393,9 @@ pub fn run() {
             let menu = menu_builder
                 .item(&file_menu)
                 .item(&edit_menu)
+                .item(&photo_menu)
+                .item(&view_menu)
+                .item(&tools_menu)
                 .item(&window_menu)
                 .build()?;
             app.set_menu(menu)?;
@@ -2166,14 +2404,11 @@ pub fn run() {
                 open_item,
                 ingest_item,
                 quick_export_item,
-                batch_rename_item,
-                edit_meta_item,
-                meta_filter_item,
-                birdid_item,
-                species_lookup_item,
+                apple_photos_item,
                 move_item,
                 copy_item,
                 trash_item,
+                settings_item,
                 edit_submenu: edit_menu,
                 undo_item,
                 redo_item,
@@ -2181,6 +2416,32 @@ pub fn run() {
                 copy_edit_item,
                 paste_item,
                 select_all_item,
+                edit_meta_item,
+                batch_rename_item,
+                photo_submenu: photo_menu,
+                rotate_left_item,
+                rotate_right_item,
+                mark_pick_item,
+                mark_reject_item,
+                mark_unflag_item,
+                toggle_quick_item,
+                view_submenu: view_menu,
+                view_grid_item,
+                view_loupe_item,
+                view_compare_item,
+                meta_filter_item,
+                toggle_panels_item,
+                toggle_focus_item,
+                toggle_fullscreen_item,
+                toggle_focus_point_item,
+                toggle_info_overlay_item,
+                toggle_clipping_item,
+                tools_submenu: tools_menu,
+                open_workbench_item,
+                open_stats_item,
+                birdid_item,
+                species_lookup_item,
+                pano_stitch_item,
                 window_submenu: window_menu,
                 minimize_item,
                 maximize_item,
@@ -2199,11 +2460,31 @@ pub fn run() {
                     "open-folder"
                         | "ingest"
                         | "quick-export"
+                        | "apple-photos"
+                        | "settings"
                         | "batch-rename"
                         | "edit-meta"
                         | "meta-filter"
+                        | "rotate-left"
+                        | "rotate-right"
+                        | "mark-pick"
+                        | "mark-reject"
+                        | "mark-unflag"
+                        | "toggle-quick"
+                        | "view-grid"
+                        | "view-loupe"
+                        | "view-compare"
+                        | "toggle-panels"
+                        | "toggle-focus"
+                        | "toggle-fullscreen"
+                        | "toggle-focus-point"
+                        | "toggle-info-overlay"
+                        | "toggle-clipping"
+                        | "open-workbench"
+                        | "open-stats"
                         | "birdid"
                         | "species-lookup"
+                        | "pano-stitch"
                         | "move-photos"
                         | "copy-photos"
                         | "trash-photos"
