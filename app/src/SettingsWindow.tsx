@@ -61,7 +61,7 @@ export function SettingsWindow({
 
   return (
     <DialogShell title={t("toolbar.settings")} onClose={onClose} widthClass={DIALOG_WIDTH.xl}>
-      <div className="flex h-[70vh] min-h-0 gap-4">
+      <div className="flex h-[min(80vh,48rem)] min-h-0 gap-4">
         <nav className="flex w-40 shrink-0 flex-col gap-0.5" aria-label={t("toolbar.settings")}>
           {SETTINGS_PAGES.map((p) => {
             const Icon = PAGE_ICON[p];

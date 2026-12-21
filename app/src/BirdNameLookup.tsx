@@ -150,7 +150,7 @@ export function BirdNameLookup({ initialQuery = null, initialKey = null, onClose
 
   return (
     <DialogShell title={t("speciesLookup.title")} onClose={onClose} widthClass={DIALOG_WIDTH.xxl} expandable>
-      <div className="flex flex-col gap-3">
+      <div className="flex h-[min(80vh,48rem)] flex-col gap-3">
         {/* 顶部搜索框 / Top search bar */}
         <div className="relative flex items-center">
           <Search
@@ -184,9 +184,9 @@ export function BirdNameLookup({ initialQuery = null, initialKey = null, onClose
         {searchErr && <ErrorBanner compact message={searchErr} />}
 
         {/* 左右双栏：左结果列表 + 右详情 / Two-column layout */}
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-12">
           {/* 左侧列表 / Left result list */}
-          <div className="flex h-96 flex-col gap-1 overflow-y-auto rounded-md border border-border-color bg-bg-primary/40 p-1.5 md:col-span-5">
+          <div className="flex min-h-0 flex-col gap-1 overflow-y-auto rounded-md border border-border-color bg-bg-primary/40 p-1.5 md:col-span-5">
             {searching && (
               <div className="flex items-center gap-1.5 px-2 py-2 text-xs text-text-tertiary">
                 <Loader2 size={ICON.xs} className="animate-spin" />
@@ -243,7 +243,7 @@ export function BirdNameLookup({ initialQuery = null, initialKey = null, onClose
           </div>
 
           {/* 右侧详情 / Right detail pane */}
-          <div className="flex h-96 flex-col gap-3 overflow-y-auto rounded-md border border-border-color bg-bg-primary/40 p-3 md:col-span-7">
+          <div className="flex min-h-0 flex-col gap-3 overflow-y-auto rounded-md border border-border-color bg-bg-primary/40 p-3 md:col-span-7">
             {infoLoading && (
               <div className="flex h-full items-center justify-center gap-2 text-xs text-text-tertiary">
                 <Loader2 size={ICON.sm} className="animate-spin" />

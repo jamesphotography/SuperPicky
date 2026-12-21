@@ -415,7 +415,7 @@ export function BirdIdPanel({
 
   return (
     <DialogShell title={t("birdid.title")} onClose={onClose} widthClass={DIALOG_WIDTH.xxl} expandable>
-      <div className="flex flex-col gap-3">
+      <div className="flex h-[min(80vh,48rem)] flex-col gap-3">
         {/* 工具栏：图片来源按钮 / Image source actions */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -507,9 +507,9 @@ export function BirdIdPanel({
         {error && <ErrorBanner compact message={error} />}
 
         {/* 主体双栏：左图 + 右候选列表 / Main two-column layout */}
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {/* 左侧预览与定位框 / Left image preview + YOLO bbox */}
-          <div className="flex flex-col gap-2">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-2">
+          {/* 左侧预览与定位框 / Left image preview + bbox */}
+          <div className="flex min-h-0 flex-col gap-2">
             <div
               ref={previewBoxRef}
               onDragOver={(e) => {
@@ -539,7 +539,7 @@ export function BirdIdPanel({
                   })
                   .catch((err) => setError(String(err)));
               }}
-              className={`relative flex h-72 w-full items-center justify-center overflow-hidden rounded-md border bg-bg-primary/80 transition-colors ${
+              className={`relative flex min-h-0 flex-1 w-full items-center justify-center overflow-hidden rounded-md border bg-bg-primary/80 transition-colors ${
                 dragging ? "border-select bg-select/10" : "border-border-color"
               }`}
             >
