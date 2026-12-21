@@ -538,7 +538,7 @@ export function GridPanel(p: Props) {
 
       {p.sp && p.spFilter && p.onSpFilter && (
         <div className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-border-color bg-bg-primary/40 px-3.5 py-1.5 text-xs text-text-secondary">
-          <span className="inline-flex items-center gap-1 font-semibold text-success" title={p.sp.dbPath}>
+          <span className="inline-flex items-center gap-1 font-semibold text-text-secondary" title={p.sp.dbPath}>
             <Sparkles size={ICON.sm} />
             {t("sp.sectionTitle")}
             <span className="tabular font-normal text-text-tertiary">({p.sp.matched})</span>

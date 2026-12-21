@@ -401,9 +401,9 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
     <div
       className={clsx(
         "grid-cell",
-        isExpandedStack && "bg-select/15",
-        isFirstInStack && "rounded-l-lg border-l-2 border-select",
-        isLastInStack && "rounded-r-lg border-r-2 border-select",
+        isExpandedStack && "bg-surface/60",
+        isFirstInStack && "rounded-l-lg border-l-2 border-text-secondary/50",
+        isLastInStack && "rounded-r-lg border-r-2 border-text-secondary/50",
       )}
       style={{ width: size, height: size }}
       title={entry.rel}
@@ -420,7 +420,7 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
           selected && "selected",
           checked && !selected && "in-selection",
           mark.flag === "reject" && "rejected",
-          stack && !selected && (isExpandedStack ? "ring-2 ring-select/75" : "ring-1 ring-warning/60"),
+          isExpandedStack && !selected && "ring-1 ring-text-secondary/50",
         )}
         onMouseDown={(e) => onPickDown(e, (m) => onPick(idx, m))}
         onContextMenu={(e) => {
@@ -439,8 +439,8 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
         {isExpandedStack && (
           <div
             className={clsx(
-              "pointer-events-none absolute inset-x-0 top-0 z-10 h-1",
-              stackTile?.isCover ? "bg-warning" : "bg-select",
+              "pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5",
+              stackTile?.isCover ? "bg-text-primary/80" : "bg-text-tertiary/60",
             )}
           />
         )}
@@ -463,9 +463,9 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
               checked ? "left-7" : "left-1.5",
               stackTile?.expanded
                 ? stackTile.isCover
-                  ? "bg-warning text-black hover:bg-warning/85"
-                  : "bg-select text-white hover:bg-select/85"
-                : "border border-warning/60 bg-black/85 text-warning hover:bg-warning hover:text-black",
+                  ? "bg-white/90 text-black hover:bg-white"
+                  : "border border-border-color bg-black/75 text-white/90 hover:bg-black/90"
+                : "border border-border-color bg-black/75 text-white/90 hover:bg-white/90 hover:text-black",
             )}
           >
             <Layers size={ICON.xs} />
@@ -487,30 +487,17 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
             <Film size={ICON.xs} />
           </span>
         )}
-        {sp && (sp.picked || sp.isFlying || sp.focusStatus) && (
+        {sp && (sp.picked || sp.isFlying) && (
           <div className="pointer-events-none absolute top-1.5 right-1.5 flex items-center gap-1">
             {sp.picked && (
-              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-black/65 text-warning" title={t("sp.picked")}>
+              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-black/65 text-white/90" title={t("sp.picked")}>
                 <Crown size={ICON.xs} />
               </span>
             )}
             {sp.isFlying && (
-              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-black/65 text-info" title="Flying">
+              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-black/65 text-white/90" title={t("sp.flying")}>
                 <Feather size={ICON.xs} />
               </span>
-            )}
-            {sp.focusStatus && (
-              <span
-                className={clsx(
-                  "h-2 w-2 rounded-full ring-1 ring-black/70",
-                  sp.focusStatus === "BEST"
-                    ? "bg-success"
-                    : sp.focusStatus === "GOOD"
-                      ? "bg-info"
-                      : "bg-reject",
-                )}
-                title={`Focus: ${sp.focusStatus}`}
-              />
             )}
           </div>
         )}
