@@ -70,7 +70,7 @@ import {
 } from "./export/cropMath";
 import { CropOverlay } from "./export/CropOverlay";
 import { isCollectionRoot } from "./collections";
-import { DialogShell } from "./FileOpsDialogs";
+import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { useEscape } from "./metadata/shared";
 import { Button, ICON } from "./ui";
 
@@ -510,7 +510,7 @@ export function QuickExportDialog({
         onClose={() => {
           if (!running) onClose();
         }}
-        widthClass="max-w-5xl"
+        widthClass={DIALOG_WIDTH.panel}
         expandable
         defaultExpanded
       >

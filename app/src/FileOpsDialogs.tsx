@@ -231,11 +231,16 @@ export function PermanentDeletePhotosDialog({
  * Shared dialog width presets (+~25% roomier across the app).
  */
 export const DIALOG_WIDTH = {
-  sm: "max-w-lg",
-  md: "max-w-xl",
-  lg: "max-w-2xl",
-  xl: "max-w-4xl",
-  xxl: "max-w-5xl",
+  /** 极简确认弹窗（仅 2~3 行提示 + 取消/确定） / Compact confirmation prompts. */
+  confirm: "max-w-xl",
+  /** 全部功能型对话框统一尺寸，与「从存储卡导入」一致 / Unified full-size workspace dialogs. */
+  panel: "w-[72rem] max-w-[92vw]",
+  // Legacy aliases kept mapped to the unified scale so every functional dialog matches IngestDialog.
+  sm: "max-w-xl",
+  md: "w-[72rem] max-w-[92vw]",
+  lg: "w-[72rem] max-w-[92vw]",
+  xl: "w-[72rem] max-w-[92vw]",
+  xxl: "w-[72rem] max-w-[92vw]",
 } as const;
 
 export function DialogShell({

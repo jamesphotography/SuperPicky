@@ -18,7 +18,7 @@ import {
   type PanoProjection,
   type PanoResolution,
 } from "./api";
-import { DialogShell } from "./FileOpsDialogs";
+import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { Button, ErrorBanner, SegmentedControl, Switch } from "./ui";
 
 const PRESETS: PanoPreset[] = ["landscapeOrDrone", "djiSphere360", "djiTinyPlanet", "milkyWayAstro", "architecture"];
@@ -137,7 +137,7 @@ export function PanoramaDialog({ generation, indices, onClose, onSaved, autoPrev
   const ext = options?.format === "tiff" ? "tif" : "dng";
 
   return (
-    <DialogShell title={t("pano.title")} onClose={close} widthClass="max-w-4xl">
+    <DialogShell title={t("pano.title")} onClose={close} widthClass={DIALOG_WIDTH.panel}>
       {probeErr && <ErrorBanner message={probeErr} />}
       {toolchainMissing && probe ? (
         <div className="flex flex-col gap-3 rounded border border-warning/40 bg-warning/10 p-3 text-sm text-warning">

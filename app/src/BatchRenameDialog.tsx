@@ -20,7 +20,7 @@ import {
   type RenameOptions,
   type RenameRowInput,
 } from "./batchRename";
-import { DialogShell } from "./FileOpsDialogs";
+import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { flushMarks, getMark } from "./marks";
 import { useEscape } from "./metadata/shared";
 import { Button, ICON } from "./ui";
@@ -199,7 +199,7 @@ export function BatchRenameDialog({
       onClose={() => {
         if (!applying) onClose();
       }}
-      widthClass="max-w-4xl"
+      widthClass={DIALOG_WIDTH.panel}
       expandable
     >
       <div className="flex min-h-0 flex-1 flex-col gap-4 text-sm text-text-primary">

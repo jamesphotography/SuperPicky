@@ -12,6 +12,7 @@ import {
   type WriteItem,
   type WriteReport,
 } from "./api";
+import { DIALOG_WIDTH } from "./FileOpsDialogs";
 import { formatBytes, refreshBatches } from "./sendto";
 import { Button, ErrorBanner, IconButton, ICON } from "./ui";
 
@@ -83,7 +84,7 @@ export function BatchesDialog({ batches, onClose, onWrittenBack }: Props) {
   }
 
   return (
-    <ModalShell title={t("batches.title")} onClose={onClose} widthClass="max-w-2xl">
+    <ModalShell title={t("batches.title")} onClose={onClose} widthClass={DIALOG_WIDTH.panel}>
       {batches.length === 0 ? (
         <div className="py-10 text-center text-sm text-text-tertiary">{t("batches.empty")}</div>
       ) : (
@@ -226,7 +227,7 @@ function WriteBackView({
   const pendingCount = items ? items.filter((i) => !i.done).length : 0;
 
   return (
-    <ModalShell title={`${t("batches.confirmTitle")} — ${batch.name}`} onClose={onBack} widthClass="max-w-3xl">
+    <ModalShell title={`${t("batches.confirmTitle")} — ${batch.name}`} onClose={onBack} widthClass={DIALOG_WIDTH.panel}>
       <div className="flex flex-col gap-3">
         {sourceMissing && (
           <ErrorBanner
@@ -374,7 +375,7 @@ function DiscardConfirm({
   const [err, setErr] = useState<string | null>(null);
 
   return (
-    <ModalShell title={t("batches.discardTitle")} onClose={onCancel} widthClass="max-w-md">
+    <ModalShell title={t("batches.discardTitle")} onClose={onCancel} widthClass={DIALOG_WIDTH.confirm}>
       <div className="flex flex-col gap-3 text-sm">
         <div className="text-text-secondary">{batch.name}</div>
         <div className="text-text-secondary">{t("batches.discardBody")}</div>

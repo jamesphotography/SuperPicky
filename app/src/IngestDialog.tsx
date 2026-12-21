@@ -29,7 +29,7 @@ import {
   type IngestReport,
   type ScanResult,
 } from "./api";
-import { DialogShell } from "./FileOpsDialogs";
+import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { formatBytes, updateIngestPrefs, useIngestPrefs, useIngestProgress } from "./ingest";
 import { IngestPreviewGrid } from "./IngestPreviewGrid";
 import {
@@ -359,7 +359,7 @@ export function IngestDialog({
     <DialogShell
       title={t("ingest.title")}
       onClose={() => !running && onClose()}
-      widthClass="max-w-[92vw] w-[72rem]"
+      widthClass={DIALOG_WIDTH.panel}
     >
       <div className="flex h-[min(80vh,48rem)] flex-col gap-3 text-sm">
         <div className="flex min-h-0 flex-1 gap-4">
