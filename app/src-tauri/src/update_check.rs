@@ -1,16 +1,33 @@
-//! 只读官网版本检查（对应 4.6x `tools/site_version.py`）。
-//! Read-only site release version check (mirrors 4.6x `tools/site_version.py`).
-//!
-//! 仅在用户主动点击「检查更新」时请求静态清单 `downloads_github.json`，
-//! 不走 GitHub Releases API（避免 CUDA 安装包 >2GB 的限制），不下载也不修改本地文件。
+//! 只读官网版本检查 + 轻量更新包多源下载（支持 GitHub 直连 + Cloudflare 反代自动回退 + SHA-256 校验）。
+//! Read-only site release check + multi-source lightweight update package downloader
+//! (GitHub direct + Cloudflare proxy fallback + streaming SHA-256 verification).
 
-use std::time::Duration;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 const DEFAULT_MANIFEST_URL: &str = "https://superpicky.app/downloads_github.json";
 const DEFAULT_DOWNLOAD_PAGE: &str = "https://superpicky.app/#download";
+const DEFAULT_CF_PROXY: &str = "https://dl.superpicky.app";
+const GITHUB_RELEASE_PREFIX: &str =
+    "https://github.com/jamesphotography/SuperPicky/releases/download/";
 const HTTP_TIMEOUT_SECS: u64 = 8;
+const DOWNLOAD_CONNECT_TIMEOUT_SECS: u64 = 12;
+const DOWNLOAD_READ_TIMEOUT_SECS: u64 = 30;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdatePackageInfo {
+    pub filename: String,
+    pub url: String,
+    pub sha256: Option<String>,
+    pub size: Option<u64>,
+    pub candidate_urls: Vec<String>,
+}
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -19,7 +36,24 @@ pub struct UpdateCheckResult {
     pub latest_version: Option<String>,
     pub has_update: bool,
     pub download_url: String,
+    pub release_notes: Option<String>,
+    pub update_package: Option<UpdatePackageInfo>,
     pub error: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateDownloadProgress {
+    pub downloaded: u64,
+    pub total: Option<u64>,
+    pub source: String,
+    pub phase: String,
+}
+
+#[derive(Default)]
+pub struct UpdateDownloadState {
+    pub cancel: AtomicBool,
+    pub busy: AtomicBool,
 }
 
 fn manifest_url() -> String {
@@ -38,6 +72,29 @@ pub fn download_page_url() -> String {
         .unwrap_or_else(|| DEFAULT_DOWNLOAD_PAGE.to_string())
 }
 
+pub fn current_platform_key() -> &'static str {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        "macos_arm64"
+    }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        "macos_x86_64"
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        "windows_x64"
+    }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        "windows_arm64"
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        "linux_x64"
+    }
+}
+
 /// 去掉版本号前导 `v` / `V` 并去除首尾空白。
 /// Strip a leading `v`/`V` and surrounding whitespace from a version string.
 pub fn normalize_version(raw: &str) -> String {
@@ -50,8 +107,6 @@ pub fn normalize_version(raw: &str) -> String {
         .to_string()
 }
 
-/// 可比较的版本号表示：`(major, minor, patch, stage_rank, pre_num)`。
-/// `stage_rank`: 0 = alpha, 1 = beta, 2 = rc, 3 = final release。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct ParsedVersion {
     major: u64,
@@ -66,7 +121,6 @@ fn parse_version(raw: &str) -> Option<ParsedVersion> {
     if s.is_empty() {
         return None;
     }
-    // Split numeric core (e.g. "5.0.0") from optional prerelease suffix (e.g. "-rc1", "RC2", "-beta.1").
     let mut split_idx = s.len();
     for (idx, ch) in s.char_indices() {
         if !(ch.is_ascii_digit() || ch == '.') {
@@ -129,19 +183,122 @@ pub fn is_newer_version(latest: &str, current: &str) -> bool {
     }
 }
 
-/// 解析官网 `downloads_github.json` 中的 `latest.tag`。
-/// Extract and normalize `latest.tag` from the site manifest JSON.
-pub fn parse_manifest_tag(payload: &str) -> Result<String, String> {
+/// 按「GitHub 直连 → 服务端下发代理 / Cloudflare 反代」顺序构造候选下载链接列表。
+/// Build ordered candidate download URLs: direct GitHub URL first, then configured proxies.
+pub fn build_candidate_urls(direct_url: &str, proxies: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let direct = direct_url.trim();
+    if direct.starts_with("https://") || direct.starts_with("http://") {
+        out.push(direct.to_string());
+    }
+    let mut all_proxies: Vec<String> = proxies.to_vec();
+    if !all_proxies
+        .iter()
+        .any(|p| p.trim_end_matches('/') == DEFAULT_CF_PROXY)
+    {
+        all_proxies.push(DEFAULT_CF_PROXY.to_string());
+    }
+    for raw_proxy in all_proxies {
+        let proxy = raw_proxy.trim().trim_end_matches('/');
+        if !(proxy.starts_with("https://") || proxy.starts_with("http://")) {
+            continue;
+        }
+        let rewritten = if let Some(rest) = direct.strip_prefix(GITHUB_RELEASE_PREFIX) {
+            if proxy == DEFAULT_CF_PROXY || proxy.contains("superpicky.app") {
+                format!("{proxy}/{rest}")
+            } else {
+                format!("{proxy}/{direct}")
+            }
+        } else {
+            continue;
+        };
+        if !out.contains(&rewritten) {
+            out.push(rewritten);
+        }
+    }
+    out
+}
+
+fn sanitize_filename(name: &str) -> Option<String> {
+    let base = name.rsplit(['/', '\\']).next()?.trim();
+    if base.is_empty() || base == "." || base == ".." || base.contains("..") {
+        return None;
+    }
+    Some(base.to_string())
+}
+
+pub struct ParsedManifest {
+    pub tag: String,
+    pub notes: Option<String>,
+    pub update_package: Option<UpdatePackageInfo>,
+}
+
+/// 解析官网 `downloads_github.json` 中的版本、更新说明与当前平台轻量更新包。
+/// Parse `latest.tag`, optional release notes, and platform lightweight update package.
+pub fn parse_manifest(payload: &str, platform_key: &str) -> Result<ParsedManifest, String> {
     let value: serde_json::Value =
         serde_json::from_str(payload).map_err(|e| format!("invalid manifest: {e}"))?;
-    let tag = value
+    let latest = value
         .get("latest")
-        .and_then(|l| l.get("tag"))
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| "manifest missing 'latest' section".to_string())?;
+    let tag = latest
+        .get("tag")
         .and_then(|t| t.as_str())
         .map(normalize_version)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "manifest missing 'latest.tag'".to_string())?;
-    Ok(tag)
+    let notes = latest
+        .get("notes")
+        .and_then(|n| n.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let proxies: Vec<String> = latest
+        .get("proxies")
+        .and_then(|p| p.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let update_package = latest
+        .get("update_packages")
+        .and_then(|m| m.get(platform_key))
+        .and_then(|p| p.as_object())
+        .and_then(|obj| {
+            let url = obj.get("url")?.as_str()?.trim().to_string();
+            let filename = obj
+                .get("filename")
+                .and_then(|f| f.as_str())
+                .and_then(sanitize_filename)
+                .or_else(|| sanitize_filename(&url))?;
+            let sha256 = obj
+                .get("sha256")
+                .and_then(|s| s.as_str())
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()));
+            let size = obj.get("size").and_then(|s| s.as_u64());
+            let candidate_urls = build_candidate_urls(&url, &proxies);
+            if candidate_urls.is_empty() {
+                return None;
+            }
+            Some(UpdatePackageInfo {
+                filename,
+                url,
+                sha256,
+                size,
+                candidate_urls,
+            })
+        });
+
+    Ok(ParsedManifest {
+        tag,
+        notes,
+        update_package,
+    })
 }
 
 /// 查询官网发布清单，判断是否需要更新（不抛 panic，所有错误收敛进 `error` 字段）。
@@ -163,6 +320,8 @@ pub fn check_site_version(current_version: &str) -> UpdateCheckResult {
                 latest_version: None,
                 has_update: false,
                 download_url,
+                release_notes: None,
+                update_package: None,
                 error: Some(e.to_string()),
             };
         }
@@ -177,6 +336,8 @@ pub fn check_site_version(current_version: &str) -> UpdateCheckResult {
                     latest_version: None,
                     has_update: false,
                     download_url,
+                    release_notes: None,
+                    update_package: None,
                     error: Some(e.to_string()),
                 };
             }
@@ -187,27 +348,190 @@ pub fn check_site_version(current_version: &str) -> UpdateCheckResult {
                 latest_version: None,
                 has_update: false,
                 download_url,
+                release_notes: None,
+                update_package: None,
                 error: Some(e.to_string()),
             };
         }
     };
 
-    match parse_manifest_tag(&body) {
-        Ok(latest) => UpdateCheckResult {
-            has_update: is_newer_version(&latest, &current),
-            current_version: current,
-            latest_version: Some(latest),
-            download_url,
-            error: None,
-        },
+    match parse_manifest(&body, current_platform_key()) {
+        Ok(parsed) => {
+            let has_update = is_newer_version(&parsed.tag, &current);
+            UpdateCheckResult {
+                has_update,
+                current_version: current,
+                latest_version: Some(parsed.tag),
+                download_url,
+                release_notes: parsed.notes,
+                update_package: if has_update {
+                    parsed.update_package
+                } else {
+                    None
+                },
+                error: None,
+            }
+        }
         Err(err) => UpdateCheckResult {
             current_version: current,
             latest_version: None,
             has_update: false,
             download_url,
+            release_notes: None,
+            update_package: None,
             error: Some(err),
         },
     }
+}
+
+fn host_label(url: &str) -> String {
+    url.strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(url)
+        .split('/')
+        .next()
+        .unwrap_or(url)
+        .to_string()
+}
+
+/// 逐源尝试下载轻量更新包（直连 GitHub → Cloudflare 反代等），流式计算 SHA-256 校验，
+/// 支持中途取消。返回下载完成后的本地安装包路径。
+/// Download a lightweight update package trying each candidate URL in order, with
+/// streaming SHA-256 verification and cancellation support.
+pub fn download_package<F>(
+    pkg: &UpdatePackageInfo,
+    cancel: &AtomicBool,
+    on_progress: F,
+) -> Result<PathBuf, String>
+where
+    F: Fn(UpdateDownloadProgress),
+{
+    let filename = sanitize_filename(&pkg.filename)
+        .ok_or_else(|| "invalid update package filename".to_string())?;
+    if pkg.candidate_urls.is_empty() {
+        return Err("no download URLs available".to_string());
+    }
+
+    let dir = std::env::temp_dir().join("SuperPicky-updates");
+    fs::create_dir_all(&dir).map_err(|e| format!("failed to create update temp dir: {e}"))?;
+    let dest = dir.join(&filename);
+    let part = dir.join(format!("{filename}.part"));
+
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(DOWNLOAD_CONNECT_TIMEOUT_SECS))
+        .timeout(Duration::from_secs(DOWNLOAD_READ_TIMEOUT_SECS * 20))
+        .user_agent(format!("SuperPicky/{}", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut errors: Vec<String> = Vec::new();
+    for url in &pkg.candidate_urls {
+        if cancel.load(Ordering::Acquire) {
+            let _ = fs::remove_file(&part);
+            return Err("cancelled".to_string());
+        }
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            continue;
+        }
+        let source = host_label(url);
+        on_progress(UpdateDownloadProgress {
+            downloaded: 0,
+            total: pkg.size,
+            source: source.clone(),
+            phase: "downloading".to_string(),
+        });
+
+        let mut resp = match client.get(url).send().and_then(|r| r.error_for_status()) {
+            Ok(r) => r,
+            Err(e) => {
+                errors.push(format!("{source}: {e}"));
+                continue;
+            }
+        };
+
+        let total = resp.content_length().or(pkg.size);
+        let mut out = match File::create(&part) {
+            Ok(f) => f,
+            Err(e) => return Err(format!("failed to create temp file: {e}")),
+        };
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 64 * 1024];
+        let mut downloaded: u64 = 0;
+        let mut last_emit = Instant::now();
+        let mut stream_err: Option<String> = None;
+
+        loop {
+            if cancel.load(Ordering::Acquire) {
+                drop(out);
+                let _ = fs::remove_file(&part);
+                return Err("cancelled".to_string());
+            }
+            match resp.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if let Err(e) = out.write_all(&buf[..n]) {
+                        stream_err = Some(format!("disk write failed: {e}"));
+                        break;
+                    }
+                    hasher.update(&buf[..n]);
+                    downloaded += n as u64;
+                    if last_emit.elapsed() >= Duration::from_millis(80) {
+                        on_progress(UpdateDownloadProgress {
+                            downloaded,
+                            total,
+                            source: source.clone(),
+                            phase: "downloading".to_string(),
+                        });
+                        last_emit = Instant::now();
+                    }
+                }
+                Err(e) => {
+                    stream_err = Some(format!("{source}: {e}"));
+                    break;
+                }
+            }
+        }
+        drop(out);
+
+        if let Some(err) = stream_err {
+            let _ = fs::remove_file(&part);
+            errors.push(err);
+            continue;
+        }
+
+        if let Some(expected) = &pkg.sha256 {
+            on_progress(UpdateDownloadProgress {
+                downloaded,
+                total,
+                source: source.clone(),
+                phase: "verifying".to_string(),
+            });
+            let actual = hasher.finalize_hex();
+            if actual != *expected {
+                let _ = fs::remove_file(&part);
+                errors.push(format!("{source}: SHA-256 mismatch"));
+                continue;
+            }
+        }
+
+        if dest.exists() {
+            let _ = fs::remove_file(&dest);
+        }
+        fs::rename(&part, &dest).map_err(|e| format!("failed to finalize download: {e}"))?;
+        on_progress(UpdateDownloadProgress {
+            downloaded,
+            total: total.or(Some(downloaded)),
+            source,
+            phase: "done".to_string(),
+        });
+        return Ok(dest);
+    }
+
+    Err(if errors.is_empty() {
+        "download failed".to_string()
+    } else {
+        errors.join(" | ")
+    })
 }
 
 /// 在系统默认浏览器中打开安全的 HTTP(S) 链接。
@@ -241,6 +565,137 @@ pub fn open_http_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 零依赖纯 Rust SHA-256（RFC 6234），用于校验轻量更新包完整性。
+/// Zero-dependency pure Rust SHA-256 (RFC 6234) for verifying downloaded update packages.
+struct Sha256 {
+    state: [u32; 8],
+    buf: [u8; 64],
+    buf_len: usize,
+    total_len: u64,
+}
+
+impl Sha256 {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+
+    fn new() -> Self {
+        Self {
+            state: [
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,
+                0x1f83d9ab, 0x5be0cd19,
+            ],
+            buf: [0u8; 64],
+            buf_len: 0,
+            total_len: 0,
+        }
+    }
+
+    fn compress(&mut self, block: &[u8; 64]) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                block[i * 4],
+                block[i * 4 + 1],
+                block[i * 4 + 2],
+                block[i * 4 + 3],
+            ]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.state;
+        for (i, &wi) in w.iter().enumerate() {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(Self::K[i])
+                .wrapping_add(wi);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        self.state[0] = self.state[0].wrapping_add(a);
+        self.state[1] = self.state[1].wrapping_add(b);
+        self.state[2] = self.state[2].wrapping_add(c);
+        self.state[3] = self.state[3].wrapping_add(d);
+        self.state[4] = self.state[4].wrapping_add(e);
+        self.state[5] = self.state[5].wrapping_add(f);
+        self.state[6] = self.state[6].wrapping_add(g);
+        self.state[7] = self.state[7].wrapping_add(h);
+    }
+
+    fn update(&mut self, mut data: &[u8]) {
+        self.total_len = self.total_len.wrapping_add(data.len() as u64);
+        if self.buf_len > 0 {
+            let take = (64 - self.buf_len).min(data.len());
+            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
+            self.buf_len += take;
+            data = &data[take..];
+            if self.buf_len == 64 {
+                let block = self.buf;
+                self.compress(&block);
+                self.buf_len = 0;
+            }
+        }
+        while data.len() >= 64 {
+            let mut block = [0u8; 64];
+            block.copy_from_slice(&data[..64]);
+            self.compress(&block);
+            data = &data[64..];
+        }
+        if !data.is_empty() {
+            self.buf[..data.len()].copy_from_slice(data);
+            self.buf_len = data.len();
+        }
+    }
+
+    fn finalize_hex(mut self) -> String {
+        let bit_len = self.total_len.wrapping_mul(8);
+        self.update(&[0x80]);
+        if self.buf_len > 56 {
+            let pad = 64 - self.buf_len;
+            self.update(&vec![0u8; pad]);
+        }
+        let pad = 56 - self.buf_len;
+        if pad > 0 {
+            self.update(&vec![0u8; pad]);
+        }
+        self.update(&bit_len.to_be_bytes());
+        let mut hex = String::with_capacity(64);
+        for word in self.state {
+            use std::fmt::Write as _;
+            let _ = write!(hex, "{word:08x}");
+        }
+        hex
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,11 +713,49 @@ mod tests {
     }
 
     #[test]
-    fn parses_manifest_tag_and_rejects_bad_json() {
-        let ok = r#"{"latest":{"tag":"v5.1.0","date":"2026-12-25"}}"#;
-        assert_eq!(parse_manifest_tag(ok).unwrap(), "5.1.0");
-        assert!(parse_manifest_tag("{}").is_err());
-        assert!(parse_manifest_tag("not json").is_err());
+    fn parses_manifest_with_update_packages_and_proxies() {
+        let ok = r#"{
+            "latest": {
+                "tag": "v5.1.0",
+                "notes": "Bug fixes",
+                "proxies": ["https://dl.superpicky.app"],
+                "update_packages": {
+                    "macos_arm64": {
+                        "filename": "SuperPicky-5.1.0-update-arm64.dmg",
+                        "url": "https://github.com/jamesphotography/SuperPicky/releases/download/v5.1.0/SuperPicky-5.1.0-update-arm64.dmg",
+                        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                        "size": 52428800
+                    }
+                }
+            }
+        }"#;
+        let parsed = parse_manifest(ok, "macos_arm64").unwrap();
+        assert_eq!(parsed.tag, "5.1.0");
+        assert_eq!(parsed.notes.as_deref(), Some("Bug fixes"));
+        let pkg = parsed.update_package.unwrap();
+        assert_eq!(pkg.filename, "SuperPicky-5.1.0-update-arm64.dmg");
+        assert_eq!(pkg.candidate_urls.len(), 2);
+        assert_eq!(
+            pkg.candidate_urls[1],
+            "https://dl.superpicky.app/v5.1.0/SuperPicky-5.1.0-update-arm64.dmg"
+        );
+        assert!(parse_manifest("{}", "macos_arm64").is_err());
+        assert!(parse_manifest("not json", "macos_arm64").is_err());
+    }
+
+    #[test]
+    fn sha256_matches_nist_vectors() {
+        let mut h = Sha256::new();
+        h.update(b"abc");
+        assert_eq!(
+            h.finalize_hex(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let h_empty = Sha256::new();
+        assert_eq!(
+            h_empty.finalize_hex(),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
     }
 
     #[test]

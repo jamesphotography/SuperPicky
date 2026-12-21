@@ -809,8 +809,47 @@ async fn check_for_updates() -> update_check::UpdateCheckResult {
         latest_version: None,
         has_update: false,
         download_url: update_check::download_page_url(),
+        release_notes: None,
+        update_package: None,
         error: Some(e.to_string()),
     })
+}
+
+#[tauri::command]
+async fn download_update_package(
+    pkg: update_check::UpdatePackageInfo,
+    app: AppHandle,
+    state: State<'_, Arc<update_check::UpdateDownloadState>>,
+) -> Result<String, String> {
+    if state
+        .busy
+        .swap(true, std::sync::atomic::Ordering::AcqRel)
+    {
+        return Err("update download already in progress".to_string());
+    }
+    state
+        .cancel
+        .store(false, std::sync::atomic::Ordering::Release);
+    let state_clone = Arc::clone(&state);
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let out = update_check::download_package(&pkg, &state_clone.cancel, |prog| {
+            let _ = app.emit("update-download-progress", prog);
+        });
+        state_clone
+            .busy
+            .store(false, std::sync::atomic::Ordering::Release);
+        out
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    res.map(|p| p.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn cancel_update_download(state: State<'_, Arc<update_check::UpdateDownloadState>>) {
+    state
+        .cancel
+        .store(true, std::sync::atomic::Ordering::Release);
 }
 
 #[tauri::command]
@@ -2184,6 +2223,7 @@ pub fn run() {
         .manage(Arc::new(IngestState::default()))
         .manage(Arc::new(FolderMoveState::default()))
         .manage(Arc::new(BirdIdState::default()))
+        .manage(Arc::new(update_check::UpdateDownloadState::default()))
         .manage(Arc::new(apple_photos::ApplePhotosState::default()))
         .manage(Arc::new(focus::FocusStore::new()))
         .manage(sp_runner)
@@ -2588,6 +2628,8 @@ pub fn run() {
             open_default,
             open_in_maps,
             check_for_updates,
+            download_update_package,
+            cancel_update_download,
             open_external_url,
             focus_point,
             rotate_entries,

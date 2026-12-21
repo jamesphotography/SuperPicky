@@ -274,15 +274,37 @@ export const openDefault = (path: string) => invoke<void>("open_default", { path
 export const openInMaps = (lat: number, lon: number, label?: string) =>
   invoke<void>("open_in_maps", { lat, lon, label: label ?? null });
 
+export interface UpdatePackageInfo {
+  filename: string;
+  url: string;
+  sha256: string | null;
+  size: number | null;
+  candidateUrls: string[];
+}
+
 export interface UpdateCheckResult {
   currentVersion: string;
   latestVersion: string | null;
   hasUpdate: boolean;
   downloadUrl: string;
+  releaseNotes: string | null;
+  updatePackage: UpdatePackageInfo | null;
   error: string | null;
 }
 
+export interface UpdateDownloadProgress {
+  downloaded: number;
+  total: number | null;
+  source: string;
+  phase: "downloading" | "verifying" | "done";
+}
+
 export const checkForUpdates = () => invoke<UpdateCheckResult>("check_for_updates");
+
+export const downloadUpdatePackage = (pkg: UpdatePackageInfo) =>
+  invoke<string>("download_update_package", { pkg });
+
+export const cancelUpdateDownload = () => invoke<void>("cancel_update_download");
 
 export const openExternalUrl = (url: string) => invoke<void>("open_external_url", { url });
 
