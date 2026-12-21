@@ -41,6 +41,7 @@ import {
 } from "./spQueue";
 import { formatElapsed } from "./spRunLog";
 import type { SuperPickyRunState } from "./SuperPickyDialog";
+import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { Button, ErrorBanner, SegmentedControl, ICON } from "./ui";
 
 export type HomeViewMode = "cull" | "browse";
@@ -90,7 +91,7 @@ interface Props {
   runState: SuperPickyRunState | null;
   onStart: (dir: string, options: SuperPickyRunOptions) => void;
   onStartQueue: (items: SpQueueItem[], shared: SpSharedOptions) => void;
-  onReset: (dir: string) => Promise<void>;
+  onReset: (dir: string, clearSpeciesLocks?: boolean) => Promise<void>;
   onCancel: () => void;
   onOpenSettings: () => void;
   onViewResults: (dir: string, organized: boolean) => void;
@@ -134,6 +135,8 @@ export function SuperPickyWorkbench({
   const [pathInput, setPathInput] = useState("");
   const [params, setParams] = useState<QuickParams>(DEFAULT_PARAMS);
   const [resetting, setResetting] = useState(false);
+  const [resetConfirmDir, setResetConfirmDir] = useState<string | null>(null);
+  const [clearLocksOnReset, setClearLocksOnReset] = useState(false);
   const [copiedLog, setCopiedLog] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const logEndRef = useRef<HTMLDivElement>(null);
@@ -409,7 +412,7 @@ export function SuperPickyWorkbench({
     });
   };
 
-  const handleResetClick = async () => {
+  const handleResetClick = () => {
     if (running || resetting) return;
     const processed = entries.find((e) => Boolean(e.plan?.processed));
     if (!processed) {
@@ -417,11 +420,20 @@ export function SuperPickyWorkbench({
       setPathInput("");
       return;
     }
+    setClearLocksOnReset(false);
+    setResetConfirmDir(processed.dir);
+  };
+
+  const confirmReset = async () => {
+    if (!resetConfirmDir || running || resetting) return;
+    const targetDir = resetConfirmDir;
+    const shouldClearLocks = clearLocksOnReset;
+    setResetConfirmDir(null);
     setResetting(true);
     setActionError(null);
     try {
-      await onReset(processed.dir);
-      fetchPlanFor(processed.dir);
+      await onReset(targetDir, shouldClearLocks);
+      fetchPlanFor(targetDir);
     } catch (e) {
       setActionError(String(e));
     } finally {
@@ -908,6 +920,42 @@ export function SuperPickyWorkbench({
           </Button>
         </footer>
       </div>
+
+      {resetConfirmDir && (
+        <DialogShell
+          title={t("spRun.resetOnlyBtn")}
+          onClose={() => setResetConfirmDir(null)}
+          widthClass={DIALOG_WIDTH.confirm}
+        >
+          <div className="space-y-4 text-sm text-text-secondary">
+            <p className="m-0 leading-relaxed">{t("spRun.confirmResetOnly")}</p>
+            <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border-color bg-bg-primary/60 p-2.5">
+              <input
+                type="checkbox"
+                checked={clearLocksOnReset}
+                onChange={(e) => setClearLocksOnReset(e.target.checked)}
+                className="mt-0.5 accent-accent"
+              />
+              <span className="flex flex-col gap-0.5">
+                <span className="text-sm font-medium text-text-primary">
+                  {t("spRun.clearSpeciesLocks")}
+                </span>
+                <span className="text-xs text-text-tertiary">
+                  {t("spRun.clearSpeciesLocksHint")}
+                </span>
+              </span>
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="ghost" onClick={() => setResetConfirmDir(null)}>
+                {t("common.cancel")}
+              </Button>
+              <Button variant="primary" onClick={() => void confirmReset()}>
+                {t("spRun.resetOnlyBtn")}
+              </Button>
+            </div>
+          </div>
+        </DialogShell>
+      )}
     </div>
   );
 }

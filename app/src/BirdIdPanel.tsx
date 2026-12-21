@@ -69,6 +69,13 @@ interface Props {
   onLookupSpecies?: (query: string) => void;
   /** 引擎是否支持鸟名查询（species-search）。Whether the engine supports species-search. */
   canLookupSpecies?: boolean;
+  /**
+   * 可选：从选片目录里的照片打开识鸟面板时传入；点击候选行「确认」将无视置信度
+   * 直接把该鸟种设为当前照片与同连拍组的最终鸟种并锁定。
+   * Optional callback when opened for a culled-folder photo: confirming a candidate
+   * sets it as the final locked species for the photo & its burst regardless of confidence.
+   */
+  onConfirmSpecies?: (species: { cn: string; en: string; latin: string }) => Promise<void>;
 }
 
 /**
@@ -85,6 +92,7 @@ export function BirdIdPanel({
   onClose,
   onLookupSpecies,
   canLookupSpecies = false,
+  onConfirmSpecies,
 }: Props) {
   const { t, i18n } = useTranslation();
   const isEnglish = i18n.language.startsWith("en");
@@ -113,6 +121,8 @@ export function BirdIdPanel({
   const [hint, setHint] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const [confirmingIdx, setConfirmingIdx] = useState<number | null>(null);
+  const canConfirmCurrent = Boolean(onConfirmSpecies && initialImage && imagePath === initialImage);
 
   const reqSeqRef = useRef(0);
 
@@ -697,6 +707,32 @@ export function BirdIdPanel({
                       )}
                     </div>
                     <div className="flex items-center gap-1">
+                      {canConfirmCurrent && (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          icon={confirmingIdx === idx ? Loader2 : Check}
+                          disabled={confirmingIdx !== null}
+                          title={t("birdid.confirmHint")}
+                          onClick={async () => {
+                            if (!onConfirmSpecies || confirmingIdx !== null) return;
+                            setConfirmingIdx(idx);
+                            setError(null);
+                            try {
+                              await onConfirmSpecies({
+                                cn: item.cn_name ?? "",
+                                en: item.en_name ?? "",
+                                latin: item.scientific_name ?? "",
+                              });
+                            } catch (e) {
+                              setError(e instanceof Error ? e.message : String(e));
+                              setConfirmingIdx(null);
+                            }
+                          }}
+                        >
+                          {t("birdid.confirm")}
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="ghost"

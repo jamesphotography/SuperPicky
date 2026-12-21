@@ -319,6 +319,7 @@ export interface SuperPickyRecord {
   burstId: number | null;
   burstPos: number | null;
   caption: string | null;
+  speciesLocked?: boolean;
   /** Which report.db the record came from; `burstId` is unique only within one. */
   batch: number;
 }
@@ -1072,8 +1073,16 @@ export const superpickyHasCheckpoint = (dir: string) =>
   invoke<boolean>("superpicky_has_checkpoint", { dir });
 export const superpickyFolderStatus = (dir: string) =>
   invoke<SuperPickyFolderStatus>("superpicky_folder_status", { dir });
-export const superpickyReset = (dir: string, config?: SuperPickyConfig | null) =>
-  invoke<void>("superpicky_reset", { dir, config: config ?? null });
+export const superpickyReset = (
+  dir: string,
+  config?: SuperPickyConfig | null,
+  clearSpeciesLocks = false,
+) =>
+  invoke<void>("superpicky_reset", {
+    dir,
+    clearSpeciesLocks,
+    config: config ?? null,
+  });
 
 /** 导出类型：HTML 报告或 eBird CSV 清单。Export kind: HTML report or eBird CSV checklist. */
 export type ExportKind = "report" | "ebird";

@@ -1846,7 +1846,7 @@ class ExifToolManager:
         '-IPTC:City', '-IPTC:Province-State', '-IPTC:Country-PrimaryLocationName',
     )
 
-    def _reset_raw_body(self, file_path: str) -> bool:
+    def _reset_raw_body(self, file_path: str, preserve_species: bool = False) -> bool:
         """
         清除专有 RAW 本体里的评分相关字段（仅「同时写入专有 RAW 本体」打开时调用）。
 
@@ -1868,8 +1868,12 @@ class ExifToolManager:
         Goes through _verified_raw_inplace; skips files that carry none of
         these fields so untouched RAWs are not copied for nothing.
         """
+        base_args = [
+            a for a in self._BODY_RESET_ARGS
+            if not (preserve_species and a == '-XMP:Title=')
+        ]
         clear_args = self._drop_location_reset_args(
-            self._filter_reset_args(list(self._BODY_RESET_ARGS)), file_path)
+            self._filter_reset_args(base_args), file_path)
         if not clear_args:
             return True
         try:
@@ -1906,15 +1910,16 @@ class ExifToolManager:
         self._notify_metadata_cache_invalidator([file_path])
         return True
 
-    def _reset_xmp_sidecar(self, file_path: str) -> bool:
+    def _reset_xmp_sidecar(self, file_path: str, preserve_species: bool = False) -> bool:
         """清理 XMP 侧车中的评分相关字段 (V4.0.6: 使用常驻进程)"""
         xmp_path = os.path.splitext(file_path)[0] + '.xmp'
         self._cleanup_sidecar_tmp(xmp_path)
         if not os.path.exists(xmp_path):
             return True
 
-        # #153 只清开着的字段 / clear enabled fields only
-        clear_args = self._filter_reset_args([
+        # #153 只清开着的字段；preserve_species=True 时保留用户确认锁定的鸟种标题
+        # #153 clear enabled fields only; keep XMP:Title when preserve_species=True
+        raw_clear_args = [
             '-XMP:Rating=',
             *PICK_FLAG_CLEAR_ARGS,
             '-XMP:Label=',
@@ -1922,10 +1927,12 @@ class ExifToolManager:
             '-XMP:State=',
             '-XMP:Country=',
             '-XMP:Description=',
-            '-XMP:Title=',
             '-XMP-iptcCore:IntellectualGenre=',
             '-XMP-iptcExt:Event=',
-        ])
+        ]
+        if not preserve_species:
+            raw_clear_args.append('-XMP:Title=')
+        clear_args = self._filter_reset_args(raw_clear_args)
         # 清的是边车：按边车自己的地点组判断（终审 I1）/ the sidecar is the target
         clear_args = self._drop_location_reset_args(clear_args, xmp_path)
         if not clear_args:
@@ -2994,7 +3001,14 @@ class ExifToolManager:
             print(f"❌ ExifTool error: {e}")
             return False
 
-    def batch_reset_metadata(self, file_paths: List[str], batch_size: int = 50, log_callback=None, i18n=None) -> Dict[str, int]:
+    def batch_reset_metadata(
+        self,
+        file_paths: List[str],
+        batch_size: int = 50,
+        log_callback=None,
+        i18n=None,
+        preserve_species: bool = False,
+    ) -> Dict[str, int]:
         """
         批量重置元数据（强制清除所有EXIF评分字段）
 
@@ -3044,9 +3058,9 @@ class ExifToolManager:
             arw_files = [f for f in valid_files if self._is_sidecar_raw(f)]
             if arw_files:
                 for f in arw_files:
-                    ok = self._reset_xmp_sidecar(f)
+                    ok = self._reset_xmp_sidecar(f, preserve_species=preserve_species)
                     if self._raw_body_writable(f):
-                        ok = self._reset_raw_body(f) and ok
+                        ok = self._reset_raw_body(f, preserve_species=preserve_species) and ok
                     if ok:
                         stats['success'] += 1
                     else:
@@ -3063,7 +3077,11 @@ class ExifToolManager:
             # Flags are listed once; all file paths follow; one -execute at the end.
             # #153 只清开着的字段；全部关掉时这批不用动，直接算成功
             # #153 clear enabled fields only; with all off, the batch is a no-op
-            batch_args = self._filter_reset_args(list(self._BODY_RESET_ARGS))
+            base_body_args = [
+                a for a in self._BODY_RESET_ARGS
+                if not (preserve_species and a == '-XMP:Title=')
+            ]
+            batch_args = self._filter_reset_args(base_body_args)
             if not batch_args:
                 stats['success'] += len(valid_files)
                 continue

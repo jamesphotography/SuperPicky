@@ -38,6 +38,7 @@ pub struct SuperPickyRecord {
     pub burst_id: Option<i64>,
     pub burst_pos: Option<i64>,
     pub caption: Option<String>,
+    pub species_locked: bool,
     /// Which report.db this record came from (0, 1, … in load order). `burst_id` is only
     /// unique within one report.db, so a recursive view merging several batches groups
     /// bursts by `(batch, burst_id)`.
@@ -108,6 +109,7 @@ const WANTED_COLS: &[&str] = &[
     "burst_id",
     "burst_position",
     "caption",
+    "species_locked",
 ];
 
 fn read_table(conn: &Connection) -> Option<HashMap<String, SuperPickyRecord>> {
@@ -168,6 +170,7 @@ fn read_table(conn: &Connection) -> Option<HashMap<String, SuperPickyRecord>> {
                 burst_id: get_opt_i64(r, 20),
                 burst_pos: get_opt_i64(r, 21),
                 caption: get_opt_str(r, 22),
+                species_locked: get_opt_i64(r, 23).unwrap_or(0) != 0,
                 batch: 0,
             };
             Ok((filename, rec))

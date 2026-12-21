@@ -154,17 +154,20 @@ def _raw_to_jpeg_via_exiftool(raw_file_path, jpg_file_path, directory_path):
     )
     return None
 
-def reset(directory, log_callback=None, i18n=None):
+def reset(directory, log_callback=None, i18n=None, locked_stems=None):
     """
     重置工作目录：
     1. 清理临时文件和日志
-    2. 重置所有照片的EXIF元数据（Rating、Pick、Label）
+    2. 重置所有照片的EXIF元数据（Rating、Pick、Label）；对 locked_stems 中的照片保留人工确认的鸟种标题/关键词
 
     Args:
         directory: 工作目录
         log_callback: 日志回调函数（可选，用于UI显示）
         i18n: I18n instance for internationalization (optional)
+        locked_stems: 人工确认锁定鸟种的小写 stem 集合（可选）
     """
+    from core.species_locks import normalize_stem
+    locked_set = {normalize_stem(s) for s in (locked_stems or ())}
     # 没传 i18n 时取当前界面语言（命令行的高级重置就没传）；此前退回写死的中文，
     # 英文环境下也输出中文 / Fall back to the UI language instead of hard-coded Chinese
     if i18n is None:
@@ -254,12 +257,16 @@ def reset(directory, log_callback=None, i18n=None):
         if deleted_tmp > 0:
             log(i18n.t("logs.tmp_jpeg_done", count=deleted_tmp))
 
-    # 2. 删除所有XMP侧车文件（Lightroom会优先读取XMP）
+    # 2. 删除未锁定鸟种照片的 XMP 侧车文件（已锁定照片的 XMP 保留鸟种，在步骤 3 中仅清空评分/旗标）
     log("\n" + i18n.t("logs.delete_xmp"))
     xmp_pattern = os.path.join(directory, "**/*.xmp")
     xmp_files = glob.glob(xmp_pattern, recursive=True)
-    # 过滤掉隐藏文件
-    xmp_files = [f for f in xmp_files if not os.path.basename(f).startswith('.')]
+    # 过滤掉隐藏文件以及人工确认锁定鸟种的侧车文件
+    xmp_files = [
+        f for f in xmp_files
+        if not os.path.basename(f).startswith('.')
+        and normalize_stem(f) not in locked_set
+    ]
     if xmp_files:
         log(i18n.t("logs.xmp_found", count=len(xmp_files)))
         deleted_xmp = 0
@@ -296,9 +303,29 @@ def reset(directory, log_callback=None, i18n=None):
         log(i18n.t("logs.images_found", count=len(image_files)))
 
         try:
-            # 使用批量重置功能（传递log_callback和i18n）
+            # 使用批量重置功能（传递log_callback和i18n）；已锁定鸟种的照片保留鸟种 Title/Keywords
             manager = get_exiftool_manager()
-            stats = manager.batch_reset_metadata(image_files, log_callback=log_callback, i18n=i18n)
+            if locked_set:
+                normal_files = [f for f in image_files if normalize_stem(f) not in locked_set]
+                locked_files = [f for f in image_files if normalize_stem(f) in locked_set]
+            else:
+                normal_files = image_files
+                locked_files = []
+
+            stats = {'success': 0, 'skipped': 0, 'failed': 0}
+            if normal_files:
+                s1 = manager.batch_reset_metadata(normal_files, log_callback=log_callback, i18n=i18n)
+                stats['success'] += s1.get('success', 0)
+                stats['skipped'] += s1.get('skipped', 0)
+                stats['failed'] += s1.get('failed', 0)
+            if locked_files:
+                s2 = manager.batch_reset_metadata(
+                    locked_files, log_callback=log_callback, i18n=i18n, preserve_species=True
+                )
+                stats['success'] += s2.get('success', 0)
+                stats['skipped'] += s2.get('skipped', 0)
+                stats['failed'] += s2.get('failed', 0)
+                log(f"🔒 已保留 {len(locked_files)} 张人工确认的鸟种元数据 / Preserved {len(locked_files)} locked species metadata")
 
             log(i18n.t("logs.batch_complete", success=stats['success'], skipped=stats.get('skipped', 0), failed=stats['failed']))
 

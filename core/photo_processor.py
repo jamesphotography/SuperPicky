@@ -1842,6 +1842,39 @@ class PhotoProcessor:
         bird_prefixes: Set[str] = set()                  # 检测到鸟的照片 / photos with a detected bird
         species_caption_jobs: List[Tuple[str, str]] = [] # 待写入的鸟种说明前缀 / pending caption prefixes
         unconfirmed_title_jobs: List[Tuple[str, List[str], str, str]] = []  # 待确定标题 / unconfirmed titles
+        # 人工确认锁定的鸟种（.superpicky_locks.json）：重跑选鸟时直接沿用、跳过模型识鸟
+        # User-confirmed locked species (.superpicky_locks.json): reused directly, skipping BirdID model.
+        from core.species_locks import load_species_locks, lookup_species_lock
+        species_locks = load_species_locks(self.dir_path)
+        locked_prefixes: Set[str] = set()
+        _locked_extras_cache: Dict[str, Dict[str, Any]] = {}
+
+        def apply_locked_species(prefix: str, targets: List[str], source_display: str) -> bool:
+            """若照片有人工确认锁定的鸟种，则直接注入 birdid_outcomes 并跳过模型识鸟。"""
+            lock_rec = lookup_species_lock(species_locks, prefix)
+            if not lock_rec:
+                return False
+            latin = lock_rec.get("latin") or ""
+            if latin not in _locked_extras_cache:
+                try:
+                    from core.species_extras import lookup_species_extras
+                    _locked_extras_cache[latin] = lookup_species_extras(latin)
+                except Exception:
+                    _locked_extras_cache[latin] = {}
+            extras = _locked_extras_cache[latin]
+            species_title_targets.setdefault(prefix, list(targets))
+            bird_prefixes.add(prefix)
+            birdid_sources[prefix] = source_display
+            birdid_outcomes[prefix] = BirdIdOutcome(
+                cn_name=lock_rec.get("cn") or "",
+                en_name=lock_rec.get("en") or "",
+                confidence=100.0,
+                iucn_category=extras.get("iucn_category"),
+                gbif_rarity_100=extras.get("gbif_rarity_100"),
+                aesthetic_index=extras.get("aesthetic_index"),
+            )
+            locked_prefixes.add(prefix)
+            return True
 
         # V4.5: 统一工作单元进度——照片与识鸟任务同权重计入一个分数，
         # 使循环结束后的 BirdID 收尾阶段进度条持续前进，而非停在 100%。
@@ -4096,7 +4129,12 @@ class PhotoProcessor:
                         if detected:
                             species_title_targets.setdefault(original_prefix, list(birdid_title_targets))
                             bird_prefixes.add(original_prefix)
-                        if self.settings.auto_identify and (
+                        _has_locked_sp = apply_locked_species(
+                            original_prefix,
+                            birdid_title_targets,
+                            os.path.basename(target_file_path),
+                        )
+                        if not _has_locked_sp and self.settings.auto_identify and (
                             rating_value >= 2 or (
                                 detected
                                 and confidence >= 0.5
@@ -4150,7 +4188,12 @@ class PhotoProcessor:
                         if detected:
                             species_title_targets.setdefault(original_prefix, [target_file_path])
                             bird_prefixes.add(original_prefix)
-                        if self.settings.auto_identify and (
+                        _has_locked_sp = apply_locked_species(
+                            original_prefix,
+                            [target_file_path],
+                            os.path.basename(target_file_path),
+                        )
+                        if not _has_locked_sp and self.settings.auto_identify and (
                             rating_value >= 2 or (
                                 detected
                                 and confidence >= 0.5
@@ -4350,6 +4393,11 @@ class PhotoProcessor:
                     final_outcomes[prefix],
                     unified_source.get(prefix),
                 )
+                if prefix in locked_prefixes and self.report_db is not None:
+                    try:
+                        self.report_db.update_photo(prefix, {"species_locked": 1, "has_bird": 1})
+                    except Exception:
+                        pass
         
         if birdid_executor is not None:
             try:

@@ -378,7 +378,10 @@ export default function App() {
   /** 报告 / eBird 导出对话框状态。Report / eBird export dialog state. */
   const [spExportDialog, setSpExportDialog] = useState<{ kind: ExportKind; dir: string } | null>(null);
   /** 单张识鸟面板状态。Single-photo BirdID dialog state. */
-  const [birdIdDialog, setBirdIdDialog] = useState<{ initialImage: string | null } | null>(null);
+  const [birdIdDialog, setBirdIdDialog] = useState<{
+    initialImage: string | null;
+    confirmPath?: string | null;
+  } | null>(null);
   /** 鸟名查询对话框状态。Bird-name lookup dialog state. */
   const [speciesLookupDialog, setSpeciesLookupDialog] = useState<{
     initialQuery: string | null;
@@ -1741,7 +1744,7 @@ export default function App() {
   );
 
   const handleResetSuperPicky = useCallback(
-    async (dir: string) => {
+    async (dir: string, clearSpeciesLocks = false) => {
       await flushMarks();
       setSpRun({
         dir,
@@ -1766,7 +1769,7 @@ export default function App() {
         outcome: null,
         launchError: null,
       });
-      await superpickyReset(dir, getSuperPickyConfig());
+      await superpickyReset(dir, getSuperPickyConfig(), clearSpeciesLocks);
       setTreeVersion((v) => v + 1);
       setSpRun((prev) =>
         prev
@@ -3308,7 +3311,14 @@ export default function App() {
               }
               onIdentifyBird={
                 canIdentify && folder && entry && !entry.isVideo
-                  ? () => setBirdIdDialog({ initialImage: fullPathOfEntry(folder.root, entry.rel) })
+                  ? () => {
+                      const imgPath = fullPathOfEntry(folder.root, entry.rel);
+                      const hasSpRec = selected !== null && Boolean(sp?.records[selected]);
+                      setBirdIdDialog({
+                        initialImage: imgPath,
+                        confirmPath: hasSpRec ? imgPath : null,
+                      });
+                    }
                   : undefined
               }
               onOpenExifEditor={
@@ -3430,7 +3440,13 @@ export default function App() {
             }
             onIdentify={
               activePath && sendable.length > 0
-                ? () => setBirdIdDialog({ initialImage: activePath })
+                ? () => {
+                    const hasSpRec = selected !== null && Boolean(sp?.records[selected]);
+                    setBirdIdDialog({
+                      initialImage: activePath,
+                      confirmPath: hasSpRec ? activePath : null,
+                    });
+                  }
                 : undefined
             }
             identifyDisabled={!canIdentify}
@@ -3445,6 +3461,42 @@ export default function App() {
           canLookupSpecies={canLookupSpecies}
           onLookupSpecies={(query) =>
             setSpeciesLookupDialog({ initialQuery: query, initialKey: query })
+          }
+          onConfirmSpecies={
+            birdIdDialog.confirmPath
+              ? async (species) => {
+                  const targetPath = birdIdDialog.confirmPath;
+                  if (!targetPath) return;
+                  if (spMarksLocked) {
+                    notifySpMarksLocked();
+                    return;
+                  }
+                  await ratingWriteback.flush();
+                  await flushMarks();
+                  const cfg = getSuperPickyConfig();
+                  let out: WritebackOutcome;
+                  fileOpBusy.current = true;
+                  try {
+                    out = await superpickySetSpecies([targetPath], species, cfg);
+                  } finally {
+                    if (!pendingRestore.current) fileOpBusy.current = false;
+                  }
+                  if (out.status === "unsupported") throw new Error(t("spSpecies.unsupported"));
+                  if (out.status === "failed" && !out.items.some((i) => i.ok)) {
+                    throw new Error(t("spWriteback.error", { detail: out.detail ?? "?" }));
+                  }
+                  setBirdIdDialog(null);
+                  const failed = out.items.filter((i) => !i.ok);
+                  if (failed.length > 0) {
+                    const detail = failed
+                      .slice(0, 3)
+                      .map((f) => `${f.file}: ${f.error ?? "?"}`)
+                      .join("; ");
+                    setSendError(t("spSpecies.failed", { count: failed.length, detail }));
+                  }
+                  await refreshAfterWriteback.current(out.moved > 0).catch((e) => setSendError(String(e)));
+                }
+              : undefined
           }
           onClose={() => setBirdIdDialog(null)}
         />

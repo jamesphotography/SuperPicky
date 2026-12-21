@@ -486,7 +486,12 @@ def cmd_reset(args):
     # skipped, rating folders removed only when empty. The CLI's own copy deleted
     # same-name files and removed folders unconditionally.
     from core.directory_reset import reset_single_directory
-    result = reset_single_directory(args.directory, get_i18n(), print)
+    result = reset_single_directory(
+        args.directory,
+        get_i18n(),
+        print,
+        clear_species_locks=bool(getattr(args, 'clear_species_locks', False)),
+    )
     if result["success"]:
         print(t("cli.reset_done"))
         return 0
@@ -1031,6 +1036,8 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
     p_reset.add_argument('directory', help=t("cli.help_directory"))
     p_reset.add_argument('-y', '--yes', action='store_true',
                         help=t("cli.help_yes"))
+    p_reset.add_argument('--clear-species-locks', action='store_true',
+                        help='Also clear user-confirmed locked bird species')
     
     # ===== info 命令 =====
     p_info = subparsers.add_parser('info', help=t("cli.cmd_info"))

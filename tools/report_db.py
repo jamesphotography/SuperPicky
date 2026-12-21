@@ -144,6 +144,12 @@ PHOTO_COLUMNS = [
     # read here. NULL when no bird.
     ("bird_bbox", "TEXT", None),
 
+    # 用户人工确认并锁定的鸟种标记（0=模型自动识别，1=用户确认锁定）：
+    # 锁定后的鸟种在常规重置目录和重跑选鸟时都会被保留，除非勾选「同时清除人工确认的鸟种」。
+    # User-confirmed species lock flag (0 = auto, 1 = user-confirmed & locked):
+    # preserved across normal resets and re-culls unless explicitly cleared.
+    ("species_locked", "INTEGER", 0),
+
     # 已停用：4.6.4 RC 期间识鸟对比模式（BirdTrace 识别、OSEA 验证）存的验证模型第一名。
     # OSEA 已删除、不再写入也不再读取；列保留不删，免得为旧库做迁移。
     # Retired: the check model's top-1 from the 4.6.4 RC Bird-ID compare mode (BirdTrace

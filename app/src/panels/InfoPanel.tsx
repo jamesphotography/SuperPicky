@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bird, Check, ChevronDown, ChevronRight, Copy, Crown, Feather, Flag as FlagIcon, MapPin, Pencil, Plus, SlidersHorizontal, Sparkles, Tag, X } from "lucide-react";
+import { Bird, Check, ChevronDown, ChevronRight, Copy, Crown, Feather, Flag as FlagIcon, Lock, MapPin, Pencil, Plus, SlidersHorizontal, Sparkles, Tag, X } from "lucide-react";
 import clsx from "clsx";
 import {
   fileInfo,
@@ -610,10 +610,19 @@ function SuperPickyCard({
         <div className="flex items-center justify-between gap-1.5">
           <span
             onDoubleClick={() => onCopy?.(species)}
-            className="min-w-0 cursor-pointer truncate rounded px-1 -mx-1 text-sm font-semibold text-text-primary hover:bg-surface/80 transition-colors"
+            className="inline-flex min-w-0 cursor-pointer items-center gap-1 truncate rounded px-1 -mx-1 text-sm font-semibold text-text-primary hover:bg-surface/80 transition-colors"
             title={`${species} · ${t("info.doubleClickCopy")}`}
           >
-            {species}
+            <span className="truncate">{species}</span>
+            {sp.speciesLocked && (
+              <span
+                className="shrink-0 text-text-tertiary"
+                title={t("sp.lockedHint")}
+                aria-label={t("sp.lockedHint")}
+              >
+                <Lock size={ICON.xs} />
+              </span>
+            )}
           </span>
           <div className="flex shrink-0 items-center gap-1">
             {sp.speciesConf !== null && (

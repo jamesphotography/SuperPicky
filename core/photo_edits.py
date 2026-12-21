@@ -647,13 +647,50 @@ def change_species(
         lambda p: p.get("filename"), progress_cb, changed_files, extras,
     )
     # 兜底：core 只在真正执行了更新的分支里写鸟种级属性，跳过的照片会留下
-    # 「鸟名换了但罕见度没换」的半截状态；has_bird 也在这里统一收口。
-    # Backstop: core writes the extras only where it updated, and has_bird
-    # belongs here, matching the browser.
+    # 「鸟名换了但罕见度没换」的半截状态；has_bird 与 species_locked 也在这里统一收口，
+    # 并将同连拍组全部成员一起写入 `.superpicky_locks.json`，避免重置或重跑选鸟时丢失。
+    # Backstop: core writes extras only where it updated; consolidate has_bird and
+    # species_locked here and persist all affected burst members to `.superpicky_locks.json`.
+    locked_update = {
+        "has_bird": 1,
+        "species_locked": 1,
+        "birdid_confidence": 100.0,
+        "alt_species_cn": None,
+        "alt_species_en": None,
+        "alt_confidence": None,
+        **extras,
+    }
+    locked_names: List[str] = []
+    burst_ids = {p.get("burst_id") for p in photos if p.get("burst_id") is not None}
     for p in photos:
-        report_db.update_photo(p.get("filename"), {"has_bird": 1, **extras})
-        p["has_bird"] = 1
-        p.update(extras)
+        fn = p.get("filename")
+        if fn:
+            report_db.update_photo(fn, locked_update)
+            locked_names.append(fn)
+        p.update(locked_update)
+    if burst_ids:
+        try:
+            for row in report_db.get_all_photos():
+                if row.get("burst_id") in burst_ids:
+                    rfn = row.get("filename")
+                    if rfn and rfn not in locked_names:
+                        report_db.update_photo(rfn, {
+                            "bird_species_cn": new_cn,
+                            "bird_species_en": new_en,
+                            **locked_update,
+                        })
+                        locked_names.append(rfn)
+        except Exception as _be:
+            log(f"[species] burst lock sync skipped: {_be}")
+    for cf in changed_files:
+        if cf:
+            locked_names.append(cf)
+    if locked_names and (new_cn or new_en or new_latin):
+        try:
+            from core.species_locks import record_species_locks
+            record_species_locks(dir_path, locked_names, new_cn, new_en, new_latin)
+        except Exception as _le:
+            log(f"[species] lock file write failed: {_le}")
 
     metadata_failed = 0
     if changed_files:

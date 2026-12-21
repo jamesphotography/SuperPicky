@@ -58,6 +58,7 @@ def reset_single_directory(
     log: Callable[[str], None],
     skip_exif_reset: bool = False,
     exiftool_mgr=None,
+    clear_species_locks: bool = False,
 ) -> dict:
     """
     重置一个目录：摊平连拍/鸟种子目录 → 按清单与目录名把照片移回根目录 → 重置 EXIF
@@ -185,12 +186,25 @@ def reset_single_directory(
         log(i18n.t("logs.restored_files", count=total_restored))
 
     # V4.0.4: 根据模式决定是否重置EXIF
+    # 读取/清理人工确认鸟种锁定文件（常规重置保留，勾选彻底清除时一并删除）
+    # Load or clear user-confirmed species locks (.superpicky_locks.json)
+    from core.species_locks import (
+        clear_species_locks as _clear_species_locks_file,
+        load_species_locks as _load_species_locks,
+    )
+    if clear_species_locks:
+        if _clear_species_locks_file(directory_path):
+            log("  ✅ .superpicky_locks.json")
+        locked_stems: set = set()
+    else:
+        locked_stems = set(_load_species_locks(directory_path).keys())
+
     if skip_exif_reset:
         log("\n" + i18n.t("logs.skip_exif_reset"))
         success = True
     else:
         log("\n" + i18n.t("logs.reset_step2"))
-        success = reset(directory_path, log_callback=log, i18n=i18n)
+        success = reset(directory_path, log_callback=log, i18n=i18n, locked_stems=locked_stems)
 
     # V3.9: 删除评分目录（所有文件已移走）
     log(i18n.t("logs.reset_step3"))

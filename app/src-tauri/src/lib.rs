@@ -1398,14 +1398,18 @@ async fn superpicky_folder_status(dir: String) -> Result<superpicky_run::FolderS
 #[tauri::command]
 async fn superpicky_reset(
     dir: String,
+    clear_species_locks: Option<bool>,
     config: Option<superpicky_run::SuperPickyConfig>,
     runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>,
 ) -> Result<(), String> {
     let cfg = superpicky_run::resolve_config(config);
     let runner = Arc::clone(&runner);
-    tauri::async_runtime::spawn_blocking(move || runner.reset(&cfg, std::path::Path::new(&dir)))
-        .await
-        .map_err(|e| e.to_string())?
+    let clear_locks = clear_species_locks.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        runner.reset(&cfg, std::path::Path::new(&dir), clear_locks)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 导出报告或 eBird 清单（阻塞子进程放在后台线程池，不卡住界面）。

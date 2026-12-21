@@ -668,7 +668,11 @@ impl SuperPickyRunner {
         Self::default()
     }
 
-    fn run_reset_inner(cfg: &SuperPickyConfig, dir: &Path) -> Result<(), String> {
+    fn run_reset_inner(
+        cfg: &SuperPickyConfig,
+        dir: &Path,
+        clear_species_locks: bool,
+    ) -> Result<(), String> {
         if !dir.is_dir() {
             return Err(format!("folder does not exist: {}", dir.display()));
         }
@@ -678,8 +682,11 @@ impl SuperPickyRunner {
         let mut cmd = engine_command(cfg);
         cmd.arg("reset")
             .arg(dir)
-            .arg("--yes")
-            .stdin(Stdio::null())
+            .arg("--yes");
+        if clear_species_locks {
+            cmd.arg("--clear-species-locks");
+        }
+        cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
@@ -699,13 +706,18 @@ impl SuperPickyRunner {
         Ok(())
     }
 
-    /// Runs `SuperPicky reset <dir> --yes` synchronously, sharing the single-run mutex.
-    pub fn reset(&self, cfg: &SuperPickyConfig, dir: &Path) -> Result<(), String> {
+    /// Runs `SuperPicky reset <dir> --yes [--clear-species-locks]` synchronously, sharing the single-run mutex.
+    pub fn reset(
+        &self,
+        cfg: &SuperPickyConfig,
+        dir: &Path,
+        clear_species_locks: bool,
+    ) -> Result<(), String> {
         if self.busy.swap(true, Ordering::AcqRel) {
             return Err("The culling engine is already running".into());
         }
         let _guard = BusyGuard(self);
-        Self::run_reset_inner(cfg, dir)
+        Self::run_reset_inner(cfg, dir, clear_species_locks)
     }
 
     /// 同步调用引擎导出报告（`report`）或 eBird 清单（`export-ebird`）；不占用选片运行锁。
@@ -773,7 +785,7 @@ impl SuperPickyRunner {
                 current: String::new(),
                 stage: Some("reset".into()),
             });
-            Self::run_reset_inner(cfg, dir)?;
+            Self::run_reset_inner(cfg, dir, false)?;
         }
 
         let mut cmd = engine_command(cfg);
