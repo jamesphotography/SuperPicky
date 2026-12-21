@@ -2546,9 +2546,6 @@ export default function App() {
           <span data-tauri-drag-region className="text-md font-semibold text-text-primary">
             {t("app.brandTitle")}
           </span>
-          <span data-tauri-drag-region className="hidden text-2xs text-text-tertiary lg:inline">
-            {t("app.byline")}
-          </span>
         </span>
         <IconButton
           icon={House}
