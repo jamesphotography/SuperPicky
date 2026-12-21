@@ -116,6 +116,7 @@ class JsonlEmitter:
         self._clock = clock
         self._lock = threading.Lock()
         self._last_progress_ts: Optional[float] = None
+        self._last_preview_ts: Optional[float] = None
         self._last_stage: str = ""
         self._done_emitted = False
 
@@ -186,6 +187,42 @@ class JsonlEmitter:
             }
             if stage:
                 payload["stage"] = stage
+            line = json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
+            self._stream.write(line)
+            self._stream.flush()
+            return True
+
+    def emit_preview(
+        self,
+        image: str,
+        *,
+        focus: Optional[str] = None,
+        rating: Optional[int] = None,
+        file: Optional[str] = None,
+        min_interval: float = 0.25,
+    ) -> bool:
+        """
+        发送实时 YOLO 鸟体裁剪预览事件（默认限流 4 fps，避免影响处理吞吐）。
+        Emit a live YOLO bird-crop preview event (throttled to ~4 fps by default).
+        """
+        now = self._clock()
+        with self._lock:
+            if (
+                self._last_preview_ts is not None
+                and (now - self._last_preview_ts) < max(0.0, float(min_interval))
+            ):
+                return False
+            self._last_preview_ts = now
+            payload: Dict[str, Any] = {
+                "event": "preview",
+                "image": image,
+            }
+            if focus:
+                payload["focus"] = str(focus)
+            if rating is not None:
+                payload["rating"] = int(rating)
+            if file:
+                payload["file"] = str(file)
             line = json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
             self._stream.write(line)
             self._stream.flush()

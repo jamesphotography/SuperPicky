@@ -115,9 +115,10 @@ interface Props {
   recent: Recent[];
   onOpen: (r: Recent) => void;
   onPick: () => void;
+  modeToggle?: React.ReactNode;
 }
 
-export function Welcome({ recent, onOpen, onPick }: Props) {
+export function Welcome({ recent, onOpen, onPick, modeToggle }: Props) {
   const { t } = useTranslation();
   const ago = useAgo();
   const available = useAvailable(recent.slice(0, 1));
@@ -126,7 +127,8 @@ export function Welcome({ recent, onOpen, onPick }: Props) {
   const lastOk = last ? available(last.path) : false;
 
   return (
-    <div className="flex h-full flex-col items-center overflow-y-auto px-6 py-[8vh]">
+    <div className="relative flex h-full flex-col items-center overflow-y-auto px-6 py-[8vh]">
+      {modeToggle && <div className="absolute top-4 right-5">{modeToggle}</div>}
       <div className="flex w-full max-w-lg flex-col items-center gap-3 text-center">
         <Images size={ICON.hero} strokeWidth={1.5} className="text-text-tertiary" />
         <div className="text-lg font-semibold">{t("empty.title")}</div>

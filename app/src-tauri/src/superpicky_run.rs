@@ -172,6 +172,16 @@ pub enum Event {
         level: String,
         message: String,
     },
+    /// Live YOLO bird crop preview frame (base64 JPEG data URI + focus/rating metadata).
+    Preview {
+        image: String,
+        #[serde(default)]
+        focus: Option<String>,
+        #[serde(default)]
+        rating: Option<i32>,
+        #[serde(default)]
+        file: Option<String>,
+    },
     Error {
         message: String,
         #[serde(default)]

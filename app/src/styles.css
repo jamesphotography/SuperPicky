@@ -45,8 +45,8 @@
   --color-speed-yellow: #f5c542;
   --color-speed-green: #46a758;
   --color-speed-blue: #3e7bfa;
-  /* Multi-selection tick: fixed blue, the accent is white in these themes. */
-  --color-select: #2f6fed;
+  /* Multi-selection tick & primary highlight: SuperPicky 4.x signature teal. */
+  --color-select: var(--app-select);
 
   --font-sans: var(--font-ui);
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -70,18 +70,20 @@
    photographers use for judging exposure and colour. */
 :root,
 [data-theme="dark"] {
-  --app-bg-primary: rgb(24, 24, 24);
-  --app-bg-secondary: rgb(35, 35, 35);
-  --app-surface: rgb(28, 28, 28);
-  --app-card-active: rgb(43, 43, 43);
-  --app-bg-tertiary: rgb(50, 50, 50);
-  --app-button-text: rgb(0, 0, 0);
-  --app-text-primary: rgb(232, 234, 237);
-  --app-text-secondary: rgb(158, 158, 158);
-  --app-text-tertiary: rgb(128, 128, 128);
-  --app-accent: rgb(255, 255, 255);
-  --app-border-color: rgb(45, 45, 45);
-  --app-hover-color: rgb(255, 255, 255);
+  /* SuperPicky 4.x signature minimalist dark studio palette + #00d4aa teal accent. */
+  --app-bg-primary: #111111;
+  --app-bg-secondary: #1a1a1a;
+  --app-surface: #1f1f1f;
+  --app-card-active: #262626;
+  --app-bg-tertiary: #2a2a2a;
+  --app-button-text: #091310;
+  --app-text-primary: #fafafa;
+  --app-text-secondary: #a1a1a1;
+  --app-text-tertiary: #909090;
+  --app-accent: #00d4aa;
+  --app-select: #00d4aa;
+  --app-border-color: #2a2a2a;
+  --app-hover-color: #00e6b8;
 }
 
 [data-theme="grey"] {
@@ -95,6 +97,7 @@
   --app-text-secondary: rgb(230, 230, 230);
   --app-text-tertiary: rgb(205, 205, 205);
   --app-accent: rgb(230, 230, 230);
+  --app-select: #2f6fed;
   --app-border-color: rgb(138, 138, 138);
   --app-hover-color: rgb(230, 230, 230);
 }

@@ -169,6 +169,7 @@ class CLIProcessor:
                 should_stop=lambda: self._stop_requested or self._cancel_requested,
                 item_progress=self._item_progress,
                 stage=self._on_stage,
+                crop_preview=self._crop_preview if self._jsonl_emitter is not None else None,
             )
         )
         self._resume_state = _CLIResumeState(dir_path)
@@ -239,6 +240,44 @@ class CLIProcessor:
             self._last_stage = stage
         if self._jsonl_emitter is not None:
             self._jsonl_emitter.emit_progress(done, total, current, self._last_stage)
+
+    def _crop_preview(self, debug_img, focus_status=None, rating=None) -> None:
+        """
+        把 YOLO 裁剪出的鸟体图压缩为轻量 JPEG data URI 推送给 5.0 右侧实时监视窗。
+        Compress the YOLO bird crop to a tiny JPEG data URI for the 5.0 live monitor.
+        """
+        if self._jsonl_emitter is None or debug_img is None:
+            return
+        try:
+            import base64
+            import cv2
+
+            h, w = debug_img.shape[:2]
+            if h <= 0 or w <= 0:
+                return
+            max_side = 240
+            if max(h, w) > max_side:
+                scale = max_side / float(max(h, w))
+                thumb = cv2.resize(
+                    debug_img,
+                    (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
+                    interpolation=cv2.INTER_AREA,
+                )
+            else:
+                thumb = debug_img
+            ok, buf = cv2.imencode(".jpg", thumb, [int(cv2.IMWRITE_JPEG_QUALITY), 72])
+            if not ok:
+                return
+            b64 = base64.b64encode(buf.tobytes()).decode("ascii")
+            self._jsonl_emitter.emit_preview(
+                f"data:image/jpeg;base64,{b64}",
+                focus=str(focus_status) if focus_status else None,
+                rating=int(rating) if rating is not None else None,
+                file=self._last_current or None,
+            )
+        except Exception:
+            # 预览失败绝不影响主选片流程 / Preview failures must never disrupt culling.
+            pass
 
     def _on_stage(self, stage_key: str) -> None:
         """收尾阶段切换回调，映射为英文短标识 / Map post-processing stage key to short tag."""

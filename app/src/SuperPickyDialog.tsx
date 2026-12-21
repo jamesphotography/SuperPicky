@@ -33,6 +33,14 @@ import {
 import { SuperPickyPlanCard, SuperPickyRunLog, SuperPickySummaryDetail } from "./SuperPickyRunPanels";
 import { Button, ErrorBanner, SegmentedControl, Switch, ICON } from "./ui";
 
+export interface SuperPickyPreviewFrame {
+  image: string;
+  focus: string | null;
+  rating: number | null;
+  file: string | null;
+  seq: number;
+}
+
 export interface SuperPickyRunState {
   dir: string;
   running: boolean;
@@ -47,6 +55,10 @@ export interface SuperPickyRunState {
   warnings: number;
   /** Newest engine log lines (see `spRunLog.ts`). */
   log: SpLogLine[];
+  /** Latest live YOLO bird-crop preview frame from the engine. */
+  preview?: SuperPickyPreviewFrame | null;
+  /** Up to 6 recent 3-star crop previews captured during this run. */
+  recentPicks?: Array<{ image: string; file: string | null; rating: number }>;
   outcome: SuperPickyRunOutcome | null;
   launchError: string | null;
   /**
@@ -76,6 +88,22 @@ export function applySuperPickyEvent(prev: SuperPickyRunState, ev: SuperPickyEve
       };
     case "log":
       return { ...prev, log: appendLog(prev.log, { level: logLevel(ev.level), message: ev.message }) };
+    case "preview": {
+      const nextSeq = (prev.preview?.seq ?? 0) + 1;
+      const frame: SuperPickyPreviewFrame = {
+        image: ev.image,
+        focus: ev.focus ?? null,
+        rating: ev.rating ?? null,
+        file: ev.file ?? (prev.current || null),
+        seq: nextSeq,
+      };
+      const prevPicks = prev.recentPicks ?? [];
+      const nextPicks =
+        (ev.rating ?? 0) >= 3
+          ? [{ image: ev.image, file: frame.file, rating: ev.rating ?? 3 }, ...prevPicks].slice(0, 6)
+          : prevPicks;
+      return { ...prev, preview: frame, recentPicks: nextPicks };
+    }
     case "error":
       return ev.fatal
         ? { ...prev, launchError: ev.message, log: appendLog(prev.log, { level: "error", message: ev.message }) }

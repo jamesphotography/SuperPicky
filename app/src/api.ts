@@ -691,6 +691,7 @@ export type SuperPickyEvent =
   | { event: "progress"; done: number; total: number; current: string; stage?: string | null }
   | { event: "warning"; message: string; file?: string | null }
   | { event: "log"; level: "info" | "success" | string; message: string }
+  | { event: "preview"; image: string; focus?: string | null; rating?: number | null; file?: string | null }
   | { event: "error"; message: string; fatal: boolean; file?: string | null }
   | { event: "done"; status: "ok" | "paused" | "failed" | string; reportDb?: string | null; summary?: SuperPickyRunSummary | null };
 

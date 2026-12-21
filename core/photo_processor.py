@@ -866,39 +866,71 @@ class PhotoProcessor:
             display_start = 1
             display_total = len(files_tbr)
             ordered_prefixes = [self._resume_prefix(item) for item in files_tbr]
-            # 继续处理不再只跑「没跑完的」：V2 批内相对评星、写星级、按星级整理都在批末
-            # 统一完成，停止前处理过的照片若被跳过就永远拿不到最终星级、也不会被整理
-            # （2026-12 实测本该 2★ 的变成 0★ 并留在根目录）。整批重做，已提取的 RAW
-            # 预览缓存照常复用；增量模式下这一批已由 _scan_files 加回。
-            # Resume no longer runs only the unfinished photos: rating, metadata and
-            # organizing happen at batch end, so skipped photos never got their final
-            # rating. The whole batch is redone; extracted RAW previews are reused.
-            # get_resume_plan 仍作「这一批还有可处理的照片」的检查：CLI 的检查点在一张都
-            # 不在场时直接拒绝（no_pending），绝不悄悄改成处理目录里的新照片。
-            # get_resume_plan still checks the batch is still processable; the CLI
-            # checkpoint refuses (no_pending) instead of silently running new photos.
+            # 真·断点续跑：中断前已分析并写入 report.db 的照片跳过 AI 推理，
+            # 仅跑剩余 pending_prefixes；批末 V2 相对评星前从 report.db 回填已完成
+            # 照片的指标参与统一评星、写 XMP 与整理，既不重复推理又不丢最终星级。
+            # True checkpoint resume: skip AI inference for photos already saved in
+            # report.db, running only pending_prefixes; hydrate completed photos from
+            # report.db before the V2 post-pass so batch-relative rating and XMP
+            # writes cover the entire batch accurately.
             plan = self.resume_state.get_resume_plan(ordered_prefixes) if resume else None
+            resumed_completed: List[str] = []
             if plan:
-                if not self._incremental_mode and resume_batch:
-                    # 常规模式只重做上一轮那一批，停止后才放进来的照片不并入
-                    # Regular mode redoes only that batch, not photos added after the stop
-                    files_tbr = [item for item in files_tbr
-                                 if self._resume_prefix(item) in resume_batch]
-                    ordered_prefixes = [self._resume_prefix(item) for item in files_tbr]
-                    display_total = len(files_tbr)
-                self._log(self.i18n.t("logs.resume_reprocess_batch",
-                                      count=len(files_tbr)), "info")
-            resume_started = self.resume_state.start(ordered_prefixes)
-            if not resume_started:
-                # 进度文件被占用（#156）：只影响中断后能否接着处理，选片照常进行
-                # Progress file locked (#156): only affects resuming; carry on.
-                self._log(self.i18n.t("logs.resume_state_write_failed",
-                                      error=self.resume_state.last_error), "warning")
+                pending_set = set(plan["pending_prefixes"])
+                batch_scope = (
+                    [item for item in files_tbr if self._resume_prefix(item) in resume_batch]
+                    if (not self._incremental_mode and resume_batch)
+                    else list(files_tbr)
+                )
+                db_prefixes: Set[str] = set()
+                db_path = os.path.join(self.dir_path, ".superpicky", "report.db")
+                if os.path.exists(db_path):
+                    try:
+                        probe_db = ReportDB(self.dir_path)
+                        try:
+                            db_prefixes = {
+                                str(r.get("filename"))
+                                for r in probe_db.get_all_photos()
+                                if r.get("filename")
+                            }
+                        finally:
+                            probe_db.close()
+                    except Exception:
+                        db_prefixes = set()
+
+                pending_items = []
+                for item in batch_scope:
+                    pfx = self._resume_prefix(item)
+                    if pfx not in pending_set and pfx in db_prefixes:
+                        resumed_completed.append(pfx)
+                    else:
+                        pending_items.append(item)
+
+                files_tbr = pending_items
+                display_start = len(resumed_completed) + 1
+                display_total = len(resumed_completed) + len(files_tbr)
+                self._log(
+                    f"♻️ 断点续跑：跳过已分析的 {len(resumed_completed)} 张，继续处理剩余 {len(files_tbr)} 张（总计 {display_total} 张）",
+                    "info",
+                )
+            else:
+                resume_started = self.resume_state.start(ordered_prefixes)
+                if not resume_started:
+                    # 进度文件被占用（#156）：只影响中断后能否接着处理，选片照常进行
+                    # Progress file locked (#156): only affects resuming; carry on.
+                    self._log(self.i18n.t("logs.resume_state_write_failed",
+                                          error=self.resume_state.last_error), "warning")
 
             self._check_cancelled()
             
             # 阶段3: AI检测与评分
-            self._process_images(files_tbr, raw_dict, display_start=display_start, display_total=display_total)
+            self._resumed_completed_prefixes = resumed_completed
+            self._process_images(
+                files_tbr,
+                raw_dict,
+                display_start=display_start,
+                display_total=display_total,
+            )
             
             # 阶段4: 精选旗标计算（metadata_write_mode=none 时跳过）
             if metadata_write_mode != "none":
@@ -1525,7 +1557,13 @@ class PhotoProcessor:
         time_str = f"{raw_time:.1f}s" if raw_time >= 1 else f"{raw_time*1000:.0f}ms"
         self._log(self.i18n.t("logs.raw_conversion_time", time_str=time_str, avg=avg_time))
     
-    def _process_images(self, files_tbr, raw_dict, display_start: int = 1, display_total: int = None):
+    def _process_images(
+        self,
+        files_tbr,
+        raw_dict,
+        display_start: int = 1,
+        display_total: int = None,
+    ):
         """处理所有图片 - AI检测、关键点检测与评分"""
         advanced_config = get_advanced_config()
         detail_metadata_for_rejected = advanced_config.get_detail_metadata_for_rejected()
@@ -1811,7 +1849,7 @@ class PhotoProcessor:
         # fraction so the bar keeps advancing during the post-loop BirdID
         # drain instead of sitting at 100%.
         progress_state = {
-            'photos_done': 0,       # 已处理照片数（display 口径，兼容续跑）/ photos done (display scale)
+            'photos_done': max(0, display_start - 1),  # 已处理照片数（display 口径，兼容续跑）/ photos done (display scale)
             'birdid_submitted': 0,  # 已提交识鸟任务数 / BirdID tasks submitted
             'birdid_done': 0,       # 已完成识鸟任务数 / BirdID tasks finished
             'last_percent': 0,      # 单调钳位：进度只增不减 / monotonic clamp
@@ -1869,6 +1907,14 @@ class PhotoProcessor:
         # their metrics and written star items are kept so the species floor in
         # the post-pass can raise and rewrite them.
         v2_gated: Dict[str, Dict] = {}
+
+        if display_start > 1 and total_files > 0:
+            if self.callbacks.item_progress:
+                try:
+                    self.callbacks.item_progress(display_start - 1, total_files, "", "detect")
+                except Exception:
+                    pass
+            update_unit_progress()
 
         if self.settings.auto_identify:
             try:
@@ -4321,6 +4367,22 @@ class PhotoProcessor:
         # V4.6 (rating-v2/T3b): post-pass star assignment — quota-rank the pool,
         # then back-fill parked EXIF items (rating + caption head line), rating
         # records, stats, and the report DB.
+        # 真·断点续跑回填：把中断前已分析并入库的照片指标回填到 v2_pending / v2_gated
+        # 与内存状态，让批末 V2 相对评星、XMP 写入和整理覆盖完整批次。
+        # True checkpoint resume hydration: restore metrics of pre-stop analyzed
+        # photos from report.db so batch-end V2 rating & EXIF writes cover all photos.
+        resumed_completed_prefixes = getattr(self, "_resumed_completed_prefixes", None)
+        if resumed_completed_prefixes and self.report_db is not None:
+            self._hydrate_resumed_photos(
+                resumed_completed_prefixes=resumed_completed_prefixes,
+                raw_dict=raw_dict,
+                v2_enabled=v2_enabled,
+                v2_pending=v2_pending,
+                v2_gated=v2_gated,
+                gate_photo_v2=gate_photo_v2,
+                photo_metrics_cls=PhotoMetricsV2,
+            )
+
         if v2_enabled and (v2_pending or v2_gated):
             self._status("labels.stage_rating", count=len(v2_pending))
             # V4.6(rating-v2): 识鸟结果此刻已全部就绪(collect wait=True 在前),
@@ -4949,6 +5011,146 @@ class PhotoProcessor:
         facts.floor_prev_rating = int(prev) if prev is not None else None
 
     _STAT_KEY_BY_RATING = {3: 'star_3', 2: 'star_2', 1: 'star_1', 0: 'star_0'}
+
+    def _hydrate_resumed_photos(
+        self,
+        *,
+        resumed_completed_prefixes: List[str],
+        raw_dict: Dict[str, str],
+        v2_enabled: bool,
+        v2_pending: Dict[str, Dict],
+        v2_gated: Dict[str, Dict],
+        gate_photo_v2: Callable[..., Any],
+        photo_metrics_cls: Any,
+    ) -> None:
+        """
+        断点续跑收尾前，从 report.db 回填中断前已分析照片的指标、鸟种、星级与
+        EXIF 写入目标，确保 V2 批内相对评星与元数据写入覆盖整批照片。
+
+        参数:
+        resumed_completed_prefixes (List[str]): 跳过推理的已完成照片前缀列表
+        raw_dict (Dict[str, str]): 目录内 RAW 扩展名映射 {prefix: ext}
+        v2_enabled (bool): 是否启用 V2 批内配额评星
+        v2_pending (Dict[str, Dict]): V2 排序池待定星字典（原地回填）
+        v2_gated (Dict[str, Dict]): V2 硬门槛淘汰字典（原地回填）
+        gate_photo_v2: V2 硬门槛判定函数
+        photo_metrics_cls: PhotoMetricsV2 数据类
+
+        Hydrate metrics, species, ratings, and EXIF write targets from report.db
+        for photos completed before a pause, so V2 batch-relative rating and
+        metadata writes cover the whole batch without re-running AI inference.
+        """
+        from core.incremental_cull import display_aesthetic, display_head_sharpness
+
+        try:
+            all_rows = self.report_db.get_all_photos()
+        except Exception:
+            return
+        by_name = {str(r.get("filename")): r for r in all_rows if r.get("filename")}
+        min_conf = self.settings.ai_confidence / 100.0
+
+        for prefix in resumed_completed_prefixes:
+            if prefix in v2_pending or prefix in v2_gated:
+                continue
+            row = by_name.get(prefix)
+            if not row:
+                continue
+
+            cn = (row.get("bird_species_cn") or "").strip()
+            en = (row.get("bird_species_en") or "").strip()
+            if cn or en:
+                self.file_bird_species[prefix] = {
+                    "cn_name": cn,
+                    "en_name": en,
+                    "confidence": float(row.get("bird_species_confidence") or 1.0),
+                    "low_confidence": False,
+                }
+
+            # 定位实际目标文件（RAW 及/或伴随 JPG），供 V2 终评后写 XMP 星级
+            # Resolve target file(s) in dir_path for post-V2 XMP rating writes.
+            target_paths: List[str] = []
+            raw_ext = raw_dict.get(prefix)
+            if raw_ext:
+                p = os.path.join(self.dir_path, f"{prefix}{raw_ext}")
+                if os.path.exists(p):
+                    target_paths.append(p)
+            orig_rel = row.get("current_path") or row.get("original_path") or ""
+            if orig_rel:
+                orig_abs = (
+                    orig_rel
+                    if os.path.isabs(orig_rel)
+                    else os.path.join(self.dir_path, orig_rel)
+                )
+                if os.path.exists(orig_abs) and orig_abs not in target_paths:
+                    target_paths.append(orig_abs)
+            primary_target = target_paths[0] if target_paths else None
+
+            has_bird = bool(row.get("has_bird"))
+            is_flying = bool(row.get("is_flying"))
+            exp_status = str(row.get("exposure_status") or "").strip().lower()
+            has_exp = exp_status not in ("", "normal", "ok", "none")
+            focus_status = str(row.get("focus_status") or "")
+            is_focus_precise = "BEST" in focus_status.upper() or "精焦" in focus_status
+
+            if v2_enabled and has_bird and row.get("head_sharp") is not None:
+                norm_sharp = display_head_sharpness(row)
+                if norm_sharp is not None:
+                    topiq = display_aesthetic(row)
+                    best_eye = max(
+                        float(row.get("left_eye") or 0.0),
+                        float(row.get("right_eye") or 0.0),
+                    )
+                    beak_vis = float(row.get("beak") or 0.0)
+                    species_key = en or cn or None
+                    metrics = photo_metrics_cls(
+                        key=prefix,
+                        detected=True,
+                        confidence=float(row.get("confidence") or 0.0),
+                        norm_sharpness=float(norm_sharp),
+                        topiq=topiq,
+                        best_eye=best_eye,
+                        beak_vis=beak_vis,
+                        is_flying=is_flying,
+                        focus_status=focus_status,
+                        has_exposure_issue=has_exp,
+                        burst_id=row.get("burst_id") or None,
+                        species=species_key,
+                        species_confirmed=bool(species_key),
+                    )
+                    gated_res = gate_photo_v2(metrics, min_confidence=min_conf)
+                    items = [{"file": p, "rating": 0} for p in target_paths]
+                    if gated_res is None:
+                        v2_pending[prefix] = {
+                            "metrics": metrics,
+                            "items": items,
+                            "v1_rating": int(row.get("rating") or 0),
+                            "is_flying": is_flying,
+                            "has_exposure_issue": has_exp,
+                            "is_focus_precise": is_focus_precise,
+                            "adj_topiq": row.get("adj_topiq") if row.get("adj_topiq") is not None else topiq,
+                            "adj_sharpness": row.get("adj_sharpness") if row.get("adj_sharpness") is not None else norm_sharp,
+                            "target_file": primary_target,
+                        }
+                        continue
+                    gated_rating = int(gated_res.rating)
+                    v2_gated[prefix] = {
+                        "metrics": metrics,
+                        "items": items,
+                        "rating": gated_rating,
+                    }
+                    self.file_ratings[prefix] = gated_rating
+                    self._update_stats(gated_rating, is_flying, has_exp, is_focus_precise)
+                    continue
+
+            saved_rating = int(row.get("rating") or 0)
+            self.file_ratings[prefix] = saved_rating
+            self._update_stats(saved_rating, is_flying, has_exp, is_focus_precise)
+            if saved_rating == 3 and primary_target:
+                self.star_3_photos.append({
+                    "file": primary_target,
+                    "nima": row.get("adj_topiq") or row.get("nima_score") or 0.0,
+                    "sharpness": row.get("adj_sharpness") or row.get("head_sharp") or 0.0,
+                })
 
     def _move_stats_rating(self, old: int, new: int) -> None:
         """
