@@ -967,6 +967,13 @@ class PhotoProcessor:
             # rating / burst_ folders, so user-made empty folders are untouched.
             if organize_files:
                 self._prune_empty_folders()
+
+            # 阶段 6.8: 主流程联动视频处理（与 4.6x WorkerThread._process_videos 一致，
+            # 由「设置 → 选片」中的 video_auto_process_in_main 开关控制）。
+            # Stage 6.8: optional in-run video processing stage (mirrors 4.6x
+            # WorkerThread._process_videos, gated by video_auto_process_in_main).
+            if not self._is_cancelled():
+                self._process_directory_videos(organize_files=organize_files)
             
             # 阶段7: 临时文件处理
             if cleanup_temp:
@@ -5411,6 +5418,81 @@ class PhotoProcessor:
             self._log(self.i18n.t("logs.picked_no_intersection"))
             self.stats['picked'] = 0
     
+    def _process_directory_videos(self, organize_files: bool = True) -> None:
+        """
+        主选片流程收尾的视频自动联动阶段（移植自 4.6x WorkerThread._process_videos）。
+
+        扫描当前目录首层视频文件；当设置中启用 `video_auto_process_in_main` 且非扁平布局、
+        开启文件整理时，调用 `VideoBatchEngine` 串行识别并按鸟种归类视频，统计并入 `self.stats`。
+
+        参数:
+        organize_files (bool): 本次选片是否启用文件整理（未启用整理时跳过视频移动归类）
+
+        Optional end-of-run video processing stage inside PhotoProcessor, controlled by
+        the `video_auto_process_in_main` setting in Settings.
+        """
+        from constants import VIDEO_EXTENSIONS
+
+        video_exts = {ext.lower() for ext in VIDEO_EXTENSIONS}
+        video_paths: List[str] = []
+        try:
+            with os.scandir(self.dir_path) as entries:
+                for entry in entries:
+                    if entry.name.startswith("."):
+                        continue
+                    if entry.is_file(follow_symlinks=False):
+                        ext = os.path.splitext(entry.name)[1].lower()
+                        if ext in video_exts:
+                            video_paths.append(os.path.join(self.dir_path, entry.name))
+        except OSError:
+            return
+
+        if not video_paths:
+            return
+        video_paths.sort()
+
+        if not getattr(self.config, "video_auto_process_in_main", False):
+            self._log(
+                self.i18n.t("logs.video_skipped_disabled", count=len(video_paths)),
+                "info",
+            )
+            return
+
+        from core.folder_layout import LAYOUT_FLAT
+        if (not organize_files) or getattr(self.config, "folder_layout", None) == LAYOUT_FLAT:
+            self._log(self.i18n.t("logs.video_skip_flat"), "info")
+            return
+
+        from core.video_batch_engine import VideoBatchEngine
+        cfg_map = getattr(self.config, "config", {}) or {}
+        engine = VideoBatchEngine(
+            max_frames=int(cfg_map.get("video_max_frames") or 60),
+            yolo_threshold=float(cfg_map.get("video_yolo_threshold") or 0.5),
+            min_segment_frames=int(cfg_map.get("video_min_segment_frames") or 2),
+            species_mode=str(cfg_map.get("video_species_mode") or "instant"),
+            enable_species=bool(cfg_map.get("video_enable_species_id", True)),
+            enable_flight=bool(cfg_map.get("video_enable_flight", True)),
+        )
+
+        def _log_cb(msg: str, level: str) -> None:
+            self._log(msg, level)
+
+        def _progress_cb(cur: int, total: int) -> None:
+            self._status("labels.stage_video", done=cur, total=total)
+
+        stats = engine.process(
+            video_paths=video_paths,
+            log_cb=_log_cb,
+            progress_cb=_progress_cb,
+            stop_cb=self._is_cancelled,
+        )
+
+        self.stats["video_total"] = stats.total
+        self.stats["video_organized"] = stats.organized
+        self.stats["video_failed"] = stats.failed
+        self.stats["video_species_counts"] = dict(stats.species_counts)
+        self.stats["video_total_time"] = stats.total_wall_ms / 1000.0
+
     def _prune_empty_folders(self) -> None:
         """
         处理收尾时删掉被搬空的整理目录（鸟种 / 星级 / burst_），失败只记日志不中断。
