@@ -238,6 +238,77 @@ def check_identify(engine: Path, photo: Path) -> None:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def check_rated(work: Path) -> None:
+    """确认 report.db 里的照片有评星 / The photo in report.db got a rating."""
+    conn = sqlite3.connect(str(work / ".superpicky" / "report.db"))
+    try:
+        rows = conn.execute("select filename, rating, bird_species_cn from photos").fetchall()
+    finally:
+        conn.close()
+    print(f"  rows: {rows}", flush=True)
+    if not rows or any(r[1] is None or r[1] < 1 for r in rows):
+        raise SystemExit("照片没有评星 / photo got no rating")
+
+
+def check_serve(engine: Path, photo: Path) -> None:
+    """
+    常驻引擎（外壳实际走的路径）选一张鸟照：stdin 管道始终开着，引擎的主循环一直在读它。
+
+    参数:
+    engine (Path): 引擎可执行文件
+    photo (Path): 测试鸟照
+
+    异常:
+    SystemExit: 超时、失败或没有评星
+
+    Cull one photo through the resident engine, the path the shell really uses: the stdin
+    pipe stays open and the engine's main loop keeps reading it.
+    """
+    print(f"[run] {engine.name} serve", flush=True)
+    work = Path(tempfile.mkdtemp(prefix="sp_engine_serve_"))
+    shutil.copy2(photo, work / photo.name)
+    flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
+    with tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen([str(engine), "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=err, creationflags=flags)
+        watchdog = threading.Timer(300, proc.kill)  # 卡住时读循环因 EOF 结束 / ends the read loop
+        watchdog.start()
+        done: Optional[Dict] = None
+        code: Optional[int] = None
+        try:
+            def send(msg: Dict) -> None:
+                proc.stdin.write((json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8"))
+                proc.stdin.flush()
+
+            send({"cmd": "process", "req_id": "check", "argv": ["process", str(work), "--jsonl", "-i"]})
+            for raw in proc.stdout:
+                line = raw.decode("utf-8").strip()
+                if not line.startswith("{"):
+                    continue
+                msg = json.loads(line)
+                if msg.get("req_id") != "check":
+                    continue
+                if msg.get("event") == "done":
+                    done = msg
+                if msg.get("type") == "process_exit":
+                    code = msg.get("exit_code")
+                    break
+            if code != 0 or done is None or done.get("status") != "ok":
+                err.seek(0)
+                raise SystemExit(f"serve 选片失败 / cull failed ({code}), done={done!r}\n"
+                                 f"{err.read().decode('utf-8', 'replace')[-3000:]}")
+            check_rated(work)
+            send({"cmd": "shutdown"})
+            proc.wait(timeout=30)
+            print("[ok] serve", flush=True)
+        finally:
+            watchdog.cancel()
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            shutil.rmtree(work, ignore_errors=True)
+
+
 def check_process(engine: Path, photo: Path) -> None:
     """处理一张鸟照并得到评星 / Cull one bird photo and get a rating."""
     work = Path(tempfile.mkdtemp(prefix="sp_engine_check_"))
@@ -254,15 +325,7 @@ def check_process(engine: Path, photo: Path) -> None:
         if res.returncode != 0 or done is None or done.get("status") != "ok":
             raise SystemExit(f"process 失败 / failed ({res.returncode}), done={done!r}\n"
                              f"{res.stderr.decode('utf-8', 'replace')[-3000:]}")
-        db = work / ".superpicky" / "report.db"
-        conn = sqlite3.connect(str(db))
-        try:
-            rows = conn.execute("select filename, rating, bird_species_cn from photos").fetchall()
-        finally:
-            conn.close()
-        print(f"  rows: {rows}", flush=True)
-        if not rows or any(r[1] is None or r[1] < 1 for r in rows):
-            raise SystemExit("照片没有评星 / photo got no rating")
+        check_rated(work)
         print("[ok] process", flush=True)
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -285,6 +348,7 @@ def main() -> None:
     if args.photo:
         check_identify(engine, args.photo.resolve())
         check_process(engine, args.photo.resolve())
+        check_serve(engine, args.photo.resolve())
     print("[done] 引擎检查通过 / engine check passed", flush=True)
 
 

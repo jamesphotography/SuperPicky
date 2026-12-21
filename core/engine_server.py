@@ -459,6 +459,14 @@ class EngineServer:
         Main loop: emits an initial `ready` handshake line, then consumes JSON
         commands line by line until `shutdown` or stdin EOF.
         """
+        if sys.platform == "win32" and self._stdin is sys.stdin:
+            # 主循环一直阻塞在读 stdin：子进程（ExifTool 等）若继承同一个管道会在启动时卡住，
+            # 改给它们 NUL。必须在开始读之前、也在起任何子进程之前。
+            # This loop blocks reading stdin; a child inheriting the same pipe (ExifTool...)
+            # would stall at startup. Give children NUL before the first read.
+            from tools.jsonl_events import _isolate_stdin_from_children
+            _isolate_stdin_from_children()
+
         self._emit({"type": "ready", "pid": os.getpid()})
 
         for raw_line in self._stdin:
