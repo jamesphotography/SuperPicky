@@ -14,7 +14,7 @@ interface Props {
   onOpenBirdId: () => void;
   onOpenSpeciesLookup: () => void;
   onOpenIngest: () => void;
-  onOpenStats: () => void;
+  onOpenStats?: () => void;
   onOpenVideoAnalysis?: () => void;
   canIdentify: boolean;
   canLookupSpecies: boolean;
@@ -78,7 +78,7 @@ export function HomeRightPanel({
     preview?.rating && preview.rating > 0 ? "★".repeat(Math.min(5, preview.rating)) : null;
 
   return (
-    <div className="flex h-full flex-col gap-3 overflow-y-auto p-3">
+    <div data-tour="home-right-panel" className="flex h-full flex-col gap-3 overflow-y-auto p-3">
       {/* Live YOLO Bird Crop Monitor (restrained monochrome grey aesthetic) */}
       {showMonitor && (
         <section className="rounded-lg border border-border-color bg-surface p-2.5">
@@ -187,14 +187,16 @@ export function HomeRightPanel({
             <Download size={ICON.sm} className="shrink-0 text-text-secondary" />
             <span className="truncate">{t("ingest.toolbarBtn")}</span>
           </button>
-          <button
-            type="button"
-            onClick={onOpenStats}
-            className="flex items-center gap-1.5 rounded-md border border-border-color bg-bg-primary px-2.5 py-2 text-left text-xs text-text-primary transition-colors hover:border-accent/60 hover:text-accent"
-          >
-            <BarChart3 size={ICON.sm} className="shrink-0 text-text-secondary" />
-            <span className="truncate">{t("toolbar.stats")}</span>
-          </button>
+          {onOpenStats && (
+            <button
+              type="button"
+              onClick={onOpenStats}
+              className="flex items-center gap-1.5 rounded-md border border-border-color bg-bg-primary px-2.5 py-2 text-left text-xs text-text-primary transition-colors hover:border-accent/60 hover:text-accent"
+            >
+              <BarChart3 size={ICON.sm} className="shrink-0 text-text-secondary" />
+              <span className="truncate">{t("toolbar.stats")}</span>
+            </button>
+          )}
           {onOpenVideoAnalysis && (
             <button
               type="button"

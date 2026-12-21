@@ -16,6 +16,12 @@ export interface Settings {
   theme: Theme;
   /** Default Home mode on startup: "cull" (4.x-style bird culling workbench) or "browse" (quick browse). */
   startupMode: StartupMode;
+  /** Show the PS/LR-style photography splash card on app launch (can be disabled for instant entry). */
+  showSplash: boolean;
+  /** Whether the first-launch lightweight onboarding guide has been completed/dismissed. */
+  onboardingCompleted: boolean;
+  /** Show the rotating single-line feature tip strip on Home. */
+  showHomeTips: boolean;
   /** Interface size: scales the root font size (text, buttons, icons), not photos. */
   uiSize: UiSize;
   devHud: boolean;
@@ -65,12 +71,17 @@ export interface Settings {
   labEbirdExport: boolean;
   /** Enable standalone AI video bird analysis (Labs, default off). */
   labVideoAnalysis: boolean;
+  /** Enable the Bird Stats & Lifers dashboard (Labs, default off). */
+  labBirdStats: boolean;
 }
 
 const KEY = "bv.settings";
 const DEFAULTS: Settings = {
   theme: "dark",
   startupMode: "cull",
+  showSplash: true,
+  onboardingCompleted: false,
+  showHomeTips: true,
   uiSize: "standard",
   devHud: false,
   showHidden: false,
@@ -97,6 +108,7 @@ const DEFAULTS: Settings = {
   labReportExport: false,
   labEbirdExport: false,
   labVideoAnalysis: false,
+  labBirdStats: false,
 };
 
 export function loadSettings(): Settings {

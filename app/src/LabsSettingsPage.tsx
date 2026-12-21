@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Film } from "lucide-react";
+import { BarChart3, Film } from "lucide-react";
 import { superpickyProbe, type SuperPickyProbeStatus } from "./api";
 import { updateSettings, useSettings } from "./settings";
 import { getSuperPickyConfig } from "./superpickyRunner";
@@ -10,7 +10,13 @@ import { Button, Switch } from "./ui";
  * 实验室设置页：集中管理默认关闭的实验功能开关，并探测内置引擎是否具备对应能力。
  * Labs settings page: holds experimental feature toggles (off by default) and probes engine capabilities.
  */
-export function LabsSettingsPage({ onOpenVideoAnalysis }: { onOpenVideoAnalysis?: () => void }) {
+export function LabsSettingsPage({
+  onOpenVideoAnalysis,
+  onOpenStats,
+}: {
+  onOpenVideoAnalysis?: () => void;
+  onOpenStats?: () => void;
+}) {
   const { t } = useTranslation();
   const settings = useSettings();
   const [probe, setProbe] = useState<SuperPickyProbeStatus | null>(null);
@@ -75,6 +81,22 @@ export function LabsSettingsPage({ onOpenVideoAnalysis }: { onOpenVideoAnalysis?
             )}
           </div>
           <span className="pl-9 text-xs text-text-tertiary">{t("settings.labVideoAnalysisDesc")}</span>
+        </div>
+
+        <div className="flex flex-col gap-1.5 border-t border-border-color pt-3">
+          <div className="flex items-center justify-between gap-2">
+            <Switch
+              checked={settings.labBirdStats}
+              onChange={(v) => updateSettings({ labBirdStats: v })}
+              label={t("settings.labBirdStats")}
+            />
+            {settings.labBirdStats && onOpenStats && (
+              <Button size="sm" variant="secondary" icon={BarChart3} onClick={onOpenStats}>
+                {t("settings.labBirdStatsOpen")}
+              </Button>
+            )}
+          </div>
+          <span className="pl-9 text-xs text-text-tertiary">{t("settings.labBirdStatsDesc")}</span>
         </div>
       </div>
     </div>

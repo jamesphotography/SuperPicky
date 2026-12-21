@@ -98,6 +98,7 @@ interface Props {
   canExportReport: boolean;
   canExportEbird: boolean;
   onExport: (kind: ExportKind, dir: string) => void;
+  tipsBar?: React.ReactNode;
 }
 
 function baseName(path: string): string {
@@ -128,6 +129,7 @@ export function SuperPickyWorkbench({
   canExportReport,
   canExportEbird,
   onExport,
+  tipsBar,
 }: Props) {
   const { t, i18n } = useTranslation();
   const [probe, setProbe] = useState<SuperPickyProbeStatus | null>(null);
@@ -494,7 +496,10 @@ export function SuperPickyWorkbench({
 
   return (
     <div className="flex h-full flex-col overflow-hidden px-6 py-4">
-      <div className="mx-auto flex h-full w-full max-w-3xl min-h-0 flex-col gap-3">
+      <div
+        data-tour="workbench-main"
+        className="mx-auto flex h-full w-full max-w-3xl min-h-0 flex-col gap-3"
+      >
         {/* 1. Brand Header (4.x parity + startup mode switch) */}
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -522,14 +527,16 @@ export function SuperPickyWorkbench({
             >
               {skillLabel}
             </button>
-            <SegmentedControl
-              value={homeMode}
-              onChange={onHomeModeChange}
-              options={[
-                { id: "cull", label: t("workbench.modeCull") },
-                { id: "browse", label: t("workbench.modeBrowse") },
-              ]}
-            />
+            <div data-tour="mode-toggle">
+              <SegmentedControl
+                value={homeMode}
+                onChange={onHomeModeChange}
+                options={[
+                  { id: "cull", label: t("workbench.modeCull") },
+                  { id: "browse", label: t("workbench.modeBrowse") },
+                ]}
+              />
+            </div>
           </div>
         </header>
 
@@ -919,6 +926,7 @@ export function SuperPickyWorkbench({
                   : t("workbench.startBtn")}
           </Button>
         </footer>
+        {tipsBar}
       </div>
 
       {resetConfirmDir && (

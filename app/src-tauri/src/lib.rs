@@ -1000,6 +1000,10 @@ struct MenuState {
     minimize_item: PredefinedMenuItem<Wry>,
     maximize_item: PredefinedMenuItem<Wry>,
     close_window_item: PredefinedMenuItem<Wry>,
+    help_submenu: Submenu<Wry>,
+    help_guide_item: MenuItem<Wry>,
+    help_onboarding_item: MenuItem<Wry>,
+    help_website_item: MenuItem<Wry>,
     about_item: Option<PredefinedMenuItem<Wry>>,
     services_item: Option<PredefinedMenuItem<Wry>>,
     hide_item: Option<PredefinedMenuItem<Wry>>,
@@ -1085,6 +1089,14 @@ struct MenuLabels {
     zoom: String,
     maximize: String,
     close_window: String,
+    #[serde(default)]
+    help: Option<String>,
+    #[serde(default)]
+    help_guide: Option<String>,
+    #[serde(default)]
+    help_onboarding: Option<String>,
+    #[serde(default)]
+    help_website: Option<String>,
     about: String,
     services: String,
     hide: String,
@@ -1148,6 +1160,11 @@ fn set_birdid_menu_enabled(enabled: bool, menu: State<'_, MenuState>) {
 #[tauri::command]
 fn set_species_lookup_menu_enabled(enabled: bool, menu: State<'_, MenuState>) {
     let _ = menu.species_lookup_item.set_enabled(enabled);
+}
+
+#[tauri::command]
+fn set_stats_menu_enabled(enabled: bool, menu: State<'_, MenuState>) {
+    let _ = menu.open_stats_item.set_enabled(enabled);
 }
 
 #[tauri::command]
@@ -1260,6 +1277,19 @@ fn set_menu_labels(labels: MenuLabels, menu: State<'_, MenuState>) {
         &labels.maximize
     });
     let _ = menu.close_window_item.set_text(&labels.close_window);
+
+    if let Some(label) = &labels.help {
+        let _ = menu.help_submenu.set_text(label);
+    }
+    if let Some(label) = &labels.help_guide {
+        let _ = menu.help_guide_item.set_text(label);
+    }
+    if let Some(label) = &labels.help_onboarding {
+        let _ = menu.help_onboarding_item.set_text(label);
+    }
+    if let Some(label) = &labels.help_website {
+        let _ = menu.help_website_item.set_text(label);
+    }
 
     if let Some(item) = &menu.about_item {
         let _ = item.set_text(&labels.about);
@@ -2443,6 +2473,20 @@ pub fn run() {
                 .item(&close_window_item)
                 .build()?;
 
+            let help_guide_item = MenuItemBuilder::with_id("help-guide", "Guide & Shortcuts")
+                .accelerator("CmdOrCtrl+/")
+                .build(app)?;
+            let help_onboarding_item =
+                MenuItemBuilder::with_id("help-onboarding", "Welcome Guide…").build(app)?;
+            let help_website_item =
+                MenuItemBuilder::with_id("help-website", "Visit Website…").build(app)?;
+            let help_menu = SubmenuBuilder::new(app, "Help")
+                .item(&help_guide_item)
+                .item(&help_onboarding_item)
+                .separator()
+                .item(&help_website_item)
+                .build()?;
+
             #[allow(unused_mut)]
             let mut menu_builder = MenuBuilder::new(app);
             #[cfg(target_os = "macos")]
@@ -2488,6 +2532,7 @@ pub fn run() {
                 .item(&view_menu)
                 .item(&tools_menu)
                 .item(&window_menu)
+                .item(&help_menu)
                 .build()?;
             app.set_menu(menu)?;
             app.manage(MenuState {
@@ -2538,6 +2583,10 @@ pub fn run() {
                 minimize_item,
                 maximize_item,
                 close_window_item,
+                help_submenu: help_menu,
+                help_guide_item,
+                help_onboarding_item,
+                help_website_item,
                 about_item,
                 services_item,
                 hide_item,
@@ -2581,6 +2630,9 @@ pub fn run() {
                         | "move-photos"
                         | "copy-photos"
                         | "trash-photos"
+                        | "help-guide"
+                        | "help-onboarding"
+                        | "help-website"
                 ) {
                     let _ = handle.emit("menu-action", id);
                 }
@@ -2653,6 +2705,7 @@ pub fn run() {
             set_file_menu_enabled,
             set_birdid_menu_enabled,
             set_species_lookup_menu_enabled,
+            set_stats_menu_enabled,
             set_menu_labels,
             folder_create,
             folder_rename,

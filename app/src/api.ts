@@ -438,6 +438,10 @@ export interface MenuLabels {
   zoom: string;
   maximize: string;
   closeWindow: string;
+  help?: string;
+  helpGuide?: string;
+  helpOnboarding?: string;
+  helpWebsite?: string;
   about: string;
   services: string;
   hide: string;
@@ -452,6 +456,8 @@ export const setBirdidMenuEnabled = (enabled: boolean) =>
   invoke<void>("set_birdid_menu_enabled", { enabled });
 export const setSpeciesLookupMenuEnabled = (enabled: boolean) =>
   invoke<void>("set_species_lookup_menu_enabled", { enabled });
+export const setStatsMenuEnabled = (enabled: boolean) =>
+  invoke<void>("set_stats_menu_enabled", { enabled });
 export const setMenuLabels = (labels: MenuLabels) =>
   invoke<void>("set_menu_labels", { labels });
 export const folderCreate = (parent: string, name: string) =>

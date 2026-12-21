@@ -43,6 +43,7 @@ import {
   setFileMenuEnabled,
   setMenuLabels,
   setSpeciesLookupMenuEnabled,
+  setStatsMenuEnabled,
   superpickyCancel,
   superpickyReset,
   superpickyForgetMissing,
@@ -129,8 +130,13 @@ import { ExifEditorDialog } from "./ExifEditorDialog";
 import { BatchRenameDialog } from "./BatchRenameDialog";
 import { QuickExportDialog } from "./QuickExportDialog";
 import { ApplePhotosDialog, type ApplePhotosScope } from "./ApplePhotosDialog";
+import { openExternalUrl } from "./api";
 import { UpdateCheckDialog } from "./UpdateCheckDialog";
 import { VideoAnalysisDialog } from "./VideoAnalysisDialog";
+import { SplashScreen } from "./SplashScreen";
+import { OnboardingDialog } from "./OnboardingDialog";
+import { HelpDialog } from "./HelpDialog";
+import { HomeTipsBar } from "./HomeTipsBar";
 import type { PhotoMetadataInput } from "./applePhotos";
 import { MetadataFilterBar } from "./MetadataFilterBar";
 import { EMPTY_META_FILTER, isMetaFilterActive, matchesMetaFilter, type MetadataFilterState } from "./metadataFilter";
@@ -408,6 +414,38 @@ export default function App() {
   const [applePhotosDialog, setApplePhotosDialog] = useState<{ scope: ApplePhotosScope } | null>(null);
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [videoAnalysisOpen, setVideoAnalysisOpen] = useState(false);
+  const [splashVisible, setSplashVisible] = useState<boolean>(() => settings.showSplash);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+
+  // Sync native Tools → Bird Stats menu enabled state with Labs setting, and close if turned off.
+  useEffect(() => {
+    void setStatsMenuEnabled(settings.labBirdStats).catch(() => {});
+    if (!settings.labBirdStats) setStatsOpen(false);
+  }, [settings.labBirdStats]);
+
+  // Trigger lightweight first-launch onboarding once the splash finishes (or immediately if splash is disabled).
+  const onboardingCheckedRef = useRef(false);
+  useEffect(() => {
+    if (splashVisible || onboardingCheckedRef.current) return;
+    onboardingCheckedRef.current = true;
+    if (!settings.onboardingCompleted) {
+      setOnboardingOpen(true);
+    }
+  }, [splashVisible, settings.onboardingCompleted]);
+
+  // Global '?' shortcut to open Guide & Shortcuts (ignored inside text inputs).
+  useEffect(() => {
+    const onQuestionKey = (e: KeyboardEvent) => {
+      if (e.key !== "?" || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      e.preventDefault();
+      setHelpOpen(true);
+    };
+    window.addEventListener("keydown", onQuestionKey);
+    return () => window.removeEventListener("keydown", onQuestionKey);
+  }, []);
   const [metaFilterOpen, setMetaFilterOpen] = useState(false);
   const [clipHover, setClipHover] = useState<ClippingHover>(null);
   const collections = useCollections();
@@ -2030,6 +2068,10 @@ export default function App() {
       zoom: t("menu.zoom"),
       maximize: t("menu.maximize"),
       closeWindow: t("menu.closeWindow"),
+      help: t("menu.help"),
+      helpGuide: t("menu.helpGuide"),
+      helpOnboarding: t("menu.helpOnboarding"),
+      helpWebsite: t("menu.helpWebsite"),
       about: t("menu.about", { app: APP_NAME }),
       services: t("menu.services"),
       hide: t("menu.hide", { app: APP_NAME }),
@@ -2081,6 +2123,9 @@ export default function App() {
     birdid: () => {},
     speciesLookup: () => {},
     panoStitch: () => {},
+    helpGuide: () => {},
+    helpOnboarding: () => {},
+    helpWebsite: () => {},
   });
   menuHandlersRef.current = {
     open: () => void pick(),
@@ -2224,6 +2269,7 @@ export default function App() {
       setHome(true);
     },
     openStats: () => {
+      if (!settings.labBirdStats) return;
       setStatsOpen(true);
     },
     birdid: () => {
@@ -2247,6 +2293,18 @@ export default function App() {
         setPanoDialog({ generation: folder.generation, indices: idxs, autoPreview: false });
       }
     },
+    helpGuide: () => {
+      setHelpOpen(true);
+    },
+    helpOnboarding: () => {
+      setStatsOpen(false);
+      setHome(true);
+      setLayout((s) => ({ ...s, left: true, right: true }));
+      setOnboardingOpen(true);
+    },
+    helpWebsite: () => {
+      void openExternalUrl("https://superpicky.app");
+    },
   };
   useEffect(() => {
     let unlisten: (() => void) | null = null;
@@ -2257,6 +2315,9 @@ export default function App() {
       if (payload === "species-lookup") return h.speciesLookup();
       if (payload === "settings") return h.settings();
       if (payload === "check-updates") return h.checkUpdates();
+      if (payload === "help-guide") return h.helpGuide();
+      if (payload === "help-onboarding") return h.helpOnboarding();
+      if (payload === "help-website") return h.helpWebsite();
       if (payload === "open-workbench") return h.openWorkbench();
       if (payload === "open-stats") return h.openStats();
       if (payload === "open-folder") return h.open();
@@ -2761,12 +2822,18 @@ export default function App() {
             setHome(true);
           }}
         />
-        <IconButton icon={Bird} label={t("toolbar.stats")} active={statsOpen} onClick={() => {
-            if (fullscreenRef.current) exitFullscreen();
-            setLayout(exitFocus);
-            setStatsOpen((v) => !v);
-          }}
-        />
+        {settings.labBirdStats && (
+          <IconButton
+            icon={Bird}
+            label={t("toolbar.stats")}
+            active={statsOpen}
+            onClick={() => {
+              if (fullscreenRef.current) exitFullscreen();
+              setLayout(exitFocus);
+              setStatsOpen((v) => !v);
+            }}
+          />
+        )}
         <SegmentedControl
           className="ml-4 w-72"
           value={statsOpen ? ("" as typeof view) : view}
@@ -3103,6 +3170,7 @@ export default function App() {
         onToggleLeft={() => setLayout((s) => togglePane(s, "left"))}
         onToggleRight={() => setLayout((s) => togglePane(s, "right"))}
         left={
+          <div data-tour="sidebar-folders" className="h-full">
           <FolderPanel
             showHidden={settings.showHidden}
             driveSpeed={settings.driveSpeed}
@@ -3207,6 +3275,7 @@ export default function App() {
             }
             onRunAesthetics={openAestheticsFor}
           />
+          </div>
         }
         center={
           statsOpen ? (
@@ -3442,6 +3511,14 @@ export default function App() {
               canExportReport={canExportReport}
               canExportEbird={canExportEbird}
               onExport={openSpExport}
+              tipsBar={
+                settings.showHomeTips ? (
+                  <HomeTipsBar
+                    onOpenHelp={() => setHelpOpen(true)}
+                    onDismiss={() => updateSettings({ showHomeTips: false })}
+                  />
+                ) : undefined
+              }
             />
           ) : (
             <Welcome
@@ -3458,6 +3535,14 @@ export default function App() {
                   ]}
                 />
               }
+              tipsBar={
+                settings.showHomeTips ? (
+                  <HomeTipsBar
+                    onOpenHelp={() => setHelpOpen(true)}
+                    onDismiss={() => updateSettings({ showHomeTips: false })}
+                  />
+                ) : undefined
+              }
             />
           )
         }
@@ -3470,7 +3555,7 @@ export default function App() {
               onOpenBirdId={() => setBirdIdDialog({ initialImage: null })}
               onOpenSpeciesLookup={() => setSpeciesLookupDialog({ initialQuery: null, initialKey: null })}
               onOpenIngest={() => setIngestSources([])}
-              onOpenStats={() => setStatsOpen(true)}
+              onOpenStats={settings.labBirdStats ? () => setStatsOpen(true) : undefined}
               onOpenVideoAnalysis={settings.labVideoAnalysis ? () => setVideoAnalysisOpen(true) : undefined}
               canIdentify={canIdentify}
               canLookupSpecies={canLookupSpecies}
@@ -3901,6 +3986,47 @@ export default function App() {
       )}
       {updateDialogOpen && <UpdateCheckDialog onClose={() => setUpdateDialogOpen(false)} />}
       {videoAnalysisOpen && <VideoAnalysisDialog onClose={() => setVideoAnalysisOpen(false)} />}
+      {helpOpen && (
+        <HelpDialog
+          onClose={() => setHelpOpen(false)}
+          onOpenOnboarding={() => {
+            setStatsOpen(false);
+            setHome(true);
+            setLayout((s) => ({ ...s, left: true, right: true }));
+            setOnboardingOpen(true);
+          }}
+          onCheckUpdates={() => setUpdateDialogOpen(true)}
+          onSwitchToBrowse={() => {
+            setStatsOpen(false);
+            setHome(true);
+            setHomeMode("browse");
+          }}
+          onSwitchToCull={() => {
+            setStatsOpen(false);
+            setHome(true);
+            setHomeMode("cull");
+          }}
+          onOpenBirdId={canIdentify ? () => setBirdIdDialog({ initialImage: null }) : undefined}
+          onOpenStats={settings.labBirdStats ? () => setStatsOpen(true) : undefined}
+          onOpenIngest={() => setIngestSources([])}
+          onOpenSettings={() => setSettingsPage("general")}
+        />
+      )}
+      {onboardingOpen && (
+        <OnboardingDialog
+          startupMode={settings.startupMode}
+          onSelectMode={(startupMode) => {
+            updateSettings({ startupMode });
+            if (home || !folder) setHomeMode(startupMode);
+          }}
+          onFinish={() => {
+            updateSettings({ onboardingCompleted: true });
+            setOnboardingOpen(false);
+          }}
+          onOpenHelp={() => setHelpOpen(true)}
+        />
+      )}
+      {splashVisible && <SplashScreen onDone={() => setSplashVisible(false)} />}
       {settingsPage && (
         <SettingsWindow
           page={settingsPage}
@@ -3910,6 +4036,10 @@ export default function App() {
           onOpenVideoAnalysis={() => {
             setSettingsPage(null);
             setVideoAnalysisOpen(true);
+          }}
+          onOpenStats={() => {
+            setSettingsPage(null);
+            setStatsOpen(true);
           }}
           general={
             <>
@@ -3978,6 +4108,16 @@ export default function App() {
                 checked={settings.showNavigator}
                 onChange={(showNavigator) => updateSettings({ showNavigator })}
                 label={t("settings.showNavigator")}
+              />
+              <Switch
+                checked={settings.showSplash}
+                onChange={(showSplash) => updateSettings({ showSplash })}
+                label={t("settings.showSplash")}
+              />
+              <Switch
+                checked={settings.showHomeTips}
+                onChange={(showHomeTips) => updateSettings({ showHomeTips })}
+                label={t("settings.showHomeTips")}
               />
               <Switch
                 checked={settings.shortcutBar}
