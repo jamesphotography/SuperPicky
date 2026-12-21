@@ -1005,7 +1005,7 @@ struct MenuState {
     help_guide_item: MenuItem<Wry>,
     help_onboarding_item: MenuItem<Wry>,
     help_website_item: MenuItem<Wry>,
-    about_item: Option<PredefinedMenuItem<Wry>>,
+    about_item: MenuItem<Wry>,
     services_item: Option<PredefinedMenuItem<Wry>>,
     hide_item: Option<PredefinedMenuItem<Wry>>,
     hide_others_item: Option<PredefinedMenuItem<Wry>>,
@@ -1292,9 +1292,8 @@ fn set_menu_labels(labels: MenuLabels, menu: State<'_, MenuState>) {
         let _ = menu.help_website_item.set_text(label);
     }
 
-    if let Some(item) = &menu.about_item {
-        let _ = item.set_text(&labels.about);
-    }
+    let _ = menu.about_item.set_text(&labels.about);
+
     if let Some(item) = &menu.services_item {
         let _ = item.set_text(&labels.services);
     }
@@ -2516,6 +2515,8 @@ pub fn run() {
                 .item(&close_window_item)
                 .build()?;
 
+            let about_item = MenuItemBuilder::with_id("about-app", "About SuperPicky").build(app)?;
+
             let help_guide_item = MenuItemBuilder::with_id("help-guide", "Guide & Shortcuts")
                 .accelerator("CmdOrCtrl+/")
                 .build(app)?;
@@ -2523,18 +2524,22 @@ pub fn run() {
                 MenuItemBuilder::with_id("help-onboarding", "Welcome Guide…").build(app)?;
             let help_website_item =
                 MenuItemBuilder::with_id("help-website", "Visit Website…").build(app)?;
-            let help_menu = SubmenuBuilder::new(app, "Help")
+            #[allow(unused_mut)]
+            let mut help_builder = SubmenuBuilder::new(app, "Help")
                 .item(&help_guide_item)
                 .item(&help_onboarding_item)
                 .separator()
-                .item(&help_website_item)
-                .build()?;
+                .item(&help_website_item);
+            #[cfg(not(target_os = "macos"))]
+            {
+                help_builder = help_builder.separator().item(&about_item);
+            }
+            let help_menu = help_builder.build()?;
 
             #[allow(unused_mut)]
             let mut menu_builder = MenuBuilder::new(app);
             #[cfg(target_os = "macos")]
-            let (about_item, services_item, hide_item, hide_others_item, show_all_item, quit_item) = {
-                let about_item = PredefinedMenuItem::about(app, None, None)?;
+            let (services_item, hide_item, hide_others_item, show_all_item, quit_item) = {
                 let services_item = PredefinedMenuItem::services(app, None)?;
                 let hide_item = PredefinedMenuItem::hide(app, None)?;
                 let hide_others_item = PredefinedMenuItem::hide_others(app, None)?;
@@ -2556,7 +2561,6 @@ pub fn run() {
                     .build()?;
                 menu_builder = menu_builder.item(&app_menu);
                 (
-                    Some(about_item),
                     Some(services_item),
                     Some(hide_item),
                     Some(hide_others_item),
@@ -2565,8 +2569,8 @@ pub fn run() {
                 )
             };
             #[cfg(not(target_os = "macos"))]
-            let (about_item, services_item, hide_item, hide_others_item, show_all_item, quit_item) =
-                (None, None, None, None, None, None);
+            let (services_item, hide_item, hide_others_item, show_all_item, quit_item) =
+                (None, None, None, None, None);
 
             let menu = menu_builder
                 .item(&file_menu)
@@ -2676,6 +2680,7 @@ pub fn run() {
                         | "help-guide"
                         | "help-onboarding"
                         | "help-website"
+                        | "about-app"
                 ) {
                     let _ = handle.emit("menu-action", id);
                 }

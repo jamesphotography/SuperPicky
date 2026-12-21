@@ -2162,6 +2162,7 @@ export default function App() {
     helpGuide: () => {},
     helpOnboarding: () => {},
     helpWebsite: () => {},
+    aboutApp: () => {},
   });
   menuHandlersRef.current = {
     open: () => void pick(),
@@ -2341,6 +2342,9 @@ export default function App() {
     helpWebsite: () => {
       void openExternalUrl("https://superpicky.app");
     },
+    aboutApp: () => {
+      setSettingsPage("about");
+    },
   };
   useEffect(() => {
     let unlisten: (() => void) | null = null;
@@ -2354,6 +2358,7 @@ export default function App() {
       if (payload === "help-guide") return h.helpGuide();
       if (payload === "help-onboarding") return h.helpOnboarding();
       if (payload === "help-website") return h.helpWebsite();
+      if (payload === "about-app") return h.aboutApp();
       if (payload === "open-workbench") return h.openWorkbench();
       if (payload === "open-stats") return h.openStats();
       if (payload === "open-folder") return h.open();
