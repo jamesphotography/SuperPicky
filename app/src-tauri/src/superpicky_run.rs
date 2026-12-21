@@ -813,11 +813,6 @@ pub fn run_video_analysis(
 }
 
 impl SuperPickyRunner {
-    #[cfg(test)]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Shares `slot` with the resident worker, so only one cull or reset runs at a time.
     pub fn with_slot(slot: Arc<RunSlot>) -> Self {
         Self { slot, active: Mutex::new(None) }
@@ -1384,7 +1379,7 @@ exit 0
         assert_eq!(probed.version, "4.6.5");
         assert_eq!(probed.api, 1);
 
-        let runner = SuperPickyRunner::new();
+        let runner = SuperPickyRunner::default();
         let mut events = Vec::new();
         let outcome = runner
             .run(&cfg, &target, &RunOptions::default(), |ev| events.push(ev.clone()))
@@ -1413,7 +1408,7 @@ exit 1
             prefix_args: vec![],
             lang: None,
         };
-        let runner_arc = Arc::new(SuperPickyRunner::new());
+        let runner_arc = Arc::new(SuperPickyRunner::default());
         let r2 = Arc::clone(&runner_arc);
         let t2 = target.clone();
         let handle = std::thread::spawn(move || {
@@ -1472,7 +1467,7 @@ exit 0
             &format!("#!/bin/sh\necho \"$1\" >> '{}'\n[ \"$1\" = reset ] && sleep 0.3\nexit 0\n", log.display()),
         );
         let cfg = SuperPickyConfig { program: script.to_string_lossy().into_owned(), prefix_args: vec![], lang: None };
-        let runner = SuperPickyRunner::new();
+        let runner = SuperPickyRunner::default();
         let mut events = Vec::new();
         let opts = RunOptions { reset_first: true, ..Default::default() };
         let out = runner
@@ -1513,7 +1508,7 @@ exit 0
             prefix_args: vec![],
             lang: None,
         };
-        let runner = Arc::new(SuperPickyRunner::new());
+        let runner = Arc::new(SuperPickyRunner::default());
         let (tx, rx) = std::sync::mpsc::channel();
         let r2 = Arc::clone(&runner);
         let t2 = target.clone();
@@ -1819,7 +1814,7 @@ exit 0
             prefix_args: vec![],
             lang: None,
         };
-        let runner = SuperPickyRunner::new();
+        let runner = SuperPickyRunner::default();
         let msg = runner
             .export(
                 &ok_cfg,

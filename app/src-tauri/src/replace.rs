@@ -84,6 +84,8 @@ pub fn replace_file(
             && m.permissions().readonly()
         {
             let mut perms = m.permissions();
+            // Windows only: this just clears the read-only attribute (the lint is about Unix modes).
+            #[allow(clippy::permissions_set_readonly_false)]
             perms.set_readonly(false);
             let _ = fs::set_permissions(path, perms);
         }

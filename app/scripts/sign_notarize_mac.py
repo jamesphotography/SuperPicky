@@ -43,6 +43,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import List, Sequence
 
@@ -58,6 +59,37 @@ _MACHO_MAGIC = {
     b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
     b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca",
 }
+
+
+def create_dmg(stage: Path, dmg: Path, attempts: int = 5) -> None:
+    """
+    用 hdiutil 打 DMG；CI 机器上偶发「Resource busy」（系统后台占用磁盘映像），等一会儿重试。
+    其他错误立即失败。
+
+    参数:
+    stage (Path): 要打包的文件夹
+    dmg (Path): 输出的 DMG（-ov 覆盖）
+    attempts (int): 最多尝试次数
+
+    异常:
+    SystemExit: 其他错误，或重试用尽
+
+    Create the DMG with hdiutil. "Resource busy" is sporadic on CI machines, so wait and
+    retry; any other error fails at once.
+    """
+    cmd = ["hdiutil", "create", "-volname", "SuperPicky", "-srcfolder", str(stage),
+           "-ov", "-format", "UDZO", str(dmg)]
+    for attempt in range(1, attempts + 1):
+        print(f"[hdiutil {attempt}/{attempts}] {' '.join(cmd)}", flush=True)
+        result = subprocess.run(cmd, text=True, capture_output=True, timeout=1800)
+        if result.returncode == 0:
+            return
+        sys.stderr.write(result.stdout + result.stderr)
+        if "Resource busy" not in result.stdout + result.stderr:
+            break
+        if attempt < attempts:
+            time.sleep(10 * attempt)
+    raise SystemExit(f"[hdiutil] 失败 / failed, exit {result.returncode}")
 
 
 def run(cmd: Sequence[str], label: str, timeout: int = 600) -> subprocess.CompletedProcess:
@@ -253,8 +285,7 @@ def build_dmg(app: Path, out_dir: Path, version: str, identity: str) -> Path:
         stage.mkdir()
         run(["ditto", str(app), str(stage / app.name)], "stage")
         (stage / "Applications").symlink_to("/Applications")
-        run(["hdiutil", "create", "-volname", "SuperPicky", "-srcfolder", str(stage),
-             "-ov", "-format", "UDZO", str(dmg)], "hdiutil", timeout=1800)
+        create_dmg(stage, dmg)
     run(["codesign", "--force", "--timestamp", "--sign", identity, str(dmg)], "sign dmg")
     run(["codesign", "--verify", "--verbose=2", str(dmg)], "verify dmg")
     return dmg
