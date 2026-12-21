@@ -57,6 +57,32 @@ export function isSpFiltering(s: SpFilter) {
   return s.species !== null || s.pickedOnly || s.flying !== "all" || s.focus !== "all" || s.bird !== "all";
 }
 
+/**
+ * 根据 SuperPicky 选片结果计算默认的排序与星级筛选：
+ * - 存在锐度分（adjSharpness 或 headSharp）时，默认按锐度降序排列；
+ * - 存在 2 星及以上照片时，默认筛选 2★+（否则保持不过滤，避免落入空列表）。
+ *
+ * Compute the default sort and star filter for a folder with SuperPicky culling results:
+ * - Default to sharpness sort when any record has sharpness data (adjSharpness or headSharp);
+ * - Default to 2★+ filter when any record has rating >= 2 (otherwise unfiltered to avoid an empty grid).
+ */
+export function defaultSpViewState(sp: SuperPickyFolder | null): {
+  spFilter: SpFilter;
+  minRating: number;
+} {
+  if (!sp || sp.records.length === 0) {
+    return { spFilter: NO_SP_FILTER, minRating: 0 };
+  }
+  const hasSharpness = sp.records.some(
+    (r) => r != null && (r.adjSharpness != null || r.headSharp != null),
+  );
+  const hasTwoStarPlus = sp.records.some((r) => r != null && (r.rating ?? 0) >= 2);
+  return {
+    spFilter: hasSharpness ? { ...NO_SP_FILTER, sort: "sharpness" } : NO_SP_FILTER,
+    minRating: hasTwoStarPlus ? 2 : 0,
+  };
+}
+
 export type AeSort = "none" | "iaa" | "iqa";
 
 export interface AestheticsFilter {

@@ -82,6 +82,7 @@ import {
   NO_AE_FILTER,
   NO_FILTER,
   NO_SP_FILTER,
+  defaultSpViewState,
   isAeFiltering,
   isFiltering,
   isSpFiltering,
@@ -456,7 +457,11 @@ export default function App() {
   });
 
   const load = useCallback(
-    async (path: string, rec: boolean, opts?: { refresh?: boolean; keepPos?: number; keepHome?: boolean }) => {
+    async (
+      path: string,
+      rec: boolean,
+      opts?: { refresh?: boolean; keepPos?: number; keepHome?: boolean; applySpDefaults?: boolean },
+    ) => {
       setError(null);
       setBench(null);
       openStart.current = performance.now();
@@ -491,12 +496,16 @@ export default function App() {
         setAesthetics(null);
         setDbNotice(null);
         if (!opts?.refresh) {
+          setFilter(NO_FILTER);
           setSpFilter(NO_SP_FILTER);
           setAeFilter(NO_AE_FILTER);
           setMetaFilter(EMPTY_META_FILTER);
           setMetaIndex(null);
           setDistancesLoadedGen(0);
           setMarksNotice(null);
+        } else if (opts?.applySpDefaults) {
+          setFilter(NO_FILTER);
+          setSpFilter(NO_SP_FILTER);
         }
         const gen = opened.generation;
         if (heavyScanTimerRef.current !== null) {
@@ -514,6 +523,13 @@ export default function App() {
             setSp(res);
             // Unrated files (no xmp:Rating) show SuperPicky's star from report.db.
             setSuperPickyRatings(gen, res ? res.records.map((r) => r?.rating ?? 0) : null);
+            if ((!opts?.refresh || opts?.applySpDefaults) && res) {
+              const defaults = defaultSpViewState(res);
+              setSpFilter(defaults.spFilter);
+              if (defaults.minRating > 0) {
+                setFilter({ ...NO_FILTER, minRating: defaults.minRating });
+              }
+            }
             if (res?.unreadable.length) dbProblem("error.superpickyDbUnreadable", res.unreadable.join(", "));
           })
           .catch((e) => dbProblem("error.superpickyDbUnreadable", String(e)))
@@ -1570,7 +1586,7 @@ export default function App() {
           setRecursive(true);
           setSavedRecursive(cur.root, true);
         }
-        void load(cur.root, nextRec, { refresh: true, keepHome: true });
+        void load(cur.root, nextRec, { refresh: true, keepHome: true, applySpDefaults: true });
       }
     },
     [load],
@@ -1790,7 +1806,7 @@ export default function App() {
           setRecursive(true);
           setSavedRecursive(cur.root, true);
         }
-        void load(cur.root, nextRec, { refresh: true, keepHome: true });
+        void load(cur.root, nextRec, { refresh: true, keepHome: true, applySpDefaults: true });
       } else if (organized) {
         setSavedRecursive(dir, true);
         void load(dir, true);
