@@ -226,6 +226,7 @@ mod tests {
         #[cfg(windows)]
         {
             let mut cleanup = meta.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
             cleanup.set_readonly(false);
             let _ = fs::set_permissions(&p, cleanup);
         }

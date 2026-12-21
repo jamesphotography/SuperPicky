@@ -38,6 +38,7 @@ Signing order (inside out, same as the notarized 4.x build_release_mac.py):
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -61,35 +62,67 @@ _MACHO_MAGIC = {
 }
 
 
-def create_dmg(stage: Path, dmg: Path, attempts: int = 5) -> None:
+# 苹果时间戳服务偶发不可用时 codesign 的报错 / codesign errors when Apple's timestamp service is down.
+TIMESTAMP_ERRORS = ("timestamp service is not available", "a timestamp was expected")
+
+
+def run_retry(
+    cmd: Sequence[str], label: str, transient: Sequence[str] | None = None,
+    *, attempts: int = 5, timeout: int = 600, show: bool = True,
+) -> subprocess.CompletedProcess:
     """
-    用 hdiutil 打 DMG；CI 机器上偶发「Resource busy」（系统后台占用磁盘映像），等一会儿重试。
-    其他错误立即失败。
+    运行依赖外部服务的命令，偶发故障时等一会儿重试（10、20、30…秒）。
+
+    参数:
+    cmd (Sequence[str]): 命令及参数
+    label (str): 日志里显示的步骤名
+    transient (Sequence[str] | None): 输出含其中任一文字（小写）才重试；None 表示任何失败都重试
+    attempts (int): 最多尝试次数
+    timeout (int): 每次的超时秒数
+    show (bool): 是否打印命令；命令含密码时必须为 False
+
+    返回:
+    subprocess.CompletedProcess: 成功时的结果
+
+    异常:
+    SystemExit: 不属于偶发故障，或重试用尽
+
+    Run a command that depends on an outside service, waiting and retrying on sporadic
+    failures. `transient` limits retries to matching output (lower case); None retries any
+    failure. `show` must be False when the command contains a password.
+    """
+    for attempt in range(1, attempts + 1):
+        if show:
+            print(f"[{label}] {' '.join(cmd)}", flush=True)
+        try:
+            result = subprocess.run(list(cmd), text=True, capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # 不往外抛：异常信息里带完整命令（可能有密码）/ The exception text holds the full command.
+            output, code = f"timed out after {timeout}s", -1
+        else:
+            if result.returncode == 0:
+                return result
+            output, code = result.stdout + result.stderr, result.returncode
+        sys.stderr.write(f"[{label}] {attempt}/{attempts}: {output}\n")
+        if transient is not None and not any(t in output.lower() for t in transient):
+            break
+        if attempt < attempts:
+            time.sleep(10 * attempt)
+    raise SystemExit(f"[{label}] 失败 / failed, exit {code}")
+
+
+def create_dmg(stage: Path, dmg: Path) -> None:
+    """
+    用 hdiutil 打 DMG；CI 机器上偶发「Resource busy」（系统后台占用磁盘映像）时重试。
 
     参数:
     stage (Path): 要打包的文件夹
     dmg (Path): 输出的 DMG（-ov 覆盖）
-    attempts (int): 最多尝试次数
 
-    异常:
-    SystemExit: 其他错误，或重试用尽
-
-    Create the DMG with hdiutil. "Resource busy" is sporadic on CI machines, so wait and
-    retry; any other error fails at once.
+    Create the DMG with hdiutil, retrying the "Resource busy" that CI machines sometimes give.
     """
-    cmd = ["hdiutil", "create", "-volname", "SuperPicky", "-srcfolder", str(stage),
-           "-ov", "-format", "UDZO", str(dmg)]
-    for attempt in range(1, attempts + 1):
-        print(f"[hdiutil {attempt}/{attempts}] {' '.join(cmd)}", flush=True)
-        result = subprocess.run(cmd, text=True, capture_output=True, timeout=1800)
-        if result.returncode == 0:
-            return
-        sys.stderr.write(result.stdout + result.stderr)
-        if "Resource busy" not in result.stdout + result.stderr:
-            break
-        if attempt < attempts:
-            time.sleep(10 * attempt)
-    raise SystemExit(f"[hdiutil] 失败 / failed, exit {result.returncode}")
+    run_retry(["hdiutil", "create", "-volname", "SuperPicky", "-srcfolder", str(stage),
+               "-ov", "-format", "UDZO", str(dmg)], "hdiutil", ("resource busy",), timeout=1800)
 
 
 def run(cmd: Sequence[str], label: str, timeout: int = 600) -> subprocess.CompletedProcess:
@@ -211,14 +244,7 @@ def codesign(path: Path, identity: str, entitlements: Path | None = None) -> Non
     if entitlements is not None:
         cmd += ["--entitlements", str(entitlements)]
     cmd.append(str(path))
-    for attempt in range(3):
-        result = subprocess.run(cmd, text=True, capture_output=True, timeout=300)
-        if result.returncode == 0:
-            return
-        if "timestamp service is not available" in result.stderr.lower() and attempt < 2:
-            continue
-        sys.stderr.write(result.stderr)
-        raise SystemExit(f"[codesign] 失败 / failed: {path}")
+    run_retry(cmd, f"codesign {path.name}", TIMESTAMP_ERRORS, timeout=300, show=False)
 
 
 def sign_app(app: Path, identity: str) -> None:
@@ -286,7 +312,8 @@ def build_dmg(app: Path, out_dir: Path, version: str, identity: str) -> Path:
         run(["ditto", str(app), str(stage / app.name)], "stage")
         (stage / "Applications").symlink_to("/Applications")
         create_dmg(stage, dmg)
-    run(["codesign", "--force", "--timestamp", "--sign", identity, str(dmg)], "sign dmg")
+    run_retry(["codesign", "--force", "--timestamp", "--sign", identity, str(dmg)], "sign dmg",
+              TIMESTAMP_ERRORS)
     run(["codesign", "--verify", "--verbose=2", str(dmg)], "verify dmg")
     return dmg
 
@@ -321,26 +348,43 @@ def notary_auth(profile: str, from_env: bool) -> list[str]:
             "--password", values["NOTARY_PASSWORD"]]
 
 
+# 等待公证时的网络故障（输出转小写后匹配）/ Network failures while waiting, matched in lower case.
+NOTARY_NETWORK_ERRORS = ("internet connection", "network", "timed out", "could not connect", "connection was lost",
+                         "httperror", "statuscode: 5", "nsurlerrordomain")
+
+
 def notarize(dmg: Path, auth: list[str]) -> None:
     """
     提交公证并等待结果，通过后装订票据。
 
+    提交和等待分开：等待时断网只重新等待同一个编号，不重复上传。被苹果拒绝时立即失败，
+    并打印苹果给出的原因。
+
     参数:
     dmg (Path): 已签名 DMG
-    auth (list[str]): notary_auth() 给的认证参数
+    auth (list[str]): notary_auth() 给的认证参数（含密码，不打印命令）
 
-    Submit for notarization, wait, then staple the ticket.
+    异常:
+    SystemExit: 提交失败、被拒绝或重试用尽
+
+    Submit for notarization, wait, then staple the ticket. Submitting and waiting are separate,
+    so a lost connection only waits again for the same id instead of uploading twice. A
+    rejection fails at once and prints Apple's log.
     """
-    result = subprocess.run(
-        ["xcrun", "notarytool", "submit", str(dmg), *auth,
-         "--wait", "--timeout", "45m"],
-        text=True, capture_output=True, timeout=3000,
-    )
-    print(result.stdout + result.stderr, flush=True)
-    if result.returncode != 0 or "status: Accepted" not in result.stdout:
-        raise SystemExit("公证未通过；用 `xcrun notarytool log <id> --keychain-profile ...` 看原因 "
-                         "/ notarization not accepted")
-    run(["xcrun", "stapler", "staple", str(dmg)], "staple")
+    submitted = run_retry(["xcrun", "notarytool", "submit", str(dmg), *auth, "--no-wait",
+                           "--output-format", "json"], "notary submit", attempts=3, timeout=1800, show=False)
+    sub_id = str(json.loads(submitted.stdout)["id"])
+    print(f"[notary] {dmg.name}: {sub_id}", flush=True)
+    waited = run_retry(["xcrun", "notarytool", "wait", sub_id, *auth, "--timeout", "45m"],
+                       "notary wait", NOTARY_NETWORK_ERRORS, timeout=3000, show=False)
+    print(waited.stdout, flush=True)
+    if "status: Accepted" not in waited.stdout:
+        log = subprocess.run(["xcrun", "notarytool", "log", sub_id, *auth],
+                             text=True, capture_output=True, timeout=300)
+        print(log.stdout + log.stderr, flush=True)
+        raise SystemExit("公证未通过，原因见上 / notarization not accepted, see the log above")
+    # 刚通过时票据可能还没同步到 CDN / A fresh ticket may not have reached the CDN yet.
+    run_retry(["xcrun", "stapler", "staple", str(dmg)], "staple")
     run(["xcrun", "stapler", "validate", str(dmg)], "staple validate")
     run(["spctl", "-a", "-t", "open", "--context", "context:primary-signature", "-vv", str(dmg)],
         "spctl dmg")
@@ -384,7 +428,7 @@ def main() -> None:
         # (offline first launch fails; syspolicy_check reports Notary Ticket Missing), so
         # staple the .app, rebuild the DMG, then notarize and staple again.
         notarize(dmg, auth)
-        run(["xcrun", "stapler", "staple", str(app)], "staple app")
+        run_retry(["xcrun", "stapler", "staple", str(app)], "staple app")
         run(["xcrun", "stapler", "validate", str(app)], "staple app validate")
         dmg = build_dmg(app, args.out_dir, version, args.identity)
         notarize(dmg, auth)

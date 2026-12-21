@@ -90,7 +90,15 @@ jobs:
       - name: Install native build tools (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: choco install nasm -y --no-progress
+        # Chocolatey 源偶发 5xx，装不上就重试 / The Chocolatey feed sometimes returns 5xx.
+        run: |
+          foreach ($i in 1..4) {
+            choco install nasm -y --no-progress
+            if (Test-Path 'C:\Program Files\NASM\nasm.exe') { break }
+            Start-Sleep -Seconds (20 * $i)
+          }
+          if (-not (Test-Path 'C:\Program Files\NASM\nasm.exe')) { throw 'NASM install failed' }
+          $global:LASTEXITCODE = 0
 
       - name: Add NASM to PATH (Windows)
         if: runner.os == 'Windows'
