@@ -2804,9 +2804,6 @@ export default function App() {
             active={ingestSources !== null}
             onClick={() => setIngestSources([])}
           />
-          <Button variant="primary" icon={FolderOpen} onClick={pick} title="⌘O">
-            {t("toolbar.openFolder")}
-          </Button>
           <IconButton
             icon={Settings2}
             label={t("toolbar.settings")}
