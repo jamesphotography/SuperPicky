@@ -106,7 +106,7 @@ export function InfoPanel({
       })
       .catch(() => {});
   };
-  const copyableCls = "cursor-copy rounded px-1 -mx-1 hover:bg-surface/80 transition-colors";
+  const copyableCls = "cursor-pointer rounded px-1 -mx-1 hover:bg-surface/80 transition-colors";
   const copyTitle = (val: string | null | undefined) =>
     val ? `${val} · ${t("info.doubleClickCopy")}` : undefined;
   const [moreExifOpen, setMoreExifOpen] = useState<boolean>(() => {
@@ -570,7 +570,7 @@ function SuperPickyCard({
         <div className="flex items-center justify-between gap-1.5">
           <span
             onDoubleClick={() => onCopy?.(species)}
-            className="min-w-0 cursor-copy truncate rounded px-1 -mx-1 text-sm font-semibold text-text-primary hover:bg-surface/80 transition-colors"
+            className="min-w-0 cursor-pointer truncate rounded px-1 -mx-1 text-sm font-semibold text-text-primary hover:bg-surface/80 transition-colors"
             title={`${species} · ${t("info.doubleClickCopy")}`}
           >
             {species}
@@ -595,13 +595,16 @@ function SuperPickyCard({
           </div>
         </div>
       ) : altSpecies ? (
-        <div className="flex items-center justify-between gap-1.5 text-text-secondary">
+        <div className="flex items-center justify-between gap-1.5 text-text-tertiary">
           <span
             onDoubleClick={() => onCopy?.(altSpecies)}
-            className="min-w-0 cursor-copy truncate rounded px-1 -mx-1 hover:bg-surface/80 transition-colors"
+            className="min-w-0 cursor-pointer truncate rounded px-1 -mx-1 italic hover:bg-surface/80 hover:text-text-secondary transition-colors"
             title={`${altSpecies} · ${t("info.doubleClickCopy")}`}
           >
-            {t("sp.candidatePrefix")} {altSpecies}
+            <span className="mr-1 not-italic rounded bg-bg-tertiary/80 px-1 py-px text-2xs text-text-tertiary">
+              {t("sp.candidatePrefix")}
+            </span>
+            {altSpecies}
           </span>
           <div className="flex shrink-0 items-center gap-1">
             {sp.altConf !== null && (
@@ -637,16 +640,22 @@ function SuperPickyCard({
             </button>
           )}
         </div>
-      ) : onEditSpecies ? (
-        <button
-          type="button"
-          onClick={onEditSpecies}
-          className="inline-flex w-fit items-center gap-1 rounded px-1.5 py-0.5 text-xs text-text-secondary hover:bg-bg-tertiary hover:text-text-primary"
-        >
-          <Pencil size={ICON.xs} />
-          {t("spSpecies.edit")}
-        </button>
-      ) : null}
+      ) : (
+        <div className="flex items-center justify-between gap-1.5 text-text-tertiary">
+          <span>{t("sp.unidentified")}</span>
+          {onEditSpecies && (
+            <button
+              type="button"
+              onClick={onEditSpecies}
+              title={t("spSpecies.edit")}
+              aria-label={t("spSpecies.edit")}
+              className="rounded p-0.5 text-text-tertiary hover:bg-bg-tertiary hover:text-text-primary"
+            >
+              <Pencil size={ICON.xs} />
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-1.5">
         {sp.picked && (
@@ -676,7 +685,7 @@ function SuperPickyCard({
               <dd
                 onDoubleClick={() => onCopy?.(`${k}: ${v}`)}
                 title={`${k}: ${v} · ${t("info.doubleClickCopy")}`}
-                className="tabular m-0 cursor-copy rounded px-1 -mx-1 font-medium text-text-primary hover:bg-surface/80 transition-colors"
+                className="tabular m-0 cursor-pointer rounded px-1 -mx-1 font-medium text-text-primary hover:bg-surface/80 transition-colors"
               >
                 {v}
               </dd>
@@ -696,7 +705,7 @@ function SuperPickyCard({
           aria-expanded={captionExpanded}
           title={t("info.doubleClickCopy")}
           className={clsx(
-            "m-0 w-full cursor-copy border-t border-border-color pt-1.5 text-left text-xs leading-relaxed text-text-secondary whitespace-pre-wrap hover:text-text-primary transition-colors",
+            "m-0 w-full cursor-pointer border-t border-border-color pt-1.5 text-left text-xs leading-relaxed text-text-secondary whitespace-pre-wrap hover:text-text-primary transition-colors",
             !captionExpanded && "line-clamp-2",
           )}
         >

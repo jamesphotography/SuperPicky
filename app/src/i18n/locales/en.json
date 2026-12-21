@@ -459,6 +459,7 @@
     "burst": "Burst",
     "exposure": "Exposure",
     "candidatePrefix": "Maybe",
+    "unidentified": "Unidentified bird",
     "sectionTitle": "Culling",
     "focusLabel": "Focus",
     "birdLabel": "Subject"

@@ -440,6 +440,7 @@
     "burst": "连拍组",
     "exposure": "曝光",
     "candidatePrefix": "疑似",
+    "unidentified": "未识别鸟种",
     "sectionTitle": "选片结果",
     "focusLabel": "对焦状态",
     "birdLabel": "画面主体"
