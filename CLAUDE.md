@@ -217,3 +217,35 @@ All summary reports must meet the following specifications:
   Repo-scanning Python tests must exclude `app/`.
 - Birdsville 原仓库 `jamesphotography/birdsville` 已于 2026-12-19 存档（只读，README 写明已并入本仓库 `app/`），不再同步。将来它可能重新独立发展为与选鸟无关的通用看图浏览器。外壳测试用的样张在 `app/samples/`（不入库，从原仓库本机目录复制而来）。
   The original Birdsville repository was archived on 2026-12-19 (read-only; its README points here) and is no longer synced. It may one day continue as a standalone, non-birding image browser. Shell test samples live in `app/samples/` (untracked, copied from the old local checkout).
+
+## 5.0 发版与在线更新规范 / 5.0 Release & Online Update SOP
+
+SuperPicky 5.0 采用「**模型外置到用户数据目录 + 两种安装包（完整包 / 轻量更新包）**」的发布模式：
+
+1. **版本号同步**：发版前统一更新 `app/src-tauri/tauri.conf.json`、`app/src-tauri/Cargo.toml`、`app/package.json` 中的版本号（如 `5.0.0`），并确保 `app/engine.lock.json` 与引擎 `version --json` 能力列表一致。
+2. **构建两种引擎**：
+   - **完整安装包（Full，首次安装用，含 5 个 `.onnx` 模型）**：默认 `SUPERPICKY_BUNDLE_MODELS=1`，用 `pyinstaller SuperPicky_engine.spec` 构建完整引擎，再打 Tauri 完整安装包。首次启动时 `engine_main.py` 会将随包 `.onnx` 模型自动同步到用户数据目录（macOS `~/Library/Application Support/SuperPicky/models/`、Windows `%LOCALAPPDATA%\SuperPicky\models\`）。
+   - **轻量更新包（Update，老用户在线升级用，不含 700MB 模型）**：设置 `SUPERPICKY_BUNDLE_MODELS=0` 构建无模型引擎，再打 Tauri 轻量更新包（如 `SuperPicky-5.0.1-update-arm64.dmg`、`SuperPicky-5.0.1-update-x64.exe`）。覆盖安装后自动复用用户数据目录里的模型与设置。
+3. **上传 GitHub Releases**：把轻量更新包上传到 `jamesphotography/SuperPicky` 的对应 Release Tag（如 `v5.0.1`），并计算每个更新包的 `sha256`（`shasum -a 256 <file>`）和字节大小（`stat -f%z <file>`）。
+4. **更新官网发布清单 `https://superpicky.app/downloads_github.json`**：
+   ```json
+   {
+     "latest": {
+       "tag": "v5.0.1",
+       "notes": "本次更新说明…",
+       "proxies": ["https://dl.superpicky.app"],
+       "update_packages": {
+         "macos_arm64": {
+           "filename": "SuperPicky-5.0.1-update-arm64.dmg",
+           "url": "https://github.com/jamesphotography/SuperPicky/releases/download/v5.0.1/SuperPicky-5.0.1-update-arm64.dmg",
+           "sha256": "<64位小写sha256>",
+           "size": 52428800
+         },
+         "macos_x86_64": { "...": "..." },
+         "windows_x64": { "...": "..." }
+       }
+     }
+   }
+   ```
+   - 客户端「检查更新」自动按「GitHub 直连 → `proxies` / `https://dl.superpicky.app` Cloudflare 反代」顺序下载并校验 SHA-256；全部失败时自动引导用户前往官网手动下载轻量更新包。
+   - Cloudflare 下载反代脚本位于 `infra/cf-dl-proxy/worker.js`（仅白名单转发 `jamesphotography/SuperPicky` Release 下载）。
