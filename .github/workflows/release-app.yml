@@ -1,14 +1,16 @@
 # SuperPicky 5.0 发布：推 v5.* tag →
 #   1. 核对 tag 与四处版本号一致（app/scripts/release_tools.py check-version）；
 #   2. 调用 Mac（签名+公证）与 Windows 打包工作流；
-#   3. 建 GitHub Release **草稿**（RC 标 prerelease）：附件为 DMG、Windows 安装器、SHA256SUMS，
+#   3. 建 GitHub Release **草稿**（RC 标 prerelease）：附件为 DMG、Windows 安装器、两个轻量更新包、
+#      SHA256SUMS、update_packages.json（贴进官网清单用），
 #      正文 = ChangeLog.md 最新一段 + 下载清单（直链 + 大陆镜像）。
 # 草稿不对外可见；验证附件、人工确认后再在 GitHub 上点 Publish。官网与 downloads_github.json
 # 不在这里改（见 docs/release-checklist.md）。测试打包继续用 app-v* tag，不建 Release。
 #
 # SuperPicky 5.0 release: pushing a v5.* tag checks the version fields, runs the mac (signed +
 # notarized) and Windows builds, then creates a **draft** GitHub Release (prerelease for RCs)
-# with the DMG, the Windows installer and SHA256SUMS, notes from ChangeLog.md plus a download
+# with the DMG, the Windows installer, both update packages, SHA256SUMS and
+# update_packages.json (for the site manifest), notes from ChangeLog.md plus a download
 # list. Drafts are not public: verify the assets, get sign-off, then publish by hand. The website
 # is not touched here. Test builds keep using app-v* tags.
 name: Release SuperPicky 5.0
@@ -86,6 +88,8 @@ jobs:
           A="$RUNNER_TEMP/artifacts"
           python app/scripts/release_tools.py prepare --tag "$TAG" --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
             --mac-dir "$A/superpicky-app-mac-$GITHUB_SHA" --win-dir "$A/superpicky-app-windows-$GITHUB_SHA" \
+            --mac-update-dir "$A/superpicky-app-update-mac-$GITHUB_SHA" \
+            --win-update-dir "$A/superpicky-app-update-windows-$GITHUB_SHA" \
             --out-dir "$RUNNER_TEMP/release" --notes-in "$RUNNER_TEMP/notes.md" --notes-out "$RUNNER_TEMP/body.md"
           ls -la "$RUNNER_TEMP/release"
 

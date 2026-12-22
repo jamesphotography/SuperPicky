@@ -4,7 +4,7 @@
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -235,10 +235,64 @@ fn sanitize_filename(name: &str) -> Option<String> {
     Some(base.to_string())
 }
 
+#[derive(Clone, Debug)]
 pub struct ParsedManifest {
     pub tag: String,
     pub notes: Option<String>,
     pub update_package: Option<UpdatePackageInfo>,
+    /// 新版要用的模型（文件名, sha256），轻量包里不带 / Models the new version needs but the
+    /// light package does not contain, as (file name, sha256). Empty when missing or malformed.
+    pub models: Vec<(String, String)>,
+}
+
+/// 小写 64 位十六进制 / A lower-case 64-digit hex digest.
+fn parse_sha256(v: &serde_json::Value) -> Option<String> {
+    let s = v.as_str()?.trim().to_ascii_lowercase();
+    (s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit())).then_some(s)
+}
+
+/// 引擎存放模型的用户目录，规则与 `core/model_paths.py` 的 `get_user_models_dir` 一致。
+/// Where the engine keeps its models; same rule as `get_user_models_dir` in `core/model_paths.py`.
+fn user_models_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("SUPERPICKY_MODELS_DIR").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    let home = PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?);
+    let base = if cfg!(target_os = "macos") {
+        home.join("Library").join("Application Support")
+    } else if cfg!(windows) {
+        home.join("AppData").join("Local")
+    } else {
+        home.join(".config")
+    };
+    Some(base.join("SuperPicky").join("models"))
+}
+
+fn file_sha256(path: &Path) -> std::io::Result<String> {
+    let mut f = File::open(path)?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        match f.read(&mut buf)? {
+            0 => return Ok(h.finalize_hex()),
+            n => h.update(&buf[..n]),
+        }
+    }
+}
+
+/// 只有本机模型与新版要求完全一致时才给轻量包：轻量包不带模型，缺模型会无法选片，旧模型会
+/// 悄悄给出不同结果。不一致、或清单缺校验值时返回 `None`，界面改为引导去官网下载完整包。
+/// Offer the light package only when the local models are exactly the ones the new version
+/// needs: it ships none, so missing models break culling and stale ones silently change
+/// results. Otherwise (or when the manifest lacks checksums) the UI points to the full installer.
+fn offered_package(manifest: ParsedManifest, models_dir: &Path) -> Option<UpdatePackageInfo> {
+    let pkg = manifest.update_package.filter(|p| p.sha256.is_some())?;
+    let ready = !manifest.models.is_empty()
+        && manifest
+            .models
+            .iter()
+            .all(|(name, sha)| file_sha256(&models_dir.join(name)).is_ok_and(|got| got == *sha));
+    ready.then_some(pkg)
 }
 
 /// 解析官网 `downloads_github.json` 中的版本、更新说明与当前平台轻量更新包。
@@ -283,11 +337,7 @@ pub fn parse_manifest(payload: &str, platform_key: &str) -> Result<ParsedManifes
                 .and_then(|f| f.as_str())
                 .and_then(sanitize_filename)
                 .or_else(|| sanitize_filename(&url))?;
-            let sha256 = obj
-                .get("sha256")
-                .and_then(|s| s.as_str())
-                .map(|s| s.trim().to_ascii_lowercase())
-                .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()));
+            let sha256 = obj.get("sha256").and_then(parse_sha256);
             let size = obj.get("size").and_then(|s| s.as_u64());
             let candidate_urls = build_candidate_urls(&url, &proxies);
             if candidate_urls.is_empty() {
@@ -302,10 +352,25 @@ pub fn parse_manifest(payload: &str, platform_key: &str) -> Result<ParsedManifes
             })
         });
 
+    // 任何一项不合规就整体作废，不能只核对一部分模型 / One bad entry voids the whole list.
+    let models = latest
+        .get("update_packages")
+        .and_then(|m| m.get(platform_key)?.get("models")?.as_object())
+        .and_then(|obj| {
+            obj.iter()
+                .map(|(name, sha)| {
+                    let plain = sanitize_filename(name).filter(|n| n == name)?;
+                    Some((plain, parse_sha256(sha)?))
+                })
+                .collect::<Option<Vec<_>>>()
+        })
+        .unwrap_or_default();
+
     Ok(ParsedManifest {
         tag,
         notes,
         update_package,
+        models,
     })
 }
 
@@ -369,14 +434,12 @@ pub fn check_site_version(current_version: &str) -> UpdateCheckResult {
             UpdateCheckResult {
                 has_update,
                 current_version: current,
-                latest_version: Some(parsed.tag),
+                latest_version: Some(parsed.tag.clone()),
                 download_url,
-                release_notes: parsed.notes,
-                update_package: if has_update {
-                    parsed.update_package
-                } else {
-                    None
-                },
+                release_notes: parsed.notes.clone(),
+                update_package: user_models_dir()
+                    .filter(|_| has_update)
+                    .and_then(|dir| offered_package(parsed, &dir)),
                 error: None,
             }
         }
@@ -749,6 +812,41 @@ mod tests {
         );
         assert!(parse_manifest("{}", "macos_arm64").is_err());
         assert!(parse_manifest("not json", "macos_arm64").is_err());
+    }
+
+    const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+    fn manifest(pkg_extra: &str) -> ParsedManifest {
+        let json = format!(
+            r#"{{"latest": {{"tag": "v5.1.0", "update_packages": {{"macos_arm64": {{
+                "url": "https://github.com/jamesphotography/SuperPicky/releases/download/v5.1.0/u.dmg"
+                {pkg_extra} }} }} }} }}"#
+        );
+        parse_manifest(&json, "macos_arm64").unwrap()
+    }
+
+    #[test]
+    fn light_package_is_offered_only_when_local_models_match() {
+        let dir = std::env::temp_dir().join(format!("sp-models-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let full = manifest(&format!(r#", "sha256": "{ABC}", "models": {{"a.onnx": "{ABC}"}}"#));
+
+        // 没有模型：装过完整包但没用过引擎 / no models: the engine never ran
+        assert!(offered_package(full.clone(), &dir).is_none());
+        // 旧模型 / a model from an older version
+        fs::write(dir.join("a.onnx"), b"old").unwrap();
+        assert!(offered_package(full.clone(), &dir).is_none());
+        fs::write(dir.join("a.onnx"), b"abc").unwrap();
+        assert!(offered_package(full, &dir).is_some());
+
+        // 清单缺校验值或模型列表时不给轻量包 / incomplete manifest entries are not offered
+        let no_sha = manifest(&format!(r#", "models": {{"a.onnx": "{ABC}"}}"#));
+        assert!(offered_package(no_sha, &dir).is_none());
+        for extra in ["", r#", "models": {}"#, r#", "models": {"a.onnx": 1}"#, r#", "models": {"../a.onnx": "x"}"#] {
+            let m = manifest(&format!(r#", "sha256": "{ABC}"{extra}"#));
+            assert!(offered_package(m, &dir).is_none(), "{extra}");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

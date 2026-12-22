@@ -223,11 +223,11 @@ All summary reports must meet the following specifications:
 SuperPicky 5.0 采用「**模型外置到用户数据目录 + 两种安装包（完整包 / 轻量更新包）**」的发布模式：
 
 1. **版本号同步**：发版前统一更新 `app/src-tauri/tauri.conf.json`、`app/src-tauri/Cargo.toml`、`app/package.json` 中的版本号（如 `5.0.0`），并确保 `app/engine.lock.json` 与引擎 `version --json` 能力列表一致。
-2. **构建两种引擎**：
-   - **完整安装包（Full，首次安装用，含 5 个 `.onnx` 模型）**：默认 `SUPERPICKY_BUNDLE_MODELS=1`，用 `pyinstaller SuperPicky_engine.spec` 构建完整引擎，再打 Tauri 完整安装包。首次启动时 `engine_main.py` 会将随包 `.onnx` 模型自动同步到用户数据目录（macOS `~/Library/Application Support/SuperPicky/models/`、Windows `%LOCALAPPDATA%\SuperPicky\models\`）。
-   - **轻量更新包（Update，老用户在线升级用，不含 700MB 模型）**：设置 `SUPERPICKY_BUNDLE_MODELS=0` 构建无模型引擎，再打 Tauri 轻量更新包（如 `SuperPicky-5.0.1-update-arm64.dmg`、`SuperPicky-5.0.1-update-x64.exe`）。覆盖安装后自动复用用户数据目录里的模型与设置。
-3. **上传 GitHub Releases**：把轻量更新包上传到 `jamesphotography/SuperPicky` 的对应 Release Tag（如 `v5.0.1`），并计算每个更新包的 `sha256`（`shasum -a 256 <file>`）和字节大小（`stat -f%z <file>`）。
-4. **更新官网发布清单 `https://superpicky.app/downloads_github.json`**：
+2. **两种安装包都由 CI 打**（推 `v5.*` tag；测试打包推 `app-v*` tag，同样会打轻量包）：
+   - **完整安装包（Full，首次安装用，含 5 个 `.onnx` 模型）**：引擎第一次真正运行时，`engine_main.py` 会把随包模型同步到用户数据目录（macOS `~/Library/Application Support/SuperPicky/models/`、Windows `%LOCALAPPDATA%\SuperPicky\models\`）。
+   - **轻量更新包（Update，应用内升级用，不含模型）**：同一份代码以 `SUPERPICKY_BUNDLE_MODELS=0` 打引擎，外壳不重编。Mac 单独签名公证；Windows 会覆盖安装到完整包上再选一张片，验证能沿用用户目录里的模型。
+3. **Release 草稿**：`release-app.yml` 上传完整包、`SuperPicky-<版本>-update-arm64.dmg`、`SuperPicky-<版本>-update-x64.exe`、`SHA256SUMS.txt` 和 `update_packages.json`，不用手工算校验值。
+4. **更新官网发布清单 `https://superpicky.app/downloads_github.json`**：把 Release 附件 `update_packages.json` 的内容并进 `latest`，再改 `tag`、`notes`、`proxies`：
    ```json
    {
      "latest": {
@@ -239,13 +239,14 @@ SuperPicky 5.0 采用「**模型外置到用户数据目录 + 两种安装包（
            "filename": "SuperPicky-5.0.1-update-arm64.dmg",
            "url": "https://github.com/jamesphotography/SuperPicky/releases/download/v5.0.1/SuperPicky-5.0.1-update-arm64.dmg",
            "sha256": "<64位小写sha256>",
-           "size": 52428800
+           "size": 52428800,
+           "models": { "yolo11l-seg.onnx": "<sha256>", "...": "..." }
          },
-         "macos_x86_64": { "...": "..." },
          "windows_x64": { "...": "..." }
        }
      }
    }
    ```
+   - `models` 是新版要用的模型及 SHA-256。客户端逐个核对本机模型，全部一致才给轻量包；缺模型、模型换过、或清单缺校验值时，引导用户去官网下载完整包。**这一段不能省**，省了就没人能用轻量包。
    - 客户端「检查更新」自动按「GitHub 直连 → `proxies` / `https://dl.superpicky.app` Cloudflare 反代」顺序下载并校验 SHA-256；全部失败时自动引导用户前往官网手动下载轻量更新包。
    - Cloudflare 下载反代脚本位于 `infra/cf-dl-proxy/worker.js`（仅白名单转发 `jamesphotography/SuperPicky` Release 下载）。

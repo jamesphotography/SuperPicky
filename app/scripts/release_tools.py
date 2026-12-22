@@ -7,7 +7,7 @@ SuperPicky 5.0 发布辅助脚本（供 .github/workflows/release-app.yml 调用
 - check-version: 核对 tag 与四处版本号一致（constants.py、tauri.conf.json、package.json、
   engine.lock.json），不一致直接失败，避免发出「包名是新版、里面是旧版」的安装包。
 - prepare: 把 Mac / Windows 打包工作流的产物整理成 Release 附件（统一命名、合并
-  SHA256SUMS），并在 ChangeLog 截出的说明末尾追加「Download / 下载」清单。
+  SHA256SUMS；有轻量更新包时另出 update_packages.json，供贴进官网清单），并在 ChangeLog 截出的说明末尾追加「Download / 下载」清单。
 
 Release helper for SuperPicky 5.0, used by .github/workflows/release-app.yml.
 
@@ -16,12 +16,14 @@ Subcommands:
   tauri.conf.json, package.json, engine.lock.json); fail otherwise, so an installer
   named as the new version never contains the old one.
 - prepare: turn the mac / Windows build artifacts into release assets (uniform names,
-  one SHA256SUMS) and append a "Download" list to the notes cut from ChangeLog.md.
+  one SHA256SUMS, plus update_packages.json for the site manifest when update packages
+  are given) and append a "Download" list to the notes cut from ChangeLog.md.
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import re
@@ -77,6 +79,82 @@ def read_versions(root: Path) -> dict[str, str]:
         data = json.loads((root / VERSION_SOURCES[name]).read_text(encoding="utf-8"))
         versions[name] = str(data.get("version", ""))
     return versions
+
+
+def read_models(root: Path) -> dict[str, str]:
+    """
+    从 scripts/download_models.py 的 MODELS_TO_DOWNLOAD 读出模型文件名和 SHA-256。
+
+    参数:
+    root (Path): 仓库根目录
+
+    返回:
+    dict[str, str]: 文件名 → SHA-256
+
+    异常:
+    ValueError: 找不到清单，或某个模型没有校验值
+
+    Read the model file names and SHA-256 values from MODELS_TO_DOWNLOAD (parsed, not imported:
+    the release job installs no dependencies).
+    """
+
+    tree = ast.parse((root / "scripts" / "download_models.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "MODELS_TO_DOWNLOAD":
+            models = {m["filename"]: m.get("sha256") for m in ast.literal_eval(node.value)}
+            break
+    else:
+        raise ValueError("MODELS_TO_DOWNLOAD not found in scripts/download_models.py")
+    missing = [name for name, sha in models.items() if not sha]
+    if missing or not models:
+        raise ValueError(f"models without sha256: {missing}")
+    return models
+
+
+def update_asset_names(tag: str) -> tuple[str, str]:
+    """
+    轻量更新包的文件名 / Update package file names.
+
+    参数 / Parameters:
+    tag (str): Release tag
+
+    返回 / Return:
+    tuple[str, str]: (Mac DMG, Windows 安装器 / installer)
+    """
+
+    version = tag.removeprefix("v")
+    return f"SuperPicky-{version}-update-arm64.dmg", f"SuperPicky-{version}-update-x64.exe"
+
+
+def site_update_packages(tag: str, repo: str, dmg: Path, exe: Path, models: dict[str, str]) -> dict:
+    """
+    官网 downloads_github.json 里 `latest.update_packages` 的内容；客户端用 `models` 判断本机
+    模型能否直接沿用（app/src-tauri/src/update_check.rs 的 offered_package）。
+
+    参数:
+    tag (str): Release tag
+    repo (str): owner/name
+    dmg (Path): Mac 轻量包
+    exe (Path): Windows 轻量包
+    models (dict[str, str]): 文件名 → SHA-256
+
+    返回:
+    dict: 可直接写成 JSON 的内容
+
+    The `latest.update_packages` value for the site manifest. Clients compare `models` with
+    their local files to decide whether the light package can be used.
+    """
+
+    def entry(path: Path) -> dict:
+        return {
+            "filename": path.name,
+            "url": f"https://github.com/{repo}/releases/download/{tag}/{path.name}",
+            "sha256": sha256_of(path),
+            "size": path.stat().st_size,
+            "models": models,
+        }
+
+    return {"update_packages": {"macos_arm64": entry(dmg), "windows_x64": entry(exe)}}
 
 
 def version_mismatches(tag: str, versions: dict[str, str]) -> list[str]:
@@ -263,7 +341,16 @@ def cmd_prepare(args: argparse.Namespace) -> int:
     exe = out / exe_name
     shutil.copy2(single(Path(args.mac_dir), "*.dmg"), dmg)
     shutil.copy2(single(Path(args.win_dir), "*-setup.exe"), exe)
-    sums = "".join(f"{sha256_of(p)}  {p.name}\n" for p in (dmg, exe))
+    packages = [dmg, exe]
+    if args.mac_update_dir and args.win_update_dir:
+        up_dmg, up_exe = (out / name for name in update_asset_names(args.tag))
+        shutil.copy2(single(Path(args.mac_update_dir), "*.dmg"), up_dmg)
+        shutil.copy2(single(Path(args.win_update_dir), "*-setup.exe"), up_exe)
+        packages += [up_dmg, up_exe]
+        site = site_update_packages(args.tag, args.repo, up_dmg, up_exe, read_models(REPO_ROOT))
+        (out / "update_packages.json").write_text(
+            json.dumps(site, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    sums = "".join(f"{sha256_of(p)}  {p.name}\n" for p in packages)
     (out / "SHA256SUMS.txt").write_text(sums, encoding="utf-8", newline="\n")
 
     notes = Path(args.notes_in).read_text(encoding="utf-8").rstrip("\n")
@@ -275,6 +362,12 @@ def cmd_prepare(args: argparse.Namespace) -> int:
             ("**Windows 10/11 64-bit**", exe.name, exe.stat().st_size),
         ],
     )
+    if len(packages) > 2:
+        section += (
+            "\nFiles named `-update-` are for the in-app update and contain no AI models; "
+            "for a first install use the links above. / 文件名带 `-update-` 的是应用内更新用的轻量包，"
+            "不含 AI 模型；首次安装请用上面的完整包。\n"
+        )
     Path(args.notes_out).write_text(f"{notes}\n\n{section}", encoding="utf-8", newline="\n")
     print(sums, end="")
     return 0
@@ -300,6 +393,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--repo", required=True)
     p.add_argument("--mac-dir", required=True)
     p.add_argument("--win-dir", required=True)
+    p.add_argument("--mac-update-dir", help="Mac 轻量更新包目录 / mac update package dir")
+    p.add_argument("--win-update-dir", help="Windows 轻量更新包目录 / Windows update package dir")
     p.add_argument("--out-dir", required=True)
     p.add_argument("--notes-in", required=True)
     p.add_argument("--notes-out", required=True)

@@ -286,7 +286,7 @@ def sign_app(app: Path, identity: str) -> None:
         raise SystemExit("主程序 Apple Events 权限没写进签名 / app Apple Events entitlement missing")
 
 
-def build_dmg(app: Path, out_dir: Path, version: str, identity: str) -> Path:
+def build_dmg(app: Path, out_dir: Path, version: str, identity: str, suffix: str = "") -> Path:
     """
     生成「拖到 Applications」的 DMG 并签名。
 
@@ -295,6 +295,7 @@ def build_dmg(app: Path, out_dir: Path, version: str, identity: str) -> Path:
     out_dir (Path): 输出目录
     version (str): 版本号（用于文件名）
     identity (str): 证书名
+    suffix (str): 文件名后缀，如 "-update" / File name suffix
 
     返回:
     Path: DMG 路径
@@ -303,7 +304,7 @@ def build_dmg(app: Path, out_dir: Path, version: str, identity: str) -> Path:
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     commit = run(["git", "-C", str(APP_ROOT), "rev-parse", "--short=7", "HEAD"], "git").stdout.strip()
-    dmg = out_dir / f"SuperPicky_v{version}_arm64_{commit}.dmg"
+    dmg = out_dir / f"SuperPicky_v{version}_arm64_{commit}{suffix}.dmg"
     if dmg.exists():
         dmg.unlink()
     with tempfile.TemporaryDirectory() as tmp:
@@ -401,6 +402,8 @@ def main() -> None:
                              " / read notary credentials from env (CI)")
     parser.add_argument("--out-dir", type=Path, default=APP_ROOT / "target" / "release" / "dist")
     parser.add_argument("--version", default="")
+    parser.add_argument("--name-suffix", default="",
+                        help="DMG 文件名后缀，轻量更新包用 -update / DMG name suffix, -update for update packages")
     args = parser.parse_args()
 
     app = args.app.resolve()
@@ -416,7 +419,7 @@ def main() -> None:
 
     check_no_local_libs(app)
     sign_app(app, args.identity)
-    dmg = build_dmg(app, args.out_dir, version, args.identity)
+    dmg = build_dmg(app, args.out_dir, version, args.identity, args.name_suffix)
     print(f"[dmg] {dmg} ({dmg.stat().st_size / 1e6:.0f} MB)", flush=True)
     if notarizing:
         # 第一次公证：DMG 的公证结果覆盖其中 .app 的代码哈希，之后 .app 本身也能装订票据。
@@ -430,7 +433,7 @@ def main() -> None:
         notarize(dmg, auth)
         run_retry(["xcrun", "stapler", "staple", str(app)], "staple app")
         run(["xcrun", "stapler", "validate", str(app)], "staple app validate")
-        dmg = build_dmg(app, args.out_dir, version, args.identity)
+        dmg = build_dmg(app, args.out_dir, version, args.identity, args.name_suffix)
         notarize(dmg, auth)
         run(["syspolicy_check", "distribution", str(app)], "syspolicy_check")
         print(f"[done] 已公证并装订（.app 与 DMG）/ notarized and stapled: {dmg}", flush=True)

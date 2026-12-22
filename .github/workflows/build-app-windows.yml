@@ -65,6 +65,12 @@ jobs:
           $dml = Get-ChildItem "$env:RUNNER_TEMP\engine\dist\SuperPickyEngine" -Recurse -Filter DirectML.dll | Select-Object -First 1
           if (-not $dml) { throw 'DirectML.dll missing from the engine build' }
           "DirectML: $($dml.FullName)"
+          # 轻量更新包用的引擎：同一份代码，不带模型 / Same engine without models, for the update package.
+          $env:SUPERPICKY_BUNDLE_MODELS = '0'
+          pyinstaller SuperPicky_engine.spec --noconfirm `
+            --distpath "$env:RUNNER_TEMP\engine-update\dist" --workpath "$env:RUNNER_TEMP\engine-update\build"
+          if ($LASTEXITCODE -ne 0) { throw 'update engine build failed' }
+          if (Get-ChildItem "$env:RUNNER_TEMP\engine-update\dist" -Recurse -Filter *.onnx) { throw 'update engine must not contain models' }
 
       # 打包前先单独查引擎：锁文件、体检（逐个加载模型）、中文 UTF-8、处理一张鸟照。
       # Check the bare engine first: lock file, deep doctor, Chinese UTF-8, one bird photo.
@@ -151,5 +157,53 @@ jobs:
         with:
           name: superpicky-app-windows-${{ github.sha }}
           path: ${{ runner.temp }}/dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+      # ---------- 轻量更新包 / Update package ----------
+      # 外壳不重新编译，只换成无模型引擎再打一次安装器。
+      # The shell is not rebuilt: swap in the model-free engine and bundle again.
+      - name: Build update installer
+        working-directory: app
+        env:
+          TURBOJPEG_SOURCE: vendor
+          TURBOJPEG_STATIC: '1'
+        run: |
+          Remove-Item -Recurse -Force src-tauri\engine\SuperPickyEngine
+          Copy-Item -Recurse "$env:RUNNER_TEMP\engine-update\dist\SuperPickyEngine" src-tauri\engine\SuperPickyEngine
+          Remove-Item target\release\bundle\nsis\*.exe
+          pnpm tauri bundle --bundles nsis --features vendor-turbojpeg --config src-tauri/tauri.windows-engine.conf.json
+          if ($LASTEXITCODE -ne 0) { throw 'update installer build failed' }
+          $setup = Get-ChildItem target\release\bundle\nsis\*.exe | Select-Object -First 1
+          $out = Join-Path $env:RUNNER_TEMP 'dist-update'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $name = $setup.Name -replace '-setup\.exe$', '-update-setup.exe'
+          Copy-Item $setup.FullName (Join-Path $out $name)
+          "$((Get-FileHash (Join-Path $out $name) -Algorithm SHA256).Hash.ToLower())  $name" |
+            Tee-Object -FilePath (Join-Path $out 'SHA256SUMS.txt')
+
+      # 像用户升级那样覆盖安装到完整包上，再删掉安装目录里残留的模型：之后还能选片，
+      # 说明用的确实是用户目录里的模型。
+      # Install over the full package as an upgrade does, then remove any models left in the
+      # install folder: culling still works only if the models in the user folder are used.
+      - name: Upgrade install and smoke test
+        timeout-minutes: 30
+        run: |
+          $setup = Get-ChildItem "$env:RUNNER_TEMP\dist-update\*.exe" | Select-Object -First 1
+          "update installer: $($setup.Name) ($([math]::Round($setup.Length / 1MB)) MB)"
+          $dest = Join-Path $env:RUNNER_TEMP 'sp_install'
+          $p = Start-Process $setup.FullName -ArgumentList '/S', "/D=$dest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "upgrade install failed: $($p.ExitCode)" }
+          $left = @(Get-ChildItem $dest -Recurse -Filter *.onnx)
+          "models left in the install folder: $($left.Count)"
+          $left | Remove-Item -Force
+          python app/scripts/check_engine.py (Join-Path $dest 'engine\SuperPickyEngine\SuperPickyEngine.exe') --deep --photo img/_Z9W0960.jpg
+          if ($LASTEXITCODE -ne 0) { throw 'upgraded engine check failed' }
+
+      - name: Upload update installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: superpicky-app-update-windows-${{ github.sha }}
+          path: ${{ runner.temp }}/dist-update/*
           if-no-files-found: error
           retention-days: 14

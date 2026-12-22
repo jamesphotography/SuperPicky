@@ -73,6 +73,12 @@ jobs:
           pyinstaller SuperPicky_engine.spec --noconfirm \
             --distpath "$RUNNER_TEMP/engine/dist" --workpath "$RUNNER_TEMP/engine/build"
           "$RUNNER_TEMP/engine/dist/SuperPickyEngine/SuperPickyEngine" version --json
+          # 轻量更新包用的引擎：同一份代码，不带模型 / Same engine without models, for the update package.
+          SUPERPICKY_BUNDLE_MODELS=0 pyinstaller SuperPicky_engine.spec --noconfirm \
+            --distpath "$RUNNER_TEMP/engine-update/dist" --workpath "$RUNNER_TEMP/engine-update/build"
+          if [ -n "$(find "$RUNNER_TEMP/engine-update/dist" -name '*.onnx')" ]; then
+            echo "update engine must not contain models" >&2; exit 1
+          fi
 
       # ---------- 外壳 / Shell ----------
       - name: Set up pnpm
@@ -110,9 +116,16 @@ jobs:
 
       - name: Embed engine
         working-directory: app
+        # 先装完整包：它的体检会把模型放进用户目录，轻量包的体检随后只能靠这些模型通过，
+        # 正好就是用户升级时的情形。
+        # Full package first: its doctor run copies the models to the user folder, and the update
+        # package's doctor run then passes only by using those, just as on a user's machine.
         run: |
+          ditto target/release/bundle/macos/SuperPicky.app "$RUNNER_TEMP/update-app/SuperPicky.app"
           bash scripts/embed-engine.sh target/release/bundle/macos/SuperPicky.app \
             "$RUNNER_TEMP/engine/dist/SuperPickyEngine"
+          bash scripts/embed-engine.sh "$RUNNER_TEMP/update-app/SuperPicky.app" \
+            "$RUNNER_TEMP/engine-update/dist/SuperPickyEngine"
 
       # ---------- 签名与公证 / Signing and notarization ----------
       # 证书导入临时钥匙串并加进搜索列表，codesign 才找得到（同 4.x build_release_mac.py）。
@@ -155,6 +168,30 @@ jobs:
         with:
           name: superpicky-app-mac-${{ github.sha }}
           path: ${{ runner.temp }}/dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+      # ---------- 轻量更新包 / Update package ----------
+      - name: Sign, build update DMG, notarize
+        working-directory: app
+        env:
+          NOTARY_APPLE_ID: ${{ secrets.APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          if [ "${{ inputs.notarize }}" != "false" ]; then NOTARY=--notary-env; else NOTARY=; fi
+          python scripts/sign_notarize_mac.py --app "$RUNNER_TEMP/update-app/SuperPicky.app" \
+            --identity "$SIGN_IDENTITY" $NOTARY --out-dir "$RUNNER_TEMP/dist-update" --name-suffix=-update
+          (cd "$RUNNER_TEMP/dist-update" && shasum -a 256 *.dmg | tee SHA256SUMS.txt)
+
+      # 单独一个 Artifact：测试时只下完整包，发布脚本也不会拿错。
+      # A separate artifact, so testers download only the full package and the release script
+      # cannot mix them up.
+      - name: Upload update DMG
+        uses: actions/upload-artifact@v7
+        with:
+          name: superpicky-app-update-mac-${{ github.sha }}
+          path: ${{ runner.temp }}/dist-update/*
           if-no-files-found: error
           retention-days: 14
 
