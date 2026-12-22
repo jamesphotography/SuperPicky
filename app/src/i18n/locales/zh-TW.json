@@ -311,6 +311,7 @@
     "click": "按一下",
     "drag": "拖移",
     "continueLast": "開啟上次的資料夾",
+    "backToPhotos": "回到照片",
     "multiSelect": "多選",
     "selectAll": "全選",
     "metaFilter": "中繼資料篩選",
@@ -1649,7 +1650,6 @@
     "retryMetadata": "重試寫入中繼資料"
   },
   "workbench": {
-    "subtitle": "生態攝影智慧選片",
     "skillChipTip": "點擊開啟設定中心調整評星檔位",
     "skillChip": "水平：{{level}}",
     "skillBeginner": "新手",

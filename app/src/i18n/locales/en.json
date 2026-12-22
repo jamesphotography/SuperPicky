@@ -321,6 +321,7 @@
     "click": "Click",
     "drag": "Drag",
     "continueLast": "Open last folder",
+    "backToPhotos": "Back to photos",
     "multiSelect": "Multi-select",
     "selectAll": "Select all",
     "metaFilter": "Metadata filter",
@@ -1691,7 +1692,6 @@
     "retryMetadata": "Retry metadata"
   },
   "workbench": {
-    "subtitle": "Smart Bird Photography Culling",
     "skillChipTip": "Click to adjust rating skill preset in Settings",
     "skillChip": "Level: {{level}}",
     "skillBeginner": "Beginner",

@@ -5,7 +5,7 @@ import { listenSafe } from "./tauriListen";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Bird, Columns2, Compass, Contrast, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, ImagePlus, Inbox, Info, LayoutGrid, Maximize2, MonitorUp, PanelsLeftRight, Play, RefreshCw, RotateCcw, RotateCw, Search, Send, Settings2, Sparkles, Square, Tag, X } from "lucide-react";
+import { BarChart3, Bird, Columns2, Compass, Contrast, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, ImagePlus, Images, Inbox, Info, LayoutGrid, Maximize2, MonitorUp, PanelsLeftRight, Play, RefreshCw, RotateCcw, RotateCw, Search, Send, Settings2, Sparkles, Square, Tag, X } from "lucide-react";
 import clsx from "clsx";
 import { emitTo } from "@tauri-apps/api/event";
 import { CLOSED_EVENT, KEY_EVENT, PHOTO_EVENT, READY_EVENT, setSecondScreen, type SecondScreenPhoto } from "./secondScreen";
@@ -3098,6 +3098,10 @@ export default function App() {
   }, [layout]);
 
   const entry = folder && selected !== null ? folder.entries[selected] : null;
+  /** 正在显示主页（而不是照片或鸟类统计）。The home page is on screen, not photos or bird stats. */
+  const onHome = !statsOpen && (home || !folder);
+  /** 屏幕上是照片时才显示照片用的按钮。Photo buttons show only while photos are on screen. */
+  const photoTools = folder !== null && !onHome && !statsOpen;
   const sendableCount = folder ? filterSendableIndices(targets(sel), folder.entries).length : 0;
 
   return (
@@ -3115,12 +3119,27 @@ export default function App() {
           <span data-tauri-drag-region className="text-md font-semibold text-text-primary">
             {t("app.brandTitle")}
           </span>
+          {/* 看照片时右侧按钮多，窗口不够宽就先收起署名。The photo tools need the room first. */}
+          <span
+            data-tauri-drag-region
+            className={clsx(
+              "hidden text-2xs whitespace-nowrap text-text-tertiary",
+              onHome ? "min-[62.5rem]:inline" : "min-[85rem]:inline",
+            )}
+          >
+            {t("app.byline")}
+          </span>
         </span>
         <IconButton
           icon={House}
-          label={t("toolbar.home")}
-          active={!statsOpen && (home || !folder)}
+          label={onHome && folder ? `${t("keys.backToPhotos")} (Esc)` : t("toolbar.home")}
+          active={onHome}
           onClick={() => {
+            // 已在主页时再点一次：回到还开着的照片。On the home page already: back to the open photos.
+            if (onHome) {
+              if (folder) setHome(false);
+              return;
+            }
             if (fullscreenRef.current) exitFullscreen();
             setStatsOpen(false);
             setLayout(exitFocus);
@@ -3129,9 +3148,22 @@ export default function App() {
             setHome(true);
           }}
         />
+        {onHome && (
+          <div data-tour="mode-toggle" className="shrink-0">
+            <SegmentedControl
+              iconOnly
+              value={homeMode}
+              onChange={setHomeMode}
+              options={[
+                { id: "cull", label: t("workbench.modeCull"), icon: Bird },
+                { id: "browse", label: t("workbench.modeBrowse"), icon: Images },
+              ]}
+            />
+          </div>
+        )}
         {settings.labBirdStats && (
           <IconButton
-            icon={Bird}
+            icon={BarChart3}
             label={t("toolbar.stats")}
             active={statsOpen}
             onClick={() => {
@@ -3141,23 +3173,22 @@ export default function App() {
             }}
           />
         )}
-        <SegmentedControl
-          className="ml-4 w-72"
-          value={statsOpen ? ("" as typeof view) : view}
-          onChange={(v) => {
-            if (!folder) return;
-            setHome(false);
-            setStatsOpen(false);
-            if (v === "compare") return enterCompare();
-            if (v === "loupe" && selected === null && items.length > 0) setSelected(items[0]);
-            setView(v);
-          }}
-          options={[
-            { id: "grid", label: `${t("view.grid")} G`, icon: LayoutGrid },
-            { id: "loupe", label: `${t("view.loupe")} E`, icon: Square, disabled: !folder },
-            { id: "compare", label: `${t("view.compare")} C`, icon: Columns2, disabled: !folder || photoItemsCount < 2 },
-          ]}
-        />
+        {photoTools && (
+          <SegmentedControl
+            className="ml-4 min-w-0"
+            value={view}
+            onChange={(v) => {
+              if (v === "compare") return enterCompare();
+              if (v === "loupe" && selected === null && items.length > 0) setSelected(items[0]);
+              setView(v);
+            }}
+            options={[
+              { id: "grid", label: `${t("view.grid")} G`, icon: LayoutGrid },
+              { id: "loupe", label: `${t("view.loupe")} E`, icon: Square },
+              { id: "compare", label: `${t("view.compare")} C`, icon: Columns2, disabled: photoItemsCount < 2 },
+            ]}
+          />
+        )}
         <div data-tauri-drag-region className="ml-auto flex items-center gap-1.5">
           {spRun && spRun.running && !((home || !folder) && homeMode === "cull") && (
             <button
@@ -3192,7 +3223,7 @@ export default function App() {
               </span>
             </button>
           )}
-          {folder && view !== "grid" && (
+          {photoTools && view !== "grid" && (
             <>
               <IconButton
                 icon={Crosshair}
@@ -3235,7 +3266,7 @@ export default function App() {
               />
             </>
           )}
-          {folder && sendableCount > 0 && (
+          {photoTools && sendableCount > 0 && (
             <>
               <IconButton
                 icon={RotateCcw}
@@ -3249,7 +3280,7 @@ export default function App() {
               />
             </>
           )}
-          {folder && (
+          {photoTools && (
             <div className="flex items-center gap-1">
               <IconButton
                 icon={Search}
@@ -3278,7 +3309,7 @@ export default function App() {
               )}
             </div>
           )}
-          {folder && targets(sel).length > 0 && (
+          {photoTools && targets(sel).length > 0 && (
             <IconButton
               icon={ImageDown}
               label={t("quickExport.toolbarBtn")}
@@ -3287,7 +3318,7 @@ export default function App() {
               onClick={() => setExportDialog({ generation: folder.generation, indices: targets(sel) })}
             />
           )}
-          {folder && targets(sel).length > 0 && (
+          {photoTools && targets(sel).length > 0 && (
             <IconButton
               icon={Tag}
               label={t("exifEditor.toolbarBtn")}
@@ -3295,7 +3326,7 @@ export default function App() {
               onClick={() => setExifDialog({ generation: folder.generation, indices: targets(sel) })}
             />
           )}
-          {folder && (targets(sel).length > 0 || (IS_MAC && photoItemsCount > 0)) && (
+          {photoTools && (targets(sel).length > 0 || (IS_MAC && photoItemsCount > 0)) && (
             <Popover
               trigger={(isOpen, toggle) => (
                 <IconButton
@@ -3341,7 +3372,7 @@ export default function App() {
               )}
             </Popover>
           )}
-          {panoOn && folder && (
+          {panoOn && photoTools && (
             <IconButton
               icon={PanelsLeftRight}
               label={t("pano.toolbarBtn")}
@@ -3349,7 +3380,7 @@ export default function App() {
               onClick={() => setPanoDialog({ generation: folder.generation, indices: panoIndices, autoPreview: false })}
             />
           )}
-          {folder && (
+          {photoTools && (
             <IconButton
               icon={RefreshCw}
               label={t("toolbar.reload")}
@@ -3359,7 +3390,7 @@ export default function App() {
               }}
             />
           )}
-          {folder && recent.length > 0 && (
+          {photoTools && recent.length > 0 && (
             <Popover
               trigger={(isOpen, toggle) => (
                 <IconButton icon={History} label={t("recent.title")} active={isOpen} onClick={toggle} />
@@ -3816,8 +3847,6 @@ export default function App() {
               onSeedUsed={clearSpSeed}
               initialDirs={spDirsRef.current}
               onDirsChange={rememberSpDirs}
-              homeMode={homeMode}
-              onHomeModeChange={setHomeMode}
               runState={spRun}
               onStart={(dir, opts) => void handleStartSuperPicky(dir, opts)}
               onStartQueue={(items, shared) => void handleStartSuperPickyQueue(items, shared)}
@@ -3843,16 +3872,6 @@ export default function App() {
               recent={recent}
               onOpen={openRecent}
               onPick={pick}
-              modeToggle={
-                <SegmentedControl
-                  value={homeMode}
-                  onChange={setHomeMode}
-                  options={[
-                    { id: "cull", label: t("workbench.modeCull") },
-                    { id: "browse", label: t("workbench.modeBrowse") },
-                  ]}
-                />
-              }
               tipsBar={
                 settings.showHomeTips ? (
                   <HomeTipsBar
@@ -3923,6 +3942,7 @@ export default function App() {
           canCompare={photoItemsCount >= 2}
           hasItems={items.length > 0}
           hasRecent={recent.length > 0}
+          hasFolder={folder !== null}
           hasBirdCrops={hasBirdCrops(sp)}
         />
       )}

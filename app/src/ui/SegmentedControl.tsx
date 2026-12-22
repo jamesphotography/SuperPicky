@@ -24,8 +24,10 @@ export function SegmentedControl<T extends string>({ options, value, onChange, i
   const found = options.findIndex((o) => o.id === value);
   const index = Math.max(0, found);
   const n = options.length;
+  // 用 grid 等分：每格都按最长的文字定宽；flex 等分会把长文字截成「快速…」。
+  // Equal grid columns take the widest label's width; equal flex items would cut it off.
   return (
-    <div role="radiogroup" className={clsx("relative flex rounded-md bg-bg-primary p-0.5", className)}>
+    <div role="radiogroup" className={clsx("relative grid auto-cols-fr grid-flow-col rounded-md bg-bg-primary p-0.5", className)}>
       {found >= 0 && <div
         aria-hidden
         className="absolute top-0.5 bottom-0.5 rounded-[6px] bg-card-active shadow-sm transition-transform duration-200 ease-out"

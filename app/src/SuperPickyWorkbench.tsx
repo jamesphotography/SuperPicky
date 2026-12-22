@@ -29,7 +29,6 @@ import {
   type SuperPickyRunOptions,
   type SuperPickyWorkerStatus,
 } from "./api";
-import appIcon from "./assets/app-icon.png";
 import { QuotaBar } from "./QuotaBar";
 import { createConfigSaver, engineConfigJobs, onEngineConfigChanged } from "./engineConfigSaver";
 import { valuesOf } from "./engineSettings";
@@ -47,7 +46,7 @@ import {
 import { consoleLines, formatElapsed, runCovers, type SpLogLine } from "./spRunLog";
 import type { SuperPickyRunState } from "./SuperPickyDialog";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
-import { Button, ErrorBanner, SegmentedControl, ICON } from "./ui";
+import { Button, ErrorBanner, ICON } from "./ui";
 
 export type HomeViewMode = "cull" | "browse";
 
@@ -112,8 +111,6 @@ interface Props {
   /** Folders listed when the page was last left. */
   initialDirs: string[];
   onDirsChange: (dirs: string[]) => void;
-  homeMode: HomeViewMode;
-  onHomeModeChange: (mode: HomeViewMode) => void;
   runState: SuperPickyRunState | null;
   onStart: (dir: string, options: SuperPickyRunOptions) => void;
   onStartQueue: (items: SpQueueItem[], shared: SpSharedOptions) => void;
@@ -135,19 +132,19 @@ function baseName(path: string): string {
 
 /**
  * 5.0 首页内联「选鸟工作台」：1:1 承接 4.x 主窗口的极简结构与双向配置同步
- * （品牌头 + 目录/多目录队列 + 选片参数三开关与星级配额条 + CONSOLE 日志框 +
- * 4px 进度条 + 格式状态条 + 重置 / 查看结果 / 开始选片），全局唯一入口、取代旧弹窗。
+ * （目录/多目录队列 + 选片参数（水平 + 三开关）与星级配额条 + CONSOLE 日志框 +
+ * 4px 进度条 + 重置 / 查看结果 / 开始选片），全局唯一入口、取代旧弹窗。
+ * 品牌名和「选鸟 / 快速看图」切换在顶栏（App.tsx），这里不再重复，把高度留给控制台。
  *
  * Inline 4.x-faithful Culling Workbench for the 5.0 Home view (replaces the
- * modal SuperPickyDialog globally).
+ * modal SuperPickyDialog globally). The brand and the Culling / Browse switch live
+ * in the top bar (App.tsx), which leaves the height to the console.
  */
 export function SuperPickyWorkbench({
   seedDir,
   onSeedUsed,
   initialDirs,
   onDirsChange,
-  homeMode,
-  onHomeModeChange,
   runState,
   onStart,
   onStartQueue,
@@ -547,6 +544,13 @@ export function SuperPickyWorkbench({
         : null;
 
   const engineMissing = probe && probe.status !== "ready";
+  /** 常驻引擎状态，显示在控制台右上角。Resident engine state, shown at the console's top right. */
+  const workerText =
+    !workerStatus || workerStatus.phase === "stopped"
+      ? null
+      : workerStatus.phase === "warming"
+        ? t("workbench.workerWarming")
+        : t("workbench.workerReady");
 
   return (
     <div className="flex h-full flex-col overflow-hidden px-6 py-4">
@@ -554,46 +558,6 @@ export function SuperPickyWorkbench({
         data-tour="workbench-main"
         className="mx-auto flex h-full w-full max-w-3xl min-h-0 flex-col gap-3"
       >
-        {/* 1. Brand Header (4.x parity + startup mode switch) */}
-        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <img
-              src={appIcon}
-              alt={t("app.name")}
-              className="h-11 w-11 shrink-0 rounded-lg object-contain"
-            />
-            <div>
-              <div className="flex items-baseline gap-2">
-                <span className="text-lg font-bold tracking-tight text-text-primary">
-                  {t("app.brandTitle")}
-                </span>
-                <span className="text-2xs text-text-tertiary">{t("app.byline")}</span>
-              </div>
-              <div className="text-xs text-text-secondary">{t("workbench.subtitle")}</div>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              title={t("workbench.skillChipTip")}
-              className="rounded-md border border-accent/30 bg-accent/15 px-2.5 py-1 text-2xs font-medium text-accent transition-colors hover:bg-accent/25"
-            >
-              {t("workbench.skillChip", { level: params.loaded ? skillLabel : "…" })}
-            </button>
-            <div data-tour="mode-toggle">
-              <SegmentedControl
-                value={homeMode}
-                onChange={onHomeModeChange}
-                options={[
-                  { id: "cull", label: t("workbench.modeCull") },
-                  { id: "browse", label: t("workbench.modeBrowse") },
-                ]}
-              />
-            </div>
-          </div>
-        </header>
-
         {engineMissing && (
           <ErrorBanner
             compact
@@ -605,7 +569,7 @@ export function SuperPickyWorkbench({
           />
         )}
 
-        {/* 2. Directory Bar + Multi-folder Queue */}
+        {/* 1. Directory Bar + Multi-folder Queue */}
         <section className="flex shrink-0 flex-col gap-2">
           <form onSubmit={handlePathSubmit} className="flex items-center gap-2">
             <input
@@ -721,55 +685,65 @@ export function SuperPickyWorkbench({
           )}
         </section>
 
-        {/* 3. Parameters Card (4.x exact parity: 3 toggles + QuotaBar / v1 sliders) */}
+        {/* 2. Parameters Card (rating level, 3 toggles + QuotaBar / v1 sliders) */}
         <section className="shrink-0 rounded-lg border border-border-color bg-surface px-4 py-3">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-text-primary">
               {t("workbench.paramsTitle")}
             </span>
-            <div className={clsx("flex flex-wrap items-center gap-4 text-xs text-text-secondary", !params.loaded && "invisible")}>
-              <label className="flex cursor-pointer items-center gap-1.5 select-none">
-                <input
-                  type="checkbox"
-                  disabled={running}
-                  checked={params.flightCheck}
-                  onChange={(e) => {
-                    const v = e.target.checked;
-                    setParams((p) => ({ ...p, flightCheck: v }));
-                    saver.save([["flight_check", JSON.stringify(v)]]);
-                  }}
-                  className="h-3.5 w-3.5 accent-accent"
-                />
-                <span>{t("workbench.optFlight")}</span>
-              </label>
-              <label className="flex cursor-pointer items-center gap-1.5 select-none">
-                <input
-                  type="checkbox"
-                  disabled={running}
-                  checked={params.burstCheck}
-                  onChange={(e) => {
-                    const v = e.target.checked;
-                    setParams((p) => ({ ...p, burstCheck: v }));
-                    saver.save([["burst_check", JSON.stringify(v)]]);
-                  }}
-                  className="h-3.5 w-3.5 accent-accent"
-                />
-                <span>{t("workbench.optBurst")}</span>
-              </label>
-              <label className="flex cursor-pointer items-center gap-1.5 select-none">
-                <input
-                  type="checkbox"
-                  disabled={running}
-                  checked={params.birdidAuto}
-                  onChange={(e) => {
-                    const v = e.target.checked;
-                    setParams((p) => ({ ...p, birdidAuto: v }));
-                    saver.save([["birdid_auto_identify", JSON.stringify(v)]]);
-                  }}
-                  className="h-3.5 w-3.5 accent-accent"
-                />
-                <span>{t("workbench.optBirdId")}</span>
-              </label>
+            <div className="flex flex-wrap items-center gap-4 text-xs text-text-secondary">
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                title={t("workbench.skillChipTip")}
+                className="rounded-md border border-accent/30 bg-accent/15 px-2.5 py-1 text-2xs font-medium text-accent transition-colors hover:bg-accent/25"
+              >
+                {t("workbench.skillChip", { level: params.loaded ? skillLabel : "…" })}
+              </button>
+              <div className={clsx("flex flex-wrap items-center gap-4", !params.loaded && "invisible")}>
+                <label className="flex cursor-pointer items-center gap-1.5 select-none">
+                  <input
+                    type="checkbox"
+                    disabled={running}
+                    checked={params.flightCheck}
+                    onChange={(e) => {
+                      const v = e.target.checked;
+                      setParams((p) => ({ ...p, flightCheck: v }));
+                      saver.save([["flight_check", JSON.stringify(v)]]);
+                    }}
+                    className="h-3.5 w-3.5 accent-accent"
+                  />
+                  <span>{t("workbench.optFlight")}</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5 select-none">
+                  <input
+                    type="checkbox"
+                    disabled={running}
+                    checked={params.burstCheck}
+                    onChange={(e) => {
+                      const v = e.target.checked;
+                      setParams((p) => ({ ...p, burstCheck: v }));
+                      saver.save([["burst_check", JSON.stringify(v)]]);
+                    }}
+                    className="h-3.5 w-3.5 accent-accent"
+                  />
+                  <span>{t("workbench.optBurst")}</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5 select-none">
+                  <input
+                    type="checkbox"
+                    disabled={running}
+                    checked={params.birdidAuto}
+                    onChange={(e) => {
+                      const v = e.target.checked;
+                      setParams((p) => ({ ...p, birdidAuto: v }));
+                      saver.save([["birdid_auto_identify", JSON.stringify(v)]]);
+                    }}
+                    className="h-3.5 w-3.5 accent-accent"
+                  />
+                  <span>{t("workbench.optBirdId")}</span>
+                </label>
+              </div>
             </div>
           </div>
 
@@ -847,19 +821,21 @@ export function SuperPickyWorkbench({
           )}
         </section>
 
-        {/* 4. Always-visible CONSOLE log box (scrolls internally, never pushes footer off-screen) */}
+        {/* 3. Always-visible CONSOLE log box (scrolls internally, never pushes footer off-screen) */}
         <section className="flex min-h-0 flex-1 flex-col gap-1.5">
           <div className="flex shrink-0 items-center justify-between text-2xs">
             <span className="font-semibold tracking-wider text-text-tertiary">CONSOLE</span>
             <div className="flex items-center gap-3 text-text-tertiary">
-              <button
-                type="button"
-                onClick={handleCopyLog}
-                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-text-tertiary transition-colors hover:bg-bg-tertiary hover:text-text-primary"
-              >
-                {copiedLog ? <Check size={ICON.xs} className="text-accent" /> : <Copy size={ICON.xs} />}
-                <span>{copiedLog ? t("workbench.copiedLog") : t("workbench.copyLog")}</span>
-              </button>
+              {lines.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleCopyLog}
+                  className="flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-text-tertiary transition-colors hover:bg-bg-tertiary hover:text-text-primary"
+                >
+                  {copiedLog ? <Check size={ICON.xs} className="text-accent" /> : <Copy size={ICON.xs} />}
+                  <span>{copiedLog ? t("workbench.copiedLog") : t("workbench.copyLog")}</span>
+                </button>
+              )}
               <span className="flex items-center gap-1.5">
                 <span
                   className={clsx(
@@ -880,7 +856,8 @@ export function SuperPickyWorkbench({
                       ? t("workbench.statusPaused")
                       : doneOutcome
                         ? t("workbench.statusDone")
-                        : t("workbench.statusReady")}
+                        : (workerText ?? t("workbench.statusReady"))}
+                  {!running && doneOutcome && workerText && ` · ${workerText}`}
                 </span>
               </span>
             </div>
@@ -902,6 +879,7 @@ export function SuperPickyWorkbench({
             ) : (
               <>
                 <div>{t("workbench.consoleWelcome")}</div>
+                <div className="text-text-tertiary">{t("workbench.formatBanner")}</div>
                 <div className="text-text-tertiary">{t("workbench.consoleReadyTip")}</div>
               </>
             )}
@@ -909,9 +887,14 @@ export function SuperPickyWorkbench({
           </div>
         </section>
 
-        {/* 5. Pinned Progress bar (always visible, shows subtle pulse during scan) */}
+        {/* 4. Pinned Progress bar: blank while idle, but keeps its room so the console does not jump */}
         <section className="flex shrink-0 flex-col gap-1">
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-bg-tertiary">
+          <div
+            className={clsx(
+              "h-1.5 w-full overflow-hidden rounded-full bg-bg-tertiary",
+              !running && prog.pct === 0 && "invisible",
+            )}
+          >
             <div
               className={clsx(
                 "h-full rounded-full bg-accent transition-[width] duration-200",
@@ -926,44 +909,27 @@ export function SuperPickyWorkbench({
           </div>
         </section>
 
-        {/* 6. Status Banner / Error */}
-        {actionError || runState?.launchError ? (
+        {/* 5. Error */}
+        {(actionError || runState?.launchError) && (
           <div className="shrink-0">
             <ErrorBanner compact message={actionError ?? runState?.launchError ?? ""} />
           </div>
-        ) : (
-          <div className="flex h-7 shrink-0 items-center justify-between gap-2 rounded-md border border-border-color bg-surface px-3 text-2xs text-text-tertiary">
-            <span className="truncate">{t("workbench.formatBanner")}</span>
-            {workerStatus && workerStatus.phase !== "stopped" && (
-              <span className="flex shrink-0 items-center gap-1.5 text-2xs">
-                {workerStatus.phase === "warming" ? (
-                  <>
-                    <Loader2 size={ICON.xs} className="animate-spin text-accent" />
-                    <span className="text-text-secondary">{t("workbench.workerWarming")}</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                    <span className="text-text-tertiary">{t("workbench.workerReady")}</span>
-                  </>
-                )}
-              </span>
-            )}
-          </div>
         )}
 
-        {/* 7. Bottom Control Buttons (always pinned, exact 4.x Start / Stop / Resume / Reset / View Results) */}
+        {/* 6. Bottom Control Buttons (always pinned, exact 4.x Start / Stop / Resume / Reset / View Results) */}
         <footer className="flex shrink-0 flex-wrap items-center gap-2 pt-0.5">
-          <Button
-            variant="ghost"
-            icon={RotateCcw}
-            disabled={running || resetting || entries.length === 0}
-            onClick={() => void handleResetClick()}
-          >
-            {entries.some((e) => Boolean(e.plan?.processed))
-              ? t("workbench.resetProcessed")
-              : t("workbench.clearList")}
-          </Button>
+          {entries.length > 0 && (
+            <Button
+              variant="ghost"
+              icon={RotateCcw}
+              disabled={running || resetting}
+              onClick={() => void handleResetClick()}
+            >
+              {entries.some((e) => Boolean(e.plan?.processed))
+                ? t("workbench.resetProcessed")
+                : t("workbench.clearList")}
+            </Button>
+          )}
 
           {doneOutcome && runState?.dir && canExportReport && (
             <Button

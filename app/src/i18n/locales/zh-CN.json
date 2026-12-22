@@ -311,6 +311,7 @@
     "click": "单击",
     "drag": "拖动",
     "continueLast": "打开上次的文件夹",
+    "backToPhotos": "回到照片",
     "multiSelect": "多选",
     "selectAll": "全选",
     "metaFilter": "元数据筛选",
@@ -1649,7 +1650,6 @@
     "retryMetadata": "重试写入元数据"
   },
   "workbench": {
-    "subtitle": "生态摄影智能选片",
     "skillChipTip": "点击打开设置中心调整评星档位",
     "skillChip": "水平：{{level}}",
     "skillBeginner": "新手",
