@@ -19,7 +19,9 @@ import {
   Zap,
 } from "lucide-react";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
+import { panoramaOn, videoCopyKeys } from "./advancedFeatures";
 import { IS_MAC } from "./platform";
+import { useSettings } from "./settings";
 import { Button, ICON, Kbd } from "./ui";
 
 export type HelpTab = "quickstart" | "features" | "shortcuts";
@@ -81,11 +83,12 @@ export function HelpDialog({
     { id: "shortcuts", label: t("help.tabShortcuts"), icon: Keyboard },
   ];
 
+  const panoOn = IS_MAC && panoramaOn(useSettings());
   const features = [
     {
       icon: Zap,
       title: t("help.featBrowseTitle"),
-      desc: t("help.featBrowseDesc"),
+      desc: t(videoCopyKeys(IS_MAC).featBrowseDesc),
       actionLabel: t("help.tryNow"),
       onAction: () => {
         onClose();
@@ -143,11 +146,9 @@ export function HelpDialog({
       title: t("help.featCompareTitle"),
       desc: t("help.featCompareDesc"),
     },
-    {
-      icon: Layers,
-      title: t("help.featPanoTitle"),
-      desc: t("help.featPanoDesc"),
-    },
+    ...(panoOn
+      ? [{ icon: Layers, title: t("help.featPanoTitle"), desc: t("help.featPanoDesc") }]
+      : []),
     {
       icon: Tags,
       title: t("help.featMetaTitle"),
@@ -200,7 +201,7 @@ export function HelpDialog({
         { keys: [`${mod}I`], label: t("help.scEditMeta") },
         { keys: [`${mod}⇧E`], label: t("keys.quickExport") },
         { keys: [`${mod}⇧R`], label: t("help.scBatchRename") },
-        { keys: [`${mod}⇧P`], label: t("help.scPano") },
+        ...(panoOn ? [{ keys: [`${mod}⇧P`], label: t("help.scPano") }] : []),
         { keys: [`${mod}/`, "?"], label: t("help.scHelp") },
       ],
     },

@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, FolderOpen, Plus, Sparkles, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, FolderOpen, Plus, Trash2 } from "lucide-react";
 import {
-  aestheticsUnloadModel,
   editorName,
   existingDirs,
   type Editor,
@@ -11,7 +10,7 @@ import {
 import { IS_MAC } from "./platform";
 import { refreshBatches, resolveStagingDir } from "./sendto";
 import { updateSettings, useSettings, type StagingMode } from "./settings";
-import { Button, IconButton, SegmentedControl, Switch, ICON } from "./ui";
+import { Button, IconButton, SegmentedControl } from "./ui";
 
 export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) {
   const { t } = useTranslation();
@@ -19,8 +18,6 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
   const editors = settings.editors ?? [];
   const [avail, setAvail] = useState<boolean[]>([]);
   const [resolvedDir, setResolvedDir] = useState<string>(settings.stagingDir ?? "");
-  const [aeUnloading, setAeUnloading] = useState(false);
-  const [aeUnloadMsg, setAeUnloadMsg] = useState<string | null>(null);
 
   const pathsKey = editors.map((e) => e.path).join("\0");
   useEffect(() => {
@@ -185,57 +182,6 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
             { id: "never", label: t("settings.stagingNever") },
           ]}
         />
-      </div>
-
-      <div className="mt-1 flex flex-col gap-1.5 border-t border-border-color pt-3">
-        <div className="flex items-center justify-between">
-          <span className="flex items-center gap-1 text-xs font-medium text-text-secondary">
-            <Sparkles size={ICON.sm} className="text-warning" />
-            {t("aesthetics.settingsTitle")}
-          </span>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={aeUnloading}
-            onClick={() => {
-              setAeUnloading(true);
-              setAeUnloadMsg(null);
-              void aestheticsUnloadModel({
-                baseUrl: settings.omlxBaseUrl,
-                modelId: settings.aestheticsModelId,
-              })
-                .then(() => setAeUnloadMsg(t("aesthetics.unloadNowOk")))
-                .catch((e) => setAeUnloadMsg(String(e)))
-                .finally(() => setAeUnloading(false));
-            }}
-          >
-            {aeUnloading ? t("aesthetics.unloadingNow") : t("aesthetics.unloadNow")}
-          </Button>
-        </div>
-        <label className="flex flex-col gap-0.5 text-xs text-text-tertiary">
-          <span>{t("aesthetics.settingsUrl")}</span>
-          <input
-            type="text"
-            value={settings.omlxBaseUrl}
-            onChange={(e) => updateSettings({ omlxBaseUrl: e.target.value })}
-            className="rounded bg-bg-primary/60 px-2 py-1 font-mono text-xs text-text-primary outline-none focus:ring-1 focus:ring-accent"
-          />
-        </label>
-        <label className="flex flex-col gap-0.5 text-xs text-text-tertiary">
-          <span>{t("aesthetics.settingsModel")}</span>
-          <input
-            type="text"
-            value={settings.aestheticsModelId}
-            onChange={(e) => updateSettings({ aestheticsModelId: e.target.value })}
-            className="rounded bg-bg-primary/60 px-2 py-1 font-mono text-xs text-text-primary outline-none focus:ring-1 focus:ring-accent"
-          />
-        </label>
-        <Switch
-          checked={settings.aestheticsAutoUnloadOther}
-          onChange={(v) => updateSettings({ aestheticsAutoUnloadOther: v })}
-          label={t("aesthetics.settingsAutoUnload")}
-        />
-        {aeUnloadMsg && <span className="break-all text-xs text-text-secondary">{aeUnloadMsg}</span>}
       </div>
     </div>
   );

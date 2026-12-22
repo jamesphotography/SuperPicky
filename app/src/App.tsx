@@ -48,6 +48,7 @@ import {
   setBirdidMenuEnabled,
   setFileMenuEnabled,
   setMenuLabels,
+  setPanoMenuVisible,
   setSpeciesLookupMenuEnabled,
   setStatsMenuEnabled,
   superpickyCancel,
@@ -155,6 +156,7 @@ import type { PhotoMetadataInput } from "./applePhotos";
 import { MetadataFilterBar } from "./MetadataFilterBar";
 import { EMPTY_META_FILTER, isMetaFilterActive, matchesMetaFilter, type MetadataFilterState } from "./metadataFilter";
 import { canStitch } from "./pano";
+import { aestheticsOn, panoramaOn, visibleAesthetics } from "./advancedFeatures";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "./AestheticsDialog";
 import { assertPhotosFree, cullingDirs, photosLockedMessage, setPhotoLocks } from "./photoLocks";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
@@ -241,8 +243,11 @@ export default function App() {
   }, []);
   const [sp, setSp] = useState<SuperPickyFolder | null>(null);
   const [spFilter, setSpFilter] = useState<SpFilter>(NO_SP_FILTER);
-  const [aesthetics, setAesthetics] = useState<AestheticsFolder | null>(null);
-  const [aeFilter, setAeFilter] = useState<AestheticsFilter>(NO_AE_FILTER);
+  const [aeData, setAesthetics] = useState<AestheticsFolder | null>(null);
+  const [aeWanted, setAeFilter] = useState<AestheticsFilter>(NO_AE_FILTER);
+  const aeOn = aestheticsOn(settings);
+  // What the rest of the app sees: nothing while the feature is hidden.
+  const { data: aesthetics, filter: aeFilter } = visibleAesthetics(aeOn, aeData, aeWanted);
   const [layout, setLayout] = useState(() => initialLayout(getSettings().panelLeft, getSettings().panelRight));
   /** False when BV_PANELS set the layout for screenshots: don't save it. */
   const savePanels = useRef(true);
@@ -654,14 +659,18 @@ export default function App() {
           })
           .catch((e) => dbProblem("error.superpickyDbUnreadable", String(e)))
           .finally(() => setSpReadyGen(gen));
-        void loadAesthetics(opened.root, rels)
-          .then((res) => {
-            if (folderRef.current?.generation !== gen) return;
-            setAesthetics(res);
-            if (res?.unreadable.length) dbProblem("error.aestheticsDbUnreadable", res.unreadable.join(", "));
-          })
-          .catch((e) => dbProblem("error.aestheticsDbUnreadable", String(e)))
-          .finally(() => setAeReadyGen(gen));
+        if (aestheticsOn(getSettings())) {
+          void loadAesthetics(opened.root, rels)
+            .then((res) => {
+              if (folderRef.current?.generation !== gen) return;
+              setAesthetics(res);
+              if (res?.unreadable.length) dbProblem("error.aestheticsDbUnreadable", res.unreadable.join(", "));
+            })
+            .catch((e) => dbProblem("error.aestheticsDbUnreadable", String(e)))
+            .finally(() => setAeReadyGen(gen));
+        } else {
+          setAeReadyGen(gen); // Nothing to load, but the position restore waits for this.
+        }
         const startHeavyScans = () => {
           if (folderRef.current?.generation !== gen) return;
           // Known-fast drives: read capture times now. Slow or not-yet-known drives: cached ones only (no
@@ -1580,6 +1589,23 @@ export default function App() {
     });
   }, []);
 
+  // Aesthetics turned on or off in Labs while a folder is open.
+  const aeWasOn = useRef(aeOn);
+  useEffect(() => {
+    if (aeWasOn.current === aeOn) return;
+    aeWasOn.current = aeOn;
+    setAesthetics(null);
+    setAeFilter(NO_AE_FILTER);
+    const cur = folderRef.current;
+    // Collections never carry scores, see openCollectionById.
+    if (!aeOn || !cur || collectionIdOfRoot(cur.root)) return;
+    void loadAesthetics(cur.root, cur.entries.map((e) => e.rel))
+      .then((res) => {
+        if (folderRef.current?.generation === cur.generation) setAesthetics(res);
+      })
+      .catch((e) => setDbNotice(t("error.aestheticsDbUnreadable", { detail: String(e) })));
+  }, [aeOn, t]);
+
   const openAestheticsFor = useCallback((dir: string) => {
     if (aeRunRef.current?.running) {
       setAeRun((prev) => (prev ? { ...prev, minimized: false, dialogOpen: true } : prev));
@@ -2377,7 +2403,7 @@ export default function App() {
       setSpeciesLookupDialog({ initialQuery: null, initialKey: null });
     },
     panoStitch: () => {
-      if (!folder || home || panoDialog !== null) return;
+      if (!panoOn || !folder || home || panoDialog !== null) return;
       const idxs = targets(sel).filter((i) => !folder.entries[i]?.isVideo);
       if (idxs.length >= 2) {
         setPanoDialog({ generation: folder.generation, indices: idxs, autoPreview: false });
@@ -2498,7 +2524,12 @@ export default function App() {
   }, []);
 
   const panoIndices = useMemo(() => (folder ? targets(sel) : []), [folder, sel]);
-  const panoEnabled = panoSupported && !!folder && canStitch(folder.entries, panoIndices);
+  const panoOn = panoSupported && panoramaOn(settings);
+  const panoEnabled = panoOn && !!folder && canStitch(folder.entries, panoIndices);
+
+  useEffect(() => {
+    void setPanoMenuVisible(panoOn).catch(() => {});
+  }, [panoOn]);
 
   // BV_PANO=1|preview: select every photo and open the panorama dialog once listed (dev screenshots).
   useEffect(() => {
@@ -3259,7 +3290,7 @@ export default function App() {
               )}
             </Popover>
           )}
-          {panoSupported && folder && (
+          {panoOn && folder && (
             <IconButton
               icon={PanelsLeftRight}
               label={t("pano.toolbarBtn")}
@@ -3505,7 +3536,8 @@ export default function App() {
                 }}
               />
             }
-            onRunAesthetics={openAestheticsFor}
+            onRunAesthetics={aeOn ? openAestheticsFor : undefined}
+            showAesthetics={aeOn}
           />
           </div>
         }
@@ -3682,7 +3714,7 @@ export default function App() {
               aesthetics={aesthetics}
               aeFilter={aeFilter}
               onAeFilter={setAeFilter}
-              onRunAesthetics={() => openAestheticsFor(folder.root)}
+              onRunAesthetics={aeOn ? () => openAestheticsFor(folder.root) : undefined}
               aeRunning={Boolean(aeRun?.running && isPathUnderRunningSuperPicky(folder.root, aeRun.dir))}
               aeProgressPct={
                 aeRun && aeRun.total > 0 ? Math.min(100, Math.round((aeRun.done / aeRun.total) * 100)) : undefined
@@ -4285,6 +4317,7 @@ export default function App() {
           onPage={setSettingsPage}
           onClose={() => setSettingsPage(null)}
           onCheckUpdates={() => setUpdateDialogOpen(true)}
+          aestheticsRunning={Boolean(aeRun?.running)}
           onOpenVideoAnalysis={() => {
             setSettingsPage(null);
             setVideoAnalysisOpen(true);

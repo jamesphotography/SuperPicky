@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getVersion } from "@tauri-apps/api/app";
+import { NO_TAPS, UNLOCK_TAPS, nextUnlockTap } from "./advancedFeatures";
+import { getSettings, updateSettings } from "./settings";
 import { Code2, ExternalLink, Globe, Heart, RefreshCw, Scale, Users } from "lucide-react";
 import { openExternalUrl, superpickyTelemetry } from "./api";
 import appIcon from "./assets/app-icon.png";
@@ -83,6 +85,18 @@ const SPONSORS_URL = "https://superpicky.app/sponsors.html";
 export function AboutSettingsPage({ onCheckUpdates }: { onCheckUpdates?: () => void }) {
   const { t } = useTranslation();
   const [version, setVersion] = useState<string | null>(null);
+  const [justUnlocked, setJustUnlocked] = useState(false);
+  const taps = useRef(NO_TAPS);
+
+  /** 连点版本号解锁隐藏功能 / Repeated taps on the version unlock the hidden features. */
+  const tapVersion = () => {
+    if (getSettings().advancedUnlocked) return;
+    taps.current = nextUnlockTap(taps.current, Date.now());
+    if (taps.current.count < UNLOCK_TAPS) return;
+    taps.current = NO_TAPS;
+    updateSettings({ advancedUnlocked: true });
+    setJustUnlocked(true);
+  };
 
   useEffect(() => {
     void getVersion()
@@ -126,10 +140,15 @@ export function AboutSettingsPage({ onCheckUpdates }: { onCheckUpdates?: () => v
                 {t("app.brandTitle")}
               </span>
               {version && (
-                <span className="rounded-full bg-accent/15 px-2 py-0.5 text-2xs font-medium text-accent">
+                <button
+                  type="button"
+                  onClick={tapVersion}
+                  className="cursor-default rounded-full bg-accent/15 px-2 py-0.5 text-2xs font-medium text-accent"
+                >
                   v{version}
-                </span>
+                </button>
               )}
+              {justUnlocked && <span className="text-2xs text-success">{t("about.advancedUnlocked")}</span>}
             </div>
             <span className="text-xs text-text-secondary">{t("about.tagline")}</span>
             <span className="text-2xs text-text-tertiary">{t("about.licenseLine")}</span>

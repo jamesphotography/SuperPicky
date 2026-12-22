@@ -1,3 +1,5 @@
+import { videoCopyKeys } from "./advancedFeatures";
+import { IS_MAC } from "./platform";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import clsx from "clsx";
@@ -48,7 +50,7 @@ const STEPS: readonly TourStep[] = [
     badgeKey: "tour.step1Badge",
     titleKey: "tour.step1Title",
     bodyKey: "tour.step1Body",
-    bullets: ["onboarding.browsePoint1", "onboarding.browsePoint2"],
+    bullets: [videoCopyKeys(IS_MAC).browsePoint1, "onboarding.browsePoint2"],
   },
   {
     id: "mode",

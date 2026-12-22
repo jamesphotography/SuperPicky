@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BarChart3, Film } from "lucide-react";
+import { AdvancedLabs } from "./AdvancedLabs";
 import { superpickyProbe, type SuperPickyProbeStatus } from "./api";
 import { updateSettings, useSettings } from "./settings";
 import { getSuperPickyConfig } from "./superpickyRunner";
@@ -13,9 +14,11 @@ import { Button, Switch } from "./ui";
 export function LabsSettingsPage({
   onOpenVideoAnalysis,
   onOpenStats,
+  aestheticsRunning = false,
 }: {
   onOpenVideoAnalysis?: () => void;
   onOpenStats?: () => void;
+  aestheticsRunning?: boolean;
 }) {
   const { t } = useTranslation();
   const settings = useSettings();
@@ -109,6 +112,8 @@ export function LabsSettingsPage({
           <span className="pl-9 text-xs text-text-tertiary">{t("settings.labBirdStatsDesc")}</span>
         </div>
       </div>
+
+      {settings.advancedUnlocked && <AdvancedLabs aestheticsRunning={aestheticsRunning} />}
     </div>
   );
 }

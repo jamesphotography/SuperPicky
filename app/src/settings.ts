@@ -73,6 +73,12 @@ export interface Settings {
   labVideoAnalysis: boolean;
   /** Enable the Bird Stats & Lifers dashboard (Labs, default off). */
   labBirdStats: boolean;
+  /** Version number tapped 7 times: Labs shows the hidden features (see advancedFeatures.ts). */
+  advancedUnlocked: boolean;
+  /** Panorama stitching (hidden, default off). Ask `panoramaOn()`, not this field. */
+  labPanorama: boolean;
+  /** Q-ReAlign aesthetics scoring (hidden, default off). Ask `aestheticsOn()`, not this field. */
+  labAesthetics: boolean;
   /** Grid thumbnails of culled photos cropped around the bird, head kept (Labs, default off). */
   labGridBirdCrop: boolean;
   /** Single view: go to the next photo after a star, flag or colour key. */
@@ -117,6 +123,9 @@ const DEFAULTS: Settings = {
   labEbirdExport: false,
   labVideoAnalysis: false,
   labBirdStats: false,
+  advancedUnlocked: false,
+  labPanorama: false,
+  labAesthetics: false,
   labGridBirdCrop: false,
   autoAdvance: false,
   autoRefresh: true,

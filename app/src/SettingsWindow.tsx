@@ -32,6 +32,7 @@ export function SettingsWindow({
   onCheckUpdates,
   onOpenVideoAnalysis,
   onOpenStats,
+  aestheticsRunning,
   general,
   apps,
 }: {
@@ -41,6 +42,7 @@ export function SettingsWindow({
   onCheckUpdates?: () => void;
   onOpenVideoAnalysis?: () => void;
   onOpenStats?: () => void;
+  aestheticsRunning?: boolean;
   general: ReactNode;
   apps: ReactNode;
 }) {
@@ -87,6 +89,7 @@ export function SettingsWindow({
             <LabsSettingsPage
               onOpenVideoAnalysis={onOpenVideoAnalysis}
               onOpenStats={onOpenStats}
+              aestheticsRunning={aestheticsRunning}
             />
           )}
           {page === "about" && <AboutSettingsPage onCheckUpdates={onCheckUpdates} />}

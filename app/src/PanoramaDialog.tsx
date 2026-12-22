@@ -24,7 +24,7 @@ import { Button, ErrorBanner, SegmentedControl, Switch } from "./ui";
 const PRESETS: PanoPreset[] = ["landscapeOrDrone", "djiSphere360", "djiTinyPlanet", "milkyWayAstro", "architecture"];
 const PROJECTIONS: PanoProjection[] = ["auto", "equirectangular", "cylindrical", "rectilinear", "stereographic"];
 const ERROR_KEYS = ["toolchain", "busy", "cancelled", "overlap", "noMatch", "needTwo", "video", "stale"];
-const BREW_CMD = "brew install hugin";
+export const HUGIN_INSTALL_CMD = "brew install hugin";
 
 type Toggle = "multiRow" | "fullScale" | "ignoreClouds" | "photometric" | "straighten" | "autoCrop";
 const TOGGLES: Toggle[] = ["multiRow", "fullScale", "ignoreClouds", "photometric", "straighten", "autoCrop"];
@@ -127,7 +127,7 @@ export function PanoramaDialog({ generation, indices, onClose, onSaved, autoPrev
       .catch((e) => setError(String(e)));
   };
   const copyCmd = () => {
-    void navigator.clipboard.writeText(BREW_CMD).then(() => {
+    void navigator.clipboard.writeText(HUGIN_INSTALL_CMD).then(() => {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     });
@@ -147,7 +147,7 @@ export function PanoramaDialog({ generation, indices, onClose, onSaved, autoPrev
             {t("pano.toolchain.missing")}: <span className="font-mono">{probe.missing.join(", ")}</span>
           </div>
           <div className="flex items-center gap-2">
-            <code className="flex-1 select-text rounded bg-bg-primary px-2.5 py-1.5 font-mono text-xs text-text-primary">{BREW_CMD}</code>
+            <code className="flex-1 select-text rounded bg-bg-primary px-2.5 py-1.5 font-mono text-xs text-text-primary">{HUGIN_INSTALL_CMD}</code>
             <Button size="sm" variant="secondary" icon={copied ? Check : Copy} onClick={copyCmd}>
               {copied ? t("error.copied") : t("pano.toolchain.copy")}
             </Button>

@@ -33,6 +33,12 @@ pub fn find_tool(name: &str) -> Option<PathBuf> {
 /// Runs `cmd`, returning stdout if it exits successfully within `timeout`
 /// and writes at most `MAX_OUTPUT` bytes.
 fn run(mut cmd: Command, timeout: Duration) -> Option<Vec<u8>> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let mut out = child.stdout.take()?;
     let reader = std::thread::spawn(move || {

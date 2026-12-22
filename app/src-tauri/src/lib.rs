@@ -1040,6 +1040,8 @@ struct MenuState {
     birdid_item: MenuItem<Wry>,
     species_lookup_item: MenuItem<Wry>,
     pano_stitch_item: MenuItem<Wry>,
+    /// Whether `pano_stitch_item` is in the Tools menu (hidden until enabled in Labs).
+    pano_visible: Mutex<bool>,
     window_submenu: Submenu<Wry>,
     minimize_item: PredefinedMenuItem<Wry>,
     maximize_item: PredefinedMenuItem<Wry>,
@@ -1209,6 +1211,26 @@ fn set_species_lookup_menu_enabled(enabled: bool, menu: State<'_, MenuState>) {
 #[tauri::command]
 fn set_stats_menu_enabled(enabled: bool, menu: State<'_, MenuState>) {
     let _ = menu.open_stats_item.set_enabled(enabled);
+}
+
+/// Adds or removes Tools → Panorama Stitch, right after Bird Name Lookup. Calling it again
+/// with the same value does nothing.
+#[tauri::command]
+fn set_pano_menu_visible(visible: bool, menu: State<'_, MenuState>) -> Result<(), String> {
+    let mut shown = menu.pano_visible.lock().unwrap_or_else(|e| e.into_inner());
+    if *shown == visible {
+        return Ok(());
+    }
+    if visible {
+        let items = menu.tools_submenu.items().map_err(|e| e.to_string())?;
+        let after = items.iter().position(|i| i.id() == menu.species_lookup_item.id());
+        let at = after.map_or(items.len(), |i| i + 1);
+        menu.tools_submenu.insert(&menu.pano_stitch_item, at).map_err(|e| e.to_string())?;
+    } else {
+        menu.tools_submenu.remove(&menu.pano_stitch_item).map_err(|e| e.to_string())?;
+    }
+    *shown = visible;
+    Ok(())
 }
 
 #[tauri::command]
@@ -2636,8 +2658,7 @@ pub fn run() {
                 .item(&open_stats_item)
                 .separator()
                 .item(&birdid_item)
-                .item(&species_lookup_item)
-                .item(&pano_stitch_item);
+                .item(&species_lookup_item);
             #[cfg(not(target_os = "macos"))]
             {
                 tools_builder = tools_builder.separator().item(&check_updates_item);
@@ -2765,6 +2786,7 @@ pub fn run() {
                 birdid_item,
                 species_lookup_item,
                 pano_stitch_item,
+                pano_visible: Mutex::new(false),
                 window_submenu: window_menu,
                 minimize_item,
                 maximize_item,
@@ -2896,6 +2918,7 @@ pub fn run() {
             set_species_lookup_menu_enabled,
             set_stats_menu_enabled,
             set_menu_labels,
+            set_pano_menu_visible,
             folder_create,
             folder_rename,
             folder_trash,

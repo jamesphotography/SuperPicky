@@ -1,27 +1,19 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, HelpCircle, Lightbulb, X } from "lucide-react";
+import { panoramaOn, tipKeys } from "./advancedFeatures";
+import { IS_MAC } from "./platform";
+import { useSettings } from "./settings";
 import { ICON } from "./ui";
-
-const TIP_KEYS = [
-  "tips.fastBrowser",
-  "tips.compare",
-  "tips.doubleClickCopy",
-  "tips.videoSkim",
-  "tips.speciesLock",
-  "tips.panoStitch",
-  "tips.afPoint",
-  "tips.helpShortcut",
-] as const;
 
 const TIP_INDEX_KEY = "sp.tipIndex";
 
-function initialTipIndex(): number {
+function initialTipIndex(count: number): number {
   if (typeof localStorage === "undefined") return 0;
   try {
     const raw = Number(localStorage.getItem(TIP_INDEX_KEY) ?? "0");
-    const idx = Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) % TIP_KEYS.length : 0;
-    localStorage.setItem(TIP_INDEX_KEY, String((idx + 1) % TIP_KEYS.length));
+    const idx = Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) % count : 0;
+    localStorage.setItem(TIP_INDEX_KEY, String((idx + 1) % count));
     return idx;
   } catch {
     return 0;
@@ -41,9 +33,10 @@ interface Props {
  */
 export function HomeTipsBar({ onOpenHelp, onDismiss }: Props) {
   const { t } = useTranslation();
-  const [index, setIndex] = useState<number>(() => initialTipIndex());
+  const keys = tipKeys({ panorama: IS_MAC && panoramaOn(useSettings()), videoSkim: IS_MAC });
+  const [index, setIndex] = useState<number>(() => initialTipIndex(keys.length));
 
-  const nextTip = () => setIndex((i) => (i + 1) % TIP_KEYS.length);
+  const nextTip = () => setIndex((i) => (i + 1) % keys.length);
 
   return (
     <div
@@ -57,7 +50,7 @@ export function HomeTipsBar({ onOpenHelp, onDismiss }: Props) {
         title={t("tips.nextTip")}
         className="min-w-0 flex-1 truncate text-left transition-colors hover:text-text-primary"
       >
-        {t(TIP_KEYS[index])}
+        {t(keys[index % keys.length])}
       </button>
       <button
         type="button"

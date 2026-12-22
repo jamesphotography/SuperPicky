@@ -144,6 +144,8 @@ interface Props {
   onDropPhotos?: (indices: number[], dest: string, mode: "move" | "copy") => void;
   onRunSuperPicky?: (path: string) => void;
   onRunAesthetics?: (path: string) => void;
+  /** 显示「已美学打分」标记。Show the "aesthetics scored" badge on folders. */
+  showAesthetics?: boolean;
   /** 当前正在选片的文件夹（非空时禁用该目录及子目录的导出入口）。Currently culling folder (disables export entries under it). */
   spRunningDir?: string | null;
   /** 引擎是否支持导出报告（capabilities 含 "report"）。Whether the engine supports report export. */
@@ -193,6 +195,7 @@ export function FolderPanel({
   onDropPhotos,
   onRunSuperPicky,
   onRunAesthetics,
+  showAesthetics = false,
   spRunningDir = null,
   canExportReport = false,
   canExportEbird = false,
@@ -932,6 +935,7 @@ export function FolderPanel({
               noKids={children.get(node.path)?.length === 0}
               speed={driveSpeed && depth === 0 && isDrive(node)}
               cacheMark={depth > 0 && !node.kind}
+              showAesthetics={showAesthetics}
               movable={movable}
               dragging={draggingFolder === node.path}
               completed={completedFolders.has(normPath(node.path))}
@@ -1531,6 +1535,7 @@ interface RowProps {
   open: boolean;
   active: boolean;
   noKids: boolean;
+  showAesthetics: boolean;
   speed: boolean;
   movable: boolean;
   dragging: boolean;
@@ -1552,6 +1557,7 @@ const FolderRow = memo(function FolderRow({
   open,
   active,
   noKids,
+  showAesthetics,
   speed,
   cacheMark,
   movable,
@@ -1647,7 +1653,7 @@ const FolderRow = memo(function FolderRow({
               <Bird size={ICON.sm} className="text-success" aria-label={t("spRun.folderProcessedBadge")} />
             </span>
           )}
-          {node.aestheticsStatus && (
+          {showAesthetics && node.aestheticsStatus && (
             <span
               title={node.aestheticsStatus === "done" ? t("aesthetics.badgeDone") : t("aesthetics.badgePartial")}
               className="inline-flex shrink-0 items-center"

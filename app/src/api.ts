@@ -479,6 +479,8 @@ export const setSpeciesLookupMenuEnabled = (enabled: boolean) =>
   invoke<void>("set_species_lookup_menu_enabled", { enabled });
 export const setStatsMenuEnabled = (enabled: boolean) =>
   invoke<void>("set_stats_menu_enabled", { enabled });
+/** Adds or removes Tools → Panorama Stitch; repeated calls are harmless. */
+export const setPanoMenuVisible = (visible: boolean) => invoke<void>("set_pano_menu_visible", { visible });
 export const setMenuLabels = (labels: MenuLabels) =>
   invoke<void>("set_menu_labels", { labels });
 export const folderCreate = (parent: string, name: string) =>
