@@ -143,13 +143,18 @@ const WANTED_COLS: &[&str] = &[
     "current_path",
 ];
 
+/// Whether a path from the (untrusted) database is plainly relative: no absolute, drive,
+/// network or `..` parts. Check it before touching the disk.
+fn stays_inside(p: &Path) -> bool {
+    p.components().next().is_some() && p.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
 /// SuperPicky's debug image of a photo: the stored path if it stays inside `dir`, else the
 /// usual place. The database is untrusted: absolute, drive, network and `..` paths are refused.
 fn debug_image(dir: &Path, filename: &str, stored: Option<&str>) -> Option<PathBuf> {
-    let inside = |p: &Path| p.components().next().is_some() && p.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
     let usual = || Path::new(".superpicky").join("cache").join("yolo_debug").join(format!("{filename}.jpg"));
-    let rel = stored.map(PathBuf::from).filter(|p| inside(p)).unwrap_or_else(usual);
-    inside(&rel).then(|| dir.join(rel))
+    let rel = stored.map(PathBuf::from).filter(|p| stays_inside(p)).unwrap_or_else(usual);
+    stays_inside(&rel).then(|| dir.join(rel))
 }
 
 /// `dir`: the culled folder (the one holding `.superpicky`).
@@ -261,7 +266,11 @@ fn is_exported_copy(rec: &SuperPickyRecord, culled: &Path, dir: &Path, rel: &str
     let Some(at) = rec.current_path.as_deref().filter(|_| ext.is_some_and(|e| RENDERED.contains(&&*e))) else {
         return false;
     };
-    let at = culled.join(at.replace('\\', "/"));
+    let at = at.replace('\\', "/");
+    if !stays_inside(Path::new(&at)) {
+        return false;
+    }
+    let at = culled.join(at);
     at.parent() != Some(dir) && at.is_file()
 }
 
@@ -473,6 +482,28 @@ mod tests {
             .collect();
         // B: the recorded file is gone, so the JPEG was most likely moved by the user: keep.
         assert_eq!(has, [true, true, false, true, true]);
+    }
+
+    /// The recorded path is untrusted: one that leaves the culled folder (absolute, `..`,
+    /// network share) is never looked up on disk, so it cannot mark a photo as a copy.
+    #[test]
+    fn a_recorded_path_outside_the_folder_is_not_looked_up() {
+        let dir = crate::stats::testutil::TempDir::new("sp-outside");
+        let culled = dir.path().join("culled");
+        let sp = culled.join(".superpicky");
+        fs::create_dir_all(&sp).unwrap();
+        let outside = dir.path().join("A.NEF");
+        fs::write(&outside, b"raw").unwrap();
+        for stored in [outside.to_string_lossy().into_owned(), "../A.NEF".into(), "..\\A.NEF".into()] {
+            let _ = fs::remove_file(sp.join("report.db"));
+            let conn = Connection::open(sp.join("report.db")).unwrap();
+            conn.execute_batch("CREATE TABLE photos (filename TEXT NOT NULL UNIQUE, has_bird INTEGER, bird_bbox TEXT, current_path TEXT);").unwrap();
+            conn.execute("INSERT INTO photos VALUES ('A', 1, '0.1,0.2,0.3,0.4,1024,682', ?1)", [&stored]).unwrap();
+            drop(conn);
+            let got = load_for_folder(&culled, &["A.jpg".to_string()]).unwrap();
+            assert!(got.records[0].as_ref().unwrap().bird.is_some(), "{stored}");
+        }
+        assert!(!stays_inside(Path::new("//host/share/A.NEF")));
     }
 
     /// report.db may come from someone else: its paths must stay inside the culled folder.
