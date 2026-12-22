@@ -37,6 +37,7 @@
     "resources": {
       "resources/species_ref.sqlite": "resources/species_ref.sqlite",
       "resources/sounds/done.wav": "resources/sounds/done.wav",
+      "../THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt",
       "../../SuperBirdIDPlugin.lrplugin/": "SuperBirdIDPlugin.lrplugin/"
     },
     "icon": [

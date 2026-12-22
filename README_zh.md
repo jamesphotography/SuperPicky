@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/jamesphotography/SuperPicky/releases/latest"><img src="https://img.shields.io/github/v/release/jamesphotography/SuperPicky?label=release" alt="最新版本"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg" alt="平台">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="许可证"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="许可证"></a>
 </p>
 
 <p align="center">
@@ -154,7 +154,7 @@ python scripts_dev/build_avilist_mapping.py
 
 ## 许可证
 
-本软件以 **GPL-3.0 License** 开源，详见 [LICENSE](LICENSE)。这意味着你可以免费下载、使用和修改；如果分发修改后的版本，也须以 GPL-3.0 开源。
+本软件以 **AGPL-3.0 License** 开源，详见 [LICENSE](LICENSE)。这意味着你可以免费下载、使用和修改；如果分发修改后的版本，也须以 AGPL-3.0 开源（通过网络提供服务同样适用）。
 
 本项目使用：
 - **YOLO11** by Ultralytics

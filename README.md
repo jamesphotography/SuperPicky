@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/jamesphotography/SuperPicky/releases/latest"><img src="https://img.shields.io/github/v/release/jamesphotography/SuperPicky?label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg" alt="Platform">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License"></a>
 </p>
 
 <p align="center">
@@ -156,7 +156,7 @@ Thanks to everyone who has [sponsored](https://superpicky.app/sponsors.html) the
 
 ## License
 
-Open source under the **GPL-3.0 License**. See [LICENSE](LICENSE).
+Open source under the **AGPL-3.0 License**. See [LICENSE](LICENSE).
 
 This project uses:
 - **YOLO11** by Ultralytics

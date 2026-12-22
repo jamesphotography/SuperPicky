@@ -84,6 +84,10 @@ all_datas.extend(copy_metadata('imageio'))
 all_datas.extend(copy_metadata('rawpy'))
 all_datas.extend(copy_metadata('pillow_heif'))
 all_datas.extend(copy_metadata('pi_heif'))
+# 各 Python 依赖的许可证文件 / licence files of the Python dependencies
+sys.path.insert(0, os.path.join(base_path, 'app', 'scripts'))
+from engine_licenses import license_datas
+all_datas.extend(license_datas(os.path.join(base_path, 'requirements_engine_lock.txt')))
 
 a = Analysis(
     ['engine_main.py'],
