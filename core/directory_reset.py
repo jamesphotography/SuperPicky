@@ -46,27 +46,31 @@ def _inside_real(real: str, base: str) -> bool:
 
 def lies_inside(path: str, root: str) -> bool:
     """
-    path 这个条目本身是否放在 root 之内（解析它所在目录的符号链接，不解析它自己）。
+    改星级、改鸟种能不能搬动并写入 path：它和它的 .xmp 都必须真正在 root 之内。
 
-    report.db 里的路径不可全信（文件夹可能是别人给的），改星级、改鸟种要搬或要写
-    一个文件之前先问这里。文件夹里的符号链接照片算在内：搬的是链接，不是它指向的文件。
+    report.db 里的路径不可全信（文件夹可能是别人给的）。既查条目放在哪里（搬的是它），
+    也查解析链接后落在哪里（写的是它）。path 不能先 normpath：「链接/../」由系统解析时
+    落在链接目标的上一级，先化简就和实际访问的不是同一个位置了。
 
     参数:
-    path (str): 照片或目录的绝对路径
+    path (str): 照片的绝对路径，不要求存在
     root (str): 照片目录
 
     返回:
-    bool: 在 root 之内为 True；root 本身不算
+    bool: 可以改动为 True
 
-    Whether the entry itself sits inside root (links in its parent folders are
-    resolved, the entry is not). Paths in report.db cannot be trusted, so edits ask
-    here before moving or writing a file. A symlinked photo in the folder counts:
-    moving it moves the link. root itself does not count.
+    Whether an edit may move and write path: it and its .xmp must truly be inside root.
+    Paths in report.db cannot be trusted. Both the entry (what a move takes) and its
+    resolved target (what a write reaches) are checked. The path is not normalized
+    first: the system resolves "link/.." to the parent of the link's target.
     """
-    path = os.path.normpath(path)
-    entry = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
-    base = os.path.realpath(root)
-    return entry != base and _inside_real(entry, base)
+    parent, name = os.path.split(path)
+    if name in ("", ".", ".."):
+        return False
+    folder, base = os.path.realpath(parent), os.path.realpath(root)
+    names = (name, os.path.splitext(name)[0] + ".xmp")
+    return _inside_real(folder, base) and all(
+        _inside_real(os.path.realpath(os.path.join(folder, n)), base) for n in names)
 
 
 def _safe_to_move(src: str, root: str) -> bool:

@@ -632,7 +632,7 @@ def _companion_jpeg(current_abs: str, photo: dict, dir_path: str) -> tuple[str, 
     # 路径来自 report.db（文件夹可能是别人给的）：绝不搬走批次目录之外的文件
     # The path comes from report.db, which may be someone else's: never move a file
     # that lies outside the batch folder
-    if not os.path.exists(jpeg_abs) or not _inside(jpeg_abs, dir_path):
+    if not os.path.exists(jpeg_abs) or not lies_inside(jpeg_abs, dir_path):
         return "", False
     return jpeg_abs, False
 
@@ -962,9 +962,9 @@ def _change_bird_species_burst(
                     new_rating_folder_rel, burst_folder_name, bp_basename
                 )
                 update["current_path"] = new_cur_rel
-                _collect_changed(
-                    changed_files, os.path.join(dir_path, new_cur_rel)
-                )
+                bp_abs = os.path.join(dir_path, new_cur_rel)
+                if lies_inside(bp_abs, dir_path):
+                    _collect_changed(changed_files, bp_abs)
                 _update_manifest(
                     dir_path, bp_basename,
                     os.path.join(new_rating_folder_rel, burst_folder_name),

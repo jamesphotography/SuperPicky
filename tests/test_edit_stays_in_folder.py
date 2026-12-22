@@ -179,3 +179,73 @@ def test_folder_opened_through_a_link_still_works(tmp_path: Path) -> None:
     photo = find_photos(db, str(link), ["A"])[0][0]
     out = set_rating(str(link), photo, 5, db, _tr, "zh_CN", "species-first", writer=_Writer())
     assert out["error"] is None and out["moved"] and not here.exists()
+
+
+def _link(target: Path, link: Path) -> None:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(target, link, target_is_directory=target.is_dir())
+    except OSError:
+        pytest.skip("no permission to create symlinks")
+
+
+def _edit_all(root: Path, db: ReportDB, writer: _Writer) -> List[Any]:
+    """改星级、改鸟种、标不是鸟各做一次，返回错误码。/ Runs all three edits, returns the errors."""
+    def photo() -> dict:
+        return find_photos(db, str(root), ["A"])[0][0]
+    rated = set_rating(str(root), photo(), 5, db, _tr, "zh_CN", "species-first", writer=writer)
+    species = change_species(str(root), [photo()], "苍鹭", "Grey Heron", "", db, "species-first", "zh_CN",
+                             False, writer=writer, species_extras={}, record_corrections=False)
+    no_bird = mark_no_bird(str(root), photo(), db, _tr, "zh_CN", "species-first", False, writer=writer)
+    return [rated["error"], [reason for _name, reason in species["failed"]], no_bird["error"]]
+
+
+REFUSED = ["outside_folder", ["outside_folder"], "outside_folder"]
+
+
+def test_link_followed_by_dotdot_is_resolved_like_the_system_does(tmp_path: Path) -> None:
+    """「链接/../」由系统解析时落在链接目标的上一级。/ link/.. is the parent of the link's target."""
+    victim = tmp_path / "别处" / "白鹭" / "A.NEF"
+    victim.parent.mkdir(parents=True)
+    victim.write_bytes(b"raw")
+    victim.with_suffix(".xmp").write_bytes(b"xmp")
+    (tmp_path / "别处" / "子").mkdir()
+    stored = os.path.join("链接", "..", "白鹭", "A.NEF")
+    root, db = _setup(tmp_path, stored)
+    _link(tmp_path / "别处" / "子", root / "链接")
+    (root / "白鹭").mkdir()
+    if not (root / "链接" / ".." / "白鹭" / "A.NEF").exists():
+        pytest.skip("this system resolves .. before links")
+    writer = _Writer()
+    assert _edit_all(root, db, writer) == REFUSED
+    _untouched(victim, writer, db, stored)
+
+
+@pytest.mark.parametrize("linked", ["A.NEF", "A.xmp"])
+def test_linked_photo_or_sidecar_is_not_written(tmp_path: Path, linked: str) -> None:
+    """照片或 .xmp 是指到外面的链接：写进去就是写外面的文件。/ Writing through a link writes outside."""
+    victim, _stored = _outside(tmp_path, "absolute")
+    stored = os.path.join("白鹭", "3星_优选", "A.NEF")
+    root, db = _setup(tmp_path, stored)
+    _link(victim.with_name(linked), root / "白鹭" / "3星_优选" / linked)
+    if linked == "A.xmp":
+        (root / stored).write_bytes(b"mine")
+    writer = _Writer()
+    assert _edit_all(root, db, writer) == REFUSED
+    _untouched(victim, writer, db, stored)
+
+
+def test_linked_burst_member_is_not_written_after_the_move(tmp_path: Path) -> None:
+    victim, _stored = _outside(tmp_path, "absolute")
+    burst = os.path.join("白鹭", "3星_优选", "burst_001")
+    root, db = _setup(tmp_path, os.path.join(burst, "A.NEF"), burst_id=1)
+    _link(victim, root / burst / "A.NEF")
+    (root / burst / "B.NEF").write_bytes(b"b")
+    db.insert_photo({"filename": "B", "rating": 3, "has_bird": 1, "burst_id": 1,
+                     "current_path": os.path.join(burst, "B.NEF"),
+                     "bird_species_cn": "白鹭", "bird_species_en": "Little Egret"})
+    writer = _Writer()
+    photo = find_photos(db, str(root), ["B"])[0][0]
+    change_species(str(root), [photo], "苍鹭", "Grey Heron", "", db, "species-first", "zh_CN",
+                   False, writer=writer, species_extras={}, record_corrections=False)
+    assert [os.path.basename(p) for p in writer.paths] == ["B.NEF"]

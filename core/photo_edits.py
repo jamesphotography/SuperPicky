@@ -454,7 +454,7 @@ def mark_no_bird(
     write the rating. Its confirmed-species lock goes too. Burst members are untouched;
     changing the species undoes it.
     """
-    from core.directory_reset import _inside
+    from core.directory_reset import lies_inside
     from core.rating_caption import mark_manual_change
     from core.rating_mover import _is_internal_cache_path
     from core.species_locks import remove_species_locks
@@ -494,7 +494,7 @@ def mark_no_bird(
     # from the DB, so one that leaves the batch folder is never written
     files = [io["path"]]
     jpeg = photo.get("temp_jpeg_path") or ""
-    if jpeg and jpeg != io["path"] and not _is_internal_cache_path(jpeg) and _inside(jpeg, dir_path):
+    if jpeg and jpeg != io["path"] and not _is_internal_cache_path(jpeg) and lies_inside(jpeg, dir_path):
         files.append(jpeg)
     for path in files:
         if not path or not os.path.exists(path):
