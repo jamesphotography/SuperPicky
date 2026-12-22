@@ -422,7 +422,7 @@ fn make_fast(path: &Path, size: u32, orientation_override: Option<u16>) -> FastR
     };
 
     let info = raw.info();
-    let is_raw = info.format != bv_preview::Format::Jpeg;
+    let is_raw = !matches!(info.format, bv_preview::Format::Jpeg | bv_preview::Format::Still);
     let orientation = orientation_override.or(info.orientation).unwrap_or(1);
     let largest = info.largest();
 

@@ -50,6 +50,10 @@ const TAG_FLASH: u16 = 0x9209;
 const TAG_FOCAL_LENGTH: u16 = 0x920A;
 const TAG_SUBSEC_TIME_ORIGINAL: u16 = 0x9291;
 const TAG_COLOR_SPACE: u16 = 0xA001;
+const TAG_INTEROP_IFD: u16 = 0xA005;
+const TAG_INTEROP_INDEX: u16 = 0x0001;
+const TAG_NIKON_COLOR_SPACE: u16 = 0x001E;
+const TAG_DNG_PREVIEW_SPACE: u16 = 0xC71A;
 const TAG_WHITE_BALANCE: u16 = 0xA403;
 const TAG_FOCAL_35MM: u16 = 0xA405;
 const TAG_BODY_SERIAL: u16 = 0xA431;
@@ -100,6 +104,7 @@ enum Kind {
     Main,
     Sub,
     Exif,
+    Interop,
     Gps,
     NikonMaker,
     NikonPreview,
@@ -377,7 +382,7 @@ impl<'a> Walker<'a> {
         let origin = match kind {
             Kind::Main => Origin::Ifd(self.main_index),
             Kind::Sub => Origin::SubIfd(self.sub_index),
-            Kind::Exif | Kind::Gps => Origin::ExifIfd,
+            Kind::Exif | Kind::Interop | Kind::Gps => Origin::ExifIfd,
             Kind::NikonPreview | Kind::NikonMaker => Origin::NikonPreviewIfd,
             Kind::OlympusMaker | Kind::OlympusCameraSettings => Origin::OlympusCameraSettings,
         };
@@ -407,7 +412,14 @@ impl<'a> Walker<'a> {
                         children.push((v, Kind::NikonPreview));
                     }
                 }
+                (Kind::NikonMaker, TAG_NIKON_COLOR_SPACE) => {
+                    self.meta.nikon_color_space = self.first(space, e).and_then(|v| u16::try_from(v).ok());
+                }
                 (Kind::NikonMaker, _) => {}
+                (Kind::Interop, TAG_INTEROP_INDEX) => {
+                    self.meta.interop_adobe = self.ascii(space, e).is_some_and(|s| s == "R03");
+                }
+                (Kind::Interop, _) => {}
                 (Kind::OlympusMaker, TAG_OLYMPUS_CAMERA_SETTINGS) => {
                     // Stored as type IFD (13), or as UNDEFINED with an offset.
                     let v = if e.typ == 13 || e.typ == 4 {
@@ -469,6 +481,14 @@ impl<'a> Walker<'a> {
                     if let Some(v) = self.first(space, e) {
                         children.push((v, Kind::Exif));
                     }
+                }
+                (Kind::Exif, TAG_INTEROP_IFD) => {
+                    if let Some(v) = self.first(space, e) {
+                        children.push((v, Kind::Interop));
+                    }
+                }
+                (Kind::Main | Kind::Sub, TAG_DNG_PREVIEW_SPACE) => {
+                    self.meta.dng_preview_space = self.first(space, e).and_then(|v| u16::try_from(v).ok());
                 }
                 (Kind::Main, TAG_GPS_IFD) => {
                     if let Some(v) = self.first(space, e) {

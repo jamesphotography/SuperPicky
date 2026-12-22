@@ -199,9 +199,159 @@ pub fn frame(bird: Rect, aspect: f64) -> Rect {
     [nx, ny, nw, nh]
 }
 
+/// Where the head is, from `photos.bird_head`: `"x,y"` or `"x,y,bx,by"` (eye, beak),
+/// normalized to the same image as the bird box.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Head {
+    pub at: (f64, f64),
+    pub beak: Option<(f64, f64)>,
+}
+
+/// `None` unless the text is two or four numbers in 0–1.
+pub fn parse_head(text: &str) -> Option<Head> {
+    let v: Vec<f64> = text.split(',').map(|s| s.trim().parse::<f64>()).collect::<Result<_, _>>().ok()?;
+    if !v.iter().all(|n| (0.0..=1.0).contains(n)) {
+        return None;
+    }
+    match v[..] {
+        [x, y] => Some(Head { at: (x, y), beak: None }),
+        [x, y, bx, by] => Some(Head { at: (x, y), beak: Some((bx, by)) }),
+        _ => None,
+    }
+}
+
+/// A rectangle found on an image of size `frame` → the frame the photo is shown in.
+/// `stored` is the embedded preview's size, `file` the file's EXIF orientation and
+/// `shown` the one in effect (the user may have rotated the photo).
+pub fn to_shown(rect: Rect, frame: Option<(u32, u32)>, stored: (u32, u32), file: u16, shown: u16) -> Rect {
+    // Same rule as `BirdBox::upright`: a quarter turn swaps the frame's shape.
+    let already_upright = (5..=8).contains(&file) && frame.is_some_and(|(fw, fh)| (fw >= fh) != (stored.0 >= stored.1));
+    let in_stored = if already_upright { bv_preview::thumb::rect_to_stored(rect, file) } else { rect };
+    bv_preview::thumb::rect_to_upright(in_stored, shown)
+}
+
+impl Head {
+    pub fn to_shown(self, frame: Option<(u32, u32)>, stored: (u32, u32), file: u16, shown: u16) -> Head {
+        let map = |(x, y): (f64, f64)| {
+            let [x, y, ..] = to_shown([x, y, 0.0, 0.0], frame, stored, file, shown);
+            (x, y)
+        };
+        Head { at: map(self.at), beak: self.beak.map(map) }
+    }
+}
+
+/// The grid's crop: the photo's own aspect, the whole bird always inside with room
+/// around it, the head a third from the top and more space on the side it faces.
+/// Without a head the bird is centred. `aspect` is the shown image's width / height.
+pub fn head_frame(bird: Rect, head: Option<Head>, aspect: f64) -> Rect {
+    /// Room on each side, as a share of the bird's longer side.
+    const ROOM: f64 = 0.35;
+    /// Never zoom past this share of the frame.
+    const MIN_SHARE: f64 = 0.12;
+    /// Eye and beak closer than this (share of the bird) side to side: facing the camera.
+    const FACING: f64 = 0.03;
+    let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { 1.5 };
+    // Pixel-like units where the image is `aspect` × 1.
+    let [x, y, w, h] = bird;
+    let (x0, w) = (x * aspect, w * aspect);
+    let long = w.max(h);
+    let room = long * ROOM;
+    let ch = ((w + 2.0 * room) / aspect).max(h + 2.0 * room).clamp(MIN_SHARE, 1.0);
+    let cw = ch * aspect;
+    let (mut cx, mut cy) = (x0 + w / 2.0, y + h / 2.0);
+    if let Some(head) = head {
+        let hx = head.at.0 * aspect;
+        cy = head.at.1 + ch / 6.0;
+        if let Some((bx, _)) = head.beak {
+            let look = bx * aspect - hx;
+            if look.abs() >= FACING * long {
+                cx = hx + look.signum() * cw / 6.0;
+            }
+        }
+    }
+    // Keep the bird and its room inside, then the crop inside the photo.
+    let place = |centre: f64, size: f64, lo: f64, len: f64, limit: f64| {
+        (centre - size / 2.0).min(lo - room).max(lo + len + room - size).min(limit - size).max(0.0)
+    };
+    [place(cx, cw, x0, w, aspect) / aspect, place(cy, ch, y, h, 1.0), ch, ch]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn head_text() {
+        assert_eq!(parse_head("0.1,0.2"), Some(Head { at: (0.1, 0.2), beak: None }));
+        assert_eq!(parse_head("0.1, 0.2,0.3,0.4"), Some(Head { at: (0.1, 0.2), beak: Some((0.3, 0.4)) }));
+        for bad in ["", "0.1", "0.1,0.2,0.3", "NaN,0.1", "1.2,0.1", "a,b"] {
+            assert_eq!(parse_head(bad), None, "{bad}");
+        }
+    }
+
+    fn contains(outer: Rect, inner: Rect) -> bool {
+        const E: f64 = 1e-9;
+        outer[0] <= inner[0] + E
+            && outer[1] <= inner[1] + E
+            && outer[0] + outer[2] >= inner[0] + inner[2] - E
+            && outer[1] + outer[3] >= inner[1] + inner[3] - E
+    }
+
+    /// Whatever the bird, the head and the photo's shape: the whole bird is kept, the
+    /// crop stays inside the photo and has the photo's aspect.
+    #[test]
+    fn head_frame_never_cuts_the_bird() {
+        for aspect in [1.5, 0.667, 1.0, 16.0 / 9.0] {
+            for x in [0.0, 0.2, 0.5, 0.8] {
+                for y in [0.0, 0.3, 0.7] {
+                    for (w, h) in [(0.01, 0.01), (0.2, 0.1), (0.05, 0.3), (0.2, 0.3)] {
+                        for (hx, hy, dir) in [(0.05, 0.05, -0.02), (0.95, 0.1, 0.02), (0.5, 0.95, 0.0)] {
+                            let bird = [x, y, w, h];
+                            let at = (x + w * hx, y + h * hy);
+                            let head = Head { at, beak: Some((at.0 + dir, at.1)) };
+                            for head in [None, Some(head)] {
+                                let c = head_frame(bird, head, aspect);
+                                assert!(contains([0.0, 0.0, 1.0, 1.0], c), "outside: {bird:?} {c:?}");
+                                assert!(contains(c, bird), "cut: {bird:?} {c:?}");
+                                assert!((c[2] - c[3]).abs() < 1e-9, "aspect");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // A bird filling the photo: the whole photo.
+        assert_eq!(head_frame([0.0, 0.0, 1.0, 1.0], None, 1.5), [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn head_frame_leaves_space_where_the_bird_looks() {
+        // An upright bird in a landscape photo: free to move sideways.
+        let bird = [0.48, 0.4, 0.04, 0.2];
+        let look = |dx: f64| head_frame(bird, Some(Head { at: (0.5, 0.42), beak: Some((0.5 + dx, 0.42)) }), 1.5);
+        let (right, left, front) = (look(0.02), look(-0.02), look(0.001));
+        let share = |c: Rect| (0.5 - c[0]) / c[2];
+        assert!((share(right) - 1.0 / 3.0).abs() < 0.02, "{}", share(right));
+        assert!((share(left) - 2.0 / 3.0).abs() < 0.02, "{}", share(left));
+        assert!((share(front) - 0.5).abs() < 0.02, "{}", share(front));
+        assert_eq!(front, head_frame(bird, Some(Head { at: (0.5, 0.42), beak: None }), 1.5));
+    }
+
+    /// The same spot of the scene, whichever frame the engine saw and however the user turned it.
+    #[test]
+    fn shown_frame_mapping() {
+        let stored = (8256, 5504);
+        let r = [0.1, 0.2, 0.3, 0.4];
+        // Detected on the stored frame, file says 6.
+        let up = to_shown(r, Some((1024, 682)), stored, 6, 6);
+        assert_eq!(up, BirdBox { rect: r, frame: Some((1024, 682)) }.upright(stored, 6));
+        let close = |a: Rect, b: Rect| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-9);
+        // Detected on the upright frame: unchanged as shown, back to stored when turned to 1.
+        assert!(close(to_shown(up, Some((682, 1024)), stored, 6, 6), up));
+        assert!(close(to_shown(up, Some((682, 1024)), stored, 6, 1), r));
+        let h = Head { at: (0.1, 0.2), beak: Some((0.4, 0.2)) }.to_shown(Some((1024, 682)), stored, 1, 6);
+        assert!((h.at.0 - 0.8).abs() < 1e-9 && (h.at.1 - 0.1).abs() < 1e-9, "{h:?}");
+    }
 
     #[test]
     fn parse_cases() {

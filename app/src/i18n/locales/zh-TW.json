@@ -66,7 +66,14 @@
     "showHomeTips": "首頁顯示功能小貼士",
     "labBirdStats": "鳥類統計與生涯圖鑑",
     "labBirdStatsDesc": "全碟掃描已選鳥目錄，依時間、新鳥種與器材維度統計拍鳥成就（開啟後在頂欄、右側工具欄與「工具」選單顯示入口）。",
-    "labBirdStatsOpen": "開啟統計"
+    "labBirdStatsOpen": "開啟統計",
+    "labGridBirdCrop": "網格按鳥裁切顯示",
+    "labGridBirdCropDesc": "在選過鳥的資料夾裡，網格縮圖自動裁到鳥的位置，保證鳥頭和整隻鳥完整。只影響網格顯示，不改照片；雙擊開啟仍是完整畫面。也可以用網格工具列的裁切按鈕或 Z 鍵切換。",
+    "labGridBirdCropSpeed": "開啟後，產生縮圖的時間是原來的 4–8 倍，快速捲動時可能要等一下；看過的會快取。",
+    "autoAdvance": "評星、旗標或色標後自動跳到下一張（單張檢視）",
+    "autoRefresh": "資料夾裡有新照片時自動重新整理",
+    "slideshowSeconds": "投影片每張停留",
+    "seconds_other": "{{count}} 秒"
   },
   "empty": {
     "title": "開啟一個資料夾開始選片",
@@ -124,7 +131,9 @@
   },
   "grid": {
     "items_other": "{{count}} 項",
-    "paired": "RAW+JPEG 已合併"
+    "paired": "RAW+JPEG 已合併",
+    "birdCropShort": "鳥裁切",
+    "birdCrop": "按鳥裁切顯示（Z）：只改顯示，不改照片"
   },
   "filter": {
     "title": "篩選",
@@ -294,7 +303,10 @@
     "pinch": "捏合",
     "wheel": "滾輪",
     "twoFinger": "雙指滑動",
-    "zoomFree": "縮放"
+    "zoomFree": "縮放",
+    "birdCrop": "按鳥裁切",
+    "slideshow": "投影片放映",
+    "secondScreen": "雙顯示器：在另一台顯示器上顯示目前照片"
   },
   "recent": {
     "title": "最近開啟",
@@ -528,7 +540,8 @@
     "lockedHint": "已人工確認並鎖定，重設與重跑選鳥時保留",
     "sectionTitle": "選片結果",
     "focusLabel": "對焦狀態",
-    "birdLabel": "畫面主體"
+    "birdLabel": "畫面主體",
+    "sortRating": "按星級降序"
   },
   "spRun": {
     "gridBtn": "選片",
@@ -1306,7 +1319,10 @@
     "straightenReset": "點選歸零 (0°)",
     "revealOutput": "在資料夾中顯示",
     "cancelExport": "取消匯出",
-    "exportBtn": "匯出 {{count}} 張 JPG"
+    "exportBtn": "匯出 {{count}} 張 JPG",
+    "birdCrop": "按鳥裁切",
+    "birdCropHint": "每張都按格狀檢視裡的保頭裁切匯出。手動裁切過的照片使用你自己的裁切；沒有鳥框的照片匯出整張。",
+    "selectFirst": "請先選取要匯出的照片"
   },
   "dialog": {
     "maximize": "最大化到全視窗",
@@ -1505,7 +1521,10 @@
     "customTagCloud": "常用自訂標籤",
     "useCustomTag": "使用自訂標籤：「{{name}}」",
     "customTagBadge": "自訂",
-    "removeCustomTag": "移除常用標籤 {{name}}"
+    "removeCustomTag": "移除常用標籤 {{name}}",
+    "noBird": "這不是鳥",
+    "noBirdConfirm_other": "確認：{{count}} 張都不是鳥",
+    "noBirdNote": "會清掉鳥名，照片降為無鳥（低於 0 星），移到低星資料夾；只改選取的照片，不影響同組連拍。改錯了，重新指定一個鳥種即可，星級要自己再打。"
   },
   "settingsWindow": {
     "general": "一般",
@@ -1778,7 +1797,10 @@
     "scPano": "全景接片",
     "scHelp": "開啟使用指南與快速鍵",
     "reopenOnboarding": "重溫新手引導",
-    "website": "造訪官網"
+    "website": "造訪官網",
+    "scBirdCrop": "網格按鳥裁切顯示（選過鳥的資料夾）",
+    "holdMouse": "按住滑鼠",
+    "scMagnifier": "放大鏡（符合視窗時）"
   },
   "tips": {
     "fastBrowser": "小貼士：不選鳥也能直接用——點左側任意風景/空拍目錄，享受最快的本機 RAW 看圖體驗",
@@ -1839,5 +1861,8 @@
     "desc": "在 Lightroom 裡選取照片，點「圖庫 → 增效模組額外資訊 → SuperPicky - 識別目前照片」，鳥名會寫入標題。使用時 SuperPicky 要開著。",
     "done": "已安裝。請重新啟動 Lightroom；如果外掛程式沒有啟用，到「檔案 → 增效模組管理員」裡啟用。",
     "failed": "外掛程式安裝失敗：{{error}}"
+  },
+  "folderWatch": {
+    "added_other": "發現 {{count}} 張新照片，已重新整理"
   }
 }

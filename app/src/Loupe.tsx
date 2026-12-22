@@ -24,6 +24,7 @@ import { ICON } from "./ui";
  * 100%: drag pans, a click without dragging goes back to fit. Z or Space
  * toggles around the current centre. Zoom and the centre (as a fraction of
  * the image) carry over when flipping, so a burst can be checked at 100%.
+ * Fit, held down: a magnifier follows the pointer until the button is released.
  */
 
 export type Zoom = "fit" | "full" | number;
@@ -62,6 +63,10 @@ export interface Center {
 const PREFETCH = [1, -1, 2, -2];
 const RETRY_MS = 150;
 const DRAG_THRESHOLD = 3;
+/** Holding the button this long shows the magnifier instead of zooming on release. */
+const LENS_HOLD_MS = 220;
+/** Magnifier diameter, CSS px. */
+const LENS_SIZE = 360;
 const ANIM_MS = 160;
 /** How long a flip waits for the sharp preview before showing the thumbnail. */
 const THUMB_REVEAL_MS = 120;
@@ -877,6 +882,10 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
   const dims = full ?? natural;
   const drag = useRef<{ x: number; y: number; c: Center; moved: boolean; id: number } | null>(null);
   const [dragging, setDragging] = useState(false);
+  /** Pointer position (in the view) while the magnifier shows. */
+  const [lens, setLens] = useState<{ x: number; y: number } | null>(null);
+  const lensTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(lensTimer.current), []);
   const root = useRef<HTMLDivElement>(null);
   /** Latest wheel handler (sees this render's geometry); the listener is attached once. */
   const onWheel = useRef<(e: WheelEvent) => void>(() => {});
@@ -1061,6 +1070,15 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = { x: e.clientX, y: e.clientY, c: { x: cx, y: cy }, moved: false, id: e.pointerId };
+    if (zoomed) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const at = { x: e.clientX - r.left, y: e.clientY - r.top };
+    window.clearTimeout(lensTimer.current);
+    lensTimer.current = window.setTimeout(() => setLens(at), LENS_HOLD_MS);
+  };
+  const endLens = () => {
+    window.clearTimeout(lensTimer.current);
+    setLens(null);
   };
   const onPointerMove = (e: React.PointerEvent) => {
     if (onHoverImage) {
@@ -1073,6 +1091,11 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
     if (!d || d.id !== e.pointerId) return;
     const dx = e.clientX - d.x;
     const dy = e.clientY - d.y;
+    if (lens) {
+      const r = e.currentTarget.getBoundingClientRect();
+      setLens({ x: e.clientX - r.left, y: e.clientY - r.top });
+      return;
+    }
     if (!d.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
     if (!canPan) return;
     if (!d.moved) {
@@ -1086,7 +1109,9 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
     if (!d || d.id !== e.pointerId) return;
     drag.current = null;
     setDragging(false);
-    if (d.moved) return;
+    const magnified = lens !== null;
+    endLens();
+    if (d.moved || magnified) return;
     if (zoomed) {
       onZoom("fit");
       return;
@@ -1111,6 +1136,7 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
       onPointerCancel={() => {
         drag.current = null;
         setDragging(false);
+        endLens();
       }}
       onPointerLeave={() => onHoverImage?.(null)}
     >
@@ -1200,6 +1226,26 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
         )}
         {focus && <FocusOverlay info={focus} width={W} height={H} />}
       </div>
+      {lens && (
+        <div
+          className="pointer-events-none absolute z-10 overflow-hidden rounded-full bg-bg-primary shadow-lg ring-2 ring-white/70"
+          style={{ width: LENS_SIZE, height: LENS_SIZE, left: lens.x - LENS_SIZE / 2, top: lens.y - LENS_SIZE / 2 }}
+        >
+          <div
+            className="absolute"
+            style={{
+              width: W * smartFullScale,
+              height: H * smartFullScale,
+              left: LENS_SIZE / 2 - ((lens.x - left) / s) * smartFullScale,
+              top: LENS_SIZE / 2 - ((lens.y - top) / s) * smartFullScale,
+            }}
+          >
+            {/* The screen preview shows at once; the full-size picture covers it when loaded. */}
+            <img src={previewUrl(generation, idx, size, attempt.screen)} alt="" draggable={false} className={layer} />
+            <img src={previewUrl(generation, idx, 0, attempt.full)} alt="" draggable={false} decoding="async" className={layer} />
+          </div>
+        </div>
+      )}
       {showHdHint && (
         <div className="pointer-events-none absolute top-2.5 right-2.5 flex items-center gap-1.5 rounded-md bg-black/65 px-2.5 py-1 text-xs text-white/90">
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-select" />

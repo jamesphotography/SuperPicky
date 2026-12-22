@@ -1,5 +1,5 @@
-import { expect, test } from "vitest";
-import { all, contextPick, EMPTY, extendTo, isMulti, onlyActive, pickModsOf, prune, range, restorePos, setActive, single, targets, toggle } from "./selection";
+import { describe, expect, it, test } from "vitest";
+import { all, contextPick, EMPTY, extendTo, isMulti, onlyActive, pickModsOf, prune, range, keepSelection, restoreKept, restorePos, setActive, single, targets, toggle } from "./selection";
 
 const items = [10, 11, 12, 13, 14];
 
@@ -50,6 +50,13 @@ test("prune returns the same object when nothing changes", () => {
   expect(prune(s, items)).toBe(s);
 });
 
+test("prune selects the first photo when photos come back after an empty filter", () => {
+  const none = prune(single(10), []);
+  expect(targets(none)).toEqual([]);
+  expect(targets(prune(none, items))).toEqual([10]);
+  expect(prune(EMPTY, [])).toBe(EMPTY);
+});
+
 test("contextPick", () => {
   const s = toggle(single(10), 12, items);
   const kept = contextPick(s, 10);
@@ -96,4 +103,18 @@ test("restorePos picks next item in filtered list after deletion", () => {
 
   // Empty filtered list yields EMPTY.
   expect(restorePos([], 0)).toBe(EMPTY);
+});
+
+describe("keepSelection / restoreKept", () => {
+  const before = [{ rel: "b.nef" }, { rel: "c.nef" }, { rel: "d.nef" }];
+  const kept = keepSelection({ active: 1, anchor: 1, set: new Set([1, 2]) }, before);
+
+  it("follows the photos when a new file sorts in before them", () => {
+    const after = [{ rel: "a.nef" }, ...before];
+    expect(restoreKept(kept, after, [0, 1, 2, 3], 1)).toEqual({ active: 2, anchor: 2, set: new Set([2, 3]) });
+  });
+
+  it("falls back to the position when the current photo is gone", () => {
+    expect(restoreKept(kept, [before[0], before[2]], [0, 1], 1)).toEqual(single(1));
+  });
 });

@@ -195,13 +195,19 @@ impl BirdThumbs {
 
     /// Core of a request, independent of the protocol plumbing.
     pub fn serve(&self, id: i64, size: Size) -> Result<Served, Code> {
-        let key = self.photo_key(id).ok_or(Code::NotFound)?;
+        let photo_key = self.photo_key(id).ok_or(Code::NotFound)?;
+        let key = format!("{photo_key}|{}", crate::thumbs::RENDER_VERSION);
         if size == Size::S
             && let Some(jpeg) = self.read_cached(&key)
         {
             return Ok(Served { jpeg, cached: true });
         }
-        let path = self.resolve_path(id).ok_or(Code::NotFound)?;
+        let Some(path) = self.resolve_path(id) else {
+            // 原片所在的盘不在：旧版本缓存的图（颜色可能偏）也比空白好。
+            // Drive offline: a crop cached by an older version beats a blank card.
+            let old = (size == Size::S).then(|| self.read_cached(&photo_key)).flatten().ok_or(Code::NotFound)?;
+            return Ok(Served { jpeg: old, cached: true });
+        };
         let jpeg = match size {
             Size::S => {
                 let bird = self.bird_box(id);
@@ -264,16 +270,56 @@ impl BirdThumbs {
 
 /// The bird cut out of the photo's embedded preview: 4:3 around the box, `edge` px long.
 fn crop_bird(path: &std::path::Path, bird: &BirdBox, edge: u32) -> Option<Vec<u8>> {
-    let raw = bv_preview::RawFile::open(path).ok()?;
-    let info = raw.info();
-    let orientation = info.orientation.unwrap_or(1);
+    crop_preview(path, edge, QUALITY, None, |v| Some(frame(bird.upright(v.stored, v.file), v.aspect)))
+}
+
+/// What a crop rule needs to know about the photo.
+pub(crate) struct View {
+    /// Embedded preview's size before rotation.
+    pub stored: (u32, u32),
+    /// EXIF orientation of the file, and the one the photo is shown with.
+    pub file: u16,
+    pub shown: u16,
+    /// Width / height as shown.
+    pub aspect: f64,
+}
+
+/// 照片最大内嵌预览的画面信息；打不开或没有预览时为 `None`。
+/// The frame of the photo's largest embedded preview; `None` when it has none.
+fn view_of(info: &bv_preview::PreviewInfo, orientation_override: Option<u16>) -> Option<View> {
+    let file = info.orientation.unwrap_or(1);
+    let shown = orientation_override.unwrap_or(file);
     let largest = info.largest()?;
     let stored = (largest.width, largest.height);
-    let (uw, uh) = if (5..=8).contains(&orientation) { (stored.1, stored.0) } else { stored };
-    if uw == 0 || uh == 0 {
+    if stored.0 == 0 || stored.1 == 0 {
         return None;
     }
-    let rect = frame(bird.upright(stored, orientation), uw as f64 / uh as f64);
+    let (uw, uh) = if (5..=8).contains(&shown) { (stored.1, stored.0) } else { stored };
+    Some(View { stored, file, shown, aspect: uw as f64 / uh as f64 })
+}
+
+/// Same as [`view_of`], reading only the file's headers.
+pub(crate) fn read_view(path: &std::path::Path, orientation_override: Option<u16>) -> Option<View> {
+    let raw = bv_preview::RawFile::open(path).ok()?;
+    view_of(raw.info(), orientation_override)
+}
+
+/// The part of the embedded preview `rect_of` picks (normalized to the shown frame),
+/// `edge` px long. `None`: unreadable, or the rule declined.
+pub(crate) fn crop_preview(
+    path: &std::path::Path,
+    edge: u32,
+    quality: i32,
+    orientation_override: Option<u16>,
+    rect_of: impl FnOnce(&View) -> Option<[f64; 4]>,
+) -> Option<Vec<u8>> {
+    let raw = bv_preview::RawFile::open(path).ok()?;
+    let info = raw.info();
+    let view = view_of(info, orientation_override)?;
+    let (orientation, stored) = (view.shown, view.stored);
+    let (uw, uh) = if (5..=8).contains(&orientation) { (stored.1, stored.0) } else { stored };
+    let largest = info.largest()?;
+    let rect = rect_of(&view)?;
     // The cheapest preview whose crop still has `edge` pixels on its long side.
     let share = (rect[2] * uw as f64).max(rect[3] * uh as f64) / uw.max(uh) as f64;
     let need = (edge as f64 / share.max(0.01)).ceil().min(u32::MAX as f64) as u32;
@@ -283,7 +329,7 @@ fn crop_bird(path: &std::path::Path, bird: &BirdBox, edge: u32) -> Option<Vec<u8
     let same_shape = (src.width as f64 / src.height.max(1) as f64 - stored.0 as f64 / stored.1.max(1) as f64).abs() < 0.02;
     let src = if same_shape { src } else { largest };
     let bytes = raw.read(src).ok()?;
-    bv_preview::thumb::make_crop_oriented(&bytes, rect, edge, QUALITY, orientation).ok().map(|t| t.jpeg)
+    bv_preview::thumb::make_crop_oriented(&bytes, rect, edge, quality, orientation).ok().map(|t| t.jpeg)
 }
 
 /// Deletes the whole-frame thumbnails older versions kept directly in the cache folder.
@@ -412,7 +458,7 @@ mod tests {
         assert!(t.resolve_path(1).is_some());
         let first = t.serve(1, Size::S).expect("generate");
         assert!(first.cached && !first.jpeg.is_empty());
-        assert!(t.disk.path_of("k1").is_file());
+        assert!(t.disk.path_of("k1|c1").is_file());
         // Source goes offline; the old row stamp lets us see the hit refresh it.
         {
             let conn = cat.conn.lock().unwrap();
@@ -426,7 +472,7 @@ mod tests {
             .conn
             .lock()
             .unwrap()
-            .query_row("SELECT last_used FROM thumb_cache WHERE photo_key='k1'", [], |r| r.get(0))
+            .query_row("SELECT last_used FROM thumb_cache WHERE photo_key='k1|c1'", [], |r| r.get(0))
             .unwrap();
         assert!(last.as_str() > "2000-01-01T00:00:00Z", "{last}");
         // `m` is never cached and needs the source.
@@ -453,6 +499,16 @@ mod tests {
             .unwrap()
             .query_row("SELECT COALESCE(SUM(bytes),0) FROM thumb_cache", [], |r| r.get(0))
             .unwrap()
+    }
+
+    /// Offline originals keep the crops an older version cached.
+    #[test]
+    fn older_crop_is_served_only_while_the_source_is_offline() {
+        let (_d, cat, t) = setup(CACHE_CAP);
+        insert_photo(&cat, 1, "k1", "uuid:gone", "a.nef");
+        assert!(t.disk.put("k1", &[0xFF, 0xD8, 0xFF, 0xD9]));
+        assert!(t.serve(1, Size::S).expect("old crop").cached);
+        assert_eq!(t.serve(1, Size::M), Err(Code::NotFound));
     }
 
     #[test]

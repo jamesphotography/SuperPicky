@@ -147,7 +147,8 @@ export function detectBurstStacks(
   const dated: { index: number; ms: number; rel: string }[] = [];
   for (const idx of visibleIndices) {
     const e = entries[idx];
-    if (!e || e.kind !== "image") continue;
+    // An edited TIFF keeps its RAW's capture time, but is not a frame of the burst.
+    if (!e || e.kind !== "image" || /\.(tiff?|png|webp)$/i.test(e.rel)) continue;
     const ms = parseTaken(taken[idx]);
     if (ms === null) continue;
     dated.push({ index: idx, ms, rel: e.rel });

@@ -55,13 +55,9 @@ fn find_sidecar(primary: &Path, known: Option<&Path>) -> Option<(PathBuf, FileSt
     {
         return Some((p.to_path_buf(), st));
     }
-    for ext in ["xmp", "XMP"] {
-        let cand = primary.with_extension(ext);
-        if let Some(st) = file_stamp(&cand) {
-            return Some((cand, st));
-        }
-    }
-    None
+    let found = crate::scanner::existing_sidecar(primary)?;
+    let stamp = file_stamp(&found)?;
+    Some((found, stamp))
 }
 
 fn empty_mark() -> Mark {
@@ -388,7 +384,7 @@ impl Store {
             }
             return Ok(next_ori);
         }
-        let sidecar = xmp.unwrap_or_else(|| path.with_extension("xmp"));
+        let sidecar = xmp.unwrap_or_else(|| crate::scanner::sidecar_path(&path));
         save_sidecar_with_orientation(&sidecar, &mark, Some(next_ori)).map_err(err)?;
         let new_stamp = file_stamp(&sidecar);
         let mut f = self.folder.lock().unwrap();
@@ -440,7 +436,7 @@ impl Store {
             }
             return Ok(());
         }
-        let sidecar = xmp.unwrap_or_else(|| path.with_extension("xmp"));
+        let sidecar = xmp.unwrap_or_else(|| crate::scanner::sidecar_path(&path));
         save_sidecar(&sidecar, mark).map_err(err)?;
         let new_stamp = file_stamp(&sidecar);
         let mut f = self.folder.lock().unwrap();
@@ -731,6 +727,26 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(loaded, vec![Some(mark(4, Some("pick"), Some("green"))), Some(mark(2, Some("reject"), None))]);
         assert_eq!(names.len(), 3, "a.JPG, b.NEF, b.xmp and no temp files: {names:?}");
+    }
+
+    /// Rating an edited TIFF must not touch the RAW of the same name.
+    #[test]
+    fn finished_picture_has_its_own_sidecar() {
+        let dir = std::env::temp_dir().join(format!("bv-marks-tif-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (nef, tif) = (dir.join("a.NEF"), dir.join("a.tif"));
+        fs::write(&nef, b"raw").unwrap();
+        fs::write(&tif, b"tif").unwrap();
+        let s = Store::default();
+        s.set_folder(1, vec![nef, tif.clone()], vec![None, None]);
+        s.load(1).unwrap();
+        s.save(1, 0, &mark(2, None, None)).unwrap();
+        s.save(1, 1, &mark(5, None, None)).unwrap();
+        let rating = |n: &str| bv_xmp::read(&fs::read_to_string(dir.join(n)).unwrap()).rating;
+        assert_eq!((rating("a.xmp"), rating("a.tif.xmp")), (Some(2), Some(5)));
+        assert_eq!(fs::read(&tif).unwrap(), b"tif", "picture untouched");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Real files from samples/xmp-test, copied to a temp dir first.

@@ -6,10 +6,12 @@
 //! `immutable=1`, so no `-shm`/`-wal` file is ever created.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use rusqlite::{Connection, Row};
 use serde::Serialize;
+
+use crate::stats::bbox::{BirdBox, Head, parse_bbox, parse_head};
 
 const MAX_ANCESTOR_HOPS: usize = 5;
 
@@ -43,6 +45,28 @@ pub struct SuperPickyRecord {
     /// unique within one report.db, so a recursive view merging several batches groups
     /// bursts by `(batch, burst_id)`.
     pub batch: u32,
+    /// Token of the grid's bird crop (`thumb://…-bird-<token>`); `None`: no box to crop by.
+    /// Changes with the box, so a re-culled photo gets a new image address.
+    pub bird_crop: Option<String>,
+    /// What the token stands for; stays in the back end.
+    #[serde(skip)]
+    pub bird: Option<BirdHint>,
+}
+
+/// Where the bird is, for the grid's crops.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BirdHint {
+    Box { bird: BirdBox, head: Option<Head> },
+    /// Results from before `bird_bbox`: the debug image with the box drawn, read when needed.
+    Debug(PathBuf),
+}
+
+impl BirdHint {
+    /// Stable across runs (part of the disk cache key): FNV-1a of the contents.
+    /// The leading number is the crop rule's version; raise it when the rule changes.
+    pub fn token(&self) -> u64 {
+        format!("1|{self:?}").bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
+    }
 }
 
 #[derive(Serialize, Debug)]
@@ -110,9 +134,22 @@ const WANTED_COLS: &[&str] = &[
     "burst_position",
     "caption",
     "species_locked",
+    "bird_bbox",
+    "bird_head",
+    "yolo_debug_path",
 ];
 
-fn read_table(conn: &Connection) -> Option<HashMap<String, SuperPickyRecord>> {
+/// SuperPicky's debug image of a photo: the stored path if it stays inside `dir`, else the
+/// usual place. The database is untrusted: absolute, drive, network and `..` paths are refused.
+fn debug_image(dir: &Path, filename: &str, stored: Option<&str>) -> Option<PathBuf> {
+    let inside = |p: &Path| p.components().next().is_some() && p.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    let usual = || Path::new(".superpicky").join("cache").join("yolo_debug").join(format!("{filename}.jpg"));
+    let rel = stored.map(PathBuf::from).filter(|p| inside(p)).unwrap_or_else(usual);
+    inside(&rel).then(|| dir.join(rel))
+}
+
+/// `dir`: the culled folder (the one holding `.superpicky`).
+fn read_table(conn: &Connection, dir: &Path) -> Option<HashMap<String, SuperPickyRecord>> {
     let _ = conn.busy_timeout(std::time::Duration::from_millis(1500));
 
     let mut existing = HashSet::new();
@@ -147,8 +184,16 @@ fn read_table(conn: &Connection) -> Option<HashMap<String, SuperPickyRecord>> {
     let rows = stmt
         .query_map([], |r| {
             let filename: String = r.get(0)?;
+            let has_bird = get_opt_i64(r, 1).unwrap_or(0) != 0;
+            let bird = if !has_bird {
+                None
+            } else if let Some(bird) = get_opt_str(r, 24).as_deref().and_then(parse_bbox) {
+                Some(BirdHint::Box { bird, head: get_opt_str(r, 25).as_deref().and_then(parse_head) })
+            } else {
+                debug_image(dir, &filename, get_opt_str(r, 26).as_deref()).map(BirdHint::Debug)
+            };
             let rec = SuperPickyRecord {
-                has_bird: get_opt_i64(r, 1).unwrap_or(0) != 0,
+                has_bird,
                 rating: get_opt_i64(r, 2).unwrap_or(0) as i32,
                 picked: get_opt_i64(r, 3).unwrap_or(0) != 0,
                 is_flying: get_opt_i64(r, 4).unwrap_or(0) != 0,
@@ -172,6 +217,8 @@ fn read_table(conn: &Connection) -> Option<HashMap<String, SuperPickyRecord>> {
                 caption: get_opt_str(r, 22),
                 species_locked: get_opt_i64(r, 23).unwrap_or(0) != 0,
                 batch: 0,
+                bird_crop: bird.as_ref().map(|b| format!("{:016x}", b.token())),
+                bird,
             };
             Ok((filename, rec))
         })
@@ -193,7 +240,7 @@ fn load_from_db(db_path: &Path) -> Option<HashMap<String, SuperPickyRecord>> {
         Ok(s) => s,
         Err(_) => Snapshot::immutable(db_path).ok()?,
     };
-    read_table(&snap.conn)
+    read_table(&snap.conn, db_path.parent()?.parent()?)
 }
 
 pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<SuperPickyFolder> {
@@ -234,7 +281,9 @@ pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<SuperPickyFolder>
             });
             let next = db_batch.len() as u32;
             let batch = *db_batch.entry(db_path.clone()).or_insert(next);
-            table.as_ref().and_then(|m| m.get(&stem_key(rel)).cloned()).map(|mut r| {
+            // A finished TIFF is not the photo SuperPicky rated, whatever its name.
+            let table = table.as_ref().filter(|_| !crate::scanner::is_finished_path(Path::new(rel)));
+            table.and_then(|m| m.get(&stem_key(rel)).cloned()).map(|mut r| {
                 r.batch = batch;
                 r
             })
@@ -339,6 +388,49 @@ mod tests {
         assert_eq!(res2.records[0].as_ref().unwrap().species_en.as_deref(), Some("Red-flanked Bluetail"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn records_say_where_the_bird_is() {
+        let dir = crate::stats::testutil::TempDir::new("sp-bird");
+        let sp = dir.path().join(".superpicky");
+        fs::create_dir_all(&sp).unwrap();
+        let conn = Connection::open(sp.join("report.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE photos (filename TEXT NOT NULL UNIQUE, has_bird INTEGER, bird_bbox TEXT, bird_head TEXT, yolo_debug_path TEXT);
+             INSERT INTO photos VALUES ('A', 1, '0.1,0.2,0.3,0.4,1024,682', '0.2,0.3', NULL),
+                                       ('B', 1, '0.1,0.2,0.3,0.4,1024,682', '0.2,0.35', NULL),
+                                       ('C', 1, NULL, NULL, NULL),
+                                       ('D', 0, '0.1,0.2,0.3,0.4', NULL, NULL);",
+        )
+        .unwrap();
+        drop(conn);
+        let rels: Vec<String> = ["A.NEF", "B.NEF", "C.NEF", "D.NEF"].map(String::from).into();
+        let load = || load_for_folder(dir.path(), &rels).unwrap().records.into_iter().map(Option::unwrap).collect::<Vec<_>>();
+        let r = load();
+        assert!(matches!(r[0].bird, Some(BirdHint::Box { head: Some(_), .. })));
+        assert_eq!(r[2].bird, Some(BirdHint::Debug(dir.path().join(".superpicky").join("cache").join("yolo_debug").join("C.jpg"))));
+        assert!(r[3].bird.is_none() && r[3].bird_crop.is_none(), "no bird, no crop");
+        assert_eq!(r[0].bird_crop, load()[0].bird_crop, "same contents, same address");
+        assert_ne!(r[0].bird_crop, r[1].bird_crop, "the head moved");
+        assert!(!serde_json::to_string(&r[2]).unwrap().contains("yolo_debug"), "paths stay in the back end");
+    }
+
+    /// report.db may come from someone else: its paths must stay inside the culled folder.
+    #[test]
+    fn debug_image_paths_stay_in_the_folder() {
+        let dir = Path::new("culled");
+        let usual = dir.join(".superpicky").join("cache").join("yolo_debug").join("A.jpg");
+        assert_eq!(debug_image(dir, "A", Some("sub/x.jpg")), Some(dir.join("sub/x.jpg")));
+        assert_eq!(debug_image(dir, "A", None), Some(usual.clone()));
+        for bad in ["/etc/x.jpg", "../x.jpg", "a/../../x.jpg", ""] {
+            assert_eq!(debug_image(dir, "A", Some(bad)), Some(usual.clone()), "{bad}");
+        }
+        #[cfg(windows)]
+        for bad in [r"C:\x.jpg", r"C:x.jpg", r"\\host\share\x.jpg", r"\x.jpg"] {
+            assert_eq!(debug_image(dir, "A", Some(bad)), Some(usual.clone()), "{bad}");
+        }
+        assert_eq!(debug_image(dir, "../../../../x", None), None);
     }
 
     /// Two batches in a recursive view get different `batch` numbers, so their burst ids

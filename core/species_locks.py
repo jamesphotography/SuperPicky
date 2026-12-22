@@ -215,6 +215,26 @@ def rename_species_locks(directory: str, stems: Mapping[str, str]) -> int:
     return len(moving)
 
 
+def remove_species_locks(directory: str, filenames: Iterable[str]) -> int:
+    """
+    去掉若干照片的人工确认鸟种锁（照片被标为「不是鸟」时用），其余保留。
+
+    参数:
+    directory (str): 照片根目录路径
+    filenames (Iterable[str]): 照片文件名或路径
+
+    返回:
+    int: 去掉的锁数量
+
+    Drop the confirmed-species locks of some photos (marked "not a bird"); keep the rest.
+    """
+    locks = load_species_locks(directory)
+    gone = {normalize_stem(f) for f in filenames if f} & set(locks)
+    if gone:
+        save_species_locks(directory, {k: v for k, v in locks.items() if k not in gone})
+    return len(gone)
+
+
 def clear_species_locks(directory: str) -> bool:
     """
     彻底删除目录下的 `.superpicky_locks.json`。

@@ -172,3 +172,22 @@ fn fuji_xh2s_exif_meta() {
     assert_eq!(m.taken.as_deref(), Some("2022:10:05 15:43:44"));
     assert_eq!(info.orientation, Some(1));
 }
+
+/// Cameras set to Adobe RGB leave their JPEGs untagged; `read` adds the profile. A NEF says so
+/// only in the maker note, a JPEG or RAF through EXIF interoperability.
+#[test]
+fn adobe_rgb_previews_are_tagged_and_srgb_ones_are_not() {
+    for (rel, adobe) in [
+        ("../xmp-test/dxo/_Z9W1451.NEF", true),
+        ("../xmp-test/dxo/_Z9W1453.JPG", true),
+        ("nikon-z8/Nikon_Z8_high_efficiency_low.NEF", false),
+    ] {
+        let Some(path) = sample(rel) else { continue };
+        let raw = RawFile::open(&path).unwrap();
+        assert_eq!(raw.info().is_adobe_rgb(), adobe, "{rel}: {:?}", raw.info().meta);
+        for img in &raw.info().images {
+            let icc = bv_preview::color::icc_profile(&raw.read(img).unwrap());
+            assert_eq!(icc.as_deref(), adobe.then(bv_preview::color::adobe_rgb_icc), "{rel}");
+        }
+    }
+}

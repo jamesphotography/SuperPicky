@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SuperPickyFolder, SuperPickyRecord } from "../api";
-import { defaultSpViewState, NO_SP_FILTER } from "./GridPanel";
+import { defaultSpViewState, hasBirdCrops, NO_SP_FILTER } from "./GridPanel";
 
 function makeRecord(overrides: Partial<SuperPickyRecord> = {}): SuperPickyRecord {
   return {
@@ -39,6 +39,14 @@ function makeSp(records: (SuperPickyRecord | null)[]): SuperPickyFolder {
     unreadable: [],
   };
 }
+
+describe("hasBirdCrops", () => {
+  it("is true only when some photo has a bird to crop to", () => {
+    expect(hasBirdCrops(null)).toBe(false);
+    expect(hasBirdCrops(makeSp([null, makeRecord({ birdCrop: null })]))).toBe(false);
+    expect(hasBirdCrops(makeSp([null, makeRecord({ birdCrop: "00ff" })]))).toBe(true);
+  });
+});
 
 describe("defaultSpViewState", () => {
   it("returns unfiltered name sort when there are no SuperPicky results", () => {

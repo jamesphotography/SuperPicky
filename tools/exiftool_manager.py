@@ -1047,6 +1047,10 @@ class ExifToolManager:
             # 同时出现 Warning+Error 时的误判
             if '1 image files updated' in decoded or '1 image files created' in decoded:
                 return True
+            # 要写的值与现有的一样（或要删的标签本来就没有）：没有错误，算成功
+            # Nothing to change (same value, or the tag to delete is absent): not an error
+            if '1 image files unchanged' in decoded and "weren't updated due to errors" not in decoded:
+                return True
             if '0 image files updated' in decoded or '0 image files created' in decoded:
                 return False
             # 回退：exiftool 未输出计数行时（如 XMP sidecar 创建），检查是否有 Error
@@ -2387,6 +2391,13 @@ class ExifToolManager:
                     text = ';;'.join(str(v) for v in value)
                 else:
                     text = str(value)
+                if not text:
+                    # 空值 = 删除标签。经临时文件写空内容会在边车里留下空标签
+                    # （Lightroom 里多一个空白关键字），必须用 -TAG=
+                    # Empty = delete the tag; redirecting an empty file would leave an
+                    # empty tag in a sidecar (a blank keyword in Lightroom)
+                    args.append(f'-{tag_name}=')
+                    continue
                 fd, tmp_path = tempfile.mkstemp(suffix='.txt', prefix='sp_tag_')
                 with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                     f.write(text)
@@ -2416,6 +2427,8 @@ class ExifToolManager:
             sidecar_args = build_args(True)
             if not sidecar_args:
                 return False
+            if not temp_files and not os.path.exists(sidecar_path):
+                return True  # 只删标签而边车还没有 / only deletions, and no sidecar yet
             ok = self._send_to_process(
                 sidecar_args + ['-overwrite_original_in_place', sidecar_path], timeout=30)
             if ok:

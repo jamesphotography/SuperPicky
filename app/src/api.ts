@@ -82,6 +82,15 @@ export interface ThumbStats {
   workers: number;
 }
 
+/** Event `folder-changed`: other programs changed the open folder. */
+export interface FolderChange {
+  generation: number;
+  added: number;
+  removed: number;
+  /** Photos listed while still being copied, now complete. */
+  completed: number;
+}
+
 export const openFolder = (path: string, recursive: boolean, showHidden: boolean, diskCache: boolean) =>
   invoke<Opened>("open_folder", { path, recursive, showHidden, diskCache });
 
@@ -149,15 +158,23 @@ export function bumpImageVersions(generation: number, indices: number[]) {
   }
 }
 
+/** Second screen: takes over the main window's counter. */
+export function setImageVersion(generation: number, idx: number, version: number) {
+  imageVersions.set(`${generation}-${idx}`, version);
+}
+
 export function imageVersion(generation: number, idx: number): number {
   return imageVersions.get(`${generation}-${idx}`) ?? 0;
 }
 
-/** `thumb://localhost/<generation>-<idx>` (or the Windows http form). */
-export const thumbUrl = (generation: number, idx: number, attempt: number) => {
+/**
+ * `thumb://localhost/<generation>-<idx>` (or the Windows http form); with a record's
+ * `birdCrop` token, the photo cropped around its bird (`…-bird-<token>`).
+ */
+export const thumbUrl = (generation: number, idx: number, attempt: number, birdCrop?: string | null) => {
   const v = imageVersion(generation, idx);
   const qs = [attempt ? `r=${attempt}` : "", v ? `v=${v}` : ""].filter(Boolean).join("&");
-  return convertFileSrc(`${generation}-${idx}`, "thumb") + (qs ? `?${qs}` : "");
+  return convertFileSrc(`${generation}-${idx}${birdCrop ? `-bird-${birdCrop}` : ""}`, "thumb") + (qs ? `?${qs}` : "");
 };
 
 /** A video's 12-frame skim strip: `thumb://localhost/<generation>-<idx>-strip`. */
@@ -357,6 +374,8 @@ export interface SuperPickyRecord {
   speciesLocked?: boolean;
   /** Which report.db the record came from; `burstId` is unique only within one. */
   batch: number;
+  /** Token of the grid's bird crop (see `thumbUrl`); null = no bird box. */
+  birdCrop?: string | null;
 }
 
 export interface SuperPickyFolder {
@@ -367,8 +386,9 @@ export interface SuperPickyFolder {
   unreadable: string[];
 }
 
-export const loadSuperPicky = (root: string, rels: string[]) =>
-  invoke<SuperPickyFolder | null>("load_superpicky", { root, rels });
+/** Also tells the back end where the birds are in `generation`'s photos (for the grid's crops). */
+export const loadSuperPicky = (generation: number, root: string, rels: string[]) =>
+  invoke<SuperPickyFolder | null>("load_superpicky", { generation, root, rels });
 
 export type ConflictPolicy = "rename" | "skip";
 
@@ -1268,6 +1288,9 @@ export const superpickySetRating = (paths: string[], rating: number, config?: Su
 /** Changes the species of `paths` (absolute) in their SuperPicky results. */
 export const superpickySetSpecies = (paths: string[], species: SpeciesName, config?: SuperPickyConfig | null) =>
   invoke<WritebackOutcome>("superpicky_set_species", { paths, species, config: config ?? null });
+/** Marks `paths` (absolute) as not a bird in their SuperPicky results. */
+export const superpickyMarkNoBird = (paths: string[], config?: SuperPickyConfig | null) =>
+  invoke<WritebackOutcome>("superpicky_mark_no_bird", { paths, config: config ?? null });
 /** Retags every photo of `from` as `to` in the SuperPicky batch holding `path`. */
 export const superpickyMergeSpecies = (
   path: string,
@@ -1669,6 +1692,10 @@ export interface QuickExportReport {
 
 export const quickExportStart = (req: QuickExportRequest) =>
   invoke<QuickExportReport>("quick_export_start", { req });
+
+/** The grid's bird crop for each photo, in the order of `indices` (null: no bird position). */
+export const quickExportBirdCrops = (generation: number, indices: number[]) =>
+  invoke<(CropSpecPayload | null)[]>("quick_export_bird_crops", { generation, indices });
 
 export const quickExportCancel = () => invoke<boolean>("quick_export_cancel");
 

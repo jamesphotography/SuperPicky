@@ -387,6 +387,102 @@ def set_rating(
 
 
 # ============================================================
+#  标记「不是鸟」/ Mark as not a bird
+# ============================================================
+
+def mark_no_bird(
+    dir_path: str,
+    photo: Dict[str, Any],
+    report_db,
+    translate: Callable[..., str],
+    lang: str,
+    layout: str,
+    write_keywords: bool,
+    writer=None,
+    log: Optional[Logger] = None,
+) -> Dict[str, Any]:
+    """
+    把一张照片标为「不是鸟」：写库 → 搬文件 → 清掉文件里的鸟名并写星级。
+
+    has_bird、鸟种、星级必须一起改：只改一样，误认的鸟种照样留在报告或目录里。
+    人工确认过的鸟种锁也去掉，否则下次选片又会套回这个鸟名。只改这一张，不扩散到
+    连拍组（同组别的帧可能真有鸟）。撤销方法是改成某个鸟种（change_species 会把
+    has_bird 置回 1）。不记纠错样本。
+
+    参数 / Parameters:
+        dir_path (str): 批次根目录 / Batch root.
+        photo (Dict[str, Any]): find_photos 返回的照片，就地更新
+            / A photo from find_photos, updated in place.
+        report_db: ReportDB 实例 / A ReportDB instance.
+        translate (Callable[..., str]): 语言包取词函数（i18n.t）/ i18n.t.
+        lang (str): 界面语言代码 / UI language code.
+        layout (str): 目录布局 / Folder layout.
+        write_keywords (bool): 是否同步清理关键字 / Whether species keywords are written.
+        writer: 元数据写入器 / Metadata writer.
+        log (Optional[Logger]): 日志函数 / Log function.
+
+    返回 / Returns:
+        Dict[str, Any]: ``{"file", "moved", "path", "error"}``；error 为 move_failed /
+            file_missing / write_failed 之一或 None。
+
+    Mark one photo as not a bird: DB, then move, then clear the species from the file and
+    write the rating. Its confirmed-species lock goes too. Burst members are untouched;
+    changing the species undoes it.
+    """
+    from core.rating_caption import mark_manual_change
+    from core.rating_mover import _is_internal_cache_path
+    from core.species_locks import remove_species_locks
+
+    log = log or _default_log
+    db_key = photo.get("filename")
+    # 清空之前先记下旧鸟名，写入器靠它认出该删哪个关键字
+    # Keep the old name: the writer needs it to find the keyword to drop
+    old_title = species_metadata_title(photo.get("bird_species_cn") or "",
+                                       photo.get("bird_species_en") or "", lang)
+    caption = mark_manual_change(photo.get("caption"), -1, translate)
+    update: Dict[str, Any] = {
+        "has_bird": 0, "rating": -1, "picked": 0, "species_locked": 0, "caption": caption,
+        "bird_species_cn": None, "bird_species_en": None,
+        "alt_species_cn": None, "alt_species_en": None, "alt_confidence": None,
+        "burst_species_source": None,
+    }
+    report_db.update_photo(db_key, update)
+    photo.update(update)
+    error: Optional[str] = None
+    try:
+        remove_species_locks(dir_path, [db_key])
+    except OSError as e:
+        log(f"[species] lock removal failed: {e}")
+        error = "write_failed"
+
+    if writer is None:
+        from tools.exiftool_manager import get_exiftool_manager
+        writer = get_exiftool_manager()
+    io = move_then_write_rating(dir_path, photo, -1, "", layout, report_db, db_key,
+                                caption=caption, writer=writer, log=log)
+    error = io["error"] or error
+    # 配套 JPEG 是用户的文件才清；内部缓存预览不算
+    # The companion JPEG too, unless it is SuperPicky's own cached preview
+    files = [io["path"]]
+    jpeg = photo.get("temp_jpeg_path") or ""
+    if jpeg and jpeg != io["path"] and not _is_internal_cache_path(jpeg):
+        files.append(jpeg)
+    for path in files:
+        if not path or not os.path.exists(path):
+            continue
+        try:
+            if path != io["path"]:
+                writer.set_rating_and_pick(path, -1, caption=caption)
+            if not writer.clear_species_metadata(path, old_title=old_title or None,
+                                                 write_keywords=write_keywords):
+                error = error or "write_failed"
+        except Exception as e:
+            log(f"[mark_no_bird] metadata write failed for {path}: {e}")
+            error = error or "write_failed"
+    return {"file": db_key, "moved": io["moved"], "path": io["path"], "error": error}
+
+
+# ============================================================
 #  删除后清记录 / Forget deleted photos
 # ============================================================
 

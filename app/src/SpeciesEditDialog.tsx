@@ -26,6 +26,8 @@ interface Props {
   onReidentify?: () => Promise<ReidOutcome>;
   /** Writes the change; rejects with a message to show. */
   onApply: (species: SpeciesName, wholeSpecies: boolean) => Promise<void>;
+  /** Marks the photos as not a bird; omitted when the engine cannot. */
+  onMarkNoBird?: () => Promise<void>;
   onClose: () => void;
 }
 
@@ -37,7 +39,7 @@ interface Choice extends SpeciesName {
   isCustom?: boolean;
 }
 
-export function SpeciesEditDialog({ count, current, onSearch, onReidentify, onApply, onClose }: Props) {
+export function SpeciesEditDialog({ count, current, onSearch, onReidentify, onApply, onMarkNoBird, onClose }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const [query, setQuery] = useState("");
@@ -47,6 +49,8 @@ export function SpeciesEditDialog({ count, current, onSearch, onReidentify, onAp
   const [chosen, setChosen] = useState<Choice | null>(null);
   const [whole, setWhole] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** 「这不是鸟」点第一下只问，点第二下才写。 / The first click asks, the second one writes. */
+  const [askNoBird, setAskNoBird] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const customTags = useCustomTags();
   const searchSeq = useRef(0);
@@ -115,6 +119,23 @@ export function SpeciesEditDialog({ count, current, onSearch, onReidentify, onAp
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setBusy(false);
+    }
+  };
+
+  const markNoBird = async () => {
+    if (!onMarkNoBird) return;
+    if (!askNoBird) {
+      setAskNoBird(true);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await onMarkNoBird();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setBusy(false);
+      setAskNoBird(false);
     }
   };
 
@@ -264,8 +285,14 @@ export function SpeciesEditDialog({ count, current, onSearch, onReidentify, onAp
           <span>{t("spSpecies.wholeSpecies", { name: currentLabel || "—" })}</span>
         </label>
         <p className="m-0 text-xs text-text-tertiary">{t("spSpecies.note")}</p>
+        {askNoBird && <p className="m-0 text-xs text-warning">{t("spSpecies.noBirdNote")}</p>}
         {error && <ErrorBanner copyText={error}>{error}</ErrorBanner>}
         <div className="flex justify-end gap-2 pt-1">
+          {onMarkNoBird && (
+            <Button variant={askNoBird ? "secondary" : "ghost"} className="mr-auto" onClick={() => void markNoBird()} disabled={busy}>
+              {askNoBird ? t("spSpecies.noBirdConfirm", { count }) : t("spSpecies.noBird")}
+            </Button>
+          )}
           <Button variant="ghost" onClick={onClose} disabled={busy}>
             {t("batches.cancel")}
           </Button>

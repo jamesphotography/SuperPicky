@@ -201,18 +201,18 @@ pub(crate) fn copy_file_atomic(
     fs::metadata(dst)
 }
 
-/// Finds `<stem>.xmp` and `<filename>.dop` (any ASCII case) next to `primary`.
+/// Finds `<stem>.xmp` (`<filename>.xmp` for finished pictures) and `<filename>.dop` (any ASCII case) next to `primary`.
 pub fn sidecars_of(primary: &Path) -> Vec<PathBuf> {
     let Some(dir) = primary.parent() else { return Vec::new() };
     let Some(file_name) = primary.file_name().and_then(|n| n.to_str()) else { return Vec::new() };
-    let Some(stem) = primary.file_stem().and_then(|n| n.to_str()) else { return Vec::new() };
-    let want_xmp = format!("{stem}.xmp");
+    let sidecar = crate::scanner::sidecar_path(primary);
+    let Some(want_xmp) = sidecar.file_name().and_then(|n| n.to_str()) else { return Vec::new() };
     let want_dop = format!("{file_name}.dop");
     let Ok(rd) = fs::read_dir(dir) else { return Vec::new() };
     let mut out = Vec::new();
     for entry in rd.flatten() {
         let Ok(name) = entry.file_name().into_string() else { continue };
-        if (name.eq_ignore_ascii_case(&want_xmp) || name.eq_ignore_ascii_case(&want_dop))
+        if (name.eq_ignore_ascii_case(want_xmp) || name.eq_ignore_ascii_case(&want_dop))
             && entry.file_type().is_ok_and(|t| t.is_file())
         {
             out.push(entry.path());

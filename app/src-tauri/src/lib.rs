@@ -41,6 +41,8 @@ mod thumbs;
 mod uncached;
 mod update_check;
 mod video;
+mod watch;
+mod second_screen;
 #[cfg(target_os = "macos")]
 mod video_mac;
 mod video_ffmpeg;
@@ -70,18 +72,22 @@ struct Opened {
 }
 
 /// Lists a folder and returns immediately; thumbnails come later via `thumb://`.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn open_folder(
     path: String,
     recursive: bool,
     show_hidden: bool,
     disk_cache: bool,
+    app: AppHandle,
     thumbs: State<'_, Arc<Thumbs>>,
     store: State<'_, Arc<marks::Store>>,
+    watch: State<'_, Arc<watch::FolderWatch>>,
 ) -> Result<Opened, String> {
     let t = Instant::now();
     let root = PathBuf::from(&path);
     let kind = folders::standard_kind(&root);
+    let watched = root.clone();
     let listing = tauri::async_runtime::spawn_blocking(move || scanner::list(&root, recursive, show_hidden))
         .await
         .map_err(|e| e.to_string())?
@@ -89,6 +95,13 @@ async fn open_folder(
     let stamps = listing.entries.iter().map(|e| (e.size, e.mtime)).collect();
     let generation = thumbs.set_folder(listing.paths.clone(), stamps, disk_cache);
     store.set_folder(generation, listing.paths, listing.xmp);
+    let (watch, baseline) = (Arc::clone(&watch), watch::baseline(&listing.entries));
+    // Not awaited: setting up must not delay the first thumbnails.
+    tauri::async_runtime::spawn_blocking(move || {
+        watch.start(generation, watched, recursive, show_hidden, baseline, move |change| {
+            let _ = app.emit_to("main", "folder-changed", change);
+        });
+    });
     Ok(Opened { generation, root: path, kind, entries: listing.entries, list_ms: t.elapsed().as_secs_f64() * 1000.0 })
 }
 
@@ -106,6 +119,7 @@ async fn open_collection(
     disk_cache: bool,
     thumbs: State<'_, Arc<Thumbs>>,
     store: State<'_, Arc<marks::Store>>,
+    watch: State<'_, Arc<watch::FolderWatch>>,
 ) -> Result<OpenedCollection, String> {
     let t = Instant::now();
     let (listing, missing) = tauri::async_runtime::spawn_blocking(move || scanner::list_paths(&paths))
@@ -114,6 +128,7 @@ async fn open_collection(
     let stamps = listing.entries.iter().map(|e| (e.size, e.mtime)).collect();
     let generation = thumbs.set_folder(listing.paths.clone(), stamps, disk_cache);
     store.set_folder(generation, listing.paths, listing.xmp);
+    watch.stop(generation);
     Ok(OpenedCollection {
         opened: Opened {
             generation,
@@ -266,7 +281,7 @@ struct FileInfo {
     white_balance: Option<u16>,
     /// Whether flash fired (derived from EXIF Flash bit 0).
     flash_fired: Option<bool>,
-    /// EXIF ColorSpace code (1=sRGB, 65535=Uncalibrated/Adobe RGB).
+    /// ColorSpace code (1=sRGB, 2=Adobe RGB, 65535=Uncalibrated).
     color_space: Option<u16>,
     /// "YYYY-MM-DD HH:MM:SS" (with optional ".ss" subsecond).
     taken: Option<String>,
@@ -315,6 +330,7 @@ async fn file_info(generation: u64, index: u32, thumbs: State<'_, Arc<Thumbs>>) 
     tauri::async_runtime::spawn_blocking(move || {
         let raw = bv_preview::RawFile::open(&path).map_err(|e| e.to_string())?;
         let info = raw.info();
+        let adobe = info.is_adobe_rgb();
         let m = info.meta.clone();
         let largest = info.largest();
         let ratio = |r: Option<(u32, u32)>| r.map(|(n, d)| n as f64 / d as f64);
@@ -334,8 +350,8 @@ async fn file_info(generation: u64, index: u32, thumbs: State<'_, Arc<Thumbs>>) 
         Ok(FileInfo {
             path: path.to_string_lossy().into_owned(),
             file_size,
-            width: largest.map(|i| i.width),
-            height: largest.map(|i| i.height),
+            width: info.full_size.map(|s| s.0).or(largest.map(|i| i.width)),
+            height: info.full_size.map(|s| s.1).or(largest.map(|i| i.height)),
             orientation: xmp_orientation.or(info.orientation),
             make: m.make,
             model: m.model,
@@ -350,7 +366,7 @@ async fn file_info(generation: u64, index: u32, thumbs: State<'_, Arc<Thumbs>>) 
             metering_mode: m.metering_mode,
             white_balance: m.white_balance,
             flash_fired: m.flash.map(|f| (f & 1) != 0),
-            color_space: m.color_space,
+            color_space: if adobe { Some(2) } else { m.color_space },
             taken,
             body_serial: m.body_serial,
             gps_lat: m.gps_lat,
@@ -948,10 +964,22 @@ async fn rotate_entries(
 }
 
 #[tauri::command]
-async fn load_superpicky(root: String, rels: Vec<String>) -> Result<Option<superpicky::SuperPickyFolder>, String> {
-    tauri::async_runtime::spawn_blocking(move || superpicky::load_for_folder(std::path::Path::new(&root), &rels))
-        .await
-        .map_err(|e| e.to_string())
+async fn load_superpicky(
+    generation: u64,
+    root: String,
+    rels: Vec<String>,
+    thumbs: State<'_, Arc<Thumbs>>,
+) -> Result<Option<superpicky::SuperPickyFolder>, String> {
+    let thumbs = Arc::clone(&thumbs);
+    tauri::async_runtime::spawn_blocking(move || {
+        let folder = superpicky::load_for_folder(std::path::Path::new(&root), &rels);
+        // Known before the grid asks for the crops.
+        let birds = folder.iter().flat_map(|f| &f.records).map(|r| r.as_ref().and_then(|r| r.bird.clone())).collect();
+        thumbs.set_birds(generation, birds);
+        folder
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2179,6 +2207,21 @@ async fn superpicky_set_species(
         .map_err(|e| e.to_string())
 }
 
+/// Marks `paths` as not a bird in their SuperPicky results.
+#[tauri::command]
+async fn superpicky_mark_no_bird(
+    paths: Vec<String>,
+    config: Option<superpicky_run::SuperPickyConfig>,
+    state: State<'_, Arc<superpicky_writeback::WritebackState>>,
+) -> Result<superpicky_writeback::WritebackOutcome, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    let state = Arc::clone(&state);
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
+    tauri::async_runtime::spawn_blocking(move || superpicky_writeback::mark_no_bird(&state, &cfg, &paths))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Retags every photo of `from` as `to` in the SuperPicky batch holding `path`.
 #[tauri::command]
 async fn superpicky_merge_species(
@@ -2404,6 +2447,7 @@ pub fn run() {
         .manage(Arc::new(update_check::UpdateDownloadState::default()))
         .manage(Arc::new(apple_photos::ApplePhotosState::default()))
         .manage(focus_store)
+        .manage(Arc::new(watch::FolderWatch::default()))
         .manage(sp_runner)
         .manage(sp_worker)
         .manage(Arc::new(lightroom::LightroomState::default()))
@@ -2782,6 +2826,7 @@ pub fn run() {
             });
             Ok(())
         })
+        .on_window_event(second_screen::on_window_event)
         .register_asynchronous_uri_scheme_protocol("thumb", move |_ctx, request, responder| {
             for_protocol.handle(request, responder);
         })
@@ -2799,6 +2844,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_folder,
+            second_screen::set_second_screen,
             open_collection,
             set_visible,
             thumb_stats,
@@ -2908,6 +2954,7 @@ pub fn run() {
             play_completion_sound,
             superpicky_set_rating,
             superpicky_set_species,
+            superpicky_mark_no_bird,
             superpicky_merge_species,
             superpicky_reidentify,
             superpicky_forget_missing,
@@ -2959,6 +3006,7 @@ pub fn run() {
             batch_rename::rename_apply,
             batch_rename::rename_undo,
             quick_export::quick_export_start,
+            quick_export::quick_export_bird_crops,
             quick_export::quick_export_cancel,
             quick_export::list_system_fonts,
             filter_index::folder_filter_index,

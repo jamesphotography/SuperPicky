@@ -164,7 +164,7 @@ def cmd_version(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
                              "log-events", "doctor", "regions-system-country",
                              "report", "export-ebird", "identify-json",
                              "species-search", "serve", "incremental", "rename-photos",
-                             "recognize", "log", "telemetry"],
+                             "recognize", "log", "telemetry", "mark-no-bird"],
         }
         target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         target.flush()
@@ -547,7 +547,17 @@ def cmd_telemetry(args: argparse.Namespace, *, out: Optional[Any] = None) -> int
     cfg = advanced_config.get_advanced_config()
     if args.action in ("on", "off"):
         cfg.set_telemetry_enabled(args.action == "on")
-        cfg.save()
+        if not cfg.save():
+            # 没存下就报成功，用户以为关了、下次启动却仍会上报
+            # Reporting success here would keep sending after the user opted out.
+            msg = t("logs.config_save_failed", e=cfg.config_file)
+            if getattr(args, "jsonl", False):
+                emitter = JsonlEmitter(target)
+                emitter.emit_error(msg, fatal=True)
+                emitter.emit_done("failed")
+            else:
+                print(msg, file=sys.stderr)
+            return 1
     enabled = bool(cfg.telemetry_enabled)
     sent = report_launch() if args.action == "ping" and enabled else False
     if getattr(args, "jsonl", False):
@@ -995,6 +1005,7 @@ _WRITEBACK_COMMANDS = {
     'set-rating': 'cmd_set_rating',
     'set-species': 'cmd_set_species',
     'merge-species': 'cmd_merge_species',
+    'mark-no-bird': 'cmd_mark_no_bird',
     'reidentify': 'cmd_reidentify',
     'forget-missing': 'cmd_forget_missing',
     'rename-photos': 'cmd_rename_photos',

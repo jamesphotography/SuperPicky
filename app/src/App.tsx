@@ -4,8 +4,10 @@ import { listenSafe } from "./tauriListen";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Bird, Columns2, Compass, Contrast, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, ImagePlus, Inbox, Info, LayoutGrid, Maximize2, PanelsLeftRight, RefreshCw, RotateCcw, RotateCw, Search, Send, Settings2, Sparkles, Square, Tag, X } from "lucide-react";
+import { Bird, Columns2, Compass, Contrast, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, ImagePlus, Inbox, Info, LayoutGrid, Maximize2, MonitorUp, PanelsLeftRight, Play, RefreshCw, RotateCcw, RotateCw, Search, Send, Settings2, Sparkles, Square, Tag, X } from "lucide-react";
 import clsx from "clsx";
+import { emitTo } from "@tauri-apps/api/event";
+import { CLOSED_EVENT, KEY_EVENT, PHOTO_EVENT, READY_EVENT, setSecondScreen, type SecondScreenPhoto } from "./secondScreen";
 import appIcon from "./assets/app-icon.png";
 import { DevHud, type OpenTiming } from "./DevHud";
 import {
@@ -13,6 +15,9 @@ import {
   aestheticsCancel,
   aestheticsStart,
   bumpImageVersions,
+  imageVersion,
+  setPreviewWanted,
+  type FolderChange,
   ingestEject,
   initialFolder,
   launchRequest,
@@ -51,6 +56,7 @@ import {
   superpickyMergeSpecies,
   superpickyReidentify,
   superpickySetRating,
+  superpickyMarkNoBird,
   superpickySetSpecies,
   searchSpeciesRef,
   superpickyStart,
@@ -97,6 +103,7 @@ import {
   type Counts,
   type Filter,
   type SpFilter,
+  hasBirdCrops,
 } from "./panels/GridPanel";
 import { InfoPanel } from "./panels/InfoPanel";
 import type { ClippingHover } from "./HistogramPanel";
@@ -110,7 +117,7 @@ import { addRecent, useRecent, type Recent } from "./recent";
 import { getSavedRecursive, resolveRecursiveFor, setSavedRecursive } from "./recursivePrefs";
 import { useCards } from "./ingest";
 import { IngestDialog } from "./IngestDialog";
-import { all, contextPick, EMPTY, extendTo, onlyActive, prune, range, restorePos, setActive, single, targets, toggle, type Selection } from "./selection";
+import { all, contextPick, EMPTY, extendTo, keepSelection, onlyActive, prune, range, restoreKept, restorePos, setActive, single, targets, toggle, type KeptSelection, type Selection } from "./selection";
 import type { PickMods } from "./Grid";
 import { RecentList, Welcome } from "./Welcome";
 import { StatsPage } from "./stats/StatsPage";
@@ -151,6 +158,7 @@ import { canStitch } from "./pano";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "./AestheticsDialog";
 import { assertPhotosFree, cullingDirs, photosLockedMessage, setPhotoLocks } from "./photoLocks";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
+import { compareSp, type SpSortKey } from "./spSort";
 import { useEngineCapabilities } from "./useEngineCapabilities";
 import { appendLog } from "./spRunLog";
 import { runQueue, type SpQueueItem, type SpSharedOptions } from "./spQueue";
@@ -341,9 +349,17 @@ export default function App() {
     }
   }, []);
   const [zoom, setZoom] = useState<Zoom>("fit");
+  /** Slideshow (S): full screen, next photo every few seconds. */
+  const [slideshow, setSlideshow] = useState(false);
+  const slideshowRef = useRef(false);
+  slideshowRef.current = slideshow;
+  /** The photo the slideshow has on screen, sharp. */
+  const [slideShown, setSlideShown] = useState<number | null>(null);
+  const [secondScreen, setSecondScreenOpen] = useState(false);
   /** Bench: resolves when the loupe shows a given entry. */
   const shownWaiter = useRef<{ idx: number; resolve: () => void } | null>(null);
   const onLoupeShown = useCallback((idx: number) => {
+    if (slideshowRef.current) setSlideShown(idx);
     const w = shownWaiter.current;
     if (w && w.idx === idx) {
       shownWaiter.current = null;
@@ -545,7 +561,7 @@ export default function App() {
   const marksNoticeTimerRef = useRef<number | null>(null);
   const heavyScanTimerRef = useRef<number | null>(null);
   const fileOpBusy = useRef(false);
-  const pendingRestore = useRef<{ gen: number; pos: number } | null>(null);
+  const pendingRestore = useRef<{ gen: number; pos: number; kept?: KeptSelection } | null>(null);
   const [marksReadyGen, setMarksReadyGen] = useState(0);
   /** Generation whose SuperPicky lookup finished (found, absent or failed). */
   const [spReadyGen, setSpReadyGen] = useState(0);
@@ -564,7 +580,7 @@ export default function App() {
     async (
       path: string,
       rec: boolean,
-      opts?: { refresh?: boolean; keepPos?: number; keepHome?: boolean; applySpDefaults?: boolean },
+      opts?: { refresh?: boolean; keepPos?: number; kept?: KeptSelection; keepHome?: boolean; applySpDefaults?: boolean },
     ) => {
       setError(null);
       setBench(null);
@@ -583,7 +599,7 @@ export default function App() {
         setCmp(null);
         setView((v) => viewAfterOpen(v, { sameFolder, refresh: !!opts?.refresh }));
         if (opts?.refresh) {
-          pendingRestore.current = { gen: opened.generation, pos: opts.keepPos ?? 0 };
+          pendingRestore.current = { gen: opened.generation, pos: opts.keepPos ?? 0, kept: opts.kept };
           // Old indices point at other photos in the new listing: select nothing
           // (mark keys stay paused via fileOpBusy) until the position is restored.
           setSel(EMPTY);
@@ -621,7 +637,7 @@ export default function App() {
         const dbProblem = (key: string, detail: string) => {
           if (folderRef.current?.generation === gen) setDbNotice(t(key, { detail }));
         };
-        void loadSuperPicky(opened.root, rels)
+        void loadSuperPicky(gen, opened.root, rels)
           .then((res) => {
             if (folderRef.current?.generation !== gen) return;
             setSp(res);
@@ -1028,19 +1044,13 @@ export default function App() {
       return true;
     });
     if (sp && spFilter.sort !== "name") {
-      const score = (idx: number): number => {
-        if (folder.entries[idx]?.isVideo) return -Infinity;
-        const r = sp.records[idx];
-        if (!r) return -Infinity;
-        switch (spFilter.sort) {
-          case "sharpness": return r.adjSharpness ?? r.headSharp ?? -Infinity;
-          case "aesthetic": return r.adjTopiq ?? r.nimaScore ?? -Infinity;
-          case "rarity": return r.rarity ?? -Infinity;
-          case "beauty": return r.aestheticIndex ?? -Infinity;
-          default: return 0;
-        }
-      };
-      filtered.sort((a, b) => score(b) - score(a) || compareEntryIndices(folder.entries, a, b, sortOrder, timeKeys));
+      const key = (idx: number): SpSortKey =>
+        folder.entries[idx]?.isVideo
+          ? { record: null, rating: -Infinity }
+          : { record: sp.records[idx], rating: getMark(idx).rating };
+      filtered.sort(
+        (a, b) => compareSp(spFilter.sort, key(a), key(b)) || compareEntryIndices(folder.entries, a, b, sortOrder, timeKeys),
+      );
     } else if (aesthetics && aeFilter.sort !== "none") {
       const score = (idx: number): number => {
         if (folder.entries[idx]?.isVideo) return -Infinity;
@@ -1294,7 +1304,7 @@ export default function App() {
     if (isSpFiltering(spFilter) && spReadyGen !== req.gen) return;
     if (isAeFiltering(aeFilter) && aeReadyGen !== req.gen) return;
     pendingRestore.current = null;
-    setSel(restorePos(items, req.pos));
+    setSel(req.kept ? restoreKept(req.kept, folder.entries, items, req.pos) : restorePos(items, req.pos));
     fileOpBusy.current = false;
   }, [folder, items, marksReadyGen, spReadyGen, spFilter, aeReadyGen, aeFilter]);
 
@@ -1409,7 +1419,7 @@ export default function App() {
     } else {
       // Only report.db changed (rating, caption, species): re-read it for the info panel and filters.
       const gen = cur.generation;
-      const res = await loadSuperPicky(cur.root, cur.entries.map((e) => e.rel));
+      const res = await loadSuperPicky(gen, cur.root, cur.entries.map((e) => e.rel));
       if (folderRef.current?.generation !== gen) return;
       setSp(res);
       setSuperPickyRatings(gen, res ? res.records.map((rec) => rec?.rating ?? 0) : null);
@@ -1449,7 +1459,7 @@ export default function App() {
     setSpeciesDialog({ generation: cur.generation, indices, ref: indices.includes(selected) ? selected : indices[0] });
   }, [selected, view, sel, spMarksLocked, notifySpMarksLocked]);
   const applySpecies = useCallback(
-    async (species: SpeciesName, whole: boolean) => {
+    async (species: SpeciesName | "noBird", whole: boolean) => {
       const cur = folderRef.current;
       const dlg = speciesDialog;
       if (!cur || !dlg || dlg.generation !== cur.generation) throw new Error(t("spSpecies.folderChanged"));
@@ -1466,7 +1476,9 @@ export default function App() {
       fileOpBusy.current = true;
       try {
         out =
-          whole && refPath && refRec
+          species === "noBird"
+            ? await superpickyMarkNoBird(paths, cfg)
+            : whole && refPath && refRec
             ? await superpickyMergeSpecies(
                 refPath,
                 { cn: refRec.speciesCn ?? "", en: refRec.speciesEn ?? "", latin: "" },
@@ -1491,7 +1503,8 @@ export default function App() {
         setSendError(t("spSpecies.failed", { count: failed.length, detail }));
       }
       // The dialog is closed by now: report a failed refresh in the app, not in it.
-      await refreshAfterWriteback.current(out.moved > 0).catch((e) => setSendError(String(e)));
+      // "Not a bird" also changes the stars in the file, so always re-list to re-read them.
+      await refreshAfterWriteback.current(out.moved > 0 || species === "noBird").catch((e) => setSendError(String(e)));
     },
     // entryPath only reads its arguments; refreshAfterWriteback is a ref.
     [speciesDialog, ratingWriteback, t],
@@ -2196,14 +2209,22 @@ export default function App() {
     helpWebsite: () => {},
     aboutApp: () => {},
   });
+  /** ⇧⌘E and File > Quick Export. Says so when no photo is selected instead of doing nothing. */
+  const openQuickExport = useCallback(() => {
+    if (!folder) return;
+    const idxs = targets(sel);
+    if (idxs.length === 0) {
+      setSendError(t("quickExport.selectFirst"));
+      return;
+    }
+    setSendError(null);
+    setExportDialog({ generation: folder.generation, indices: idxs });
+  }, [folder, sel, t]);
   menuHandlersRef.current = {
     open: () => void pick(),
     ingest: () => setIngestSources([]),
     quickExport: () => {
-      const idxs = targets(sel);
-      if (folder && !home && idxs.length > 0 && exportDialog === null) {
-        setExportDialog({ generation: folder.generation, indices: idxs });
-      }
+      if (!home && exportDialog === null) openQuickExport();
     },
     applePhotos: () => {
       if (!IS_MAC || !folder || home) return;
@@ -2570,6 +2591,125 @@ export default function App() {
     speciesDialog !== null ||
     batchesOpen;
 
+  // 外部增删照片后自动刷新：等手停下来、没有对话框、不在对比或全屏时才做，并按文件找回选中的照片。
+  // Photos added or deleted by other programs: reload once the user pauses, never under a dialog,
+  // in compare or in full screen, and find the selected photos again by file.
+  const folderChange = useRef<FolderChange | null>(null);
+  const lastInput = useRef(0);
+  const autoRefresh = useRef<() => void>(() => {});
+  autoRefresh.current = () => {
+    const change = folderChange.current;
+    if (!change || !folder) return;
+    if (change.generation !== folder.generation || !settings.autoRefresh) {
+      folderChange.current = null;
+      return;
+    }
+    const busy =
+      home || statsOpen || appDialogOpen || settingsPage !== null || ctxMenu !== null || view === "compare" || fullscreen ||
+      fileOpBusy.current || pendingRestore.current !== null || spMarksLocked || performance.now() - lastInput.current < 1500;
+    if (busy) return;
+    folderChange.current = null;
+    fileOpBusy.current = true;
+    void (async () => {
+      try {
+        await flushMarks();
+        await load(folder.root, recursive, {
+          refresh: true,
+          keepPos: Math.max(0, selectedPos),
+          kept: keepSelection(sel, folder.entries),
+        });
+        if (change.added > 0) setFileOpNotice(t("folderWatch.added", { count: change.added }));
+      } finally {
+        if (!pendingRestore.current) fileOpBusy.current = false;
+      }
+    })();
+  };
+  useEffect(() => {
+    const stop = listenSafe<FolderChange>("folder-changed", ({ payload }) => {
+      folderChange.current = payload;
+    });
+    const touch = () => {
+      lastInput.current = performance.now();
+    };
+    const events = ["keydown", "pointerdown", "wheel"] as const;
+    events.forEach((e) => window.addEventListener(e, touch, { capture: true, passive: true }));
+    const id = window.setInterval(() => autoRefresh.current(), 500);
+    return () => {
+      stop();
+      window.clearInterval(id);
+      events.forEach((e) => window.removeEventListener(e, touch, { capture: true }));
+    };
+  }, []);
+
+  const toggleSlideshow = useCallback(() => {
+    if (slideshowRef.current) {
+      exitFullscreen();
+      return;
+    }
+    const isPhoto = (i: number | null | undefined): i is number => i != null && !folder?.entries[i]?.isVideo;
+    const start = isPhoto(selected) ? selected : items.find(isPhoto);
+    if (start === undefined) return;
+    setZoom("fit");
+    setSlideShown(null);
+    if (!fullscreenRef.current) enterFullscreen(view, start);
+    setSelected(start);
+    setView("loupe");
+    setSlideshow(true);
+  }, [folder, items, selected, view, enterFullscreen, exitFullscreen, setSelected]);
+  // Leaving full screen or the single view in any way ends it.
+  useEffect(() => {
+    if (slideshow && (!fullscreen || view !== "loupe")) setSlideshow(false);
+  }, [slideshow, fullscreen, view]);
+  useEffect(() => {
+    if (!slideshow || selected === null) return;
+    // Counted from when the photo is sharp; an unreadable one is skipped after a while.
+    const wait = settings.slideshowSeconds * 1000 + (slideShown === selected ? 0 : 6000);
+    const id = window.setTimeout(() => {
+      const next = step(selected, 1, -1);
+      if (next === undefined) setSlideshow(false);
+      else setSelected(next);
+    }, wait);
+    return () => window.clearTimeout(id);
+  }, [slideshow, selected, slideShown, settings.slideshowSeconds, step, setSelected]);
+
+  // Second screen: follows the current photo.
+  const secondPhoto = useRef<SecondScreenPhoto | null>(null);
+  const shownEntry = folder && !home && selected !== null ? folder.entries[selected] : undefined;
+  secondPhoto.current =
+    folder && selected !== null && shownEntry && !shownEntry.isVideo
+      ? {
+          generation: folder.generation,
+          idx: selected,
+          version: imageVersion(folder.generation, selected),
+          name: shownEntry.rel.slice(shownEntry.rel.lastIndexOf("/") + 1),
+          rating: getMark(selected).rating,
+        }
+      : null;
+  const secondKey = JSON.stringify(secondPhoto.current);
+  useEffect(() => {
+    if (!secondScreen) return;
+    const p = secondPhoto.current;
+    // The grid asks for no previews itself, so this one would be dropped as unwanted.
+    if (p && view === "grid") void setPreviewWanted(p.generation, [p.idx]);
+    void emitTo("second", PHOTO_EVENT, p);
+  }, [secondScreen, secondKey, view]);
+  useEffect(() => {
+    const stops = [
+      listenSafe(READY_EVENT, () => {
+        setSecondScreenOpen(true);
+        void emitTo("second", PHOTO_EVENT, secondPhoto.current);
+      }),
+      listenSafe(CLOSED_EVENT, () => setSecondScreenOpen(false)),
+      listenSafe<{ key: string; code: string }>(KEY_EVENT, ({ payload }) => {
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { ...payload, bubbles: true, cancelable: true }));
+      }),
+    ];
+    return () => stops.forEach((s) => s());
+  }, []);
+  const toggleSecondScreen = useCallback(() => {
+    void setSecondScreen(!secondScreen).catch((e) => setError(String(e)));
+  }, [secondScreen]);
+
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -2602,11 +2742,8 @@ export default function App() {
       // ⇧⌘E Quick Export; ⌘E first editor, ⌘⌥E second editor. (⌘O is handled via the native File menu.)
       if ((e.metaKey || e.ctrlKey) && folder && key === "e") {
         if (e.shiftKey && !e.altKey) {
-          const idxs = targets(sel);
-          if (idxs.length > 0) {
-            e.preventDefault();
-            setExportDialog({ generation: folder.generation, indices: idxs });
-          }
+          e.preventDefault();
+          openQuickExport();
           return;
         }
         e.preventDefault();
@@ -2711,6 +2848,16 @@ export default function App() {
         }
         return;
       }
+      if (key === "s" && !e.shiftKey) {
+        e.preventDefault();
+        if (!e.repeat) toggleSlideshow();
+        return;
+      }
+      if (key === "d" && !e.shiftKey) {
+        e.preventDefault();
+        if (!e.repeat) toggleSecondScreen();
+        return;
+      }
       if (key === "c") {
         e.preventDefault();
         enterCompare();
@@ -2723,6 +2870,12 @@ export default function App() {
           exitFullscreen();
         }
         setView("grid");
+        return;
+      }
+      // Z zooms in single view; in the grid it zooms the thumbnails to the bird.
+      if (key === "z" && view === "grid" && hasBirdCrops(sp)) {
+        e.preventDefault();
+        if (!e.repeat) updateSettings({ labGridBirdCrop: !getSettings().labGridBirdCrop });
         return;
       }
       if (key === "a" && view !== "grid") {
@@ -2843,10 +2996,15 @@ export default function App() {
       } else if (k === "p") to.forEach((i) => updateMark(i, { flag: "pick" }));
       else if (k === "x") to.forEach((i) => updateMark(i, { flag: "reject" }));
       else if (k === "u") to.forEach((i) => updateMark(i, { flag: null }));
+      // Held down, a key marks one photo, not the rest of the folder.
+      if (isMarkKey && view === "loupe" && !e.repeat && getSettings().autoAdvance) {
+        const next = step(selected, 1, -1);
+        if (next !== undefined) setSelected(next);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, applePhotosDialog, spExportDialog, speciesDialog, appDialogOpen, spMarksLocked, notifySpMarksLocked, home, statsOpen, settingsPage]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, applePhotosDialog, spExportDialog, speciesDialog, appDialogOpen, openQuickExport, spMarksLocked, notifySpMarksLocked, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {
@@ -2985,6 +3143,13 @@ export default function App() {
                 label={`${t("keys.fullscreen")} (F)`}
                 active={fullscreen}
                 onClick={() => (fullscreen ? exitFullscreen() : enterFullscreen(view, selected ?? items[0] ?? null))}
+              />
+              <IconButton icon={Play} label={`${t("keys.slideshow")} (S)`} onClick={toggleSlideshow} />
+              <IconButton
+                icon={MonitorUp}
+                label={`${t("keys.secondScreen")} (D)`}
+                active={secondScreen}
+                onClick={toggleSecondScreen}
               />
             </>
           )}
@@ -3675,6 +3840,7 @@ export default function App() {
           canCompare={photoItemsCount >= 2}
           hasItems={items.length > 0}
           hasRecent={recent.length > 0}
+          hasBirdCrops={hasBirdCrops(sp)}
         />
       )}
       {ctxMenu && folder && (() => {
@@ -3888,6 +4054,7 @@ export default function App() {
           onSearch={searchSpeciesRef}
           onReidentify={reidentifyRef}
           onApply={applySpecies}
+          onMarkNoBird={engineCaps.has("mark-no-bird") ? () => applySpecies("noBird", false) : undefined}
           onClose={() => setSpeciesDialog(null)}
         />
       )}
@@ -3939,6 +4106,7 @@ export default function App() {
           indices={exportDialog.indices}
           entries={folder.entries}
           spRecords={sp?.records ?? null}
+          birdCropDefault={settings.labGridBirdCrop}
           onClose={() => setExportDialog(null)}
         />
       )}
@@ -4193,6 +4361,23 @@ export default function App() {
                 onChange={(showNavigator) => updateSettings({ showNavigator })}
                 label={t("settings.showNavigator")}
               />
+              <Switch
+                checked={settings.autoAdvance}
+                onChange={(autoAdvance) => updateSettings({ autoAdvance })}
+                label={t("settings.autoAdvance")}
+              />
+              <Switch
+                checked={settings.autoRefresh}
+                onChange={(autoRefresh) => updateSettings({ autoRefresh })}
+                label={t("settings.autoRefresh")}
+              />
+              <SettingRow label={t("settings.slideshowSeconds")}>
+                <SegmentedControl
+                  options={["2", "4", "6", "10"].map((id) => ({ id, label: t("settings.seconds", { count: Number(id) }) }))}
+                  value={String(settings.slideshowSeconds)}
+                  onChange={(v) => updateSettings({ slideshowSeconds: Number(v) })}
+                />
+              </SettingRow>
               <Switch
                 checked={settings.showSplash}
                 onChange={(showSplash) => updateSettings({ showSplash })}

@@ -27,6 +27,7 @@
     "rename-photos",
     "recognize",
     "log",
-    "telemetry"
+    "telemetry",
+    "mark-no-bird"
   ]
 }

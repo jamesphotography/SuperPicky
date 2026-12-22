@@ -73,6 +73,14 @@ export interface Settings {
   labVideoAnalysis: boolean;
   /** Enable the Bird Stats & Lifers dashboard (Labs, default off). */
   labBirdStats: boolean;
+  /** Grid thumbnails of culled photos cropped around the bird, head kept (Labs, default off). */
+  labGridBirdCrop: boolean;
+  /** Single view: go to the next photo after a star, flag or colour key. */
+  autoAdvance: boolean;
+  /** Reload the open folder when other programs add or delete photos. */
+  autoRefresh: boolean;
+  /** Slideshow: seconds per photo. */
+  slideshowSeconds: number;
 }
 
 const KEY = "bv.settings";
@@ -109,6 +117,10 @@ const DEFAULTS: Settings = {
   labEbirdExport: false,
   labVideoAnalysis: false,
   labBirdStats: false,
+  labGridBirdCrop: false,
+  autoAdvance: false,
+  autoRefresh: true,
+  slideshowSeconds: 4,
 };
 
 export function loadSettings(): Settings {

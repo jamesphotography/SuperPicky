@@ -14,7 +14,7 @@ export type View = "stats" | "statsNew" | "empty" | "grid" | "loupe" | "compare"
 const MOD = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl+";
 
 /** What an item needs to be usable right now. */
-type Needs = "items" | "compare" | "recent";
+type Needs = "items" | "compare" | "recent" | "birdCrop";
 
 /** [keys, i18n label under `keys.`, needs]; a key starting with "@" is a mouse action label. */
 type Item = [string[], string, Needs?];
@@ -43,6 +43,7 @@ const ITEMS: Record<View, Item[]> = {
   ],
   grid: [
     ...MARKS,
+    [["Z"], "birdCrop", "birdCrop"],
     [["C"], "compare", "compare"],
     [["F"], "fullscreen", "items"],
     [[`${MOD}F`], "metaFilter", "items"],
@@ -56,6 +57,7 @@ const ITEMS: Record<View, Item[]> = {
     [["A"], "focusPoint", "items"],
     [["I"], "infoOverlay", "items"],
     [["F"], "fullscreen", "items"],
+    [["S"], "slideshow", "items"],
     ...MARKS,
     [["C"], "compare", "compare"],
     [["G", "Esc"], "grid"],
@@ -81,13 +83,15 @@ interface Props {
   canCompare: boolean;
   /** There is a last folder to continue with. */
   hasRecent: boolean;
+  /** The grid can crop thumbnails to the bird. */
+  hasBirdCrops: boolean;
 }
 
 /** Only what works on the current page right now. */
-export function ShortcutBar({ view, hasItems, canCompare, hasRecent }: Props) {
+export function ShortcutBar({ view, hasItems, canCompare, hasRecent, hasBirdCrops }: Props) {
   const { t } = useTranslation();
   const usable = (needs?: Needs) =>
-    needs === undefined || (needs === "items" ? hasItems : needs === "compare" ? canCompare : hasRecent);
+    needs === undefined || { items: hasItems, compare: canCompare, recent: hasRecent, birdCrop: hasBirdCrops && hasItems }[needs];
   return (
     <div className="flex h-6 shrink-0 items-center gap-3.5 overflow-hidden px-2 text-xs whitespace-nowrap text-text-tertiary">
       {ITEMS[view]

@@ -25,7 +25,7 @@ const RAW_EXTS: &[&str] = &[
     "nef", "nrw", "cr3", "cr2", "arw", "raf", "orf", "dng", "pef", "rw2", "gpr",
 ];
 const JPEG_EXTS: &[&str] = &["jpg", "jpeg"];
-const HEIF_EXTS: &[&str] = &["hif", "heif"];
+const HEIF_EXTS: &[&str] = &["hif", "heif", "heic"];
 const IGNORED_DIRS: &[&str] = &["misc", "avf_info", "system volume information"];
 
 #[derive(Serialize, Clone, Debug)]

@@ -16,8 +16,43 @@ use walkdir::WalkDir;
 /// Extensions we can show, lower case.
 const EXTENSIONS: &[&str] = &[
     "nef", "nrw", "cr3", "cr2", "arw", "raf", "orf", "ori", "dng", "pef", "rw2", "jpg", "jpeg",
-    "hif", "heif",
+    "hif", "heif", "heic", "tif", "tiff", "png", "webp",
 ];
+
+/// Camera pictures only the OS can decode; paired with a RAW like a JPEG would be.
+const HEIF: &[&str] = &["hif", "heif", "heic"];
+
+/// 修好的成品图：即使和 RAW 同名也各自单独显示，删除、移动 RAW 不会带走它。
+/// Finished pictures. Never paired by name: deleting `A.NEF` must not take `A.tif` with it.
+const FINISHED: &[&str] = &["tif", "tiff", "png", "webp"];
+
+pub fn is_finished_path(path: &Path) -> bool {
+    path.extension().is_some_and(|e| FINISHED.iter().any(|f| e.eq_ignore_ascii_case(f)))
+}
+
+/// 新建边车用的路径：RAW 是 `A.xmp`；成品图是 `A.tif.xmp`，不和同名 RAW 争用。
+/// Where a photo's XMP sidecar goes: `A.xmp`, or `A.tif.xmp` for finished pictures, so that
+/// a RAW of the same name keeps its own.
+pub fn sidecar_path(path: &Path) -> PathBuf {
+    if is_finished_path(path) {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".xmp");
+        return name.into();
+    }
+    path.with_extension("xmp")
+}
+
+/// The photo's existing sidecar under either common spelling.
+pub fn existing_sidecar(path: &Path) -> Option<PathBuf> {
+    let lower = sidecar_path(path);
+    let upper = lower.with_extension("XMP");
+    [lower, upper].into_iter().find(|p| p.is_file())
+}
+
+/// Can this system show it? HEIF needs the OS decoder, wired up on macOS only.
+fn can_show(ext: &str) -> bool {
+    cfg!(target_os = "macos") || !HEIF.contains(&ext)
+}
 
 /// Video extensions listed in the grid, lower case. Shared with `ingest.rs`.
 pub const VIDEO_EXTENSIONS: &[&str] = &["mov", "mp4", "m4v", "mts", "nev", "insv"];
@@ -68,12 +103,12 @@ pub fn is_video_path(path: &Path) -> bool {
         .is_some_and(|e| VIDEO_EXTENSIONS.iter().any(|v| e.eq_ignore_ascii_case(v)))
 }
 
-/// Lower rank = better primary. JPEG loses to RAW, ORI loses to JPEG, HEIF loses to all (no decoder yet).
+/// Lower rank = better primary. JPEG loses to RAW, ORI loses to JPEG, HEIF loses to all.
 fn rank(ext: &str) -> u8 {
     match ext {
         "jpg" | "jpeg" => 2,
         "ori" => 3,
-        "hif" | "heif" => 4,
+        "hif" | "heif" | "heic" => 4,
         _ => 0,
     }
 }
@@ -157,7 +192,8 @@ pub fn list(root: &Path, recursive: bool, show_hidden: bool) -> std::io::Result<
             .map(|c| c.as_os_str().to_string_lossy())
             .collect::<Vec<_>>()
             .join("/");
-        let key = stem(&rel).to_ascii_lowercase();
+        let finished = FINISHED.contains(&ext.as_str());
+        let key = if finished { &rel } else { stem(&rel) }.to_ascii_lowercase();
         let found = Found { rel, path: e.into_path(), ext, size: meta.len(), mtime };
         if is_vid {
             video_groups.entry(key).or_default().push(found);
@@ -172,8 +208,7 @@ pub fn list(root: &Path, recursive: bool, show_hidden: bool) -> std::io::Result<
             files.sort_by(|a, b| rank(&a.ext).cmp(&rank(&b.ext)).then(a.ext.cmp(&b.ext)));
             let mut it = files.into_iter();
             let p = it.next().expect("group is never empty");
-            // HEIF decode not supported yet; listed only as RAW companions.
-            if matches!(p.ext.as_str(), "hif" | "heif") {
+            if !can_show(&p.ext) {
                 return None;
             }
             let sidecars = it.map(|f| f.ext).collect();
@@ -227,7 +262,9 @@ pub fn list(root: &Path, recursive: bool, show_hidden: bool) -> std::io::Result<
             if e.is_video {
                 None
             } else {
-                xmps.remove(&stem(&e.rel).to_ascii_lowercase())
+                // `xmps` is keyed by name without `.xmp`: "a", or "a.tif" for `A.tif.xmp`.
+                let finished = FINISHED.contains(&e.ext.as_str());
+                xmps.remove(&if finished { e.rel.as_str() } else { stem(&e.rel) }.to_ascii_lowercase())
             }
         })
         .collect();
@@ -264,7 +301,7 @@ pub fn list_paths(raw_paths: &[String]) -> (Listing, usize) {
             continue;
         };
         let is_video = is_video_ext(&ext);
-        if !is_video && (!is_image_ext(&ext) || matches!(ext.as_str(), "hif" | "heif")) {
+        if !is_video && (!is_image_ext(&ext) || !can_show(&ext)) {
             missing += 1;
             continue;
         }
@@ -283,20 +320,14 @@ pub fn list_paths(raw_paths: &[String]) -> (Listing, usize) {
             let stem_str = stem_os.to_string_lossy();
             let name_str = name_os.to_string_lossy();
             // Check common sidecar extensions alongside the primary file.
-            for cand in ["xmp", "XMP"] {
-                let xp = parent.join(format!("{stem_str}.{cand}"));
-                if xp.is_file() {
-                    xmp_path = Some(xp);
-                    break;
-                }
-            }
+            xmp_path = existing_sidecar(&p);
             for cand in ["dop", "DOP"] {
                 if parent.join(format!("{name_str}.{cand}")).is_file() {
                     has_dop = true;
                     break;
                 }
             }
-            if rank(&ext) < 2 {
+            if rank(&ext) < 2 && !FINISHED.contains(&ext.as_str()) {
                 for cand in ["jpg", "JPG", "jpeg", "JPEG"] {
                     if parent.join(format!("{stem_str}.{cand}")).is_file() {
                         sidecars.push(cand.to_ascii_lowercase());
@@ -334,6 +365,51 @@ fn stem(rel: &str) -> &str {
 mod tests {
     use super::*;
     use std::fs;
+
+    /// A finished TIFF next to its RAW is its own photo with its own marks.
+    #[test]
+    fn finished_pictures_stay_apart_from_the_raw_of_the_same_name() {
+        let dir = std::env::temp_dir().join(format!("bv-scan-finished-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for f in ["A.NEF", "A.JPG", "A.TIF", "A.png", "A.xmp", "A.TIF.xmp", "B.webp", "C.CR3", "C.HIF", "D.heic"] {
+            fs::write(dir.join(f), b"x").unwrap();
+        }
+        let l = list(&dir, false, false).unwrap();
+        let name = |p: &PathBuf| p.file_name().unwrap().to_string_lossy().into_owned();
+        let got: Vec<_> =
+            l.entries.iter().zip(&l.xmp).map(|(e, x)| (e.rel.clone(), e.sidecars.clone(), x.as_ref().map(name))).collect();
+        let mut want = vec![
+            ("A.NEF".to_string(), vec!["jpg".to_string()], Some("A.xmp".to_string())),
+            ("A.TIF".into(), vec![], Some("A.TIF.xmp".into())),
+            ("A.png".into(), vec![], None),
+            ("B.webp".into(), vec![], None),
+            ("C.CR3".into(), vec!["hif".into()], None),
+        ];
+        if cfg!(target_os = "macos") {
+            want.push(("D.heic".into(), vec![], None));
+        }
+        assert_eq!(got, want);
+
+        // Moving or deleting takes only what belongs to each.
+        let bundle = |n: &str, pair: &[String]| {
+            let b = crate::fileops::collect_bundle(&dir.join(n), pair);
+            b.all_paths().iter().map(name).collect::<Vec<_>>()
+        };
+        assert_eq!(bundle("A.NEF", &["jpg".into()]), ["A.NEF", "A.JPG", "A.xmp"]);
+        assert_eq!(bundle("A.TIF", &[]), ["A.TIF", "A.TIF.xmp"]);
+        assert_eq!(bundle("A.png", &[]), ["A.png"]);
+
+        assert_eq!(sidecar_path(Path::new("x/A.tif")), Path::new("x/A.tif.xmp"));
+        assert_eq!(sidecar_path(Path::new("x/A.NEF")), Path::new("x/A.xmp"));
+
+        // A collection of explicit files follows the same rules.
+        let raws = ["A.TIF", "A.NEF"].map(|n| dir.join(n).to_string_lossy().into_owned());
+        let (l, _) = list_paths(&raws);
+        assert_eq!(l.xmp.iter().map(|x| x.as_ref().map(name)).collect::<Vec<_>>(), [Some("A.TIF.xmp".into()), Some("A.xmp".into())]);
+        assert!(l.entries[0].sidecars.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn pairs_raw_with_jpeg_and_orf_with_ori() {
@@ -398,6 +474,10 @@ mod tests {
         fs::write(dir.join("C.HIF"), b"x").unwrap();
         let l = list(&dir, false, false).unwrap();
         fs::remove_dir_all(&dir).unwrap();
+        // On its own only where the OS can decode it.
+        let alone = l.entries.iter().any(|e| e.rel == "A.HIF");
+        assert_eq!(alone, cfg!(target_os = "macos"));
+        let l = Listing { entries: l.entries.into_iter().filter(|e| e.rel != "A.HIF").collect(), ..l };
         assert_eq!(l.entries.len(), 2);
         assert_eq!(l.entries[0].rel, "B.NEF");
         assert_eq!(l.entries[0].sidecars, vec!["hif".to_string()]);

@@ -28,12 +28,15 @@ use tauri::http::{Request, Response, StatusCode, header};
 use tauri::UriSchemeResponder;
 
 use crate::diskcache::DiskCache;
+use crate::superpicky::BirdHint;
 
 pub const LONG_EDGE: u32 = 800;
 const QUALITY: i32 = 80;
 const CACHE_BYTES: usize = 512 << 20;
 pub const DISK_CAP: u64 = 5 << 30;
 const DISK_WORKERS: usize = 2;
+/// SuperPicky's debug images are well under 1 MB; anything bigger is not one.
+const MAX_DEBUG_BYTES: u64 = 20 << 20;
 /// Video frames come from AVFoundation/ffmpeg: slow, so on their own threads.
 const VIDEO_WORKERS: usize = 2;
 
@@ -42,11 +45,13 @@ const VIDEO_WORKERS: usize = 2;
 const NO_PREVIEW_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200" viewBox="0 0 300 200"><rect width="300" height="200" fill="#2a2a2a"/><text x="150" y="105" fill="#888" font-family="sans-serif" font-size="18" text-anchor="middle">no preview</text></svg>"##;
 
 /// What a `thumb://` request asks for: the grid thumbnail (a video's poster)
-/// or a video's 12-frame skim strip (`/<gen>-<idx>-strip`).
+/// a video's 12-frame skim strip (`/<gen>-<idx>-strip`), or the bird cropped out of a
+/// culled photo (`/<gen>-<idx>-bird-<token>`, token from `BirdHint::token`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Thumb,
     Strip,
+    Bird(u64),
 }
 
 type Key = (u64, u32, Kind);
@@ -81,9 +86,13 @@ enum DiskOutcome {
     Cancelled(Response<Vec<u8>>),
 }
 
+/// Part of every cached picture's key: raise it when the same photo renders differently.
+/// c1: colours follow the photo's colour space (Adobe RGB).
+pub(crate) const RENDER_VERSION: &str = "c1";
+
 /// Disk cache key: `None` when the mtime is unknown (the key would not notice a rewrite).
 pub fn grid_key(path: &Path, size: u64, mtime_ms: u64, orientation: Option<u16>) -> Option<String> {
-    (mtime_ms != 0).then(|| format!("{}\0{size}\0{mtime_ms}\0{}", path.display(), orientation.unwrap_or(0)))
+    (mtime_ms != 0).then(|| format!("{}\0{size}\0{mtime_ms}\0{}\0{RENDER_VERSION}", path.display(), orientation.unwrap_or(0)))
 }
 
 struct Cache {
@@ -109,6 +118,8 @@ pub struct Thumbs {
     next_gen: AtomicU64,
     folder: RwLock<Option<Arc<Folder>>>,
     marks: Arc<crate::marks::Store>,
+    /// Bird positions of a generation's items, from SuperPicky's results.
+    birds: Mutex<(u64, Vec<Option<BirdHint>>)>,
     /// (generation, first, last) inclusive; requests outside it are cancelled.
     wanted: Mutex<(u64, u32, u32)>,
     /// (generation, vis_first, vis_last) inclusive: strictly on-screen cells,
@@ -133,6 +144,7 @@ impl Thumbs {
             next_gen: AtomicU64::new(1),
             folder: RwLock::new(None),
             marks,
+            birds: Mutex::new((0, Vec::new())),
             wanted: Mutex::new((0, 0, u32::MAX)),
             viewport: Mutex::new((0, 0, u32::MAX)),
             stack: Mutex::new(Vec::new()),
@@ -153,10 +165,33 @@ impl Thumbs {
     }
 
     pub fn invalidate(&self, generation: u64, idx: u32) {
+        let bird = self.bird(generation, idx).map(|b| Kind::Bird(b.token()));
         let mut c = self.cache.lock().unwrap();
-        if let Some(old) = c.lru.pop(&(generation, idx, Kind::Thumb)) {
-            c.bytes = c.bytes.saturating_sub(old.len());
+        for kind in std::iter::once(Kind::Thumb).chain(bird) {
+            if let Some(old) = c.lru.pop(&(generation, idx, kind)) {
+                c.bytes = c.bytes.saturating_sub(old.len());
+            }
         }
+    }
+
+    /// Bird positions for the open folder, aligned with its items; ignored for an older one.
+    pub fn set_birds(&self, generation: u64, birds: Vec<Option<BirdHint>>) {
+        if self.is_current(generation) {
+            *self.birds.lock().unwrap() = (generation, birds);
+        }
+    }
+
+    fn bird(&self, generation: u64, idx: u32) -> Option<BirdHint> {
+        let b = self.birds.lock().unwrap();
+        if b.0 == generation { b.1.get(idx as usize).cloned().flatten() } else { None }
+    }
+
+    /// The crop the grid shows for this photo, `[x, y, w, h]` of the shown frame.
+    /// `None`: no bird position, or it does not fit this file.
+    pub fn bird_crop(&self, generation: u64, idx: u32, path: &Path) -> Option<[f64; 4]> {
+        let (bird, head) = locate_bird(&self.bird(generation, idx)?)?;
+        let view = crate::stats::thumbs::read_view(path, self.orientation(generation, idx))?;
+        bird_rect(&bird, head, &view)
     }
 
     pub fn start_workers(self: &Arc<Self>) -> usize {
@@ -270,6 +305,7 @@ impl Thumbs {
         Some(match kind {
             Kind::Thumb => k,
             Kind::Strip => k + "\0strip",
+            Kind::Bird(token) => format!("{k}\0bird\0{token:016x}"),
         })
     }
 
@@ -546,8 +582,23 @@ impl Thumbs {
             return jpeg(bytes);
         }
         let t = Instant::now();
+        // A bird crop that falls back to the whole frame is not kept on disk: the reason may pass.
+        let mut keep = true;
         let item = match kind {
             Kind::Thumb => make_item(&path, ori_override),
+            Kind::Bird(token) => {
+                // The results were re-read since: the grid asks again with the new address.
+                let Some(bird) = self.bird(generation, idx).filter(|b| b.token() == token) else {
+                    return status(StatusCode::GONE);
+                };
+                match make_bird(&path, ori_override, &bird) {
+                    Some(bytes) => MakeItem::Jpeg(bytes),
+                    None => {
+                        keep = false;
+                        make_item(&path, ori_override)
+                    }
+                }
+            }
             Kind::Strip => match crate::video::strip(&path) {
                 Some(bytes) => MakeItem::Jpeg(bytes),
                 None => MakeItem::Svg(video_placeholder_svg(&path)),
@@ -562,10 +613,11 @@ impl Thumbs {
                     s.gen_ms_total += ms;
                 }
                 self.insert(key, bytes.clone());
-                if let Some(disk) = self.disk_for(generation)
+                if keep
+                    && let Some(disk) = self.disk_for(generation)
                     && let Some(k) = self.disk_key(key, ori_override)
                 {
-                    // Strips are extra files, not folder items: kept out of the tree's counts.
+                    // Strips and bird crops are extra files, not folder items: kept out of the tree's counts.
                     let folder = (kind == Kind::Thumb).then(|| path.parent().map(|d| d.to_string_lossy().into_owned())).flatten();
                     disk.put_grouped(&k, folder.as_deref(), &bytes);
                 }
@@ -665,6 +717,45 @@ pub(crate) fn make_sized(path: &Path, long_edge: u32, orientation_override: Opti
     Some(th.jpeg)
 }
 
+/// Where the bird (and its head) is, reading the old red-box picture when that is all there is.
+fn locate_bird(hint: &BirdHint) -> Option<(crate::stats::bbox::BirdBox, Option<crate::stats::bbox::Head>)> {
+    match hint {
+        BirdHint::Box { bird, head } => Some((*bird, *head)),
+        BirdHint::Debug(p) => {
+            if std::fs::metadata(p).ok()?.len() > MAX_DEBUG_BYTES {
+                return None;
+            }
+            Some((crate::stats::bbox::detect_red_box(&std::fs::read(p).ok()?)?, None))
+        }
+    }
+}
+
+/// 网格与快速导出共用的保头裁剪矩形（归一化，按显示方向）。
+/// The head-keeping crop, normalized to the shown frame: the one rule behind the grid and
+/// Quick Export. `None`: the box was found on a picture of another shape (it would land elsewhere).
+fn bird_rect(
+    bird: &crate::stats::bbox::BirdBox,
+    head: Option<crate::stats::bbox::Head>,
+    v: &crate::stats::thumbs::View,
+) -> Option<[f64; 4]> {
+    use crate::stats::bbox;
+    if let Some((fw, fh)) = bird.frame {
+        let shape = |w: u32, h: u32| f64::from(w.max(h)) / f64::from(w.min(h).max(1));
+        if (shape(fw, fh) - shape(v.stored.0, v.stored.1)).abs() > 0.03 {
+            return None;
+        }
+    }
+    let rect = bbox::to_shown(bird.rect, bird.frame, v.stored, v.file, v.shown);
+    let head = head.map(|h| h.to_shown(bird.frame, v.stored, v.file, v.shown));
+    Some(bbox::head_frame(rect, head, v.aspect))
+}
+
+/// The photo cropped around its bird, head kept (`bbox::head_frame`). `None`: no usable box.
+fn make_bird(path: &Path, orientation_override: Option<u16>, hint: &BirdHint) -> Option<Vec<u8>> {
+    let (bird, head) = locate_bird(hint)?;
+    crate::stats::thumbs::crop_preview(path, LONG_EDGE, QUALITY, orientation_override, |v| bird_rect(&bird, head, v))
+}
+
 /// Picks the next thumbnail job: strictly on-screen cells (lowest index first,
 /// so the visible viewport fills top-left to bottom-right) ahead of off-screen
 /// overscan rows (LIFO, so the most recently scrolled area is warmed first).
@@ -704,7 +795,7 @@ fn pop_video<T>(jobs: &mut Vec<T>, is_strip: impl Fn(&T) -> bool) -> Option<T> {
     }
 }
 
-/// `/<generation>-<index>` → thumbnail key; `/<generation>-<index>-strip` → strip key.
+/// `/<generation>-<index>` → thumbnail key; `…-strip` → strip key; `…-bird-<hex>` → bird crop.
 fn parse_key(path: &str) -> Option<Key> {
     let mut parts = path.trim_start_matches('/').split('-');
     let g = parts.next()?.parse().ok()?;
@@ -712,6 +803,7 @@ fn parse_key(path: &str) -> Option<Key> {
     let kind = match parts.next() {
         None => Kind::Thumb,
         Some("strip") => Kind::Strip,
+        Some("bird") => Kind::Bird(u64::from_str_radix(parts.next()?, 16).ok()?),
         Some(_) => return None,
     };
     parts.next().is_none().then_some((g, i, kind))
@@ -965,8 +1057,86 @@ mod tests {
         }
     }
 
+    /// The crop is a real JPEG of the photo's shape, differs from the
+    /// whole frame, is cached on disk apart from it, and follows a rotation.
+    #[test]
+    fn bird_crop_is_served_and_cached() {
+        use crate::stats::bbox::{BirdBox, Head};
+        let Some(sample) = sample_nef() else { return };
+        let dir = TempDir::new("birdcrop");
+        // A copy: rotating writes a sidecar next to the photo.
+        let nef = dir.path().join("a.NEF");
+        std::fs::copy(sample, &nef).unwrap();
+        let (t, marks, g) = with_disk(dir.path(), vec![nef.clone()], vec![stamp(&nef)], true);
+        let hint = |x: f64| BirdHint::Box {
+            bird: BirdBox { rect: [x, 0.4, 0.1, 0.1], frame: None },
+            head: Some(Head { at: (x + 0.05, 0.42), beak: None }),
+        };
+        let kind = Kind::Bird(hint(0.4).token());
+        assert_eq!(t.run((g, 0, kind)).status(), StatusCode::GONE, "no positions yet");
+        t.set_birds(g + 1, vec![Some(hint(0.4))]);
+        assert_eq!(t.run((g, 0, kind)).status(), StatusCode::GONE, "another folder's positions");
+        t.set_birds(g, vec![Some(hint(0.4))]);
+
+        let whole = t.run((g, 0, Kind::Thumb));
+        let crop = t.run((g, 0, kind));
+        assert_eq!(content_type(&crop), "image/jpeg");
+        assert_ne!(whole.body(), crop.body());
+        let size = |b: &[u8]| turbojpeg::read_header(b).map(|h| (h.width, h.height)).unwrap();
+        let ((ww, wh), (cw, ch)) = (size(whole.body()), size(crop.body()));
+        assert_eq!(cw.max(ch), LONG_EDGE as usize);
+        assert!((ww as f64 / wh as f64 - cw as f64 / ch as f64).abs() < 0.02, "same shape");
+        assert_eq!(t.stats().generated, 2);
+        assert!(matches!(t.disk_lookup((g, 0, kind)), DiskOutcome::Hit(_)));
+
+        let path = nef.clone();
+        let unturned = t.bird_crop(g, 0, &path).expect("crop rect");
+
+        // Turned by the user: the old crop is dropped and the new one is portrait.
+        marks.set_folder(g, vec![nef], vec![None]);
+        marks.rotate(g, 0, 1).unwrap();
+        t.invalidate(g, 0);
+        let (w, h) = size(t.run((g, 0, kind)).body());
+        assert_eq!((w > h), (ch > cw), "turned");
+        // Quick Export asks for the same crop, in the turned frame.
+        let r = t.bird_crop(g, 0, &path).expect("crop rect");
+        assert!(r.iter().all(|v| (0.0..=1.0).contains(v)) && r[0] + r[2] <= 1.0001 && r[1] + r[3] <= 1.0001);
+        assert_ne!(r, unturned);
+        assert_eq!(t.bird_crop(g + 1, 0, &path), None, "another folder");
+
+        // Re-culled: a new address with a new picture.
+        t.set_birds(g, vec![Some(hint(0.2))]);
+        let fresh = t.run((g, 0, Kind::Bird(hint(0.2).token())));
+        assert_eq!(fresh.status(), StatusCode::OK);
+        assert_ne!(fresh.body(), crop.body());
+    }
+
+    /// No usable box: the whole frame, and nothing kept on disk under the crop's key.
+    #[test]
+    fn bird_crop_falls_back_to_whole_frame() {
+        use crate::stats::bbox::BirdBox;
+        let Some(nef) = sample_nef() else { return };
+        let dir = TempDir::new("birdcrop-fallback");
+        let (t, _marks, g) = with_disk(dir.path(), vec![nef.clone()], vec![stamp(&nef)], true);
+        let whole = t.run((g, 0, Kind::Thumb)).into_body();
+        for hint in [
+            BirdHint::Debug(dir.path().join("missing.jpg")),
+            BirdHint::Box { bird: BirdBox { rect: [0.4, 0.4, 0.1, 0.1], frame: Some((1000, 1000)) }, head: None },
+        ] {
+            let key = (g, 0, Kind::Bird(hint.token()));
+            t.set_birds(g, vec![Some(hint)]);
+            assert_eq!(t.run(key).body(), &whole);
+            assert_eq!(t.bird_crop(g, 0, &nef), None);
+            assert!(t.disk_key(key, None).and_then(|k| t.disk_for(g)?.get(&k)).is_none());
+        }
+    }
+
     #[test]
     fn keys() {
+        assert_eq!(parse_key("/3-17-bird-00000000000000ff"), Some((3, 17, Kind::Bird(255))));
+        assert_eq!(parse_key("/3-17-bird"), None);
+        assert_eq!(parse_key("/3-17-bird-xyz"), None);
+        assert_eq!(parse_key("/3-17-bird-1-2"), None);
         assert_eq!(parse_key("/3-17"), Some((3, 17, Kind::Thumb)));
         assert_eq!(parse_key("3-17"), Some((3, 17, Kind::Thumb)));
         assert_eq!(parse_key("/3-17-strip"), Some((3, 17, Kind::Strip)));

@@ -291,6 +291,7 @@ pub struct ReidOutcome {
 
 pub const CAP_SET_SPECIES: &str = "set-species";
 pub const CAP_MERGE_SPECIES: &str = "merge-species";
+pub const CAP_MARK_NO_BIRD: &str = "mark-no-bird";
 pub const CAP_REIDENTIFY: &str = "reidentify";
 pub const CAP_FORGET_MISSING: &str = "forget-missing";
 pub const CAP_RENAME_PHOTOS: &str = "rename-photos";
@@ -492,6 +493,13 @@ pub fn set_species(
         args.push("--latin".into());
         args.push(species.latin.clone().into());
         args
+    })
+}
+
+/// Marks `paths` as not a bird: species cleared, no-bird rating, moved (bursts are not affected).
+pub fn mark_no_bird(state: &WritebackState, cfg: &SuperPickyConfig, paths: &[PathBuf]) -> WritebackOutcome {
+    run_writeback(state, cfg, CAP_MARK_NO_BIRD, paths, |root, files| {
+        with_files(vec!["mark-no-bird".into(), root.as_os_str().to_os_string()], files)
     })
 }
 
@@ -926,7 +934,7 @@ mod tests {
         fs::write(
             &script,
             format!(
-                "#!/bin/sh\nif [ \"$1\" = version ]; then echo '{{\"version\":\"4.7\",\"api\":1,\"capabilities\":[\"set-species\",\"merge-species\"]}}'; exit 0; fi\n\
+                "#!/bin/sh\nif [ \"$1\" = version ]; then echo '{{\"version\":\"4.7\",\"api\":1,\"capabilities\":[\"set-species\",\"merge-species\",\"mark-no-bird\"]}}'; exit 0; fi\n\
                  printf '%s\\n' \"$@\" >> '{}'\n\
                  echo '{{\"event\":\"result\",\"file\":\"x\",\"ok\":true,\"moved\":true,\"path\":\"/n/x.NEF\"}}'\n\
                  echo '{{\"event\":\"done\",\"status\":\"ok\"}}'\n",
@@ -956,10 +964,12 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(merge_species(&state, &cfg, &file, &from, &to).status, "ok");
+        assert_eq!(mark_no_bird(&state, &cfg, std::slice::from_ref(&file)).status, "ok");
         let logged = fs::read_to_string(&args_log).unwrap();
         let lines: Vec<&str> = logged.lines().collect();
         let root_s = root.to_string_lossy().into_owned();
         let file_s = file.to_string_lossy().into_owned();
+        assert_eq!(&lines[lines.len() - 4..], &["mark-no-bird", &root_s, &file_s, "--jsonl"]);
         assert_eq!(
             &lines[..10],
             &[
@@ -976,7 +986,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            &lines[10..],
+            &lines[10..lines.len() - 4],
             &[
                 "merge-species",
                 &root_s,

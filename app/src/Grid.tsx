@@ -52,6 +52,8 @@ interface GridProps {
   marksVersion: number;
   /** Optional SuperPicky records aligned to `entries`. */
   spRecords?: (SuperPickyRecord | null)[] | null;
+  /** Show culled photos cropped around the bird (Labs). */
+  birdCrop?: boolean;
   /** Optional Q-ReAlign aesthetics records aligned to `entries`. */
   aestheticsRecords?: (AestheticsRecord | null)[] | null;
   /** Optional burst-stack tile metadata aligned 1:1 with `items`. */
@@ -205,6 +207,7 @@ export function Grid(props: GridProps) {
               checked={selection.size > 1 && selection.has(idx)}
               imgVer={imageVersion(generation, idx)}
               sp={props.spRecords?.[idx] ?? null}
+              birdCrop={(props.birdCrop && props.spRecords?.[idx]?.birdCrop) || null}
               ae={props.aestheticsRecords?.[idx] ?? null}
               stackTile={props.stackTiles?.[p] ?? null}
               onToggleStack={props.onToggleStack}
@@ -238,6 +241,8 @@ interface ThumbProps {
   checked: boolean;
   imgVer: number;
   sp: SuperPickyRecord | null;
+  /** Token of the bird crop to show instead of the whole frame. */
+  birdCrop: string | null;
   ae: AestheticsRecord | null;
   stackTile: StackedTile | null;
   onToggleStack?: (stackId: string) => void;
@@ -254,7 +259,17 @@ interface ThumbProps {
  * requests for cells that scrolled away, and a cancel must not stick.
  * Gets the `loaded` class once shown (CSS fades it in).
  */
-export function ThumbImage({ generation, idx, onLoaded }: { generation: number; idx: number; onLoaded?: (idx: number) => void }) {
+export function ThumbImage({
+  generation,
+  idx,
+  birdCrop = null,
+  onLoaded,
+}: {
+  generation: number;
+  idx: number;
+  birdCrop?: string | null;
+  onLoaded?: (idx: number) => void;
+}) {
   const imgRef = useRef<HTMLImageElement>(null);
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState(false);
@@ -268,7 +283,7 @@ export function ThumbImage({ generation, idx, onLoaded }: { generation: number; 
     window.clearTimeout(timer.current);
     const img = imgRef.current;
     setLoaded(Boolean(img && img.complete && img.naturalWidth > 0));
-  }, [generation, idx]);
+  }, [generation, idx, birdCrop]);
   useEffect(() => {
     const flush = () => {
       if (!failed.current) return;
@@ -285,7 +300,7 @@ export function ThumbImage({ generation, idx, onLoaded }: { generation: number; 
   return (
     <img
       ref={imgRef}
-      src={thumbUrl(generation, idx, attempt)}
+      src={thumbUrl(generation, idx, attempt, birdCrop)}
       alt=""
       decoding="async"
       draggable={false}
@@ -386,7 +401,7 @@ export function SelectTick({ small = false }: { small?: boolean }) {
   );
 }
 
-const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, checked, imgVer: _imgVer, sp, ae, stackTile, onToggleStack, inQuick, getDragIndices, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
+const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, checked, imgVer: _imgVer, sp, birdCrop, ae, stackTile, onToggleStack, inQuick, getDragIndices, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
   const { t } = useTranslation();
   const name = entry.rel.slice(entry.rel.lastIndexOf("/") + 1);
   const stem = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : name;
@@ -433,7 +448,7 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
           <VideoSkim generation={generation} idx={idx} onLoaded={onLoaded} />
         ) : (
           <div className="grid-image">
-            <ThumbImage generation={generation} idx={idx} onLoaded={onLoaded} />
+            <ThumbImage generation={generation} idx={idx} birdCrop={birdCrop} onLoaded={onLoaded} />
           </div>
         )}
         {isExpandedStack && (

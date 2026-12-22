@@ -35,13 +35,7 @@ fn find_existing_sidecar(primary: &Path, known: Option<&Path>) -> Option<PathBuf
     {
         return Some(p.to_path_buf());
     }
-    for ext in ["xmp", "XMP"] {
-        let cand = primary.with_extension(ext);
-        if cand.exists() {
-            return Some(cand);
-        }
-    }
-    None
+    crate::scanner::existing_sidecar(primary)
 }
 
 fn read_sidecar_string(sidecar: &Path) -> io::Result<Option<String>> {
@@ -102,7 +96,7 @@ pub fn write_patch_to_disk(
         return Ok(None);
     }
 
-    let sidecar = find_existing_sidecar(path, known_xmp).unwrap_or_else(|| path.with_extension("xmp"));
+    let sidecar = find_existing_sidecar(path, known_xmp).unwrap_or_else(|| crate::scanner::sidecar_path(path));
     let existing = read_sidecar_string(&sidecar)?;
     let merged = apply_editor_patch(existing.as_deref(), patch).map_err(err)?;
     crate::replace::replace_file(&sidecar, merged.as_bytes(), false, |_| Ok(()))?;

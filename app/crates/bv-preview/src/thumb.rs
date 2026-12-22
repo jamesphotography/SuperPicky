@@ -92,14 +92,20 @@ pub fn make_preview_oriented(
     scaled_oriented(jpeg, target, quality, orientation, MAX_PREVIEW_DECODE_BYTES)
 }
 
-/// Decodes, downscales (never upscales), and orients a JPEG into tightly packed RGB pixels.
+/// Decodes, downscales (never upscales), and orients a JPEG into tightly packed sRGB pixels
+/// (converted from the embedded profile, if any).
 /// Pass `target = u32::MAX` to keep the full source resolution.
 pub fn decode_preview_oriented(
     jpeg: &[u8],
     target: u32,
     orientation: u16,
 ) -> Result<(Vec<u8>, u32, u32), ThumbError> {
-    decode_scaled_oriented(jpeg, target, orientation, MAX_PREVIEW_DECODE_BYTES)
+    let (px, w, h) = decode_scaled_oriented(jpeg, target, orientation, MAX_PREVIEW_DECODE_BYTES)?;
+    let px = match crate::color::icc_profile(jpeg) {
+        Some(icc) => crate::color::to_srgb(px, &icc),
+        None => px,
+    };
+    Ok((px, w, h))
 }
 
 /// Encodes tightly packed RGB pixels into a JPEG at `quality` (1–100).
@@ -234,7 +240,7 @@ fn scaled_oriented(
     max_decode_bytes: usize,
 ) -> Result<Thumbnail, ThumbError> {
     let (out_pixels, dw, dh) = decode_scaled_oriented(jpeg, target, orientation, max_decode_bytes)?;
-    let jpeg = encode_rgb_jpeg(&out_pixels, dw, dh, quality)?;
+    let jpeg = crate::color::encode_like(jpeg, out_pixels, dw, dh, quality)?;
     Ok(Thumbnail { jpeg, width: dw, height: dh })
 }
 
@@ -345,10 +351,7 @@ pub fn make_crop_oriented(
         dst.into_vec()
     };
     let (out, ow, oh) = orient(out, dw as usize, dh as usize, orientation);
-    let mut comp = Compressor::new()?;
-    comp.set_quality(quality)?;
-    comp.set_subsamp(Subsamp::Sub2x2)?;
-    let jpeg = comp.compress_to_vec(Image { pixels: out.as_slice(), width: ow, pitch: ow * 3, height: oh, format: PixelFormat::RGB })?;
+    let jpeg = crate::color::encode_like(jpeg, out, ow as u32, oh as u32, quality)?;
     Ok(Thumbnail { jpeg, width: ow as u32, height: oh as u32 })
 }
 

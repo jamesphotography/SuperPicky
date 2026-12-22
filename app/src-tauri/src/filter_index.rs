@@ -46,12 +46,7 @@ fn read_xmp_for_filter(path: &Path, known_xmp: Option<&Path>) -> Option<bv_xmp::
         let sc = known_xmp
             .filter(|p| p.exists())
             .map(Path::to_path_buf)
-            .or_else(|| {
-                ["xmp", "XMP"]
-                    .into_iter()
-                    .map(|e| path.with_extension(e))
-                    .find(|p| p.exists())
-            })?;
+            .or_else(|| crate::scanner::existing_sidecar(path))?;
         if fs::metadata(&sc).ok()?.len() > bv_xmp::MAX_PACKET as u64 {
             return None;
         }

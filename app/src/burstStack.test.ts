@@ -24,6 +24,14 @@ describe("parseTaken subsecond support", () => {
 });
 
 describe("detectBurstStacks", () => {
+  it("leaves finished pictures out: they share a frame's time but are not frames", () => {
+    const entries = ["A.NEF", "B.NEF", "B.tif", "B.png"].map((rel) => ({ rel, kind: "image" }));
+    const taken = entries.map(() => "2026:03:15 08:10:00.000");
+    const visible = [0, 1, 2, 3];
+    expect(detectBurstStacks(visible, entries, taken, () => undefined, { fps: 10, minCount: 3 })).toEqual([]);
+    expect(detectBurstStacks(visible, entries, taken, () => undefined, { fps: 10, minCount: 2 })[0].members).toEqual([0, 1]);
+  });
+
   it("groups a 30fps burst (33-35ms gaps) and separates distinct bursts", () => {
     const entries: BurstEntry[] = [
       { rel: "DSC_0001.NEF", kind: "image" },

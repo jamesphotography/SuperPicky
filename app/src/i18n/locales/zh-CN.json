@@ -66,7 +66,14 @@
     "showHomeTips": "首页显示功能小贴士",
     "labBirdStats": "鸟类统计与生涯图鉴",
     "labBirdStatsDesc": "全盘扫描已选鸟目录，按时间、新鸟种和器材维度统计拍鸟成就（开启后在顶栏、右侧工具栏与「工具」菜单中显示入口）。",
-    "labBirdStatsOpen": "打开统计"
+    "labBirdStatsOpen": "打开统计",
+    "labGridBirdCrop": "网格按鸟裁剪显示",
+    "labGridBirdCropDesc": "在选过鸟的文件夹里，网格缩略图自动裁到鸟的位置，保证鸟头和整只鸟完整。只影响网格显示，不改照片；双击打开仍是完整画面。也可以用网格工具栏的裁剪按钮或 Z 键切换。",
+    "labGridBirdCropSpeed": "开启后，生成缩略图的时间是原来的 4–8 倍，快速滚动时可能要等一下；看过的会缓存。",
+    "autoAdvance": "打星、旗标或色标后自动跳到下一张（单张视图）",
+    "autoRefresh": "文件夹里有新照片时自动刷新",
+    "slideshowSeconds": "幻灯片每张停留",
+    "seconds_other": "{{count}} 秒"
   },
   "empty": {
     "title": "打开一个文件夹开始选片",
@@ -124,7 +131,9 @@
   },
   "grid": {
     "items_other": "{{count}} 项",
-    "paired": "RAW+JPEG 已合并"
+    "paired": "RAW+JPEG 已合并",
+    "birdCropShort": "鸟裁剪",
+    "birdCrop": "按鸟裁剪显示（Z）：只改显示，不改照片"
   },
   "filter": {
     "title": "筛选",
@@ -294,7 +303,10 @@
     "pinch": "捏合",
     "wheel": "滚轮",
     "twoFinger": "双指滑动",
-    "zoomFree": "缩放"
+    "zoomFree": "缩放",
+    "birdCrop": "按鸟裁剪",
+    "slideshow": "幻灯片放映",
+    "secondScreen": "双显示器：在另一台显示器上显示当前照片"
   },
   "recent": {
     "title": "最近打开",
@@ -528,7 +540,8 @@
     "lockedHint": "已人工确认并锁定，重置与重跑选鸟时保留",
     "sectionTitle": "选片结果",
     "focusLabel": "对焦状态",
-    "birdLabel": "画面主体"
+    "birdLabel": "画面主体",
+    "sortRating": "按星级降序"
   },
   "spRun": {
     "gridBtn": "选片",
@@ -1376,7 +1389,10 @@
     "straightenReset": "点击归零 (0°)",
     "revealOutput": "在文件夹中显示",
     "cancelExport": "取消导出",
-    "exportBtn": "导出 {{count}} 张 JPG"
+    "exportBtn": "导出 {{count}} 张 JPG",
+    "birdCrop": "按鸟裁剪",
+    "birdCropHint": "每张都按网格里的保头裁剪导出。手动裁切过的照片用你自己的裁切；没有鸟框的照片导出整图。",
+    "selectFirst": "先选中要导出的照片"
   },
   "dialog": {
     "maximize": "最大化到全窗口",
@@ -1505,7 +1521,10 @@
     "customTagCloud": "常用自定义标签",
     "useCustomTag": "使用自定义标签：「{{name}}」",
     "customTagBadge": "自定义",
-    "removeCustomTag": "移除常用标签 {{name}}"
+    "removeCustomTag": "移除常用标签 {{name}}",
+    "noBird": "这不是鸟",
+    "noBirdConfirm_other": "确认：{{count}} 张都不是鸟",
+    "noBirdNote": "会清掉鸟名，照片降为无鸟（低于 0 星），移到低星文件夹；只改选中的照片，不影响同组连拍。改错了，重新指定一个鸟种即可，星级要自己再打。"
   },
   "settingsWindow": {
     "general": "通用",
@@ -1778,7 +1797,10 @@
     "scPano": "全景接片",
     "scHelp": "打开使用指南与快捷键",
     "reopenOnboarding": "重温新手引导",
-    "website": "访问官网"
+    "website": "访问官网",
+    "scBirdCrop": "网格按鸟裁剪显示（选过鸟的文件夹）",
+    "holdMouse": "按住鼠标",
+    "scMagnifier": "放大镜（适合窗口时）"
   },
   "tips": {
     "fastBrowser": "小贴士：不选鸟也能直接用——点左侧任意风光/航拍目录，享受最快的本地 RAW 看图体验",
@@ -1839,5 +1861,8 @@
     "desc": "在 Lightroom 里选中照片，点「图库 → 增效工具额外信息 → SuperPicky - 识别当前照片」，鸟名会写进标题。使用时 SuperPicky 要开着。",
     "done": "已安装。请重启 Lightroom；如果插件没有启用，到「文件 → 增效工具管理器」里启用。",
     "failed": "插件安装失败：{{error}}"
+  },
+  "folderWatch": {
+    "added_other": "发现 {{count}} 张新照片，已刷新"
   }
 }

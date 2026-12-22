@@ -31,15 +31,15 @@ pub fn sniff(head: &[u8]) -> bool {
     head.len() >= 12 && &head[4..8] == b"ftyp" && &head[8..12] == b"crx "
 }
 
-struct BoxHdr {
-    kind: [u8; 4],
+pub(crate) struct BoxHdr {
+    pub kind: [u8; 4],
     /// Absolute offset of the payload.
-    body: u64,
+    pub body: u64,
     /// Absolute offset one past the end of the box.
-    end: u64,
+    pub end: u64,
 }
 
-fn read_box(src: &Source, pos: u64, parent_end: u64) -> Option<BoxHdr> {
+pub(crate) fn read_box(src: &Source, pos: u64, parent_end: u64) -> Option<BoxHdr> {
     let mut h = [0u8; 16];
     src.read_at(pos, &mut h[..8]).ok()?;
     let size32 = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as u64;

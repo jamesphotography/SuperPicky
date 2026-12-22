@@ -145,6 +145,13 @@ PHOTO_COLUMNS = [
     # read here. NULL when no bird.
     ("bird_bbox", "TEXT", None),
 
+    # 鸟头位置：文本 "x,y"（眼；只看得见喙时为喙）或 "x,y,bx,by"（眼、喙，可判断朝向），与 bird_bbox
+    # 同一画面、归一化 0-1。见 format_bird_head。外壳网格的保头裁剪用它构图；本程序不读。没找到头时为 NULL。
+    # Head position: text "x,y" (the eye, or the beak when only that is visible) or "x,y,bx,by"
+    # (eye and beak, which gives the facing), normalized to the same frame as bird_bbox. See
+    # format_bird_head. The shell's grid crops are framed with it; not read here. NULL when unknown.
+    ("bird_head", "TEXT", None),
+
     # 用户人工确认并锁定的鸟种标记（0=模型自动识别，1=用户确认锁定）：
     # 锁定后的鸟种在常规重置目录和重跑选鸟时都会被保留，除非勾选「同时清除人工确认的鸟种」。
     # User-confirmed species lock flag (0 = auto, 1 = user-confirmed & locked):
@@ -1512,6 +1519,35 @@ def format_bird_bbox(x, y, w, h, width, height):
     if x1 <= x0 or y1 <= y0:
         return None
     return f"{x0:.4f},{y0:.4f},{x1 - x0:.4f},{y1 - y0:.4f},{int(width)},{int(height)}"
+
+
+def format_bird_head(
+    eye: Optional[Tuple[float, float]],
+    beak: Optional[Tuple[float, float]],
+    width: float,
+    height: float,
+) -> Optional[str]:
+    """
+    可见的眼、喙像素坐标 → bird_head 文本；看不见的点传 None。
+    Visible eye / beak pixel points to bird_head text; pass None for a hidden point.
+
+    参数 / Parameters:
+        eye: 眼的像素坐标 / eye point in pixels
+        beak: 喙的像素坐标 / beak point in pixels
+        width, height: 图像像素尺寸 / image size in pixels
+
+    返回 / Returns:
+        Optional[str]: "x,y" 或 "x,y,bx,by"；两点都没有或尺寸无效时为 None /
+                       None when neither point is known or the size is invalid
+    """
+    if not width or not height or width <= 0 or height <= 0:
+        return None
+    points = [p for p in (eye, beak) if p is not None]
+    if not points:
+        return None
+    return ",".join(
+        f"{min(max(v / size, 0.0), 1.0):.4f}" for p in points for v, size in zip(p, (width, height))
+    )
 
 
 def _now_iso() -> str:

@@ -608,7 +608,12 @@ fn run_loop_thread(rx: mpsc::Receiver<Cmd>, ready_tx: mpsc::SyncSender<()>) {
 
                 // Pump RunLoop for up to 40 ms so ImageCaptureCore XPC callbacks run.
                 let until = NSDate::dateWithTimeIntervalSinceNow(0.04);
-                let _ = run_loop.runMode_beforeDate(NSDefaultRunLoopMode, &until);
+                // 没有事件源时 runMode 立刻返回 false，不睡一下就会空转占满一个 CPU 核。
+                // With no input source runMode returns false at once; without a sleep
+                // this loop would spin and keep a whole CPU core busy.
+                if !run_loop.runMode_beforeDate(NSDefaultRunLoopMode, &until) {
+                    std::thread::sleep(Duration::from_millis(40));
+                }
             });
         }
     });

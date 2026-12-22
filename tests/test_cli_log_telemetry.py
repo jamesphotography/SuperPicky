@@ -131,3 +131,14 @@ def test_completion_sound_is_a_public_setting() -> None:
     from core.settings_schema import SECTIONS
 
     assert "completion_sound_enabled" in {f.key for s in SECTIONS for f in s.fields}
+
+
+def test_opt_out_that_cannot_be_saved_is_an_error(telemetry, monkeypatch) -> None:
+    """存不下「关闭」却报成功，下次启动仍会上报 / An unsaved opt-out must not look done."""
+    cfg, _ = telemetry
+    monkeypatch.setattr(cfg, "save", lambda: False)
+    code, events = _run("telemetry", "off", "--jsonl")
+    assert code == 1
+    assert not any(e["event"] == "result" for e in events)
+    assert any(e["event"] == "error" and e["fatal"] for e in events)
+    assert events[-1]["status"] == "failed"

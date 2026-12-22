@@ -72,8 +72,13 @@ export function onlyActive(s: Selection): Selection {
   return s.active === null ? EMPTY : single(s.active);
 }
 
-/** Drops photos the filter hid. Returns `s` itself when nothing changes. */
+/**
+ * Drops photos the filter hid. Returns `s` itself when nothing changes.
+ * 筛选曾经一张不剩、照片又回来时选中第一张：否则没有当前照片，快捷键全都没反应。
+ * With photos in view there is always a current one, or every shortcut would do nothing.
+ */
 export function prune(s: Selection, items: readonly number[]): Selection {
+  if (s.active === null && s.set.size === 0) return items.length ? single(items[0]) : s;
   const visible = new Set(items);
   let gone = false;
   for (const i of s.set) if (!visible.has(i)) gone = true;
@@ -113,6 +118,32 @@ export function targets(s: Selection): number[] {
 
 export function isMulti(s: Selection): boolean {
   return s.set.size > 1;
+}
+
+/** What was selected, by file, to find it again in a new listing of the same folder. */
+export interface KeptSelection {
+  active: string | null;
+  selected: ReadonlySet<string>;
+}
+
+export function keepSelection(s: Selection, entries: readonly { rel: string }[]): KeptSelection {
+  const rel = (i: number) => entries[i]?.rel;
+  return {
+    active: s.active === null ? null : (rel(s.active) ?? null),
+    selected: new Set([...s.set].map(rel).filter((r): r is string => r !== undefined)),
+  };
+}
+
+/** The same photos in the new listing; when the current one is gone, whatever took its place. */
+export function restoreKept(
+  kept: KeptSelection,
+  entries: readonly { rel: string }[],
+  items: readonly number[],
+  pos: number,
+): Selection {
+  const set = new Set(items.filter((i) => kept.selected.has(entries[i].rel)));
+  const active = [...set].find((i) => entries[i].rel === kept.active);
+  return active === undefined ? restorePos(items, pos) : { active, anchor: active, set };
 }
 
 /** Restores selection to `pos` within the (possibly filtered) `items` list after a refresh. */

@@ -64,7 +64,7 @@ pub struct WatermarkStamp {
     pub rgba_base64: String,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CropSpec {
     pub x: f64,
@@ -324,12 +324,7 @@ fn read_source_xmp(path: &Path, known_xmp: Option<&Path>) -> Option<String> {
     let sc = known_xmp
         .filter(|p| p.exists())
         .map(Path::to_path_buf)
-        .or_else(|| {
-            ["xmp", "XMP"]
-                .into_iter()
-                .map(|e| path.with_extension(e))
-                .find(|p| p.exists())
-        })?;
+        .or_else(|| crate::scanner::existing_sidecar(path))?;
     if fs::metadata(&sc).ok()?.len() > bv_xmp::MAX_PACKET as u64 {
         return None;
     }
@@ -387,7 +382,7 @@ struct ExportParams<'a> {
 }
 
 /// Extracts the raw `Exif\0\0...` APP1 payload from a JPEG, if present,
-/// and normalizes IFD0 `Orientation` (tag 0x0112) to `1` since exported pixels are already upright.
+/// rewritten to describe the exported pixels (upright, sRGB).
 fn extract_upright_exif_app1(jpeg: &[u8]) -> Option<Vec<u8>> {
     if jpeg.len() < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 {
         return None;
@@ -423,7 +418,7 @@ fn extract_upright_exif_app1(jpeg: &[u8]) -> Option<Vec<u8>> {
         let payload = &jpeg[i + 2..i + seg_len];
         if marker == 0xE1 && payload.starts_with(b"Exif\0\0") {
             let mut out = payload.to_vec();
-            normalize_exif_orientation_to_1(&mut out);
+            describe_exported_pixels(&mut out);
             return Some(out);
         }
         i += seg_len;
@@ -431,12 +426,19 @@ fn extract_upright_exif_app1(jpeg: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
-/// Resets IFD0 Orientation tag (0x0112) in an `Exif\0\0` payload to `1` (Normal).
-fn normalize_exif_orientation_to_1(exif_payload: &mut [u8]) {
-    let tiff = match exif_payload.get_mut(6..) {
-        Some(t) if t.len() >= 14 => t,
-        _ => return,
-    };
+/// Makes an `Exif\0\0` payload describe the exported pixels: Orientation 1 (already upright),
+/// ColorSpace 1 (sRGB) and, when present, InteroperabilityIndex `R98` (sRGB).
+fn describe_exported_pixels(exif_payload: &mut [u8]) {
+    /// Offsets of the 12-byte entries of the IFD at `at`.
+    fn entries(tiff: &[u8], at: usize, r16: impl Fn(&[u8]) -> u16) -> Vec<(u16, usize)> {
+        let Some(count) = at.checked_add(2).and_then(|end| tiff.get(at..end)).map(&r16) else { return Vec::new() };
+        (0..usize::from(count))
+            .map(|i| at + 2 + i * 12)
+            .take_while(|off| off + 12 <= tiff.len())
+            .map(|off| (r16(&tiff[off..off + 2]), off))
+            .collect()
+    }
+    let Some(tiff) = exif_payload.get_mut(6..).filter(|t| t.len() >= 14) else { return };
     let le = match &tiff[0..2] {
         b"II" => true,
         b"MM" => false,
@@ -444,29 +446,30 @@ fn normalize_exif_orientation_to_1(exif_payload: &mut [u8]) {
     };
     let r16 = |b: &[u8]| if le { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) };
     let r32 = |b: &[u8]| {
-        if le {
-            u32::from_le_bytes([b[0], b[1], b[2], b[3]])
-        } else {
-            u32::from_be_bytes([b[0], b[1], b[2], b[3]])
-        }
+        let b = [b[0], b[1], b[2], b[3]];
+        if le { u32::from_le_bytes(b) as usize } else { u32::from_be_bytes(b) as usize }
     };
-    let ifd0 = r32(&tiff[4..8]) as usize;
-    if ifd0 + 2 > tiff.len() {
-        return;
-    }
-    let count = r16(&tiff[ifd0..ifd0 + 2]) as usize;
-    for idx in 0..count {
-        let off = ifd0 + 2 + idx * 12;
-        if off + 12 > tiff.len() {
-            break;
+    let one = if le { 1u16.to_le_bytes() } else { 1u16.to_be_bytes() };
+    const SHORT: u16 = 3;
+    let mut exif_ifd = None;
+    for (tag, off) in entries(tiff, r32(&tiff[4..8]), r16) {
+        match tag {
+            0x0112 if r16(&tiff[off + 2..off + 4]) == SHORT => tiff[off + 8..off + 10].copy_from_slice(&one),
+            0x8769 => exif_ifd = Some(r32(&tiff[off + 8..off + 12])),
+            _ => {}
         }
-        let tag = r16(&tiff[off..off + 2]);
-        let typ = r16(&tiff[off + 2..off + 4]);
-        if tag == 0x0112 && typ == 3 {
-            let one = if le { 1u16.to_le_bytes() } else { 1u16.to_be_bytes() };
-            tiff[off + 8] = one[0];
-            tiff[off + 9] = one[1];
-            break;
+    }
+    let mut interop_ifd = None;
+    for (tag, off) in exif_ifd.map(|at| entries(tiff, at, r16)).unwrap_or_default() {
+        match tag {
+            0xA001 if r16(&tiff[off + 2..off + 4]) == SHORT => tiff[off + 8..off + 10].copy_from_slice(&one),
+            0xA005 => interop_ifd = Some(r32(&tiff[off + 8..off + 12])),
+            _ => {}
+        }
+    }
+    for (tag, off) in interop_ifd.map(|at| entries(tiff, at, r16)).unwrap_or_default() {
+        if tag == 0x0001 && &tiff[off + 8..off + 11] == b"R03" {
+            tiff[off + 8..off + 11].copy_from_slice(b"R98");
         }
     }
 }
@@ -794,6 +797,30 @@ pub async fn list_system_fonts() -> Vec<String> {
     .unwrap_or_default()
 }
 
+/// 每张照片的保头裁剪（与网格显示的相同），顺序同 `indices`；没有鸟框的为 `null`。
+/// The grid's bird crop for each photo, in the order of `indices`; `None` where there is none.
+#[tauri::command]
+pub async fn quick_export_bird_crops(
+    generation: u64,
+    indices: Vec<u32>,
+    thumbs: State<'_, Arc<Thumbs>>,
+    store: State<'_, Arc<Store>>,
+) -> Result<Vec<Option<CropSpec>>, String> {
+    let (thumbs, store) = (Arc::clone(&thumbs), Arc::clone(&store));
+    tauri::async_runtime::spawn_blocking(move || {
+        let snap = store.entries_snapshot(generation, &indices)?;
+        Ok(snap
+            .iter()
+            .map(|(idx, path, _)| {
+                let [x, y, w, h] = thumbs.bird_crop(generation, *idx as u32, path)?;
+                Some(CropSpec { x, y, w, h, angle_deg: 0.0 })
+            })
+            .collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn quick_export_start(
     req: QuickExportRequest,
@@ -942,6 +969,40 @@ mod tests {
             Some(dir.join("bird.jpg"))
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Adobe RGB photos export as sRGB pixels, and the kept EXIF says so.
+    #[test]
+    fn adobe_rgb_exports_as_srgb() {
+        let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/xmp-test/dxo");
+        let out = std::env::temp_dir().join(format!("bv-export-srgb-{}", std::process::id()));
+        fs::create_dir_all(&out).unwrap();
+        for name in ["_Z9W1453.JPG", "_Z9W1451.NEF"] {
+            let src = samples.join(name);
+            if !src.is_file() {
+                eprintln!("skipped: {} missing", src.display());
+                continue;
+            }
+            let params = ExportParams {
+                out_dir: &out,
+                max_long_edge: 1600,
+                quality: 95,
+                metadata_mode: MetadataMode::KeepAll,
+                conflict_mode: ExportConflictMode::Overwrite,
+                stamp: None,
+            };
+            assert!(export_one(&src, None, None, &params, None, None).unwrap());
+            let done = bv_preview::RawFile::open(&out.join(src.with_extension("jpg").file_name().unwrap())).unwrap();
+            assert!(!done.info().is_adobe_rgb(), "{name}");
+            let jpeg = done.read(done.info().largest().unwrap()).unwrap();
+            assert!(bv_preview::color::icc_profile(&jpeg).is_none(), "{name}");
+            if name.ends_with("JPG") {
+                assert_eq!((done.info().meta.color_space, done.info().meta.interop_adobe), (Some(1), false));
+            }
+        }
+        if std::env::var_os("BV_KEEP_EXPORT").is_none() {
+            let _ = fs::remove_dir_all(&out);
+        }
     }
 
     #[test]

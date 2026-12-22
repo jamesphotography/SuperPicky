@@ -68,6 +68,15 @@ Edition 2024: `gen` is a reserved keyword — use `generation`.
   One exception: panorama stitching may **create** a new `<stem>-Pano.dng|tif` next to the
   reference frame (`-2`, `-3`… on collision); it never modifies or overwrites an existing file.
 - Never decode RAW sensor data when an embedded JPEG is big enough (design §4).
+- 网格保头裁剪（实验室 `labGridBirdCrop`）：`load_superpicky` 把每张的 `BirdHint` 交给 `Thumbs`，网格用 `thumb://…-bird-<token>` 取图；构图规则只在 `stats/bbox.rs` 的 `head_frame`（整只鸟必须完整），不用美学分。改规则要把 `BirdHint::token` 的版本号加一，否则磁盘缓存里还是旧图。头部位置来自引擎的 `report.db.bird_head`，旧结果没有时以鸟居中。
+  快速导出的「按鸟裁剪」用同一矩形（`quick_export_bird_crops` → `Thumbs::bird_crop`），默认跟随网格开关，手动裁剪优先（`src/export/birdCrop.ts`）。
+  Grid bird crops and Quick Export's bird crop: one rule, `head_frame`; hand-made crops win; bump the version in `BirdHint::token` when it changes. No aesthetic scoring.
+- 色彩：Adobe RGB 的内嵌 JPEG 没有 ICC，只在 `RawFile::read` 一处补上（判断在 `PreviewInfo::is_adobe_rgb`）；缩小图沿用 ICC，导出由 `decode_preview_oriented` 转 sRGB。新的出图路径必须经过这两处，不要另写解码。出图结果变了就改 `thumbs.rs` 的 `RENDER_VERSION`，否则磁盘缓存还是旧图。
+  Colour: the missing Adobe RGB profile is added in one place, `RawFile::read`; exports become sRGB in `decode_preview_oriented`. Bump `RENDER_VERSION` when rendering changes.
+- 成品图（tif / png / webp，`bv-preview/still.rs`）从不按文件名与 RAW 配对，边车是 `A.tif.xmp`：边车路径一律用 `scanner::sidecar_path` / `existing_sidecar`，不要自己 `with_extension("xmp")`，否则会写到同名 RAW 的边车里。HEIC / HIF 由系统解码，目前只有 macOS。
+  Finished pictures never pair with a RAW by name; always take sidecar paths from `scanner::sidecar_path`. HEIF is macOS only.
+- `watch.rs` 监控打开的文件夹，前端 `App.tsx` 的 `autoRefresh` 决定何时刷新；`second_screen.rs` + `SecondScreenView.tsx` 是双显示器窗口（同一页面加 `?window=second`）。
+  `watch.rs` reports outside changes to the open folder; `second_screen.rs` is the second-screen window.
 - Images reach the WebView via custom protocols (`thumb://`, `preview://`), never base64 over IPC.
 - Parsers must treat files as untrusted: bound every loop/allocation, never panic on bad input.
 

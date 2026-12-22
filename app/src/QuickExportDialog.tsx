@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
 import {
   ArrowLeftRight,
+  Bird,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -23,6 +24,7 @@ import {
   listSystemFonts,
   onQuickExportProgress,
   previewUrl,
+  quickExportBirdCrops,
   quickExportCancel,
   quickExportStart,
   renameReadTokens,
@@ -68,6 +70,7 @@ import {
   type AspectRatioId,
   type CropSpec,
 } from "./export/cropMath";
+import { cropFor, cropsToExport, dropResets, type Crops } from "./export/birdCrop";
 import { CropOverlay } from "./export/CropOverlay";
 import { isCollectionRoot } from "./collections";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
@@ -105,6 +108,8 @@ export interface QuickExportDialogProps {
   indices: number[];
   entries: Entry[];
   spRecords: (SuperPickyRecord | null)[] | null;
+  /** The grid shows bird crops: start with the same crops here. */
+  birdCropDefault: boolean;
   onClose: () => void;
 }
 
@@ -114,6 +119,7 @@ export function QuickExportDialog({
   indices,
   entries,
   spRecords,
+  birdCropDefault,
   onClose,
 }: QuickExportDialogProps) {
   const { t } = useTranslation();
@@ -123,6 +129,8 @@ export function QuickExportDialog({
 
   const [previewPos, setPreviewPos] = useState(0);
   const [crops, setCrops] = useState<Record<number, CropSpec>>({});
+  const [birdCropOn, setBirdCropOn] = useState(birdCropDefault);
+  const [birdCrops, setBirdCrops] = useState<Crops | null>(null);
   const [cropOpen, setCropOpen] = useState(false);
   const [aspectId, setAspectId] = useState<AspectRatioId>("original");
   const [aspectFlipped, setAspectFlipped] = useState(false);
@@ -183,7 +191,39 @@ export function QuickExportDialog({
   const sampleIdx = photoIndices[safePreviewPos] ?? null;
   const skippedVideos = indices.length - photoIndices.length;
 
-  const currentCrop: CropSpec = (sampleIdx !== null ? crops[sampleIdx] : null) ?? IDENTITY_CROP;
+  const canBirdCrop = useMemo(() => photoIndices.some((i) => spRecords?.[i]?.birdCrop), [photoIndices, spRecords]);
+  const useBirds = canBirdCrop && birdCropOn;
+  // 裁剪框由后端按网格同一规则算出；一次请求，预览和导出共用。
+  // One request, shared by the preview and the export, so neither can use a different crop.
+  const birdRequest = useRef<Promise<Crops> | null>(null);
+  const loadBirds = useCallback((): Promise<Crops> => {
+    birdRequest.current ??= quickExportBirdCrops(generation, photoIndices).then(
+      (list) => Object.fromEntries(list.flatMap((c, i) => (c ? [[photoIndices[i], c] as const] : []))),
+      (e) => {
+        birdRequest.current = null; // allow a retry
+        throw e;
+      },
+    );
+    return birdRequest.current;
+  }, [generation, photoIndices]);
+  useEffect(() => {
+    birdRequest.current = null;
+    setBirdCrops(null);
+  }, [loadBirds]);
+  useEffect(() => {
+    if (!useBirds) return;
+    let alive = true;
+    loadBirds().then(
+      (c) => alive && setBirdCrops(c),
+      (e) => alive && setError(String(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [useBirds, loadBirds]);
+
+  const activeBirds = useBirds ? birdCrops : null;
+  const currentCrop: CropSpec = sampleIdx !== null ? cropFor(sampleIdx, crops, activeBirds) : IDENTITY_CROP;
   const currentCropped = !isIdentityCrop(currentCrop);
   const photoW = sampleInfo?.width ?? sampleNatural.w;
   const photoH = sampleInfo?.height ?? sampleNatural.h;
@@ -208,15 +248,13 @@ export function QuickExportDialog({
 
   const setCurrentCrop = (next: CropSpec) => {
     if (sampleIdx === null) return;
-    setCrops((prev) => {
-      if (isIdentityCrop(next)) {
-        if (!(sampleIdx in prev)) return prev;
-        const copy = { ...prev };
-        delete copy[sampleIdx];
-        return copy;
-      }
-      return { ...prev, [sampleIdx]: next };
-    });
+    // A reset is kept too: it means "this one whole", also while bird crops are on.
+    setCrops((prev) => ({ ...prev, [sampleIdx]: next }));
+  };
+
+  const toggleBirdCrop = () => {
+    if (!birdCropOn) setCrops(dropResets);
+    setBirdCropOn((v) => !v);
   };
 
   const applyAspectPreset = (id: AspectRatioId, flipped: boolean) => {
@@ -424,16 +462,15 @@ export function QuickExportDialog({
         }
       }
 
-      const perItemCrops: Record<number, CropSpec> = {};
-      for (const idx of photoIndices) {
-        const c = crops[idx];
-        if (c && !isIdentityCrop(c)) perItemCrops[idx] = c;
-      }
+      // Waits for the bird crops; if they fail the export stops instead of quietly exporting whole photos.
+      const perItemCrops = cropsToExport(photoIndices, crops, useBirds ? await loadBirds() : null);
 
       const res = await quickExportStart({
         generation,
         indices: photoIndices,
-        outputDir: prefs.useCustomDir && prefs.customDir.trim() ? prefs.customDir.trim() : "",
+        // 写到界面上显示的那个位置；含子文件夹浏览时，留空会落到第一张照片所在的子文件夹。
+        // Exactly the folder shown above: empty would mean the first photo's own subfolder.
+        outputDir: effectiveOutDir === "Export" ? "" : effectiveOutDir,
         maxLongEdge: targetLong,
         quality: prefs.quality,
         metadataMode: prefs.metadataMode,
@@ -1179,6 +1216,24 @@ export function QuickExportDialog({
                       <Crop size={ICON.xs} />
                       <span>{t("quickExport.cropToggle")}</span>
                     </button>
+                    {canBirdCrop && (
+                      <button
+                        type="button"
+                        aria-pressed={birdCropOn}
+                        title={t("quickExport.birdCropHint")}
+                        disabled={running}
+                        onClick={toggleBirdCrop}
+                        className={clsx(
+                          "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors",
+                          birdCropOn
+                            ? "bg-accent text-button-text"
+                            : "border border-border-color bg-bg-secondary text-text-secondary hover:text-text-primary",
+                        )}
+                      >
+                        <Bird size={ICON.xs} />
+                        <span>{t("quickExport.birdCrop")}</span>
+                      </button>
+                    )}
                     {exportPx.w > 0 && (
                       <span className="tabular text-2xs text-text-tertiary">
                         {currentCropped

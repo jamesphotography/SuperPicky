@@ -77,3 +77,15 @@ def test_plugin_is_bundled_with_the_app() -> None:
     conf = json.loads((REPO_ROOT / "app/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
     src = next(k for k, v in conf["bundle"]["resources"].items() if v == "SuperBirdIDPlugin.lrplugin/")
     assert (REPO_ROOT / "app/src-tauri" / src / "Info.lua").resolve().is_file()
+
+
+@pytest.mark.parametrize("bad", ["a\n-execute\n.jpg", "a\r.jpg", "a\0.jpg", 7, ["x.jpg"]])
+def test_paths_that_could_smuggle_exiftool_arguments_are_refused(
+        monkeypatch: pytest.MonkeyPatch, bad: object) -> None:
+    """
+    常驻 exiftool 按行读参数，带换行的路径会变成额外参数；即使文件真存在也拒绝。
+    The resident exiftool reads one argument per line, so a newline in a path adds arguments.
+    """
+    monkeypatch.setattr(api.os.path, "exists", lambda _p: True)
+    body, status = api.recognize({"image_path": bad})
+    assert status == 400 and body["success"] is False

@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import {
   Bird,
   CheckCircle2,
+  Crop,
   Crown,
   Feather,
   Film,
@@ -25,7 +26,7 @@ import type { AestheticsFolder, Opened, SuperPickyFolder } from "../api";
 import { toggleFolderCompleted, useCompletedFolders } from "../completedFolders";
 import { LABELS, type Label } from "../marks";
 import type { MediaFilter } from "../mediaFilter";
-import { useSettings } from "../settings";
+import { updateSettings, useSettings } from "../settings";
 import type { SortOrder } from "../sortOrder";
 import { Popover, Slider, ICON } from "../ui";
 
@@ -33,7 +34,7 @@ export type FlagFilter = "all" | "pick" | "unflagged" | "reject";
 export type SpFocusFilter = "all" | "BEST" | "GOOD" | "BAD";
 export type SpFlyingFilter = "all" | "flying" | "perched";
 export type SpBirdFilter = "all" | "bird" | "nobird";
-export type SpSort = "name" | "sharpness" | "aesthetic" | "rarity" | "beauty";
+export type SpSort = "name" | "rating" | "sharpness" | "aesthetic" | "rarity" | "beauty";
 
 export interface SpFilter {
   species: string | null;
@@ -52,6 +53,10 @@ export const NO_SP_FILTER: SpFilter = {
   bird: "all",
   sort: "name",
 };
+
+/** The folder has culled photos the grid can crop to the bird (toolbar button, Z). */
+export const hasBirdCrops = (sp: SuperPickyFolder | null | undefined): boolean =>
+  Boolean(sp?.records.some((r) => r?.birdCrop));
 
 export function isSpFiltering(s: SpFilter) {
   return s.species !== null || s.pickedOnly || s.flying !== "all" || s.focus !== "all" || s.bird !== "all";
@@ -182,7 +187,7 @@ interface Props {
 export function GridPanel(p: Props) {
   const { t } = useTranslation();
   const { folder, filter, onFilter } = p;
-  const { showToolbarLabels } = useSettings();
+  const { showToolbarLabels, labGridBirdCrop } = useSettings();
   const completedFolders = useCompletedFolders();
   const normRoot = folder.root.replace(/[\\/]+$/, "") || (folder.root.includes("\\") ? "\\" : "/");
   const isCompleted = completedFolders.has(normRoot);
@@ -328,6 +333,15 @@ export function GridPanel(p: Props) {
               activeCls: "bg-select/20 text-select hover:bg-select/30",
               badge: p.metaFilterActive ? String(p.items.length) : undefined,
               onClick: p.onToggleMetaFilter,
+            })}
+          {hasBirdCrops(p.sp) &&
+            actionBtn({
+              icon: <Crop size={ICON.sm} />,
+              label: t("grid.birdCropShort"),
+              title: t("grid.birdCrop"),
+              active: labGridBirdCrop,
+              activeCls: "bg-select/20 text-select hover:bg-select/30",
+              onClick: () => updateSettings({ labGridBirdCrop: !labGridBirdCrop }),
             })}
           {p.burstControl && <BurstStackButton {...p.burstControl} showLabel={showToolbarLabels} />}
           {p.onRunSuperPicky &&
@@ -514,6 +528,7 @@ export function GridPanel(p: Props) {
               title={t("sort.label")}
               className="h-6 rounded bg-bg-primary px-1.5 text-xs text-text-primary outline-none ring-1 ring-border-color focus:ring-accent"
             >
+              <option value="sp:rating">{t("sp.sortRating")}</option>
               <option value="sp:sharpness">{t("sp.sortSharpness")}</option>
               <option value="sp:aesthetic">{t("sp.sortAesthetic")}</option>
               <option value="sp:rarity">{t("sp.sortRarity")}</option>
@@ -686,6 +701,7 @@ export function GridPanel(p: Props) {
           onColumns={p.onColumns}
           marksVersion={p.marksVersion}
           spRecords={p.sp?.records ?? null}
+          birdCrop={labGridBirdCrop}
           aestheticsRecords={p.aesthetics?.records ?? null}
           stackTiles={p.stackTiles}
           onToggleStack={p.onToggleStack}

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-命令行写回命令：set-rating / set-species / merge-species / reidentify / forget-missing /
-rename-photos。
+命令行写回命令：set-rating / set-species / merge-species / mark-no-bird / reidentify /
+forget-missing / rename-photos。
 
 供外部浏览器（SuperPicky 5 起是 Birdsville）把用户在浏览器里做的修改写回
 SuperPicky 的选片结果。实现全部委托 core.photo_edits，与旧结果浏览器同一份
@@ -68,6 +68,9 @@ def add_writeback_commands(subparsers: argparse._SubParsersAction) -> None:
     p_merge.add_argument('--from-cn', default='', help=t('cli.help_wb_from_cn'))
     p_merge.add_argument('--from-en', default='', help=t('cli.help_wb_from_en'))
     _species_target(p_merge)
+
+    p_no_bird = subparsers.add_parser('mark-no-bird', help=t('cli.cmd_mark_no_bird'))
+    _common(p_no_bird)
 
     p_reid = subparsers.add_parser('reidentify', help=t('cli.cmd_reidentify'))
     _common(p_reid)
@@ -383,6 +386,58 @@ def cmd_merge_species(args: argparse.Namespace, *, out: Optional[TextIO] = None)
         rows = photos_of_species(db.get_all_photos(), args.from_cn, args.from_en)
         photos = [resolve_photo_paths(r, args.directory) for r in rows]
         return _run_species_change(args, o, db, photos, [])
+    finally:
+        db.close()
+
+
+def cmd_mark_no_bird(args: argparse.Namespace, *, out: Optional[TextIO] = None) -> int:
+    """
+    mark-no-bird：把 AI 误认成鸟的照片标为「不是鸟」（清鸟种、降到无鸟档、搬目录）。
+
+    逐张处理，不扩散到连拍组；撤销用 set-species 指定一个鸟种。
+
+    参数 / Parameters:
+        args (argparse.Namespace): directory / files / jsonl
+        out (Optional[TextIO]): 真实 stdout / The real stdout.
+
+    返回 / Returns:
+        int: 退出码，全部成功为 0 / Exit code, 0 when all succeeded.
+
+    Mark photos the AI took for birds as "not a bird". Frame by frame, bursts are not
+    affected; set-species undoes it.
+    """
+    from advanced_config import get_advanced_config
+    from core.photo_edits import find_photos, mark_no_bird
+
+    o = _Output(bool(args.jsonl), out)
+    db = _open_db(args.directory)
+    if db is None:
+        return o.fatal(t('cli.wb_no_report_db', directory=args.directory))
+    try:
+        photos, missing = find_photos(db, args.directory, args.files)
+        o.start(args.directory, len(photos))
+        for name in missing:
+            o.warning(t('cli.wb_not_found', name=name), file=name)
+        i18n = get_i18n()
+        cfg = get_advanced_config()
+        moved = failed = 0
+        for photo in photos:
+            try:
+                r = mark_no_bird(args.directory, photo, db, i18n.t, i18n.current_lang,
+                                 cfg.folder_layout,
+                                 bool(getattr(cfg, "birdid_write_keywords", False)))
+            except Exception as e:
+                r = {"file": photo.get("filename"), "moved": False,
+                     "path": photo.get("current_path") or "", "error": f"error:{e}"}
+            ok = r["error"] is None
+            moved += int(r["moved"])
+            failed += int(not ok)
+            o.event({"event": "result", "file": r["file"], "ok": ok, "moved": r["moved"],
+                     "path": r["path"], "error": r["error"]},
+                    f"{r['file']}: " + ("no bird" if ok else str(r["error"])))
+        failed += len(missing)
+        summary = {"total": len(photos), "moved": moved, "failed": failed}
+        return o.done(failed, summary, t('cli.wb_no_bird_done', **summary))
     finally:
         db.close()
 

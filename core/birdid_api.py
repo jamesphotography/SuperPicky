@@ -221,6 +221,12 @@ def recognize(
         image_path = data.get('image_path')
         image_base64 = data.get('image_base64')
 
+        # 常驻 exiftool 按行读参数，路径里的换行会变成额外参数，在用到路径之前就拒绝
+        # The resident exiftool reads one argument per line: a line break in the path would
+        # become extra arguments, so refuse it before the path is used anywhere.
+        if image_path and (not isinstance(image_path, str) or any(c in image_path for c in "\n\r\0")):
+            return {'success': False, 'error': t("server.invalid_request")}, 400
+
         # 日志：显示请求信息
         if image_path:
             print(t("server.log_request_file", file=os.path.basename(image_path)))

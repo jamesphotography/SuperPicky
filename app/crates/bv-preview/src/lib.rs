@@ -14,16 +14,19 @@
 //! # Ok::<(), bv_preview::Error>(())
 //! ```
 
+pub mod color;
 mod cr3;
+mod heif;
 mod jpeg;
 mod raf;
 pub mod raw_decode;
 mod source;
+mod still;
 mod tiff;
 pub mod thumb;
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use source::Source;
 
@@ -45,6 +48,8 @@ pub enum Format {
     Raf,
     /// A plain JPEG file: the file itself is the only "embedded" image.
     Jpeg,
+    /// A finished picture (TIFF, PNG, WebP, HEIF) rendered to JPEG when read.
+    Still,
 }
 
 /// Where in the container an embedded image was found. Diagnostic only.
@@ -130,6 +135,12 @@ pub struct Meta {
     pub flash: Option<u16>,
     /// EXIF ColorSpace (1=sRGB, 65535=Uncalibrated/Adobe RGB).
     pub color_space: Option<u16>,
+    /// EXIF InteroperabilityIndex is `R03`: the DCF option file, i.e. Adobe RGB.
+    pub interop_adobe: bool,
+    /// Nikon maker note ColorSpace (1=sRGB, 2=Adobe RGB). A NEF records it nowhere else.
+    pub nikon_color_space: Option<u16>,
+    /// DNG PreviewColorSpace (2=sRGB, 3=Adobe RGB): what the previews are in, whatever EXIF says.
+    pub dng_preview_space: Option<u16>,
     /// EXIF SubjectDistance (0x9206), in meters as (numerator, denominator).
     pub subject_distance: Option<(u32, u32)>,
     /// EXIF DateTimeOriginal, "YYYY:MM:DD HH:MM:SS".
@@ -154,9 +165,22 @@ pub struct PreviewInfo {
     pub meta: Meta,
     /// Largest first. May be empty: the file has no usable embedded JPEG.
     pub images: Vec<EmbeddedJpeg>,
+    /// The picture's real size, for [`Format::Still`] (its largest rendering can be smaller).
+    pub full_size: Option<(u32, u32)>,
 }
 
 impl PreviewInfo {
+    /// Are the camera's JPEGs in Adobe RGB? They carry no ICC profile, only these hints.
+    pub fn is_adobe_rgb(&self) -> bool {
+        let m = &self.meta;
+        match (m.dng_preview_space, m.color_space) {
+            (Some(space), _) => space == 3,
+            (None, Some(2)) => true,
+            (None, None | Some(0xFFFF)) => m.interop_adobe || m.nikon_color_space == Some(2),
+            _ => false,
+        }
+    }
+
     pub fn largest(&self) -> Option<&EmbeddedJpeg> {
         self.images.first()
     }
@@ -175,22 +199,35 @@ impl PreviewInfo {
 pub struct RawFile {
     src: Source,
     info: PreviewInfo,
+    still: Option<(PathBuf, still::Kind)>,
 }
 
 impl RawFile {
     pub fn open(path: &Path) -> Result<Self> {
         let src = Source::open(path)?;
+        if let Some(kind) = still::sniff(src.head(), path) {
+            let info = still::inspect(&src, path, kind).ok_or(Error::Unsupported)?;
+            return Ok(Self { src, info, still: Some((path.to_path_buf(), kind)) });
+        }
         let info = inspect(&src)?;
-        Ok(Self { src, info })
+        Ok(Self { src, info, still: None })
     }
 
     pub fn info(&self) -> &PreviewInfo {
         &self.info
     }
 
-    /// Reads the bytes of one embedded JPEG.
+    /// Reads the bytes of one embedded JPEG. One in Adobe RGB without a profile gets the
+    /// profile, so everything downstream shows, resizes and exports the right colours.
     pub fn read(&self, img: &EmbeddedJpeg) -> Result<Vec<u8>> {
-        Ok(self.src.read_vec(img.offset, img.length)?)
+        if let Some((path, kind)) = &self.still {
+            return still::render(path, *kind, img, self.info.is_adobe_rgb()).ok_or(Error::Unsupported);
+        }
+        let bytes = self.src.read_vec(img.offset, img.length)?;
+        if self.info.is_adobe_rgb() && color::icc_profile(&bytes).is_none() {
+            return Ok(color::with_icc(bytes, color::adobe_rgb_icc()));
+        }
+        Ok(bytes)
     }
 }
 
@@ -254,5 +291,5 @@ fn inspect(src: &Source) -> Result<PreviewInfo> {
         }
     }
     images.sort_by_key(|i| std::cmp::Reverse(i.pixels()));
-    Ok(PreviewInfo { format, orientation, meta, images })
+    Ok(PreviewInfo { format, orientation, meta, images, full_size: None })
 }

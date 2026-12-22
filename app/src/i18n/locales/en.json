@@ -67,7 +67,15 @@
     "showHomeTips": "Show feature tips strip on Home",
     "labBirdStats": "Bird Stats & Lifers Dashboard",
     "labBirdStatsDesc": "Scan culled folders for yearly totals, lifers, and gear statistics (enables entries in the titlebar, right tools panel, and Tools menu).",
-    "labBirdStatsOpen": "Open Stats"
+    "labBirdStatsOpen": "Open Stats",
+    "labGridBirdCrop": "Crop grid thumbnails to the bird",
+    "labGridBirdCropDesc": "In culled folders, grid thumbnails zoom in on the bird, always keeping its head and whole body. Display only: photos are not changed, and a double-click still opens the full frame. You can also switch it with the crop button in the grid toolbar or the Z key.",
+    "labGridBirdCropSpeed": "Thumbnails take 4–8 times as long to generate, so fast scrolling may have to wait; ones already shown are cached.",
+    "autoAdvance": "Go to the next photo after a star, flag or color (single view)",
+    "autoRefresh": "Refresh when new photos appear in the folder",
+    "slideshowSeconds": "Slideshow time per photo",
+    "seconds_other": "{{count}} s",
+    "seconds_one": "{{count}} s"
   },
   "empty": {
     "title": "Open a folder to start culling",
@@ -126,7 +134,9 @@
   "grid": {
     "items_one": "{{count}} item",
     "items_other": "{{count}} items",
-    "paired": "RAW+JPEG paired"
+    "paired": "RAW+JPEG paired",
+    "birdCropShort": "Bird crop",
+    "birdCrop": "Crop to the bird (Z): display only, photos are not changed"
   },
   "filter": {
     "title": "Filter",
@@ -303,7 +313,10 @@
     "pinch": "Pinch",
     "wheel": "Wheel",
     "twoFinger": "Two-finger swipe",
-    "zoomFree": "Zoom"
+    "zoomFree": "Zoom",
+    "birdCrop": "Crop to bird",
+    "slideshow": "Slideshow",
+    "secondScreen": "Dual monitors: show photo on the other monitor"
   },
   "recent": {
     "title": "Recent folders",
@@ -547,7 +560,8 @@
     "lockedHint": "User-confirmed & locked; kept on reset and re-cull",
     "sectionTitle": "Culling",
     "focusLabel": "Focus",
-    "birdLabel": "Subject"
+    "birdLabel": "Subject",
+    "sortRating": "Stars ↓"
   },
   "spRun": {
     "gridBtn": "Cull",
@@ -1413,7 +1427,10 @@
     "straightenReset": "Click to reset (0°)",
     "revealOutput": "Reveal folder",
     "cancelExport": "Cancel export",
-    "exportBtn": "Export {{count}} JPG(s)"
+    "exportBtn": "Export {{count}} JPG(s)",
+    "birdCrop": "Crop to bird",
+    "birdCropHint": "Export every photo with the grid's bird crop. Photos you cropped by hand keep your crop; photos without a bird position are exported whole.",
+    "selectFirst": "Select the photos to export first"
   },
   "dialog": {
     "maximize": "Expand to full window",
@@ -1545,7 +1562,11 @@
     "customTagCloud": "Frequent Custom Tags",
     "useCustomTag": "Use custom tag: \"{{name}}\"",
     "customTagBadge": "Custom",
-    "removeCustomTag": "Remove tag {{name}}"
+    "removeCustomTag": "Remove tag {{name}}",
+    "noBird": "Not a bird",
+    "noBirdConfirm_one": "Confirm: {{count}} photo is not a bird",
+    "noBirdConfirm_other": "Confirm: {{count}} photos are not birds",
+    "noBirdNote": "Clears the species, drops the photos to the no-bird level (below 0★) and moves them to the low-rating folder. Only the selected photos change, not the rest of a burst. To undo, set a species again, then rate the photo."
   },
   "settingsWindow": {
     "general": "General",
@@ -1818,7 +1839,10 @@
     "scPano": "Panorama stitch",
     "scHelp": "Open Guide & Shortcuts",
     "reopenOnboarding": "Welcome Guide",
-    "website": "Visit Website"
+    "website": "Visit Website",
+    "scBirdCrop": "Crop grid thumbnails to the bird (culled folders)",
+    "holdMouse": "Hold mouse",
+    "scMagnifier": "Magnifier (when fitted)"
   },
   "tips": {
     "fastBrowser": "Tip: Not culling birds? Click any landscape or aerial folder on the left for instant RAW browsing.",
@@ -1879,5 +1903,9 @@
     "desc": "Select photos in Lightroom, then choose Library → Plug-in Extras → SuperPicky - Identify Current Photo. The bird's name goes into the title. SuperPicky must be open.",
     "done": "Installed. Restart Lightroom; if the plug-in is off, enable it under File → Plug-in Manager.",
     "failed": "Could not install the plug-in: {{error}}"
+  },
+  "folderWatch": {
+    "added_one": "{{count}} new photo found, folder refreshed",
+    "added_other": "{{count}} new photos found, folder refreshed"
   }
 }

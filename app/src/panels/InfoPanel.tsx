@@ -230,7 +230,9 @@ export function InfoPanel({
   const colorSpaceText =
     info?.colorSpace === 1
       ? "sRGB"
-      : info?.colorSpace === 65535
+      : info?.colorSpace === 2
+        ? "Adobe RGB"
+        : info?.colorSpace === 65535
         ? t("info.colorUncalibrated")
         : null;
   const extraRows: [string, string][] = [];

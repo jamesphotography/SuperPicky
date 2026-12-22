@@ -32,7 +32,7 @@ from datetime import datetime
 # 现有模块
 from tools.find_bird_util import raw_to_jpeg
 from ai_model import load_yolo_model, detect_and_draw_birds, read_image_bgr
-from tools.report_db import ReportDB
+from tools.report_db import ReportDB, format_bird_head
 from tools.exiftool_manager import get_exiftool_manager
 from tools.file_utils import ensure_hidden_directory, clear_readonly_attribute
 from tools.resume_state import ResumeStateManager
@@ -2658,6 +2658,7 @@ class PhotoProcessor:
             # V3.9: 头部区域信息（用于对焦验证）
             head_center_orig = None
             head_radius_val = None
+            bird_head = None  # 鸟头位置文本，见 report_db.format_bird_head / head position text
 
             # V3.9.4: 原图尺寸和裁剪偏移（用于对焦点坐标转换）
             # 这些变量必须在循环开始时初始化，确保后续代码可用
@@ -2785,6 +2786,14 @@ class PhotoProcessor:
                                 else:
                                     eye_px = None
 
+                                # 头部位置写进 report.db，外壳的保头裁剪用 / head position for the shell's crops
+                                bird_head = format_bird_head(
+                                    None if eye_px is None else (eye_px[0] + x_orig, eye_px[1] + y_orig),
+                                    (kp_result.beak[0] * cw + x_orig, kp_result.beak[1] * ch + y_orig)
+                                    if has_visible_beak else None,
+                                    w_orig, h_orig,
+                                )
+
                                 if eye_px is not None:
                                     # 转换到原图坐标
                                     head_center_orig = (eye_px[0] + x_orig, eye_px[1] + y_orig)
@@ -2869,6 +2878,7 @@ class PhotoProcessor:
                 'beak_vis': beak_vis,
                 'head_center_orig': head_center_orig,
                 'head_radius_val': head_radius_val,
+                'bird_head': bird_head,
                 'w_orig': w_orig,
                 'h_orig': h_orig,
                 'x_orig': x_orig,
@@ -4273,6 +4283,7 @@ class PhotoProcessor:
                         prefetched_exif,  # V2: EXIF 元数据
                         caption,  # V4.1: 评分说明
                         path_update_data,  # 合并路径字段，减少一次 DB update
+                        bird_head=yolo_item.get('bird_head'),
                     )
                     add_photo_stage('csv_update', (time.time() - csv_update_start) * 1000)
                 
@@ -5284,6 +5295,7 @@ class PhotoProcessor:
             exif_data: dict = None,  # V2: EXIF 元数据
             caption: str = None,  # V4.1: 评分说明
             extra_data: Optional[Dict] = None,
+            bird_head: Optional[str] = None,  # 鸟头位置 / head position (format_bird_head)
     ):
         """更新报告数据库中的关键点数据和评分（SQLite 版本）"""
         if self.report_db is None:
@@ -5303,6 +5315,7 @@ class PhotoProcessor:
             'focus_y': focus_y,
             'adj_sharpness': adj_sharpness,
             'adj_topiq': adj_topiq,
+            'bird_head': bird_head,
         }
 
         # V2: 合并 EXIF 元数据（先合并，再覆盖 caption，避免 exif_data 里的空值覆盖评分说明）

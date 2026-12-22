@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "second-screen",
+  "description": "The second screen only shows a photo and exchanges events with the main window",
+  "windows": [
+    "second"
+  ],
+  "permissions": [
+    "core:event:default"
+  ]
+}
