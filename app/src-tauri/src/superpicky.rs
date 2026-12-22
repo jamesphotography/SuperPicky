@@ -51,6 +51,9 @@ pub struct SuperPickyRecord {
     /// What the token stands for; stays in the back end.
     #[serde(skip)]
     pub bird: Option<BirdHint>,
+    /// Where SuperPicky last knew the photo, relative to the culled folder. Untrusted.
+    #[serde(skip)]
+    current_path: Option<String>,
 }
 
 /// Where the bird is, for the grid's crops.
@@ -137,6 +140,7 @@ const WANTED_COLS: &[&str] = &[
     "bird_bbox",
     "bird_head",
     "yolo_debug_path",
+    "current_path",
 ];
 
 /// SuperPicky's debug image of a photo: the stored path if it stays inside `dir`, else the
@@ -219,6 +223,7 @@ fn read_table(conn: &Connection, dir: &Path) -> Option<HashMap<String, SuperPick
                 batch: 0,
                 bird_crop: bird.as_ref().map(|b| format!("{:016x}", b.token())),
                 bird,
+                current_path: get_opt_str(r, 27),
             };
             Ok((filename, rec))
         })
@@ -241,6 +246,23 @@ fn load_from_db(db_path: &Path) -> Option<HashMap<String, SuperPickyRecord>> {
         Err(_) => Snapshot::immutable(db_path).ok()?,
     };
     read_table(&snap.conn, db_path.parent()?.parent()?)
+}
+
+/// 从照片导出的 JPEG 与原图同名但可能裁剪过，原图的鸟框套上去会错位。库里记的文件还在
+/// 别的文件夹里、这张又不是 RAW 时，就当它是导出的副本；相机直出的同名 JPEG 与 RAW 在一起，
+/// 不受影响。
+///
+/// A JPEG exported from a photo shares its name but may be cropped, so the photo's box would
+/// land elsewhere. A non-RAW whose recorded photo still sits in another folder is taken for
+/// such a copy; the camera's own JPEG lies next to its RAW and keeps the box.
+fn is_exported_copy(rec: &SuperPickyRecord, culled: &Path, dir: &Path, rel: &str) -> bool {
+    const RENDERED: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff", "webp", "heic", "heif", "avif"];
+    let ext = Path::new(rel).extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
+    let Some(at) = rec.current_path.as_deref().filter(|_| ext.is_some_and(|e| RENDERED.contains(&&*e))) else {
+        return false;
+    };
+    let at = culled.join(at.replace('\\', "/"));
+    at.parent() != Some(dir) && at.is_file()
 }
 
 pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<SuperPickyFolder> {
@@ -285,6 +307,11 @@ pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<SuperPickyFolder>
             let table = table.as_ref().filter(|_| !crate::scanner::is_finished_path(Path::new(rel)));
             table.and_then(|m| m.get(&stem_key(rel)).cloned()).map(|mut r| {
                 r.batch = batch;
+                let culled = db_path.parent().and_then(Path::parent);
+                if r.bird.is_some() && culled.is_some_and(|c| is_exported_copy(&r, c, &dir, rel)) {
+                    r.bird = None;
+                    r.bird_crop = None;
+                }
                 r
             })
         } else {
@@ -414,6 +441,38 @@ mod tests {
         assert_eq!(r[0].bird_crop, load()[0].bird_crop, "same contents, same address");
         assert_ne!(r[0].bird_crop, r[1].bird_crop, "the head moved");
         assert!(!serde_json::to_string(&r[2]).unwrap().contains("yolo_debug"), "paths stay in the back end");
+    }
+
+    /// A JPEG exported from a photo has its name, but may be cropped: the photo's box would
+    /// land elsewhere. The camera's own JPEG next to the RAW keeps it.
+    #[test]
+    fn an_exported_jpeg_does_not_take_the_photos_box() {
+        let dir = crate::stats::testutil::TempDir::new("sp-export");
+        let sp = dir.path().join(".superpicky");
+        fs::create_dir_all(&sp).unwrap();
+        fs::create_dir_all(dir.path().join("3star")).unwrap();
+        fs::write(dir.path().join("3star/A.NEF"), b"raw").unwrap();
+        let conn = Connection::open(sp.join("report.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE photos (filename TEXT NOT NULL UNIQUE, has_bird INTEGER, bird_bbox TEXT, current_path TEXT);
+             INSERT INTO photos VALUES ('A', 1, '0.1,0.2,0.3,0.4,1024,682', '3star/A.NEF'),
+                                       ('B', 1, '0.1,0.2,0.3,0.4,1024,682', 'gone/B.NEF');",
+        )
+        .unwrap();
+        drop(conn);
+        let rels: Vec<String> = ["3star/A.NEF", "3star/A.jpg", "Export/A.jpg", "backup/A.NEF", "moved/B.jpg"].map(String::from).into();
+        let has: Vec<bool> = load_for_folder(dir.path(), &rels)
+            .unwrap()
+            .records
+            .into_iter()
+            .map(|r| {
+                let r = r.unwrap();
+                assert_eq!(r.bird.is_some(), r.bird_crop.is_some());
+                r.bird.is_some()
+            })
+            .collect();
+        // B: the recorded file is gone, so the JPEG was most likely moved by the user: keep.
+        assert_eq!(has, [true, true, false, true, true]);
     }
 
     /// report.db may come from someone else: its paths must stay inside the culled folder.

@@ -98,7 +98,7 @@ def _events(buf: io.StringIO):
 
 def _args(**kw):
     """拼命令参数 / Build a Namespace."""
-    base = dict(jsonl=True, cn="", en="", latin="", files=[], top=5)
+    base = dict(jsonl=True, cn="", en="", latin="", files=[], top=5, pick=0)
     base.update(kw)
     return argparse.Namespace(**base)
 
@@ -139,6 +139,38 @@ def test_set_rating_moves_then_writes_at_new_path(tmp_path, writer):
     assert events[1]["path"] == str(tmp_path / new_rel)
     assert events[2]["status"] == "ok"
     assert events[2]["summary"] == {"total": 1, "changed": 1, "moved": 1, "failed": 0}
+
+
+@pytest.mark.parametrize("pick", [-1, 0, 1])
+def test_set_rating_writes_the_given_flag_and_still_voids_the_old_pick(tmp_path, writer, pick):
+    """
+    外壳打星后马上又按了 P / X：`--pick` 给出照片此刻的旗标，元数据写它而不是固定写 0；
+    选片时的「精选」照样作废（用户规则：手动改星级 = 旧旗标作废）。
+
+    P / X pressed right after a star: `--pick` carries the photo's flag of the moment and is
+    what the metadata gets; the culling pick in report.db is voided all the same.
+    """
+    from tools.cli_writeback import cmd_set_rating
+    from tools.report_db import ReportDB
+    _make_batch(tmp_path, [("IMG_1", 3, "家燕", "Barn Swallow", None)])
+    db = ReportDB(str(tmp_path))
+    db.update_photo("IMG_1", {"picked": 1})
+    db.close()
+
+    args = _args(directory=str(tmp_path), files=["IMG_1"], rating=4, pick=pick)
+    assert cmd_set_rating(args, out=io.StringIO()) == 0
+    assert writer.picks == [pick]
+    assert _rows(tmp_path)["IMG_1"]["picked"] == 0
+
+
+def test_set_rating_parser_takes_a_flag() -> None:
+    """`--pick=-1` 能解析，默认 0 / `--pick=-1` parses; the default is 0."""
+    from tools.cli_writeback import add_writeback_commands
+    parser = argparse.ArgumentParser()
+    add_writeback_commands(parser.add_subparsers())
+    base = ["set-rating", "/photos", "a.NEF", "--rating", "4"]
+    assert parser.parse_args(base).pick == 0
+    assert parser.parse_args([*base, "--pick=-1"]).pick == -1
 
 
 def test_set_rating_unchanged_is_a_noop(tmp_path, writer):
@@ -343,7 +375,7 @@ def test_main_dispatch_keeps_stdout_pure_jsonl(tmp_path):
     )
     caps = json.loads(version.stdout.strip().splitlines()[-1])["capabilities"]
     assert {"set-rating", "set-species", "merge-species", "reidentify",
-            "forget-missing"} <= set(caps)
+            "forget-missing", "set-rating-pick"} <= set(caps)
 
 
 def test_set_species_on_a_burst_reports_every_new_path(tmp_path, writer):

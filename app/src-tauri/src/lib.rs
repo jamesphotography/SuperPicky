@@ -2244,14 +2244,16 @@ async fn superpicky_set_rating(
     rating: u8,
     config: Option<superpicky_run::SuperPickyConfig>,
     state: State<'_, Arc<superpicky_writeback::WritebackState>>,
+    store: State<'_, Arc<marks::Store>>,
 ) -> Result<superpicky_writeback::WritebackOutcome, String> {
     if rating > 5 {
         return Err(format!("rating must be 0-5, got {rating}"));
     }
     let cfg = superpicky_run::resolve_config(config);
+    let store = Arc::clone(&store);
     let state = Arc::clone(&state);
     let paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
-    tauri::async_runtime::spawn_blocking(move || superpicky_writeback::set_rating(&state, &cfg, &paths, rating))
+    tauri::async_runtime::spawn_blocking(move || superpicky_writeback::set_rating(&state, &cfg, &paths, rating, &store))
         .await
         .map_err(|e| e.to_string())
 }

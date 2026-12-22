@@ -493,6 +493,16 @@ fn to_mark(m: &Marks) -> Mark {
     }
 }
 
+/// The flag a photo carries on disk, as SuperPicky takes it: 1 pick, -1 reject, 0 none.
+pub fn flag_on_disk(path: &Path) -> i8 {
+    let mark = read_marks(path, crate::scanner::existing_sidecar(path).as_deref()).map(|m| to_mark(&m));
+    match mark.and_then(|m| m.flag).as_deref() {
+        Some("pick") => 1,
+        Some("reject") => -1,
+        _ => 0,
+    }
+}
+
 /// App mark → what to write. A label the app cannot show (custom set name)
 /// is kept unless the user chose a colour.
 /// Rotates an EXIF orientation code by 90° CW (`delta_cw > 0`) or 90° CCW (`delta_cw < 0`).

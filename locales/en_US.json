@@ -1653,6 +1653,7 @@
     "help_wb_files": "Photos: file names (extension optional) or full paths",
     "help_wb_jsonl": "Output JSON Lines events to stdout (logs go to stderr)",
     "help_wb_rating": "New rating 0-5",
+    "help_wb_pick": "Flag to write into the photo: 1 pick, -1 reject, 0 none (default)",
     "help_wb_cn": "New species, Chinese name",
     "help_wb_en": "New species, English name",
     "help_wb_latin": "New species, scientific name (fills in the other names when given alone)",

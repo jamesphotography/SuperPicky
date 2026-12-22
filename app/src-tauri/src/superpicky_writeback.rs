@@ -12,7 +12,7 @@
 //! SuperPicky builds without the `set-rating` capability are reported as
 //! `unsupported`, never as failures: the XMP rating has already been written.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -27,6 +27,8 @@ use crate::superpicky_run::{SuperPickyConfig, probe};
 
 /// Capability `version --json` must list for the write-back to be attempted.
 pub const CAP_SET_RATING: &str = "set-rating";
+/// `set-rating` takes `--pick`; without it the engine always writes "no flag".
+const CAP_SET_RATING_PICK: &str = "set-rating-pick";
 /// One batch of rating changes; generous because files may move on a slow drive.
 const WRITEBACK_TIMEOUT: Duration = Duration::from_secs(180);
 
@@ -400,22 +402,78 @@ fn species_args(prefix: &str, name: &SpeciesName) -> Vec<OsString> {
     ]
 }
 
-/// Writes `rating` for `paths` back into their SuperPicky results.
+/// 把 `rating` 写回选片结果。引擎改文件期间一直持有 `store` 的写锁，并把照片此刻的旗标
+/// 一起传过去：打星后马上按的 P / X 不会被引擎晚到的写入盖掉；引擎工作时按的，等它写完、
+/// 路径表换成搬走后的新位置再写。
+///
+/// Writes `rating` for `paths` back into their SuperPicky results. The engine rewrites the
+/// flag, so it is given the one each photo has now, and `store`'s write lock is held while it
+/// works: a flag pressed meanwhile is written afterwards, to where the photo was moved.
 pub fn set_rating(
     state: &WritebackState,
     cfg: &SuperPickyConfig,
     paths: &[PathBuf],
     rating: u8,
+    store: &crate::marks::Store,
 ) -> WritebackOutcome {
-    run_writeback(state, cfg, CAP_SET_RATING, paths, |root, files| {
-        let mut args = with_files(
-            vec!["set-rating".into(), root.as_os_str().to_os_string()],
-            files,
-        );
-        args.push("--rating".into());
-        args.push(rating.to_string().into());
-        args
-    })
+    let with_pick = require(state, cfg, CAP_SET_RATING_PICK).is_ok();
+    let mut out = WritebackOutcome::default();
+    let _ = store.rename_files(|| {
+        let mut by_flag: BTreeMap<i8, Vec<PathBuf>> = BTreeMap::new();
+        for p in paths {
+            let flag = if with_pick { crate::marks::flag_on_disk(p) } else { 0 };
+            by_flag.entry(flag).or_default().push(p.clone());
+        }
+        let sidecars: Vec<Option<PathBuf>> = paths.iter().map(|p| crate::scanner::existing_sidecar(p)).collect();
+        let runs = by_flag.into_iter().map(|(flag, files)| {
+            run_writeback(state, cfg, CAP_SET_RATING, &files, |root, files| {
+                let mut args = with_files(vec!["set-rating".into(), root.as_os_str().to_os_string()], files);
+                args.push("--rating".into());
+                args.push(rating.to_string().into());
+                if with_pick {
+                    args.push(format!("--pick={flag}").into());
+                }
+                args
+            })
+        });
+        out = runs.reduce(merge_outcomes).unwrap_or_else(|| WritebackOutcome { status: "ok".into(), ..Default::default() });
+        Ok::<_, std::convert::Infallible>(moved_files(paths, &sidecars, &out.items))
+    });
+    out
+}
+
+/// One outcome for two runs of the same command.
+fn merge_outcomes(mut a: WritebackOutcome, b: WritebackOutcome) -> WritebackOutcome {
+    if a.status != b.status {
+        a.status = "partial".into();
+    }
+    a.items.extend(b.items);
+    a.moved += b.moved;
+    a.failed += b.failed;
+    a.unmanaged.extend(b.unmanaged);
+    a.detail = a.detail.or(b.detail);
+    a
+}
+
+/// `(old, new)` for the photos the engine moved and their sidecars. The engine names the RAW
+/// of a RAW + JPEG pair, so only the folder is taken from its answer.
+fn moved_files(paths: &[PathBuf], sidecars: &[Option<PathBuf>], items: &[WritebackItem]) -> Vec<(PathBuf, PathBuf)> {
+    let stem = |s: &str| s.to_lowercase();
+    let dirs: HashMap<String, &Path> = items
+        .iter()
+        .filter(|i| i.moved)
+        .filter_map(|i| Some((stem(&i.file), Path::new(i.path.as_deref()?).parent()?)))
+        .collect();
+    let mut out = Vec::new();
+    for (path, sidecar) in paths.iter().zip(sidecars) {
+        let Some(dir) = path.file_stem().and_then(|s| dirs.get(&stem(&s.to_string_lossy()))) else { continue };
+        for old in std::iter::once(path).chain(sidecar) {
+            if let Some(new) = old.file_name().map(|n| dir.join(n)).filter(|n| n.is_file()) {
+                out.push((old.clone(), new));
+            }
+        }
+    }
+    out
 }
 
 /// After `paths` were deleted (trash or permanently): drops their report.db
@@ -760,7 +818,7 @@ mod tests {
             prefix_args: vec![],
             lang: None,
         };
-        let out = set_rating(&state, &cfg, &[root.join("x.NEF")], 3);
+        let out = set_rating(&state, &cfg, &[root.join("x.NEF")], 3, &crate::marks::Store::default());
         assert_eq!(out.status, "ok");
         assert_eq!(out.unmanaged.len(), 1);
         let _ = fs::remove_dir_all(&root);
@@ -777,7 +835,7 @@ mod tests {
             prefix_args: vec![],
             lang: None,
         };
-        let out = set_rating(&state, &cfg, &[root.join("x.NEF")], 3);
+        let out = set_rating(&state, &cfg, &[root.join("x.NEF")], 3, &crate::marks::Store::default());
         assert_eq!(out.status, "unsupported");
         assert!(out.detail.is_some());
         let _ = fs::remove_dir_all(&root);
@@ -811,7 +869,7 @@ mod tests {
             prefix_args: vec![],
             lang: None,
         };
-        let out = set_rating(&state, &cfg, &[root.join("x.NEF")], 4);
+        let out = set_rating(&state, &cfg, &[root.join("x.NEF")], 4, &crate::marks::Store::default());
         assert_eq!(out.status, "ok", "{out:?}");
         assert_eq!(out.moved, 1);
         assert_eq!(out.items[0].path.as_deref(), Some("/moved/x.NEF"));
@@ -824,6 +882,64 @@ mod tests {
                 root.join("x.NEF").display()
             )
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A flag set after the star must survive: photos are sent with the flag they have when
+    /// the engine starts, and one pressed while it works is written to the moved photo.
+    #[cfg(unix)]
+    #[test]
+    fn a_flag_set_around_the_rating_survives_the_move() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tmp("flag");
+        fs::create_dir_all(root.join(".superpicky")).unwrap();
+        fs::create_dir_all(root.join("new")).unwrap();
+        fs::write(root.join(".superpicky/report.db"), b"").unwrap();
+        let (a, b) = (root.join("a.NEF"), root.join("b.NEF"));
+        for f in [&a, &b] {
+            fs::write(f, b"raw").unwrap();
+        }
+        let (args_log, started) = (root.join("args.txt"), root.join("started"));
+        let script = root.join("fake-sp.sh");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = version ]; then echo '{{\"version\":\"5\",\"api\":1,\"capabilities\":[\"set-rating\",\"set-rating-pick\"]}}'; exit 0; fi\n\
+                 echo \"$@\" >> '{log}'\n\
+                 f=\"$3\"; n=$(basename \"$f\" .NEF)\n\
+                 touch '{started}'; sleep 0.4\n\
+                 mv \"$f\" '{root}/new/'; mv '{root}/'$n.xmp '{root}/new/' 2>/dev/null\n\
+                 echo '{{\"event\":\"result\",\"file\":\"'$n'\",\"ok\":true,\"moved\":true,\"path\":\"{root}/new/'$n'.NEF\"}}'\n\
+                 echo '{{\"event\":\"done\",\"status\":\"ok\"}}'\n",
+                log = args_log.display(),
+                started = started.display(),
+                root = root.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let cfg = SuperPickyConfig { program: script.to_string_lossy().into_owned(), prefix_args: vec![], lang: None };
+        let mark = |flag: Option<&str>| crate::marks::Mark { rating: 4, flag: flag.map(String::from), label: None, no_rating: false };
+        let store = crate::marks::Store::default();
+        store.set_folder(1, vec![a.clone(), b.clone()], vec![None, None]);
+        store.save(1, 0, &mark(Some("reject"))).unwrap();
+        store.save(1, 1, &mark(None)).unwrap();
+
+        let out = std::thread::scope(|sc| {
+            sc.spawn(|| {
+                while !started.exists() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                store.save(1, 1, &mark(Some("pick"))).unwrap();
+            });
+            set_rating(&WritebackState::new(), &cfg, &[a.clone(), b.clone()], 4, &store)
+        });
+        assert_eq!((out.status.as_str(), out.moved, out.items.len()), ("ok", 2, 2), "{out:?}");
+        let log = fs::read_to_string(&args_log).unwrap();
+        assert!(log.contains("a.NEF --rating 4 --pick=-1 --jsonl"), "{log}");
+        assert!(log.contains("b.NEF --rating 4 --pick=0 --jsonl"), "{log}");
+        assert_eq!(crate::marks::flag_on_disk(&root.join("new/b.NEF")), 1);
+        assert!(!a.with_extension("xmp").exists() && !b.with_extension("xmp").exists(), "no orphan sidecars");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -849,7 +965,7 @@ mod tests {
             prefix_args,
             lang: None,
         };
-        let out = set_rating(&state, &cfg, &[PathBuf::from(&file)], 2);
+        let out = set_rating(&state, &cfg, &[PathBuf::from(&file)], 2, &crate::marks::Store::default());
         println!("{out:#?}");
         assert_eq!(out.status, "ok", "{out:?}");
         let moved_to = out.items[0].path.clone().unwrap();

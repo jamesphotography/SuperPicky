@@ -66,6 +66,13 @@ def test_summary_keeps_old_fields_and_adds_breakdown() -> None:
     assert s["elapsed_sec"] == 13
 
 
+def test_summary_reports_no_picks_as_zero() -> None:
+    """一张精选都没有就是 0，不能拿 2★+3★ 之和充数 / No picks is 0, not the 2★+3★ total."""
+    from superpicky_cli import _build_jsonl_summary
+
+    assert _build_jsonl_summary({"total": 9, "star_3": 4, "star_2": 5, "picked": 0})["picked"] == 0
+
+
 def test_summary_tolerates_missing_stats() -> None:
     from superpicky_cli import _build_jsonl_summary
 

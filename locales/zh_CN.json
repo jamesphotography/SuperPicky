@@ -1653,6 +1653,7 @@
     "help_wb_files": "照片：文件名（可不带扩展名）或完整路径",
     "help_wb_jsonl": "输出 JSON Lines 事件到 stdout（日志走 stderr）",
     "help_wb_rating": "新星级 0-5",
+    "help_wb_pick": "写进照片的旗标：1 留用，-1 排除，0 无旗标（默认）",
     "help_wb_cn": "新鸟种中文名",
     "help_wb_en": "新鸟种英文名",
     "help_wb_latin": "新鸟种学名（只给学名时自动补中英文名）",

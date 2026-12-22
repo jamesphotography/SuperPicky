@@ -28,6 +28,7 @@
     "recognize",
     "log",
     "telemetry",
-    "mark-no-bird"
+    "mark-no-bird",
+    "set-rating-pick"
   ]
 }

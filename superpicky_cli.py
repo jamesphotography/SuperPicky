@@ -164,7 +164,9 @@ def cmd_version(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
                              "log-events", "doctor", "regions-system-country",
                              "report", "export-ebird", "identify-json",
                              "species-search", "serve", "incremental", "rename-photos",
-                             "recognize", "log", "telemetry", "mark-no-bird"],
+                             "recognize", "log", "telemetry", "mark-no-bird",
+                             # set-rating 接受 --pick / set-rating takes --pick
+                             "set-rating-pick"],
         }
         target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         target.flush()
@@ -194,8 +196,10 @@ def _build_jsonl_summary(stats: Dict[str, Any]) -> Dict[str, Any]:
     star_2 = int(stats.get("star_2", 0) or 0)
     star_0 = int(stats.get("star_0", 0) or 0)
     no_bird = int(stats.get("no_bird", 0) or 0)
+    # 0 就是「没有精选」；只有统计里根本没有这一项时才用 2★+3★ 代替
+    # 0 means no picks; the 2★+3★ total only stands in when the count is missing
     picked_raw = stats.get("picked")
-    picked = int(picked_raw) if isinstance(picked_raw, int) and picked_raw > 0 else (star_3 + star_2)
+    picked = int(picked_raw) if isinstance(picked_raw, int) else (star_3 + star_2)
     try:
         elapsed = int(round(float(stats.get("total_time", 0) or 0)))
     except (TypeError, ValueError):

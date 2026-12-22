@@ -360,10 +360,13 @@ def set_rating(
         pick (Optional[int]): 旗标，见 move_then_write_rating；None 表示不碰旗标。
             默认 0：手动改星级 = 旗标作废（2026-12-17 用户拍板），XMP 写「无旗标」，
             report.db 的 picked（精选）也一并清 0，避免库里还是精选、Lightroom 里
-            皇冠却没了
+            皇冠却没了。1 / -1 是用户改星级之后新打的旗标：XMP 照写，库里旧的精选
+            仍然作废
             / Flag; see move_then_write_rating. None leaves flags alone. The
             default 0 voids the flag on a manual rating: the XMP gets "no flag"
             and report.db's picked is cleared too, so the two never disagree.
+            1 / -1 is a flag set after the new rating: it goes to the XMP, and the
+            old pick in report.db is voided all the same.
 
     返回 / Returns:
         Dict[str, Any]: ``{"file", "rating", "previous", "changed", "moved",
@@ -396,7 +399,7 @@ def set_rating(
     from core.rating_caption import mark_manual_change
     caption = mark_manual_change(photo.get("caption"), rating, translate)
     update: Dict[str, Any] = {"rating": rating, "caption": caption}
-    if pick == 0:
+    if pick is not None:
         update["picked"] = 0
     report_db.update_photo(db_key, update)
     photo.update(update)

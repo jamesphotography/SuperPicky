@@ -58,6 +58,8 @@ def add_writeback_commands(subparsers: argparse._SubParsersAction) -> None:
     p_rating.add_argument('--rating', type=int, required=True,
                           choices=range(0, 6), metavar='0-5',
                           help=t('cli.help_wb_rating'))
+    p_rating.add_argument('--pick', type=int, default=0, choices=(-1, 0, 1),
+                          help=t('cli.help_wb_pick'))
 
     p_species = subparsers.add_parser('set-species', help=t('cli.cmd_set_species'))
     _common(p_species)
@@ -236,10 +238,13 @@ def cmd_set_rating(args: argparse.Namespace, *, out: Optional[TextIO] = None) ->
         for photo in photos:
             try:
                 # 默认 pick=0：手动改星级 = 旗标作废，XMP 与库里的精选一起清掉
-                # （2026-12-17 用户拍板，与旧浏览器一致）
-                # The default pick=0 voids the flag in the XMP and the DB alike
+                # （2026-12-17 用户拍板，与旧浏览器一致）。外壳打星时已自己清过旧旗标，
+                # --pick 传来的是用户打星之后新按的 P / X，写它才不会被这次写回盖掉
+                # The default pick=0 voids the flag in the XMP and the DB alike. The shell
+                # already cleared the old flag itself, so --pick carries one set after the
+                # star; writing it keeps this write-back from wiping it
                 r = set_rating(args.directory, photo, args.rating, db,
-                               i18n.t, i18n.current_lang, layout)
+                               i18n.t, i18n.current_lang, layout, pick=args.pick)
             except Exception as e:
                 r = {"file": photo.get("filename"), "rating": args.rating,
                      "changed": False, "moved": False,
