@@ -1,8 +1,9 @@
 //! ExifTool integration (Phase 2): read-only full EXIF / MakerNotes / XMP / IPTC / QuickTime inspector.
 //!
-//! Never modifies any file; invokes `exiftool` directly via `Command::arg` (no shell) with `--`.
+//! Never modifies any file; invokes `exiftool` directly (no shell) and passes photo paths through stdin.
 
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -11,6 +12,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::State;
 
+use crate::focus::argfile_line;
 use crate::thumbs::Thumbs;
 
 #[derive(Debug, Clone, Serialize)]
@@ -368,6 +370,32 @@ pub async fn exiftool_probe(custom_path: Option<String>) -> ExifToolStatus {
         .unwrap_or(ExifToolStatus { available: false, path: None, version: None })
 }
 
+/// Runs exiftool with `options` (ASCII) over `paths` and collects its output.
+///
+/// The paths go through stdin as UTF-8: on Windows a command line reaches exiftool in the system
+/// code page, which garbles Chinese paths. A path `argfile_line` refuses is left out.
+pub fn run_on_files(bin: &Path, options: &[&str], paths: &[PathBuf]) -> std::io::Result<std::process::Output> {
+    let lines: String = paths.iter().filter_map(|p| argfile_line(p)).flat_map(|line| [line, "\n"]).collect();
+    let mut child = new_cmd(bin)
+        .args(options)
+        .args(["-charset", "filename=UTF8", "-@", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdin = child.stdin.take();
+    // On its own thread, so neither side can block the other on a full pipe. If exiftool quits
+    // early the write fails, and its exit status and stderr tell the caller why.
+    let writer = std::thread::spawn(move || {
+        if let Some(mut stdin) = stdin {
+            let _ = stdin.write_all(lines.as_bytes());
+        }
+    });
+    let out = child.wait_with_output();
+    let _ = writer.join();
+    out
+}
+
 #[tauri::command]
 pub async fn exiftool_inspect(
     generation: u64,
@@ -378,13 +406,8 @@ pub async fn exiftool_inspect(
     let path = thumbs.path(generation, index).ok_or("stale")?;
     tauri::async_runtime::spawn_blocking(move || {
         let bin = find_exiftool(custom_path.as_deref()).ok_or("exiftool_not_found")?;
-        let out = new_cmd(&bin)
-            .args(["-json", "-G0", "-a", "-S", "-charset", "filename=UTF8", "--"])
-            .arg(&path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
+        argfile_line(&path).ok_or("unsupported file name")?;
+        let out = run_on_files(&bin, &["-json", "-G0", "-a", "-S"], std::slice::from_ref(&path))
             .map_err(|e| format!("failed to launch exiftool: {e}"))?;
 
         if !out.status.success() {
@@ -426,6 +449,26 @@ mod tests {
         let own = own_exiftool().expect("the repository copy");
         assert_eq!(find_exiftool(None), Some(own.clone()));
         assert_eq!(find_exiftool(Some("/no/such/exiftool")), Some(own));
+    }
+
+    /// Windows hands a program its command line in the system code page, so a Chinese path there
+    /// reaches exiftool as GBK while it expects UTF-8. Paths must go through stdin.
+    #[cfg(unix)]
+    #[test]
+    fn photo_paths_are_not_put_on_the_command_line() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("sp-exiftool-argv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("exiftool");
+        std::fs::write(&fake, "#!/bin/sh\necho \"$@\"\ncat\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let photos = [PathBuf::from("/照片/鸟 1.NEF"), PathBuf::from("/照片/x\n-Comment=x"), PathBuf::from("/照片/2.NEF")];
+        let out = run_on_files(&fake, &["-json"], &photos).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let text = String::from_utf8(out.stdout).unwrap();
+        let (argv, stdin) = text.split_once('\n').unwrap();
+        assert!(argv.is_ascii(), "photo path on the command line: {argv}");
+        assert_eq!(stdin, "/照片/鸟 1.NEF\n/照片/2.NEF\n", "a name with a line break is left out");
     }
 
     #[test]

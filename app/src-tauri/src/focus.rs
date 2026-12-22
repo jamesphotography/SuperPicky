@@ -114,7 +114,7 @@ struct ExifToolProc {
 /// a crafted name could make exiftool rewrite, rename or delete originals.
 /// Non-UTF-8 names are refused too (a lossy conversion names a different file),
 /// and so is anything not absolute (a leading `-` reads as an option).
-fn argfile_line(path: &Path) -> Option<&str> {
+pub fn argfile_line(path: &Path) -> Option<&str> {
     let s = path.to_str()?;
     if s.contains(['\n', '\r']) || s.starts_with('-') || !path.is_absolute() {
         return None;

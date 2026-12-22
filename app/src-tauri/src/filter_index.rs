@@ -7,14 +7,13 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use serde_json::Value;
 use tauri::State;
 
-use crate::exiftool::find_exiftool;
+use crate::exiftool::{find_exiftool, run_on_files};
 use crate::marks::Store;
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -186,14 +185,7 @@ fn extract_distance_m(obj: &serde_json::Map<String, Value>) -> Option<f64> {
 /// exiftool exits 1 when *any* file fails (missing, unreadable, unsupported) yet still
 /// prints JSON for the rest, so the exit status is not used: whatever parses counts.
 fn focus_distances_chunk(bin: &Path, paths: &[PathBuf]) -> Result<Vec<(PathBuf, f64)>, String> {
-    #[allow(unused_mut)]
-    let mut cmd = Command::new(bin);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    cmd.args([
+    let options = [
         "-json",
         "-n",
         "-FocusDistance",
@@ -201,17 +193,8 @@ fn focus_distances_chunk(bin: &Path, paths: &[PathBuf]) -> Result<Vec<(PathBuf, 
         "-FocusDistance2",
         "-FocusDistanceLower",
         "-SubjectDistance",
-        "-charset",
-        "filename=UTF8",
-        "--",
-    ]);
-    cmd.args(paths);
-    let res = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|e| format!("failed to run exiftool: {e}"))?;
+    ];
+    let res = run_on_files(bin, &options, paths).map_err(|e| format!("failed to run exiftool: {e}"))?;
     let mut found = Vec::new();
     if let Ok(Value::Array(arr)) = serde_json::from_slice::<Value>(&res.stdout) {
         for row in arr {
@@ -299,6 +282,29 @@ mod tests {
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(got[0].0, nef);
         assert!((got[0].1 - 11.9).abs() < 0.01, "{got:?}");
+    }
+
+    /// Runs on the Windows CI too, where a Chinese path on the command line would be garbled.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn reads_distances_from_a_chinese_folder() {
+        let bin = crate::exiftool::own_exiftool().expect("the repository copy");
+        let dir = std::env::temp_dir().join(format!("sp-distance-{}", std::process::id()));
+        let cjk = dir.join("照片 鸟");
+        std::fs::create_dir_all(&cjk).unwrap();
+        let plain = dir.join("a.png");
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/32x32.png"), &plain).unwrap();
+        let wrote = std::process::Command::new(&bin)
+            .args(["-overwrite_original", "-EXIF:SubjectDistance=12.5"])
+            .arg(&plain)
+            .output()
+            .unwrap();
+        assert!(wrote.status.success(), "{}", String::from_utf8_lossy(&wrote.stderr));
+        let photo = cjk.join("翠鸟 1.png");
+        std::fs::rename(&plain, &photo).unwrap();
+        let found = focus_distances_chunk(&bin, &[photo.clone(), cjk.join("没有.png")]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(found.unwrap(), vec![(photo, 12.5)]);
     }
 
     #[test]
