@@ -59,9 +59,8 @@ rawpy_datas = collect_data_files('rawpy')
 pillow_heif_datas = collect_data_files('pillow_heif')
 
 all_datas = [
-    # ExifTool（按平台只带本平台的一份）/ ExifTool (this platform's copy only)
-    (os.path.join(base_path, 'exiftools_mac' if sys.platform == 'darwin' else 'exiftools_win'),
-     'exiftools_mac' if sys.platform == 'darwin' else 'exiftools_win'),
+    # ExifTool 不在这里：由外壳带一份，两边共用（core/exiftool_locator.py）
+    # No ExifTool here: the shell ships the shared copy (core/exiftool_locator.py)
     # 语言包（引擎的 --lang 与 t() 要用）/ language packs for --lang and t()
     (os.path.join(base_path, 'locales'), 'locales'),
     # 鸟种库、地区名录、BirdTrace 类别对照表（只带普通文件；开发目录里的 .cache 等隐藏
@@ -107,7 +106,7 @@ a = Analysis(
         'tools.cli_processor', 'tools.cli_settings', 'tools.cli_config', 'tools.cli_writeback',
         'tools.cli_exports', 'tools.cli_video', 'tools.jsonl_events', 'tools.pinyin_names',
         'tools.birdname_versions', 'tools.zh_convert',
-        'core.engine_server', 'core.birdid_api', 'core.video_batch_engine', 'core.video_analyzer',
+        'core.exiftool_locator', 'core.engine_server', 'core.birdid_api', 'core.video_batch_engine', 'core.video_analyzer',
         'core.birdid_adapter', 'core.flight_adapter',
         'core.photo_processor', 'core.photo_edits', 'core.process_plan', 'core.doctor',
         'core.keep_awake', 'core.settings_schema', 'core.region_data', 'core.country_shortlist',

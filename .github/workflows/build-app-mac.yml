@@ -201,7 +201,7 @@ jobs:
           test -f /Applications/SuperPicky.app/Contents/Resources/SuperBirdIDPlugin.lrplugin/Info.lua
           if [ "$(find "$MODELS" -name '*.onnx' | wc -l)" -ne 5 ]; then echo "postinstall did not copy the models" >&2; exit 1; fi
           python app/scripts/check_engine.py \
-            /Applications/SuperPicky.app/Contents/Resources/engine/SuperPickyEngine/SuperPickyEngine --photo img/_Z9W0960.jpg
+            /Applications/SuperPicky.app/Contents/Resources/engine/SuperPickyEngine/SuperPickyEngine --installed --photo img/_Z9W0960.jpg
 
       - name: Upload installer
         uses: actions/upload-artifact@v7
@@ -232,7 +232,7 @@ jobs:
           sudo installer -pkg "$RUNNER_TEMP"/dist-update/*.pkg -target /
           if [ -n "$(find /Applications/SuperPicky.app -name '*.onnx')" ]; then echo "old models left in the app" >&2; exit 1; fi
           python app/scripts/check_engine.py \
-            /Applications/SuperPicky.app/Contents/Resources/engine/SuperPickyEngine/SuperPickyEngine --photo img/_Z9W0960.jpg
+            /Applications/SuperPicky.app/Contents/Resources/engine/SuperPickyEngine/SuperPickyEngine --installed --photo img/_Z9W0960.jpg
 
       # 单独一个 Artifact：测试时只下完整包，发布脚本也不会拿错。
       # A separate artifact, so testers download only the full package and the release script

@@ -6,13 +6,15 @@ Check that a built SuperPicky engine is usable by the shell (cross-platform; the
 relies on it).
 
 用法 / Usage:
-    python scripts/check_engine.py <SuperPickyEngine 可执行文件> [--photo 照片] [--deep]
+    python scripts/check_engine.py <SuperPickyEngine 可执行文件> [--photo 照片] [--deep] [--installed]
 
 检查项 / Checks:
     1. `version --json` 的版本、api、能力与 engine.lock.json 一致（同 embed-engine.sh）。
        Version, api and capabilities match engine.lock.json (same as embed-engine.sh).
     2. `doctor --jsonl` 的 result.ok 为真；`--deep` 时逐个加载模型。
        `doctor --jsonl` reports ok; `--deep` loads every model.
+       `--installed`：引擎已经在安装好的外壳里，还要确认它用的是外壳那份 ExifTool。
+       `--installed`: the engine sits in an installed shell; it must use the shell's ExifTool.
     3. `--lang zh_CN regions --json` 的输出按 UTF-8 解码且含中文：外壳按 UTF-8 读引擎输出，
        Windows 管道默认是本地代码页，编码不对就是乱码。
        `--lang zh_CN regions --json` decodes as UTF-8 and contains Chinese: the shell reads
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -166,8 +169,39 @@ def check_version(engine: Path) -> None:
     print(f"[ok] version {info['version']} api {info['api']}", flush=True)
 
 
-def check_doctor(engine: Path, deep: bool) -> None:
-    """体检通过 / Doctor reports ok."""
+def installed_exiftool_problem(engine: Path, reported: str) -> Optional[str]:
+    """
+    安装后只应有一份 ExifTool（外壳那份），引擎用的必须就是它。
+
+    引擎的查找最后会退回系统 PATH，构建机上装过 ExifTool 时，漏打包也能通过体检，
+    所以要核对路径。
+
+    参数:
+    engine (Path): 安装目录里的引擎可执行文件
+    reported (str): doctor 报告的 ExifTool 路径
+
+    返回:
+    Optional[str]: 问题说明；没有问题时为 None
+
+    After installation the shell's ExifTool must be the only copy and the one in use. The
+    engine falls back to PATH, so on a build machine with ExifTool installed doctor would
+    pass even if ours were missing; hence the path check.
+    """
+    exe = "exiftool.exe" if sys.platform == "win32" else "exiftool"
+    expected = engine.parents[2] / "exiftool" / exe
+    if not expected.is_file():
+        return f"安装目录里没有 ExifTool / missing from the installation: {expected}"
+    # samefile：Windows 临时目录可能是短路径（RUNNER~1）/ temp folders may be 8.3 short paths
+    if not os.path.isfile(reported) or not os.path.samefile(reported, expected):
+        return f"用的不是安装包里的 ExifTool / not the installed copy: {reported} (expected {expected})"
+    for folder in ("exiftools_mac", "exiftools_win"):
+        if (engine.parent / "_internal" / folder).exists():
+            return f"引擎里还有一份 ExifTool / second copy inside the engine: {folder}"
+    return None
+
+
+def check_doctor(engine: Path, deep: bool, installed: bool = False) -> None:
+    """体检通过；installed 时再核对 ExifTool 的位置 / Doctor reports ok; also where ExifTool is."""
     args = ["doctor", "--jsonl"] + (["--deep"] if deep else [])
     res = run_engine(engine, args, 900)
     events = json_lines(res.stdout, "doctor")
@@ -177,6 +211,12 @@ def check_doctor(engine: Path, deep: bool) -> None:
     result = next((ev for ev in reversed(events) if ev.get("event") == "result"), None)
     if result is None or result.get("ok") is not True:
         raise SystemExit(f"doctor 未通过 / failed: {result!r}\n{res.stderr.decode('utf-8', 'replace')[-2000:]}")
+    if installed:
+        path = (result.get("exiftool") or {}).get("path") or ""
+        problem = installed_exiftool_problem(engine, path)
+        if problem:
+            raise SystemExit(problem)
+        print(f"[ok] ExifTool {path}", flush=True)
     print("[ok] doctor" + (" --deep" if deep else ""), flush=True)
 
 
@@ -355,12 +395,13 @@ def main() -> None:
     parser.add_argument("engine", type=Path)
     parser.add_argument("--photo", type=Path)
     parser.add_argument("--deep", action="store_true")
+    parser.add_argument("--installed", action="store_true")
     args = parser.parse_args()
     engine = args.engine.resolve()
     if not engine.is_file():
         raise SystemExit(f"找不到引擎 / engine not found: {engine}")
     check_version(engine)
-    check_doctor(engine, args.deep)
+    check_doctor(engine, args.deep, args.installed)
     check_utf8_regions(engine)
     check_species(engine)
     if args.photo:

@@ -74,7 +74,11 @@ jobs:
 
       # 打包前先单独查引擎：锁文件、体检（逐个加载模型）、中文 UTF-8、处理一张鸟照。
       # Check the bare engine first: lock file, deep doctor, Chinese UTF-8, one bird photo.
+      # 引擎不带 ExifTool（外壳带），这时还没有外壳，先指给它仓库里的那份。
+      # The engine has no ExifTool of its own and there is no shell yet: point it at the repo copy.
       - name: Check engine
+        env:
+          SUPERPICKY_EXIFTOOL: ${{ github.workspace }}\exiftools_win\exiftool.exe
         run: |
           python app/scripts/check_engine.py "$env:RUNNER_TEMP\engine\dist\SuperPickyEngine\SuperPickyEngine.exe" --deep --photo img/_Z9W0960.jpg
 
@@ -139,7 +143,7 @@ jobs:
           "shell: $($shell.Name)"
           $engine = Join-Path $dest 'engine\SuperPickyEngine\SuperPickyEngine.exe'
           if (-not (Test-Path $engine)) { throw "engine not installed at $engine" }
-          python app/scripts/check_engine.py $engine --photo img/_Z9W0960.jpg
+          python app/scripts/check_engine.py $engine --installed --photo img/_Z9W0960.jpg
           if ($LASTEXITCODE -ne 0) { throw 'installed engine check failed' }
 
       - name: Collect installer
@@ -197,7 +201,7 @@ jobs:
           $left = @(Get-ChildItem $dest -Recurse -Filter *.onnx)
           "models left in the install folder: $($left.Count)"
           $left | Remove-Item -Force
-          python app/scripts/check_engine.py (Join-Path $dest 'engine\SuperPickyEngine\SuperPickyEngine.exe') --deep --photo img/_Z9W0960.jpg
+          python app/scripts/check_engine.py (Join-Path $dest 'engine\SuperPickyEngine\SuperPickyEngine.exe') --installed --deep --photo img/_Z9W0960.jpg
           if ($LASTEXITCODE -ne 0) { throw 'upgraded engine check failed' }
 
       - name: Upload update installer
