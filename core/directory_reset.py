@@ -96,7 +96,7 @@ def reset_single_directory(
     clear_species_locks: bool = False,
 ) -> dict:
     """
-    重置一个目录：摊平连拍/鸟种子目录 → 按清单与目录名把照片移回根目录 → 重置 EXIF
+    重置一个目录：按归类清单把视频移回原位 → 摊平连拍/鸟种子目录 → 按清单与目录名把照片移回根目录 → 重置 EXIF
     → 删除已经清空的评分目录 → 删除 .superpicky 与清单文件。
 
     数据安全约定（V4.3.0）：任何一步遇到同名文件都跳过、绝不覆盖；评分目录只在里面
@@ -120,6 +120,19 @@ def reset_single_directory(
     if exiftool_mgr is None:
         from tools.exiftool_manager import get_exiftool_manager
         exiftool_mgr = get_exiftool_manager()
+    # 先复原视频归类：后面「按目录名摊平」也会把视频搬回根目录，但恢复不了原来的文件名。
+    # 5.0 去掉旧界面时漏了这一步（4.x 由主窗口调用）。
+    # Restore organized videos first: the name-based flatten below would also move them
+    # back, but without their original names. The 4.x main window used to do this.
+    try:
+        from tools.video_organizer import restore_organized_videos
+        videos = restore_organized_videos(directory_path, log=log)
+        if videos["manifest"]:
+            log(i18n.t("logs.video_restore_done",
+                       restored=videos["restored"], dirs=videos["dirs_removed"]))
+    except Exception as e:
+        log(i18n.t("logs.video_restore_failed", error=e))
+
     # 第 0 步：摊平评分目录下的连拍/鸟种子目录 / step 0: flatten burst/species subfolders
     log(i18n.t("logs.reset_step0"))
     from constants import ALL_RATING_FOLDER_NAMES

@@ -151,6 +151,7 @@ class VideoBatchEngine:
             use_taiwan=_i18n.current_lang == "zh_TW",
             no_bird_folder=_i18n.t("video.folder_no_bird"),
             other_species_folder=_i18n.t("video.folder_other_species"),
+            confine_to_source=True,
         ))
         org_results = []  # 收集用于写「归类清单」（供复原）/ collect for the manifest
 

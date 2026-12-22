@@ -26,8 +26,8 @@ import shutil
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
-from typing import List, Literal, Optional, Tuple
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
+from typing import Callable, List, Literal, Optional, Tuple
 
 from core.video_segment import BirdSegment
 
@@ -69,7 +69,8 @@ class OrganizeOptions:
     other_species_folder: str = "其他鸟"
     use_english: bool = False
     use_taiwan: bool = False
-    # CLI 只允许整理到源目录的直接子目录 / CLI only permits direct child destinations.
+    # 只允许整理到源目录的直接子目录，目录是链接时拒绝（命令行与主流程都开启）
+    # Only direct child folders, never a linked one (on for both the CLI and the main flow).
     confine_to_source: bool = False
 
 
@@ -466,6 +467,61 @@ VIDEO_MANIFEST_NAME = ".superpicky_video_manifest.json"
 _VIDEO_MANIFEST_VERSION = 1
 
 
+def _manifest_entries(data: object) -> List[dict]:
+    """
+    取出清单里格式正确的条目（original / video 都是非空文本），其余忽略。
+
+    参数:
+    data (object): 清单 JSON 的内容
+
+    返回:
+    List[dict]: 可用的条目
+
+    The well-formed entries of a parsed manifest; anything else is ignored.
+    """
+    entries = data.get("entries") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        return []
+    return [e for e in entries if isinstance(e, dict)
+            and all(isinstance(e.get(k), str) and e[k] for k in ("original", "video"))]
+
+
+def _manifest_path_type(path: str) -> type[PurePath]:
+    """
+    写这个绝对路径的系统：盘符或 \\\\ 开头是 Windows，否则是 Mac / Linux。
+
+    Which system wrote this absolute path: a drive letter or \\\\ means Windows.
+    """
+    return PureWindowsPath if re.match(r"[A-Za-z]:[\\/]|\\\\", path) else PurePosixPath
+
+
+def _manifest_relative(path: str, base: str) -> Optional[Tuple[str, ...]]:
+    """
+    清单里的绝对路径 path 相对 base 的各级名字；不在 base 之下返回 None。
+
+    只比较文字、不访问磁盘；按写清单的系统解析，所以 Windows 写的清单在 Mac 上也能读。
+
+    参数:
+    path (str): 清单里的绝对路径
+    base (str): 清单里的源文件夹（original 所在目录）
+
+    返回:
+    Optional[Tuple[str, ...]]: 相对路径的各级名字
+
+    Name parts of a manifest path below base, or None if it is not below it. Text only,
+    no disk access, parsed as the system that wrote it (a Windows manifest reads on a Mac).
+    """
+    kind = _manifest_path_type(base)
+    try:
+        parts = kind(path).relative_to(kind(base)).parts
+    except ValueError:
+        return None
+    # 隐藏目录（.superpicky 等）不是归类目录，「..」也以点开头 / hidden folders and ".."
+    if not parts or any(part.startswith(".") for part in parts[:-1]) or parts[-1] == "..":
+        return None
+    return parts
+
+
 def record_organized_results(results: List[OrganizeResult]) -> List[str]:
     """
     把一次整理（move）的结果写成「归类清单」，供后续「复原」精确撤销。
@@ -501,11 +557,18 @@ def record_organized_results(results: List[OrganizeResult]) -> List[str]:
     for src_dir, entries in by_dir.items():
         manifest_path = os.path.join(src_dir, VIDEO_MANIFEST_NAME)
         existing: List[dict] = []
-        if os.path.exists(manifest_path):
+        if os.path.islink(manifest_path):
+            # 清单是链接时先去掉链接，否则会写到它指向的文件里
+            # Drop a linked manifest first, or the write would land in the file it points at
+            try:
+                os.remove(manifest_path)
+            except OSError:
+                continue
+        if os.path.isfile(manifest_path):
             try:
                 with open(manifest_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                existing = data.get("entries", []) if isinstance(data, dict) else []
+                existing = _manifest_entries(data)
             except Exception:
                 existing = []
         # 按 original 去重合并（新条目覆盖旧）/ merge-dedupe by original (new wins)
@@ -526,28 +589,39 @@ def record_organized_results(results: List[OrganizeResult]) -> List[str]:
     return written
 
 
-def restore_organized_videos(directory: str, log=None) -> dict:
+def restore_organized_videos(directory: str, log: Optional[Callable[[str], None]] = None) -> dict:
     """
     根据「归类清单」把视频复原到整理前的位置（撤销 organize）。
 
+    清单随照片文件夹走，可能是别人给的，里面的绝对路径不可全信。这里只取「归类后的视频
+    相对源文件夹在哪、原来叫什么」，再套到 directory 上：既不会碰到 directory 以外的
+    文件，文件夹改名、换盘、换电脑后也照样能复原。
+
     步骤：
         1. 读取 directory 下的 VIDEO_MANIFEST_NAME
-        2. 逐条把落地视频移回原始路径（原始已存在则跳过、不覆盖）
-        3. 删除对应 SRT 字幕
+        2. 逐条把落地视频移回 directory、恢复原名（原位已被占用则跳过、不覆盖）
+        3. 删除同目录下的 SRT 字幕（4.3 的清单才有）
         4. 删除因此清空的鸟种子目录
-        5. 删除清单文件
+        5. 删除清单文件（有视频没能移动时保留，便于再试）
 
     参数:
         directory (str): 包含归类清单的目录（即整理前视频所在目录）
-        log (callable | None): 可选日志回调
+        log (Optional[Callable[[str], None]]): 可选日志回调
 
     返回:
         dict: {'manifest': bool, 'restored': int, 'missing': int, 'srt_removed': int,
                'dirs_removed': int}
 
-    Restore organized videos to their pre-organize locations using the manifest.
+    Undo an organize from its manifest. The manifest travels with the folder and its
+    absolute paths cannot be trusted, so only the relative place and the original name are
+    used, applied to directory: nothing outside it is touched, and a folder that was
+    renamed or moved to another drive or computer still restores.
     """
+    from constants import VIDEO_EXTENSIONS
+    from core.directory_reset import _safe_to_move
     from tools.i18n import get_i18n
+
+    t = get_i18n().t
 
     def _log(msg: str) -> None:
         if log:
@@ -557,62 +631,74 @@ def restore_organized_videos(directory: str, log=None) -> dict:
              "srt_removed": 0, "dirs_removed": 0}
 
     manifest_path = os.path.join(directory, VIDEO_MANIFEST_NAME)
-    if not os.path.exists(manifest_path):
+    if os.path.islink(manifest_path) or not os.path.isfile(manifest_path):
         return stats
     stats["manifest"] = True
 
     try:
         with open(manifest_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        entries = data.get("entries", []) if isinstance(data, dict) else []
+            entries = _manifest_entries(json.load(f))
     except Exception as e:
-        _log(get_i18n().t("video.restore_manifest_failed", error=e))
+        _log(t("video.restore_manifest_failed", error=e))
         return stats
 
+    failed = False
     target_dirs: set[str] = set()
     for entry in entries:
-        original = entry.get("original")
-        video = entry.get("video")
-        srt = entry.get("srt")
-        if not original or not video:
-            continue
-        if video:
-            target_dirs.add(os.path.dirname(video))
-        # 1. 移回原位 / move back
-        if os.path.exists(video):
-            try:
-                os.makedirs(os.path.dirname(original), exist_ok=True)
-                if os.path.exists(original):
-                    # 原始路径已被占用，保守跳过不覆盖 / don't overwrite an existing original
-                    _log(get_i18n().t("video.restore_exists_skipped", name=original))
-                else:
-                    shutil.move(video, original)
-                    stats["restored"] += 1
-            except Exception as e:
-                _log(get_i18n().t("video.restore_failed", name=os.path.basename(video), error=e))
-        else:
+        original = _manifest_path_type(entry["original"])(entry["original"])
+        base = str(original.parent)
+        parts = _manifest_relative(entry["video"], base)
+        suffix = original.suffix.lower()
+        # 只认「源文件夹 / 子目录 / 视频」，且归类前后扩展名相同
+        # Only a video in a subfolder of the source folder, with its extension unchanged
+        if (parts is None or len(parts) < 2 or suffix not in VIDEO_EXTENSIONS
+                or os.path.splitext(parts[-1])[1].lower() != suffix):
             stats["missing"] += 1
-        # 2. 删 SRT / delete SRT
-        if srt and os.path.exists(srt):
+            continue
+        video = os.path.join(directory, *parts)
+        place = os.path.join(directory, original.name)
+
+        # 1. 移回原位 / move back
+        if not _safe_to_move(video, directory):
+            stats["missing"] += 1
+        elif os.path.lexists(place):
+            # 原位已被占用（断开的链接也算），保守跳过不覆盖 / never overwrite, not even a dangling link
+            _log(t("video.restore_exists_skipped", name=original.name))
+        else:
             try:
-                os.remove(srt)
-                stats["srt_removed"] += 1
-            except Exception:
-                pass
+                shutil.move(video, place)
+                stats["restored"] += 1
+                target_dirs.add(os.path.dirname(video))
+            except Exception as e:
+                failed = True
+                _log(t("video.restore_failed", name=os.path.basename(video), error=e))
+
+        # 2. 删 SRT：只删视频旁边的真实字幕文件 / only a real subtitle next to the video
+        srt = entry.get("srt")
+        srt_parts = _manifest_relative(srt, base) if isinstance(srt, str) and srt else None
+        if srt_parts and srt_parts[:-1] == parts[:-1] and srt_parts[-1].lower().endswith(".srt"):
+            srt_path = os.path.join(directory, *srt_parts)
+            if _safe_to_move(srt_path, directory):
+                try:
+                    os.remove(srt_path)
+                    stats["srt_removed"] += 1
+                except OSError:
+                    pass
 
     # 3. 删除清空的鸟种子目录 / remove now-empty species folders
     for d in sorted(target_dirs, key=len, reverse=True):
         try:
-            if os.path.isdir(d) and not os.listdir(d):
+            if not os.path.islink(d) and not os.listdir(d):
                 os.rmdir(d)
                 stats["dirs_removed"] += 1
-        except Exception:
+        except OSError:
             pass
 
     # 4. 删除清单 / remove the manifest
-    try:
-        os.remove(manifest_path)
-    except Exception:
-        pass
+    if not failed:
+        try:
+            os.remove(manifest_path)
+        except OSError:
+            pass
 
     return stats
