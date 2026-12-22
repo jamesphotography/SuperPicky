@@ -14,6 +14,20 @@ type HiddenSwitches = Pick<Settings, "advancedUnlocked" | "labPanorama" | "labAe
 export const panoramaOn = (s: HiddenSwitches): boolean => s.advancedUnlocked && s.labPanorama;
 export const aestheticsOn = (s: HiddenSwitches): boolean => s.advancedUnlocked && s.labAesthetics;
 
+/**
+ * 实验室里的两个导出入口：各看各的开关，并且引擎要支持。引擎能力是全局缓存的，开关关着也查得到。
+ *
+ * The two Labs exports: each needs its own switch and engine support. Engine capabilities are
+ * cached for the whole app, so they are known even while the switches are off.
+ */
+export const labExports = (
+  s: Pick<Settings, "labReportExport" | "labEbirdExport">,
+  caps: { has: (capability: string) => boolean },
+): { report: boolean; ebird: boolean } => ({
+  report: s.labReportExport && caps.has("report"),
+  ebird: s.labEbirdExport && caps.has("export-ebird"),
+});
+
 /** 解锁需要连点的次数 / Taps on the version number that unlock the hidden features. */
 export const UNLOCK_TAPS = 7;
 /** 两次点击最长间隔（毫秒），超过就重新计数 / A longer pause between taps starts the count over. */

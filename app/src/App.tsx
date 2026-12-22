@@ -158,7 +158,7 @@ import type { PhotoMetadataInput } from "./applePhotos";
 import { MetadataFilterBar } from "./MetadataFilterBar";
 import { EMPTY_META_FILTER, isMetaFilterActive, matchesMetaFilter, type MetadataFilterState } from "./metadataFilter";
 import { canStitch } from "./pano";
-import { aestheticsOn, panoramaOn, visibleAesthetics } from "./advancedFeatures";
+import { aestheticsOn, labExports, panoramaOn, visibleAesthetics } from "./advancedFeatures";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "./AestheticsDialog";
 import { assertPhotosFree, cullingDirs, photosLockedMessage, setPhotoLocks } from "./photoLocks";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
@@ -1423,6 +1423,8 @@ export default function App() {
       const keepPos = Math.max(0, selectedPos);
       fileOpBusy.current = true;
       try {
+        // Marks set while SuperPicky worked are still queued for the folder being replaced.
+        await flushMarks();
         await load(cur.root, recursive, { refresh: true, keepPos });
       } finally {
         if (!pendingRestore.current) fileOpBusy.current = false;
@@ -1696,8 +1698,7 @@ export default function App() {
   const labCaps = useEngineCapabilities(labExportEnabled);
   const engineCaps = useEngineCapabilities(true);
 
-  const canExportReport = labCaps.has("report");
-  const canExportEbird = labCaps.has("export-ebird");
+  const { report: canExportReport, ebird: canExportEbird } = labExports(settings, labCaps);
   const canIdentify = engineCaps.has("identify-json");
   const canLookupSpecies = engineCaps.has("species-search");
 

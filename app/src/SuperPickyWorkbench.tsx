@@ -221,11 +221,13 @@ export function SuperPickyWorkbench({
     const read = () => {
       void superpickyConfigGet(getSuperPickyConfig(i18n.language))
         .then((got) => {
-          if (!live || !got) return;
-          const fresh = Object.fromEntries(Object.entries(valuesOf(got)).filter(([key]) => !saver.isDirty(key)));
+          if (!live) return;
+          // null: an engine without readable settings; the defaults are all there is.
+          const fresh = Object.fromEntries(Object.entries(got ? valuesOf(got) : {}).filter(([key]) => !saver.isDirty(key)));
           setParams((prev) => ({ ...applyEngineValues(prev, fresh), loaded: true }));
         })
-        .catch(() => {});
+        // Settings cannot be read: show the defaults rather than an empty card for good.
+        .catch(() => live && setParams((prev) => ({ ...prev, loaded: true })));
     };
     read();
     const stop = onEngineConfigChanged(read);
@@ -577,7 +579,7 @@ export function SuperPickyWorkbench({
               title={t("workbench.skillChipTip")}
               className="rounded-md border border-accent/30 bg-accent/15 px-2.5 py-1 text-2xs font-medium text-accent transition-colors hover:bg-accent/25"
             >
-              {skillLabel}
+              {t("workbench.skillChip", { level: params.loaded ? skillLabel : "…" })}
             </button>
             <div data-tour="mode-toggle">
               <SegmentedControl
@@ -725,7 +727,7 @@ export function SuperPickyWorkbench({
             <span className="text-xs font-semibold text-text-primary">
               {t("workbench.paramsTitle")}
             </span>
-            <div className="flex flex-wrap items-center gap-4 text-xs text-text-secondary">
+            <div className={clsx("flex flex-wrap items-center gap-4 text-xs text-text-secondary", !params.loaded && "invisible")}>
               <label className="flex cursor-pointer items-center gap-1.5 select-none">
                 <input
                   type="checkbox"
@@ -771,8 +773,9 @@ export function SuperPickyWorkbench({
             </div>
           </div>
 
+          {/* Until the engine's settings are read the values are unknown: keep the room, show none. */}
           {params.ratingAlgorithm === "v2" ? (
-            <div className="flex items-start gap-3">
+            <div className={clsx("flex items-start gap-3", !params.loaded && "invisible")}>
               <span className="mt-1 w-16 shrink-0 text-xs text-text-secondary">
                 {t("workbench.quotaLabel")}
               </span>
@@ -997,7 +1000,7 @@ export function SuperPickyWorkbench({
             variant={running ? "secondary" : "primary"}
             className={running ? "border-danger/50 text-danger hover:bg-danger/15" : undefined}
             icon={running ? Square : Play}
-            disabled={(!running && (starting || runnableEntries.length === 0 || Boolean(engineMissing))) || Boolean(runState?.cancelling)}
+            disabled={(!running && (starting || !params.loaded || runnableEntries.length === 0 || Boolean(engineMissing))) || Boolean(runState?.cancelling)}
             onClick={() => void handleStartClick()}
           >
             {running

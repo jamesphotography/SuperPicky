@@ -5,6 +5,7 @@ import { FolderOpen, Maximize2, Minimize2, Star, Trash2, X } from "lucide-react"
 import clsx from "clsx";
 import type { ConflictPolicy, PartialTrashFailure } from "./api";
 import { useFavorites } from "./favorites";
+import { IS_MAC } from "./platform";
 import { useRecent } from "./recent";
 import { Button, ErrorBanner, IconButton, ICON } from "./ui";
 
@@ -281,7 +282,11 @@ export function DialogShell({
         )}
       >
         <div
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-border-color bg-bg-primary/50 px-4 py-2.5 select-none"
+          className={clsx(
+            "flex shrink-0 items-center justify-between gap-2 border-b border-border-color bg-bg-primary/50 px-4 py-2.5 select-none",
+            // Filling the window puts the title under the macOS traffic lights.
+            expanded && IS_MAC && "pl-[78px]",
+          )}
           onDoubleClick={expandable ? () => setExpanded((v) => !v) : undefined}
         >
           <h2 className="truncate text-base font-semibold tracking-tight text-text-primary">{title}</h2>
