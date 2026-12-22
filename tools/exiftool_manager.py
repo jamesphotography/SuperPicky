@@ -818,91 +818,10 @@ class ExifToolManager:
             pass
 
     def _get_exiftool_path(self) -> str:
-        """获取exiftool可执行文件路径"""
-        # V3.9.4: 处理 Windows 平台的可执行文件后缀
-        is_windows = sys.platform.startswith('win')
-        exe_name = 'exiftool.exe' if is_windows else 'exiftool'
+        """ExifTool 路径，见 core.exiftool_locator / ExifTool path, see core.exiftool_locator."""
+        from core.exiftool_locator import find_exiftool
 
-        if hasattr(sys, '_MEIPASS'):
-            # PyInstaller打包后的路径
-            base_path = sys._MEIPASS
-            print(f"🔍 PyInstaller environment detected")
-            print(f"   base_path (sys._MEIPASS): {base_path}")
-
-            # 使用新的目录结构：exiftools_mac 或 exiftools_win
-            if is_windows:
-                exiftool_dir = 'exiftools_win'
-            else:
-                exiftool_dir = 'exiftools_mac'
-            
-            exiftool_path = os.path.join(base_path, exiftool_dir, exe_name)
-            abs_path = os.path.abspath(exiftool_path)
-
-            print(f"   Checking {exe_name}...")
-            print(f"   Path: {abs_path}")
-            print(f"   Exists: {os.path.exists(abs_path)}")
-            
-            if os.path.exists(abs_path):
-                print(f"   ✅ Found {exe_name}")
-                return abs_path
-            else:
-                # Try path without extension (fallback)
-                fallback_path = os.path.join(base_path, exiftool_dir, 'exiftool')
-                if os.path.exists(fallback_path):
-                    print(f"   ✅ Found exiftool (fallback)")
-                    return fallback_path
-                
-                print(f"   ⚠️  {exe_name} not found")
-                return abs_path
-        else:
-            # 开发环境路径
-            # V3.9.3: 优先使用系统 exiftool（解决 ARM64/Intel 不兼容问题）
-            import shutil
-            system_exiftool = shutil.which('exiftool')
-            if system_exiftool:
-                print(f"🔍 Using system ExifTool: {system_exiftool}")
-                return system_exiftool
-            
-            # 回退到项目目录下的 exiftool
-            # 优先使用 main.py 注入的真实 app 根目录（补丁覆盖层兼容）
-            project_parent = getattr(sys, '_SUPERPICKY_APP_ROOT',
-                                     os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            project_root = os.path.join(project_parent, 'tools')
-            print(f"🔍 Development environment detected")
-            print(f"   project_root: {project_root}")
-            print(f"   project_parent: {project_parent}")
-            print(f"   is_windows: {is_windows}")
-            print(f"   exe_name: {exe_name}")
-            
-            # 使用新的目录结构
-            if is_windows:
-                exiftool_dir = 'exiftools_win'
-                # 尝试在项目根目录（父目录）中查找
-                exiftool_path = os.path.join(project_parent, exiftool_dir, exe_name)
-                print(f"   Windows path: {exiftool_path}")
-                print(f"   Exists: {os.path.exists(exiftool_path)}")
-            else:
-                exiftool_dir = 'exiftools_mac'
-                exiftool_path = os.path.join(project_parent, exiftool_dir, exe_name)
-                print(f"   macOS path: {exiftool_path}")
-                print(f"   Exists: {os.path.exists(exiftool_path)}")
-            
-            if os.path.exists(exiftool_path):
-                print(f"   ✅ Found {exe_name} at {exiftool_path}")
-                return exiftool_path
-            
-            # 如果新路径不存在，尝试旧路径（兼容性）
-            if is_windows:
-                win_path = os.path.join(project_parent, 'exiftool.exe')
-                print(f"   Trying old Windows path: {win_path}")
-                print(f"   Exists: {os.path.exists(win_path)}")
-                if os.path.exists(win_path):
-                    return win_path
-            
-            fallback_path = os.path.join(project_parent, 'exiftool')
-            print(f"   Final fallback path: {fallback_path}")
-            print(f"   Exists: {os.path.exists(fallback_path)}")
-            return fallback_path
+        return find_exiftool()
 
 
     def _verify_exiftool(self) -> bool:

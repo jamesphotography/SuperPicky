@@ -96,59 +96,10 @@ class BurstDetector:
             pass  # 使用默认值
     
     def _find_exiftool(self) -> str:
-        """查找 ExifTool 路径"""
-        # V3.9.4: 处理 Windows 平台的可执行文件后缀
-        is_windows = sys.platform.startswith('win')
-        exe_name = 'exiftool.exe' if is_windows else 'exiftool'
+        """ExifTool 路径，见 core.exiftool_locator / ExifTool path, see core.exiftool_locator."""
+        from core.exiftool_locator import find_exiftool
 
-        # V3.9: 优先检查 PyInstaller 打包环境
-        if hasattr(sys, '_MEIPASS'):
-            # V4.0.2: 使用平台特定目录
-            if is_windows:
-                bundled = os.path.join(sys._MEIPASS, 'exiftools_win', exe_name)
-            else:
-                bundled = os.path.join(sys._MEIPASS, 'exiftools_mac', exe_name)
-            if os.path.exists(bundled):
-                return bundled
-            # 备选
-            fallback = os.path.join(sys._MEIPASS, 'exiftools_mac', 'exiftool')
-            if os.path.exists(fallback):
-                return fallback
-        
-        # 开发环境: 优先使用项目内置的 exiftool（优先使用 main.py 注入的真实 app 根目录）
-        project_root = getattr(sys, '_SUPERPICKY_APP_ROOT',
-                               os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        
-        # Windows 平台优先检查 exiftools_win 目录
-        if is_windows:
-            # 1. 检查 exiftools_win 目录
-            exiftools_win = os.path.join(project_root, 'exiftools_win', 'exiftool.exe')
-            if os.path.exists(exiftools_win):
-                return exiftools_win
-            
-            # 2. 检查项目根目录的 exiftool.exe
-            builtin_win = os.path.join(project_root, 'exiftool.exe')
-            if os.path.exists(builtin_win):
-                return builtin_win
-
-        # 非 Windows 平台或 Windows 平台的其他检查
-        # V4.0.2: 优先检查 exiftools_mac 目录
-        exiftools_mac = os.path.join(project_root, 'exiftools_mac', 'exiftool')
-        if os.path.exists(exiftools_mac):
-            return exiftools_mac
-        
-        # 后备：项目根目录
-        builtin = os.path.join(project_root, 'exiftool')
-        if os.path.exists(builtin):
-            return builtin
-        
-        # 否则使用系统 exiftool
-        import shutil
-        system_exiftool = shutil.which('exiftool')
-        if system_exiftool:
-            return system_exiftool
-            
-        return exe_name if is_windows else 'exiftool'
+        return find_exiftool()
     
     def read_timestamps(self, filepaths: List[str]) -> List[PhotoTimestamp]:
         """
