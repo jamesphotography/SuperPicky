@@ -13,7 +13,7 @@ import shutil
 import threading
 from typing import Optional
 
-from core.directory_reset import _inside
+from core.directory_reset import _inside, lies_inside
 from core.folder_layout import compute_target_folder, normalize_layout
 
 # Manifest 并发写保护 / concurrent-write guard for manifest JSON
@@ -95,6 +95,10 @@ def move_photo_on_metadata_change(
     current_abs = photo.get("current_path") or photo.get("original_path") or ""
     if not current_abs or not os.path.exists(current_abs):
         return False
+    # 路径来自 report.db，指到照片文件夹外的绝不搬
+    # The path comes from report.db: never move a file outside the photo folder
+    if not lies_inside(current_abs, dir_path):
+        return False
 
     # 2. 计算相对路径（用于 burst / root 检测）
     try:
@@ -151,6 +155,8 @@ def move_photo_on_metadata_change(
 
     # 8. 执行移动
     new_abs_folder = os.path.join(dir_path, new_rel_folder)
+    if not _inside(new_abs_folder, dir_path):
+        return False  # 库里的鸟名带路径 / a stored species name that is a path
     os.makedirs(new_abs_folder, exist_ok=True)
 
     moved_raw_rel: Optional[str] = None
@@ -333,6 +339,8 @@ def _move_burst_on_rating_change(
 
     new_parent_abs = os.path.join(dir_path, new_parent_rel)
     new_burst_abs = os.path.join(new_parent_abs, burst_folder_name)
+    if not _inside(new_burst_abs, dir_path):
+        return False  # 库里的鸟名带路径 / a stored species name that is a path
     if os.path.exists(new_burst_abs):
         from tools.utils import log_message
         log_message(f"[rating_mover] burst move skipped, target exists: {new_burst_abs}")
@@ -433,6 +441,12 @@ def change_bird_species(
         True 表示执行了更新（含仅 DB 更新），False 表示完全跳过或移动失败
     """
     if not _ensure_current_path(dir_path, photo, report_db, db_key, failures):
+        return False
+    # 路径来自 report.db，指到照片文件夹外的既不搬也不写
+    # The path comes from report.db: a photo outside the folder is neither moved nor written
+    current_abs = photo.get("current_path") or photo.get("original_path") or ""
+    if not lies_inside(current_abs, dir_path):
+        _record_failure(failures, os.path.basename(current_abs), "outside_folder")
         return False
 
     burst_id = photo.get("burst_id")
@@ -784,6 +798,9 @@ def _change_bird_species_single(
             files_to_move.append(("xmp", xmp_abs))
 
         new_abs_folder = os.path.join(dir_path, new_rel_folder)
+        if not _inside(new_abs_folder, dir_path):
+            _record_failure(failures, os.path.basename(current_abs), "outside_folder")
+            return False
         os.makedirs(new_abs_folder, exist_ok=True)
 
         raw_moved = False
@@ -901,6 +918,9 @@ def _change_bird_species_burst(
     moved = False
     if os.path.normpath(new_rating_folder_rel) != os.path.normpath(rating_folder_rel):
         new_burst_parent_abs = os.path.join(dir_path, new_rating_folder_rel)
+        if not _inside(new_burst_parent_abs, dir_path):
+            _record_failure(failures, burst_folder_name, "outside_folder")
+            return False
         os.makedirs(new_burst_parent_abs, exist_ok=True)
         new_burst_abs = os.path.join(new_burst_parent_abs, burst_folder_name)
         if os.path.exists(new_burst_abs):
@@ -955,11 +975,9 @@ def _change_bird_species_burst(
         if not moved and bp_cur_path:
             # 目录没变（同名鸟种目录）也要更新元数据
             # Folder unchanged, but the species did change — still retag.
-            _collect_changed(
-                changed_files,
-                bp_cur_path if os.path.isabs(bp_cur_path)
-                else os.path.join(dir_path, bp_cur_path),
-            )
+            bp_abs = os.path.join(dir_path, bp_cur_path)  # 绝对路径原样保留 / absolute stays as is
+            if lies_inside(bp_abs, dir_path):
+                _collect_changed(changed_files, bp_abs)
 
         if is_merged:
             bp_key = (bp.get("source_dir", ""), bp_filename)

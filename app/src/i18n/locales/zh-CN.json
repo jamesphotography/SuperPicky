@@ -109,6 +109,7 @@
     "busy": "上一个任务还没完成，请稍后再试",
     "diskFull": "磁盘空间不足",
     "noPermission": "没有权限访问这个文件或文件夹",
+    "outsideFolder": "记录里的照片不在这个文件夹里，没有改动它",
     "fileInUse": "文件正被其他程序使用",
     "exiftoolUnavailable": "ExifTool 无法启动，请重新安装 SuperPicky",
     "openFailed": "无法打开文件夹：{{detail}}",

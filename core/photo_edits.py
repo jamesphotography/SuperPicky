@@ -214,6 +214,24 @@ def species_folder_bird_name(photo: Dict[str, Any], lang: str) -> str:
 #  改星级 / Change rating
 # ============================================================
 
+def _outside_folder(dir_path: str, photo: Dict[str, Any]) -> bool:
+    """
+    照片文件存在、但在照片文件夹之外（report.db 被改过，或文件夹是别人给的）。
+
+    参数 / Parameters:
+        dir_path (str): 批次根目录 / Batch root.
+        photo (Dict[str, Any]): 路径为绝对路径的照片字典 / Photo with absolute paths.
+
+    返回 / Returns:
+        bool: True 表示不能搬也不能写 / True when it must be left alone.
+
+    The photo's file exists but lies outside the photo folder.
+    """
+    from core.directory_reset import lies_inside
+    path = photo.get("current_path") or photo.get("original_path") or ""
+    return bool(path) and os.path.exists(path) and not lies_inside(path, dir_path)
+
+
 def move_then_write_rating(
     dir_path: str,
     photo: Dict[str, Any],
@@ -262,7 +280,7 @@ def move_then_write_rating(
     返回 / Returns:
         Dict[str, Any]: ``{"moved": bool, "path": str, "written": bool,
             "error": Optional[str]}``；error 为 move_failed / file_missing /
-            write_failed 之一。
+            write_failed / outside_folder 之一。
 
     Move by the new rating, then write rating + caption at the post-move path,
     synchronously (callers serialize). Never raises; failures are logged and
@@ -286,6 +304,10 @@ def move_then_write_rating(
     if not path or not os.path.exists(path):
         log(f"[rating_mover] metadata write skipped, file missing: {path}")
         result["error"] = result["error"] or "file_missing"
+        return result
+    if _outside_folder(dir_path, photo):
+        log(f"[rating_mover] metadata write skipped, outside the photo folder: {path}")
+        result.update(path="", error="outside_folder")
         return result
     try:
         if writer is None:
@@ -367,6 +389,9 @@ def set_rating(
     }
     if previous is not None and int(previous) == rating:
         return outcome
+    if _outside_folder(dir_path, photo):
+        outcome["error"] = "outside_folder"
+        return outcome
 
     from core.rating_caption import mark_manual_change
     caption = mark_manual_change(photo.get("caption"), rating, translate)
@@ -423,7 +448,7 @@ def mark_no_bird(
 
     返回 / Returns:
         Dict[str, Any]: ``{"file", "moved", "path", "error"}``；error 为 move_failed /
-            file_missing / write_failed 之一或 None。
+            file_missing / write_failed / outside_folder 之一或 None。
 
     Mark one photo as not a bird: DB, then move, then clear the species from the file and
     write the rating. Its confirmed-species lock goes too. Burst members are untouched;
@@ -436,6 +461,8 @@ def mark_no_bird(
 
     log = log or _default_log
     db_key = photo.get("filename")
+    if _outside_folder(dir_path, photo):
+        return {"file": db_key, "moved": False, "path": "", "error": "outside_folder"}
     # 清空之前先记下旧鸟名，写入器靠它认出该删哪个关键字
     # Keep the old name: the writer needs it to find the keyword to drop
     old_title = species_metadata_title(photo.get("bird_species_cn") or "",

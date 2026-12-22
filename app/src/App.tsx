@@ -1384,7 +1384,7 @@ export default function App() {
     else if (r.failed.length > 0) {
       const detail = r.failed
         .slice(0, 3)
-        .map((f) => `${f.file}: ${f.error ?? "?"}`)
+        .map((f) => `${f.file}: ${errorText(f.error ?? "?")}`)
         .join("; ");
       setSendError(t("spWriteback.failed", { count: r.failed.length, detail }));
     }
@@ -1509,7 +1509,7 @@ export default function App() {
       if (failed.length > 0) {
         const detail = failed
           .slice(0, 3)
-          .map((f) => `${f.file}: ${f.error ?? "?"}`)
+          .map((f) => `${f.file}: ${errorText(f.error ?? "?")}`)
           .join("; ");
         setSendError(t("spSpecies.failed", { count: failed.length, detail }));
       }
@@ -4076,7 +4076,7 @@ export default function App() {
                   if (failed.length > 0) {
                     const detail = failed
                       .slice(0, 3)
-                      .map((f) => `${f.file}: ${f.error ?? "?"}`)
+                      .map((f) => `${f.file}: ${errorText(f.error ?? "?")}`)
                       .join("; ");
                     setSendError(t("spSpecies.failed", { count: failed.length, detail }));
                   }

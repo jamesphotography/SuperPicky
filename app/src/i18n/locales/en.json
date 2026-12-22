@@ -111,6 +111,7 @@
     "busy": "The previous task has not finished yet. Try again in a moment.",
     "diskFull": "The disk is full.",
     "noPermission": "No permission to access this file or folder.",
+    "outsideFolder": "The recorded photo is outside this folder, so it was not changed.",
     "fileInUse": "The file is in use by another program.",
     "exiftoolUnavailable": "ExifTool could not start. Please reinstall SuperPicky.",
     "openFailed": "Couldn't open folder: {{detail}}",

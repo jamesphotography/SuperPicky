@@ -31,11 +31,42 @@ def _inside(path: str, root: str) -> bool:
 
     Whether path, with symlinks resolved, still lies inside root.
     """
+    return _inside_real(os.path.realpath(path), os.path.realpath(root))
+
+
+def _inside_real(real: str, base: str) -> bool:
+    """
+    已解析的 real 是否在已解析的 base 之内。/ Whether resolved real lies inside resolved base.
+    """
     try:
-        real, base = os.path.realpath(path), os.path.realpath(root)
         return os.path.commonpath([real, base]) == base
     except ValueError:  # Windows 上不同盘符 / different drives on Windows
         return False
+
+
+def lies_inside(path: str, root: str) -> bool:
+    """
+    path 这个条目本身是否放在 root 之内（解析它所在目录的符号链接，不解析它自己）。
+
+    report.db 里的路径不可全信（文件夹可能是别人给的），改星级、改鸟种要搬或要写
+    一个文件之前先问这里。文件夹里的符号链接照片算在内：搬的是链接，不是它指向的文件。
+
+    参数:
+    path (str): 照片或目录的绝对路径
+    root (str): 照片目录
+
+    返回:
+    bool: 在 root 之内为 True；root 本身不算
+
+    Whether the entry itself sits inside root (links in its parent folders are
+    resolved, the entry is not). Paths in report.db cannot be trusted, so edits ask
+    here before moving or writing a file. A symlinked photo in the folder counts:
+    moving it moves the link. root itself does not count.
+    """
+    path = os.path.normpath(path)
+    entry = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
+    base = os.path.realpath(root)
+    return entry != base and _inside_real(entry, base)
 
 
 def _safe_to_move(src: str, root: str) -> bool:

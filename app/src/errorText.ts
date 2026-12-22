@@ -11,10 +11,11 @@ const RULES: readonly (readonly [RegExp, string])[] = [
   [/^The bird ID engine could not be started$|^failed to (spawn|capture|write to) resident engine\b|^resident engine (exited|timed out|stdin closed)/, "error.engineStart"],
   [/^another folder move is already in progress$/, "error.moveRunning"],
   [/^(stale|folder changed|bad index)$/, "error.folderChanged"],
-  [/^(File not found|folder does not exist\b.*)$/, "error.fileMissing"],
+  [/^outside_folder$/, "error.outsideFolder"],
+  [/^(File not found|file_missing|source_missing|folder does not exist\b.*)$/, "error.fileMissing"],
   [/^Clipboard image is empty$|^Dropped file is empty$/, "error.imageEmpty"],
   [/^Dropped file exceeds\b|^Clipboard image dimensions overflow$/, "error.imageTooLarge"],
-  [/^(backup )?destination already exists\b|^target already exists\b|^duplicate target\b/, "error.nameExists"],
+  [/^(backup )?destination already exists\b|^target already exists\b|^target_exists$|^duplicate target\b/, "error.nameExists"],
   [/^busy$/, "error.busy"],
   [/^disk full$/, "error.diskFull"],
 ];
