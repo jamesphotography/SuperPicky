@@ -83,12 +83,16 @@ fn item_offset(iloc: &[u8], want: u64) -> Option<u64> {
         let in_file = version == 0 || r.num(2)? & 15 == 0;
         r.num(2)?;
         let base = r.num(base_len)?;
+        // Only the first extent matters. The rest is skipped in one step: fields may be zero
+        // bytes long, so looping over them could take billions of turns.
+        let extents = r.num(2)? as usize;
+        let table = extents * (index_len + offset_len + length_len);
+        let (mut extent, rest) = r.0.split_at_checked(table).map(|(t, rest)| (Reader(t), rest))?;
+        r.0 = rest;
         let mut first = None;
-        for _ in 0..r.num(2)? {
-            r.num(index_len)?;
-            let offset = r.num(offset_len)?;
-            r.num(length_len)?;
-            first = first.or(Some(offset));
+        if extents > 0 {
+            extent.num(index_len)?;
+            first = extent.num(offset_len);
         }
         if id == want {
             return first.filter(|_| in_file)?.checked_add(base);
@@ -107,4 +111,30 @@ pub fn exif_tiff_offset(src: &Source) -> Option<u64> {
     let mut skip = [0u8; 4];
     src.read_at(at, &mut skip).ok()?;
     at.checked_add(4)?.checked_add(u64::from(u32::from_be_bytes(skip))).filter(|o| *o < src.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Zero-sized fields let a small table claim billions of extents.
+    #[test]
+    fn empty_extents_cost_nothing() {
+        let mut iloc = vec![0, 0, 0, 0, 0, 0, 0xFF, 0xFF];
+        for _ in 0..0xFFFF {
+            iloc.extend([0, 2, 0, 0, 0xFF, 0xFF]);
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(item_offset(&iloc, 1)));
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(1)), Ok(None));
+    }
+
+    #[test]
+    fn first_extent_of_a_later_item() {
+        // Offset and length 4 bytes; item 1 has two extents, item 2 one.
+        let mut iloc = vec![0, 0, 0, 0, 0x44, 0, 0, 2];
+        iloc.extend([0, 1, 0, 0, 0, 2, 0, 0, 0, 9, 0, 0, 0, 1, 0, 0, 0, 10, 0, 0, 0, 1]);
+        iloc.extend([0, 2, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 5]);
+        assert_eq!((item_offset(&iloc, 1), item_offset(&iloc, 2)), (Some(9), Some(256)));
+    }
 }

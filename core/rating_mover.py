@@ -13,6 +13,7 @@ import shutil
 import threading
 from typing import Optional
 
+from core.directory_reset import _inside
 from core.folder_layout import compute_target_folder, normalize_layout
 
 # Manifest 并发写保护 / concurrent-write guard for manifest JSON
@@ -139,7 +140,7 @@ def move_photo_on_metadata_change(
     # 纯 JPEG 照片的 temp_jpeg_path 就是它自己，不能再搬第二次，issue #171）
     # Companion JPEG only; never relocate the internal cache preview, and
     # never move a JPEG-only photo twice (issue #171).
-    jpeg_abs, jpeg_is_body = _companion_jpeg(current_abs, photo)
+    jpeg_abs, jpeg_is_body = _companion_jpeg(current_abs, photo, dir_path)
     if jpeg_abs:
         files_to_move.append(("jpeg", jpeg_abs))
 
@@ -586,7 +587,7 @@ def _same_file(a: str, b: str) -> bool:
     return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
 
 
-def _companion_jpeg(current_abs: str, photo: dict) -> tuple[str, bool]:
+def _companion_jpeg(current_abs: str, photo: dict, dir_path: str) -> tuple[str, bool]:
     """
     找出需要跟原图一起搬的「真配套 JPEG」。
 
@@ -599,6 +600,7 @@ def _companion_jpeg(current_abs: str, photo: dict) -> tuple[str, bool]:
     参数 / Args:
         current_abs: 原图本体的绝对路径 / absolute path of the image body
         photo:       照片记录（读取 temp_jpeg_path）/ the photo record
+        dir_path:    批次根目录；指到它外面的 JPEG 不搬 / batch root; a JPEG outside it stays put
 
     返回 / Returns:
         tuple[str, bool]: (要单独搬的配套 JPEG 路径，没有则为空串;
@@ -613,7 +615,10 @@ def _companion_jpeg(current_abs: str, photo: dict) -> tuple[str, bool]:
         return "", False
     if _same_file(jpeg_abs, current_abs):
         return "", True
-    if not os.path.exists(jpeg_abs):
+    # 路径来自 report.db（文件夹可能是别人给的）：绝不搬走批次目录之外的文件
+    # The path comes from report.db, which may be someone else's: never move a file
+    # that lies outside the batch folder
+    if not os.path.exists(jpeg_abs) or not _inside(jpeg_abs, dir_path):
         return "", False
     return jpeg_abs, False
 
@@ -770,7 +775,7 @@ def _change_bird_species_single(
         # internal cache preview, and relocating that corrupts the library.
         # 纯 JPEG 照片的 temp_jpeg_path 就是它自己，只搬一次（issue #171）。
         # A JPEG-only photo's temp_jpeg_path is the body: move it once (#171).
-        jpeg_abs, jpeg_is_body = _companion_jpeg(current_abs, photo)
+        jpeg_abs, jpeg_is_body = _companion_jpeg(current_abs, photo, dir_path)
         if jpeg_abs:
             files_to_move.append(("jpeg", jpeg_abs))
 

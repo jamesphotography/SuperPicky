@@ -82,6 +82,25 @@ def test_metadata_failure_is_reported(tmp_path, writer, monkeypatch):  # noqa: F
     assert result["ok"] is False and result["error"] == "write_failed"
 
 
+def test_companion_jpeg_outside_the_folder_is_left_alone(tmp_path, writer, monkeypatch):  # noqa: F811
+    """库里的配套 JPEG 指到批次目录外时不写它（库可能是别人给的）。"""
+    from tools.report_db import ReportDB
+    touched = []
+    monkeypatch.setattr(FakeWriter, "clear_species_metadata",
+                        lambda self, path, **k: touched.append(path) or True, raising=False)
+    root, outside = tmp_path / "batch", tmp_path / "private.jpg"
+    root.mkdir()
+    outside.write_bytes(b"jpg")
+    _make_batch(root, [("IMG_1", 3, "家燕", "Barn Swallow", None)])
+    db = ReportDB(str(root))
+    db.update_photo("IMG_1", {"temp_jpeg_path": os.path.join("..", "private.jpg")})
+    db.close()
+    assert _run(root, ["IMG_1"])[0] == 0
+    assert outside.exists(), "the file must not be moved into the batch"
+    assert len(touched) == 1 and "private.jpg" not in touched[0]
+    assert not any("private.jpg" in path for path, _, _ in writer.ratings)
+
+
 def test_clearing_removes_the_tags_instead_of_leaving_empty_ones(tmp_path):
     """
     清鸟名用真 exiftool 验证：边车里不能留空标题 / 空白关键字，重复清理也算成功。

@@ -429,6 +429,7 @@ def mark_no_bird(
     write the rating. Its confirmed-species lock goes too. Burst members are untouched;
     changing the species undoes it.
     """
+    from core.directory_reset import _inside
     from core.rating_caption import mark_manual_change
     from core.rating_mover import _is_internal_cache_path
     from core.species_locks import remove_species_locks
@@ -461,11 +462,12 @@ def mark_no_bird(
     io = move_then_write_rating(dir_path, photo, -1, "", layout, report_db, db_key,
                                 caption=caption, writer=writer, log=log)
     error = io["error"] or error
-    # 配套 JPEG 是用户的文件才清；内部缓存预览不算
-    # The companion JPEG too, unless it is SuperPicky's own cached preview
+    # 配套 JPEG 是用户的文件才清；内部缓存预览不算。路径来自库，指到批次目录外的一律不写
+    # The companion JPEG too, unless it is SuperPicky's own cached preview. The path comes
+    # from the DB, so one that leaves the batch folder is never written
     files = [io["path"]]
     jpeg = photo.get("temp_jpeg_path") or ""
-    if jpeg and jpeg != io["path"] and not _is_internal_cache_path(jpeg):
+    if jpeg and jpeg != io["path"] and not _is_internal_cache_path(jpeg) and _inside(jpeg, dir_path):
         files.append(jpeg)
     for path in files:
         if not path or not os.path.exists(path):

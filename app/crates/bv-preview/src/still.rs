@@ -25,6 +25,8 @@ const TIERS: [u32; 2] = [1024, 3072];
 const MAX_PIXELS: f64 = 80e6;
 /// Decoded size we accept (a 200 MP 16-bit panorama is 1.2 GB).
 const MAX_DECODED: u64 = 1536 << 20;
+/// Pixels we accept: a grey or 1-bit file is small but still becomes 3 bytes per pixel.
+const MAX_SOURCE: u64 = 256_000_000;
 /// Decodes above this run one at a time, so workers cannot add up to many GB.
 const LARGE_DECODE: u64 = 192 << 20;
 static LARGE: Mutex<()> = Mutex::new(());
@@ -88,7 +90,7 @@ pub(crate) fn inspect(src: &Source, path: &Path, kind: Kind) -> Option<PreviewIn
     } else {
         decoder(path, kind)?.dimensions()
     };
-    if width == 0 || height == 0 {
+    if width == 0 || height == 0 || pixels(width, height) > MAX_SOURCE {
         return None;
     }
     let long = width.max(height);
@@ -107,18 +109,35 @@ pub(crate) fn inspect(src: &Source, path: &Path, kind: Kind) -> Option<PreviewIn
     Some(PreviewInfo { format: Format::Still, orientation, meta, images, full_size: Some((width, height)) })
 }
 
+fn pixels(w: u32, h: u32) -> u64 {
+    u64::from(w) * u64::from(h)
+}
+
+/// Large pictures take turns. `bytes`: the biggest buffer the decode needs.
+fn turn(bytes: u64) -> Option<std::sync::MutexGuard<'static, ()>> {
+    (bytes > LARGE_DECODE).then(|| LARGE.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// The picture as a JPEG with the long edge of `img`, carrying its own colour profile.
 pub(crate) fn render(path: &Path, kind: Kind, img: &EmbeddedJpeg, adobe: bool) -> Option<Vec<u8>> {
     let edge = img.long_edge();
+    // Checked again here: the file may have changed since `inspect`. Held until the JPEG is made.
+    let _turn;
     let (px, w, h, icc) = if kind == Kind::Heif {
+        let (w, h) = heif_size(path)?;
+        if pixels(w, h) > MAX_SOURCE {
+            return None;
+        }
+        _turn = turn(pixels(w, h) * 4);
         heif_pixels(path, edge)?
     } else {
         let mut dec = decoder(path, kind)?;
+        let (w, h) = dec.dimensions();
         let bytes = dec.total_bytes();
-        if bytes > MAX_DECODED {
+        if bytes > MAX_DECODED || pixels(w, h) > MAX_SOURCE {
             return None;
         }
-        let _serial = (bytes > LARGE_DECODE).then(|| LARGE.lock().unwrap_or_else(|e| e.into_inner()));
+        _turn = turn(bytes.max(pixels(w, h) * 3));
         let icc = dec.icc_profile().ok().flatten();
         let img = DynamicImage::from_decoder(dec).ok()?;
         let (w, h) = (img.width(), img.height());
@@ -348,6 +367,26 @@ mod tests {
             std::fs::write(d.join(name), bytes).unwrap();
             assert!(RawFile::open(&d.join(name)).is_err(), "{name}");
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 1-bit and grey pictures are small in the file and in the decoder, but grow threefold as RGB.
+    #[test]
+    fn too_many_pixels_are_refused_from_the_header() {
+        let d = dir("huge");
+        let p = d.join("huge.png");
+        image::GrayImage::new(8, 8).save(&p).unwrap();
+        let mut b = std::fs::read(&p).unwrap();
+        // IHDR: width and height, then its CRC.
+        b[16..20].copy_from_slice(&30_000u32.to_be_bytes());
+        b[20..24].copy_from_slice(&30_000u32.to_be_bytes());
+        let crc = !b[12..29].iter().fold(!0u32, |c, v| {
+            (0..8).fold(c ^ u32::from(*v), |c, _| if c & 1 == 1 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 })
+        });
+        b[29..33].copy_from_slice(&crc.to_be_bytes());
+        std::fs::write(&p, &b).unwrap();
+        assert!(decoder(&p, Kind::Png).is_some(), "the header itself is valid");
+        assert!(RawFile::open(&p).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 
