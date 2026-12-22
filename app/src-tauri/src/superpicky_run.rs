@@ -413,11 +413,14 @@ pub fn engine_lead_args(cfg: &SuperPickyConfig) -> Vec<OsString> {
     args
 }
 
-/// A `Command` for the engine with its lead arguments (see [`engine_lead_args`]) and, on
-/// Windows, no console window. Callers add the subcommand and pipes.
+/// A `Command` for the engine with its lead arguments (see [`engine_lead_args`]), the path of
+/// the app's ExifTool and, on Windows, no console window. Callers add the subcommand and pipes.
 pub fn engine_command(cfg: &SuperPickyConfig) -> Command {
     let mut cmd = Command::new(&cfg.program);
     cmd.args(engine_lead_args(cfg));
+    if let Some(p) = crate::exiftool::own_exiftool() {
+        cmd.env("SUPERPICKY_EXIFTOOL", p);
+    }
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -1223,6 +1226,17 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// The engine must use the same ExifTool as the shell; it no longer carries its own.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn engine_command_passes_our_exiftool() {
+        let cfg = SuperPickyConfig { program: "engine".into(), prefix_args: Vec::new(), lang: None };
+        let cmd = engine_command(&cfg);
+        let passed = cmd.get_envs().find(|(k, _)| *k == "SUPERPICKY_EXIFTOOL").and_then(|(_, v)| v);
+        let own = crate::exiftool::own_exiftool().expect("the repository copy");
+        assert_eq!(passed, Some(own.as_os_str()));
     }
 
     #[test]

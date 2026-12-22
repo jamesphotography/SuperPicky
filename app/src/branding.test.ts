@@ -43,6 +43,7 @@ describe("SuperPicky branding", () => {
     "lightroom.desc",
     "about.telemetryDesc",
     "onboarding.telemetryNotice",
+    "error.exiftoolUnavailable",
   ]);
 
   for (const [name, locale] of locales) {

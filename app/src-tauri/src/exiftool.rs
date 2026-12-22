@@ -66,13 +66,53 @@ fn new_cmd(bin: &Path) -> Command {
     cmd
 }
 
-/// Locates an `exiftool` executable from optional user override, `PATH`, or common install locations.
+/// Where the copy shipped with the app sits, relative to the running executable:
+/// `<App>.app/Contents/Resources/exiftool/exiftool` on macOS,
+/// `<install dir>\exiftool\exiftool.exe` on Windows. `None` on other systems.
+pub fn bundled_exiftool_path(current_exe: &Path) -> Option<PathBuf> {
+    let dir = current_exe.parent()?;
+    if cfg!(target_os = "macos") {
+        Some(dir.parent()?.join("Resources").join("exiftool").join("exiftool"))
+    } else if cfg!(target_os = "windows") {
+        Some(dir.join("exiftool").join("exiftool.exe"))
+    } else {
+        None
+    }
+}
+
+/// The app's own copy, also handed to the engine. Debug builds and tests, which have no
+/// bundle around them, use the one in the repository.
+pub fn own_exiftool() -> Option<PathBuf> {
+    let bundled = std::env::current_exe().ok().and_then(|exe| bundled_exiftool_path(&exe));
+    if let Some(p) = bundled.filter(|p| p.is_file()) {
+        return Some(p);
+    }
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    let rel = if cfg!(target_os = "macos") {
+        "exiftools_mac/exiftool"
+    } else if cfg!(target_os = "windows") {
+        "exiftools_win/exiftool.exe"
+    } else {
+        return None;
+    };
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2)?;
+    Some(repo.join(rel)).filter(|p| p.is_file())
+}
+
+/// Locates an `exiftool` executable: optional user override, the app's own copy, `PATH`, then
+/// common install locations.
 pub fn find_exiftool(custom_path: Option<&str>) -> Option<PathBuf> {
     if let Some(raw) = custom_path.map(str::trim).filter(|s| !s.is_empty()) {
         let p = PathBuf::from(raw);
         if p.is_file() {
             return Some(p);
         }
+    }
+
+    if let Some(p) = own_exiftool() {
+        return Some(p);
     }
 
     #[cfg(target_os = "windows")]
@@ -365,6 +405,28 @@ pub async fn exiftool_inspect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_path_is_next_to_the_app() {
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            bundled_exiftool_path(Path::new("/应用 程序/SuperPicky.app/Contents/MacOS/superpicky")),
+            Some(PathBuf::from("/应用 程序/SuperPicky.app/Contents/Resources/exiftool/exiftool"))
+        );
+        #[cfg(target_os = "windows")]
+        assert_eq!(
+            bundled_exiftool_path(Path::new(r"C:\慧眼 选鸟\SuperPicky.exe")),
+            Some(PathBuf::from(r"C:\慧眼 选鸟\exiftool\exiftool.exe"))
+        );
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn own_copy_wins_over_path() {
+        let own = own_exiftool().expect("the repository copy");
+        assert_eq!(find_exiftool(None), Some(own.clone()));
+        assert_eq!(find_exiftool(Some("/no/such/exiftool")), Some(own));
+    }
 
     #[test]
     fn parses_grouped_exiftool_json_and_extracts_highlights() {

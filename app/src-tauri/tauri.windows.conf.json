@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "../../exiftools_win/": "exiftool/"
+    }
+  }
+}

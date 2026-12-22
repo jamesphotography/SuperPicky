@@ -1253,11 +1253,11 @@ export default function App() {
       });
       setDistancesLoadedGen(gen);
     } catch (e) {
-      setFileOpNotice(String(e));
+      setFileOpNotice(String(e) === "exiftool_not_found" ? t("error.exiftoolUnavailable") : String(e));
     } finally {
       setLoadingDistances(false);
     }
-  }, [folder, loadingDistances]);
+  }, [folder, loadingDistances, t]);
 
   const counts = useMemo<Counts>(() => {
     const c = { rated: 0, picks: 0, rejects: 0 };

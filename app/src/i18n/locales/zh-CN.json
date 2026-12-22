@@ -80,6 +80,7 @@
     "hint": "支持 NEF、CR3、ARW、RAF、ORF、DNG 和 JPEG"
   },
   "error": {
+    "exiftoolUnavailable": "ExifTool 无法启动，请重新安装 SuperPicky",
     "openFailed": "无法打开文件夹：{{detail}}",
     "saveFailed": "保存标记失败：{{detail}}",
     "marksLoadFailed": "无法读取评分和标记（XMP）：{{detail}}",

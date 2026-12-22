@@ -82,6 +82,7 @@
     "hint": "NEF, CR3, ARW, RAF, ORF, DNG and JPEG"
   },
   "error": {
+    "exiftoolUnavailable": "ExifTool could not start. Please reinstall SuperPicky.",
     "openFailed": "Couldn't open folder: {{detail}}",
     "saveFailed": "Could not save marks: {{detail}}",
     "marksLoadFailed": "Couldn't read ratings and labels (XMP): {{detail}}",
