@@ -686,6 +686,8 @@ mod tests {
 
     /// A file name with newlines must not smuggle exiftool options into the
     /// `-stay_open` argument stream (which would let it rewrite a sibling original).
+    // Windows 不允许文件名里有换行。/ Windows does not allow line breaks in file names.
+    #[cfg(unix)]
     #[test]
     fn newline_in_file_name_cannot_inject_exiftool_options() {
         let store = FocusStore::new();
