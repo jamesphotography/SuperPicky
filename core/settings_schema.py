@@ -447,6 +447,10 @@ def _build_sections() -> Tuple[Section, ...]:
             )),
             _real("flight_check", "bool", "settings.culling_flight_label"),
             _real("burst_check", "bool", "settings.culling_burst_label"),
+            # 由外壳播放；放进表里是为了沿用用户在 4.x 的选择
+            # Played by the shell; listed here so the user's 4.x choice carries over
+            _real("completion_sound_enabled", "bool", "advanced_settings.completion_sound",
+                  help_key="advanced_settings.completion_sound_hint"),
         )),
         Section("birdid", "common", "settings.sec_birdid", (
             _real("birdid_auto_identify", "bool", "settings.birdid_auto_label"),

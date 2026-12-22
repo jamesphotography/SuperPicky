@@ -27,12 +27,14 @@ mod previews;
 mod quick_export;
 mod replace;
 mod scanner;
+mod sound;
 mod staging;
 mod stats;
 mod superpicky;
 mod pano;
 mod superpicky_engine;
 mod engine_worker;
+mod lightroom;
 mod superpicky_run;
 mod superpicky_writeback;
 mod thumbs;
@@ -379,6 +381,13 @@ mod tests {
     use super::{format_exposure, MenuLabels};
 
     #[test]
+    fn default_staging_folder_is_under_the_home_folder() {
+        let home = std::env::temp_dir();
+        let got = super::default_staging_in(Some(home.clone().into_os_string()));
+        assert_eq!(std::path::PathBuf::from(got), home.join("Pictures").join("SuperPicky"));
+    }
+
+    #[test]
     fn exposures() {
         assert_eq!(format_exposure(10, 10000), "1/1000");
         assert_eq!(format_exposure(1, 60), "1/60");
@@ -594,7 +603,13 @@ fn editor_name(path: String) -> String {
 
 #[tauri::command]
 fn default_staging_dir() -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    default_staging_in(std::env::var_os(if cfg!(target_os = "windows") { "USERPROFILE" } else { "HOME" }))
+}
+
+/// `<home>/Pictures/SuperPicky`. Windows has no `HOME`: reading only that made the staging
+/// folder relative to wherever the app was started.
+fn default_staging_in(home: Option<std::ffi::OsString>) -> String {
+    let home = home.map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
     home.join("Pictures").join("SuperPicky").to_string_lossy().into_owned()
 }
 
@@ -1829,6 +1844,8 @@ async fn birdid_paste_image(
 }
 
 /// Captures a screenshot via the OS tool (`screencapture -i -x` on macOS, `ms-screenclip:` on Windows).
+/// On Windows the window is minimized until the snip reaches the clipboard, the user opens the
+/// window again, or a minute passes.
 /// On macOS, temporarily hides the calling window before launching `screencapture` and
 /// unconditionally restores + focuses it via a Drop guard when capture finishes or cancels.
 #[tauri::command]
@@ -1857,13 +1874,39 @@ async fn birdid_screenshot(
             WindowRestoreGuard(window)
         };
         #[cfg(target_os = "windows")]
-        {
+        let maybe_path = {
+            use tauri_plugin_clipboard_manager::ClipboardExt;
+            let before = birdid_media::clipboard_sequence();
             let _ = window.minimize();
-            std::thread::sleep(std::time::Duration::from_millis(150));
-        }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let shot = birdid_media::capture_screenshot(&dir).and_then(|_| {
+                birdid_media::wait_for_snip(
+                    || {
+                        // Opening the window again without a snip means the user gave up.
+                        let back = !window.is_minimized().unwrap_or(true);
+                        if birdid_media::clipboard_sequence() == before {
+                            return Ok(if back { birdid_media::SnipPoll::Cancelled } else { birdid_media::SnipPoll::Waiting });
+                        }
+                        // The image can lag behind the change; text copied meanwhile is not a snip.
+                        match app.clipboard().read_image() {
+                            Ok(img) => birdid_media::save_rgba_as_png(&dir, img.width(), img.height(), img.rgba())
+                                .map(birdid_media::SnipPoll::Ready),
+                            Err(_) if back => Ok(birdid_media::SnipPoll::Cancelled),
+                            Err(_) => Ok(birdid_media::SnipPoll::Waiting),
+                        }
+                    },
+                    std::time::Duration::from_millis(250),
+                    std::time::Duration::from_secs(60),
+                )
+            });
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+            shot?
+        };
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         let _ = window;
 
+        #[cfg(not(target_os = "windows"))]
         let maybe_path = birdid_media::capture_screenshot(&dir)?;
         if let Some(path) = maybe_path {
             let prev = state.last_temp.lock().unwrap().replace(path.clone());
@@ -2051,6 +2094,43 @@ async fn superpicky_doctor(deep: bool, config: Option<superpicky_run::SuperPicky
     tauri::async_runtime::spawn_blocking(move || superpicky_engine::doctor(&cfg, deep))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// The folder's previous processing log for the console; `None` on an older engine.
+#[tauri::command]
+async fn superpicky_previous_log(
+    dir: String,
+    config: Option<superpicky_run::SuperPickyConfig>,
+) -> Result<Option<Vec<JsonMap>>, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    tauri::async_runtime::spawn_blocking(move || superpicky_engine::previous_log(&cfg, std::path::Path::new(&dir)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Anonymous usage statistics switch and launch report. A development build never reports.
+#[tauri::command]
+async fn superpicky_telemetry(
+    action: String,
+    config: Option<superpicky_run::SuperPickyConfig>,
+) -> Result<Option<bool>, String> {
+    if cfg!(debug_assertions) && action == "ping" {
+        return Ok(None);
+    }
+    let cfg = superpicky_run::resolve_config(config);
+    tauri::async_runtime::spawn_blocking(move || superpicky_engine::telemetry(&cfg, &action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn play_completion_sound(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    let wav = app
+        .path()
+        .resolve("resources/sounds/done.wav", tauri::path::BaseDirectory::Resource)
+        .map_err(|e| e.to_string())?;
+    sound::play(&wav).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2285,6 +2365,7 @@ pub fn run() {
     let sp_runner_exit = Arc::clone(&sp_runner);
     let sp_worker = Arc::new(engine_worker::EngineWorker::with_slot(sp_slot));
     let sp_worker_exit = Arc::clone(&sp_worker);
+    let sp_worker_lightroom = Arc::clone(&sp_worker);
     let focus_store = Arc::new(focus::FocusStore::new());
     let focus_exit = Arc::clone(&focus_store);
     let ae_runner = Arc::new(aesthetics_run::AestheticsRunner::new());
@@ -2325,6 +2406,7 @@ pub fn run() {
         .manage(focus_store)
         .manage(sp_runner)
         .manage(sp_worker)
+        .manage(Arc::new(lightroom::LightroomState::default()))
         // Rating write-back to SuperPicky; a write-back still running at exit is left to
         // finish (it is short, and stopping it mid-move would split a photo from its sidecar).
         .manage(Arc::new(superpicky_writeback::WritebackState::new()))
@@ -2332,6 +2414,7 @@ pub fn run() {
         .manage(launch)
         .setup(move |app| {
             use tauri::Manager;
+            lightroom::start(Arc::clone(&app.state::<Arc<lightroom::LightroomState>>()), sp_worker_lightroom);
             let cache_root = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir().join("superpicky"));
             birdid_media::clear_paste_dir(&birdid_media::paste_dir(&cache_root));
             match diskcache::DiskCache::open_standalone(cache_root.join("thumbs"), thumbs::DISK_CAP) {
@@ -2796,6 +2879,9 @@ pub fn run() {
             superpicky_analyze_video,
             superpicky_export,
             superpicky_warmup,
+            lightroom::lightroom_set_language,
+            lightroom::lightroom_plugin_status,
+            lightroom::lightroom_install_plugin,
             superpicky_worker_status,
             superpicky_start,
             superpicky_cancel,
@@ -2817,6 +2903,9 @@ pub fn run() {
             superpicky_config_restore,
             superpicky_regions,
             superpicky_doctor,
+            superpicky_previous_log,
+            superpicky_telemetry,
+            play_completion_sound,
             superpicky_set_rating,
             superpicky_set_species,
             superpicky_merge_species,

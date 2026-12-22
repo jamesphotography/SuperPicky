@@ -107,7 +107,7 @@ a = Analysis(
         'tools.cli_processor', 'tools.cli_settings', 'tools.cli_config', 'tools.cli_writeback',
         'tools.cli_exports', 'tools.cli_video', 'tools.jsonl_events', 'tools.pinyin_names',
         'tools.birdname_versions', 'tools.zh_convert',
-        'core.engine_server', 'core.video_batch_engine', 'core.video_analyzer',
+        'core.engine_server', 'core.birdid_api', 'core.video_batch_engine', 'core.video_analyzer',
         'core.birdid_adapter', 'core.flight_adapter',
         'core.photo_processor', 'core.photo_edits', 'core.process_plan', 'core.doctor',
         'core.keep_awake', 'core.settings_schema', 'core.region_data', 'core.country_shortlist',
@@ -125,7 +125,8 @@ a = Analysis(
     excludes=[
         # 引擎不带任何界面 / the engine has no UI at all
         'PySide6', 'shiboken6', 'PyQt5', 'PyQt6', 'tkinter', 'ui',
-        # Flask 识鸟服务与 LR 插件通道不属于引擎 / Flask Bird-ID server is not part of the engine
+        # LR 插件的 5156 端口由外壳监听，引擎只收 recognize 指令，不带 Flask
+        # The shell listens on port 5156 for the LR plug-in; the engine needs no Flask
         'flask', 'flask_cors', 'birdid_server', 'server_manager',
         'matplotlib',
         # 无 torch 栈 / no torch stack

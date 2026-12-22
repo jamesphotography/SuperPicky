@@ -35,7 +35,9 @@
     "active": true,
     "targets": "all",
     "resources": {
-      "resources/species_ref.sqlite": "resources/species_ref.sqlite"
+      "resources/species_ref.sqlite": "resources/species_ref.sqlite",
+      "resources/sounds/done.wav": "resources/sounds/done.wav",
+      "../../SuperBirdIDPlugin.lrplugin/": "SuperBirdIDPlugin.lrplugin/"
     },
     "icon": [
       "icons/32x32.png",

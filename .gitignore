@@ -104,6 +104,8 @@ DEBUG_VERSION_README.md
 distribution.xml
 welcome.html
 conclusion.html
+# 5.0 安装器的模板要入库 / the 5.0 installer templates are tracked
+!app/packaging/mac/**
 pkg_components.plist
 pkg_scripts/
 entitlements.plist
@@ -146,6 +148,8 @@ advanced_config.json
 *.wav
 *.mp4
 *.mp3
+# 外壳的完成提示音要入库 / the shell's completion sound is tracked
+!app/src-tauri/resources/sounds/*.wav
 
 # Project specific
 promo_video/

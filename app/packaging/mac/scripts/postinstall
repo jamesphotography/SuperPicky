@@ -1,28 +1,79 @@
 #!/bin/bash
-# 安装后：以当前登录用户的身份运行一次引擎体检，引擎启动时会把随包模型复制到用户目录
-# （core/model_paths.py）。这样即使还没选过片，以后也能用不含模型的轻量更新包升级。
-# 任何失败都不影响安装：引擎第一次使用时会再复制。
+# 安装后做两件事，都以当前登录用户的身份进行；任何失败都不影响安装：
+#   1. 有 Lightroom Classic 时安装插件（已装过的直接更新，没装过的先询问）；
+#   2. 运行一次引擎体检：引擎启动时会把随包模型复制到用户目录（core/model_paths.py），
+#      这样还没选过片，以后也能用不含模型的轻量更新包升级。
 #
-# After install: run the engine's health check once as the logged-in user. On startup the
-# engine copies the bundled models to the user folder (core/model_paths.py), so later light
-# updates (which ship no models) work even before the first cull. Failures never fail the
-# install; the engine copies the models again on first use.
+# After install, as the logged-in user; no failure here fails the install:
+#   1. With Lightroom Classic present, install the plug-in (update it silently when already
+#      there, otherwise ask first).
+#   2. Run the engine's health check once: on startup the engine copies the bundled models to
+#      the user folder (core/model_paths.py), so later light updates (which ship no models)
+#      work even before the first cull.
 
-VOLUME="${3%/}"
-ENGINE="$VOLUME/Applications/SuperPicky.app/Contents/Resources/engine/SuperPickyEngine/SuperPickyEngine"
+RESOURCES="${3%/}/Applications/SuperPicky.app/Contents/Resources"
+ENGINE="$RESOURCES/engine/SuperPickyEngine/SuperPickyEngine"
+PLUGIN="SuperBirdIDPlugin.lrplugin"
 
 CONSOLE_USER="$(stat -f '%Su' /dev/console 2>/dev/null)"
 case "$CONSOLE_USER" in
     ''|root|loginwindow|_mbsetupuser) exit 0 ;;
 esac
-[ -x "$ENGINE" ] || exit 0
+CONSOLE_UID="$(id -u "$CONSOLE_USER")" || exit 0
+as_user() { launchctl asuser "$CONSOLE_UID" sudo -u "$CONSOLE_USER" -H "$@"; }
 
-sudo -u "$CONSOLE_USER" -H "$ENGINE" doctor --jsonl >/dev/null 2>&1 </dev/null &
-PID=$!
-# 最多等 90 秒，卡住就结束，不拖住安装器 / Wait at most 90 s so the installer never hangs.
-for _ in $(seq 90); do
-    kill -0 "$PID" 2>/dev/null || exit 0
-    sleep 1
-done
-kill "$PID" 2>/dev/null
+# 后台运行，最多等 $1 秒，超时结束 / Run in the background for at most $1 seconds.
+with_timeout() {
+    local limit="$1"; shift
+    "$@" </dev/null &
+    local pid=$!
+    for _ in $(seq "$limit"); do
+        kill -0 "$pid" 2>/dev/null || { wait "$pid"; return $?; }
+        sleep 1
+    done
+    kill "$pid" 2>/dev/null
+    return 1
+}
+
+ask_plugin() {
+    local title text yes no
+    case "$(as_user defaults read -g AppleLanguages 2>/dev/null | sed -n 2p)" in
+        *zh-Hant*|*zh-TW*|*zh-HK*)
+            title="SuperPicky"; yes="安裝"; no="不安裝"
+            text="偵測到 Lightroom Classic。要安裝 SuperPicky 外掛程式嗎？裝好後可以在 Lightroom 裡直接識別鳥種。以後也可以在 SuperPicky 的設定中安裝。" ;;
+        *zh*)
+            title="慧眼选鸟 SuperPicky"; yes="安装"; no="不安装"
+            text="检测到 Lightroom Classic。要安装 SuperPicky 插件吗？装好后可以在 Lightroom 里直接识别鸟种。以后也可以在 SuperPicky 的设置中安装。" ;;
+        *)
+            title="SuperPicky"; yes="Install"; no="Don't Install"
+            text="Lightroom Classic was found. Install the SuperPicky plug-in to identify birds from inside Lightroom? You can also do this later in SuperPicky's settings." ;;
+    esac
+    as_user osascript -e 'on run argv' \
+        -e 'set r to display dialog (item 2 of argv) with title (item 1 of argv) buttons {item 4 of argv, item 3 of argv} default button 2 giving up after 120' \
+        -e 'if gave up of r then return "no"' \
+        -e 'if button returned of r is (item 3 of argv) then return "yes"' \
+        -e 'return "no"' \
+        -e 'end run' "$title" "$text" "$yes" "$no" 2>/dev/null
+}
+
+install_plugin() {
+    local home lightroom target presets
+    home="$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | sed 's/^NFSHomeDirectory: //')"
+    lightroom="$home/Library/Application Support/Adobe/Lightroom"
+    [ -n "$home" ] && [ -d "$lightroom" ] && [ -d "$RESOURCES/$PLUGIN" ] || return 0
+    target="$lightroom/Modules/$PLUGIN"
+    [ -L "$target" ] && return 0
+    if [ ! -d "$target" ]; then
+        [ "$(ask_plugin)" = "yes" ] || return 0
+    fi
+    presets="$lightroom/Export Presets/User Presets"
+    as_user mkdir -p "$target" "$presets"
+    as_user cp -R "$RESOURCES/$PLUGIN/." "$target/"
+    as_user cp "$RESOURCES/$PLUGIN/SuperPicky.lrtemplate" "$presets/"
+}
+
+install_plugin
+if [ -x "$ENGINE" ]; then
+    with_timeout 90 as_user "$ENGINE" doctor --jsonl >/dev/null 2>&1
+fi
 exit 0

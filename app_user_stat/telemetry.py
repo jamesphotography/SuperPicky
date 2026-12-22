@@ -87,6 +87,27 @@ def bootstrap_telemetry(parent: Any = None, on_ready: Optional[Callable[[], None
         _invoke_callback(on_ready)
 
 
+def report_launch() -> bool:
+    """
+    投递一次启动上报并等待结果，供命令行 `telemetry ping` 使用。
+
+    命令行进程发完就退出，守护线程会被一起结束，所以这里同步发送（超时 1.5 秒）。
+    是否允许上报由调用方先看 advanced_config.telemetry_enabled。任何异常都吞掉。
+
+    返回:
+    bool: 是否送达
+
+    Deliver one launch report and wait for it, for the CLI's `telemetry ping`: that
+    process exits right away, which would kill a daemon thread. The caller checks the
+    switch first. Never raises; returns whether it was delivered.
+    """
+    try:
+        return _TelemetryClient().send_blocking_for_self_test()
+    except Exception as exc:
+        _debug_log(f"launch report failed: {exc}")
+        return False
+
+
 class _TelemetryBootstrap:
     """
     启动期遥测流程：读取开关判定是否投递，并保证 on_ready 回调必然触发。

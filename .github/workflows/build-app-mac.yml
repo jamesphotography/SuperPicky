@@ -198,6 +198,7 @@ jobs:
           sudo installer -pkg "$RUNNER_TEMP"/dist/*.pkg -target /
           spctl -a -vv /Applications/SuperPicky.app
           ls -la "$MODELS"
+          test -f /Applications/SuperPicky.app/Contents/Resources/SuperBirdIDPlugin.lrplugin/Info.lua
           if [ "$(find "$MODELS" -name '*.onnx' | wc -l)" -ne 5 ]; then echo "postinstall did not copy the models" >&2; exit 1; fi
           python app/scripts/check_engine.py \
             /Applications/SuperPicky.app/Contents/Resources/engine/SuperPickyEngine/SuperPickyEngine --photo img/_Z9W0960.jpg

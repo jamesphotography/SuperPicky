@@ -24,6 +24,9 @@
     "species-search",
     "serve",
     "incremental",
-    "rename-photos"
+    "rename-photos",
+    "recognize",
+    "log",
+    "telemetry"
   ]
 }

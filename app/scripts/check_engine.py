@@ -298,6 +298,18 @@ def check_serve(engine: Path, photo: Path) -> None:
                 raise SystemExit(f"serve 选片失败 / cull failed ({code}), done={done!r}\n"
                                  f"{err.read().decode('utf-8', 'replace')[-3000:]}")
             check_rated(work)
+            # Lightroom 插件走的识鸟路径 / the bird-ID path used by the Lightroom plug-in
+            send({"cmd": "recognize", "req_id": "lr", "lang": "en", "body": {"image_path": str(photo)}})
+            reply: Dict = {}
+            for raw in proc.stdout:
+                line = raw.decode("utf-8").strip()
+                if line.startswith("{") and '"recognize_done"' in line:
+                    reply = json.loads(line)
+                    break
+            birds = (reply.get("body") or {}).get("results") or []
+            if reply.get("status") != 200 or not birds:
+                raise SystemExit(f"serve 识鸟失败 / recognize failed: {reply!r}")
+            print(f"[ok] recognize: {birds[0]['display_name']} {birds[0]['confidence']:.0f}%", flush=True)
             send({"cmd": "shutdown"})
             proc.wait(timeout=30)
             print("[ok] serve", flush=True)
@@ -327,6 +339,12 @@ def check_process(engine: Path, photo: Path) -> None:
                              f"{res.stderr.decode('utf-8', 'replace')[-3000:]}")
         check_rated(work)
         print("[ok] process", flush=True)
+        # 重开文件夹时控制台要能读回这份日志 / the console reads this log back later
+        res = run_engine_like_shell(engine, ["log", str(work), "--jsonl"], 120)
+        lines = [ev for ev in json_lines(res.stdout, "log") if ev.get("event") == "log"]
+        if res.returncode != 0 or not any(photo.stem in str(ev.get("message")) for ev in lines):
+            raise SystemExit(f"log 读不回处理日志 / previous log not readable: {lines[:5]!r}")
+        print(f"[ok] log ({len(lines)} lines)", flush=True)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

@@ -1,7 +1,7 @@
 //! Media helpers for the BirdID panel:
 //! - saving clipboard RGBA images to `<app_cache_dir>/birdid-paste/<ts>.png`
 //! - launching the OS screenshot capture (`screencapture -i -x` on macOS,
-//!   `explorer.exe ms-screenclip:` on Windows)
+//!   `explorer.exe ms-screenclip:` on Windows, then waiting for the clipboard)
 //! - cleaning up temporary paste/screenshot files safely (only within `birdid-paste/`).
 
 use std::fs;
@@ -101,9 +101,52 @@ pub fn save_dropped_bytes(dir: &Path, file_name: &str, bytes: &[u8]) -> Result<P
     Ok(target)
 }
 
+/// What one look at the clipboard found while waiting for a Windows snip.
+#[cfg(any(target_os = "windows", test))]
+pub enum SnipPoll {
+    /// Nothing new yet.
+    Waiting,
+    /// The user went back to the app without taking a snip.
+    Cancelled,
+    /// The snip, saved as a file.
+    Ready(PathBuf),
+}
+
+/// Polls until a snip arrives, the user gives up, or `timeout` passes. Windows' snipping
+/// overlay reports nothing back, so the clipboard is the only sign that it finished.
+#[cfg(any(target_os = "windows", test))]
+pub fn wait_for_snip(
+    mut poll: impl FnMut() -> Result<SnipPoll, String>,
+    interval: std::time::Duration,
+    timeout: std::time::Duration,
+) -> Result<Option<PathBuf>, String> {
+    let start = std::time::Instant::now();
+    loop {
+        match poll()? {
+            SnipPoll::Ready(path) => return Ok(Some(path)),
+            SnipPoll::Cancelled => return Ok(None),
+            SnipPoll::Waiting if start.elapsed() >= timeout => return Ok(None),
+            SnipPoll::Waiting => std::thread::sleep(interval),
+        }
+    }
+}
+
+/// Changes whenever anything is put on the clipboard. Comparing it tells a new snip from an
+/// image that was already there, without clearing what the user had copied.
+#[cfg(target_os = "windows")]
+pub fn clipboard_sequence() -> u32 {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetClipboardSequenceNumber() -> u32;
+    }
+    // SAFETY: takes no arguments and only reads a counter.
+    unsafe { GetClipboardSequenceNumber() }
+}
+
 /// Captures a screenshot via the OS tool:
 /// - macOS: `screencapture -i -x <dir>/<ts>.png` (returns `Ok(None)` if user cancels).
-/// - Windows: launches `explorer.exe ms-screenclip:` and returns `Ok(None)` immediately.
+/// - Windows: launches `explorer.exe ms-screenclip:` and returns `Ok(None)` immediately;
+///   the caller then waits for the snip with [`wait_for_snip`].
 /// - Other platforms: returns `Err`.
 pub fn capture_screenshot(dir: &Path) -> Result<Option<PathBuf>, String> {
     #[cfg(target_os = "macos")]
@@ -146,6 +189,25 @@ pub fn capture_screenshot(dir: &Path) -> Result<Option<PathBuf>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wait_for_snip_returns_the_snip_or_stops() {
+        use std::time::Duration;
+        let ms = Duration::from_millis;
+        let mut looks = 0;
+        let got = wait_for_snip(
+            || {
+                looks += 1;
+                Ok(if looks < 3 { SnipPoll::Waiting } else { SnipPoll::Ready("a.png".into()) })
+            },
+            ms(1),
+            ms(5000),
+        );
+        assert_eq!(got.unwrap(), Some(PathBuf::from("a.png")));
+        assert_eq!(wait_for_snip(|| Ok(SnipPoll::Cancelled), ms(1), ms(5000)).unwrap(), None);
+        assert_eq!(wait_for_snip(|| Ok(SnipPoll::Waiting), ms(1), ms(5)).unwrap(), None);
+        assert!(wait_for_snip(|| Err("disk full".into()), ms(1), ms(5000)).is_err());
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("bv-birdid-media-{name}-{}", std::process::id()));

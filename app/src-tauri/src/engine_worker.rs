@@ -561,18 +561,8 @@ impl EngineWorker {
         image: &Path,
         opts: &IdentifyOptions,
     ) -> Result<Option<IdentifyResult>, String> {
-        if !engine_supports(cfg, "serve") {
-            return Ok(None);
-        }
-        let Ok(live) = self.ensure_live(cfg) else {
-            return Ok(None);
-        };
-
-        let req_id = self.next_id("id");
-        let rx = live.register_waiter(&req_id);
-        let send_res = live.send_json(&json!({
+        let request = json!({
             "cmd": "identify",
-            "req_id": req_id,
             "image": image.to_string_lossy(),
             "options": {
                 "top": opts.top.unwrap_or(5),
@@ -582,43 +572,65 @@ impl EngineWorker {
                 "country": opts.country,
                 "region": opts.region,
             }
-        }));
-        if send_res.is_err() {
+        });
+        let Some(mut reply) = self.call_birdid(cfg, "id", request)? else {
+            return Ok(None);
+        };
+        serde_json::from_value(reply["result"].take())
+            .map(Some)
+            .map_err(|e| format!("invalid identify response: {e}"))
+    }
+
+    /// Answers one Lightroom plug-in request; returns the HTTP status and JSON body for it.
+    /// 处理一次 Lightroom 插件请求，返回要回给它的 HTTP 状态码与 JSON。
+    pub fn recognize(self: &Arc<Self>, cfg: &SuperPickyConfig, body: Value) -> Result<(u16, Value), String> {
+        let request = json!({ "cmd": "recognize", "lang": cfg.lang, "body": body });
+        let mut reply = self
+            .call_birdid(cfg, "lr", request)?
+            .ok_or("The bird ID engine could not be started")?;
+        let status = reply["status"].as_u64().and_then(|s| u16::try_from(s).ok()).unwrap_or(200);
+        Ok((status, reply["body"].take()))
+    }
+
+    /// Sends one bird-ID request and waits for its single reply. `Ok(None)`: the resident
+    /// engine is unsupported, could not start, or died before answering.
+    fn call_birdid(
+        self: &Arc<Self>,
+        cfg: &SuperPickyConfig,
+        id_prefix: &str,
+        mut request: Value,
+    ) -> Result<Option<Value>, String> {
+        if !engine_supports(cfg, "serve") {
+            return Ok(None);
+        }
+        let Ok(live) = self.ensure_live(cfg) else {
+            return Ok(None);
+        };
+        let req_id = self.next_id(id_prefix);
+        request["req_id"] = json!(req_id);
+        let rx = live.register_waiter(&req_id);
+        if live.send_json(&request).is_err() {
             live.remove_waiter(&req_id);
             return Ok(None);
         }
-
-        let res = match rx.recv_timeout(IDENTIFY_TIMEOUT) {
-            Ok(val) => {
-                if val.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-                    let payload = val.get("result").cloned().unwrap_or(Value::Null);
-                    let parsed: IdentifyResult = serde_json::from_value(payload)
-                        .map_err(|e| format!("invalid identify response: {e}"))?;
-                    let mut g = self.inner.lock().unwrap();
-                    g.last_activity = Instant::now();
-                    if !g.warmed.iter().any(|w| w == "birdid") {
-                        g.warmed.push("birdid".into());
-                    }
-                    if g.phase == "warming" {
-                        g.phase = "ready".into();
-                    }
-                    Ok(Some(parsed))
-                } else {
-                    let err = val
-                        .get("error")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("Bird identification failed")
-                        .to_string();
-                    Err(err)
-                }
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                Err("Bird identification timed out".into())
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => Ok(None),
-        };
+        let reply = rx.recv_timeout(IDENTIFY_TIMEOUT);
         live.remove_waiter(&req_id);
-        res
+        match reply {
+            Ok(val) if val["ok"].as_bool() == Some(true) => {
+                let mut g = self.inner.lock().unwrap();
+                g.last_activity = Instant::now();
+                if !g.warmed.iter().any(|w| w == "birdid") {
+                    g.warmed.push("birdid".into());
+                }
+                if g.phase == "warming" {
+                    g.phase = "ready".into();
+                }
+                Ok(Some(val))
+            }
+            Ok(val) => Err(val["error"].as_str().unwrap_or("Bird identification failed").to_string()),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err("Bird identification timed out".into()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Ok(None),
+        }
     }
 
     /// Streams `process <dir> --jsonl ...` through the warm resident worker.

@@ -117,3 +117,12 @@ def test_wrong_installer_certificate_is_refused(monkeypatch: pytest.MonkeyPatch,
     _script(monkeypatch, mod, [(0, "", ""), (0, "1. 3rd Party Mac Developer Installer", "")])
     with pytest.raises(SystemExit):
         mod.sign_pkg(tmp_path / "u.pkg", tmp_path / "s.pkg", "ID")
+
+
+def test_installer_templates_are_not_gitignored() -> None:
+    """模板被 .gitignore 挡住时本机能打包、CI 却缺文件 / Ignored templates only break CI."""
+    root = SCRIPT.parent.parent.parent
+    dirs = (root / "app" / "packaging", root / "app" / "src-tauri" / "resources" / "sounds")
+    files = [str(p) for d in dirs for p in d.rglob("*") if p.is_file() and p.name != ".DS_Store"]
+    res = subprocess.run(["git", "-C", str(root), "check-ignore", *files], capture_output=True, text=True)
+    assert files and res.stdout == ""

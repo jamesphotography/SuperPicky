@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- __…__ 由 app/scripts/sign_notarize_mac.py 的 build_pkg 填入 / filled in by build_pkg -->
+<installer-gui-script minSpecVersion="2">
+    <title>SuperPicky</title>
+    <organization>com.jamesphotography</organization>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="14.0"/>
+        </allowed-os-versions>
+    </volume-check>
+
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <license file="LICENSE" mime-type="text/plain"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+
+    <choices-outline>
+        <line choice="app"/>
+    </choices-outline>
+    <choice id="app" visible="false">
+        <pkg-ref id="__BUNDLE_ID__"/>
+    </choice>
+
+    <!-- 正在运行时，安装器会先请用户退出 / The installer asks the user to quit a running copy. -->
+    <pkg-ref id="__BUNDLE_ID__">
+        <must-close>
+            <app id="__BUNDLE_ID__"/>
+        </must-close>
+    </pkg-ref>
+    <pkg-ref id="__BUNDLE_ID__" version="__VERSION__" onConclusion="none">__COMPONENT_PKG__</pkg-ref>
+</installer-gui-script>

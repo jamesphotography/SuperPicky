@@ -163,7 +163,8 @@ def cmd_version(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
                              "forget-missing", "lang", "config", "regions", "plan",
                              "log-events", "doctor", "regions-system-country",
                              "report", "export-ebird", "identify-json",
-                             "species-search", "serve", "incremental", "rename-photos"],
+                             "species-search", "serve", "incremental", "rename-photos",
+                             "recognize", "log", "telemetry"],
         }
         target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         target.flush()
@@ -474,6 +475,88 @@ def cmd_doctor(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
     if not report["problems"]:
         print(t("cli.doctor_all_ok"))
     return 0 if report["ok"] else 1
+
+
+def cmd_log(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
+    """
+    `log DIR`：读回该目录上次选片的处理日志（只读），供外壳的控制台显示。
+
+    --jsonl 时每行一条 ``log`` 事件（级别 info / success / warning / error，与选片时
+    的实时日志同一格式），最后发 ``done``；目录里没有日志时只发 ``done``（ok）。
+
+    参数:
+    args (argparse.Namespace): log 的参数
+    out (Optional[Any]): 真实 stdout
+
+    返回:
+    int: 0 成功；1 日志存在但读不了
+
+    `log DIR`: read back the folder's previous processing log for the shell's console.
+    One ``log`` event per line, in the same shape as the live log; a folder without a
+    log answers with ``done`` only.
+    """
+    from core.log_restore import console_replay
+    from tools.i18n import get_i18n
+    from tools.jsonl_events import JsonlEmitter, ensure_cli_stdio
+
+    target = out if out is not None else ensure_cli_stdio()
+    emitter = JsonlEmitter(target) if getattr(args, "jsonl", False) else None
+    try:
+        lines = console_replay(args.directory, get_i18n().t)
+    except OSError as exc:
+        msg = t("logs.replay_failed", error=str(exc))
+        if emitter is not None:
+            emitter.emit_error(msg, fatal=True)
+            emitter.emit_done("failed")
+        else:
+            print(msg, file=sys.stderr)
+        return 1
+    for level, message in lines:
+        if emitter is not None:
+            emitter.emit_raw({"event": "log", "level": level, "message": message})
+        else:
+            print(message)
+    if emitter is not None:
+        emitter.emit_done("ok")
+    return 0
+
+
+def cmd_telemetry(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
+    """
+    `telemetry status|on|off|ping`：匿名使用统计的开关与启动上报。
+
+    外壳每次启动调一次 ``ping``；开关关闭时不发起任何网络请求。上报内容与 4.x 相同，
+    见 app_user_stat/README_TELEMETRY.md。上报失败不算命令失败（``sent`` 为 false）。
+
+    参数:
+    args (argparse.Namespace): telemetry 的参数
+    out (Optional[Any]): 真实 stdout
+
+    返回:
+    int: 0
+
+    `telemetry status|on|off|ping`: the anonymous usage statistics switch and the launch
+    ping the shell sends once per start. Off means no network request at all; a failed
+    delivery is not a failed command (``sent`` is false).
+    """
+    import advanced_config
+    from app_user_stat.telemetry import report_launch
+    from tools.jsonl_events import JsonlEmitter, ensure_cli_stdio
+
+    target = out if out is not None else ensure_cli_stdio()
+    cfg = advanced_config.get_advanced_config()
+    if args.action in ("on", "off"):
+        cfg.set_telemetry_enabled(args.action == "on")
+        cfg.save()
+    enabled = bool(cfg.telemetry_enabled)
+    sent = report_launch() if args.action == "ping" and enabled else False
+    if getattr(args, "jsonl", False):
+        emitter = JsonlEmitter(target)
+        emitter.emit_raw({"event": "result", "enabled": enabled, "sent": sent})
+        emitter.emit_done("ok")
+    else:
+        print(f"enabled={enabled} sent={sent}")
+    return 0
 
 
 def cmd_reset(args):
@@ -1126,6 +1209,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor.add_argument('--jsonl', action='store_true',
                           help='Output JSON Lines events to stdout (logs go to stderr)')
 
+    # ===== 上次处理日志 / Previous processing log（core/log_restore.py）=====
+    p_log = subparsers.add_parser('log', help='Print the previous processing log of a folder')
+    p_log.add_argument('directory', help='Photo folder')
+    p_log.add_argument('--jsonl', action='store_true', help='Output JSON Lines events to stdout')
+
+    # ===== 匿名使用统计 / Anonymous usage statistics（app_user_stat/telemetry.py）=====
+    p_tel = subparsers.add_parser('telemetry', help='Anonymous usage statistics: switch and launch ping')
+    p_tel.add_argument('action', choices=('status', 'on', 'off', 'ping'))
+    p_tel.add_argument('--jsonl', action='store_true', help='Output JSON Lines events to stdout')
+
     # ===== 鸟名查询 / Species lookup（core/species_lookup.py）=====
     p_species = subparsers.add_parser('species', help='Search bird species names and details')
     sp_sub = p_species.add_subparsers(dest='species_action')
@@ -1172,6 +1265,9 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
     if args.command == 'doctor':
         return cmd_doctor(args, out=real_stdout)
 
+    if args.command == 'telemetry':
+        return cmd_telemetry(args, out=real_stdout)
+
     if args.command == 'species':
         return cmd_species(args, out=real_stdout)
 
@@ -1190,7 +1286,7 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
         # 验证目录
         if not os.path.isdir(args.directory):
             msg = t("cli.dir_not_found", path=args.directory)
-            if (args.command == 'process' or args.command in _WRITEBACK_COMMANDS) \
+            if (args.command in ('process', 'log') or args.command in _WRITEBACK_COMMANDS) \
                     and getattr(args, 'jsonl', False):
                 from tools.jsonl_events import JsonlEmitter, ensure_cli_stdio
 
@@ -1207,6 +1303,8 @@ def _main_inner(raw_argv: List[str], real_stdout: Optional[Any],
         return cmd_process_plan(args, out=real_stdout)
     if args.command == 'process':
         return cmd_process(args, jsonl_stdout=real_stdout)
+    elif args.command == 'log':
+        return cmd_log(args, out=real_stdout)
     elif args.command == 'reset':
         return cmd_reset(args)
     elif args.command == 'info':

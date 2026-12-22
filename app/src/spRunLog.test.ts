@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appendLog, formatElapsed, logLevel } from "./spRunLog";
+import { appendLog, consoleLines, formatElapsed, logLevel, runCovers } from "./spRunLog";
 
 describe("appendLog", () => {
   it("keeps only the newest lines", () => {
@@ -27,5 +27,36 @@ describe("logLevel / formatElapsed", () => {
     expect(formatElapsed(0)).toBe("0:00");
     expect(formatElapsed(65)).toBe("1:05");
     expect(formatElapsed(3725)).toBe("1:02:05");
+  });
+});
+
+describe("consoleLines", () => {
+  const line = (message: string) => ({ level: "info" as const, message });
+  const runA = { dir: "/a", running: false, log: [line("run a")] };
+
+  it("shows the run's own log for the folder it culled", () => {
+    expect(consoleLines(runA, "/a", { dir: "/a", lines: [line("old a")] })).toEqual([line("run a")]);
+  });
+
+  it("shows a previously culled folder's saved log", () => {
+    expect(consoleLines(null, "/b", { dir: "/b", lines: [line("old b")] })).toEqual([line("old b")]);
+    expect(consoleLines(runA, "/b", { dir: "/b", lines: [line("old b")] })).toEqual([line("old b")]);
+  });
+
+  it("never replaces the live log while a run is going", () => {
+    const live = { ...runA, running: true };
+    expect(consoleLines(live, "/b", { dir: "/b", lines: [line("old b")] })).toEqual([line("run a")]);
+  });
+
+  it("does not show another folder's saved log, and keeps the last run when there is none", () => {
+    expect(consoleLines(null, "/b", { dir: "/c", lines: [line("old c")] })).toEqual([]);
+    expect(consoleLines(runA, "/b", { dir: "/b", lines: [] })).toEqual([line("run a")]);
+  });
+
+  it("a queue covers every folder that was in it", () => {
+    const queue = { ...runA, queue: { items: [{ dir: "/a" }, { dir: "/b" }] } };
+    expect(runCovers(queue, "/b")).toBe(true);
+    expect(runCovers(queue, "/c")).toBe(false);
+    expect(runCovers(null, "/a")).toBe(false);
   });
 });

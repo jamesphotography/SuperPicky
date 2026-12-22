@@ -426,6 +426,10 @@ export function OnboardingDialog({ startupMode, onSelectMode, onFinish, onOpenHe
           </Button>
         )}
 
+        {step.isFinal && (
+          <p className="m-0 text-2xs leading-relaxed text-text-tertiary">{t("onboarding.telemetryNotice")}</p>
+        )}
+
         {/* Footer navigation */}
         <div className="flex items-center justify-between border-t border-border-color pt-2.5">
           <div className="flex items-center gap-1.5">

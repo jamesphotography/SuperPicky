@@ -20,6 +20,7 @@ import {
   superpickyConfigGet,
   superpickyConfigSet,
   superpickyPlan,
+  superpickyPreviousLog,
   superpickyProbe,
   type ExportKind,
   type SuperPickyPlan,
@@ -42,7 +43,7 @@ import {
   type SpRerunConfirm,
   type SpSharedOptions,
 } from "./spQueue";
-import { formatElapsed } from "./spRunLog";
+import { consoleLines, formatElapsed, runCovers, type SpLogLine } from "./spRunLog";
 import type { SuperPickyRunState } from "./SuperPickyDialog";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { Button, ErrorBanner, SegmentedControl, ICON } from "./ui";
@@ -107,6 +108,9 @@ interface Props {
   seedDir: string | null;
   /** Called when `seedDir` was added; the owner clears it so it never comes back by itself. */
   onSeedUsed: () => void;
+  /** Folders listed when the page was last left. */
+  initialDirs: string[];
+  onDirsChange: (dirs: string[]) => void;
   homeMode: HomeViewMode;
   onHomeModeChange: (mode: HomeViewMode) => void;
   runState: SuperPickyRunState | null;
@@ -139,6 +143,8 @@ function baseName(path: string): string {
 export function SuperPickyWorkbench({
   seedDir,
   onSeedUsed,
+  initialDirs,
+  onDirsChange,
   homeMode,
   onHomeModeChange,
   runState,
@@ -156,8 +162,13 @@ export function SuperPickyWorkbench({
 }: Props) {
   const { t, i18n } = useTranslation();
   const [probe, setProbe] = useState<SuperPickyProbeStatus | null>(null);
-  const [entries, setEntries] = useState<QueueEntry[]>([]);
-  const [pathInput, setPathInput] = useState("");
+  const [entries, setEntries] = useState<QueueEntry[]>(() =>
+    initialDirs.map((dir) => ({ dir, plan: null, loading: true, error: null, mode: "incremental" })),
+  );
+  const [pathInput, setPathInput] = useState(() => (initialDirs.length === 1 ? initialDirs[0] : ""));
+  /** Folder whose log the console shows (the last one added, or the one clicked). */
+  const [pickedDir, setPickedDir] = useState<string | null>(null);
+  const [savedLog, setSavedLog] = useState<{ dir: string; lines: SpLogLine[] } | null>(null);
   const [params, setParams] = useState<QuickParams>(DEFAULT_PARAMS);
   const [resetting, setResetting] = useState(false);
   const [resetConfirmDir, setResetConfirmDir] = useState<string | null>(null);
@@ -279,6 +290,7 @@ export function SuperPickyWorkbench({
         for (const dir of accepted) fetchPlanFor(dir);
         return next;
       });
+      setPickedDir(cleaned[cleaned.length - 1]);
       if (cleaned.length === 1) setPathInput(cleaned[0]);
     },
     [fetchPlanFor],
@@ -292,10 +304,40 @@ export function SuperPickyWorkbench({
     onSeedUsed();
   }, [seedDir, onSeedUsed, addDirs]);
 
+  // Folders kept from the last visit need a fresh plan, once.
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    if (restoredRef.current) return;
+    restoredRef.current = true;
+    initialDirs.forEach(fetchPlanFor);
+  }, [initialDirs, fetchPlanFor]);
+  useEffect(() => onDirsChange(entries.map((e) => e.dir)), [entries, onDirsChange]);
+
+  const shownDir = entries.some((e) => e.dir === pickedDir)
+    ? pickedDir
+    : (entries[entries.length - 1]?.dir ?? null);
+  // A folder culled before keeps its log on disk: read it back unless this run's log covers it.
+  const covered = shownDir !== null && Boolean(runState?.log.length) && runCovers(runState, shownDir);
+  useEffect(() => {
+    if (!shownDir || running || covered) return;
+    let live = true;
+    void superpickyPreviousLog(shownDir, getSuperPickyConfig(i18n.language))
+      .then((lines) => {
+        if (live) setSavedLog({ dir: shownDir, lines: lines ?? [] });
+      })
+      .catch((e) => {
+        if (live) setSavedLog({ dir: shownDir, lines: [{ level: "warning", message: String(e) }] });
+      });
+    return () => {
+      live = false;
+    };
+  }, [shownDir, running, covered, i18n.language]);
+  const lines = consoleLines(runState, shownDir, savedLog);
+
   // Auto-scroll console log to bottom as lines arrive.
   useEffect(() => {
     logEndRef.current?.scrollIntoView({ block: "end" });
-  }, [runState?.log.length]);
+  }, [lines.length, savedLog]);
 
   // Refresh plan when a run finishes or is paused so "Resume" / "View results" updates immediately.
   const prevRunningRef = useRef(false);
@@ -414,8 +456,8 @@ export function SuperPickyWorkbench({
 
   const handleCopyLog = () => {
     const text =
-      runState && runState.log.length > 0
-        ? runState.log.map((l) => l.message).join("\n")
+      lines.length > 0
+        ? lines.map((l) => l.message).join("\n")
         : `${t("workbench.consoleWelcome")}\n${t("workbench.consoleReadyTip")}`;
     void navigator.clipboard.writeText(text).then(() => {
       setCopiedLog(true);
@@ -597,7 +639,17 @@ export function SuperPickyWorkbench({
                     )}
                     title={e.dir}
                   >
-                    <span className="max-w-52 truncate font-medium">{baseName(e.dir)}</span>
+                    <button
+                      type="button"
+                      title={`${e.dir}\n${t("workbench.showLog")}`}
+                      onClick={() => setPickedDir(e.dir)}
+                      className={clsx(
+                        "max-w-52 truncate font-medium hover:text-accent",
+                        entries.length > 1 && e.dir === shownDir && "underline underline-offset-2",
+                      )}
+                    >
+                      {baseName(e.dir)}
+                    </button>
                     {e.loading ? (
                       <Loader2 size={ICON.xs} className="animate-spin text-text-tertiary" />
                     ) : e.error ? (
@@ -830,8 +882,8 @@ export function SuperPickyWorkbench({
             </div>
           </div>
           <div className="min-h-0 flex-1 cursor-text select-text overflow-y-auto rounded-lg border border-border-color bg-bg-primary p-3 font-mono text-xs leading-relaxed text-text-secondary">
-            {runState && runState.log.length > 0 ? (
-              runState.log.map((line, idx) => (
+            {lines.length > 0 ? (
+              lines.map((line, idx) => (
                 <div
                   key={idx}
                   className={clsx(

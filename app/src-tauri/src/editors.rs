@@ -1,4 +1,4 @@
-//! External photo editors (macOS `.app` paths + `open -a`).
+//! External photo editors: `.app` bundles via `open -a` on macOS, `.exe` files on Windows.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -12,11 +12,13 @@ pub struct Editor {
     pub path: String,
 }
 
+#[cfg(not(target_os = "windows"))]
 const DEFAULT_EDITORS: &[(&str, &str)] = &[
     ("DxO PhotoLab 10", "/Applications/DXOPhotoLab10.app"),
     ("Photoshop 2027", "/Applications/Adobe Photoshop 2027/Adobe Photoshop 2027.app"),
 ];
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn defaults_from(candidates: &[(&str, &str)]) -> Vec<Editor> {
     candidates
         .iter()
@@ -25,16 +27,48 @@ fn defaults_from(candidates: &[(&str, &str)]) -> Vec<Editor> {
         .collect()
 }
 
+#[cfg(not(target_os = "windows"))]
 pub fn defaults() -> Vec<Editor> {
     defaults_from(DEFAULT_EDITORS)
 }
 
-/// Strips a trailing `.app` extension (case-insensitive) from the bundle file name.
+#[cfg(target_os = "windows")]
+pub fn defaults() -> Vec<Editor> {
+    let base = std::env::var_os("ProgramFiles").map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from);
+    windows_defaults_in(&base)
+}
+
+/// The newest installed DxO PhotoLab and Photoshop under `Program Files`. Both put the
+/// version in the folder name, so the folders are listed rather than guessed.
+#[cfg(any(target_os = "windows", test))]
+fn windows_defaults_in(program_files: &Path) -> Vec<Editor> {
+    [
+        ("DxO", "DxO PhotoLab", "DxO.PhotoLab.exe"),
+        ("Adobe", "Adobe Photoshop", "Photoshop.exe"),
+    ]
+    .into_iter()
+    .filter_map(|(vendor, prefix, exe)| {
+        let entries = std::fs::read_dir(program_files.join(vendor)).ok()?;
+        entries
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                let version: u32 = name.strip_prefix(prefix)?.trim().parse().ok()?;
+                let path = e.path().join(exe);
+                path.is_file().then(|| (version, Editor { name, path: path.to_string_lossy().into_owned() }))
+            })
+            .max_by_key(|(version, _)| *version)
+            .map(|(_, editor)| editor)
+    })
+    .collect()
+}
+
+/// Strips a trailing `.app` / `.exe` extension (case-insensitive) from the program's file name.
 pub fn display_name(app: &Path) -> String {
     let Some(name) = app.file_name().and_then(|n| n.to_str()) else {
         return app.to_string_lossy().into_owned();
     };
-    if app.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("app")) {
+    if app.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("app") || e.eq_ignore_ascii_case("exe")) {
         app.file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or(name)
@@ -54,9 +88,45 @@ pub fn open_with(app: &Path, files: &[PathBuf]) -> io::Result<()> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Windows limits one command line to 32,767 UTF-16 units; leave room for the program's own.
+#[cfg(target_os = "windows")]
+const MAX_CMDLINE: usize = 32_000;
+
+/// Splits `files` so that `app` plus each chunk stays within `limit` command-line characters
+/// (every argument counts two quotes and a space). A single over-long path gets its own chunk.
+#[cfg(any(target_os = "windows", test))]
+fn chunk_for_cmdline(app: &Path, files: &[PathBuf], limit: usize) -> Vec<Vec<PathBuf>> {
+    let cost = |p: &Path| p.to_string_lossy().encode_utf16().count() + 3;
+    let base = cost(app);
+    let mut chunks: Vec<Vec<PathBuf>> = Vec::new();
+    let mut used = 0;
+    for f in files {
+        let c = cost(f);
+        match chunks.last_mut() {
+            Some(last) if used + c <= limit => last.push(f.clone()),
+            _ => {
+                chunks.push(vec![f.clone()]);
+                used = base;
+            }
+        }
+        used += c;
+    }
+    chunks
+}
+
+/// Starts the editor with the files as arguments (`Editor.exe f1 f2 …`) and does not wait:
+/// the process lives as long as the user keeps the editor open.
+#[cfg(target_os = "windows")]
+pub fn open_with(app: &Path, files: &[PathBuf]) -> io::Result<()> {
+    for chunk in chunk_for_cmdline(app, files, MAX_CMDLINE) {
+        Command::new(app).args(chunk).spawn()?;
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn open_with(_app: &Path, _files: &[PathBuf]) -> io::Result<()> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "opening external editors is only implemented on macOS"))
+    Err(io::Error::new(io::ErrorKind::Unsupported, "opening external editors is only implemented on macOS and Windows"))
 }
 
 #[cfg(target_os = "macos")]
@@ -129,6 +199,43 @@ mod tests {
         );
         assert_eq!(display_name(Path::new("/Applications/Custom.APP")), "Custom");
         assert_eq!(display_name(Path::new("/usr/local/bin/editor")), "editor");
+        assert_eq!(display_name(Path::new("Photoshop.exe")), "Photoshop");
+        assert_eq!(display_name(Path::new("DxO.PhotoLab.EXE")), "DxO.PhotoLab");
+    }
+
+    #[test]
+    fn chunks_split_on_the_command_line_limit_and_keep_order() {
+        let files: Vec<PathBuf> = (0..5).map(|i| PathBuf::from(format!("photo-{i}.nef"))).collect();
+        // Everything fits: one launch.
+        assert_eq!(chunk_for_cmdline(Path::new("a.exe"), &files, 32_767).len(), 1);
+        // app 5+3 + two files (11+3 each) = 36; a third one does not fit.
+        let chunks = chunk_for_cmdline(Path::new("a.exe"), &files, 36);
+        assert_eq!(chunks.iter().map(|c| c.len()).collect::<Vec<_>>(), [2, 2, 1]);
+        assert_eq!(chunks.concat(), files);
+        // A path longer than the limit still gets its own launch instead of vanishing.
+        assert_eq!(chunk_for_cmdline(Path::new("a.exe"), &files[..2], 5).len(), 2);
+        assert!(chunk_for_cmdline(Path::new("a.exe"), &[], 100).is_empty());
+    }
+
+    #[test]
+    fn windows_defaults_find_installed_versions_newest_first() {
+        let root = std::env::temp_dir().join(format!("bv-winapps-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for (dir, exe) in [
+            ("Adobe/Adobe Photoshop 2025", "Photoshop.exe"),
+            ("Adobe/Adobe Photoshop 2026", "Photoshop.exe"),
+            ("Adobe/Adobe Lightroom Classic", "Lightroom.exe"),
+            ("DxO/DxO PhotoLab 9", "DxO.PhotoLab.exe"),
+            ("DxO/DxO PhotoLab 10", "DxO.PhotoLab.exe"),
+        ] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+            fs::write(root.join(dir).join(exe), b"").unwrap();
+        }
+        // An uninstalled version often leaves its folder behind.
+        fs::create_dir_all(root.join("Adobe/Adobe Photoshop 2027")).unwrap();
+        let names: Vec<String> = windows_defaults_in(&root).into_iter().map(|e| e.name).collect();
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(names, ["DxO PhotoLab 10", "Adobe Photoshop 2026"]);
     }
 
     #[test]

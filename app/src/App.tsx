@@ -54,6 +54,8 @@ import {
   superpickySetSpecies,
   searchSpeciesRef,
   superpickyStart,
+  lightroomSetLanguage,
+  superpickyTelemetry,
   superpickyWarmup,
   superpickyWorkerStatus,
   type SuperPickyWorkerStatus,
@@ -118,6 +120,7 @@ import { refreshFolderCache } from "./folderCache";
 import { formatBytes, filterSendableIndices, initEditors, sendTo, useBatches, useSendProgress } from "./sendto";
 import { EditorMenuList, SendContextMenu } from "./SendMenu";
 import { EditorsSettings } from "./EditorsSettings";
+import { LightroomSettings } from "./LightroomSettings";
 import { SettingsWindow, type SettingsPage } from "./SettingsWindow";
 import { BatchesDialog } from "./Batches";
 import { MoveCopyDialog, PermanentDeletePhotosDialog, TrashPhotosConfirm } from "./FileOpsDialogs";
@@ -152,6 +155,7 @@ import { useEngineCapabilities } from "./useEngineCapabilities";
 import { appendLog } from "./spRunLog";
 import { runQueue, type SpQueueItem, type SpSharedOptions } from "./spQueue";
 import { IS_MAC } from "./platform";
+import { announceCompletion, queueDeservesSound } from "./completionSound";
 import { viewAfterOpen } from "./openView";
 import { buildTimeKeys, compareEntryIndices, loadSortOrder, saveSortOrder, type SortOrder } from "./sortOrder";
 import {
@@ -388,6 +392,11 @@ export default function App() {
   const [homeMode, setHomeMode] = useState<HomeViewMode>(() => settings.startupMode);
   const [spSeed, setSpSeed] = useState<string | null>(null);
   const clearSpSeed = useCallback(() => setSpSeed(null), []);
+  /** Folders listed on the culling page; kept here so leaving the page does not lose them. */
+  const spDirsRef = useRef<string[]>([]);
+  const rememberSpDirs = useCallback((dirs: string[]) => {
+    spDirsRef.current = dirs;
+  }, []);
   const [spRun, setSpRun] = useState<SuperPickyRunState | null>(null);
   /** 报告 / eBird 导出对话框状态。Report / eBird export dialog state. */
   const [spExportDialog, setSpExportDialog] = useState<{ kind: ExportKind; dir: string } | null>(null);
@@ -444,6 +453,11 @@ export default function App() {
     }
   }, [home, folder, homeMode, settings.superpickyAutoIdentify, i18n.language]);
 
+  // The Lightroom plug-in gets bird names in the UI language.
+  useEffect(() => {
+    void lightroomSetLanguage(i18n.language).catch(() => {});
+  }, [i18n.language]);
+
   // Warm BirdTrace model when the user opens the single-photo BirdID dialog.
   useEffect(() => {
     if (birdIdDialog) {
@@ -465,6 +479,18 @@ export default function App() {
     if (!settings.onboardingCompleted) {
       setOnboardingOpen(true);
     }
+  }, [splashVisible, settings.onboardingCompleted]);
+
+  // One anonymous launch report per start (the engine sends nothing when it is switched off).
+  // Waits until the first-launch guide, which tells the user about it, is done.
+  const launchReportedRef = useRef(false);
+  useEffect(() => {
+    if (splashVisible || !settings.onboardingCompleted || launchReportedRef.current) return;
+    const id = window.setTimeout(() => {
+      launchReportedRef.current = true;
+      void superpickyTelemetry("ping", getSuperPickyConfig()).catch(() => {});
+    }, 5000);
+    return () => window.clearTimeout(id);
   }, [splashVisible, settings.onboardingCompleted]);
 
   // Global '?' shortcut to open Guide & Shortcuts (ignored inside text inputs).
@@ -1650,6 +1676,8 @@ export default function App() {
     setHome(true);
     if (!spRunRef.current?.running) {
       setSpRun(null);
+      // "Cull this folder" means this one: do not start folders listed earlier along with it.
+      spDirsRef.current = [];
       setSpSeed(dir);
     }
   }, []);
@@ -1718,6 +1746,7 @@ export default function App() {
             : prev,
         );
         refreshAfterRun(dir, options.organize);
+        if (outcome.status === "ok") void announceCompletion();
       } catch (e) {
         setSpRun((prev) =>
           prev
@@ -1819,6 +1848,7 @@ export default function App() {
             }
           : prev,
       );
+      if (queueDeservesSound(result, spQueueCancelRef.current)) void announceCompletion();
     },
     [refreshAfterRun],
   );
@@ -1880,8 +1910,8 @@ export default function App() {
 
   const handleViewSuperPickyResults = useCallback(
     (dir: string, organized: boolean) => {
+      // The run stays: its log and result are still there when the user comes back.
       setHome(false);
-      setSpRun(null);
       const cur = folderRef.current;
       if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
         const nextRec = organized ? true : recursiveRef.current;
@@ -3536,6 +3566,8 @@ export default function App() {
             <SuperPickyWorkbench
               seedDir={spSeed}
               onSeedUsed={clearSpSeed}
+              initialDirs={spDirsRef.current}
+              onDirsChange={rememberSpDirs}
               homeMode={homeMode}
               onHomeModeChange={setHomeMode}
               runState={spRun}
@@ -4190,7 +4222,12 @@ export default function App() {
               )}
             </>
           }
-          apps={<EditorsSettings pendingBatches={batches.length} />}
+          apps={
+            <>
+              <EditorsSettings pendingBatches={batches.length} />
+              <LightroomSettings />
+            </>
+          }
         />
       )}
       {aeDialogDir && (!aeRun || !aeRun.minimized) && (

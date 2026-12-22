@@ -438,7 +438,7 @@
     "caption_burst_unified": "連拍統一鳥種（依據 {source}）",
     "replay_header": "━━━━━━ 已恢復上次處理日誌：{file} ━━━━━━",
     "replay_omitted": "…… 中間省略 {count} 行，完整內容見 {file} ……",
-    "replay_summary": "處理結束時：共 {total} 張 · 3★ {s3}（精選 {picked}）· 2★ {s2} · 1★ {s1} · 0★ {s0} · 無鳥 {no_bird} · 用時 {minutes} 分鐘（完整統計見右側面板）",
+    "replay_summary": "處理結束時：共 {total} 張 · 3★ {s3}（精選 {picked}）· 2★ {s2} · 1★ {s1} · 0★ {s0} · 無鳥 {no_bird} · 用時 {minutes} 分鐘",
     "replay_footer": "━━━━━━ 歷史日誌回放結束（共 {total} 行）━━━━━━",
     "replay_failed": "⚠️ 讀取歷史日誌失敗: {error}",
     "empty_folders_pruned": "  🧹 已清理 {count} 個搬空的整理資料夾",

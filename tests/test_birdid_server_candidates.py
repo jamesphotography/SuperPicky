@@ -15,6 +15,7 @@ import pytest
 def recognition_api(monkeypatch, tmp_path):
     """隔离模型与用户设置，走真实 HTTP 路由 / Exercise routes with isolated models/settings."""
     import birdid_server as server
+    import core.birdid_api as api_module
 
     state = SimpleNamespace(result={}, calls=[])
 
@@ -44,7 +45,7 @@ def recognition_api(monkeypatch, tmp_path):
     settings.get_advanced_config = lambda: SimpleNamespace(name_format="default")
     monkeypatch.setitem(sys.modules, "advanced_config", settings)
     monkeypatch.setattr(
-        server,
+        api_module,
         "get_gui_settings",
         lambda: {
             "country_code": None,
@@ -52,13 +53,13 @@ def recognition_api(monkeypatch, tmp_path):
             "use_geo_filter": False,
         },
     )
-    monkeypatch.setattr(server, "get_gui_language", lambda: "zh_CN")
-    monkeypatch.setattr(server, "update_gui_settings_from_gps", lambda *args: None)
+    monkeypatch.setattr(api_module, "get_gui_language", lambda: "zh_CN")
+    monkeypatch.setattr(api_module, "update_gui_settings_from_gps", lambda *args: None)
     photo = tmp_path / "白头鹎.jpg"
     Image.new("RGB", (8, 8)).save(photo)
     state.payload = {"image_path": str(photo)}
     state.client = server.app.test_client()
-    state.server = server
+    state.server = api_module
     return state
 
 

@@ -27,3 +27,30 @@ export function formatElapsed(totalSec: number): string {
   const sec = String(s % 60).padStart(2, "0");
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
 }
+
+interface RunLogView {
+  dir: string;
+  running: boolean;
+  log: SpLogLine[];
+  queue?: { items: { dir: string }[] };
+}
+
+/** Whether the run (or any folder of its queue) is about `dir`. */
+export function runCovers(run: Pick<RunLogView, "dir" | "queue"> | null, dir: string): boolean {
+  if (!run) return false;
+  return run.dir === dir || Boolean(run.queue?.items.some((i) => i.dir === dir));
+}
+
+/**
+ * What the console shows for `shownDir`: the live log while running and for folders of the
+ * last run, else the log saved in that folder by an earlier cull (`saved`).
+ */
+export function consoleLines(
+  run: RunLogView | null,
+  shownDir: string | null,
+  saved: { dir: string; lines: SpLogLine[] } | null,
+): SpLogLine[] {
+  const live = run?.log ?? [];
+  if (run?.running || !shownDir || (live.length > 0 && runCovers(run, shownDir))) return live;
+  return saved?.dir === shownDir && saved.lines.length > 0 ? saved.lines : live;
+}

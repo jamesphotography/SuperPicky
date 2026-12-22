@@ -57,7 +57,7 @@ export function EditorMenuList({
       )}
       {editors.map((ed, i) => {
         const exists = avail[i] ?? true;
-        const shortcut = i === 0 ? `${MOD}E` : i === 1 ? `${MOD}⌥E` : null;
+        const shortcut = i === 0 ? `${MOD}E` : i === 1 ? (IS_MAC ? "⌘⌥E" : "Ctrl+Alt+E") : null;
         return (
           <button
             key={`${ed.path}-${i}`}

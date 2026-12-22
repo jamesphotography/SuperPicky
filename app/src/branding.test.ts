@@ -40,6 +40,9 @@ describe("SuperPicky branding", () => {
     "doctor.unsupported",
     "applePhotos.folderHint",
     "applePhotos.permBody",
+    "lightroom.desc",
+    "about.telemetryDesc",
+    "onboarding.telemetryNotice",
   ]);
 
   for (const [name, locale] of locales) {

@@ -269,6 +269,42 @@ pub fn doctor(cfg: &SuperPickyConfig, deep: bool) -> Result<Option<Map<String, V
     pick_event(&out, &err, "result").map(Some)
 }
 
+/// The folder's previous processing log (`log DIR`), one `{level, message}` per line; empty
+/// when there is none. Read-only. `Ok(None)` when the engine lacks the `log` capability.
+pub fn previous_log(cfg: &SuperPickyConfig, dir: &Path) -> Result<Option<Vec<Map<String, Value>>>, String> {
+    if !engine_supports(cfg, "log") {
+        return Ok(None);
+    }
+    let args: Vec<OsString> = vec!["log".into(), dir.as_os_str().to_owned(), "--jsonl".into()];
+    let (out, err) = run_cli(cfg, &args, PLAN_TIMEOUT)?;
+    pick_ok_done(&out, &err)?;
+    Ok(Some(all_events(&out, "log")))
+}
+
+/// Fails with the engine's own message unless the output ends in `done` with status `ok`.
+fn pick_ok_done(stdout: &str, stderr: &str) -> Result<(), String> {
+    let done = pick_event(stdout, stderr, "done")?;
+    if done.get("status").and_then(Value::as_str) == Some("ok") {
+        return Ok(());
+    }
+    // Asking for an event that never comes yields the fatal error text or the stderr tail.
+    pick_event(stdout, stderr, "").map(|_| ())
+}
+
+/// Anonymous usage statistics: `status` / `on` / `off` / `ping` (one launch report, sent
+/// only while switched on). Returns whether it is on; `Ok(None)` without the capability.
+pub fn telemetry(cfg: &SuperPickyConfig, action: &str) -> Result<Option<bool>, String> {
+    if !["status", "on", "off", "ping"].contains(&action) {
+        return Err(format!("unknown telemetry action: {action}"));
+    }
+    if !engine_supports(cfg, "telemetry") {
+        return Ok(None);
+    }
+    let args: Vec<OsString> = vec!["telemetry".into(), action.into(), "--jsonl".into()];
+    let (out, err) = run_cli(cfg, &args, QUICK_TIMEOUT)?;
+    pick_event(&out, &err, "result").map(|r| Some(r.get("enabled").and_then(Value::as_bool).unwrap_or(false)))
+}
+
 /// Builds argv for `identify <image> --json ...` with each argument pushed separately.
 pub fn identify_args(image: &Path, opts: &IdentifyOptions) -> Vec<OsString> {
     let top = opts.top.unwrap_or(5).clamp(1, 50);
@@ -393,6 +429,20 @@ mod tests {
         assert_eq!(pick_event(out, "trace", "plan").unwrap_err(), "Config: bad");
         assert_eq!(pick_event("", "a\nb", "plan").unwrap_err(), "a\nb");
         assert!(pick_event("", "", "plan").unwrap_err().contains("plan"));
+    }
+
+    #[test]
+    fn a_failed_done_reports_the_engines_message() {
+        assert!(pick_ok_done("{\"event\":\"done\",\"status\":\"ok\"}\n", "").is_ok());
+        let out = "{\"event\":\"error\",\"message\":\"cannot read\",\"fatal\":true}\n{\"event\":\"done\",\"status\":\"failed\"}\n";
+        assert_eq!(pick_ok_done(out, "trace").unwrap_err(), "cannot read");
+        assert!(pick_ok_done("", "").is_err());
+    }
+
+    #[test]
+    fn telemetry_rejects_unknown_actions() {
+        let cfg = crate::superpicky_run::resolve_config(None);
+        assert!(telemetry(&cfg, "--help").is_err());
     }
 
     #[test]

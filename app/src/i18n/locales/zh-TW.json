@@ -653,7 +653,7 @@
     "fileFilterName": "照片與 RAW",
     "unsupportedDrop": "僅支援拖入圖片或 RAW 檔案",
     "clipboardEmpty": "剪貼簿中沒有圖片",
-    "screenshotWinHint": "截好後按 Ctrl+V 貼上到此處",
+    "screenshotWinHint": "沒有收到截圖。也可以截好後按 Ctrl+V 貼到這裡",
     "engineUnsupported": "目前選片引擎不支援，請更新",
     "rarity": {
       "common": "常見",
@@ -1660,7 +1660,8 @@
     "focusBad": "失焦",
     "focusWorst": "脫焦",
     "workerWarming": "模型預熱中…",
-    "workerReady": "引擎已就緒"
+    "workerReady": "引擎已就緒",
+    "showLog": "點選查看這個資料夾的日誌"
   },
   "splash": {
     "tagline": "極速看圖 · 智慧選鳥",
@@ -1709,7 +1710,8 @@
     "skip": "略過",
     "prev": "上一步",
     "next": "下一步",
-    "startBtn": "開始使用"
+    "startBtn": "開始使用",
+    "telemetryNotice": "SuperPicky 預設會傳送匿名使用統計（版本號、作業系統、語言和一個每日變更的隨機編號等），不含照片、檔案路徑或個人資訊。可隨時在「設定 → 關於」關閉。"
   },
   "help": {
     "title": "使用指南與快速鍵",
@@ -1823,6 +1825,19 @@
     "ackAviList": "全球鳥類分類名錄（AviList Core Team, 2025）· CC BY 4.0",
     "techStack": "核心技術棧：Rust + Tauri + React · ONNX Runtime · ExifTool · FFmpeg",
     "roleModelTraining": "模型訓練",
-    "roleCommunityQa": "測試與建議"
+    "roleCommunityQa": "測試與建議",
+    "telemetryLabel": "傳送匿名使用統計",
+    "telemetryDesc": "每次啟動傳送一次版本號、作業系統、處理器架構、語言、引擎執行環境版本和一個每日變更的隨機編號，用於瞭解有多少人在使用。不含任何照片、檔案路徑或個人資訊。"
+  },
+  "lightroom": {
+    "title": "Lightroom Classic 外掛程式",
+    "install": "安裝",
+    "reinstall": "重新安裝",
+    "installed": "已安裝",
+    "notInstalled": "未安裝",
+    "notFound": "這台電腦上沒有找到 Lightroom Classic。也可以先裝好外掛程式，以後再用。",
+    "desc": "在 Lightroom 裡選取照片，點「圖庫 → 增效模組額外資訊 → SuperPicky - 識別目前照片」，鳥名會寫入標題。使用時 SuperPicky 要開著。",
+    "done": "已安裝。請重新啟動 Lightroom；如果外掛程式沒有啟用，到「檔案 → 增效模組管理員」裡啟用。",
+    "failed": "外掛程式安裝失敗：{{error}}"
   }
 }

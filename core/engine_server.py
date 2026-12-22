@@ -311,6 +311,44 @@ class EngineServer:
                 "error": str(exc),
             })
 
+    def _handle_recognize(self, req_id: str, msg: Dict[str, Any]) -> None:
+        """
+        处理外壳转来的 Lightroom 插件识鸟请求，回复内容与 4.x 的 /recognize 相同。
+
+        参数:
+        req_id (str): 请求编号
+        msg (Dict[str, Any]): 含 body（插件的请求体）与 lang（界面语言）
+
+        Answer a Lightroom plug-in request forwarded by the shell; the reply equals
+        4.x's /recognize.
+
+        Parameters:
+        req_id (str): Request id
+        msg (Dict[str, Any]): Carries body (the plug-in's request) and lang (UI language)
+        """
+        try:
+            from core import birdid_api
+            from tools.i18n import normalize_lang
+
+            raw_lang = msg.get("lang")
+            lang = normalize_lang(raw_lang) if isinstance(raw_lang, str) else None
+            body = msg.get("body")
+            # 选片进行中不重读也不改设置：会影响正在跑的那一批
+            # Leave the settings alone while culling: they belong to the running batch
+            with self._active_lock:
+                culling = self._active_req_id is not None
+            if not culling:
+                self._refresh_settings()
+                self._apply_language(lang)
+            reply, status = birdid_api.recognize(
+                body if isinstance(body, dict) else None, lang=lang, sync_region=not culling,
+            )
+            self._emit({"req_id": req_id, "type": "recognize_done", "ok": True,
+                        "status": status, "body": reply})
+        except Exception as exc:  # noqa: BLE001
+            self._emit({"req_id": req_id, "type": "recognize_done", "ok": False,
+                        "error": f"BirdID: {exc}"})
+
     def _handle_process(self, req_id: str, msg: Dict[str, Any]) -> None:
         """
         在后台工作线程内运行 `cmd_process`，使 stdin 监听循环可随时响应 `cancel`。
@@ -504,6 +542,13 @@ class EngineServer:
                     target=self._handle_identify,
                     args=(req_id, msg),
                     name=f"engine-identify-{req_id}",
+                    daemon=True,
+                ).start()
+            elif cmd == "recognize":
+                threading.Thread(
+                    target=self._handle_recognize,
+                    args=(req_id, msg),
+                    name=f"engine-recognize-{req_id}",
                     daemon=True,
                 ).start()
             elif cmd == "process":

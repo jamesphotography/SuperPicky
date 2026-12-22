@@ -438,7 +438,7 @@
     "caption_burst_unified": "连拍统一鸟种（依据 {source}）",
     "replay_header": "━━━━━━ 已恢复上次处理日志：{file} ━━━━━━",
     "replay_omitted": "…… 中间省略 {count} 行，完整内容见 {file} ……",
-    "replay_summary": "处理结束时：共 {total} 张 · 3★ {s3}（精选 {picked}）· 2★ {s2} · 1★ {s1} · 0★ {s0} · 无鸟 {no_bird} · 用时 {minutes} 分钟（完整统计见右侧面板）",
+    "replay_summary": "处理结束时：共 {total} 张 · 3★ {s3}（精选 {picked}）· 2★ {s2} · 1★ {s1} · 0★ {s0} · 无鸟 {no_bird} · 用时 {minutes} 分钟",
     "replay_footer": "━━━━━━ 历史日志回放结束（共 {total} 行）━━━━━━",
     "replay_failed": "⚠️ 读取历史日志失败: {error}",
     "empty_folders_pruned": "  🧹 已清理 {count} 个搬空的整理目录",

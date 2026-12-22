@@ -438,7 +438,7 @@
     "caption_burst_unified": "Burst-unified species (from {source})",
     "replay_header": "━━━━━━ Restored previous processing log: {file} ━━━━━━",
     "replay_omitted": "…… {count} line(s) omitted here, see {file} for the full log ……",
-    "replay_summary": "At the end of processing: {total} photos · 3★ {s3} ({picked} picked) · 2★ {s2} · 1★ {s1} · 0★ {s0} · no bird {no_bird} · {minutes} min (full stats in the side panel)",
+    "replay_summary": "At the end of processing: {total} photos · 3★ {s3} ({picked} picked) · 2★ {s2} · 1★ {s1} · 0★ {s0} · no bird {no_bird} · {minutes} min",
     "replay_footer": "━━━━━━ End of restored log ({total} lines) ━━━━━━",
     "replay_failed": "⚠️ Failed to read the previous log: {error}",
     "empty_folders_pruned": "  🧹 Removed {count} emptied folders",

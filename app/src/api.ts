@@ -1,3 +1,4 @@
+import type { SpLogLine } from "./spRunLog";
 import type { ReidOutcome, SpeciesName, WritebackOutcome } from "./spWriteback";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -1134,6 +1135,17 @@ export interface EngineDoctorReport {
 export const superpickyDoctor = (deep: boolean, config?: SuperPickyConfig | null) =>
   invoke<EngineDoctorReport | null>("superpicky_doctor", { deep, config: config ?? null });
 
+/** The folder's previous processing log; null when the engine cannot tell. */
+export const superpickyPreviousLog = (dir: string, config?: SuperPickyConfig | null) =>
+  invoke<{ level: SpLogLine["level"]; message: string }[] | null>("superpicky_previous_log", {
+    dir,
+    config: config ?? null,
+  });
+/** Anonymous usage statistics: returns whether they are on; null when the engine lacks them. */
+export const superpickyTelemetry = (action: "status" | "on" | "off" | "ping", config?: SuperPickyConfig | null) =>
+  invoke<boolean | null>("superpicky_telemetry", { action, config: config ?? null });
+export const playCompletionSound = () => invoke<void>("play_completion_sound");
+
 export const superpickyProbe = (config?: SuperPickyConfig | null) =>
   invoke<SuperPickyProbeStatus>("superpicky_probe", { config: config ?? null });
 export const superpickyHasCheckpoint = (dir: string) =>
@@ -1230,6 +1242,16 @@ export const superpickyWarmup = (
   targets?: string[],
   config?: SuperPickyConfig | null,
 ) => invoke<void>("superpicky_warmup", { targets: targets ?? null, config: config ?? null });
+
+export interface LightroomPluginStatus {
+  lightroomFound: boolean;
+  installed: boolean;
+}
+
+/** 告诉 Lightroom 插件服务用哪种语言的鸟名 / Language of the bird names sent to the Lightroom plug-in. */
+export const lightroomSetLanguage = (lang: string) => invoke<void>("lightroom_set_language", { lang });
+export const lightroomPluginStatus = () => invoke<LightroomPluginStatus>("lightroom_plugin_status");
+export const lightroomInstallPlugin = () => invoke<LightroomPluginStatus>("lightroom_install_plugin");
 
 export const superpickyWorkerStatus = () =>
   invoke<SuperPickyWorkerStatus>("superpicky_worker_status");

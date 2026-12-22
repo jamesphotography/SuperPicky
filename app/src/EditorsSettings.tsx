@@ -8,6 +8,7 @@ import {
   existingDirs,
   type Editor,
 } from "./api";
+import { IS_MAC } from "./platform";
 import { refreshBatches, resolveStagingDir } from "./sendto";
 import { updateSettings, useSettings, type StagingMode } from "./settings";
 import { Button, IconButton, SegmentedControl, Switch, ICON } from "./ui";
@@ -50,8 +51,8 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
   const pickApp = async (replaceIndex?: number) => {
     const picked = await open({
       multiple: false,
-      defaultPath: "/Applications",
-      filters: [{ name: "App", extensions: ["app"] }],
+      ...(IS_MAC ? { defaultPath: "/Applications" } : {}),
+      filters: [{ name: "App", extensions: [IS_MAC ? "app" : "exe"] }],
     });
     if (typeof picked !== "string") return;
     const name = await editorName(picked);

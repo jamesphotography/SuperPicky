@@ -673,7 +673,7 @@
     "fileFilterName": "Photos & RAW",
     "unsupportedDrop": "Only image and RAW files are supported",
     "clipboardEmpty": "No image in clipboard",
-    "screenshotWinHint": "Press Ctrl+V here after taking your screenshot",
+    "screenshotWinHint": "No screenshot arrived. You can also press Ctrl+V here after taking one",
     "engineUnsupported": "Not supported by the current engine — please update",
     "rarity": {
       "common": "Common",
@@ -1700,7 +1700,8 @@
     "focusBad": "Soft",
     "focusWorst": "Blurred",
     "workerWarming": "Warming models…",
-    "workerReady": "Engine ready"
+    "workerReady": "Engine ready",
+    "showLog": "Click to show this folder's log"
   },
   "splash": {
     "tagline": "Ultra-Fast Photo Browser · Smart Bird Culling",
@@ -1749,7 +1750,8 @@
     "skip": "Skip",
     "prev": "Back",
     "next": "Next",
-    "startBtn": "Get Started"
+    "startBtn": "Get Started",
+    "telemetryNotice": "SuperPicky sends anonymous usage statistics by default (app version, operating system, language, a random ID that changes daily, etc.) and never photos, file paths or personal information. Turn it off any time in Settings → About."
   },
   "help": {
     "title": "Guide & Shortcuts",
@@ -1863,6 +1865,19 @@
     "ackAviList": "The Global Avian Checklist (AviList Core Team, 2025) · CC BY 4.0",
     "techStack": "Built with Rust + Tauri + React · ONNX Runtime · ExifTool · FFmpeg",
     "roleModelTraining": "Model Training",
-    "roleCommunityQa": "QA & Feedback"
+    "roleCommunityQa": "QA & Feedback",
+    "telemetryLabel": "Send anonymous usage statistics",
+    "telemetryDesc": "Once per start: the app version, operating system, processor type, language, engine runtime version and a random ID that changes daily, so we can tell how many people use SuperPicky. No photos, file paths or personal information are ever sent."
+  },
+  "lightroom": {
+    "title": "Lightroom Classic plug-in",
+    "install": "Install",
+    "reinstall": "Reinstall",
+    "installed": "Installed",
+    "notInstalled": "Not installed",
+    "notFound": "Lightroom Classic was not found on this computer. You can still install the plug-in now for later.",
+    "desc": "Select photos in Lightroom, then choose Library → Plug-in Extras → SuperPicky - Identify Current Photo. The bird's name goes into the title. SuperPicky must be open.",
+    "done": "Installed. Restart Lightroom; if the plug-in is off, enable it under File → Plug-in Manager.",
+    "failed": "Could not install the plug-in: {{error}}"
   }
 }
