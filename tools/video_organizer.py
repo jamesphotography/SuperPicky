@@ -465,6 +465,7 @@ class VideoOrganizer:
 # Manifest filename (hidden file, consistent with the photo-side .superpicky_* naming).
 VIDEO_MANIFEST_NAME = ".superpicky_video_manifest.json"
 _VIDEO_MANIFEST_VERSION = 1
+_ON_WINDOWS = os.name == "nt"
 
 
 def _manifest_entries(data: object) -> List[dict]:
@@ -495,6 +496,26 @@ def _manifest_path_type(path: str) -> type[PurePath]:
     return PureWindowsPath if re.match(r"[A-Za-z]:[\\/]|\\\\", path) else PurePosixPath
 
 
+def _is_plain_name(name: str) -> bool:
+    """
+    name 在本机上是否只是一个文件名，不会被系统当成路径。
+
+    Mac 写法解析出的一级名字里可以有反斜杠和冒号，到了 Windows 就成了目录、盘符或
+    网络地址，拼接后会跑到照片文件夹外面。
+
+    参数:
+    name (str): 清单路径里的一级名字
+
+    返回:
+    bool: 只是文件名为 True
+
+    Whether name is just a file name on this system. A backslash or colon is allowed in a
+    Mac name but means a folder, drive or network share on Windows, and would escape.
+    """
+    return name not in ("", ".", "..") and not any(
+        c in name for c in ("/\\:\0" if _ON_WINDOWS else "/\0"))
+
+
 def _manifest_relative(path: str, base: str) -> Optional[Tuple[str, ...]]:
     """
     清单里的绝对路径 path 相对 base 的各级名字；不在 base 之下返回 None。
@@ -516,8 +537,9 @@ def _manifest_relative(path: str, base: str) -> Optional[Tuple[str, ...]]:
         parts = kind(path).relative_to(kind(base)).parts
     except ValueError:
         return None
-    # 隐藏目录（.superpicky 等）不是归类目录，「..」也以点开头 / hidden folders and ".."
-    if not parts or any(part.startswith(".") for part in parts[:-1]) or parts[-1] == "..":
+    # 隐藏目录（.superpicky 等）不是归类目录 / hidden folders are never species folders
+    if (not parts or not all(_is_plain_name(part) for part in parts)
+            or any(part.startswith(".") for part in parts[:-1])):
         return None
     return parts
 
@@ -651,7 +673,8 @@ def restore_organized_videos(directory: str, log: Optional[Callable[[str], None]
         suffix = original.suffix.lower()
         # 只认「源文件夹 / 子目录 / 视频」，且归类前后扩展名相同
         # Only a video in a subfolder of the source folder, with its extension unchanged
-        if (parts is None or len(parts) < 2 or suffix not in VIDEO_EXTENSIONS
+        if (parts is None or len(parts) < 2 or not _is_plain_name(original.name)
+                or suffix not in VIDEO_EXTENSIONS
                 or os.path.splitext(parts[-1])[1].lower() != suffix):
             stats["missing"] += 1
             continue

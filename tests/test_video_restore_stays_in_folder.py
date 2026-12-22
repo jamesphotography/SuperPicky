@@ -154,6 +154,30 @@ def test_only_videos_can_be_moved(root: Path) -> None:
     assert (root / "白鹭" / "A.NEF").read_bytes() == b"raw"
 
 
+@pytest.mark.parametrize("name", [
+    "..\\..\\别处\\a.mp4", "C:\\别处\\a.mp4", "C:a.mp4", "\\\\server\\share\\a.mp4",
+])
+def test_windows_never_reads_a_name_as_a_path(
+        root: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """按 Mac 写法解析出的「文件名」到了 Windows 可能是一条路径，必须拒绝。
+
+    A single name in a Mac-style path can be a whole path on Windows; refuse it.
+    """
+    from tools import video_organizer
+
+    monkeypatch.setattr(video_organizer, "_ON_WINDOWS", True)
+    video = root / "白鹭" / NAME
+    video.parent.mkdir()
+    video.write_bytes(b"clip")
+    odd = root / "白鹭" / name
+    if os.name != "nt":
+        odd.write_bytes(b"clip")
+    _write(root, [{"original": f"/x/{name}", "video": f"/x/白鹭/{NAME}"},
+                  {"original": "/x/b.mp4", "video": f"/x/白鹭/{name}"}])
+    assert restore_organized_videos(str(root))["restored"] == 0
+    assert video.read_bytes() == b"clip"
+
+
 def test_never_overwrites_the_original_place(root: Path, tmp_path: Path) -> None:
     video = _organized(root)
     _link(root / "飞行.mp4", tmp_path / "不存在.mp4")  # 断开的链接也算占用 / a dangling link counts
