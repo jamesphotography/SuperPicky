@@ -1,3 +1,5 @@
+import { openThirdPartyNotices } from "./api";
+import { errorText } from "./errorText";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getVersion } from "@tauri-apps/api/app";
@@ -119,7 +121,7 @@ export function AboutSettingsPage({ onCheckUpdates }: { onCheckUpdates?: () => v
       .then(setTelemetry)
       .catch((e) => {
         setTelemetry(!on);
-        setTelemetryError(String(e));
+        setTelemetryError(errorText(e));
       });
   };
 
@@ -172,6 +174,9 @@ export function AboutSettingsPage({ onCheckUpdates }: { onCheckUpdates?: () => v
         </Button>
         <Button size="sm" variant="secondary" icon={Heart} onClick={() => void openExternalUrl(SPONSORS_URL)}>
           {t("about.linkSponsors")}
+        </Button>
+        <Button size="sm" variant="secondary" icon={Scale} onClick={() => void openThirdPartyNotices().catch(() => {})}>
+          {t("about.thirdParty")}
         </Button>
       </div>
 

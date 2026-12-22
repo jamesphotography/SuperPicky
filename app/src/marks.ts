@@ -7,6 +7,7 @@
  * show SuperPicky's rating from report.db (see {@link setSuperPickyRatings})
  * until the user rates them; that rating is shown only, never written.
  */
+import { errorText } from "./errorText";
 import { useSyncExternalStore } from "react";
 import { loadMarks, marksRefreshChanged, saveMark } from "./api";
 
@@ -88,7 +89,7 @@ export function updateMark(idx: number, patch: Partial<Mark>) {
   emit();
   const gen = generation;
   if (gen < 0) return;
-  queue = queue.then(() => saveMark(gen, idx, next)).catch((e) => onError(String(e)));
+  queue = queue.then(() => saveMark(gen, idx, next)).catch((e) => onError(errorText(e)));
   if ("rating" in patch) onRating?.(gen, idx, next.rating);
 }
 

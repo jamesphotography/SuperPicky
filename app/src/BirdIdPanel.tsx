@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -257,7 +258,7 @@ export function BirdIdPanel({
       } catch (e) {
         if (seq !== reqSeqRef.current) return;
         setResult(null);
-        setError(String(e));
+        setError(errorText(e));
       } finally {
         if (seq === reqSeqRef.current) setIdentifying(false);
       }
@@ -314,7 +315,7 @@ export function BirdIdPanel({
         setHint(null);
       }
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   };
 
@@ -330,7 +331,7 @@ export function BirdIdPanel({
         setHint(t("birdid.clipboardEmpty"));
       }
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   }, [t]);
 
@@ -346,7 +347,7 @@ export function BirdIdPanel({
         setHint(t("birdid.screenshotWinHint"));
       }
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   };
 
@@ -547,7 +548,7 @@ export function BirdIdPanel({
                     setResult(null);
                     setHint(null);
                   })
-                  .catch((err) => setError(String(err)));
+                  .catch((err) => setError(errorText(err)));
               }}
               className={`relative flex min-h-0 flex-1 w-full items-center justify-center overflow-hidden rounded-md border bg-bg-primary/80 transition-colors ${
                 dragging ? "border-select bg-select/10" : "border-border-color"
@@ -725,7 +726,7 @@ export function BirdIdPanel({
                                 latin: item.scientific_name ?? "",
                               });
                             } catch (e) {
-                              setError(e instanceof Error ? e.message : String(e));
+                              setError(errorText(e));
                               setConfirmingIdx(null);
                             }
                           }}

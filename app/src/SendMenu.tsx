@@ -491,7 +491,7 @@ export function SendContextMenu({
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
             >
               <FolderInput size={ICON.sm} className="text-text-secondary" />
-              <span>{t("fileops.moveTo")}</span>
+              <span>{t("fileops.moveToMenu")}</span>
             </button>
           )}
           {onCopy && (

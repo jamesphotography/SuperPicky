@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -131,7 +132,7 @@ export function IngestDialog({
       })
       .catch((e) => {
         if (scanSeq.current === seq) {
-          setError(String(e));
+          setError(errorText(e));
           setScanning(false);
         }
       });
@@ -201,7 +202,7 @@ export function IngestDialog({
         avail: formatBytes(Number(avail) || 0),
       });
     }
-    return raw;
+    return errorText(raw);
   };
 
   const start = async () => {
@@ -268,7 +269,7 @@ export function IngestDialog({
       try {
         await ingestEject(p);
       } catch (e) {
-        errs.push(`${p}: ${String(e)}`);
+        errs.push(`${p}: ${errorText(e)}`);
       }
     }
     onRefreshCards();

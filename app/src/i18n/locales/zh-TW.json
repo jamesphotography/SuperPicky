@@ -1,4 +1,12 @@
 {
+  "common": {
+    "cancel": "取消",
+    "close": "關閉",
+    "video": "影片",
+    "preview": "預覽",
+    "previous": "上一張",
+    "next": "下一張"
+  },
   "app": {
     "name": "SuperPicky",
     "brandTitle": "慧眼選鳥",
@@ -87,6 +95,21 @@
     "hint": "支援 NEF、CR3、ARW、RAF、ORF、DNG 與 JPEG"
   },
   "error": {
+    "cameraGone": "相機已中斷連線，請檢查傳輸線後重試",
+    "cameraTimeout": "相機沒有回應，請確認相機已開機並解鎖後重試",
+    "birdIdTimeout": "識鳥逾時，請重試",
+    "cullRunning": "正在選片，請等它結束後再試",
+    "engineStart": "選鳥引擎無法啟動，請重新啟動應用程式；仍不行請重新安裝",
+    "moveRunning": "正在移動另一個資料夾，請等它完成",
+    "folderChanged": "資料夾內容已變更，請重新載入後再試",
+    "fileMissing": "找不到檔案或資料夾，可能已被移動、刪除，或磁碟已中斷連線",
+    "imageEmpty": "沒有讀到圖片，請換一張再試",
+    "imageTooLarge": "圖片太大，請換一張小一些的",
+    "nameExists": "目標位置已有同名檔案",
+    "busy": "上一個工作尚未完成，請稍後再試",
+    "diskFull": "磁碟空間不足",
+    "noPermission": "沒有權限存取這個檔案或資料夾",
+    "fileInUse": "檔案正被其他程式使用",
     "exiftoolUnavailable": "ExifTool 無法啟動，請重新安裝 SuperPicky",
     "openFailed": "無法開啟資料夾：{{detail}}",
     "saveFailed": "儲存標記失敗：{{detail}}",
@@ -346,6 +369,10 @@
     "remove": "移出喜好項目"
   },
   "menu": {
+    "slideshow": "幻燈片放映 (S)",
+    "secondScreen": "在另一台顯示器上顯示 (D)",
+    "birdCrop": "網格按鳥裁切顯示 (Z)",
+    "burstStack": "連拍堆疊 (⌥S)",
     "file": "檔案",
     "openFolder": "開啟資料夾…",
     "ingest": "從記憶卡匯入…",
@@ -452,6 +479,7 @@
     "summaryLine": "抽幀 {{frames}} 幀 · 有鳥片段 {{segments}} 段"
   },
   "fileops": {
+    "moveToMenu": "移動到…",
     "moveTo": "目標位置",
     "copyTo": "複製到…",
     "moveToTrash": "丟到垃圾桶",
@@ -1179,8 +1207,8 @@
     "appliedPartial": "已更新 {{written}} 張，{{failed}} 張寫入失敗",
     "tabInspect": "完整 EXIF",
     "inspectLoading": "正在用 ExifTool 讀取全部欄位…",
-    "exiftoolMissingTitle": "未偵測到 ExifTool",
-    "exiftoolMissingDesc": "完整 EXIF / MakerNotes（快門次數、對焦距離、追焦模式等）檢視仰賴開源工具 ExifTool。安裝後點擊下方「重新偵測」即可立即使用（純唯讀，絕不修改原檔）：",
+    "exiftoolMissingTitle": "ExifTool 無法啟動",
+    "exiftoolMissingDesc": "完整 EXIF / MakerNotes 由 SuperPicky 內建的 ExifTool 讀取，但它沒能啟動，可能被安全軟體攔截。請重新安裝 SuperPicky 後再試。",
     "copy": "複製",
     "retryProbe": "重新偵測",
     "inspectPhoto": "檢視照片",
@@ -1742,6 +1770,13 @@
     "telemetryNotice": "SuperPicky 預設會傳送匿名使用統計（版本號、作業系統、語言和一個每日變更的隨機編號等），不含照片、檔案路徑或個人資訊。可隨時在「設定 → 關於」關閉。"
   },
   "help": {
+    "scSendTo": "傳送到第一個 / 第二個修圖軟體",
+    "scBirdId": "識鳥",
+    "scLookup": "鳥名查詢",
+    "scBurst": "連拍堆疊",
+    "scSelectAll": "全選 / 只留目前這張",
+    "scTrash": "移至垃圾桶",
+    "scPanes": "膠片列 / 左欄 / 右欄",
     "title": "使用指南與快速鍵",
     "tabQuickStart": "快速上手",
     "tabFeatures": "功能地圖",
@@ -1749,7 +1784,7 @@
     "trackBrowseTitle": "極速看圖路線（風景 / 空拍 / 星空 / 通用）",
     "trackBrowseSub": "不選鳥也能直接享受最快看圖體驗",
     "trackBrowseStep1": "在左側目錄樹點擊任意照片目錄（或插入記憶卡使用「從記憶卡匯入」）。",
-    "trackBrowseStep2": "網格中用方向鍵、空白鍵 / E 進大圖，按 C 並排對比多張 RAW，用 P/X/1-5 快速篩選。",
+    "trackBrowseStep2": "網格中用方向鍵、Enter / E 進大圖，按 C 並排對比多張 RAW，用 P/X/1-5 快速篩選。",
     "trackBrowseStep3": "選取多張照片可批次改 EXIF/重新命名、快速匯出或匯入 Apple 照片。",
     "trackCullTitle": "智慧選鳥路線（生態 / 鳥類攝影）",
     "trackCullSub": "自動評星、飛版辨識與鳥種整理",
@@ -1772,11 +1807,11 @@
     "featIngestTitle": "記憶卡高速匯入",
     "featIngestDesc": "自動偵測插入的 SD/CFexpress 卡，依日期歸檔拷貝並即時預覽。",
     "featCompareTitle": "多圖並排對比 (C)",
-    "featCompareDesc": "在網格中多選 2–4 張照片按 C 同步放大對比，按 F 顯示相機對焦點、J 顯示過曝/死黑。",
+    "featCompareDesc": "在網格中多選 2–6 張照片按 C 同步放大對比，按 A 顯示相機對焦點、J 顯示過曝/死黑。",
     "featPanoTitle": "內建全景接片 (⌘⇧P)",
     "featPanoDesc": "在網格中選取多張連續風景/空拍照片，按 ⌘⇧P 直接預覽並拼接高解析度全景圖。",
     "featMetaTitle": "批次中繼資料與重新命名",
-    "featMetaDesc": "支援批次寫入標題/說明/星級/XMP 關鍵字（⌘⇧E）及範本化批次重新命名（⌘⇧R）。",
+    "featMetaDesc": "支援批次寫入標題/說明/星級/XMP 關鍵字（⌘I）及範本化批次重新命名（⌘⇧R）。",
     "tryNow": "去試試",
     "openAction": "開啟",
     "scGroupViews": "檢視與版面",
@@ -1814,12 +1849,12 @@
   },
   "tips": {
     "fastBrowser": "小貼士：不選鳥也能直接用——點左側任意風景/空拍目錄，享受最快的本機 RAW 看圖體驗",
-    "compare": "小貼士：網格中選取 2–4 張照片按 C 鍵，可並排同步縮放對比合焦細節",
+    "compare": "小貼士：網格中選取 2–6 張照片按 C 鍵，可並排同步縮放對比合焦細節",
     "doubleClickCopy": "小貼士：右側資訊欄的鳥名、相機、鏡頭、曝光參數，雙擊即可複製到剪貼簿",
     "videoSkim": "小貼士：滑鼠懸停在影片縮圖上左右滑動，可 12 格無卡頓速覽影片內容",
     "speciesLock": "小貼士：一鍵識鳥點擊「確認」後會鎖定整組連拍，一般重置不會清除",
     "panoStitch": "小貼士：網格中選取多張連續風景或空拍片，按 ⌘⇧P 可直接內建全景接片",
-    "afPoint": "小貼士：大圖或對比檢視按 F 顯示相機對焦點，按 J 顯示高光/陰影溢位警告",
+    "afPoint": "小貼士：大圖或對比檢視按 A 顯示相機對焦點，按 J 顯示高光/陰影溢位警告",
     "helpShortcut": "小貼士：隨時按 ? 或 ⌘/ 開啟完整功能地圖與快速鍵速查表",
     "nextTip": "換一條小貼士",
     "moreGuide": "指南",
@@ -1843,9 +1878,10 @@
     "step5Body": "底部小貼士每次啟動都會提醒一個實用技巧（如資訊欄雙擊即複製）。按 ? 或 ⌘/ 隨時開啟完整指南；若追求極致精簡秒開，可在「設定 → 一般」關閉啟動畫面。"
   },
   "about": {
+    "thirdParty": "第三方授權聲明",
     "advancedUnlocked": "已開啟進階功能，請到實驗室查看",
     "tagline": "本機極速看圖與智慧選鳥工作站",
-    "licenseLine": "開源授權：GNU GPL-3.0 License · 自由開源軟體",
+    "licenseLine": "開源授權：GNU AGPL-3.0 License · 自由開源軟體",
     "linkWebsite": "官方網站",
     "linkGitHub": "GitHub 倉庫",
     "linkSponsors": "贊助支持",

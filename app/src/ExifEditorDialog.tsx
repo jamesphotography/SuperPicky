@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bird, Check, FileSearch, MapPin, Search, ShieldAlert, Sparkles, Tag, Trash2 } from "lucide-react";
@@ -163,7 +164,7 @@ export function ExifEditorDialog({
       })
       .catch((e) => {
         if (!alive) return;
-        setLoadError(String(e));
+        setLoadError(errorText(e));
         setLoading(false);
       });
     return () => {
@@ -331,7 +332,7 @@ export function ExifEditorDialog({
       onApplied(res);
       onClose();
     } catch (e) {
-      setApplyError(String(e));
+      setApplyError(errorText(e));
       setApplying(false);
     }
   };

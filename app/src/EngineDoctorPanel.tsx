@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CheckCircle2, Loader2, Stethoscope, XCircle } from "lucide-react";
@@ -31,7 +32,7 @@ export function EngineDoctorPanel() {
         setUnsupported(r === null);
         setReport(r);
       } catch (e) {
-        setError(String(e));
+        setError(errorText(e));
       } finally {
         setRunning(null);
       }

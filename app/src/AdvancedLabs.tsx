@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { aestheticsProbe, aestheticsUnloadModel, panoProbe, type PanoProbeStatus } from "./api";
@@ -71,7 +72,7 @@ function HuginStatus() {
     let live = true;
     panoProbe()
       .then((p) => live && setProbe(p))
-      .catch((e) => live && setError(String(e)));
+      .catch((e) => live && setError(errorText(e)));
     return () => {
       live = false;
     };
@@ -103,7 +104,7 @@ function OmlxSettings() {
         if (!r.ok) setProblem([t("aesthetics.omlxOffline"), r.error].filter(Boolean).join(" "));
         else setProblem(r.modelAvailable ? null : t("aesthetics.modelMissing", { model: modelId }));
       })
-      .catch((e) => setProblem(String(e)));
+      .catch((e) => setProblem(errorText(e)));
   }, [t]);
   useEffect(check, [check]);
 
@@ -112,7 +113,7 @@ function OmlxSettings() {
     setUnloadMsg(null);
     void aestheticsUnloadModel({ baseUrl: settings.omlxBaseUrl, modelId: settings.aestheticsModelId })
       .then(() => setUnloadMsg(t("aesthetics.unloadNowOk")))
-      .catch((e) => setUnloadMsg(String(e)))
+      .catch((e) => setUnloadMsg(errorText(e)))
       .finally(() => setUnloading(false));
   };
 

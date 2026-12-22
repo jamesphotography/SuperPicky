@@ -1,4 +1,12 @@
 {
+  "common": {
+    "cancel": "取消",
+    "close": "关闭",
+    "video": "视频",
+    "preview": "预览",
+    "previous": "上一张",
+    "next": "下一张"
+  },
   "app": {
     "name": "SuperPicky",
     "brandTitle": "慧眼选鸟",
@@ -87,6 +95,21 @@
     "hint": "支持 NEF、CR3、ARW、RAF、ORF、DNG 和 JPEG"
   },
   "error": {
+    "cameraGone": "相机已断开，请检查数据线后重试",
+    "cameraTimeout": "相机没有响应，请确认相机已开机并解锁后重试",
+    "birdIdTimeout": "识鸟超时，请重试",
+    "cullRunning": "正在选片，请等它结束后再试",
+    "engineStart": "选鸟引擎无法启动，请重启应用；仍不行请重新安装",
+    "moveRunning": "正在移动另一个文件夹，请等它完成",
+    "folderChanged": "文件夹内容已变化，请重新载入后再试",
+    "fileMissing": "找不到文件或文件夹，可能已被移动、删除，或磁盘已断开",
+    "imageEmpty": "没有读到图片，请换一张再试",
+    "imageTooLarge": "图片太大，请换一张小一些的",
+    "nameExists": "目标位置已有同名文件",
+    "busy": "上一个任务还没完成，请稍后再试",
+    "diskFull": "磁盘空间不足",
+    "noPermission": "没有权限访问这个文件或文件夹",
+    "fileInUse": "文件正被其他程序使用",
     "exiftoolUnavailable": "ExifTool 无法启动，请重新安装 SuperPicky",
     "openFailed": "无法打开文件夹：{{detail}}",
     "saveFailed": "保存标记失败：{{detail}}",
@@ -346,6 +369,10 @@
     "remove": "移出收藏夹"
   },
   "menu": {
+    "slideshow": "幻灯片放映 (S)",
+    "secondScreen": "在另一台显示器上显示 (D)",
+    "birdCrop": "网格按鸟裁剪显示 (Z)",
+    "burstStack": "连拍堆叠 (⌥S)",
     "file": "文件",
     "openFolder": "打开文件夹…",
     "ingest": "从存储卡导入…",
@@ -452,6 +479,7 @@
     "summaryLine": "抽帧 {{frames}} 帧 · 有鸟片段 {{segments}} 段"
   },
   "fileops": {
+    "moveToMenu": "移动到…",
     "moveTo": "目标位置",
     "copyTo": "复制到…",
     "moveToTrash": "移入废纸篓",
@@ -1249,8 +1277,8 @@
     "appliedPartial": "已更新 {{written}} 张，{{failed}} 张写入失败",
     "tabInspect": "完整 EXIF",
     "inspectLoading": "正在用 ExifTool 读取全部字段…",
-    "exiftoolMissingTitle": "未检测到 ExifTool",
-    "exiftoolMissingDesc": "完整 EXIF / MakerNotes（快门次数、对焦距离、追焦模式等）检视依赖开源工具 ExifTool。安装后点击下方「重新检测」即可立即使用（纯只读，绝不修改原片）：",
+    "exiftoolMissingTitle": "ExifTool 无法启动",
+    "exiftoolMissingDesc": "完整 EXIF / MakerNotes 由 SuperPicky 自带的 ExifTool 读取，但它没能启动，可能被安全软件拦截。请重新安装 SuperPicky 后再试。",
     "copy": "复制",
     "retryProbe": "重新检测",
     "inspectPhoto": "检视照片",
@@ -1742,6 +1770,13 @@
     "telemetryNotice": "SuperPicky 默认会发送匿名使用统计（版本号、操作系统、语言和一个每日变更的随机编号等），不含照片、文件路径或个人信息。可随时在「设置 → 关于」关闭。"
   },
   "help": {
+    "scSendTo": "发送到第一个 / 第二个修图软件",
+    "scBirdId": "识鸟",
+    "scLookup": "鸟名查询",
+    "scBurst": "连拍堆叠",
+    "scSelectAll": "全选 / 只留当前这张",
+    "scTrash": "移到废纸篓",
+    "scPanes": "胶片条 / 左栏 / 右栏",
     "title": "使用指南与快捷键",
     "tabQuickStart": "快速上手",
     "tabFeatures": "功能地图",
@@ -1749,7 +1784,7 @@
     "trackBrowseTitle": "极速看图路线（风光 / 航拍 / 星空 / 通用）",
     "trackBrowseSub": "不选鸟也能直接享受最快看图体验",
     "trackBrowseStep1": "在左侧目录树点击任意照片目录（或直接插入存储卡使用「从存储卡导入」）。",
-    "trackBrowseStep2": "网格中用方向键、空格 / E 进大图，按 C 并排对比多张 RAW，用 P/X/1-5 快速筛选。",
+    "trackBrowseStep2": "网格中用方向键、回车 / E 进大图，按 C 并排对比多张 RAW，用 P/X/1-5 快速筛选。",
     "trackBrowseStep3": "选中多张照片可批量改 EXIF/重命名、快速导出或导入 Apple 照片。",
     "trackCullTitle": "智能选鸟路线（生态 / 鸟类摄影）",
     "trackCullSub": "自动评星、飞版识别与鸟种整理",
@@ -1772,11 +1807,11 @@
     "featIngestTitle": "存储卡高速导入",
     "featIngestDesc": "自动识别插入的 SD/CFexpress 卡，按日期归档拷贝并即时预览。",
     "featCompareTitle": "多图并排对比 (C)",
-    "featCompareDesc": "在网格中多选 2–4 张照片按 C 同步放大对比，按 F 显示相机对焦点、J 显示过曝/死黑。",
+    "featCompareDesc": "在网格中多选 2–6 张照片按 C 同步放大对比，按 A 显示相机对焦点、J 显示过曝/死黑。",
     "featPanoTitle": "内置全景接片 (⌘⇧P)",
     "featPanoDesc": "在网格中选中多张连续风光/航拍照片，按 ⌘⇧P 直接预览并拼接高分辨率全景图。",
     "featMetaTitle": "批量元数据与重命名",
-    "featMetaDesc": "支持批量写入标题/说明/星级/XMP 关键词（⌘⇧E）及模板化批量重命名（⌘⇧R）。",
+    "featMetaDesc": "支持批量写入标题/说明/星级/XMP 关键词（⌘I）及模板化批量重命名（⌘⇧R）。",
     "tryNow": "去试试",
     "openAction": "打开",
     "scGroupViews": "视图与布局",
@@ -1814,12 +1849,12 @@
   },
   "tips": {
     "fastBrowser": "小贴士：不选鸟也能直接用——点左侧任意风光/航拍目录，享受最快的本地 RAW 看图体验",
-    "compare": "小贴士：网格中选中 2–4 张照片按 C 键，可并排同步缩放对比合焦细节",
+    "compare": "小贴士：网格中选中 2–6 张照片按 C 键，可并排同步缩放对比合焦细节",
     "doubleClickCopy": "小贴士：右侧信息栏的鸟名、相机、镜头、曝光参数，双击即可复制到剪贴板",
     "videoSkim": "小贴士：鼠标悬停在视频缩略图上左右滑动，可 12 帧无卡顿速览视频内容",
     "speciesLock": "小贴士：一键识鸟点击「确认」后会锁定整组连拍，普通重置不会清除",
     "panoStitch": "小贴士：网格中选中多张连续风光或航拍片，按 ⌘⇧P 可直接内置全景接片",
-    "afPoint": "小贴士：大图或对比视图按 F 显示相机对焦点，按 J 显示高光/阴影溢出警告",
+    "afPoint": "小贴士：大图或对比视图按 A 显示相机对焦点，按 J 显示高光/阴影溢出警告",
     "helpShortcut": "小贴士：随时按 ? 或 ⌘/ 打开完整功能地图与快捷键速查表",
     "nextTip": "换一条小贴士",
     "moreGuide": "指南",
@@ -1843,9 +1878,10 @@
     "step5Body": "底部小贴士每次启动都会提醒一个实用技巧（如信息栏双击即复制）。按 ? 或 ⌘/ 随时打开完整指南；若追求极致精简秒开，可在「设置 → 通用」关闭启动图。"
   },
   "about": {
+    "thirdParty": "第三方许可声明",
     "advancedUnlocked": "已开启高级功能，请到实验室查看",
     "tagline": "本地极速看图与智能选鸟工作站",
-    "licenseLine": "开源协议：GNU GPL-3.0 License · 自由开源软件",
+    "licenseLine": "开源协议：GNU AGPL-3.0 License · 自由开源软件",
     "linkWebsite": "官方网站",
     "linkGitHub": "GitHub 仓库",
     "linkSponsors": "赞助支持",

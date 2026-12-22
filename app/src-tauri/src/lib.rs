@@ -55,7 +55,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem, Submenu, SubmenuBuilder};
-use tauri::{AppHandle, Emitter, State, Wry};
+use tauri::{AppHandle, Emitter, Manager, State, Wry};
 
 use previews::Previews;
 use thumbs::{Stats, Thumbs};
@@ -1034,6 +1034,10 @@ struct MenuState {
     toggle_focus_point_item: MenuItem<Wry>,
     toggle_info_overlay_item: MenuItem<Wry>,
     toggle_clipping_item: MenuItem<Wry>,
+    slideshow_item: MenuItem<Wry>,
+    second_screen_item: MenuItem<Wry>,
+    bird_crop_item: MenuItem<Wry>,
+    burst_stack_item: MenuItem<Wry>,
     tools_submenu: Submenu<Wry>,
     open_workbench_item: MenuItem<Wry>,
     open_stats_item: MenuItem<Wry>,
@@ -1125,6 +1129,14 @@ struct MenuLabels {
     #[serde(default)]
     toggle_clipping: Option<String>,
     #[serde(default)]
+    slideshow: Option<String>,
+    #[serde(default)]
+    second_screen: Option<String>,
+    #[serde(default)]
+    bird_crop: Option<String>,
+    #[serde(default)]
+    burst_stack: Option<String>,
+    #[serde(default)]
     tools: Option<String>,
     #[serde(default)]
     open_workbench: Option<String>,
@@ -1211,6 +1223,25 @@ fn set_species_lookup_menu_enabled(enabled: bool, menu: State<'_, MenuState>) {
 #[tauri::command]
 fn set_stats_menu_enabled(enabled: bool, menu: State<'_, MenuState>) {
     let _ = menu.open_stats_item.set_enabled(enabled);
+}
+
+/// View items that need photos on screen; `bird_crop` also needs a culled folder.
+#[tauri::command]
+fn set_view_menu_enabled(photos: bool, bird_crop: bool, menu: State<'_, MenuState>) {
+    let _ = menu.slideshow_item.set_enabled(photos);
+    let _ = menu.second_screen_item.set_enabled(photos);
+    let _ = menu.burst_stack_item.set_enabled(photos);
+    let _ = menu.bird_crop_item.set_enabled(bird_crop);
+}
+
+/// Opens the third-party licence texts shipped with the app.
+#[tauri::command]
+async fn open_third_party_notices(app: AppHandle) -> Result<(), String> {
+    let path = app.path().resource_dir().map_err(|e| e.to_string())?.join("THIRD_PARTY_NOTICES.txt");
+    tauri::async_runtime::spawn_blocking(move || editors::open_default(&path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 /// Adds or removes Tools → Panorama Stitch, right after Bird Name Lookup. Calling it again
@@ -1314,6 +1345,18 @@ fn set_menu_labels(labels: MenuLabels, menu: State<'_, MenuState>) {
     }
     if let Some(label) = &labels.toggle_clipping {
         let _ = menu.toggle_clipping_item.set_text(label);
+    }
+    if let Some(label) = &labels.slideshow {
+        let _ = menu.slideshow_item.set_text(label);
+    }
+    if let Some(label) = &labels.second_screen {
+        let _ = menu.second_screen_item.set_text(label);
+    }
+    if let Some(label) = &labels.bird_crop {
+        let _ = menu.bird_crop_item.set_text(label);
+    }
+    if let Some(label) = &labels.burst_stack {
+        let _ = menu.burst_stack_item.set_text(label);
     }
 
     if let Some(label) = &labels.tools {
@@ -2623,6 +2666,10 @@ pub fn run() {
             let toggle_focus_point_item = MenuItemBuilder::with_id("toggle-focus-point", "Focus Point Overlay (A)").build(app)?;
             let toggle_info_overlay_item = MenuItemBuilder::with_id("toggle-info-overlay", "Info Overlay (I)").build(app)?;
             let toggle_clipping_item = MenuItemBuilder::with_id("toggle-clipping", "Highlight/Shadow Clipping").build(app)?;
+            let slideshow_item = MenuItemBuilder::with_id("slideshow", "Slideshow (S)").enabled(false).build(app)?;
+            let second_screen_item = MenuItemBuilder::with_id("second-screen", "Show on Other Display (D)").enabled(false).build(app)?;
+            let bird_crop_item = MenuItemBuilder::with_id("bird-crop", "Crop Grid to Birds (Z)").enabled(false).build(app)?;
+            let burst_stack_item = MenuItemBuilder::with_id("burst-stack", "Burst Stacking").enabled(false).build(app)?;
             let view_menu = SubmenuBuilder::new(app, "View")
                 .item(&view_grid_item)
                 .item(&view_loupe_item)
@@ -2633,10 +2680,15 @@ pub fn run() {
                 .item(&toggle_panels_item)
                 .item(&toggle_focus_item)
                 .item(&toggle_fullscreen_item)
+                .item(&slideshow_item)
+                .item(&second_screen_item)
                 .separator()
                 .item(&toggle_focus_point_item)
                 .item(&toggle_info_overlay_item)
                 .item(&toggle_clipping_item)
+                .separator()
+                .item(&bird_crop_item)
+                .item(&burst_stack_item)
                 .build()?;
 
             let open_workbench_item = MenuItemBuilder::with_id("open-workbench", "Smart Culling Workbench").build(app)?;
@@ -2780,6 +2832,10 @@ pub fn run() {
                 toggle_focus_point_item,
                 toggle_info_overlay_item,
                 toggle_clipping_item,
+                slideshow_item,
+                second_screen_item,
+                bird_crop_item,
+                burst_stack_item,
                 tools_submenu: tools_menu,
                 open_workbench_item,
                 open_stats_item,
@@ -2830,6 +2886,10 @@ pub fn run() {
                         | "toggle-focus-point"
                         | "toggle-info-overlay"
                         | "toggle-clipping"
+                        | "slideshow"
+                        | "second-screen"
+                        | "bird-crop"
+                        | "burst-stack"
                         | "open-workbench"
                         | "open-stats"
                         | "birdid"
@@ -2919,6 +2979,8 @@ pub fn run() {
             set_stats_menu_enabled,
             set_menu_labels,
             set_pano_menu_visible,
+            set_view_menu_enabled,
+            open_third_party_notices,
             folder_create,
             folder_rename,
             folder_trash,

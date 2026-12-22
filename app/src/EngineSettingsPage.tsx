@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, Loader2, RotateCcw } from "lucide-react";
@@ -53,7 +54,7 @@ export function EngineSettingsPage() {
       setSections(got);
       setError(null);
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setLoading(false);
     }
@@ -91,7 +92,7 @@ export function EngineSettingsPage() {
       if (sections) describeChange(change, sections);
       setError(null);
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
     await reload();
   };
@@ -124,7 +125,7 @@ export function EngineSettingsPage() {
       setNotice(t("engineSettings.restored"));
       setError(null);
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
     await reload();
   };
@@ -359,7 +360,7 @@ function LocationPicker({
     let stale = false;
     void superpickyCountries(getSuperPickyConfig(i18n.language))
       .then((c) => !stale && setCountries(c))
-      .catch((e) => !stale && setError(String(e)));
+      .catch((e) => !stale && setError(errorText(e)));
     return () => {
       stale = true;
     };
@@ -372,7 +373,7 @@ function LocationPicker({
     let stale = false;
     void superpickyRegions(value.country, getSuperPickyConfig(i18n.language))
       .then((r) => !stale && setRegions(r))
-      .catch((e) => !stale && setError(String(e)));
+      .catch((e) => !stale && setError(errorText(e)));
     return () => {
       stale = true;
     };

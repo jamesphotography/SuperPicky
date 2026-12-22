@@ -497,7 +497,7 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
               "pointer-events-none absolute top-1.5 flex h-5 w-5 items-center justify-center rounded bg-black/65 text-white/90",
               checked ? "left-7" : "left-1.5",
             )}
-            aria-label="Video"
+            aria-label={t("common.video")}
           >
             <Film size={ICON.xs} />
           </span>

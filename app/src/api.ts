@@ -451,6 +451,10 @@ export interface MenuLabels {
   toggleFocusPoint?: string;
   toggleInfoOverlay?: string;
   toggleClipping?: string;
+  slideshow?: string;
+  secondScreen?: string;
+  birdCrop?: string;
+  burstStack?: string;
   tools?: string;
   openWorkbench?: string;
   openStats?: string;
@@ -481,6 +485,10 @@ export const setStatsMenuEnabled = (enabled: boolean) =>
   invoke<void>("set_stats_menu_enabled", { enabled });
 /** Adds or removes Tools → Panorama Stitch; repeated calls are harmless. */
 export const setPanoMenuVisible = (visible: boolean) => invoke<void>("set_pano_menu_visible", { visible });
+/** View menu items that need photos, and the one that needs a culled folder. */
+export const setViewMenuEnabled = (photos: boolean, birdCrop: boolean) =>
+  invoke<void>("set_view_menu_enabled", { photos, birdCrop });
+export const openThirdPartyNotices = () => invoke<void>("open_third_party_notices");
 export const setMenuLabels = (labels: MenuLabels) =>
   invoke<void>("set_menu_labels", { labels });
 export const folderCreate = (parent: string, name: string) =>

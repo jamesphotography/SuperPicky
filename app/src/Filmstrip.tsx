@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { memo, useEffect, useLayoutEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Film, Flag as FlagIcon, X } from "lucide-react";
@@ -135,6 +136,7 @@ interface CellProps {
 }
 
 const FilmCell = memo(function FilmCell({ generation, idx, entry, start, size, mark, selected, partner, checked, imgVer: _imgVer, onSelect, onContext }: CellProps) {
+  const { t } = useTranslation();
   return (
     <div className="film-cell" style={{ width: size, transform: `translateX(${start}px)` }} title={entry.rel}>
       <div
@@ -159,7 +161,7 @@ const FilmCell = memo(function FilmCell({ generation, idx, entry, start, size, m
               "pointer-events-none absolute top-1 flex h-4 w-4 items-center justify-center rounded bg-black/65 text-white/90",
               checked ? "left-5" : "left-1",
             )}
-            aria-label="Video"
+            aria-label={t("common.video")}
           >
             <Film size={ICON.xs} />
           </span>

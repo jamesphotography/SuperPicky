@@ -344,6 +344,7 @@ const PreviewCard = memo(function PreviewCard({
   onClick: (displayIdx: number, shift: boolean) => void;
   onDoubleClick: (displayIdx: number) => void;
 }) {
+  const { t } = useTranslation();
   const { file, scanIdx, displayIdx } = item;
   const isVideo = file.category === "video";
   const ext = file.fileName.includes(".")
@@ -414,7 +415,7 @@ const PreviewCard = memo(function PreviewCard({
             onDoubleClick(displayIdx);
           }}
           className="absolute right-1.5 bottom-1.5 flex h-6 w-6 items-center justify-center rounded bg-black/65 text-white/90 opacity-0 transition-opacity hover:bg-black/85 group-hover:opacity-100"
-          aria-label="Preview"
+          aria-label={t("common.preview")}
         >
           <Eye size={ICON.xs} />
         </button>
@@ -580,7 +581,7 @@ function IngestLightbox({
             type="button"
             onClick={() => onChangeIndex(index - 1)}
             className="absolute left-2 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white/90 hover:bg-black/80"
-            aria-label="Previous"
+            aria-label={t("common.previous")}
           >
             <ChevronLeft size={ICON.lg} />
           </button>
@@ -615,7 +616,7 @@ function IngestLightbox({
             type="button"
             onClick={() => onChangeIndex(index + 1)}
             className="absolute right-2 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white/90 hover:bg-black/80"
-            aria-label="Next"
+            aria-label={t("common.next")}
           >
             <ChevronRight size={ICON.lg} />
           </button>

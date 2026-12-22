@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useCallback, useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
@@ -181,7 +182,7 @@ function WriteBackView({
       } catch (e) {
         const msg = String(e);
         if (msg === "sourceMissing") setSourceMissing(true);
-        else setPlanError(msg);
+        else setPlanError(errorText(e));
       }
     },
     [batch.path],
@@ -220,7 +221,7 @@ function WriteBackView({
         await loadPlan(sourceOverride);
       }
     } catch (e) {
-      setPlanError(String(e));
+      setPlanError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -402,7 +403,7 @@ function DiscardConfirm({
               try {
                 await onConfirmed();
               } catch (e) {
-                setErr(String(e));
+                setErr(errorText(e));
                 setBusy(false);
               }
             }}

@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { open as pickDirDialog } from "@tauri-apps/plugin-dialog";
@@ -206,7 +207,7 @@ export function SuperPickyWorkbench({
         serial: engineConfigJobs,
         set: (pairs) => superpickyConfigSet(pairs, getSuperPickyConfig()),
         onApplied: (values) => setParams((prev) => applyEngineValues(prev, values)),
-        onError: (e) => setActionError(String(e)),
+        onError: (e) => setActionError(errorText(e)),
       }),
     [],
   );
@@ -261,7 +262,7 @@ export function SuperPickyWorkbench({
         .catch((err) => {
           setEntries((prev) =>
             prev.map((e) =>
-              e.dir === dir ? { ...e, loading: false, error: String(err) } : e,
+              e.dir === dir ? { ...e, loading: false, error: errorText(err) } : e,
             ),
           );
         });
@@ -326,7 +327,7 @@ export function SuperPickyWorkbench({
         if (live) setSavedLog({ dir: shownDir, lines: lines ?? [] });
       })
       .catch((e) => {
-        if (live) setSavedLog({ dir: shownDir, lines: [{ level: "warning", message: String(e) }] });
+        if (live) setSavedLog({ dir: shownDir, lines: [{ level: "warning", message: errorText(e) }] });
       });
     return () => {
       live = false;
@@ -419,7 +420,7 @@ export function SuperPickyWorkbench({
     try {
       await saver.flush();
     } catch (e) {
-      setActionError(t("workbench.saveBeforeStartFailed", { detail: String(e) }));
+      setActionError(t("workbench.saveBeforeStartFailed", { detail: errorText(e) }));
       return;
     } finally {
       setStarting(false);
@@ -488,7 +489,7 @@ export function SuperPickyWorkbench({
       await onReset(targetDir, shouldClearLocks);
       fetchPlanFor(targetDir);
     } catch (e) {
-      setActionError(String(e));
+      setActionError(errorText(e));
     } finally {
       setResetting(false);
     }

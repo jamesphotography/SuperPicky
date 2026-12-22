@@ -1,4 +1,12 @@
 {
+  "common": {
+    "cancel": "Cancel",
+    "close": "Close",
+    "video": "Video",
+    "preview": "Preview",
+    "previous": "Previous",
+    "next": "Next"
+  },
   "app": {
     "name": "SuperPicky",
     "brandTitle": "SuperPicky",
@@ -89,6 +97,21 @@
     "hint": "NEF, CR3, ARW, RAF, ORF, DNG and JPEG"
   },
   "error": {
+    "cameraGone": "The camera is disconnected. Check the cable and try again.",
+    "cameraTimeout": "The camera is not responding. Make sure it is on and unlocked, then try again.",
+    "birdIdTimeout": "Bird ID timed out. Please try again.",
+    "cullRunning": "A cull is running. Try again when it finishes.",
+    "engineStart": "The culling engine could not start. Restart the app; if that does not help, reinstall it.",
+    "moveRunning": "Another folder is being moved. Wait for it to finish.",
+    "folderChanged": "The folder has changed. Reload it and try again.",
+    "fileMissing": "File or folder not found. It may have been moved or deleted, or the disk is disconnected.",
+    "imageEmpty": "No image was found. Try another one.",
+    "imageTooLarge": "The image is too large. Try a smaller one.",
+    "nameExists": "A file with the same name already exists there.",
+    "busy": "The previous task has not finished yet. Try again in a moment.",
+    "diskFull": "The disk is full.",
+    "noPermission": "No permission to access this file or folder.",
+    "fileInUse": "The file is in use by another program.",
     "exiftoolUnavailable": "ExifTool could not start. Please reinstall SuperPicky.",
     "openFailed": "Couldn't open folder: {{detail}}",
     "saveFailed": "Could not save marks: {{detail}}",
@@ -356,6 +379,10 @@
     "remove": "Remove from Favorites"
   },
   "menu": {
+    "slideshow": "Slideshow (S)",
+    "secondScreen": "Show on Other Display (D)",
+    "birdCrop": "Crop Grid to Birds (Z)",
+    "burstStack": "Burst Stacking (⌥S)",
     "file": "File",
     "openFolder": "Open Folder…",
     "ingest": "Import from Card…",
@@ -462,6 +489,7 @@
     "summaryLine": "{{frames}} frames sampled · {{segments}} bird segment(s)"
   },
   "fileops": {
+    "moveToMenu": "Move to…",
     "moveTo": "Destination",
     "copyTo": "Copy to…",
     "moveToTrash": "Move to Trash",
@@ -1287,8 +1315,8 @@
     "appliedPartial": "Updated {{written}} photo(s); {{failed}} failed",
     "tabInspect": "Full EXIF",
     "inspectLoading": "Reading all metadata via ExifTool…",
-    "exiftoolMissingTitle": "ExifTool not found",
-    "exiftoolMissingDesc": "Full EXIF & MakerNotes inspection (shutter count, focus distance, AF/subject detection, etc.) uses the open-source ExifTool CLI (read-only; originals are never modified). Install it and click Retry below:",
+    "exiftoolMissingTitle": "ExifTool could not start",
+    "exiftoolMissingDesc": "The full EXIF / MakerNotes view uses the ExifTool that comes with SuperPicky, but it could not start. Security software may be blocking it. Please reinstall SuperPicky and try again.",
     "copy": "Copy",
     "retryProbe": "Retry",
     "inspectPhoto": "Inspect photo",
@@ -1784,6 +1812,13 @@
     "telemetryNotice": "SuperPicky sends anonymous usage statistics by default (app version, operating system, language, a random ID that changes daily, etc.) and never photos, file paths or personal information. Turn it off any time in Settings → About."
   },
   "help": {
+    "scSendTo": "Send to first / second editor",
+    "scBirdId": "Identify bird",
+    "scLookup": "Bird name lookup",
+    "scBurst": "Burst stacking",
+    "scSelectAll": "Select all / keep only the current photo",
+    "scTrash": "Move to Trash",
+    "scPanes": "Filmstrip / left / right panel",
     "title": "Guide & Shortcuts",
     "tabQuickStart": "Quick Start",
     "tabFeatures": "Feature Map",
@@ -1791,7 +1826,7 @@
     "trackBrowseTitle": "Fast Browser Track (Landscape / Aerial / Astro / General)",
     "trackBrowseSub": "Zero culling required — pure speed for any photography",
     "trackBrowseStep1": "Pick any folder in the left tree (or insert a memory card and use Import from Card).",
-    "trackBrowseStep2": "Browse Grid, press Space / E for Loupe, C to compare 2–4 RAWs, and P/X/1–5 to cull.",
+    "trackBrowseStep2": "Browse Grid, press Enter / E for Loupe, C to compare 2–6 RAWs, and P/X/1–5 to cull.",
     "trackBrowseStep3": "Select photos to batch edit EXIF/rename, quick export, or import to Apple Photos.",
     "trackCullTitle": "Smart Bird Culling Track (Wildlife / Birding)",
     "trackCullSub": "Automated ratings, flight detection & species organization",
@@ -1814,11 +1849,11 @@
     "featIngestTitle": "Memory Card Ingest",
     "featIngestDesc": "Auto-detect SD/CFexpress cards, copy by date, and preview immediately.",
     "featCompareTitle": "Side-by-Side Compare (C)",
-    "featCompareDesc": "Compare 2–4 photos with synced zoom, AF focus point overlay (F), and clipping warnings (J).",
+    "featCompareDesc": "Compare 2–6 photos with synced zoom, AF focus point overlay (A), and clipping warnings (J).",
     "featPanoTitle": "Built-in Panorama Stitch (⌘⇧P)",
     "featPanoDesc": "Select overlapping landscape or aerial frames in Grid and press ⌘⇧P to stitch.",
     "featMetaTitle": "Batch EXIF/XMP & Rename",
-    "featMetaDesc": "Batch edit titles, descriptions, ratings, and keywords (⌘⇧E) or rename by template (⌘⇧R).",
+    "featMetaDesc": "Batch edit titles, descriptions, ratings, and keywords (⌘I) or rename by template (⌘⇧R).",
     "tryNow": "Try it",
     "openAction": "Open",
     "scGroupViews": "Views & Layout",
@@ -1856,12 +1891,12 @@
   },
   "tips": {
     "fastBrowser": "Tip: Not culling birds? Click any landscape or aerial folder on the left for instant RAW browsing.",
-    "compare": "Tip: Select 2–4 photos in Grid and press C to compare sharpness side by side with synced zoom.",
+    "compare": "Tip: Select 2–6 photos in Grid and press C to compare sharpness side by side with synced zoom.",
     "doubleClickCopy": "Tip: Double-click species name, camera, lens, or exposure in the right panel to copy.",
     "videoSkim": "Tip: Hover and scrub across any video thumbnail for smooth 12-frame previews.",
     "speciesLock": "Tip: Clicking Confirm in BirdID locks the species across the burst group even after a normal Reset.",
     "panoStitch": "Tip: Select overlapping landscape or aerial shots in Grid and press ⌘⇧P to stitch a panorama.",
-    "afPoint": "Tip: Press F in Loupe or Compare to show the camera AF focus point, or J for highlight/shadow clipping.",
+    "afPoint": "Tip: Press A in Loupe or Compare to show the camera AF focus point, or J for highlight/shadow clipping.",
     "helpShortcut": "Tip: Press ? or ⌘/ anytime to open the full Feature Map and Shortcuts cheat sheet.",
     "nextTip": "Next tip",
     "moreGuide": "Guide",
@@ -1885,9 +1920,10 @@
     "step5Body": "The tips strip rotates a useful shortcut on each launch (like double-clicking Info fields to copy). Press ? or ⌘/ anytime for the full Guide, or disable the Splash Screen in Settings → General."
   },
   "about": {
+    "thirdParty": "Third-party notices",
     "advancedUnlocked": "Advanced features are on. Find them in Labs.",
     "tagline": "Ultra-Fast Local Photo Browser & Smart Bird Culling Workstation",
-    "licenseLine": "Open Source under GNU GPL-3.0 License",
+    "licenseLine": "Open Source under GNU AGPL-3.0 License",
     "linkWebsite": "Website",
     "linkGitHub": "GitHub Repo",
     "linkSponsors": "Sponsors",

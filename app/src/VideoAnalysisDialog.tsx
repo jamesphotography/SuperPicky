@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
@@ -83,7 +84,7 @@ export function VideoAnalysisDialog({ onClose }: Props) {
       );
       setResult(res);
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setRunning(false);
     }

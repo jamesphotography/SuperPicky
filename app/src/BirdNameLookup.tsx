@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bird, Check, Copy, Loader2, Search, ShieldAlert, X } from "lucide-react";
@@ -75,7 +76,7 @@ export function BirdNameLookup({ initialQuery = null, initialKey = null, onClose
         (e) => {
           if (stale) return;
           setResults([]);
-          setSearchErr(String(e));
+          setSearchErr(errorText(e));
           setSearching(false);
         },
       );
@@ -107,7 +108,7 @@ export function BirdNameLookup({ initialQuery = null, initialKey = null, onClose
       (e) => {
         if (stale) return;
         setInfo(null);
-        setInfoErr(String(e));
+        setInfoErr(errorText(e));
         setInfoLoading(false);
       },
     );

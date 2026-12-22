@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -104,7 +105,7 @@ export function ReportExportDialog({ dir, onClose }: { dir: string; onClose: () 
       );
       setSavedPath(output);
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setExporting(false);
     }
@@ -225,7 +226,7 @@ export function EbirdExportDialog({ dir, onClose }: { dir: string; onClose: () =
       );
       setSavedPath(output);
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setExporting(false);
     }

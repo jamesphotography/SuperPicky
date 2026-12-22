@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CheckCircle2, Minimize2, RefreshCw, Sparkles, XCircle } from "lucide-react";
@@ -109,7 +110,7 @@ export function AestheticsDialog({
       modelId: settings.aestheticsModelId,
     })
       .then((res) => setProbe(res))
-      .catch((e) => setProbeErr(String(e)))
+      .catch((e) => setProbeErr(errorText(e)))
       .finally(() => setProbing(false));
   };
 

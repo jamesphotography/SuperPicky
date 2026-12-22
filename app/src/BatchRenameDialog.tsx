@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, ArrowRight, Check, FileText, Replace } from "lucide-react";
@@ -102,7 +103,7 @@ export function BatchRenameDialog({
       })
       .catch((e) => {
         if (!alive) return;
-        setLoadError(String(e));
+        setLoadError(errorText(e));
         setLoading(false);
       });
     return () => {
@@ -190,7 +191,7 @@ export function BatchRenameDialog({
       onRenamed(report);
       onClose();
     } catch (e) {
-      setApplyError(e === "cullUnfinished" ? t("batchRename.cullUnfinished") : String(e));
+      setApplyError(e === "cullUnfinished" ? t("batchRename.cullUnfinished") : errorText(e));
       setApplying(false);
     }
   };

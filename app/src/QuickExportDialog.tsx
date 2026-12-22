@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
@@ -215,7 +216,7 @@ export function QuickExportDialog({
     let alive = true;
     loadBirds().then(
       (c) => alive && setBirdCrops(c),
-      (e) => alive && setError(String(e)),
+      (e) => alive && setError(errorText(e)),
     );
     return () => {
       alive = false;
@@ -481,7 +482,7 @@ export function QuickExportDialog({
       });
       setReport(res);
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setRunning(false);
     }

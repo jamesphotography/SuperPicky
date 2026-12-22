@@ -44,3 +44,12 @@ export function shortcutKey(e: Pick<KeyboardEvent, "key" | "code">): string {
       return k.toLowerCase();
   }
 }
+
+/** 移到废纸篓：Mac 是 ⌘⌫，其他系统是 Delete。Move to Trash: ⌘⌫ on macOS, Delete elsewhere. */
+export function isTrashShortcut(
+  e: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
+  isMac: boolean,
+): boolean {
+  if (e.ctrlKey || e.altKey || e.shiftKey || e.metaKey !== isMac) return false;
+  return shortcutKey(e) === (isMac ? "backspace" : "delete");
+}

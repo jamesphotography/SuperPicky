@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Copy, Eye, Play, RefreshCw } from "lucide-react";
@@ -68,14 +69,14 @@ export function PanoramaDialog({ generation, indices, onClose, onSaved, autoPrev
     setProbeErr(null);
     void panoProbe()
       .then(setProbe)
-      .catch((e) => setProbeErr(String(e)));
+      .catch((e) => setProbeErr(errorText(e)));
   }, []);
 
   useEffect(() => {
     runProbe();
     void panoDefaultOptions("landscapeOrDrone")
       .then(setOptions)
-      .catch((e) => setProbeErr(String(e)));
+      .catch((e) => setProbeErr(errorText(e)));
   }, [runProbe]);
 
   useEffect(() => {
@@ -124,7 +125,7 @@ export function PanoramaDialog({ generation, indices, onClose, onSaved, autoPrev
     if (running) return;
     void panoDefaultOptions(preset)
       .then(setOptions)
-      .catch((e) => setError(String(e)));
+      .catch((e) => setError(errorText(e)));
   };
   const copyCmd = () => {
     void navigator.clipboard.writeText(HUGIN_INSTALL_CMD).then(() => {

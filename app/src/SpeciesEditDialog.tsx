@@ -6,6 +6,7 @@
  * the new species folder and keeps report.db and the metadata in step; a burst
  * changes as a group.
  */
+import { errorText } from "./errorText";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pencil, Plus, ScanSearch, Tag, X } from "lucide-react";
@@ -101,7 +102,7 @@ export function SpeciesEditDialog({ count, current, onSearch, onReidentify, onAp
         })),
       );
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setReidBusy(false);
     }
@@ -117,7 +118,7 @@ export function SpeciesEditDialog({ count, current, onSearch, onReidentify, onAp
         recordCustomTag(chosen.label);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
       setBusy(false);
     }
   };
@@ -133,7 +134,7 @@ export function SpeciesEditDialog({ count, current, onSearch, onReidentify, onAp
     try {
       await onMarkNoBird();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
       setBusy(false);
       setAskNoBird(false);
     }

@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listenSafe } from "./tauriListen";
@@ -85,7 +86,7 @@ export function ApplePhotosDialog({
       const res = await applePhotosImport(cleanAlbum, candidates, skipDuplicates);
       setResult(res);
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setRunning(false);
       setCancelling(false);
@@ -112,7 +113,7 @@ export function ApplePhotosDialog({
           : retryRes,
       );
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setRunning(false);
       setCancelling(false);

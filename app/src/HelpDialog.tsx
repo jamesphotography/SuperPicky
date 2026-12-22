@@ -65,6 +65,8 @@ export function HelpDialog({
   const { t } = useTranslation();
   const [tab, setTab] = useState<HelpTab>(initialTab);
   const mod = IS_MAC ? "⌘" : "Ctrl+";
+  const shift = IS_MAC ? "⇧" : "Shift+";
+  const alt = IS_MAC ? "⌥" : "Alt+";
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -165,11 +167,13 @@ export function HelpDialog({
         { keys: ["C"], label: t("help.scCompare") },
         { keys: ["Z"], label: t("help.scBirdCrop") },
         { keys: ["Tab"], label: t("help.scPanels") },
-        { keys: ["⇧Tab"], label: t("help.scFocus") },
+        { keys: [`${shift}Tab`], label: t("help.scFocus") },
         { keys: ["F"], label: t("keys.fullscreen") },
         { keys: ["S"], label: t("keys.slideshow") },
         { keys: ["D"], label: t("keys.secondScreen") },
         { keys: [`${mod}F`], label: t("help.scMetaFilter") },
+        { keys: [alt + "S"], label: t("help.scBurst") },
+        { keys: ["F6", "F7", "F8"], label: t("help.scPanes") },
       ],
     },
     {
@@ -181,6 +185,8 @@ export function HelpDialog({
         { keys: ["0–5"], label: t("help.scRating") },
         { keys: ["6–9"], label: t("help.scColor") },
         { keys: ["B"], label: t("help.scQuick") },
+        { keys: [`${mod}A`, `${mod}D`], label: t("help.scSelectAll") },
+        { keys: [IS_MAC ? "⌘⌫" : "Delete"], label: t("help.scTrash") },
       ],
     },
     {
@@ -199,9 +205,12 @@ export function HelpDialog({
       rows: [
         { keys: [`${mod}O`], label: t("help.scOpenFolder") },
         { keys: [`${mod}I`], label: t("help.scEditMeta") },
-        { keys: [`${mod}⇧E`], label: t("keys.quickExport") },
-        { keys: [`${mod}⇧R`], label: t("help.scBatchRename") },
-        ...(panoOn ? [{ keys: [`${mod}⇧P`], label: t("help.scPano") }] : []),
+        { keys: [`${mod}${shift}E`], label: t("keys.quickExport") },
+        { keys: [`${mod}E`, `${mod}${alt}E`], label: t("help.scSendTo") },
+        { keys: [`${mod}${shift}R`, "F2"], label: t("help.scBatchRename") },
+        { keys: [`${mod}${shift}I`], label: t("help.scBirdId") },
+        { keys: [`${mod}${shift}F`], label: t("help.scLookup") },
+        ...(panoOn ? [{ keys: [`${mod}${shift}P`], label: t("help.scPano") }] : []),
         { keys: [`${mod}/`, "?"], label: t("help.scHelp") },
       ],
     },

@@ -1,3 +1,4 @@
+import { errorText } from "../errorText";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import clsx from "clsx";
@@ -124,7 +125,7 @@ export function SpeciesPicker({ open, onPick, onClose, suggested }: Props) {
           const first = suggestedFirst(r, suggested ?? [])[0];
           if (first) onPick(first.classId);
         })
-        .catch((err) => mine === seq.current && setError(String(err)));
+        .catch((err) => mine === seq.current && setError(errorText(err)));
     }
   };
 

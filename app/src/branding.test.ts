@@ -44,6 +44,7 @@ describe("SuperPicky branding", () => {
     "about.telemetryDesc",
     "onboarding.telemetryNotice",
     "error.exiftoolUnavailable",
+    "exifEditor.exiftoolMissingDesc",
   ]);
 
   for (const [name, locale] of locales) {

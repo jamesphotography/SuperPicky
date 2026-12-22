@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { listenSafe } from "./tauriListen";
@@ -48,6 +49,7 @@ import {
   setBirdidMenuEnabled,
   setFileMenuEnabled,
   setMenuLabels,
+  setViewMenuEnabled,
   setPanoMenuVisible,
   setSpeciesLookupMenuEnabled,
   setStatsMenuEnabled,
@@ -177,7 +179,7 @@ import {
   type BurstStack,
 } from "./burstStack";
 import { matchesMedia } from "./mediaFilter";
-import { shortcutKey } from "./shortcutKey";
+import { isTrashShortcut, shortcutKey } from "./shortcutKey";
 import { CollectionsSection } from "./CollectionsSection";
 import {
   addToNamedCollection,
@@ -657,7 +659,7 @@ export default function App() {
             }
             if (res?.unreadable.length) dbProblem("error.superpickyDbUnreadable", res.unreadable.join(", "));
           })
-          .catch((e) => dbProblem("error.superpickyDbUnreadable", String(e)))
+          .catch((e) => dbProblem("error.superpickyDbUnreadable", errorText(e)))
           .finally(() => setSpReadyGen(gen));
         if (aestheticsOn(getSettings())) {
           void loadAesthetics(opened.root, rels)
@@ -666,7 +668,7 @@ export default function App() {
               setAesthetics(res);
               if (res?.unreadable.length) dbProblem("error.aestheticsDbUnreadable", res.unreadable.join(", "));
             })
-            .catch((e) => dbProblem("error.aestheticsDbUnreadable", String(e)))
+            .catch((e) => dbProblem("error.aestheticsDbUnreadable", errorText(e)))
             .finally(() => setAeReadyGen(gen));
         } else {
           setAeReadyGen(gen); // Nothing to load, but the position restore waits for this.
@@ -700,7 +702,7 @@ export default function App() {
             })
             .catch((e) => {
               setMarksReadyGen(gen);
-              setError(i18n.t("error.marksLoadFailed", { detail: String(e) }));
+              setError(i18n.t("error.marksLoadFailed", { detail: errorText(e) }));
             });
         };
         // Always bind marks store to the new generation immediately before any user click.
@@ -723,7 +725,7 @@ export default function App() {
           }),
         );
       } catch (e) {
-        setError(i18n.t("error.openFailed", { detail: String(e) }));
+        setError(i18n.t("error.openFailed", { detail: errorText(e) }));
       }
     },
     [setSelected],
@@ -798,10 +800,10 @@ export default function App() {
           })
           .catch((e) => {
             setMarksReadyGen(gen);
-            setError(i18n.t("error.marksLoadFailed", { detail: String(e) }));
+            setError(i18n.t("error.marksLoadFailed", { detail: errorText(e) }));
           });
       } catch (e) {
-        setError(i18n.t("error.openFailed", { detail: String(e) }));
+        setError(i18n.t("error.openFailed", { detail: errorText(e) }));
       }
     },
     [t],
@@ -1262,7 +1264,7 @@ export default function App() {
       });
       setDistancesLoadedGen(gen);
     } catch (e) {
-      setFileOpNotice(String(e) === "exiftool_not_found" ? t("error.exiftoolUnavailable") : String(e));
+      setFileOpNotice(errorText(e));
     } finally {
       setLoadingDistances(false);
     }
@@ -1378,7 +1380,7 @@ export default function App() {
       }
       return;
     }
-    if (r.error) setSendError(t("spWriteback.error", { detail: r.error }));
+    if (r.error) setSendError(t("spWriteback.error", { detail: errorText(r.error) }));
     else if (r.failed.length > 0) {
       const detail = r.failed
         .slice(0, 3)
@@ -1387,7 +1389,7 @@ export default function App() {
       setSendError(t("spWriteback.failed", { count: r.failed.length, detail }));
     }
     if (r.sent > 0) {
-      void refreshAfterWriteback.current(r.moved > 0).catch((e) => setSendError(String(e)));
+      void refreshAfterWriteback.current(r.moved > 0).catch((e) => setSendError(errorText(e)));
     }
   };
   /**
@@ -1406,7 +1408,7 @@ export default function App() {
       report.failed = out.items.filter((i) => !i.ok);
       if (out.status === "failed" && out.items.length === 0) report.error = out.detail ?? "failed";
     } catch (e) {
-      report.error = String(e);
+      report.error = errorText(e);
     }
     // sent stays 0: no refresh here, the caller re-lists anyway.
     if (report.unsupported || report.error || report.failed.length > 0) onWritebackReport.current(report);
@@ -1513,7 +1515,7 @@ export default function App() {
       }
       // The dialog is closed by now: report a failed refresh in the app, not in it.
       // "Not a bird" also changes the stars in the file, so always re-list to re-read them.
-      await refreshAfterWriteback.current(out.moved > 0 || species === "noBird").catch((e) => setSendError(String(e)));
+      await refreshAfterWriteback.current(out.moved > 0 || species === "noBird").catch((e) => setSendError(errorText(e)));
     },
     // entryPath only reads its arguments; refreshAfterWriteback is a ref.
     [speciesDialog, ratingWriteback, t],
@@ -1603,7 +1605,7 @@ export default function App() {
       .then((res) => {
         if (folderRef.current?.generation === cur.generation) setAesthetics(res);
       })
-      .catch((e) => setDbNotice(t("error.aestheticsDbUnreadable", { detail: String(e) })));
+      .catch((e) => setDbNotice(t("error.aestheticsDbUnreadable", { detail: errorText(e) })));
   }, [aeOn, t]);
 
   const openAestheticsFor = useCallback((dir: string) => {
@@ -1672,7 +1674,7 @@ export default function App() {
                 ...prev,
                 running: false,
                 cancelling: false,
-                launchError: String(e),
+                launchError: errorText(e),
               }
             : prev,
         );
@@ -1793,7 +1795,7 @@ export default function App() {
                 ...prev,
                 running: false,
                 cancelling: false,
-                launchError: String(e),
+                launchError: errorText(e),
               }
             : prev,
         );
@@ -1975,7 +1977,7 @@ export default function App() {
       const sep = folder.root.includes("\\") ? "\\" : "/";
       const base = folder.root.endsWith("/") || folder.root.endsWith("\\") ? folder.root.slice(0, -1) : folder.root;
       const fullPath = `${base}${sep}${folder.entries[idx].rel}`;
-      void openDefault(fullPath).catch((e) => setError(i18n.t("error.openExternalFailed", { detail: String(e) })));
+      void openDefault(fullPath).catch((e) => setError(i18n.t("error.openExternalFailed", { detail: errorText(e) })));
     },
     [folder],
   );
@@ -1996,7 +1998,7 @@ export default function App() {
         invalidateFocus(folder.generation, idxs);
         setRotVersion((v) => v + 1);
       } catch (e) {
-        setError(i18n.t("error.rotateFailed", { detail: String(e) }));
+        setError(i18n.t("error.rotateFailed", { detail: errorText(e) }));
       }
     },
     [folder, view, sel, selected, spMarksLocked, notifySpMarksLocked],
@@ -2051,7 +2053,7 @@ export default function App() {
           await load(folder.root, recursive, { refresh: true, keepPos });
         }
       } catch (e) {
-        setSendError(String(e));
+        setSendError(errorText(e));
       } finally {
         // A refresh keeps marks paused until the selection is restored.
         if (!pendingRestore.current) fileOpBusy.current = false;
@@ -2085,7 +2087,7 @@ export default function App() {
           setFileOpDialog({ kind: "perm", failures: rep.needPermanent });
         }
       } catch (e) {
-        setSendError(String(e));
+        setSendError(errorText(e));
       } finally {
         // A refresh keeps marks paused until the selection is restored.
         if (!pendingRestore.current) fileOpBusy.current = false;
@@ -2115,7 +2117,7 @@ export default function App() {
           await load(folder.root, recursive, { refresh: true, keepPos });
         }
       } catch (e) {
-        setSendError(String(e));
+        setSendError(errorText(e));
       } finally {
         // A refresh keeps marks paused until the selection is restored.
         if (!pendingRestore.current) fileOpBusy.current = false;
@@ -2154,15 +2156,19 @@ export default function App() {
       toggleFocusPoint: t("menu.toggleFocusPoint"),
       toggleInfoOverlay: t("menu.toggleInfoOverlay"),
       toggleClipping: t("menu.toggleClipping"),
+      slideshow: t("menu.slideshow"),
+      secondScreen: t("menu.secondScreen"),
+      birdCrop: t("menu.birdCrop"),
+      burstStack: t("menu.burstStack"),
       tools: t("menu.tools"),
       openWorkbench: t("menu.openWorkbench"),
       openStats: t("menu.openStats"),
       birdid: t("menu.birdid"),
       speciesLookup: t("menu.speciesLookup"),
       panoStitch: t("menu.panoStitch"),
-      moveTo: t("fileops.moveTo"),
+      moveTo: t("fileops.moveToMenu"),
       copyTo: t("fileops.copyTo"),
-      moveToTrash: t("fileops.moveToTrash"),
+      moveToTrash: `${t("fileops.moveToTrash")} (${IS_MAC ? "⌘⌫" : "Delete"})`,
       edit: t("menu.edit"),
       undo: t("menu.undo"),
       redo: t("menu.redo"),
@@ -2193,6 +2199,12 @@ export default function App() {
   useEffect(() => {
     void setFileMenuEnabled(hasSelection).catch(() => {});
   }, [hasSelection]);
+
+  const viewMenuPhotos = !!folder && !home && !statsOpen && items.length > 0;
+  const viewMenuCrop = viewMenuPhotos && hasBirdCrops(sp);
+  useEffect(() => {
+    void setViewMenuEnabled(viewMenuPhotos, viewMenuCrop).catch(() => {});
+  }, [viewMenuPhotos, viewMenuCrop]);
 
   // Handle macOS File menu actions (Open Folder ⌘O, Import, Move, Copy, Trash).
   const { cards, refresh: refreshCards } = useCards();
@@ -2225,6 +2237,10 @@ export default function App() {
     toggleFocusPoint: () => {},
     toggleInfoOverlay: () => {},
     toggleClipping: () => {},
+    slideshow: () => {},
+    secondScreen: () => {},
+    birdCrop: () => {},
+    burstStack: () => {},
     openWorkbench: () => {},
     openStats: () => {},
     birdid: () => {},
@@ -2235,6 +2251,9 @@ export default function App() {
     helpWebsite: () => {},
     aboutApp: () => {},
   });
+  // Defined further down; the menu handlers above only run later.
+  const toggleSlideshowRef = useRef(() => {});
+  const toggleSecondScreenRef = useRef(() => {});
   /** ⇧⌘E and File > Quick Export. Says so when no photo is selected instead of doing nothing. */
   const openQuickExport = useCallback(() => {
     if (!folder) return;
@@ -2379,6 +2398,23 @@ export default function App() {
     toggleClipping: () => {
       updateSettings({ showClipping: !settings.showClipping });
     },
+    slideshow: () => {
+      if (folder && !home) toggleSlideshowRef.current();
+    },
+    secondScreen: () => {
+      if (folder && !home) toggleSecondScreenRef.current();
+    },
+    birdCrop: () => {
+      if (home || !hasBirdCrops(sp)) return;
+      if (view !== "grid") setView("grid");
+      updateSettings({ labGridBirdCrop: !settings.labGridBirdCrop });
+    },
+    burstStack: () => {
+      if (!folder || home) return;
+      const next = !settings.burstStackEnabled;
+      updateSettings({ burstStackEnabled: next });
+      if (next && view !== "grid") setView("grid");
+    },
     openWorkbench: () => {
       setStatsOpen(false);
       setHomeMode("cull");
@@ -2466,6 +2502,10 @@ export default function App() {
         case "toggle-focus-point": h.toggleFocusPoint(); break;
         case "toggle-info-overlay": h.toggleInfoOverlay(); break;
         case "toggle-clipping": h.toggleClipping(); break;
+        case "slideshow": h.slideshow(); break;
+        case "second-screen": h.secondScreen(); break;
+        case "bird-crop": h.birdCrop(); break;
+        case "burst-stack": h.burstStack(); break;
         case "pano-stitch": h.panoStitch(); break;
       }
     });
@@ -2491,7 +2531,7 @@ export default function App() {
           const [, need, avail] = msg.split(":");
           setSendError(t("send.errNoSpace", { need: formatBytes(Number(need)), avail: formatBytes(Number(avail)) }));
         } else {
-          setSendError(t("send.errFailed", { detail: msg }));
+          setSendError(t("send.errFailed", { detail: errorText(e) }));
         }
       }
     },
@@ -2738,8 +2778,11 @@ export default function App() {
     return () => stops.forEach((s) => s());
   }, []);
   const toggleSecondScreen = useCallback(() => {
-    void setSecondScreen(!secondScreen).catch((e) => setError(String(e)));
+    void setSecondScreen(!secondScreen).catch((e) => setError(errorText(e)));
   }, [secondScreen]);
+
+  toggleSlideshowRef.current = toggleSlideshow;
+  toggleSecondScreenRef.current = toggleSecondScreen;
 
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
@@ -2821,6 +2864,13 @@ export default function App() {
           e.preventDefault();
           setRenameDialog({ generation: folder.generation, indices: idxs });
         }
+        return;
+      }
+      // ⌘⌫ / Delete: ask to move the selection to the Trash. In compare, Delete drops a pane instead.
+      if (folder && view !== "compare" && isTrashShortcut(e, IS_MAC)) {
+        if (appDialogOpen || fileOpBusy.current || e.repeat) return;
+        e.preventDefault();
+        menuHandlersRef.current.trash();
         return;
       }
       // ⌘[ rotate CCW, ⌘] rotate CW.
@@ -3444,7 +3494,7 @@ export default function App() {
             onEjectCard={(p) => {
               void ingestEject(p)
                 .then(refreshCards)
-                .catch((e) => setSendError(String(e)));
+                .catch((e) => setSendError(errorText(e)));
             }}
             onOpen={openAt}
             onFolderRenamed={(oldPath, newPath) => {
@@ -4030,7 +4080,7 @@ export default function App() {
                       .join("; ");
                     setSendError(t("spSpecies.failed", { count: failed.length, detail }));
                   }
-                  await refreshAfterWriteback.current(out.moved > 0).catch((e) => setSendError(String(e)));
+                  await refreshAfterWriteback.current(out.moved > 0).catch((e) => setSendError(errorText(e)));
                 }
               : undefined
           }
@@ -4189,7 +4239,7 @@ export default function App() {
                 })
                 .catch((e) => {
                   setRenameUndoBanner(null);
-                  const detail = e === "cullUnfinished" ? t("batchRename.cullUnfinished") : String(e);
+                  const detail = e === "cullUnfinished" ? t("batchRename.cullUnfinished") : errorText(e);
                   setError(i18n.t("error.renameUndoFailed", { detail }));
                 });
             }}

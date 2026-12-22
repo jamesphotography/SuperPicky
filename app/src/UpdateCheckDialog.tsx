@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listenSafe } from "./tauriListen";
@@ -56,7 +57,7 @@ export function UpdateCheckDialog({ onClose }: Props) {
         downloadUrl: "https://superpicky.app/#download",
         releaseNotes: null,
         updatePackage: null,
-        error: String(e),
+        error: errorText(e),
       });
     } finally {
       setChecking(false);
@@ -98,7 +99,7 @@ export function UpdateCheckDialog({ onClose }: Props) {
     } catch (e) {
       const msg = String(e);
       if (msg !== "cancelled") {
-        setDownloadError(msg);
+        setDownloadError(errorText(e));
       }
     } finally {
       setDownloading(false);
@@ -111,7 +112,7 @@ export function UpdateCheckDialog({ onClose }: Props) {
     try {
       await openDefault(downloadedPath);
     } catch (e) {
-      setOpenError(String(e));
+      setOpenError(errorText(e));
     }
   };
 
@@ -121,7 +122,7 @@ export function UpdateCheckDialog({ onClose }: Props) {
     try {
       await openExternalUrl(url);
     } catch (e) {
-      setOpenError(String(e));
+      setOpenError(errorText(e));
     }
   };
 

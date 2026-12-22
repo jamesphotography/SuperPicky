@@ -1,3 +1,4 @@
+import { errorText } from "../errorText";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bird, Check, ChevronDown, ChevronRight, Copy, Crown, Feather, Flag as FlagIcon, Lock, MapPin, Pencil, Plus, SlidersHorizontal, Sparkles, Tag, X } from "lucide-react";
@@ -899,7 +900,7 @@ function InlineMetaEditor({
         flashSaved();
       }
     } catch (e) {
-      setSaveErr(String(e));
+      setSaveErr(errorText(e));
     }
   };
 

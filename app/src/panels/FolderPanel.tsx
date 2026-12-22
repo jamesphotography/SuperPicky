@@ -1,3 +1,4 @@
+import { errorText } from "../errorText";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { assertPhotosFree } from "../photoLocks";
 import { listenSafe } from "../tauriListen";
@@ -436,7 +437,7 @@ export function FolderPanel({
           : "rename";
       setDialog({ kind: "moveConfirm", preflight, destParent, batches, strategy, filePolicy: "rename" });
     } catch (e) {
-      setDialog({ kind: "moveError", message: String(e) });
+      setDialog({ kind: "moveError", message: errorText(e) });
     }
   }, []);
 
@@ -517,7 +518,7 @@ export function FolderPanel({
         } catch (err) {
           // Never auto-delete permanently: show second confirmation with file count.
           const fileCount = await folderFileCount(dialog.path).catch(() => 0);
-          setDialog({ kind: "permDelete", path: dialog.path, name: dialog.name, fileCount, error: String(err) });
+          setDialog({ kind: "permDelete", path: dialog.path, name: dialog.name, fileCount, error: errorText(err) });
         }
       } else if (dialog.kind === "permDelete") {
         await flushMarks();
@@ -601,7 +602,7 @@ export function FolderPanel({
             await load(destParent);
             setDialog({ kind: "moveVerifyDelete", report, destParent });
           } catch (err) {
-            setDialog({ kind: "moveError", message: String(err) });
+            setDialog({ kind: "moveError", message: errorText(err) });
           }
         }
       } else if (dialog.kind === "moveVerifyDelete") {
@@ -642,7 +643,7 @@ export function FolderPanel({
               path: report.src,
               name: baseNameOf(report.src),
               fileCount: report.verified.length,
-              error: String(err),
+              error: errorText(err),
               movedTo: report.dest,
               destParent,
               verified: report.verified,
@@ -660,7 +661,7 @@ export function FolderPanel({
               path: report.src,
               name: baseNameOf(report.src),
               fileCount: report.verified.length,
-              error: String(err),
+              error: errorText(err),
               movedTo: report.dest,
               destParent,
               verified: report.verified,
@@ -670,7 +671,7 @@ export function FolderPanel({
         }
       }
     } catch (e) {
-      setOpErr(String(e));
+      setOpErr(errorText(e));
     }
   };
 

@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Copy, Cpu, RefreshCw, Search, Terminal } from "lucide-react";
@@ -12,7 +13,6 @@ import {
 import { filterInspectFields } from "./exifEditor";
 import { Button, ICON } from "./ui";
 
-const IS_MAC = navigator.userAgent.includes("Mac");
 
 interface Props {
   generation: number;
@@ -60,7 +60,7 @@ export function ExifInspectorTab({ generation, indices, entryNames }: Props) {
       })
       .catch((e) => {
         if (!alive) return;
-        setError(String(e));
+        setError(errorText(e));
         setLoading(false);
       });
 
@@ -83,10 +83,6 @@ export function ExifInspectorTab({ generation, indices, entryNames }: Props) {
     });
   };
 
-  const installCmd = IS_MAC
-    ? "brew install exiftool"
-    : "winget install OliverBetz.ExifTool";
-
   if (loading) {
     return (
       <div className="py-16 text-center text-sm text-text-tertiary">
@@ -108,26 +104,6 @@ export function ExifInspectorTab({ generation, indices, entryNames }: Props) {
               {t("exifEditor.exiftoolMissingDesc")}
             </p>
           </div>
-        </div>
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-border-color bg-bg-secondary px-3.5 py-2.5 font-mono text-sm text-text-primary">
-          <span className="truncate">{installCmd}</span>
-          <button
-            type="button"
-            onClick={() => copyText("install", installCmd)}
-            className="shrink-0 inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-text-secondary hover:bg-surface hover:text-text-primary"
-          >
-            {copiedKey === "install" ? (
-              <>
-                <Check size={ICON.xs} className="text-success" />
-                {t("send.copied")}
-              </>
-            ) : (
-              <>
-                <Copy size={ICON.xs} />
-                {t("exifEditor.copy")}
-              </>
-            )}
-          </button>
         </div>
         <div className="flex justify-end">
           <Button variant="secondary" onClick={() => setProbeSeq((s) => s + 1)}>

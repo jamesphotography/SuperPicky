@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { lightroomInstallPlugin, lightroomPluginStatus, type LightroomPluginStatus } from "./api";
@@ -31,7 +32,7 @@ export function LightroomSettings() {
       setStatus(await lightroomInstallPlugin());
       setMessage({ ok: true, text: t("lightroom.done") });
     } catch (e) {
-      setMessage({ ok: false, text: t("lightroom.failed", { error: String(e) }) });
+      setMessage({ ok: false, text: t("lightroom.failed", { error: errorText(e) }) });
     } finally {
       setBusy(false);
     }

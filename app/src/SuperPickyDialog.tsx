@@ -1,3 +1,4 @@
+import { errorText } from "./errorText";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { open as pickDirDialog } from "@tauri-apps/plugin-dialog";
@@ -328,7 +329,7 @@ export function SuperPickyDialog({
       })
       .catch((e) => {
         setProbe(null);
-        setProbeErr(String(e));
+        setProbeErr(errorText(e));
       })
       .finally(() => setProbing(false));
   };
@@ -392,7 +393,7 @@ export function SuperPickyDialog({
     try {
       picked = await pickDirDialog({ directory: true, multiple: true });
     } catch (e) {
-      setRejectLines([String(e)]);
+      setRejectLines([errorText(e)]);
       return;
     }
     const picks = picked === null ? [] : Array.isArray(picked) ? picked : [picked];
@@ -553,7 +554,7 @@ export function SuperPickyDialog({
             (e) => {
               if (stale) return;
               setPlan(null);
-              setPlanErr(String(e));
+              setPlanErr(errorText(e));
             },
           ),
       ];
@@ -574,7 +575,7 @@ export function SuperPickyDialog({
             (e) => {
               if (stale) return;
               setExtraPlans((prev) => ({ ...prev, [d]: null }));
-              setExtraPlanErrs((prev) => ({ ...prev, [d]: String(e) }));
+              setExtraPlanErrs((prev) => ({ ...prev, [d]: errorText(e) }));
             },
           ),
         );
@@ -1082,7 +1083,7 @@ export function SuperPickyDialog({
                                 setResetConfirm(null);
                                 setResetDone(true);
                               })
-                              .catch((e) => setResetErr(String(e)))
+                              .catch((e) => setResetErr(errorText(e)))
                               .finally(() => setResetting(false));
                           }
                         }}
