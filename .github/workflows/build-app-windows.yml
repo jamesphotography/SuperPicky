@@ -14,6 +14,8 @@ on:
   push:
     tags:
       - 'app-v*'
+      # 以 -mac 结尾的测试 tag 只打 Mac 包 / Test tags ending in -mac build the Mac package only.
+      - '!app-v*-mac'
   workflow_dispatch:
   # 正式发布由 release-app.yml 调用 / Called by release-app.yml for v5.* tags.
   workflow_call:

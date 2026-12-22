@@ -26,7 +26,7 @@ user-visible defect.
 4. 下载草稿附件核对（Mac：`stapler validate` + `spctl`；两边核 SHA-256），确认后在 GitHub 上点 Publish。
    Verify the draft's assets, then publish by hand.
 5. 公开后再改官网（测试版方框）；RC 不改 `downloads_github.json` 的 `latest`。
-6. 只想打包测试、不发布：推 `app-v*` tag（产物只存为运行的 Artifact）。
+6. 只想打包测试、不发布：推 `app-v*` tag（以 `-mac` 结尾的只打 Mac；产物只存为运行的 Artifact）。
 
 ---
 

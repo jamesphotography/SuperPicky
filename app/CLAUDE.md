@@ -90,4 +90,4 @@ Edition 2024: `gen` is a reserved keyword — use `generation`.
 - mac 发布构建必须 `TURBOJPEG_SOURCE=vendor TURBOJPEG_STATIC=1 pnpm tauri build --bundles app --features vendor-turbojpeg`：动态链接 Homebrew 的 libturbojpeg 在签名版（hardened runtime）启动即崩。公证前先启动签名版冒烟。
 - 实验室页（设置窗口 `labs`）放默认关闭的功能，开关存外壳 `settings.ts` 的 `lab*` 字段，**不读** 4.x 的 `lab_*`。功能进出实验室由用户决定。
 - 测试不得写死 Unix 路径：Windows 也跑 `cargo test`（根目录 `.github/workflows/app-ci.yml`）。
-- 发布：推 `v5.*` tag 触发 `release-app.yml`（校验四处版本 → mac / Windows 打包 → Release 草稿，人工确认后公开）；只想打包验证推 `app-v*` tag。
+- 发布：推 `v5.*` tag 触发 `release-app.yml`（校验四处版本 → mac / Windows 打包 → Release 草稿，人工确认后公开）；只想打包验证推 `app-v*` tag（以 `-mac` 结尾的只打 Mac）。
