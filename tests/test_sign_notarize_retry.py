@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-签名、打 DMG、公证遇到外部服务偶发故障时重试；真正的错误立即失败；日志不得出现公证密码。
-Signing, DMG creation and notarization retry sporadic outside failures, fail at once on real
+签名、打安装包、公证遇到外部服务偶发故障时重试；真正的错误立即失败；日志不得出现公证密码。
+Signing, packaging and notarization retry sporadic outside failures, fail at once on real
 errors, and never print the notary password.
 """
 
 import importlib.util
+import json
+import re
 import subprocess
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import ModuleType
 from typing import List, Tuple
@@ -23,32 +26,6 @@ def _load() -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-@pytest.mark.parametrize("results,calls,ok", [
-    ([(1, "hdiutil: create failed - Resource busy"), (0, "")], 2, True),
-    ([(1, "hdiutil: create failed - Resource busy")] * 9, 5, False),
-    ([(1, "hdiutil: create failed - No space left on device")] * 9, 1, False),
-])
-def test_only_resource_busy_is_retried(
-    monkeypatch: pytest.MonkeyPatch, results: List[Tuple[int, str]], calls: int, ok: bool
-) -> None:
-    mod = _load()
-    seen: List[List[str]] = []
-
-    def fake_run(cmd: List[str], **_: object) -> subprocess.CompletedProcess:
-        code, err = results[len(seen)]
-        seen.append(cmd)
-        return subprocess.CompletedProcess(cmd, code, "", err)
-
-    monkeypatch.setattr(mod.subprocess, "run", fake_run)
-    monkeypatch.setattr(mod.time, "sleep", lambda _s: None)
-    if ok:
-        mod.create_dmg(Path("stage"), Path("out.dmg"))
-    else:
-        with pytest.raises(SystemExit):
-            mod.create_dmg(Path("stage"), Path("out.dmg"))
-    assert len(seen) == calls
 
 
 def _script(monkeypatch: pytest.MonkeyPatch, mod: ModuleType,
@@ -95,7 +72,7 @@ def test_lost_connection_while_waiting_does_not_submit_again(
         (65, "", "CloudKit query failed"), (0, "", ""),  # staple
         (0, "", ""), (0, "", ""),
     ])
-    mod.notarize(Path("a.dmg"), AUTH)
+    mod.notarize(Path("a.pkg"), AUTH)
     assert [c[2] for c in seen if c[1] == "notarytool"] == ["submit", "wait", "wait"]
     assert "abc-1" in seen[2]
     captured = capsys.readouterr()
@@ -110,8 +87,33 @@ def test_rejected_notarization_fails_at_once_and_shows_apples_log(
         (0, '{"id": "abc-1"}', ""), (0, "  status: Invalid\n", ""), (0, "unsigned binary", ""),
     ])
     with pytest.raises(SystemExit):
-        mod.notarize(Path("a.dmg"), AUTH)
+        mod.notarize(Path("a.pkg"), AUTH)
     assert [c[2] for c in seen] == ["submit", "wait", "log"]
     captured = capsys.readouterr()
     assert "unsigned binary" in captured.out
     assert "s3cret" not in captured.out + captured.err
+
+
+def test_installer_pages_are_complete(tmp_path: Path) -> None:
+    """三种语言的页面齐全，占位符都已填上，定义文件是合法 XML / Pages complete, placeholders filled."""
+    mod = _load()
+    mod.render_pkg_files(tmp_path, "5.0.0-rc9", "c.pkg")
+    pages = sorted(p.relative_to(tmp_path / "resources").as_posix() for p in tmp_path.rglob("*.html"))
+    assert pages == [f"{lang}.lproj/{page}.html" for lang in ("en", "zh-Hans", "zh-Hant")
+                     for page in ("conclusion", "welcome")]
+    for f in [*tmp_path.rglob("*.html"), tmp_path / "distribution.xml"]:
+        text = f.read_text(encoding="utf-8")
+        assert "5.0.0-rc9" in text and not re.search(r"__[A-Z_]+__", text.split("-->", 1)[-1]), f
+    root = ET.parse(tmp_path / "distribution.xml").getroot()
+    assert [e.text for e in root.iter("pkg-ref") if e.text and e.text.strip()] == ["c.pkg"]
+    conf = json.loads((SCRIPT.parent.parent / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
+    assert mod.BUNDLE_ID == conf["identifier"]
+
+
+def test_wrong_installer_certificate_is_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """用错证书签的包当场报错，不等到公证被拒 / A wrong certificate fails before notarization."""
+    mod = _load()
+    monkeypatch.delenv("INSTALLER_P12", raising=False)
+    _script(monkeypatch, mod, [(0, "", ""), (0, "1. 3rd Party Mac Developer Installer", "")])
+    with pytest.raises(SystemExit):
+        mod.sign_pkg(tmp_path / "u.pkg", tmp_path / "s.pkg", "ID")

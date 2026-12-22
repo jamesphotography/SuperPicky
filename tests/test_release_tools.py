@@ -69,7 +69,7 @@ def test_prepare_renames_hashes_and_lists_downloads(tmp_path: Path) -> None:
     win = tmp_path / "win" / "superpicky-app-windows-x"
     mac.mkdir(parents=True)
     win.mkdir(parents=True)
-    (mac / "SuperPicky_v5.0.0-rc1_arm64_abc1234.dmg").write_bytes(b"dmg")
+    (mac / "SuperPicky_v5.0.0-rc1_arm64_abc1234.pkg").write_bytes(b"pkg")
     (mac / "SHA256SUMS.txt").write_text("old\n", encoding="utf-8")
     (win / "SuperPicky_5.0.0-rc1_x64-setup.exe").write_bytes(b"exe")
     notes = tmp_path / "notes.md"
@@ -85,14 +85,14 @@ def test_prepare_renames_hashes_and_lists_downloads(tmp_path: Path) -> None:
     names = sorted(p.name for p in out.iterdir())
     assert names == [
         "SHA256SUMS.txt",
-        "SuperPicky_v5.0.0-rc1_arm64_abcdef0.dmg",
+        "SuperPicky_v5.0.0-rc1_arm64_abcdef0.pkg",
         "SuperPicky_v5.0.0-rc1_x64_abcdef0_setup.exe",
     ]
     sums = (out / "SHA256SUMS.txt").read_text(encoding="utf-8")
     assert sums.count("\n") == 2 and "_setup.exe" in sums
     text = body.read_text(encoding="utf-8")
     assert text.startswith("# SuperPicky 5.0.0\n\n中文说明")
-    url = "https://github.com/o/r/releases/download/v5.0.0-rc1/SuperPicky_v5.0.0-rc1_arm64_abcdef0.dmg"
+    url = "https://github.com/o/r/releases/download/v5.0.0-rc1/SuperPicky_v5.0.0-rc1_arm64_abcdef0.pkg"
     assert f"({url})" in text and f"(https://gh-proxy.com/{url})" in text
     assert "Intel Mac" in text
 
@@ -108,7 +108,7 @@ def test_repo_models_are_the_ones_the_engine_needs() -> None:
 
 def test_prepare_adds_update_packages_and_site_manifest(tmp_path: Path) -> None:
     """轻量包改名、进校验表，并生成可直接贴进官网清单的 JSON / Update packages and the site manifest."""
-    for name, file in (("mac", "a_arm64.dmg"), ("macu", "a_arm64.dmg"),
+    for name, file in (("mac", "a_arm64.pkg"), ("macu", "a_arm64.pkg"),
                        ("win", "a_x64-setup.exe"), ("winu", "a_x64-setup.exe")):
         (tmp_path / name).mkdir()
         (tmp_path / name / file).write_bytes(name.encode())
@@ -122,16 +122,16 @@ def test_prepare_adds_update_packages_and_site_manifest(tmp_path: Path) -> None:
         "--mac-update-dir", str(tmp_path / "macu"), "--win-update-dir", str(tmp_path / "winu"),
         "--out-dir", str(out), "--notes-in", str(notes), "--notes-out", str(body),
     ]) == 0
-    dmg, exe = "SuperPicky-5.0.0-rc2-update-arm64.dmg", "SuperPicky-5.0.0-rc2-update-x64.exe"
-    assert (out / dmg).read_bytes() == b"macu" and (out / exe).read_bytes() == b"winu"
+    pkg, exe = "SuperPicky-5.0.0-rc2-update-arm64.pkg", "SuperPicky-5.0.0-rc2-update-x64.exe"
+    assert (out / pkg).read_bytes() == b"macu" and (out / exe).read_bytes() == b"winu"
     sums = (out / "SHA256SUMS.txt").read_text(encoding="utf-8")
-    assert dmg in sums and exe in sums and sums.count("\n") == 4
+    assert pkg in sums and exe in sums and sums.count("\n") == 4
     packages = json.loads((out / "update_packages.json").read_text(encoding="utf-8"))["update_packages"]
     assert set(packages) == {"macos_arm64", "windows_x64"}
     entry = packages["macos_arm64"]
-    assert entry["filename"] == dmg and entry["size"] == 4
-    assert entry["url"] == f"https://github.com/o/r/releases/download/v5.0.0-rc2/{dmg}"
-    assert entry["sha256"] == rt.sha256_of(out / dmg)
+    assert entry["filename"] == pkg and entry["size"] == 4
+    assert entry["url"] == f"https://github.com/o/r/releases/download/v5.0.0-rc2/{pkg}"
+    assert entry["sha256"] == rt.sha256_of(out / pkg)
     assert entry["models"] == rt.read_models(REPO_ROOT)
     text = body.read_text(encoding="utf-8")
-    assert f"/{dmg})" not in text and "-update-" in text
+    assert f"/{pkg})" not in text and "-update-" in text

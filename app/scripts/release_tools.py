@@ -119,14 +119,14 @@ def update_asset_names(tag: str) -> tuple[str, str]:
     tag (str): Release tag
 
     返回 / Return:
-    tuple[str, str]: (Mac DMG, Windows 安装器 / installer)
+    tuple[str, str]: (Mac 安装包, Windows 安装器 / installer)
     """
 
     version = tag.removeprefix("v")
-    return f"SuperPicky-{version}-update-arm64.dmg", f"SuperPicky-{version}-update-x64.exe"
+    return f"SuperPicky-{version}-update-arm64.pkg", f"SuperPicky-{version}-update-x64.exe"
 
 
-def site_update_packages(tag: str, repo: str, dmg: Path, exe: Path, models: dict[str, str]) -> dict:
+def site_update_packages(tag: str, repo: str, mac: Path, exe: Path, models: dict[str, str]) -> dict:
     """
     官网 downloads_github.json 里 `latest.update_packages` 的内容；客户端用 `models` 判断本机
     模型能否直接沿用（app/src-tauri/src/update_check.rs 的 offered_package）。
@@ -134,7 +134,7 @@ def site_update_packages(tag: str, repo: str, dmg: Path, exe: Path, models: dict
     参数:
     tag (str): Release tag
     repo (str): owner/name
-    dmg (Path): Mac 轻量包
+    mac (Path): Mac 轻量包
     exe (Path): Windows 轻量包
     models (dict[str, str]): 文件名 → SHA-256
 
@@ -154,7 +154,7 @@ def site_update_packages(tag: str, repo: str, dmg: Path, exe: Path, models: dict
             "models": models,
         }
 
-    return {"update_packages": {"macos_arm64": entry(dmg), "windows_x64": entry(exe)}}
+    return {"update_packages": {"macos_arm64": entry(mac), "windows_x64": entry(exe)}}
 
 
 def version_mismatches(tag: str, versions: dict[str, str]) -> list[str]:
@@ -268,16 +268,16 @@ def asset_names(tag: str, sha: str) -> tuple[str, str]:
     sha (str): 构建所用提交
 
     返回:
-    tuple[str, str]: (Mac DMG 名, Windows 安装器名)
+    tuple[str, str]: (Mac 安装包 名, Windows 安装器名)
 
     Uniform asset names (version + platform + 7-char commit).
 
     Return:
-    tuple[str, str]: (mac DMG name, Windows installer name)
+    tuple[str, str]: (mac installer name, Windows installer name)
     """
 
     short = sha[:7]
-    return f"SuperPicky_{tag}_arm64_{short}.dmg", f"SuperPicky_{tag}_x64_{short}_setup.exe"
+    return f"SuperPicky_{tag}_arm64_{short}.pkg", f"SuperPicky_{tag}_x64_{short}_setup.exe"
 
 
 def render_downloads(tag: str, repo: str, files: list[tuple[str, str, int]]) -> str:
@@ -336,18 +336,18 @@ def cmd_prepare(args: argparse.Namespace) -> int:
 
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    dmg_name, exe_name = asset_names(args.tag, args.sha)
-    dmg = out / dmg_name
+    pkg_name, exe_name = asset_names(args.tag, args.sha)
+    pkg = out / pkg_name
     exe = out / exe_name
-    shutil.copy2(single(Path(args.mac_dir), "*.dmg"), dmg)
+    shutil.copy2(single(Path(args.mac_dir), "*.pkg"), pkg)
     shutil.copy2(single(Path(args.win_dir), "*-setup.exe"), exe)
-    packages = [dmg, exe]
+    packages = [pkg, exe]
     if args.mac_update_dir and args.win_update_dir:
-        up_dmg, up_exe = (out / name for name in update_asset_names(args.tag))
-        shutil.copy2(single(Path(args.mac_update_dir), "*.dmg"), up_dmg)
+        up_pkg, up_exe = (out / name for name in update_asset_names(args.tag))
+        shutil.copy2(single(Path(args.mac_update_dir), "*.pkg"), up_pkg)
         shutil.copy2(single(Path(args.win_update_dir), "*-setup.exe"), up_exe)
-        packages += [up_dmg, up_exe]
-        site = site_update_packages(args.tag, args.repo, up_dmg, up_exe, read_models(REPO_ROOT))
+        packages += [up_pkg, up_exe]
+        site = site_update_packages(args.tag, args.repo, up_pkg, up_exe, read_models(REPO_ROOT))
         (out / "update_packages.json").write_text(
             json.dumps(site, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     sums = "".join(f"{sha256_of(p)}  {p.name}\n" for p in packages)
@@ -358,7 +358,7 @@ def cmd_prepare(args: argparse.Namespace) -> int:
         args.tag,
         args.repo,
         [
-            ("**Mac (Apple silicon, macOS 14+)**", dmg.name, dmg.stat().st_size),
+            ("**Mac (Apple silicon, macOS 14+)**", pkg.name, pkg.stat().st_size),
             ("**Windows 10/11 64-bit**", exe.name, exe.stat().st_size),
         ],
     )

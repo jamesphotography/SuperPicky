@@ -224,9 +224,10 @@ SuperPicky 5.0 采用「**模型外置到用户数据目录 + 两种安装包（
 
 1. **版本号同步**：发版前统一更新 `app/src-tauri/tauri.conf.json`、`app/src-tauri/Cargo.toml`、`app/package.json` 中的版本号（如 `5.0.0`），并确保 `app/engine.lock.json` 与引擎 `version --json` 能力列表一致。
 2. **两种安装包都由 CI 打**（推 `v5.*` tag；测试打包推 `app-v*` tag，同样会打轻量包）：
+   - Mac 是带引导页面的 `.pkg`（模板 `app/packaging/mac/`，用 Developer ID Installer 证书签），装完由 `postinstall` 以当前用户身份跑一次体检，把模型放进用户目录；Windows 是 NSIS 安装器。
    - **完整安装包（Full，首次安装用，含 5 个 `.onnx` 模型）**：引擎第一次真正运行时，`engine_main.py` 会把随包模型同步到用户数据目录（macOS `~/Library/Application Support/SuperPicky/models/`、Windows `%LOCALAPPDATA%\SuperPicky\models\`）。
-   - **轻量更新包（Update，应用内升级用，不含模型）**：同一份代码以 `SUPERPICKY_BUNDLE_MODELS=0` 打引擎，外壳不重编。Mac 单独签名公证；Windows 会覆盖安装到完整包上再选一张片，验证能沿用用户目录里的模型。
-3. **Release 草稿**：`release-app.yml` 上传完整包、`SuperPicky-<版本>-update-arm64.dmg`、`SuperPicky-<版本>-update-x64.exe`、`SHA256SUMS.txt` 和 `update_packages.json`，不用手工算校验值。
+   - **轻量更新包（Update，应用内升级用，不含模型）**：同一份代码以 `SUPERPICKY_BUNDLE_MODELS=0` 打引擎，外壳不重编。CI 会把它覆盖安装到完整包上再选一张片，验证能沿用用户目录里的模型。
+3. **Release 草稿**：`release-app.yml` 上传完整包、`SuperPicky-<版本>-update-arm64.pkg`、`SuperPicky-<版本>-update-x64.exe`、`SHA256SUMS.txt` 和 `update_packages.json`，不用手工算校验值。
 4. **更新官网发布清单 `https://superpicky.app/downloads_github.json`**：把 Release 附件 `update_packages.json` 的内容并进 `latest`，再改 `tag`、`notes`、`proxies`：
    ```json
    {
@@ -236,8 +237,8 @@ SuperPicky 5.0 采用「**模型外置到用户数据目录 + 两种安装包（
        "proxies": ["https://dl.superpicky.app"],
        "update_packages": {
          "macos_arm64": {
-           "filename": "SuperPicky-5.0.1-update-arm64.dmg",
-           "url": "https://github.com/jamesphotography/SuperPicky/releases/download/v5.0.1/SuperPicky-5.0.1-update-arm64.dmg",
+           "filename": "SuperPicky-5.0.1-update-arm64.pkg",
+           "url": "https://github.com/jamesphotography/SuperPicky/releases/download/v5.0.1/SuperPicky-5.0.1-update-arm64.pkg",
            "sha256": "<64位小写sha256>",
            "size": 52428800,
            "models": { "yolo11l-seg.onnx": "<sha256>", "...": "..." }

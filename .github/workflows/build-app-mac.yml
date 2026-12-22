@@ -6,7 +6,7 @@ name: Build SuperPicky 5.0 (macOS)
 # 本机等价流程见 app/docs/embedded-engine.md 与 app/scripts/sign_notarize_mac.py。
 #
 # SuperPicky 5.0 = the Tauri shell in app/ + the embedded Python engine. Kept apart from
-# the 4.x build-release.yml (v* tags). Manual or app-v* tag runs; the DMG is uploaded as a
+# the 4.x build-release.yml (v* tags). Manual or app-v* tag runs; the .pkg is uploaded as a
 # run artifact, no GitHub Release is touched.
 
 # 手动运行要求本文件已在默认分支上；5.0 合入 master 之前用推 `app-v*` tag 触发
@@ -150,7 +150,31 @@ jobs:
           echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
           echo "KEYCHAIN_PATH=$KC" >> "$GITHUB_ENV"
 
-      - name: Sign, build DMG, notarize
+      # 安装包用另一张证书（Developer ID Installer）签。rcodesign 直接读 .p12，不碰钥匙串：
+      # productsign 在 GitHub 机器上会一直等钥匙串授权（4.3.0 实测）。固定版本并核对 SHA-256。
+      # The installer is signed with a separate certificate. rcodesign reads the .p12 directly;
+      # productsign would wait forever for a keychain prompt on this runner. Pinned and verified.
+      - name: Prepare installer signing
+        env:
+          MACOS_INSTALLER_CERTIFICATE: ${{ secrets.MACOS_INSTALLER_CERTIFICATE }}
+          MACOS_INSTALLER_CERTIFICATE_PWD: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_PWD }}
+        run: |
+          V=0.29.0
+          SHA=d98372d5524226ccf9dc0eda03d4e4f5826182dabb2fc3f2bd303ed9113a748d
+          mkdir -p "$RUNNER_TEMP/rcodesign"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/rcodesign.tar.gz" \
+            "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/$V/apple-codesign-$V-macos-universal.tar.gz"
+          echo "$SHA  $RUNNER_TEMP/rcodesign.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/rcodesign.tar.gz" -C "$RUNNER_TEMP/rcodesign" --strip-components 1
+          "$RUNNER_TEMP/rcodesign/rcodesign" --version
+          echo "$RUNNER_TEMP/rcodesign" >> "$GITHUB_PATH"
+          umask 077
+          echo "$MACOS_INSTALLER_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/installer.p12"
+          printf '%s' "$MACOS_INSTALLER_CERTIFICATE_PWD" > "$RUNNER_TEMP/installer.pwd"
+          echo "INSTALLER_P12=$RUNNER_TEMP/installer.p12" >> "$GITHUB_ENV"
+          echo "INSTALLER_P12_PASSWORD_FILE=$RUNNER_TEMP/installer.pwd" >> "$GITHUB_ENV"
+
+      - name: Sign, build installer, notarize
         working-directory: app
         env:
           NOTARY_APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -161,9 +185,24 @@ jobs:
           python scripts/sign_notarize_mac.py --app target/release/bundle/macos/SuperPicky.app \
             --identity "$SIGN_IDENTITY" $NOTARY --out-dir "$RUNNER_TEMP/dist"
           cp "$RUNNER_TEMP/pip-freeze.txt" "$RUNNER_TEMP/dist/engine-pip-freeze.txt"
-          (cd "$RUNNER_TEMP/dist" && shasum -a 256 *.dmg | tee SHA256SUMS.txt)
+          (cd "$RUNNER_TEMP/dist" && shasum -a 256 *.pkg | tee SHA256SUMS.txt)
 
-      - name: Upload DMG
+      # 真的装一遍。先清空用户目录里的模型：装完必须由 postinstall 放回来，再选一张片。
+      # Really install it. The user's models are cleared first: postinstall must put them back,
+      # then one photo is culled with the installed engine.
+      - name: Install and smoke test
+        timeout-minutes: 20
+        run: |
+          MODELS="$HOME/Library/Application Support/SuperPicky/models"
+          rm -rf "$MODELS"
+          sudo installer -pkg "$RUNNER_TEMP"/dist/*.pkg -target /
+          spctl -a -vv /Applications/SuperPicky.app
+          ls -la "$MODELS"
+          if [ "$(find "$MODELS" -name '*.onnx' | wc -l)" -ne 5 ]; then echo "postinstall did not copy the models" >&2; exit 1; fi
+          python app/scripts/check_engine.py \
+            /Applications/SuperPicky.app/Contents/Resources/engine/SuperPickyEngine/SuperPickyEngine --photo img/_Z9W0960.jpg
+
+      - name: Upload installer
         uses: actions/upload-artifact@v7
         with:
           name: superpicky-app-mac-${{ github.sha }}
@@ -172,7 +211,7 @@ jobs:
           retention-days: 14
 
       # ---------- 轻量更新包 / Update package ----------
-      - name: Sign, build update DMG, notarize
+      - name: Sign, build update installer, notarize
         working-directory: app
         env:
           NOTARY_APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -182,12 +221,22 @@ jobs:
           if [ "${{ inputs.notarize }}" != "false" ]; then NOTARY=--notary-env; else NOTARY=; fi
           python scripts/sign_notarize_mac.py --app "$RUNNER_TEMP/update-app/SuperPicky.app" \
             --identity "$SIGN_IDENTITY" $NOTARY --out-dir "$RUNNER_TEMP/dist-update" --name-suffix=-update
-          (cd "$RUNNER_TEMP/dist-update" && shasum -a 256 *.dmg | tee SHA256SUMS.txt)
+          (cd "$RUNNER_TEMP/dist-update" && shasum -a 256 *.pkg | tee SHA256SUMS.txt)
+
+      # 覆盖安装：安装目录里不应再有模型，仍能选片说明沿用了用户目录里的模型。
+      # Upgrade install: no models may remain in the app, so culling works only with the user's.
+      - name: Upgrade install and smoke test
+        timeout-minutes: 20
+        run: |
+          sudo installer -pkg "$RUNNER_TEMP"/dist-update/*.pkg -target /
+          if [ -n "$(find /Applications/SuperPicky.app -name '*.onnx')" ]; then echo "old models left in the app" >&2; exit 1; fi
+          python app/scripts/check_engine.py \
+            /Applications/SuperPicky.app/Contents/Resources/engine/SuperPickyEngine/SuperPickyEngine --photo img/_Z9W0960.jpg
 
       # 单独一个 Artifact：测试时只下完整包，发布脚本也不会拿错。
       # A separate artifact, so testers download only the full package and the release script
       # cannot mix them up.
-      - name: Upload update DMG
+      - name: Upload update installer
         uses: actions/upload-artifact@v7
         with:
           name: superpicky-app-update-mac-${{ github.sha }}
@@ -198,4 +247,5 @@ jobs:
       - name: Remove temporary keychain
         if: always()
         run: |
+          rm -f "$RUNNER_TEMP/installer.p12" "$RUNNER_TEMP/installer.pwd"
           if [ -n "${KEYCHAIN_PATH:-}" ]; then security delete-keychain "$KEYCHAIN_PATH" || true; fi

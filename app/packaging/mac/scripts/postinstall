@@ -1,0 +1,28 @@
+#!/bin/bash
+# 安装后：以当前登录用户的身份运行一次引擎体检，引擎启动时会把随包模型复制到用户目录
+# （core/model_paths.py）。这样即使还没选过片，以后也能用不含模型的轻量更新包升级。
+# 任何失败都不影响安装：引擎第一次使用时会再复制。
+#
+# After install: run the engine's health check once as the logged-in user. On startup the
+# engine copies the bundled models to the user folder (core/model_paths.py), so later light
+# updates (which ship no models) work even before the first cull. Failures never fail the
+# install; the engine copies the models again on first use.
+
+VOLUME="${3%/}"
+ENGINE="$VOLUME/Applications/SuperPicky.app/Contents/Resources/engine/SuperPickyEngine/SuperPickyEngine"
+
+CONSOLE_USER="$(stat -f '%Su' /dev/console 2>/dev/null)"
+case "$CONSOLE_USER" in
+    ''|root|loginwindow|_mbsetupuser) exit 0 ;;
+esac
+[ -x "$ENGINE" ] || exit 0
+
+sudo -u "$CONSOLE_USER" -H "$ENGINE" doctor --jsonl >/dev/null 2>&1 </dev/null &
+PID=$!
+# 最多等 90 秒，卡住就结束，不拖住安装器 / Wait at most 90 s so the installer never hangs.
+for _ in $(seq 90); do
+    kill -0 "$PID" 2>/dev/null || exit 0
+    sleep 1
+done
+kill "$PID" 2>/dev/null
+exit 0

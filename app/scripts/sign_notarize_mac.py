@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-SuperPicky 5.0 macOS 发布签名 + DMG + 公证 / macOS release signing, DMG and notarization.
+SuperPicky 5.0 macOS 发布签名 + 安装包 + 公证 / macOS release signing, installer and notarization.
 
 用法 / Usage:
     python3 scripts/sign_notarize_mac.py \
         --app target/release/bundle/macos/SuperPicky.app \
         --identity "Developer ID Application: James Zhen Yu (JWR6FDB52H)" \
+        --installer-identity "Developer ID Installer: James Zhen Yu (JWR6FDB52H)" \
         [--notary-profile superpicky | --notary-env] [--out-dir DIR]
 
 前提 / Prerequisite:
@@ -23,8 +24,9 @@ SuperPicky 5.0 macOS 发布签名 + DMG + 公证 / macOS release signing, DMG an
        权限按可执行文件生效，PyInstaller 需要的几项只有引擎需要。
     3. 外壳主程序 Contents/MacOS/*：hardened runtime，不带权限。
     4. 整个 .app（封存 Resources 的哈希，必须最后签）。
-    然后 `codesign --verify --deep --strict`、生成拖拽 DMG、签 DMG、
-    `notarytool submit --wait`、`stapler staple`、`spctl` 评估。
+    然后 `codesign --verify --deep --strict`、生成带引导页面的 .pkg
+    （模板在 packaging/mac/）并用安装器证书签名、
+    `notarytool submit --wait`、装订票据、`spctl` 评估。
 
 Signing order (inside out, same as the notarized 4.x build_release_mac.py):
     1. Every Mach-O / executable file in the engine directory, deepest first,
@@ -33,7 +35,8 @@ Signing order (inside out, same as the notarized 4.x build_release_mac.py):
        (entitlements are per executable; only the engine needs PyInstaller's set).
     3. The shell binaries in Contents/MacOS: hardened runtime, no entitlements.
     4. The whole .app last (it seals the hashes of Resources).
-    Then verify, build a drag-to-Applications DMG, sign it, notarize, staple, spctl.
+    Then verify, build a guided .pkg (templates in packaging/mac/), sign it with the
+    installer certificate, notarize, staple, spctl.
 """
 from __future__ import annotations
 
@@ -52,6 +55,8 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 APP_ROOT = SCRIPT_DIR.parent
 ENGINE_ENTITLEMENTS = APP_ROOT / "src-tauri" / "entitlements" / "engine.plist"
 APP_ENTITLEMENTS = APP_ROOT / "src-tauri" / "entitlements" / "app.plist"
+PACKAGING_DIR = APP_ROOT / "packaging" / "mac"
+BUNDLE_ID = "com.jamesphotography.superpicky"
 ENGINE_REL = Path("Contents/Resources/engine/SuperPickyEngine")
 
 # Mach-O 魔数（含 fat/universal）/ Mach-O magic numbers (thin and fat)
@@ -109,20 +114,6 @@ def run_retry(
         if attempt < attempts:
             time.sleep(10 * attempt)
     raise SystemExit(f"[{label}] 失败 / failed, exit {code}")
-
-
-def create_dmg(stage: Path, dmg: Path) -> None:
-    """
-    用 hdiutil 打 DMG；CI 机器上偶发「Resource busy」（系统后台占用磁盘映像）时重试。
-
-    参数:
-    stage (Path): 要打包的文件夹
-    dmg (Path): 输出的 DMG（-ov 覆盖）
-
-    Create the DMG with hdiutil, retrying the "Resource busy" that CI machines sometimes give.
-    """
-    run_retry(["hdiutil", "create", "-volname", "SuperPicky", "-srcfolder", str(stage),
-               "-ov", "-format", "UDZO", str(dmg)], "hdiutil", ("resource busy",), timeout=1800)
 
 
 def run(cmd: Sequence[str], label: str, timeout: int = 600) -> subprocess.CompletedProcess:
@@ -286,37 +277,108 @@ def sign_app(app: Path, identity: str) -> None:
         raise SystemExit("主程序 Apple Events 权限没写进签名 / app Apple Events entitlement missing")
 
 
-def build_dmg(app: Path, out_dir: Path, version: str, identity: str, suffix: str = "") -> Path:
+def render_pkg_files(work: Path, version: str, component_pkg: str) -> None:
     """
-    生成「拖到 Applications」的 DMG 并签名。
+    把 app/packaging/mac 的模板填好，放进 work（distribution.xml 与 resources/）。
+
+    参数:
+    work (Path): 临时目录
+    version (str): 版本号
+    component_pkg (str): 组件包文件名
+
+    Fill in the templates from app/packaging/mac and put them in `work`
+    (distribution.xml and resources/).
+    """
+    values = {
+        "__VERSION__": version,
+        "__BUNDLE_ID__": BUNDLE_ID,
+        "__COMPONENT_PKG__": component_pkg,
+        "__STYLE__": (PACKAGING_DIR / "style.css").read_text(encoding="utf-8"),
+    }
+
+    def render(src: Path, dst: Path) -> None:
+        text = src.read_text(encoding="utf-8")
+        for key, value in values.items():
+            text = text.replace(key, value)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(text, encoding="utf-8")
+
+    render(PACKAGING_DIR / "distribution.xml", work / "distribution.xml")
+    for page in PACKAGING_DIR.glob("*.lproj/*.html"):
+        render(page, work / "resources" / page.parent.name / page.name)
+    shutil.copy2(APP_ROOT.parent / "LICENSE", work / "resources" / "LICENSE")
+
+
+def sign_pkg(unsigned: Path, pkg: Path, identity: str) -> None:
+    """
+    用 Developer ID Installer 证书签安装包。
+
+    CI 设 INSTALLER_P12 / INSTALLER_P12_PASSWORD_FILE，用 rcodesign 直接读 .p12：GitHub 机器上
+    productsign 取私钥时会一直等钥匙串授权，没人能点，任务会挂到超时（4.3.0 实测）。
+    本机用钥匙串里的证书和 productsign。
+
+    参数:
+    unsigned (Path): 未签名的安装包
+    pkg (Path): 输出路径
+    identity (str): 钥匙串里的证书名；CI 可为空
+
+    异常:
+    SystemExit: 两种证书都没给，或签名失败
+
+    Sign with the Developer ID Installer certificate. CI sets INSTALLER_P12 and
+    INSTALLER_P12_PASSWORD_FILE and uses rcodesign on the .p12 directly, because productsign
+    waits forever for a keychain prompt on GitHub runners. Locally productsign uses the keychain.
+    """
+    p12 = os.environ.get("INSTALLER_P12", "").strip()
+    if p12:
+        shutil.copy2(unsigned, pkg)
+        run_retry(["rcodesign", "sign", "--p12-file", p12, "--p12-password-file",
+                   os.environ["INSTALLER_P12_PASSWORD_FILE"], str(pkg)], "sign pkg", attempts=3)
+    elif identity:
+        run_retry(["productsign", "--timestamp", "--sign", identity, str(unsigned), str(pkg)],
+                  "sign pkg", TIMESTAMP_ERRORS, timeout=300)
+    else:
+        raise SystemExit("缺少安装器证书（--installer-identity 或 INSTALLER_P12）/ no installer certificate")
+    out = run(["pkgutil", "--check-signature", str(pkg)], "verify pkg").stdout
+    if "Developer ID Installer" not in out:
+        raise SystemExit(f"安装包不是用 Developer ID Installer 签的 / wrong certificate:\n{out}")
+
+
+def build_pkg(app: Path, out_dir: Path, version: str, installer_identity: str, suffix: str = "") -> Path:
+    """
+    把已签名的 .app 做成带引导页面的安装包（.pkg）并签名。
 
     参数:
     app (Path): 已签名的 .app
     out_dir (Path): 输出目录
-    version (str): 版本号（用于文件名）
-    identity (str): 证书名
-    suffix (str): 文件名后缀，如 "-update" / File name suffix
+    version (str): 版本号
+    installer_identity (str): 钥匙串里的 Developer ID Installer 证书名；CI 用环境变量时留空
+    suffix (str): 文件名后缀，如 "-update"
 
     返回:
-    Path: DMG 路径
+    Path: 安装包路径
 
-    Build and sign a drag-to-Applications DMG.
+    Wrap the signed .app in a guided installer package (.pkg) and sign it.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     commit = run(["git", "-C", str(APP_ROOT), "rev-parse", "--short=7", "HEAD"], "git").stdout.strip()
-    dmg = out_dir / f"SuperPicky_v{version}_arm64_{commit}{suffix}.dmg"
-    if dmg.exists():
-        dmg.unlink()
+    pkg = out_dir / f"SuperPicky_v{version}_arm64_{commit}{suffix}.pkg"
+    pkg.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
-        stage = Path(tmp) / "SuperPicky"
-        stage.mkdir()
-        run(["ditto", str(app), str(stage / app.name)], "stage")
-        (stage / "Applications").symlink_to("/Applications")
-        create_dmg(stage, dmg)
-    run_retry(["codesign", "--force", "--timestamp", "--sign", identity, str(dmg)], "sign dmg",
-              TIMESTAMP_ERRORS)
-    run(["codesign", "--verify", "--verbose=2", str(dmg)], "verify dmg")
-    return dmg
+        work = Path(tmp)
+        root = work / "root" / "Applications"
+        root.mkdir(parents=True)
+        run(["ditto", str(app), str(root / app.name)], "stage")
+        component = work / "SuperPicky-component.pkg"
+        run(["pkgbuild", "--root", str(work / "root"), "--scripts", str(PACKAGING_DIR / "scripts"),
+             "--component-plist", str(PACKAGING_DIR / "component.plist"), "--identifier", BUNDLE_ID,
+             "--version", version, "--install-location", "/", str(component)], "pkgbuild", timeout=1800)
+        render_pkg_files(work, version, component.name)
+        unsigned = work / "unsigned.pkg"
+        run(["productbuild", "--distribution", str(work / "distribution.xml"), "--resources",
+             str(work / "resources"), "--package-path", str(work), str(unsigned)], "productbuild", timeout=1800)
+        sign_pkg(unsigned, pkg, installer_identity)
+    return pkg
 
 
 NOTARY_ENV = ("NOTARY_APPLE_ID", "NOTARY_TEAM_ID", "NOTARY_PASSWORD")
@@ -354,7 +416,7 @@ NOTARY_NETWORK_ERRORS = ("internet connection", "network", "timed out", "could n
                          "httperror", "statuscode: 5", "nsurlerrordomain")
 
 
-def notarize(dmg: Path, auth: list[str]) -> None:
+def notarize(pkg: Path, auth: list[str]) -> None:
     """
     提交公证并等待结果，通过后装订票据。
 
@@ -362,7 +424,7 @@ def notarize(dmg: Path, auth: list[str]) -> None:
     并打印苹果给出的原因。
 
     参数:
-    dmg (Path): 已签名 DMG
+    pkg (Path): 已签名的安装包
     auth (list[str]): notary_auth() 给的认证参数（含密码，不打印命令）
 
     异常:
@@ -372,10 +434,10 @@ def notarize(dmg: Path, auth: list[str]) -> None:
     so a lost connection only waits again for the same id instead of uploading twice. A
     rejection fails at once and prints Apple's log.
     """
-    submitted = run_retry(["xcrun", "notarytool", "submit", str(dmg), *auth, "--no-wait",
+    submitted = run_retry(["xcrun", "notarytool", "submit", str(pkg), *auth, "--no-wait",
                            "--output-format", "json"], "notary submit", attempts=3, timeout=1800, show=False)
     sub_id = str(json.loads(submitted.stdout)["id"])
-    print(f"[notary] {dmg.name}: {sub_id}", flush=True)
+    print(f"[notary] {pkg.name}: {sub_id}", flush=True)
     waited = run_retry(["xcrun", "notarytool", "wait", sub_id, *auth, "--timeout", "45m"],
                        "notary wait", NOTARY_NETWORK_ERRORS, timeout=3000, show=False)
     print(waited.stdout, flush=True)
@@ -385,10 +447,9 @@ def notarize(dmg: Path, auth: list[str]) -> None:
         print(log.stdout + log.stderr, flush=True)
         raise SystemExit("公证未通过，原因见上 / notarization not accepted, see the log above")
     # 刚通过时票据可能还没同步到 CDN / A fresh ticket may not have reached the CDN yet.
-    run_retry(["xcrun", "stapler", "staple", str(dmg)], "staple")
-    run(["xcrun", "stapler", "validate", str(dmg)], "staple validate")
-    run(["spctl", "-a", "-t", "open", "--context", "context:primary-signature", "-vv", str(dmg)],
-        "spctl dmg")
+    run_retry(["xcrun", "stapler", "staple", str(pkg)], "staple")
+    run(["xcrun", "stapler", "validate", str(pkg)], "staple validate")
+    run(["spctl", "-a", "-t", "install", "-vv", str(pkg)], "spctl pkg")
 
 
 def main() -> None:
@@ -396,6 +457,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     parser.add_argument("--app", required=True, type=Path)
     parser.add_argument("--identity", required=True)
+    parser.add_argument("--installer-identity", default="",
+                        help="Developer ID Installer 证书名（本机）；CI 用 INSTALLER_P12 环境变量"
+                             " / installer certificate name (local); CI uses INSTALLER_P12")
     parser.add_argument("--notary-profile", default="")
     parser.add_argument("--notary-env", action="store_true",
                         help="从 NOTARY_APPLE_ID / NOTARY_TEAM_ID / NOTARY_PASSWORD 读公证凭据（CI）"
@@ -403,7 +467,7 @@ def main() -> None:
     parser.add_argument("--out-dir", type=Path, default=APP_ROOT / "target" / "release" / "dist")
     parser.add_argument("--version", default="")
     parser.add_argument("--name-suffix", default="",
-                        help="DMG 文件名后缀，轻量更新包用 -update / DMG name suffix, -update for update packages")
+                        help="安装包文件名后缀，轻量更新包用 -update / package name suffix, -update for update packages")
     args = parser.parse_args()
 
     app = args.app.resolve()
@@ -413,30 +477,21 @@ def main() -> None:
         ["/usr/libexec/PlistBuddy", "-c", "Print CFBundleShortVersionString",
          str(app / "Contents" / "Info.plist")], "version").stdout.strip()
 
-    # 先校验凭据齐全，免得签完、打完 DMG 才发现缺项 / Check credentials before the slow steps.
+    # 先校验凭据齐全，免得签完、做完安装包才发现缺项 / Check credentials before the slow steps.
     notarizing = bool(args.notary_profile) or args.notary_env
     auth = notary_auth(args.notary_profile, args.notary_env) if notarizing else []
 
     check_no_local_libs(app)
     sign_app(app, args.identity)
-    dmg = build_dmg(app, args.out_dir, version, args.identity, args.name_suffix)
-    print(f"[dmg] {dmg} ({dmg.stat().st_size / 1e6:.0f} MB)", flush=True)
+    pkg = build_pkg(app, args.out_dir, version, args.installer_identity, args.name_suffix)
+    print(f"[pkg] {pkg} ({pkg.stat().st_size / 1e6:.0f} MB)", flush=True)
     if notarizing:
-        # 第一次公证：DMG 的公证结果覆盖其中 .app 的代码哈希，之后 .app 本身也能装订票据。
-        # 只装订 DMG 时，拖进「应用程序」的 .app 没有票据，离线首次打开会被 Gatekeeper 拦
-        # （syspolicy_check distribution 报 Notary Ticket Missing）。所以给 .app 装订后
-        # 重做 DMG，再公证、装订一次。
-        # First pass: notarizing the DMG covers the app's cdhash, so the .app itself can
-        # then be stapled. A DMG-only staple leaves the dragged-out .app without a ticket
-        # (offline first launch fails; syspolicy_check reports Notary Ticket Missing), so
-        # staple the .app, rebuild the DMG, then notarize and staple again.
-        notarize(dmg, auth)
-        run_retry(["xcrun", "stapler", "staple", str(app)], "staple app")
-        run(["xcrun", "stapler", "validate", str(app)], "staple app validate")
-        dmg = build_dmg(app, args.out_dir, version, args.identity, args.name_suffix)
-        notarize(dmg, auth)
-        run(["syspolicy_check", "distribution", str(app)], "syspolicy_check")
-        print(f"[done] 已公证并装订（.app 与 DMG）/ notarized and stapled: {dmg}", flush=True)
+        # 只需公证一次：安装器装出来的 .app 没有隔离标记，首次打开不查票据；
+        # 票据装订在 .pkg 上，离线也能安装。
+        # One pass is enough: an app laid down by Installer is not quarantined, so its first
+        # launch needs no ticket; the ticket is stapled to the .pkg for offline installs.
+        notarize(pkg, auth)
+        print(f"[done] 已公证并装订 / notarized and stapled: {pkg}", flush=True)
     else:
         print("[done] 已签名，未公证（未给 --notary-profile / --notary-env）/ signed, not notarized", flush=True)
 
