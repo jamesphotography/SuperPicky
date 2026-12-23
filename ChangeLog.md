@@ -16,7 +16,7 @@
 - **Custom tags**: a photo can be labelled with something other than a bird, such as a mammal or a landscape; tags you use often are one click away (#179)
 - **Not a bird**: when a photo was taken for a bird by mistake, mark it in the Change species window; its species is cleared and it moves to the low-rating folder. Culled folders can also be sorted by stars
 - **Batch rename**: templates with date, species, camera and sequence number, a live preview and undo. Ratings, species and bursts follow the new names
-- **More tools**: card import with two backup copies and a read-back check; send to your editor (Mac and Windows); quick export; on Mac, import to Apple Photos. Video thumbnails and hover previews are Mac only for now
+- **More tools**: card import that can write a second backup copy at the same time, with a read-back check that tells you when the card is safe to format; send to your editor (Mac and Windows); quick export; on Mac, import to Apple Photos. Video thumbnails and hover previews are Mac only for now
 - **Labs** (**Settings → Labs**, all off by default): HTML report; eBird checklist (CSV, saved only on your computer); video analysis; bird statistics with your life list by year and region
 - **The new AI engine from 4.7**: all models run on ONNX Runtime instead of PyTorch, with the same ratings and species. Windows uses almost any graphics card through DirectML; Mac uses the Apple GPU through CoreML (the first cull after installing takes about 30–40 seconds longer while macOS prepares the models). The engine now stays loaded, so the next cull or Bird ID starts without waiting
 - **Lightroom Classic plug-in**: works as in 4.x — identify birds from inside Lightroom while SuperPicky is open. A plug-in you already have keeps working; install it from the Mac installer or, on both systems, from Settings
@@ -50,7 +50,7 @@ Thanks to @al-caughey for testing and suggestions.
 - **自定义标签**：拍到的不是鸟（兽类、风景等）也能标注，常用标签点一下就能用（#179）
 - **这不是鸟**：照片被误认成鸟时，在「更改鸟种」窗口里标一下，鸟名会清掉，照片移到低星文件夹。选过片的文件夹还可以按星级排序
 - **批量重命名**：模板支持日期、鸟种、机身、序号等，实时预览，可以撤销。星级、鸟种和连拍分组会跟着新文件名走
-- **更多工具**：存储卡导入（同时备份两份并回读校验）、发送到修图软件（Mac 和 Windows）、快速导出；Mac 上还能导入到 Apple Photos。视频封面和悬停预览目前仅限 Mac
+- **更多工具**：存储卡导入（可同时多备份一份，并回读校验，核对无误才提示可以格式化）、发送到修图软件（Mac 和 Windows）、快速导出；Mac 上还能导入到 Apple Photos。视频封面和悬停预览目前仅限 Mac
 - **实验室**（「设置 → 实验室」，默认全部关闭）：HTML 报告、eBird 清单（CSV，只保存在本机）、视频分析、鸟类统计（按年份和地区的生涯鸟种）
 - **沿用 4.7 的新 AI 引擎**：所有模型改用 ONNX Runtime，不再使用 PyTorch，评星和识鸟结果不变。Windows 通过 DirectML 几乎任何显卡都能加速；Mac 通过 CoreML 使用苹果 GPU（安装后第一次选片会多花约 30–40 秒，系统在为这台 Mac 准备模型）。引擎加载后会一直待命，下一次选片或识鸟不用再等
 - **Lightroom Classic 插件**：和 4.x 一样，SuperPicky 开着时可以在 Lightroom 里直接识鸟。已经装过的插件不用重装；没装过的，Mac 安装时会询问，两个系统也都可以在设置里安装
