@@ -1913,7 +1913,7 @@
     "step2Body": "Switch between Fast Photo Browser and Smart Bird Culling anytime. Choose your default right now:",
     "step3Badge": "Smart Culling",
     "step3Title": "Automated Bird Culling Workbench",
-    "step3Body": "Drop birding folders here to score focus, sharpness, aesthetics & flight automatically. Press C to compare RAWs.",
+    "step3Body": "Click “Add folder…” and choose your birding folders to score focus, sharpness, aesthetics & flight automatically. Press C to compare RAWs.",
     "step4Badge": "Quick Tools",
     "step4Title": "1-Click BirdID, Species Lookup & Card Ingest",
     "step4Body": "Launch single-photo/screenshot BirdID (confirm-locked across resets), look up bird names, or ingest memory cards here. Bird Stats can be enabled in Settings → Labs.",

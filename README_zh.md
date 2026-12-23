@@ -17,18 +17,15 @@
 
 <p align="center">
   <a href="https://superpicky.app/"><b>官网</b></a> ·
-  <a href="https://superpicky.app/videos"><b>16 集视频教程</b></a> ·
+  <a href="https://superpicky.app/videos"><b>视频教程</b></a> ·
   <a href="https://superpicky.app/tutorial/"><b>图文教程</b></a> ·
   <a href="https://superpicky.app/faq.html"><b>常见问题</b></a> ·
   <a href="README.md"><b>English</b></a>
 </p>
 
-<!-- 30 秒宣传片，以 GitHub 附件形式上传 -->
-https://github.com/user-attachments/assets/76c9b9e6-04ea-4a3e-9dcd-97bdcaf4bd2f
+一趟拍回来三千张？选好文件夹，点开始选片。慧眼选鸟会在每张照片里找到鸟，看头部锐度、美学分和相机对焦点落在哪里，识别鸟种，给连拍分组、给飞版打标记，再评出一到三星。结果直接写进照片，导入 Lightroom 就能用。
 
-一趟拍回来三千张？选好文件夹，点开始处理。慧眼选鸟会在每张照片里找到鸟，看头部锐度、美学分和相机对焦点落在哪里，批量识别鸟种，给连拍分组、给飞版打标记，再评出一到三星。结果直接写进照片，导入 Lightroom 就能用。
-
-在 MacBook Pro M3 Max 上每张约 0.25 秒，三千张大约 12 分钟；Windows 用 NVIDIA 显卡还有 CUDA 加速。
+5.0 是全新的应用：一个非常快的看图浏览器，选片功能就在里面。703 张尼康 Z9 RAW 的文件夹，不到 2 秒铺满第一屏；一路按住方向键，照片跟着手走。（在 M3 Max MacBook Pro 内置固态盘上实测。）
 
 ---
 
@@ -36,18 +33,20 @@ https://github.com/user-attachments/assets/76c9b9e6-04ea-4a3e-9dcd-97bdcaf4bd2f
 
 | | |
 |---|---|
-| **智能评分** | 头部锐度 + TOPIQ 美学 → 1–3 星，最出色的再加精选旗标。[看视频 05](https://superpicky.app/videos#05) |
+| **看图快** | 几千张 RAW 的文件夹，直接用相机内嵌预览打开。网格、单张、并排对比，自动对准对焦点。[看视频](https://superpicky.app/videos#503) |
+| **缩略图智能裁剪** | 网格缩略图自动放大到鸟，保证鸟头和整只鸟完整。只影响显示，不改照片。 |
+| **智能评分** | 头部锐度 + 美学 → 1–3 星，最出色的再加精选旗标。 |
 | **百里挑一** | 星级按本批名额分配（三星：新手 40% / 初级 30% / 大师 20%，可自定义）；开启识鸟时按鸟种分别分配，罕见鸟至少保住最好的一张。 |
 | **对焦判定** | 读取 RAW 里的对焦点，判定精焦 / 合焦 / 失焦 / 脱焦。 |
-| **批量识别鸟种** | BirdTrace 引擎，覆盖 10,000+ 鸟种，鸟种名写进照片标题；只在所选国家和区域的鸟种里比对，更准。[看视频 10](https://superpicky.app/videos#10) |
-| **飞鸟与连拍** | SuperFlier 标记飞版，连拍自动分组，不用再一张张比几十张差不多的照片。[看视频 06](https://superpicky.app/videos#06) |
-| **全球罕见度** | 基于 GBIF 全球观察数据的 0–100 罕见度，加上 IUCN 保护等级，这趟最难得的鸟一排就到前面。[看视频 11](https://superpicky.app/videos#11) |
-| **选鸟结果浏览器** | 缩略图网格，按星级 / 鸟种 / 对焦 / 飞版筛选，全屏查看对焦框，两张对比，批量改评分和删除。[看视频 08](https://superpicky.app/videos#08) |
-| **按鸟种归档** | 照片自动整理进“鸟种 → 星级”文件夹。 |
-| **直接接上 Lightroom** | 星级、精选旗标和颜色标签写进照片或 XMP 边车：蓝色 = 飞版，绿色 = 精焦，红色 = 对焦有问题。[看视频 07](https://superpicky.app/videos#07) |
-| **实验室** | 增量选片（只处理新加的照片）、多目录选片、分享报告、eBird 导出、视频分析。 |
+| **识鸟** | BirdTrace 引擎，覆盖 10,000+ 鸟种，只在所选国家和区域的鸟种里比对。整批、单张、截图都能认。[看视频](https://superpicky.app/videos#506) |
+| **飞鸟与连拍** | 自动标记飞版；一组连拍收成一格，不用再一张张比几十张差不多的照片。[看视频](https://superpicky.app/videos#505) |
+| **全球罕见度** | 基于 GBIF 全球观察数据的 0–100 罕见度，加上 IUCN 保护等级，这趟最难得的鸟一排就到前面。 |
+| **一次选多个文件夹** | 按顺序一个个选片；选过的文件夹只处理后来加入的照片。[看视频](https://superpicky.app/videos#508) |
+| **直接接上 Lightroom** | 星级、精选旗标、颜色标签和鸟名写进照片或 XMP 边车；装上 Lightroom Classic 插件，可以在 Lightroom 里直接识鸟。[看视频](https://superpicky.app/videos#509) |
+| **导入、重命名、导出** | 存储卡导入（可同时备份一份并回读校验）、批量重命名（可撤销）、快速导出、发送到修图软件。[看视频](https://superpicky.app/videos#510) |
+| **实验室** | HTML 报告、eBird 清单、视频分析、鸟类统计（生涯鸟种）。默认关闭。 |
 
-第一次用？先看 [视频教程](https://superpicky.app/videos)：16 集，每集两分钟左右，有中文版和英文版。
+第一次用？先看 5.0 的 [视频教程](https://superpicky.app/videos)：每集半分钟左右，有中文版和英文版。
 
 ---
 
@@ -57,13 +56,11 @@ https://github.com/user-attachments/assets/76c9b9e6-04ea-4a3e-9dcd-97bdcaf4bd2f
 
 | 你的电脑 | 选哪个安装包 |
 |---|---|
-| M1–M5 苹果芯片的 Mac | macOS · Apple Silicon |
-| 2020 年以前的 Intel Mac | macOS · Intel x64（用 CPU 运行） |
-| 没有 NVIDIA 显卡的 Windows | Windows · x64 · CPU |
-| GTX 10 系列及更早、GTX 16、RTX 20 / 30 / 40 | Windows · CUDA **CU118** |
-| RTX 50 系列 | Windows · CUDA **CU130**（3 个文件下载到同一文件夹、不要改名，再运行 ①） |
+| 苹果芯片的 Mac（macOS 14 Sonoma 或更新） | Mac 版 `.pkg` |
+| Windows 10 / 11 64 位 | Windows 版 `_setup.exe`，有没有显卡都用这一个 |
+| Intel Mac | 请继续用 [4.6 系列](https://superpicky.app/downloads.html)，5.0 不支持 Intel Mac |
 
-拿不准？RTX 50 选 CU130，其余都选 CU118。详见 [视频 02](https://superpicky.app/videos#02)。
+文件名里带 `update` 的是给应用内升级用的，第一次安装请下完整安装包。Windows 安装包暂未代码签名，如果 SmartScreen 拦截，点「更多信息 → 仍要运行」。
 
 测试版在 [Releases](https://github.com/jamesphotography/SuperPicky/releases) 页面；日常使用建议用最新正式版。
 
@@ -94,48 +91,40 @@ https://github.com/user-attachments/assets/76c9b9e6-04ea-4a3e-9dcd-97bdcaf4bd2f
 | ★ | 排名其余的照片 |
 | 淘汰 | 无鸟，或没过基本门槛；不参与排名，也不占配额 |
 
-详见 [视频 05](https://superpicky.app/videos#05) 和 [官网](https://superpicky.app/#rating)。
+详见 [官网](https://superpicky.app/#rating)。
 
 ### 结果写在哪里
 
 - **元数据**：星级、精选旗标、颜色标签写进 RAW 或 XMP 边车；标题 = 鸟种，描述 = 评分理由，城市 = 头部锐度，省份 = 美学分。
 - **文件夹**：3★ → `<鸟种>/3star_excellent`，2★ → `<鸟种>/2star_good`，1★ → `Other_Birds/1star_average`，无鸟 / 淘汰 → `Other_Birds/0star_reject`。点**重置**可以全部恢复原样。
-- **工作数据（`.superpicky` 文件夹）**：每个处理过的文件夹里都有一个隐藏的 `.superpicky` 文件夹，存放 `report.db`（评分、星级、鸟种、连拍分组，结果浏览器靠它重新打开文件夹而不必重新分析）和 `cache`（预览图与鸟的裁切图，占了大部分空间）。照片本身不会放在里面。删掉它不会丢失星级和鸟种名（已写进元数据），但之后要重新分析才能在结果浏览器里查看。想省空间又保留结果，用 **设置 → 高级 → 存储 → 清理所有预览缓存**，它只删 `cache`。
+- **工作数据（`.superpicky` 文件夹）**：每个处理过的文件夹里都有一个隐藏的 `.superpicky` 文件夹，存放 `report.db`（评分、星级、鸟种、连拍分组，结果浏览器靠它重新打开文件夹而不必重新分析）和 `cache`（预览图与鸟的裁切图，占了大部分空间）。照片本身不会放在里面。删掉它不会丢失星级和鸟种名（已写进元数据），但之后要重新分析才能在结果浏览器里查看。
 
 ---
 
 ## 从源码运行
+
+选片引擎是 Python（仓库根目录），应用本身是 Rust + Tauri + React（[`app/`](app/)）。
 
 ```bash
 git clone https://github.com/jamesphotography/SuperPicky.git
 cd SuperPicky
 python3 -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements_engine_lock.txt
 python scripts/download_models.py
-python main.py
+python superpicky_cli.py --help
 ```
 
-本仓库的命令行用法见 [CLI 操作指南](SKILL.md)，也可查看 [官网 CLI 参考](https://superpicky.app/cli-reference)。
-
-### 鸟种英文命名标准（AviList）
-
-通过 **AviList v2025** 映射表支持多种英文鸟种命名标准，在 **设置 → 常用 → 鸟名显示格式** 中选择：
-
-| 格式 | 来源 |
-|------|------|
-| 默认 | 鸟种库的原始名称 |
-| AviList v2025 | AviList 统一英文名 |
-| Clements / eBird v2024 | Cornell / eBird 分类法 |
-| BirdLife v9 | BirdLife International |
-| 仅学名 | 拉丁学名 |
-
-映射表由离线脚本从 `scripts_dev/AviList-v2025-11Jun-extended.xlsx` 构建。新版 AviList 发布时（通常每年一次），替换 `scripts_dev/` 里的 xlsx 文件并重新运行：
+运行应用需要 Rust、Node 24 和 pnpm。调试版会使用你源码目录里的引擎：
 
 ```bash
-pip install openpyxl  # 仅首次需要
-python scripts_dev/build_avilist_mapping.py
+brew install jpeg-turbo          # macOS
+cd app
+pnpm install
+SUPERPICKY_ENGINE="$PWD/../.venv/bin/python3" SUPERPICKY_ENGINE_ARGS="$PWD/../engine_main.py" pnpm tauri dev
 ```
+
+命令行用法见 [CLI 操作指南](SKILL.md)。
 
 ---
 

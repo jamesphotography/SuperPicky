@@ -17,18 +17,15 @@
 
 <p align="center">
   <a href="https://superpicky.app/"><b>Website</b></a> ·
-  <a href="https://superpicky.app/videos"><b>16 video tutorials</b></a> ·
+  <a href="https://superpicky.app/videos"><b>Video tutorials</b></a> ·
   <a href="https://superpicky.app/tutorial/"><b>Guide</b></a> ·
   <a href="https://superpicky.app/faq.html"><b>FAQ</b></a> ·
   <a href="README_zh.md"><b>中文</b></a>
 </p>
 
-<!-- 30-second promo, uploaded as a GitHub attachment -->
-https://github.com/user-attachments/assets/73b3e07d-5386-488e-88dd-90fecb1f20f1
+Back from a trip with 3,000 frames? Point SuperPicky at the folder and press Start. It finds the bird in every photo, checks head sharpness, aesthetics and where your camera's focus point landed, identifies the species, groups bursts, tags flight shots, and hands out 1–3 stars. The results are written to your files, so Lightroom picks them up on import.
 
-Back from a trip with 3,000 frames? Point SuperPicky at the folder and press Start. It finds the bird in every photo, checks head sharpness, aesthetics and where your camera's focus point landed, identifies the species in batch, groups bursts, tags flight shots, and hands out 1–3 stars. The results are written into your files, so Lightroom picks them up on import.
-
-About 0.25 s per photo on a MacBook Pro M3 Max, so 3,000 photos take roughly 12 minutes. On Windows, NVIDIA cards get CUDA acceleration.
+SuperPicky 5.0 is a new app: a very fast photo browser with the culling built in. A folder of 703 Nikon Z9 RAW files fills its first screen in under 2 seconds, and photos keep up while you hold an arrow key. (Measured on an M3 Max MacBook Pro with its internal SSD.)
 
 ---
 
@@ -36,18 +33,20 @@ About 0.25 s per photo on a MacBook Pro M3 Max, so 3,000 photos take roughly 12 
 
 | | |
 |---|---|
-| **Smart rating** | Head sharpness + TOPIQ aesthetics → 1–3 stars, plus a Pick flag for the very best. [Video 05](https://superpicky.app/videos#05) |
+| **Fast browser** | Opens folders of thousands of RAW files straight from the camera's own previews. Grid, single view, side-by-side compare lined up on the focus point. [Video](https://superpicky.app/videos#503) |
+| **Smart bird crops** | Grid thumbnails zoom in on the bird, always keeping the head and whole body. Display only; your photos are not changed. |
+| **Smart rating** | Head sharpness + aesthetics → 1–3 stars, plus a Pick flag for the very best. |
 | **Best of the batch** | Stars are handed out by quota within each batch (3 stars: Beginner 40% / Intermediate 30% / Master 20%, or your own). With Bird ID on, quotas are per species, so rare birds always keep their best frame. |
 | **Focus check** | Reads the focus point from your RAW files: critical, good, soft or missed focus. |
-| **Batch Bird ID** | BirdTrace engine, 10,000+ species, written into the photo title. Matching is limited to the species of the country and region you choose. [Video 10](https://superpicky.app/videos#10) |
-| **Flight & bursts** | SuperFlier tags birds in flight; bursts are grouped so you stop comparing dozens of near-identical frames. [Video 06](https://superpicky.app/videos#06) |
-| **Global rarity** | A 0–100 rarity score built on GBIF occurrence data, plus IUCN status, so the rarest birds of the trip rise to the top. [Video 11](https://superpicky.app/videos#11) |
-| **Results browser** | Thumbnail grid, filters by stars / species / focus / flight, fullscreen viewer with the AF box, side-by-side compare, batch rating and delete. [Video 08](https://superpicky.app/videos#08) |
-| **Filed by species** | Photos are moved into species → rating folders, ready to browse. |
-| **Lightroom ready** | Star rating, Pick flag and colour labels go into the file or its XMP sidecar: blue = in flight, green = critical focus, red = focus problems. [Video 07](https://superpicky.app/videos#07) |
-| **Labs** | Incremental culling of newly added photos, multi-folder culling, trip reports, eBird export and video analysis. |
+| **Bird ID** | BirdTrace engine, 10,000+ species. Matching is limited to the species of the country and region you choose. Works on a whole batch, one photo or a screenshot. [Video](https://superpicky.app/videos#506) |
+| **Flight & bursts** | Birds in flight are tagged; bursts are stacked into one cell so you compare only the best frames. [Video](https://superpicky.app/videos#505) |
+| **Global rarity** | A 0–100 rarity score built on GBIF occurrence data, plus IUCN status, so the rarest birds of the trip rise to the top. |
+| **Several folders** | Culled one after another. A folder already culled only processes photos added since. [Video](https://superpicky.app/videos#508) |
+| **Lightroom ready** | Stars, Pick flag, colour labels and species names go into the file or its XMP sidecar. A Lightroom Classic plug-in identifies birds from inside Lightroom. [Video](https://superpicky.app/videos#509) |
+| **Import, rename, export** | Card import with a second backup copy and a read-back check, batch rename with undo, quick export, send to your editor. [Video](https://superpicky.app/videos#510) |
+| **Labs** | HTML trip report, eBird checklist, video analysis, and bird statistics with your life list. Off by default. |
 
-New to SuperPicky? The [video tutorials](https://superpicky.app/videos) are 16 short episodes, about two minutes each, in English and Chinese.
+New to SuperPicky? The [video tutorials](https://superpicky.app/videos) for 5.0 are short clips of about half a minute, in English and Chinese.
 
 ---
 
@@ -57,13 +56,11 @@ Get the latest release from **[superpicky.app](https://superpicky.app/#download)
 
 | Your computer | Installer |
 |---|---|
-| Mac with Apple silicon (M1–M5) | macOS · Apple Silicon |
-| Intel Mac (before 2020) | macOS · Intel x64 (runs on the CPU) |
-| Windows without an NVIDIA card | Windows · x64 · CPU |
-| Windows with GTX 10 series or older, GTX 16, RTX 20 / 30 / 40 | Windows · CUDA **CU118** |
-| Windows with RTX 50 series | Windows · CUDA **CU130** (3 files: download into one folder, don't rename them, run ①) |
+| Mac with Apple silicon (macOS 14 Sonoma or newer) | `.pkg` for Mac |
+| Windows 10 / 11, 64-bit | `_setup.exe` for Windows: one installer for every computer, with or without a graphics card |
+| Intel Mac | Stay on [4.6](https://superpicky.app/downloads.html); 5.0 does not support Intel Macs |
 
-Not sure? RTX 50 → CU130, everything else → CU118. [Video 02](https://superpicky.app/videos#02) walks through it.
+The files with `update` in their names are for the in-app updater. For a first install, take the full installer. The Windows installer is not code-signed yet; if SmartScreen warns, choose "More info → Run anyway".
 
 Test builds are listed on the [Releases](https://github.com/jamesphotography/SuperPicky/releases) page. For everyday use, stay on the latest release.
 
@@ -94,50 +91,40 @@ Since 4.5.0, stars come from photos competing within the same batch rather than 
 | ★ | Everything ranked below that. |
 | Reject | No bird, or below the basic gates. Excluded from the ranking and from the quota. |
 
-More detail in [video 05](https://superpicky.app/videos#05) and on the [website](https://superpicky.app/#rating).
+More detail on the [website](https://superpicky.app/#rating).
 
 ### Where the results go
 
 - **Metadata**: star rating, Pick flag and colour label, written to the RAW file or an XMP sidecar. Title = species, Description = rating reason, City = head sharpness, State = aesthetics score.
 - **Folders**: 3★ → `<Species>/3star_excellent`, 2★ → `<Species>/2star_good`, 1★ → `Other_Birds/1star_average`, no bird / rejects → `Other_Birds/0star_reject`. **Reset** puts everything back.
-- **Working data (`.superpicky` folder)**: each processed folder gets a hidden `.superpicky` folder holding `report.db` (scores, ratings, species and bursts, so the results browser can reopen the folder without re-analysing) and `cache` (previews and bird crops, most of the size). Your photos are never stored there. Deleting it doesn't lose your ratings or species names, which are already in the metadata, but the folder would need to be analysed again before you can browse it. To free up space and keep the results, use **Settings → Advanced → Storage → Clear All Preview Caches**, which removes only `cache`.
+- **Working data (`.superpicky` folder)**: each processed folder gets a hidden `.superpicky` folder holding `report.db` (scores, ratings, species and bursts, so the results browser can reopen the folder without re-analysing) and `cache` (previews and bird crops, most of the size). Your photos are never stored there. Deleting it doesn't lose your ratings or species names, which are already in the metadata, but the folder would need to be analysed again before you can browse it.
 
 ---
 
 ## Run from source
+
+The culling engine is Python (repository root); the app is Rust + Tauri + React ([`app/`](app/)).
 
 ```bash
 git clone https://github.com/jamesphotography/SuperPicky.git
 cd SuperPicky
 python3 -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements_engine_lock.txt
 python scripts/download_models.py
-python main.py
+python superpicky_cli.py --help
 ```
 
-For command-line usage in this checkout, see the [CLI workflow](SKILL.md). For the website guide, see the [official CLI reference](https://superpicky.app/cli-reference).
-
-### Species naming standards (AviList)
-
-SuperPicky supports several English naming standards via the **AviList v2025** mapping. Choose one in **Settings → Common → Bird Name Display Format**:
-
-| Format | Source |
-|--------|--------|
-| Default | Original species-database names |
-| AviList v2025 | AviList unified English names |
-| Clements / eBird v2024 | Cornell / eBird taxonomy |
-| BirdLife v9 | BirdLife International |
-| Scientific name only | Binomial nomenclature |
-
-The mapping is built offline from `scripts_dev/AviList-v2025-11Jun-extended.xlsx`. When a new AviList version is released (usually once a year), replace the xlsx file in `scripts_dev/` and re-run:
+To run the app itself you need Rust, Node 24 and pnpm. In a debug build it uses the engine from your checkout:
 
 ```bash
-pip install openpyxl  # first time only
-python scripts_dev/build_avilist_mapping.py
+brew install jpeg-turbo          # macOS
+cd app
+pnpm install
+SUPERPICKY_ENGINE="$PWD/../.venv/bin/python3" SUPERPICKY_ENGINE_ARGS="$PWD/../engine_main.py" pnpm tauri dev
 ```
 
-Review unmatched species in the report and add manual overrides to `scripts_dev/avilist_manual_overrides.json` if needed.
+For command-line usage, see the [CLI workflow](SKILL.md).
 
 ---
 
