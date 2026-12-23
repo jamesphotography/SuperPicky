@@ -68,8 +68,8 @@ Edition 2024: `gen` is a reserved keyword — use `generation`.
   One exception: panorama stitching may **create** a new `<stem>-Pano.dng|tif` next to the
   reference frame (`-2`, `-3`… on collision); it never modifies or overwrites an existing file.
 - Never decode RAW sensor data when an embedded JPEG is big enough (design §4).
-- 网格保头裁剪（实验室 `labGridBirdCrop`）：`load_superpicky` 把每张的 `BirdHint` 交给 `Thumbs`，网格用 `thumb://…-bird-<token>` 取图；构图规则只在 `stats/bbox.rs` 的 `head_frame`（整只鸟必须完整），不用美学分。改规则要把 `BirdHint::token` 的版本号加一，否则磁盘缓存里还是旧图。头部位置来自引擎的 `report.db.bird_head`，旧结果没有时以鸟居中。
-  快速导出的「按鸟裁剪」用同一矩形（`quick_export_bird_crops` → `Thumbs::bird_crop`），默认跟随网格开关，手动裁剪优先（`src/export/birdCrop.ts`）。
+- 网格保头裁剪（常规设置 `gridBirdCrop`，默认开启）：`load_superpicky` 把每张的 `BirdHint` 交给 `Thumbs`，网格用 `thumb://…-bird-<token>` 取图；构图规则只在 `stats/bbox.rs` 的 `head_frame`（整只鸟必须完整），不用美学分。改规则要把 `BirdHint::token` 的版本号加一，否则磁盘缓存里还是旧图。头部位置来自引擎的 `report.db.bird_head`，旧结果没有时以鸟居中。
+  快速导出的「按鸟裁剪」用同一矩形（`quick_export_bird_crops` → `Thumbs::bird_crop`），默认关闭、不跟随网格开关（网格只是显示，导出会改变成品），手动裁剪优先（`src/export/birdCrop.ts`）。
   Grid bird crops and Quick Export's bird crop: one rule, `head_frame`; hand-made crops win; bump the version in `BirdHint::token` when it changes. No aesthetic scoring.
 - 色彩：Adobe RGB 的内嵌 JPEG 没有 ICC，只在 `RawFile::read` 一处补上（判断在 `PreviewInfo::is_adobe_rgb`）；缩小图沿用 ICC，导出由 `decode_preview_oriented` 转 sRGB。新的出图路径必须经过这两处，不要另写解码。出图结果变了就改 `thumbs.rs` 的 `RENDER_VERSION`，否则磁盘缓存还是旧图。
   Colour: the missing Adobe RGB profile is added in one place, `RawFile::read`; exports become sRGB in `decode_preview_oriented`. Bump `RENDER_VERSION` when rendering changes.

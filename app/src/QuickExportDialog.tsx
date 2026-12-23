@@ -109,8 +109,6 @@ export interface QuickExportDialogProps {
   indices: number[];
   entries: Entry[];
   spRecords: (SuperPickyRecord | null)[] | null;
-  /** The grid shows bird crops: start with the same crops here. */
-  birdCropDefault: boolean;
   onClose: () => void;
 }
 
@@ -120,7 +118,6 @@ export function QuickExportDialog({
   indices,
   entries,
   spRecords,
-  birdCropDefault,
   onClose,
 }: QuickExportDialogProps) {
   const { t } = useTranslation();
@@ -130,7 +127,9 @@ export function QuickExportDialog({
 
   const [previewPos, setPreviewPos] = useState(0);
   const [crops, setCrops] = useState<Record<number, CropSpec>>({});
-  const [birdCropOn, setBirdCropOn] = useState(birdCropDefault);
+  // 网格裁剪默认开启但只是显示；导出默认保留整张，由用户点「按鸟裁剪」。
+  // Grid crops are on by default but display only; exports start with the whole photo.
+  const [birdCropOn, setBirdCropOn] = useState(false);
   const [birdCrops, setBirdCrops] = useState<Crops | null>(null);
   const [cropOpen, setCropOpen] = useState(false);
   const [aspectId, setAspectId] = useState<AspectRatioId>("original");

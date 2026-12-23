@@ -187,7 +187,7 @@ interface Props {
 export function GridPanel(p: Props) {
   const { t } = useTranslation();
   const { folder, filter, onFilter } = p;
-  const { showToolbarLabels, labGridBirdCrop } = useSettings();
+  const { showToolbarLabels, gridBirdCrop } = useSettings();
   const completedFolders = useCompletedFolders();
   const normRoot = folder.root.replace(/[\\/]+$/, "") || (folder.root.includes("\\") ? "\\" : "/");
   const isCompleted = completedFolders.has(normRoot);
@@ -339,9 +339,9 @@ export function GridPanel(p: Props) {
               icon: <Crop size={ICON.sm} />,
               label: t("grid.birdCropShort"),
               title: t("grid.birdCrop"),
-              active: labGridBirdCrop,
+              active: gridBirdCrop,
               activeCls: "bg-select/20 text-select hover:bg-select/30",
-              onClick: () => updateSettings({ labGridBirdCrop: !labGridBirdCrop }),
+              onClick: () => updateSettings({ gridBirdCrop: !gridBirdCrop }),
             })}
           {p.burstControl && <BurstStackButton {...p.burstControl} showLabel={showToolbarLabels} />}
           {p.onRunSuperPicky &&
@@ -701,7 +701,7 @@ export function GridPanel(p: Props) {
           onColumns={p.onColumns}
           marksVersion={p.marksVersion}
           spRecords={p.sp?.records ?? null}
-          birdCrop={labGridBirdCrop}
+          birdCrop={gridBirdCrop}
           aestheticsRecords={p.aesthetics?.records ?? null}
           stackTiles={p.stackTiles}
           onToggleStack={p.onToggleStack}

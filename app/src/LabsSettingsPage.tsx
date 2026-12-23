@@ -46,16 +46,6 @@ export function LabsSettingsPage({
       <p className="m-0 text-xs text-text-tertiary">{t("settings.labsIntro")}</p>
 
       <div className="flex flex-col gap-3 rounded-md border border-border-color bg-bg-primary/40 p-3">
-        <div className="flex flex-col gap-1 border-b border-border-color pb-3">
-          <Switch
-            checked={settings.labGridBirdCrop}
-            onChange={(v) => updateSettings({ labGridBirdCrop: v })}
-            label={t("settings.labGridBirdCrop")}
-          />
-          <span className="pl-9 text-xs text-text-tertiary">{t("settings.labGridBirdCropDesc")}</span>
-          <span className="pl-9 text-xs text-warning">{t("settings.labGridBirdCropSpeed")}</span>
-        </div>
-
         <div className="flex flex-col gap-1">
           <Switch
             checked={settings.labReportExport}

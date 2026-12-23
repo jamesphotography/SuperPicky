@@ -48,6 +48,29 @@ describe("loadSettings", () => {
     expect("superpickyPrefixArgs" in loaded).toBe(false);
   });
 
+  it("turns grid bird crops on, also when RC1 saved its Labs switch as off", () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => JSON.stringify({ labGridBirdCrop: false }),
+      setItem: () => {},
+    });
+    const loaded = loadSettings();
+    expect(loaded.gridBirdCrop).toBe(true);
+    expect("labGridBirdCrop" in loaded).toBe(false);
+  });
+
+  it("keeps grid bird crops off once the user turned them off", () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => JSON.stringify({ gridBirdCrop: false }),
+      setItem: () => {},
+    });
+    expect(loadSettings().gridBirdCrop).toBe(false);
+  });
+
+  it("starts in the culling view by default", () => {
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+    expect(loadSettings().startupMode).toBe("cull");
+  });
+
   it("defaults labReportExport and labEbirdExport to false when missing from stored settings", () => {
     vi.stubGlobal("localStorage", {
       getItem: () => JSON.stringify({ theme: "dark", showHidden: true }),

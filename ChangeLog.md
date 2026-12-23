@@ -4,6 +4,7 @@
 
 - **A new, much faster photo browser**: SuperPicky 5.0 replaces the old window. Folders of thousands of RAW files open straight away from the camera's own previews; grid, single view and side-by-side compare; stars, pick / reject and colour labels are saved to XMP so Lightroom reads them
 - **Tuned to each drive**: SuperPicky measures how fast each drive reads. On slower drives such as hard disks and NAS, thumbnails you have seen are cached on your computer, so opening the folder again is much faster. Photos on very slow drives are copied to a local workspace before they open in your editor
+- **Smart bird crops**: in culled folders, grid thumbnails zoom in on the bird, always keeping the head and whole body. On by default and display only, photos are not changed; switch it with the toolbar button or Z. Quick Export can use the same crops
 - **True colours**: photos shot in Adobe RGB, RAW previews included, are shown in their real colours; Quick Export converts them to sRGB so they look right everywhere
 - **More picture formats**: TIFF, PNG and WebP files are shown next to your RAW files, and HEIC / HIF on Mac. An edited picture with the same name as a RAW stays separate, with its own stars
 - **Viewing**: hold the mouse button for a magnifier; slideshow (S); with dual monitors, show the current photo on the other one (D); photos added to the open folder appear by themselves; optionally go to the next photo after each star
@@ -16,7 +17,7 @@
 - **Not a bird**: when a photo was taken for a bird by mistake, mark it in the Change species window; its species is cleared and it moves to the low-rating folder. Culled folders can also be sorted by stars
 - **Batch rename**: templates with date, species, camera and sequence number, a live preview and undo. Ratings, species and bursts follow the new names
 - **More tools**: card import with two backup copies and a read-back check; send to your editor (Mac and Windows); quick export; on Mac, import to Apple Photos. Video thumbnails and hover previews are Mac only for now
-- **Labs** (**Settings → Labs**, all off by default): grid thumbnails cropped to the bird in culled folders, always keeping the head (display only; toolbar button or Z), and Quick Export starts with the same crops; HTML report; eBird checklist (CSV, saved only on your computer); video analysis; bird statistics with your life list by year and region
+- **Labs** (**Settings → Labs**, all off by default): HTML report; eBird checklist (CSV, saved only on your computer); video analysis; bird statistics with your life list by year and region
 - **The new AI engine from 4.7**: all models run on ONNX Runtime instead of PyTorch, with the same ratings and species. Windows uses almost any graphics card through DirectML; Mac uses the Apple GPU through CoreML (the first cull after installing takes about 30–40 seconds longer while macOS prepares the models). The engine now stays loaded, so the next cull or Bird ID starts without waiting
 - **Lightroom Classic plug-in**: works as in 4.x — identify birds from inside Lightroom while SuperPicky is open. A plug-in you already have keeps working; install it from the Mac installer or, on both systems, from Settings
 - **The log is still there**: open a folder you culled before, with 5.0 or 4.x, and the console shows its processing log again
@@ -37,6 +38,7 @@ Thanks to @al-caughey for testing and suggestions.
 
 - **全新的看图浏览器，快得多**：SuperPicky 5.0 取代了原来的窗口。几千张 RAW 的文件夹直接用相机内嵌预览打开，不用等；网格、单张、并排对比；星级、留用 / 排除、色标写进 XMP，Lightroom 能直接读到
 - **针对不同硬盘自动优化**：自动测出每个硬盘的读取速度。机械盘、NAS 等慢盘会把看过的缩略图缓存在本机，再次打开快得多；特别慢的盘上的照片发送到修图软件时，会先复制到本机工作区再打开
+- **缩略图智能裁剪**：选过鸟的文件夹里，网格缩略图自动放大到鸟，保证鸟头和整只鸟完整。默认开启，只影响显示，不改照片；工具栏按钮或 Z 键切换。快速导出也可以用同样的裁剪
 - **颜色准确**：用 Adobe RGB 拍的照片（包括 RAW 预览）按真实颜色显示；快速导出会转成 sRGB，发到哪里颜色都正常
 - **支持更多图片格式**：TIFF、PNG、WebP 和 RAW 一起显示，Mac 上还支持 HEIC / HIF。修好的图即使和 RAW 同名也单独显示，星级互不影响
 - **看图更方便**：按住鼠标出现放大镜；幻灯片放映（S）；双显示器时，可在另一台显示器上全屏显示当前照片（D）；文件夹里新增的照片会自动出现；可以设置打星后自动跳到下一张
@@ -49,7 +51,7 @@ Thanks to @al-caughey for testing and suggestions.
 - **这不是鸟**：照片被误认成鸟时，在「更改鸟种」窗口里标一下，鸟名会清掉，照片移到低星文件夹。选过片的文件夹还可以按星级排序
 - **批量重命名**：模板支持日期、鸟种、机身、序号等，实时预览，可以撤销。星级、鸟种和连拍分组会跟着新文件名走
 - **更多工具**：存储卡导入（同时备份两份并回读校验）、发送到修图软件（Mac 和 Windows）、快速导出；Mac 上还能导入到 Apple Photos。视频封面和悬停预览目前仅限 Mac
-- **实验室**（「设置 → 实验室」，默认全部关闭）：选过鸟的文件夹里，网格缩略图按鸟裁剪显示，保证鸟头完整（只影响显示，不改照片；工具栏按钮或 Z 键切换），快速导出默认也用同样的裁剪；HTML 报告、eBird 清单（CSV，只保存在本机）、视频分析、鸟类统计（按年份和地区的生涯鸟种）
+- **实验室**（「设置 → 实验室」，默认全部关闭）：HTML 报告、eBird 清单（CSV，只保存在本机）、视频分析、鸟类统计（按年份和地区的生涯鸟种）
 - **沿用 4.7 的新 AI 引擎**：所有模型改用 ONNX Runtime，不再使用 PyTorch，评星和识鸟结果不变。Windows 通过 DirectML 几乎任何显卡都能加速；Mac 通过 CoreML 使用苹果 GPU（安装后第一次选片会多花约 30–40 秒，系统在为这台 Mac 准备模型）。引擎加载后会一直待命，下一次选片或识鸟不用再等
 - **Lightroom Classic 插件**：和 4.x 一样，SuperPicky 开着时可以在 Lightroom 里直接识鸟。已经装过的插件不用重装；没装过的，Mac 安装时会询问，两个系统也都可以在设置里安装
 - **处理日志还能找回**：重新打开选过片的文件夹（5.0 或 4.x 选的都行），控制台会显示当时的处理日志

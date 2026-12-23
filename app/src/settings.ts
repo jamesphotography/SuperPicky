@@ -79,8 +79,8 @@ export interface Settings {
   labPanorama: boolean;
   /** Q-ReAlign aesthetics scoring (hidden, default off). Ask `aestheticsOn()`, not this field. */
   labAesthetics: boolean;
-  /** Grid thumbnails of culled photos cropped around the bird, head kept (Labs, default off). */
-  labGridBirdCrop: boolean;
+  /** Grid thumbnails of culled photos cropped around the bird, head kept (default on). */
+  gridBirdCrop: boolean;
   /** Single view: go to the next photo after a star, flag or colour key. */
   autoAdvance: boolean;
   /** Reload the open folder when other programs add or delete photos. */
@@ -126,7 +126,7 @@ const DEFAULTS: Settings = {
   advancedUnlocked: false,
   labPanorama: false,
   labAesthetics: false,
-  labGridBirdCrop: false,
+  gridBirdCrop: true,
   autoAdvance: false,
   autoRefresh: true,
   slideshowSeconds: 4,
@@ -140,10 +140,14 @@ export function loadSettings(): Settings {
     const {
       superpickyProgram: _legacyProg,
       superpickyPrefixArgs: _legacyArgs,
+      // 5.0 RC1 实验室开关：未动过也会存成 false，不能沿用。
+      // RC1's Labs switch: saved as false even if never touched, so it is not carried over.
+      labGridBirdCrop: _legacyCrop,
       ...rest
     } = parsed && typeof parsed === "object" ? parsed : {};
     void _legacyProg;
     void _legacyArgs;
+    void _legacyCrop;
     return { ...DEFAULTS, ...rest };
   } catch {
     return DEFAULTS;

@@ -2411,7 +2411,7 @@ export default function App() {
     birdCrop: () => {
       if (home || !hasBirdCrops(sp)) return;
       if (view !== "grid") setView("grid");
-      updateSettings({ labGridBirdCrop: !settings.labGridBirdCrop });
+      updateSettings({ gridBirdCrop: !settings.gridBirdCrop });
     },
     burstStack: () => {
       if (!folder || home) return;
@@ -2960,7 +2960,7 @@ export default function App() {
       // Z zooms in single view; in the grid it zooms the thumbnails to the bird.
       if (key === "z" && view === "grid" && hasBirdCrops(sp)) {
         e.preventDefault();
-        if (!e.repeat) updateSettings({ labGridBirdCrop: !getSettings().labGridBirdCrop });
+        if (!e.repeat) updateSettings({ gridBirdCrop: !getSettings().gridBirdCrop });
         return;
       }
       if (key === "a" && view !== "grid") {
@@ -4214,7 +4214,6 @@ export default function App() {
           indices={exportDialog.indices}
           entries={folder.entries}
           spRecords={sp?.records ?? null}
-          birdCropDefault={settings.labGridBirdCrop}
           onClose={() => setExportDialog(null)}
         />
       )}
@@ -4470,6 +4469,15 @@ export default function App() {
                 onChange={(showNavigator) => updateSettings({ showNavigator })}
                 label={t("settings.showNavigator")}
               />
+              <div className="flex flex-col gap-1">
+                <Switch
+                  checked={settings.gridBirdCrop}
+                  onChange={(gridBirdCrop) => updateSettings({ gridBirdCrop })}
+                  label={t("settings.gridBirdCrop")}
+                />
+                <span className="pl-9 text-xs text-text-tertiary">{t("settings.gridBirdCropDesc")}</span>
+                <span className="pl-9 text-xs text-text-tertiary">{t("settings.gridBirdCropSpeed")}</span>
+              </div>
               <Switch
                 checked={settings.autoAdvance}
                 onChange={(autoAdvance) => updateSettings({ autoAdvance })}
