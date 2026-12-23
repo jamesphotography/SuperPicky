@@ -3,6 +3,7 @@
 **What's new since 4.6.5 — a new app:**
 
 - **A new, much faster photo browser**: SuperPicky 5.0 replaces the old window. Folders of thousands of RAW files open straight away from the camera's own previews; grid, single view and side-by-side compare; stars, pick / reject and colour labels are saved to XMP so Lightroom reads them
+- **Tuned to each drive**: SuperPicky measures how fast each drive reads. On slower drives such as hard disks and NAS, thumbnails you have seen are cached on your computer, so opening the folder again is much faster. Photos on very slow drives are copied to a local workspace before they open in your editor
 - **True colours**: photos shot in Adobe RGB, RAW previews included, are shown in their real colours; Quick Export converts them to sRGB so they look right everywhere
 - **More picture formats**: TIFF, PNG and WebP files are shown next to your RAW files, and HEIC / HIF on Mac. An edited picture with the same name as a RAW stays separate, with its own stars
 - **Viewing**: hold the mouse button for a magnifier; slideshow (S); with dual monitors, show the current photo on the other one (D); photos added to the open folder appear by themselves; optionally go to the next photo after each star
@@ -35,6 +36,7 @@ Thanks to @al-caughey for testing and suggestions.
 **相比 4.6.5：全新的应用**
 
 - **全新的看图浏览器，快得多**：SuperPicky 5.0 取代了原来的窗口。几千张 RAW 的文件夹直接用相机内嵌预览打开，不用等；网格、单张、并排对比；星级、留用 / 排除、色标写进 XMP，Lightroom 能直接读到
+- **针对不同硬盘自动优化**：自动测出每个硬盘的读取速度。机械盘、NAS 等慢盘会把看过的缩略图缓存在本机，再次打开快得多；特别慢的盘上的照片发送到修图软件时，会先复制到本机工作区再打开
 - **颜色准确**：用 Adobe RGB 拍的照片（包括 RAW 预览）按真实颜色显示；快速导出会转成 sRGB，发到哪里颜色都正常
 - **支持更多图片格式**：TIFF、PNG、WebP 和 RAW 一起显示，Mac 上还支持 HEIC / HIF。修好的图即使和 RAW 同名也单独显示，星级互不影响
 - **看图更方便**：按住鼠标出现放大镜；幻灯片放映（S）；双显示器时，可在另一台显示器上全屏显示当前照片（D）；文件夹里新增的照片会自动出现；可以设置打星后自动跳到下一张
