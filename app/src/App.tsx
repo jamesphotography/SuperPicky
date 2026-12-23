@@ -1937,7 +1937,9 @@ export default function App() {
       );
       const cur = folderRef.current;
       if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
-        void load(cur.root, recursiveRef.current, { refresh: true, keepHome: true });
+        // 星级已清空，看结果时自动加的星级筛选也要清掉，否则照片页会一张都不显示。
+        // The stars are gone: drop the star filter the results view set, or no photo would show.
+        void load(cur.root, recursiveRef.current, { refresh: true, keepHome: true, applySpDefaults: true });
       }
     },
     [load, t],
