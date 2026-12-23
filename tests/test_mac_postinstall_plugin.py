@@ -20,13 +20,14 @@ PLUGIN = "SuperBirdIDPlugin.lrplugin"
 pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="macOS installer script")
 
 
-def _run(tmp_path: Path, answer: str) -> Path:
+def _run(tmp_path: Path, answer: str, owner: str = "501") -> Path:
     """
     跑一次安装脚本 / Run the script once.
 
     参数 / Parameters:
         tmp_path (Path): 临时目录，home/ 是假的用户目录 / Temp dir; home/ is the fake home.
         answer (str): 询问窗口的回答 / Answer given in the dialog.
+        owner (str): Lightroom 程序包里插件目录的所有者 / Owner uid of the in-app plug-in folder.
 
     返回 / Returns:
         Path: 假目录里的 Lightroom 文件夹 / The fake Lightroom folder.
@@ -36,7 +37,7 @@ def _run(tmp_path: Path, answer: str) -> Path:
     shutil.copytree(REPO_ROOT / PLUGIN, resources / PLUGIN, dirs_exist_ok=True)
     bin_dir.mkdir(exist_ok=True)
     stubs = {
-        "stat": "echo tester",
+        "stat": f'[ "$2" = %u ] && echo {owner} || echo tester',
         "id": "echo 501",
         "sudo": f'echo "$2" >> "{tmp_path}/sudo"; shift 2; exec "$@"',
         "launchctl": 'shift 6; exec "$@"',  # asuser UID sudo -u USER -H cmd…
@@ -86,25 +87,41 @@ def test_existing_plugin_is_updated_without_asking(tmp_path: Path) -> None:
     assert sorted(p.name for p in target.iterdir()) == sorted(p.name for p in (REPO_ROOT / PLUGIN).iterdir())
 
 
-def test_copy_inside_lightroom_app_is_updated(tmp_path: Path) -> None:
-    """4.x 装进 Lightroom 程序包的那份也更新，且不再询问 / 4.x's copy inside the Lightroom app is updated too."""
+def _in_app_copy(tmp_path: Path) -> Path:
+    """造一份 4.x 装进 Lightroom 程序包的旧插件 / Make an old copy inside the Lightroom app."""
+    inside = tmp_path / "vol/Applications/Adobe Lightroom Classic/Adobe Lightroom Classic.app/Contents/PlugIns" / PLUGIN
+    inside.mkdir(parents=True)
+    (inside / "Info.lua").write_text("LrToolkitIdentifier = 'com.superpicky.birdid.lightroom'", encoding="utf-8")
+    (inside / "TranslatedStrings_zh_CN.txt").write_text("old", encoding="utf-8")
+    for path in (inside, *inside.iterdir()):
+        path.chmod(0o755)
+    return inside
+
+
+@pytest.mark.parametrize("owner", ["501", "0"])
+def test_copy_inside_lightroom_app_is_updated(tmp_path: Path, owner: str) -> None:
+    """4.x 装进 Lightroom 程序包的那份以目录所有者身份更新，不再询问 / Updated as its owner, no question."""
     (tmp_path / "home/Library/Application Support/Adobe/Lightroom").mkdir(parents=True)
-    plugins = tmp_path / "vol/Applications/Adobe Lightroom Classic/Adobe Lightroom Classic.app/Contents/PlugIns"
-    (plugins / PLUGIN).mkdir(parents=True)
-    (plugins / PLUGIN / "TranslatedStrings_zh_CN.txt").write_text("old", encoding="utf-8")
-    lightroom = _run(tmp_path, "no")
+    inside = _in_app_copy(tmp_path)
+    lightroom = _run(tmp_path, "no", owner)
     assert not (tmp_path / "asked").exists() and not (lightroom / "Modules").exists()
-    assert sorted(p.name for p in (plugins / PLUGIN).iterdir()) == sorted(
-        p.name for p in (REPO_ROOT / PLUGIN).iterdir())
-    assert set((tmp_path / "sudo").read_text(encoding="utf-8").split()) == {"#tester"}  # 目录所有者 / the owner
+    assert sorted(p.name for p in inside.iterdir()) == sorted(p.name for p in (REPO_ROOT / PLUGIN).iterdir())
+    assert set((tmp_path / "sudo").read_text(encoding="utf-8").split()) == {f"#{owner}"}
 
 
-def test_copy_inside_lightroom_app_with_symlinks_is_left_alone(tmp_path: Path) -> None:
-    """目录里有符号链接就不写，免得写到别处 / A folder holding symlinks is never written through."""
+@pytest.mark.parametrize("case", ["symlink", "not ours", "root but writable"])
+def test_unsafe_copy_inside_lightroom_app_is_left_alone(tmp_path: Path, case: str) -> None:
+    """有符号链接、不是我们的插件、属于 root 却别人可写：都不碰 / Unsafe folders are never written."""
+    inside = _in_app_copy(tmp_path)
     victim = tmp_path / "victim"
     victim.write_text("keep", encoding="utf-8")
-    inside = (tmp_path / "vol/Applications/Adobe Lightroom Classic/Adobe Lightroom Classic.app/Contents/PlugIns" / PLUGIN)
-    inside.mkdir(parents=True)
-    (inside / "Info.lua").symlink_to(victim)
-    _run(tmp_path, "no")
-    assert victim.read_text(encoding="utf-8") == "keep" and len(list(inside.iterdir())) == 1
+    if case == "symlink":
+        (inside / "PluginInit.lua").symlink_to(victim)
+    elif case == "not ours":
+        (inside / "Info.lua").write_text("other", encoding="utf-8")
+    else:
+        inside.chmod(0o775)
+    before = sorted(p.name for p in inside.iterdir())
+    _run(tmp_path, "no", "0" if case == "root but writable" else "501")
+    assert not (tmp_path / "sudo").exists()
+    assert sorted(p.name for p in inside.iterdir()) == before and victim.read_text(encoding="utf-8") == "keep"

@@ -66,18 +66,31 @@ copy_plugin() {
     "$@" cp -R "$RESOURCES/$PLUGIN/." "$to/"
 }
 
+# 在子 shell 里调用。/Applications 是管理员组可写的，路径随时可能被换掉，所以先进入目录把它固定住，
+# 之后只用相对路径：确认是我们的插件、没有符号链接，并只用目录所有者的权限写；属于 root 的目录
+# 还必须别人都改不了，检查过的内容才不会再变。
+# Call in a subshell. /Applications is writable by the admin group, so the path can be swapped at
+# any time: enter the folder first to pin it, then use relative paths only. It must be our plug-in
+# and hold no symlinks, and is written with its owner's rights; a root-owned folder must also be
+# writable by nobody else, so what was checked cannot change afterwards.
+update_in_app() {
+    local owner
+    cd -P "$1" || return 1
+    owner="$(stat -f %u .)" || return 1
+    if [ "$owner" = 0 ]; then
+        [ -z "$(find . -perm +022 -print -quit)" ] || return 1
+    fi
+    [ -z "$(find . -type l -print -quit)" ] || return 1
+    grep -Eq "com\.(superpicky\.birdid|superbirdid)\.lightroom" Info.lua || return 1
+    copy_plugin . sudo -u "#$owner"
+}
+
 install_plugin() {
-    local home lightroom target presets inside owner in_app=""
+    local home lightroom target presets inside in_app=""
     [ -d "$RESOURCES/$PLUGIN" ] || return 0
     # 4.x 可以把插件装进 Lightroom 程序包，那份也要更新 / 4.x could install into the Lightroom app itself.
     for inside in "${RESOURCES%/SuperPicky.app/*}"/Adobe\ Lightroom*/Adobe\ Lightroom*.app/Contents/PlugIns/"$PLUGIN"; do
-        [ -d "$inside" ] && [ ! -L "$inside" ] || continue
-        # 普通用户可能改得了这个目录：有符号链接就跳过，并只用目录所有者的权限写，不用 root。
-        # A non-root user may control this folder: skip it if it holds symlinks, and write with
-        # its owner's rights rather than as root.
-        [ -z "$(find "$inside" -type l -print -quit)" ] || continue
-        owner="$(stat -f %u "$inside")" || continue
-        copy_plugin "$inside" sudo -u "#$owner" && in_app=1
+        [ -d "$inside" ] && (update_in_app "$inside") && in_app=1
     done
     home="$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | sed 's/^NFSHomeDirectory: //')"
     lightroom="$home/Library/Application Support/Adobe/Lightroom"
