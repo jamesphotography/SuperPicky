@@ -31,7 +31,7 @@ import {
   type ScanResult,
 } from "./api";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
-import { formatBytes, updateIngestPrefs, useIngestPrefs, useIngestProgress } from "./ingest";
+import { formatBytes, ingestOutcome, updateIngestPrefs, useIngestPrefs, useIngestProgress } from "./ingest";
 import { IngestPreviewGrid } from "./IngestPreviewGrid";
 import {
   activeDaysForSelection,
@@ -705,33 +705,6 @@ export function IngestDialog({
 
         {report && (
           <div className="flex flex-col gap-2 rounded-md border border-border-color bg-bg-secondary p-3 text-xs">
-            {report.verifiedSafeToFormat ? (
-              <div className="flex items-center gap-2 font-medium text-success">
-                <ShieldCheck size={ICON.md} className="shrink-0" />
-                <span>{t("ingest.safeToFormat")}</span>
-              </div>
-            ) : report.cancelled ? (
-              <div className="flex items-center gap-2 font-medium text-warning">
-                <AlertTriangle size={ICON.md} className="shrink-0" />
-                <span>{t("ingest.cancelled")}</span>
-              </div>
-            ) : report.failed.length > 0 ? (
-              <div className="flex items-center gap-2 font-medium text-reject">
-                <AlertTriangle size={ICON.md} className="shrink-0" />
-                <span>{t("ingest.completedWithErrors", { count: report.failed.length })}</span>
-              </div>
-            ) : report.unverifiedFiles > 0 ? (
-              <div className="flex items-center gap-2 font-medium text-warning">
-                <AlertTriangle size={ICON.md} className="shrink-0" />
-                <span>{t("ingest.unverifiedNotSafe", { count: report.unverifiedFiles })}</span>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 font-medium text-text-primary">
-                <CheckCircle2 size={ICON.md} className="shrink-0 text-success" />
-                <span>{t("ingest.completed")}</span>
-              </div>
-            )}
-
             <div className="text-text-secondary">
               {t("ingest.reportCounts", {
                 imported: report.imported,
@@ -786,8 +759,6 @@ export function IngestDialog({
                 </div>
               </ErrorBanner>
             )}
-
-            {ejectMsg && <div className="text-text-secondary">{ejectMsg}</div>}
           </div>
         )}
           </div>
@@ -801,6 +772,7 @@ export function IngestDialog({
             </Button>
           ) : report ? (
             <>
+              <IngestOutcomeNote report={report} ejectMsg={ejectMsg} />
               {report.failed.length > 0 && (
                 <Button variant="secondary" onClick={() => void start()}>
                   {t("ingest.retry")}
@@ -844,6 +816,39 @@ export function IngestDialog({
       </div>
       {managePresets && <PresetManager onClose={() => setManagePresets(false)} />}
     </DialogShell>
+  );
+}
+
+/**
+ * 导入结论（能不能格式化存储卡），固定显示在底部按钮左边，不随右栏滚动。
+ * Import outcome (is the card safe to format), pinned beside the footer buttons so it never scrolls away.
+ */
+function IngestOutcomeNote({ report, ejectMsg }: { report: IngestReport; ejectMsg: string | null }) {
+  const { t } = useTranslation();
+  const outcome = ingestOutcome(report);
+  const { Icon, tone, text } = {
+    safe: { Icon: ShieldCheck, tone: "text-success", text: t("ingest.safeToFormat") },
+    cancelled: { Icon: AlertTriangle, tone: "text-warning", text: t("ingest.cancelled") },
+    failed: {
+      Icon: AlertTriangle,
+      tone: "text-reject",
+      text: t("ingest.completedWithErrors", { count: report.failed.length }),
+    },
+    unverified: {
+      Icon: AlertTriangle,
+      tone: "text-warning",
+      text: t("ingest.unverifiedNotSafe", { count: report.unverifiedFiles }),
+    },
+    completed: { Icon: CheckCircle2, tone: "text-text-primary", text: t("ingest.completed") },
+  }[outcome];
+  return (
+    <div role="status" className="mr-auto min-w-0 text-xs">
+      <div className={clsx("flex items-center gap-2 font-medium", tone)}>
+        <Icon size={ICON.md} className="shrink-0" />
+        <span>{text}</span>
+      </div>
+      {ejectMsg && <div className="mt-1 break-words text-text-secondary">{ejectMsg}</div>}
+    </div>
   );
 }
 

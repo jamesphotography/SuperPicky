@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { getIngestPrefs, resetIngestPrefs, updateIngestPrefs } from "./ingest";
+import { getIngestPrefs, ingestOutcome, resetIngestPrefs, updateIngestPrefs } from "./ingest";
 
 describe("ingest prefs", () => {
   beforeEach(() => {
@@ -33,5 +33,20 @@ describe("ingest prefs", () => {
     expect(p.dateLayout).toBe("day");
     expect(p.verifyVideos).toBe(true);
     expect(p.includePairedJpeg).toBe(false);
+  });
+});
+
+describe("ingestOutcome", () => {
+  const base = { verifiedSafeToFormat: false, cancelled: false, failed: [] as [string, string][], unverifiedFiles: 0 };
+
+  it("says safe only when the backend verified everything", () => {
+    expect(ingestOutcome({ ...base, verifiedSafeToFormat: true })).toBe("safe");
+    expect(ingestOutcome(base)).toBe("completed");
+  });
+
+  it("reports the most important reason when the card is not safe to format", () => {
+    expect(ingestOutcome({ ...base, unverifiedFiles: 2 })).toBe("unverified");
+    expect(ingestOutcome({ ...base, unverifiedFiles: 2, failed: [["a.NEF", "io"]] })).toBe("failed");
+    expect(ingestOutcome({ ...base, cancelled: true, failed: [["a.NEF", "io"]] })).toBe("cancelled");
   });
 });

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { ingestCards, type CardInfo, type DateLayout, type IngestProgress } from "./api";
+import { ingestCards, type CardInfo, type DateLayout, type IngestProgress, type IngestReport } from "./api";
 
 export interface IngestPrefs {
   destRoot: string;
@@ -124,6 +124,22 @@ export function useCards(): { cards: CardInfo[]; refresh: () => void } {
   }, [refresh]);
 
   return { cards, refresh };
+}
+
+export type IngestOutcome = "safe" | "cancelled" | "failed" | "unverified" | "completed";
+
+/**
+ * 导入结论：只有后端确认全部校验通过才算「可以格式化」，其余按严重程度给出原因。
+ * Import outcome: "safe" only when the backend verified everything; otherwise the most important reason.
+ */
+export function ingestOutcome(
+  r: Pick<IngestReport, "verifiedSafeToFormat" | "cancelled" | "failed" | "unverifiedFiles">,
+): IngestOutcome {
+  if (r.verifiedSafeToFormat) return "safe";
+  if (r.cancelled) return "cancelled";
+  if (r.failed.length > 0) return "failed";
+  if (r.unverifiedFiles > 0) return "unverified";
+  return "completed";
 }
 
 export function formatBytes(bytes: number): string {
