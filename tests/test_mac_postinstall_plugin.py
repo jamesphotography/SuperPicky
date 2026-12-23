@@ -109,19 +109,23 @@ def test_copy_inside_lightroom_app_is_updated(tmp_path: Path, owner: str) -> Non
     assert set((tmp_path / "sudo").read_text(encoding="utf-8").split()) == {f"#{owner}"}
 
 
-@pytest.mark.parametrize("case", ["symlink", "not ours", "root but writable"])
+@pytest.mark.parametrize("case", ["symlink", "hard link", "not ours", "root but writable", "root but ACL"])
 def test_unsafe_copy_inside_lightroom_app_is_left_alone(tmp_path: Path, case: str) -> None:
-    """有符号链接、不是我们的插件、属于 root 却别人可写：都不碰 / Unsafe folders are never written."""
+    """有符号链接或硬链接、不是我们的插件、属于 root 却别人可写（含 ACL）：都不碰 / Unsafe folders are never written."""
     inside = _in_app_copy(tmp_path)
     victim = tmp_path / "victim"
     victim.write_text("keep", encoding="utf-8")
     if case == "symlink":
         (inside / "PluginInit.lua").symlink_to(victim)
+    elif case == "hard link":
+        os.link(victim, inside / "PluginInit.lua")
     elif case == "not ours":
         (inside / "Info.lua").write_text("other", encoding="utf-8")
+    elif case == "root but ACL":
+        subprocess.run(["/bin/chmod", "+a", "everyone allow add_file,delete_child", str(inside)], check=True)
     else:
         inside.chmod(0o775)
     before = sorted(p.name for p in inside.iterdir())
-    _run(tmp_path, "no", "0" if case == "root but writable" else "501")
+    _run(tmp_path, "no", "0" if case.startswith("root") else "501")
     assert not (tmp_path / "sudo").exists()
     assert sorted(p.name for p in inside.iterdir()) == before and victim.read_text(encoding="utf-8") == "keep"

@@ -67,20 +67,21 @@ copy_plugin() {
 }
 
 # 在子 shell 里调用。/Applications 是管理员组可写的，路径随时可能被换掉，所以先进入目录把它固定住，
-# 之后只用相对路径：确认是我们的插件、没有符号链接，并只用目录所有者的权限写；属于 root 的目录
+# 之后只用相对路径：确认是我们的插件、没有符号链接和硬链接，并只用目录所有者的权限写；属于 root 的目录
 # 还必须别人都改不了，检查过的内容才不会再变。
 # Call in a subshell. /Applications is writable by the admin group, so the path can be swapped at
 # any time: enter the folder first to pin it, then use relative paths only. It must be our plug-in
-# and hold no symlinks, and is written with its owner's rights; a root-owned folder must also be
+# and hold no symlinks or hard links, and is written with its owner's rights; a root-owned folder must also be
 # writable by nobody else, so what was checked cannot change afterwards.
 update_in_app() {
     local owner
     cd -P "$1" || return 1
     owner="$(stat -f %u .)" || return 1
     if [ "$owner" = 0 ]; then
-        [ -z "$(find . -perm +022 -print -quit)" ] || return 1
+        # 普通权限之外，ACL 也能让别人可写 / ACLs can grant write access beyond the mode bits
+        [ -z "$(find . \( -perm +022 -o -acl \) -print -quit)" ] || return 1
     fi
-    [ -z "$(find . -type l -print -quit)" ] || return 1
+    [ -z "$(find . \( -type l -o -type f -links +1 \) -print -quit)" ] || return 1
     grep -Eq "com\.(superpicky\.birdid|superbirdid)\.lightroom" Info.lua || return 1
     copy_plugin . sudo -u "#$owner"
 }
