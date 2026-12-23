@@ -1,6 +1,7 @@
 import { videoCopyKeys } from "./advancedFeatures";
 import { IS_MAC } from "./platform";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import clsx from "clsx";
 import {
@@ -41,7 +42,7 @@ interface TourStep {
   isFinal?: boolean;
 }
 
-const STEPS: readonly TourStep[] = [
+export const STEPS: readonly TourStep[] = [
   {
     id: "sidebar",
     target: "sidebar-folders",
@@ -92,6 +93,24 @@ const STEPS: readonly TourStep[] = [
     isFinal: true,
   },
 ];
+
+/**
+ * 一步引导的标题与正文；`{{mode}}` 可能出现在任意一处，两处都传模式名。
+ *
+ * 参数:
+ * step: 引导步骤；startupMode: 当前默认启动模式；t: 翻译函数
+ * 返回: 填好变量的标题与正文
+ *
+ * Title and body of one tour step. `{{mode}}` may be used in either, so both get the mode name.
+ */
+export function tourStepText(
+  step: Pick<TourStep, "titleKey" | "bodyKey">,
+  startupMode: StartupMode,
+  t: TFunction,
+): { title: string; body: string } {
+  const vars = { mode: t(startupMode === "browse" ? "workbench.modeBrowse" : "workbench.modeCull") };
+  return { title: t(step.titleKey, vars), body: t(step.bodyKey, vars) };
+}
 
 interface Rect {
   top: number;
@@ -206,6 +225,7 @@ export function OnboardingDialog({ startupMode, onSelectMode, onFinish, onOpenHe
   }));
 
   const step = STEPS[stepIdx];
+  const stepText = tourStepText(step, startupMode, t);
 
   const measure = useCallback(() => {
     setViewport({ w: window.innerWidth, h: window.innerHeight });
@@ -345,7 +365,7 @@ export function OnboardingDialog({ startupMode, onSelectMode, onFinish, onOpenHe
               <span className="text-2xs font-medium text-accent">
                 {t(step.badgeKey)} · {stepIdx + 1}/{STEPS.length}
               </span>
-              <h3 className="m-0 text-sm font-semibold text-text-primary">{t(step.titleKey)}</h3>
+              <h3 className="m-0 text-sm font-semibold text-text-primary">{stepText.title}</h3>
             </div>
           </div>
           <button
@@ -360,12 +380,7 @@ export function OnboardingDialog({ startupMode, onSelectMode, onFinish, onOpenHe
 
         {/* Body */}
         <p className="m-0 text-xs leading-relaxed text-text-secondary">
-          {step.isFinal
-            ? t(step.bodyKey, {
-                mode:
-                  startupMode === "browse" ? t("workbench.modeBrowse") : t("workbench.modeCull"),
-              })
-            : t(step.bodyKey)}
+          {stepText.body}
         </p>
 
         {step.bullets && (
