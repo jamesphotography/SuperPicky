@@ -316,7 +316,10 @@ export function StatsPage({ onOpenPhoto, onClose, onNewTab, blocked }: Props) {
         options={tabs}
       />
 
-      <div className="min-h-0 flex-1">
+      {/* 图鉴和新鸟种在自己里面滚动，要固定高度；其他页随内容变高，由整页滚动。
+          Life list and new species scroll inside a fixed height; the other tabs grow with
+          their content and the page scrolls, so nothing lands on top of them. */}
+      <div className={detail === null && (tab === "life" || tab === "new") ? "min-h-[24rem] flex-1" : "flex-[1_0_auto]"}>
         {detail !== null && (
           <SpeciesDetail
             key={detail}

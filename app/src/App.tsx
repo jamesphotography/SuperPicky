@@ -91,6 +91,7 @@ import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, resetMarks
 import { createRatingWriteback, type SpeciesName, type WritebackOutcome, type WritebackReport } from "./spWriteback";
 import { SpeciesEditDialog } from "./SpeciesEditDialog";
 import { Button, ErrorBanner, IconButton, Popover, SegmentedControl, Switch, ICON } from "./ui";
+import { attachToolbarFit } from "./ui/toolbarFit";
 import { Workspace } from "./Workspace";
 import { FolderPanel } from "./panels/FolderPanel";
 import {
@@ -3111,21 +3112,19 @@ export default function App() {
         IS_MAC ? <div data-tauri-drag-region className="shrink-0" style={{ height: 28 }} /> : null
       ) : (
       <header
+        ref={attachToolbarFit}
         data-tauri-drag-region
-        className={clsx("flex h-11 shrink-0 items-center gap-2 rounded-lg bg-bg-secondary px-2", IS_MAC && "pl-[78px]")}
+        className={clsx("group/bar flex h-11 shrink-0 items-center gap-2 rounded-lg bg-bg-secondary px-2", IS_MAC && "pl-[78px]")}
       >
-        <span data-tauri-drag-region className="flex items-center gap-2 px-1 select-none">
+        <span data-tauri-drag-region className="flex shrink-0 items-center gap-2 px-1 select-none">
           <img src={appIcon} alt={t("app.name")} className="h-6 w-6 shrink-0 rounded object-contain" />
-          <span data-tauri-drag-region className="text-md font-semibold text-text-primary">
+          <span data-tauri-drag-region className="text-md font-semibold whitespace-nowrap text-text-primary group-data-[fit~=3]/bar:hidden">
             {t("app.brandTitle")}
           </span>
-          {/* 看照片时右侧按钮多，窗口不够宽就先收起署名。The photo tools need the room first. */}
+          {/* 放不下时先收起署名，见 toolbarFit。The byline folds first, see toolbarFit. */}
           <span
             data-tauri-drag-region
-            className={clsx(
-              "hidden text-2xs whitespace-nowrap text-text-tertiary",
-              onHome ? "min-[62.5rem]:inline" : "min-[85rem]:inline",
-            )}
+            className="text-2xs whitespace-nowrap text-text-tertiary group-data-[fit~=1]/bar:hidden"
           >
             {t("app.byline")}
           </span>
@@ -3175,7 +3174,7 @@ export default function App() {
         )}
         {photoTools && (
           <SegmentedControl
-            className="ml-4 min-w-0"
+            className="ml-4 shrink-0 group-data-[fit~=2]/bar:[&_button>span]:hidden group-data-[fit~=3]/bar:ml-0"
             value={view}
             onChange={(v) => {
               if (v === "compare") return enterCompare();
@@ -3189,7 +3188,7 @@ export default function App() {
             ]}
           />
         )}
-        <div data-tauri-drag-region className="ml-auto flex items-center gap-1.5">
+        <div data-tauri-drag-region className="ml-auto flex shrink-0 items-center gap-1.5 group-data-[fit~=3]/bar:gap-0.5">
           {spRun && spRun.running && !((home || !folder) && homeMode === "cull") && (
             <button
               type="button"
@@ -3247,6 +3246,7 @@ export default function App() {
               )}
               <IconButton
                 icon={Compass}
+                className="group-data-[fit~=4]/bar:hidden"
                 label={t("settings.showNavigator")}
                 active={settings.showNavigator}
                 onClick={() => updateSettings({ showNavigator: !settings.showNavigator })}
@@ -3257,9 +3257,10 @@ export default function App() {
                 active={fullscreen}
                 onClick={() => (fullscreen ? exitFullscreen() : enterFullscreen(view, selected ?? items[0] ?? null))}
               />
-              <IconButton icon={Play} label={`${t("keys.slideshow")} (S)`} onClick={toggleSlideshow} />
+              <IconButton icon={Play} className="group-data-[fit~=4]/bar:hidden" label={`${t("keys.slideshow")} (S)`} onClick={toggleSlideshow} />
               <IconButton
                 icon={MonitorUp}
+                className="group-data-[fit~=4]/bar:hidden"
                 label={`${t("keys.secondScreen")} (D)`}
                 active={secondScreen}
                 onClick={toggleSecondScreen}
@@ -3270,11 +3271,13 @@ export default function App() {
             <>
               <IconButton
                 icon={RotateCcw}
+                className="group-data-[fit~=4]/bar:hidden"
                 label={`${t("rotate.ccw")} (${IS_MAC ? "⌘[" : "Ctrl+["})`}
                 onClick={() => void handleRotate(-1)}
               />
               <IconButton
                 icon={RotateCw}
+                className="group-data-[fit~=4]/bar:hidden"
                 label={`${t("rotate.cw")} (${IS_MAC ? "⌘]" : "Ctrl+]"})`}
                 onClick={() => void handleRotate(1)}
               />
@@ -3393,7 +3396,7 @@ export default function App() {
           {photoTools && recent.length > 0 && (
             <Popover
               trigger={(isOpen, toggle) => (
-                <IconButton icon={History} label={t("recent.title")} active={isOpen} onClick={toggle} />
+                <IconButton icon={History} className="group-data-[fit~=4]/bar:hidden" label={t("recent.title")} active={isOpen} onClick={toggle} />
               )}
             >
               {(close) => (

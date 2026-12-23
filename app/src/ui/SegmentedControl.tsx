@@ -43,7 +43,7 @@ export function SegmentedControl<T extends string>({ options, value, onChange, i
             role="radio"
             aria-checked={selected}
             aria-label={o.label}
-            title={iconOnly ? o.label : undefined}
+            title={o.icon ? o.label : undefined}
             disabled={o.disabled}
             onClick={() => onChange(o.id)}
             className={clsx(

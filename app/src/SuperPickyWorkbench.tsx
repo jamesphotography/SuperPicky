@@ -1027,6 +1027,10 @@ export function SuperPickyWorkbench({
           widthClass={DIALOG_WIDTH.confirm}
         >
           <div className="space-y-4 text-sm text-text-secondary">
+            <div className="min-w-0">
+              <p className="m-0 truncate text-md font-semibold text-text-primary">{baseName(resetConfirmDir)}</p>
+              <p className="m-0 text-xs break-all text-text-tertiary">{resetConfirmDir}</p>
+            </div>
             <p className="m-0 leading-relaxed">{t("spRun.confirmResetOnly")}</p>
             <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border-color bg-bg-primary/60 p-2.5">
               <input
