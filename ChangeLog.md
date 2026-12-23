@@ -19,7 +19,7 @@
 - **More tools**: card import that can write a second backup copy at the same time, with a read-back check that tells you when the card is safe to format; send to your editor (Mac and Windows); quick export; on Mac, import to Apple Photos. Video thumbnails and hover previews are Mac only for now
 - **Labs** (**Settings → Labs**, all off by default): HTML report; eBird checklist (CSV, saved only on your computer); video analysis; bird statistics with your life list by year and region
 - **The new AI engine from 4.7**: all models run on ONNX Runtime instead of PyTorch, with the same ratings and species. Windows uses almost any graphics card through DirectML; Mac uses the Apple GPU through CoreML (the first cull after installing takes about 30–40 seconds longer while macOS prepares the models). The engine now stays loaded, so the next cull or Bird ID starts without waiting
-- **Lightroom Classic plug-in**: works as in 4.x — identify birds from inside Lightroom while SuperPicky is open. A plug-in you already have keeps working; install it from the Mac installer or, on both systems, from Settings
+- **Lightroom Classic plug-in**: works as in 4.x — identify birds from inside Lightroom while SuperPicky is open. The menu item now also appears under File, and the plug-in's menus and messages follow Lightroom's language (Simplified and Traditional Chinese; before, they were always in English). An older plug-in keeps working; the Mac installer updates it, and on Windows you click Install in Settings to update. Install it from the Mac installer or, on both systems, from Settings
 - **The log is still there**: open a folder you culled before, with 5.0 or 4.x, and the console shows its processing log again
 - **A sound when a cull finishes**, now on Windows too; switch it off in the culling settings
 - **Anonymous usage statistics**, as in 4.6: app version, system, language and a random ID that changes daily, never photos or paths. Turn it off in **Settings → About**
@@ -53,7 +53,7 @@ Thanks to @al-caughey for testing and suggestions.
 - **更多工具**：存储卡导入（可同时多备份一份，并回读校验，核对无误才提示可以格式化）、发送到修图软件（Mac 和 Windows）、快速导出；Mac 上还能导入到 Apple Photos。视频封面和悬停预览目前仅限 Mac
 - **实验室**（「设置 → 实验室」，默认全部关闭）：HTML 报告、eBird 清单（CSV，只保存在本机）、视频分析、鸟类统计（按年份和地区的生涯鸟种）
 - **沿用 4.7 的新 AI 引擎**：所有模型改用 ONNX Runtime，不再使用 PyTorch，评星和识鸟结果不变。Windows 通过 DirectML 几乎任何显卡都能加速；Mac 通过 CoreML 使用苹果 GPU（安装后第一次选片会多花约 30–40 秒，系统在为这台 Mac 准备模型）。引擎加载后会一直待命，下一次选片或识鸟不用再等
-- **Lightroom Classic 插件**：和 4.x 一样，SuperPicky 开着时可以在 Lightroom 里直接识鸟。已经装过的插件不用重装；没装过的，Mac 安装时会询问，两个系统也都可以在设置里安装
+- **Lightroom Classic 插件**：和 4.x 一样，SuperPicky 开着时可以在 Lightroom 里直接识鸟。「文件」菜单里也加了入口；插件的菜单和提示跟随 Lightroom 的语言（简体、繁体中文；以前一直是英文）。旧插件可以继续用；Mac 安装时会自动更新，Windows 在设置里点「安装」即可更新。没装过的，Mac 安装时会询问，两个系统也都可以在设置里安装
 - **处理日志还能找回**：重新打开选过片的文件夹（5.0 或 4.x 选的都行），控制台会显示当时的处理日志
 - **选片完成提示音**：现在 Windows 也有，可在选片设置里关闭
 - **匿名使用统计**：与 4.6 相同，只含版本号、系统、语言和每日变更的随机编号，不含照片和路径，可在「设置 → 关于」关闭

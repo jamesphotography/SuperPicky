@@ -38,6 +38,7 @@ def _run(tmp_path: Path, answer: str) -> Path:
     stubs = {
         "stat": "echo tester",
         "id": "echo 501",
+        "sudo": f'echo "$2" >> "{tmp_path}/sudo"; shift 2; exec "$@"',
         "launchctl": 'shift 6; exec "$@"',  # asuser UID sudo -u USER -H cmd…
         "dscl": f'echo "NFSHomeDirectory: {home}"',
         "defaults": "printf '(\\n    \"zh-Hans-AU\",\\n)\\n'",
@@ -77,6 +78,33 @@ def test_existing_plugin_is_updated_without_asking(tmp_path: Path) -> None:
     target = tmp_path / "home/Library/Application Support/Adobe/Lightroom/Modules" / PLUGIN
     target.mkdir(parents=True)
     (target / "Info.lua").write_text("old", encoding="utf-8")
+    (target / "TranslatedStrings_zh_CN.txt").write_text("old", encoding="utf-8")
     _run(tmp_path, "no")
     assert not (tmp_path / "asked").exists()
     assert (target / "Info.lua").read_bytes() == (REPO_ROOT / PLUGIN / "Info.lua").read_bytes()
+    # 旧的 zh_CN 文件名不能留下 / The old zh_CN file name must not survive
+    assert sorted(p.name for p in target.iterdir()) == sorted(p.name for p in (REPO_ROOT / PLUGIN).iterdir())
+
+
+def test_copy_inside_lightroom_app_is_updated(tmp_path: Path) -> None:
+    """4.x 装进 Lightroom 程序包的那份也更新，且不再询问 / 4.x's copy inside the Lightroom app is updated too."""
+    (tmp_path / "home/Library/Application Support/Adobe/Lightroom").mkdir(parents=True)
+    plugins = tmp_path / "vol/Applications/Adobe Lightroom Classic/Adobe Lightroom Classic.app/Contents/PlugIns"
+    (plugins / PLUGIN).mkdir(parents=True)
+    (plugins / PLUGIN / "TranslatedStrings_zh_CN.txt").write_text("old", encoding="utf-8")
+    lightroom = _run(tmp_path, "no")
+    assert not (tmp_path / "asked").exists() and not (lightroom / "Modules").exists()
+    assert sorted(p.name for p in (plugins / PLUGIN).iterdir()) == sorted(
+        p.name for p in (REPO_ROOT / PLUGIN).iterdir())
+    assert set((tmp_path / "sudo").read_text(encoding="utf-8").split()) == {"#tester"}  # 目录所有者 / the owner
+
+
+def test_copy_inside_lightroom_app_with_symlinks_is_left_alone(tmp_path: Path) -> None:
+    """目录里有符号链接就不写，免得写到别处 / A folder holding symlinks is never written through."""
+    victim = tmp_path / "victim"
+    victim.write_text("keep", encoding="utf-8")
+    inside = (tmp_path / "vol/Applications/Adobe Lightroom Classic/Adobe Lightroom Classic.app/Contents/PlugIns" / PLUGIN)
+    inside.mkdir(parents=True)
+    (inside / "Info.lua").symlink_to(victim)
+    _run(tmp_path, "no")
+    assert victim.read_text(encoding="utf-8") == "keep" and len(list(inside.iterdir())) == 1

@@ -1,10 +1,11 @@
 #!/bin/bash
-# 安装后做两件事，都以当前登录用户的身份进行；任何失败都不影响安装：
+# 安装后做两件事，都以当前登录用户的身份进行（更新 Lightroom 程序包里的旧插件时用该目录所有者的身份）；任何失败都不影响安装：
 #   1. 有 Lightroom Classic 时安装插件（已装过的直接更新，没装过的先询问）；
 #   2. 运行一次引擎体检：引擎启动时会把随包模型复制到用户目录（core/model_paths.py），
 #      这样还没选过片，以后也能用不含模型的轻量更新包升级。
 #
-# After install, as the logged-in user; no failure here fails the install:
+# After install, as the logged-in user (an old plug-in copy inside the Lightroom app
+# is refreshed as that folder's owner); no failure here fails the install:
 #   1. With Lightroom Classic present, install the plug-in (update it silently when already
 #      there, otherwise ask first).
 #   2. Run the engine's health check once: on startup the engine copies the bundled models to
@@ -56,19 +57,40 @@ ask_plugin() {
         -e 'end run' "$title" "$text" "$yes" "$no" 2>/dev/null
 }
 
+# 先删旧的语言文件：Mac 不分大小写，直接覆盖会留下 Lightroom 认不出的旧名字 zh_CN。
+# Remove old language files first: on a case-insensitive disk, copying over them would keep
+# the old zh_CN name, which Lightroom does not recognise.
+copy_plugin() {
+    local to="$1"; shift
+    "$@" rm -f "$to"/TranslatedStrings_*.txt
+    "$@" cp -R "$RESOURCES/$PLUGIN/." "$to/"
+}
+
 install_plugin() {
-    local home lightroom target presets
+    local home lightroom target presets inside owner in_app=""
+    [ -d "$RESOURCES/$PLUGIN" ] || return 0
+    # 4.x 可以把插件装进 Lightroom 程序包，那份也要更新 / 4.x could install into the Lightroom app itself.
+    for inside in "${RESOURCES%/SuperPicky.app/*}"/Adobe\ Lightroom*/Adobe\ Lightroom*.app/Contents/PlugIns/"$PLUGIN"; do
+        [ -d "$inside" ] && [ ! -L "$inside" ] || continue
+        # 普通用户可能改得了这个目录：有符号链接就跳过，并只用目录所有者的权限写，不用 root。
+        # A non-root user may control this folder: skip it if it holds symlinks, and write with
+        # its owner's rights rather than as root.
+        [ -z "$(find "$inside" -type l -print -quit)" ] || continue
+        owner="$(stat -f %u "$inside")" || continue
+        copy_plugin "$inside" sudo -u "#$owner" && in_app=1
+    done
     home="$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | sed 's/^NFSHomeDirectory: //')"
     lightroom="$home/Library/Application Support/Adobe/Lightroom"
-    [ -n "$home" ] && [ -d "$lightroom" ] && [ -d "$RESOURCES/$PLUGIN" ] || return 0
+    [ -n "$home" ] && [ -d "$lightroom" ] || return 0
     target="$lightroom/Modules/$PLUGIN"
     [ -L "$target" ] && return 0
     if [ ! -d "$target" ]; then
+        [ -z "$in_app" ] || return 0
         [ "$(ask_plugin)" = "yes" ] || return 0
     fi
     presets="$lightroom/Export Presets/User Presets"
     as_user mkdir -p "$target" "$presets"
-    as_user cp -R "$RESOURCES/$PLUGIN/." "$target/"
+    copy_plugin "$target" as_user
     as_user cp "$RESOURCES/$PLUGIN/SuperPicky.lrtemplate" "$presets/"
 }
 

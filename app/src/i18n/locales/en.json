@@ -1949,7 +1949,7 @@
     "installed": "Installed",
     "notInstalled": "Not installed",
     "notFound": "Lightroom Classic was not found on this computer. You can still install the plug-in now for later.",
-    "desc": "Select photos in Lightroom, then choose Library → Plug-in Extras → SuperPicky - Identify Current Photo. The bird's name goes into the title. SuperPicky must be open.",
+    "desc": "Select photos in Lightroom, then choose Library (or File) → Plug-in Extras → SuperPicky - Identify Current Photo. The bird's name goes into the title. SuperPicky must be open.",
     "done": "Installed. Restart Lightroom; if the plug-in is off, enable it under File → Plug-in Manager.",
     "failed": "Could not install the plug-in: {{error}}"
   },

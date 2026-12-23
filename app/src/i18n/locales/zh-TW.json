@@ -1907,7 +1907,7 @@
     "installed": "已安裝",
     "notInstalled": "未安裝",
     "notFound": "這台電腦上沒有找到 Lightroom Classic。也可以先裝好外掛程式，以後再用。",
-    "desc": "在 Lightroom 裡選取照片，點「圖庫 → 增效模組額外資訊 → SuperPicky - 識別目前照片」，鳥名會寫入標題。使用時 SuperPicky 要開著。",
+    "desc": "在 Lightroom 裡選取照片，點「圖庫」或「檔案」選單裡的「增效模組額外資訊 → SuperPicky - 識別目前照片」，鳥名會寫入標題。使用時 SuperPicky 要開著。",
     "done": "已安裝。請重新啟動 Lightroom；如果外掛程式沒有啟用，到「檔案 → 增效模組管理員」裡啟用。",
     "failed": "外掛程式安裝失敗：{{error}}"
   },

@@ -145,6 +145,14 @@ fn install_plugin(source: &Path, lightroom: &Path) -> Result<(), String> {
     // 开发者把它链接到源码目录时不要复制到自己身上 / A link to the sources must not be copied onto itself.
     if !target.is_symlink() {
         make(&target)?;
+        // 先删旧的语言文件：磁盘不分大小写时，直接覆盖会留下 Lightroom 认不出的旧名字 zh_CN。
+        // Remove old language files first: on a case-insensitive disk, copying over them would
+        // keep the old zh_CN name, which Lightroom does not recognise.
+        for old in std::fs::read_dir(&target).map_err(|e| format!("{}: {e}", target.display()))?.flatten() {
+            if old.file_name().to_string_lossy().starts_with("TranslatedStrings_") {
+                std::fs::remove_file(old.path()).map_err(|e| format!("{}: {e}", old.path().display()))?;
+            }
+        }
         for entry in std::fs::read_dir(source).map_err(|e| format!("{}: {e}", source.display()))? {
             let entry = entry.map_err(|e| e.to_string())?;
             if entry.path().is_file() {
@@ -261,9 +269,15 @@ mod tests {
         let target = root.join("Modules").join(PLUGIN_DIR);
         std::fs::create_dir_all(&target).unwrap();
         std::fs::write(target.join("Info.lua"), "old").unwrap();
+        std::fs::write(target.join("TranslatedStrings_zh_CN.txt"), "old").unwrap();
         install_plugin(&source, &root).unwrap();
         assert_eq!(std::fs::read(target.join("Info.lua")).unwrap(), std::fs::read(source.join("Info.lua")).unwrap());
-        assert!(target.join("LibraryMenuItem.lua").is_file());
+        let names = |dir: &Path| {
+            let mut v: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(names(&target), names(&source));
         assert!(root.join("Export Presets/User Presets").join(PRESET).is_file());
         assert_eq!(plugin_status(&root), PluginStatus { lightroom_found: true, installed: true });
         let _ = std::fs::remove_dir_all(&root);

@@ -1907,7 +1907,7 @@
     "installed": "已安装",
     "notInstalled": "未安装",
     "notFound": "这台电脑上没有找到 Lightroom Classic。也可以先装好插件，以后再用。",
-    "desc": "在 Lightroom 里选中照片，点「图库 → 增效工具额外信息 → SuperPicky - 识别当前照片」，鸟名会写进标题。使用时 SuperPicky 要开着。",
+    "desc": "在 Lightroom 里选中照片，点「图库」或「文件」菜单里的「增效工具额外信息 → SuperPicky - 识别当前照片」，鸟名会写进标题。使用时 SuperPicky 要开着。",
     "done": "已安装。请重启 Lightroom；如果插件没有启用，到「文件 → 增效工具管理器」里启用。",
     "failed": "插件安装失败：{{error}}"
   },
