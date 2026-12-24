@@ -26,7 +26,6 @@ import {
   type OpenRequest,
   panoProbe,
   loadAesthetics,
-  loadSuperPicky,
   openDefault,
   openCollection,
   openFolder,
@@ -55,13 +54,7 @@ import {
   setStatsMenuEnabled,
   superpickyCancel,
   superpickyReset,
-  superpickyForgetMissing,
-  superpickyMergeSpecies,
-  superpickyReidentify,
-  superpickySetRating,
-  superpickyMarkNoBird,
   superpickySetSpecies,
-  searchSpeciesRef,
   superpickyStart,
   lightroomSetLanguage,
   superpickyTelemetry,
@@ -80,16 +73,14 @@ import {
   type PartialTrashFailure,
   type RenameReport,
   type SuperPickyEvent,
-  type SuperPickyFolder,
   type SuperPickyRunOptions,
 } from "./api";
 import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
 import { exitFocus, inFocus, initialLayout, toggleFocus, togglePane, toggleSides } from "./panelLayout";
 import { cycleInfoOverlay, getSettings, overrideSettingsForSession, updateSettings, useSettings, type Theme, type UiSize } from "./settings";
-import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, resetMarks, setMarksErrorHandler, setRatingChangeHandler, setRatingClearsFlag, setSuperPickyRatings, toggleLabel, updateMark, useMarksVersion } from "./marks";
-import { createRatingWriteback, type SpeciesName, type WritebackOutcome, type WritebackReport } from "./spWriteback";
-import { SpeciesEditDialog } from "./SpeciesEditDialog";
+import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, resetMarks, setMarksErrorHandler, toggleLabel, updateMark, useMarksVersion } from "./marks";
+import { type WritebackOutcome } from "./spWriteback";
 import { Button, ErrorBanner, IconButton, Popover, SegmentedControl, Switch, ICON } from "./ui";
 import { attachToolbarFit } from "./ui/toolbarFit";
 import { Workspace } from "./Workspace";
@@ -129,7 +120,7 @@ import { BatchesDialog } from "./Batches";
 import { MoveCopyDialog, PermanentDeletePhotosDialog, TrashPhotosConfirm } from "./FileOpsDialogs";
 import { replacePathPrefix } from "./favorites";
 import { invalidateFocus } from "./focus";
-import { applySuperPickyEvent, type SuperPickyRunState } from "./SuperPickyDialog";
+import { applySuperPickyEvent } from "./SuperPickyDialog";
 import { SuperPickyWorkbench, type HomeViewMode } from "./SuperPickyWorkbench";
 import { HomeRightPanel } from "./HomeRightPanel";
 import { BirdIdPanel } from "./BirdIdPanel";
@@ -152,8 +143,8 @@ import { MetadataFilterBar } from "./MetadataFilterBar";
 import { EMPTY_META_FILTER, isMetaFilterActive, matchesMetaFilter, type MetadataFilterState } from "./metadataFilter";
 import { canStitch } from "./pano";
 import { labExports, panoramaOn } from "./advancedFeatures";
-import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "./AestheticsDialog";
-import { assertPhotosFree, cullingDirs, photosLockedMessage, setPhotoLocks } from "./photoLocks";
+import { AestheticsDialog, applyAestheticsEvent } from "./AestheticsDialog";
+import { assertPhotosFree, photosLockedMessage } from "./photoLocks";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
 import { useEngineCapabilities } from "./useEngineCapabilities";
 import { appendLog } from "./spRunLog";
@@ -187,6 +178,7 @@ import {
   useCollections,
 } from "./collections";
 import { useCulling, type CullingHost } from "./culling";
+import { entryPath } from "./entryPath";
 import { APP_NAME } from "./edition";
 
 export default function App() {
@@ -232,17 +224,18 @@ export default function App() {
     setSortOrderState(order);
     saveSortOrder(order);
   }, []);
-  // 选鸟部分：结果、筛选和选片任务都在里面。动作在下面定义好后填进 `cullingHost`。
-  // The culling part owns results, filters and runs. `cullingHost` is filled in further down.
-  const cullingHost = useRef<CullingHost>(null!);
-  const culling = useCulling({ folder }, cullingHost);
-  const cullingRef = useRef(culling);
-  cullingRef.current = culling;
-  const { records: sp, aesthetics, setAesthetics, setSp, spFilter, setSpFilter, spSpecies, aeFilter, setAeFilter, aeOn } = culling;
   const [layout, setLayout] = useState(() => initialLayout(getSettings().panelLeft, getSettings().panelRight));
   /** False when BV_PANELS set the layout for screenshots: don't save it. */
   const savePanels = useRef(true);
   const [view, setView] = useState<"grid" | "loupe" | "compare">("grid");
+  // 选鸟部分：结果、筛选和选片任务都在里面。动作在下面定义好后填进 `cullingHost`。
+  // The culling part owns results, filters and runs. `cullingHost` is filled in further down.
+  const cullingHost = useRef<CullingHost>(null!);
+  const culling = useCulling({ folder, view, selected, sel }, cullingHost);
+  const cullingRef = useRef(culling);
+  cullingRef.current = culling;
+  const { records: sp, aesthetics, setAesthetics, spFilter, setSpFilter, spSpecies, aeFilter, setAeFilter, aeOn, spRun, setSpRun, spRunRef, aeRun, setAeRun, aeRunRef, ratingWriteback, refreshAfterWriteback, openSpeciesEditor, speciesDialog } = culling;
+  const { marksLocked, notifyMarksLocked } = culling;
   const [navViewport, setNavViewport] = useState<ViewportRect>(FULL_VIEWPORT);
   const navPanRef = useRef<((c: Center) => void) | null>(null);
   const navZoomRef = useRef<((z: Zoom, c?: Center) => void) | null>(null);
@@ -370,7 +363,7 @@ export default function App() {
     const onFocus = () => {
       const cur = folderRef.current;
       if (!cur) return;
-      if (isPathUnderRunningSuperPicky(cur.root, spRunRef.current?.running ? spRunRef.current.dir : null)) return;
+      if (cullingRef.current.marksLocked) return;
       const now = Date.now();
       if (now - lastMarksRefreshRef.current < 2000) return;
       lastMarksRefreshRef.current = now;
@@ -409,7 +402,6 @@ export default function App() {
   const rememberSpDirs = useCallback((dirs: string[]) => {
     spDirsRef.current = dirs;
   }, []);
-  const [spRun, setSpRun] = useState<SuperPickyRunState | null>(null);
   /** 报告 / eBird 导出对话框状态。Report / eBird export dialog state. */
   const [spExportDialog, setSpExportDialog] = useState<{ kind: ExportKind; dir: string } | null>(null);
   /** 单张识鸟面板状态。Single-photo BirdID dialog state. */
@@ -422,20 +414,11 @@ export default function App() {
     initialQuery: string | null;
     initialKey: string | null;
   } | null>(null);
-  const spRunRef = useRef<SuperPickyRunState | null>(null);
-  spRunRef.current = spRun;
   /** 多目录队列的取消标志：点取消后置 true，runQueue 据此停止后续文件夹。Cancellation flag for the multi-folder queue: set on cancel so runQueue stops the remaining folders. */
   const spQueueCancelRef = useRef(false);
   const [aeDialogDir, setAeDialogDir] = useState<string | null>(null);
-  const [aeRun, setAeRun] = useState<AestheticsRunState | null>(null);
-  const aeRunRef = useRef<AestheticsRunState | null>(null);
-  aeRunRef.current = aeRun;
   const folderRef = useRef<Opened | null>(null);
   folderRef.current = folder;
-  cullingHost.current = {
-    folder: () => folderRef.current,
-    setMinRating: (minRating) => setFilter({ ...NO_FILTER, minRating }),
-  };
   const recursiveRef = useRef(recursive);
   recursiveRef.current = recursive;
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
@@ -1232,13 +1215,15 @@ export default function App() {
     setCtxMenu({ x, y });
   }, []);
 
-  const spMarksLocked = isPathUnderRunningSuperPicky(folder?.root ?? null, spRun?.running ? spRun.dir : null);
-  const notifySpMarksLocked = useCallback(() => {
-    setFileOpNotice(t("spRun.marksLocked"));
-  }, [t]);
-
-  // What the running jobs use right now, for every action that changes photo files.
-  setPhotoLocks({ culling: cullingDirs(spRun), aesthetics: aeRun?.running ? aeRun.dir : null });
+  /** Pauses mark keys while files change; a refresh keeps them paused until the selection is restored. */
+  const whileBusy = async <T,>(run: () => Promise<T>): Promise<T> => {
+    fileOpBusy.current = true;
+    try {
+      return await run();
+    } finally {
+      if (!pendingRestore.current) fileOpBusy.current = false;
+    }
+  };
   /** Shows why and returns true when a running job uses any of these photos. */
   const refuseIfLocked = useCallback((paths: (string | null)[]): boolean => {
     const message = photosLockedMessage(paths.filter((p): p is string => p !== null));
@@ -1248,192 +1233,8 @@ export default function App() {
     return true;
   }, []);
 
-  // Star changes in a SuperPicky folder are also written back to SuperPicky
-  // (report.db, caption, rating folders; see spWriteback.ts). Only files with a
-  // SuperPicky record are sent; the XMP rating is written by Birdsville as usual.
-  const spRef = useRef<SuperPickyFolder | null>(null);
-  spRef.current = sp;
-  const spUnsupportedShown = useRef(false);
-  const onWritebackReport = useRef<(r: WritebackReport) => void>(() => {});
-  onWritebackReport.current = (r) => {
-    if (r.unsupported) {
-      if (!spUnsupportedShown.current) {
-        spUnsupportedShown.current = true;
-        setFileOpNotice(t("spWriteback.unsupported"));
-      }
-      return;
-    }
-    if (r.error) setSendError(t("spWriteback.error", { detail: errorText(r.error) }));
-    else if (r.failed.length > 0) {
-      const detail = r.failed
-        .slice(0, 3)
-        .map((f) => `${f.file}: ${errorText(f.error ?? "?")}`)
-        .join("; ");
-      setSendError(t("spWriteback.failed", { count: r.failed.length, detail }));
-    }
-    if (r.sent > 0) {
-      void refreshAfterWriteback.current(r.moved > 0).catch((e) => setSendError(errorText(e)));
-    }
-  };
-  /**
-   * After deleting photos of a SuperPicky folder: drop their report.db records, so
-   * SuperPicky's reports and eBird exports stop counting them. SuperPicky only drops
-   * records whose file is really gone, so every path meant to go may be passed.
-   * The caller re-lists afterwards (which re-reads report.db).
-   */
-  const forgetDeleted = useRef<(paths: string[], movedTo?: string) => Promise<void>>(async () => {});
-  forgetDeleted.current = async (paths, movedTo) => {
-    if (!spRef.current || paths.length === 0) return;
-    const report: WritebackReport = { sent: 0, moved: 0, failed: [], unsupported: null, error: null };
-    try {
-      const out = await superpickyForgetMissing(paths, getSuperPickyConfig(), movedTo);
-      if (out.status === "unsupported") report.unsupported = out.detail ?? "unsupported";
-      report.failed = out.items.filter((i) => !i.ok);
-      if (out.status === "failed" && out.items.length === 0) report.error = out.detail ?? "failed";
-    } catch (e) {
-      report.error = errorText(e);
-    }
-    // sent stays 0: no refresh here, the caller re-lists anyway.
-    if (report.unsupported || report.error || report.failed.length > 0) onWritebackReport.current(report);
-  };
-  /** After SuperPicky changed results: re-list if files moved, else re-read report.db only. */
-  const refreshAfterWriteback = useRef<(moved: boolean) => Promise<void>>(async () => {});
-  refreshAfterWriteback.current = async (moved) => {
-    const cur = folderRef.current;
-    if (!cur) return;
-    if (moved) {
-      // Files moved between rating / species folders: re-list, keeping the position (as after a move).
-      const keepPos = Math.max(0, selectedPos);
-      fileOpBusy.current = true;
-      try {
-        // Marks set while SuperPicky worked are still queued for the folder being replaced.
-        await flushMarks();
-        await load(cur.root, recursive, { refresh: true, keepPos });
-      } finally {
-        if (!pendingRestore.current) fileOpBusy.current = false;
-      }
-    } else {
-      // Only report.db changed (rating, caption, species): re-read it for the info panel and filters.
-      const gen = cur.generation;
-      const res = await loadSuperPicky(gen, cur.root, cur.entries.map((e) => e.rel));
-      if (folderRef.current?.generation !== gen) return;
-      setSp(res);
-      setSuperPickyRatings(gen, res ? res.records.map((rec) => rec?.rating ?? 0) : null);
-    }
-  };
-  const entryPath = (cur: Opened, idx: number): string | null => {
-    const entry = cur.entries[idx];
-    if (!entry) return null;
-    const sep = cur.root.includes("\\") ? "\\" : "/";
-    const base = cur.root.endsWith("/") || cur.root.endsWith("\\") ? cur.root.slice(0, -1) : cur.root;
-    return `${base}${sep}${entry.rel}`;
-  };
   const pathsOf = (indices: number[]): string[] =>
     folder ? indices.map((i) => entryPath(folder, i)).filter((p): p is string => p !== null) : [];
-  const ratingWriteback = useMemo(
-    () =>
-      createRatingWriteback({
-        delayMs: 700,
-        beforeRun: flushMarks,
-        run: (paths, rating) => superpickySetRating(paths, rating, getSuperPickyConfig()),
-        onReport: (r) => onWritebackReport.current(r),
-      }),
-    [],
-  );
-  // Species editor (SuperPicky photos only): the targets are what star keys would change.
-  const [speciesDialog, setSpeciesDialog] = useState<{ generation: number; indices: number[]; ref: number } | null>(null);
-  const openSpeciesEditor = useCallback(() => {
-    const cur = folderRef.current;
-    if (!cur || selected === null) return;
-    if (spMarksLocked) {
-      notifySpMarksLocked();
-      return;
-    }
-    const raw = view === "grid" ? targets(sel) : [selected];
-    const indices = raw.filter((i) => !cur.entries[i]?.isVideo && spRef.current?.records[i]);
-    if (indices.length === 0) return;
-    setSpeciesDialog({ generation: cur.generation, indices, ref: indices.includes(selected) ? selected : indices[0] });
-  }, [selected, view, sel, spMarksLocked, notifySpMarksLocked]);
-  const applySpecies = useCallback(
-    async (species: SpeciesName | "noBird", whole: boolean) => {
-      const cur = folderRef.current;
-      const dlg = speciesDialog;
-      if (!cur || !dlg || dlg.generation !== cur.generation) throw new Error(t("spSpecies.folderChanged"));
-      const paths = dlg.indices.map((i) => entryPath(cur, i)).filter((p): p is string => p !== null);
-      const refPath = entryPath(cur, dlg.ref);
-      const refRec = spRef.current?.records[dlg.ref];
-      // "Whole species" changes the folder's other photos too, so check the folder itself.
-      assertPhotosFree(whole && refPath ? [...paths, cur.root] : paths);
-      // Pending star changes and XMP writes first: SuperPicky may move these files.
-      await ratingWriteback.flush();
-      await flushMarks();
-      const cfg = getSuperPickyConfig();
-      let out: WritebackOutcome;
-      fileOpBusy.current = true;
-      try {
-        out =
-          species === "noBird"
-            ? await superpickyMarkNoBird(paths, cfg)
-            : whole && refPath && refRec
-            ? await superpickyMergeSpecies(
-                refPath,
-                { cn: refRec.speciesCn ?? "", en: refRec.speciesEn ?? "", latin: "" },
-                species,
-                cfg,
-              )
-            : await superpickySetSpecies(paths, species, cfg);
-      } finally {
-        if (!pendingRestore.current) fileOpBusy.current = false;
-      }
-      if (out.status === "unsupported") throw new Error(t("spSpecies.unsupported"));
-      if (out.status === "failed" && !out.items.some((i) => i.ok)) {
-        throw new Error(t("spWriteback.error", { detail: out.detail ?? "?" }));
-      }
-      setSpeciesDialog(null);
-      const failed = out.items.filter((i) => !i.ok);
-      if (failed.length > 0) {
-        const detail = failed
-          .slice(0, 3)
-          .map((f) => `${f.file}: ${errorText(f.error ?? "?")}`)
-          .join("; ");
-        setSendError(t("spSpecies.failed", { count: failed.length, detail }));
-      }
-      // The dialog is closed by now: report a failed refresh in the app, not in it.
-      // "Not a bird" also changes the stars in the file, so always re-list to re-read them.
-      await refreshAfterWriteback.current(out.moved > 0 || species === "noBird").catch((e) => setSendError(errorText(e)));
-    },
-    // entryPath only reads its arguments; refreshAfterWriteback is a ref.
-    [speciesDialog, ratingWriteback, t],
-  );
-  const reidentifyRef = useCallback(() => {
-    const cur = folderRef.current;
-    const path = cur && speciesDialog ? entryPath(cur, speciesDialog.ref) : null;
-    if (!path) return Promise.reject(new Error(t("spSpecies.folderChanged")));
-    const locked = photosLockedMessage([path]);
-    if (locked !== null) return Promise.reject(new Error(locked));
-    return superpickyReidentify([path], 5, getSuperPickyConfig());
-  }, [speciesDialog, t]);
-
-  useEffect(() => {
-    // A manual rating voids a SuperPicky photo's flag (SuperPicky clears it on write-back).
-    setRatingClearsFlag((idx) => {
-      const entry = folderRef.current?.entries[idx];
-      return !!entry && !entry.isVideo && !!spRef.current?.records[idx];
-    });
-    setRatingChangeHandler((gen, idx, rating) => {
-      const cur = folderRef.current;
-      const entry = cur?.generation === gen ? cur.entries[idx] : undefined;
-      const path = cur && entry && !entry.isVideo && spRef.current?.records[idx] ? entryPath(cur, idx) : null;
-      if (path) ratingWriteback.enqueue(path, rating);
-    });
-    return () => {
-      setRatingClearsFlag(null);
-      setRatingChangeHandler(null);
-      // Send what is queued rather than lose it (e.g. on hot reload).
-      void ratingWriteback.flush();
-    };
-  }, [ratingWriteback]);
-
   useEffect(() => {
     return listenSafe<SuperPickyEvent>("superpicky-progress", ({ payload }) => {
       setSpRun((prev) => (prev && prev.running ? applySuperPickyEvent(prev, payload) : prev));
@@ -1854,8 +1655,8 @@ export default function App() {
   const handleRotate = useCallback(
     async (deltaCw: 1 | -1, indicesOverride?: number[]) => {
       if (!folder) return;
-      if (spMarksLocked) {
-        notifySpMarksLocked();
+      if (marksLocked) {
+        notifyMarksLocked();
         return;
       }
       const rawIdxs = indicesOverride ?? (view === "grid" ? targets(sel) : selected !== null ? [selected] : []);
@@ -1870,7 +1671,7 @@ export default function App() {
         setError(i18n.t("error.rotateFailed", { detail: errorText(e) }));
       }
     },
-    [folder, view, sel, selected, spMarksLocked, notifySpMarksLocked],
+    [folder, view, sel, selected, marksLocked, notifyMarksLocked],
   );
 
   const bundleArgs = useCallback(
@@ -1902,10 +1703,10 @@ export default function App() {
           // Photos that left their culling batch: their results do not move along, so drop
           // the records (the engine keeps those whose file is still there).
           const culled = indices
-            .filter((i) => spRef.current?.records[i])
+            .filter((i) => cullingRef.current.records?.records[i])
             .map((i) => entryPath(folder, i))
             .filter((p): p is string => p !== null);
-          await forgetDeleted.current(culled, dest);
+          await cullingRef.current.onPhotosRemoved(culled, dest);
         }
         if (rep.failed.length > 0) {
           setSendError(rep.failed.map(([f, e]) => `${f}: ${e}`).join("; "));
@@ -1942,14 +1743,14 @@ export default function App() {
       try {
         await flushMarks();
         const spPaths = indices
-          .filter((i) => !folder.entries[i]?.isVideo && spRef.current?.records[i])
+          .filter((i) => !folder.entries[i]?.isVideo && cullingRef.current.records?.records[i])
           .map((i) => entryPath(folder, i))
           .filter((p): p is string => p !== null);
         const rep = await photosTrash(folder.generation, bundleArgs(indices));
         setTreeVersion((v) => v + 1);
         if (rep.trashed.length > 0) {
           setFileOpNotice(t("fileops.trashedNotice", { count: rep.trashed.length }));
-          await forgetDeleted.current(spPaths);
+          await cullingRef.current.onPhotosRemoved(spPaths);
           await load(folder.root, recursive, { refresh: true, keepPos });
         }
         if (rep.needPermanent.length > 0) {
@@ -1982,7 +1783,7 @@ export default function App() {
         }
         setTreeVersion((v) => v + 1);
         if (rep.succeeded.length > 0) {
-          await forgetDeleted.current(rep.succeeded);
+          await cullingRef.current.onPhotosRemoved(rep.succeeded);
           await load(folder.root, recursive, { refresh: true, keepPos });
         }
       } catch (e) {
@@ -2191,8 +1992,8 @@ export default function App() {
     },
     markPick: () => {
       if (!folder || home) return;
-      if (spMarksLocked) {
-        notifySpMarksLocked();
+      if (marksLocked) {
+        notifyMarksLocked();
         return;
       }
       const idxs = view === "grid" ? targets(sel) : selected !== null ? [selected] : [];
@@ -2202,8 +2003,8 @@ export default function App() {
     },
     markReject: () => {
       if (!folder || home) return;
-      if (spMarksLocked) {
-        notifySpMarksLocked();
+      if (marksLocked) {
+        notifyMarksLocked();
         return;
       }
       const idxs = view === "grid" ? targets(sel) : selected !== null ? [selected] : [];
@@ -2213,8 +2014,8 @@ export default function App() {
     },
     markUnflag: () => {
       if (!folder || home) return;
-      if (spMarksLocked) {
-        notifySpMarksLocked();
+      if (marksLocked) {
+        notifyMarksLocked();
         return;
       }
       const idxs = view === "grid" ? targets(sel) : selected !== null ? [selected] : [];
@@ -2546,7 +2347,7 @@ export default function App() {
     }
     const busy =
       home || statsOpen || appDialogOpen || settingsPage !== null || ctxMenu !== null || view === "compare" || fullscreen ||
-      fileOpBusy.current || pendingRestore.current !== null || spMarksLocked || performance.now() - lastInput.current < 1500;
+      fileOpBusy.current || pendingRestore.current !== null || marksLocked || performance.now() - lastInput.current < 1500;
     if (busy) return;
     folderChange.current = null;
     fileOpBusy.current = true;
@@ -2652,6 +2453,24 @@ export default function App() {
 
   toggleSlideshowRef.current = toggleSlideshow;
   toggleSecondScreenRef.current = toggleSecondScreen;
+
+  cullingHost.current = {
+    folder: () => folderRef.current,
+    setMinRating: (minRating) => setFilter({ ...NO_FILTER, minRating }),
+    notify: setFileOpNotice,
+    fail: setSendError,
+    whileBusy,
+    relist: async () => {
+      const cur = folderRef.current;
+      if (!cur) return;
+      const keepPos = Math.max(0, selectedPos);
+      await whileBusy(async () => {
+        // Marks set while SuperPicky worked are still queued for the folder being replaced.
+        await flushMarks();
+        await load(cur.root, recursive, { refresh: true, keepPos });
+      });
+    },
+  };
 
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
@@ -2924,9 +2743,9 @@ export default function App() {
       if (selected === null || fileOpBusy.current) return;
       const k = key;
       const isMarkKey = (k >= "0" && k <= "9") || k === "p" || k === "x" || k === "u";
-      if (isMarkKey && spMarksLocked) {
+      if (isMarkKey && marksLocked) {
         e.preventDefault();
-        notifySpMarksLocked();
+        notifyMarksLocked();
         return;
       }
       // Grid: marks apply to the whole selection (excluding videos). Single / compare:
@@ -2954,7 +2773,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, applePhotosDialog, spExportDialog, speciesDialog, appDialogOpen, openQuickExport, spMarksLocked, notifySpMarksLocked, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, applePhotosDialog, spExportDialog, speciesDialog, appDialogOpen, openQuickExport, marksLocked, notifyMarksLocked, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {
@@ -3774,8 +3593,8 @@ export default function App() {
               sp={sp && selected !== null ? (sp.records[selected] ?? null) : null}
               aesthetics={aesthetics && selected !== null ? (aesthetics.records[selected] ?? null) : null}
               rotVersion={rotVersion}
-              marksLocked={spMarksLocked}
-              onMarksLocked={notifySpMarksLocked}
+              marksLocked={marksLocked}
+              onMarksLocked={notifyMarksLocked}
               clippingEnabled={settings.showClipping}
               onToggleClipping={() => updateSettings({ showClipping: !settings.showClipping })}
               onHoverClipping={setClipHover}
@@ -3882,7 +3701,7 @@ export default function App() {
                       setZoom((z) => (z === "fit" ? 1 : z));
                       setView("compare");
                     },
-                    onKeepCoverRejectOthers: spMarksLocked
+                    onKeepCoverRejectOthers: marksLocked
                       ? undefined
                       : () => {
                           const others = activeStack.members.filter((m) => m !== activeStack.coverIndex);
@@ -3942,8 +3761,8 @@ export default function App() {
               ? async (species) => {
                   const targetPath = birdIdDialog.confirmPath;
                   if (!targetPath) return;
-                  if (spMarksLocked) {
-                    notifySpMarksLocked();
+                  if (marksLocked) {
+                    notifyMarksLocked();
                     return;
                   }
                   await ratingWriteback.flush();
@@ -4015,20 +3834,7 @@ export default function App() {
           }}
         />
       )}
-      {speciesDialog && folder && speciesDialog.generation === folder.generation && (
-        <SpeciesEditDialog
-          count={speciesDialog.indices.length}
-          current={{
-            cn: sp?.records[speciesDialog.ref]?.speciesCn ?? "",
-            en: sp?.records[speciesDialog.ref]?.speciesEn ?? "",
-          }}
-          onSearch={searchSpeciesRef}
-          onReidentify={reidentifyRef}
-          onApply={applySpecies}
-          onMarkNoBird={engineCaps.has("mark-no-bird") ? () => applySpecies("noBird", false) : undefined}
-          onClose={() => setSpeciesDialog(null)}
-        />
-      )}
+      {culling.dialogs}
       {renameDialog && folder && renameDialog.generation === folder.generation && (
         <BatchRenameDialog
           generation={renameDialog.generation}
@@ -4038,7 +3844,7 @@ export default function App() {
           beforeApply={async () => {
             assertPhotosFree(pathsOf(renameDialog.indices));
             // Star changes still queued carry the old file names.
-            await ratingWriteback.flush();
+            await culling.flushWriteback();
           }}
           onClose={() => setRenameDialog(null)}
           onRenamed={(report: RenameReport) => {

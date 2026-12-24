@@ -5,10 +5,15 @@
 import type { ReactNode, RefObject } from "react";
 import type { Opened, SuperPickyFolder } from "../api";
 import type { BurstEntry, BurstMark, BurstStack } from "../burstStack";
+import type { Selection } from "../selection";
 
 /** 渲染时要用的主界面状态 / App state the culling part renders from. */
 export interface CullingState {
   folder: Opened | null;
+  view: "grid" | "loupe" | "compare";
+  /** 当前照片 / The current photo. */
+  selected: number | null;
+  sel: Selection;
 }
 
 /**
@@ -20,6 +25,13 @@ export interface CullingHost {
   folder(): Opened | null;
   /** 清掉普通筛选，只留最低星级 / Resets the ordinary filter, keeping only a minimum star rating. */
   setMinRating(min: number): void;
+  /** 顶部的普通提示和错误提示 / The notice and error bars at the top. */
+  notify(text: string): void;
+  fail(text: string): void;
+  /** 改动文件期间暂停标记快捷键 / Pauses mark keys while photo files change. */
+  whileBusy<T>(run: () => Promise<T>): Promise<T>;
+  /** 重新读取当前文件夹并保持位置 / Re-lists the open folder, keeping the position. */
+  relist(): Promise<void>;
 }
 
 export interface FolderOpenedOptions {
@@ -48,11 +60,19 @@ export interface Culling {
     fps: number,
   ): BurstStack[];
   hasBirdCrops: boolean;
+  /** 正在选这个文件夹，暂时不能改标记 / This folder is being culled: marks are read-only for now. */
+  marksLocked: boolean;
+  notifyMarksLocked(): void;
+  /** 立刻送出还在排队的星级改动 / Sends star changes still waiting to be written back. */
+  flushWriteback(): Promise<void>;
+  /** 照片删除或移走后清掉它们的选片记录 / Drops the records of photos deleted or moved away. */
+  onPhotosRemoved(paths: string[], movedTo?: string): Promise<void>;
   onFolderOpened(opened: Opened, opts: FolderOpenedOptions): void;
   /** 收藏夹是跨文件夹的，不读选片结果 / Collections span folders and carry no culling results. */
   onCollectionOpened(generation: number, refresh: boolean): void;
   /** 结果文件读不了的提示 / Notice that a results file could not be read. */
   banner: ReactNode;
+  dialogs: ReactNode;
 }
 
 export type CullingHostRef = RefObject<CullingHost>;
