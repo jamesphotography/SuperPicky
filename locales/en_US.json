@@ -1708,6 +1708,7 @@
     "plan_no_photos_root": "No photos to process in this folder (subfolders are not included): {directory}",
     "plan_subfolders_hint": "{count} subfolders contain photos; choose each of them instead.",
     "plan_note_processed": "This folder already has culling results for {existing} photos; {new} photos have not been culled yet.",
+    "plan_note_formula": "This folder was culled with an older ranking formula; the current one also looks at how visible the eye and beak are. If you only process new photos, older photos keep their stars. Cull everything again to rate them all the same way.",
     "plan_note_aes_weight": "This folder was last culled with an aesthetics share of {old}%; it is now {new}%. If you only process new photos, older photos keep their stars. Cull everything again to rate them all the same way.",
     "plan_note_resume": "The last run did not finish and can be resumed.",
     "plan_note_no_move": "Files stay where they are: ratings are written to the photos' metadata only.",

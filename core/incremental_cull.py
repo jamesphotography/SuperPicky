@@ -21,7 +21,7 @@ from core.folder_layout import LAYOUT_FLAT
 from core.iso_sharpness import display_aesthetic, display_head_sharpness
 from core.processed_lookup import _with_read_connection
 from core.rating_caption import MANUAL_MARK
-from core.rating_quota import PhotoMetricsV2, SPECIES_FLOOR_RATING, W_TOPIQ
+from core.rating_quota import PhotoMetricsV2, RATING_FORMULA, SPECIES_FLOOR_RATING, W_TOPIQ
 from tools.resume_state import ResumeStateManager
 
 _BURST_DIR_RE = re.compile(r"^burst_(\d+)$")
@@ -61,6 +61,10 @@ class IncrementalDelta:
     # Aesthetics share behind the older stars: the default for results of older versions,
     # None when the first cull was stopped before rating
     aesthetics_weight: Optional[int] = round(W_TOPIQ * 100)
+    # 旧照片的星级是不是用别的排名算法排的：没有记录就是旧版选的；第一次选片中途停下时不算
+    # Whether the older stars came from another ranking formula: no record means an older
+    # version; a first cull stopped before rating does not count
+    older_formula: bool = False
     new_raw_dict: Dict[str, str] = field(default_factory=dict)
     new_jpg_dict: Dict[str, str] = field(default_factory=dict)
     new_files_tbr: List[str] = field(default_factory=list)
@@ -274,6 +278,12 @@ def inspect_directory_delta(
                     pass
             elif delta.has_resume_state:
                 delta.aesthetics_weight = None
+            formula = _with_read_connection(db_path, lambda conn: conn.execute(
+                "SELECT value FROM meta WHERE key = 'v2_rating_formula'").fetchone())
+            if formula is not None:
+                delta.older_formula = str(formula[0]) != str(RATING_FORMULA)
+            else:
+                delta.older_formula = delta.existing_count > 0 and not delta.has_resume_state
 
     scan = scan_root_photos(dir_path, allowed_exts=allowed_exts)
     all_stems = set(scan.raw_dict) | set(scan.jpg_dict)

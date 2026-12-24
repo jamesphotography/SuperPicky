@@ -179,7 +179,7 @@ export function SuperPickyWorkbench({
   const [resetConfirmDir, setResetConfirmDir] = useState<string | null>(null);
   /** A start that clears existing results, waiting for the user's OK. */
   const [rerunConfirm, setRerunConfirm] = useState<(SpRerunConfirm & { items: SpQueueItem[] }) | null>(null);
-  /** Only new photos would be culled, with another aesthetics share than the older ones. */
+  /** Only new photos would be culled, with another aesthetics share or formula than the older ones. */
   const [shareConfirm, setShareConfirm] = useState<(SpShareChange & { entries: SpStartEntry[] }) | null>(null);
   const [clearLocksOnReset, setClearLocksOnReset] = useState(false);
   const [copiedLog, setCopiedLog] = useState(false);
@@ -440,6 +440,7 @@ export function SuperPickyWorkbench({
       total: e.plan?.photos.total ?? 0,
       rerun: e.mode === "rerun",
       previousShare: e.plan?.previousAestheticsWeight,
+      olderFormula: e.plan?.olderRatingFormula,
     }));
     const { ratingAlgorithm, aesShare } = paramsRef.current;
     const change = shareChange(startEntries, ratingAlgorithm === "v2" ? aesShare : null);
@@ -1008,18 +1009,25 @@ export function SuperPickyWorkbench({
 
       {shareConfirm && (
         <DialogShell
-          title={t("workbench.shareTitle")}
+          title={t(shareConfirm.formulaDirs.length > 0 ? "workbench.formulaTitle" : "workbench.shareTitle")}
           onClose={() => setShareConfirm(null)}
           widthClass={DIALOG_WIDTH.confirm}
         >
           <div className="space-y-4 text-sm text-text-secondary">
-            <p className="m-0 leading-relaxed">
-              {t("workbench.shareBody", {
-                folders: shareConfirm.dirs.length,
-                old: shareConfirm.previous.map((v) => `${v}%`).join(" / "),
-                now: `${shareConfirm.now}%`,
-              })}
-            </p>
+            {shareConfirm.formulaDirs.length > 0 && (
+              <p className="m-0 leading-relaxed">
+                {t("workbench.formulaBody", { folders: shareConfirm.formulaDirs.length })}
+              </p>
+            )}
+            {shareConfirm.previous.length > 0 && (
+              <p className="m-0 leading-relaxed">
+                {t("workbench.shareBody", {
+                  folders: shareConfirm.shareFolders,
+                  old: shareConfirm.previous.map((v) => `${v}%`).join(" / "),
+                  now: `${shareConfirm.now}%`,
+                })}
+              </p>
+            )}
             <p className="m-0 text-xs text-text-tertiary">{t("workbench.shareHint")}</p>
             <div className="flex flex-wrap justify-end gap-2 pt-1">
               <Button variant="ghost" onClick={() => setShareConfirm(null)}>

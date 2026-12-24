@@ -202,13 +202,20 @@ export interface SpStartEntry {
   rerun: boolean;
   /** 旧照片定星用的美学占比（%），未知为空。Aesthetics share (%) behind the older stars, if known. */
   previousShare?: number | null;
+  /** 旧照片是用旧排名算法定的星。The older stars came from another ranking formula. */
+  olderFormula?: boolean;
 }
 
-/** 补跑会让新旧照片用两种美学占比的文件夹。Folders where culling only new photos mixes two shares. */
+/** 补跑会让新旧照片标准不一样的文件夹。Folders where culling only new photos mixes two standards. */
 export interface SpShareChange {
+  /** 占比或算法变了的全部文件夹。Every affected folder, by share or formula. */
   dirs: string[];
-  /** 旧照片用过的占比（去重）。The distinct shares used before. */
+  /** 其中算法变了的。Those rated with another formula. */
+  formulaDirs: string[];
+  /** 旧照片用过、与现在不同的占比（去重），没有则为空。The distinct shares used before that differ; may be empty. */
   previous: number[];
+  /** 占比变了的文件夹数。How many folders had another share. */
+  shareFolders: number;
   now: number;
 }
 
@@ -262,9 +269,9 @@ export function planStart(entries: SpStartEntry[]): { items: SpQueueItem[]; conf
 }
 
 /**
- * 只补跑新照片、而美学占比已经变了的文件夹：旧星级不会重排，开始前要让用户选。
+ * 只补跑新照片、而美学占比或排名算法已经变了的文件夹：旧星级不会重排，开始前要让用户选。
  *
- * Folders about to cull only new photos although the aesthetics share changed: their older
+ * Folders about to cull only new photos although the aesthetics share or formula changed: their older
  * stars are not re-ranked, so the user must choose before the run starts.
  *
  * @param entries - 列表里可以开始的文件夹 / The startable folders.
@@ -274,13 +281,17 @@ export function planStart(entries: SpStartEntry[]): { items: SpQueueItem[]; conf
 export function shareChange(entries: SpStartEntry[], now: number | null): SpShareChange | null {
   if (now === null) return null;
   const { items } = planStart(entries);
-  const changed = entries.filter(
-    (e, i) => items[i].action === "incremental" && e.previousShare != null && e.previousShare !== now,
-  );
+  const mixed = entries.filter((_, i) => items[i].action === "incremental");
+  const shareDiffers = (e: SpStartEntry) => e.previousShare != null && e.previousShare !== now;
+  // Ranked by aesthetics only both times: the formula change does not touch those stars.
+  const formulaDiffers = (e: SpStartEntry) => e.olderFormula === true && !(now === 100 && e.previousShare === 100);
+  const changed = mixed.filter((e) => shareDiffers(e) || formulaDiffers(e));
   if (changed.length === 0) return null;
   return {
     dirs: changed.map((e) => e.dir),
-    previous: [...new Set(changed.map((e) => e.previousShare as number))],
+    formulaDirs: changed.filter(formulaDiffers).map((e) => e.dir),
+    shareFolders: changed.filter(shareDiffers).length,
+    previous: [...new Set(changed.filter(shareDiffers).map((e) => e.previousShare as number))],
     now,
   };
 }

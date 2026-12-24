@@ -38,6 +38,12 @@ KEYPOINT_VIS_MIN = 0.3    # 关键点可见判定阈值 / keypoint visibility th
 # 美学占比默认值(0–1),其余归头部清晰度;用户可在设置里改(v2_aesthetics_weight)
 # Default aesthetics share of Q (0-1), the rest is head clarity; user-adjustable
 W_TOPIQ = 0.35
+# 排名算法的版本,记进 report.db;改了会影响名次的公式就加 1,旧文件夹只补选新照片前会提示
+# 1 = 只看锐度与美学(没有记录的旧结果都算 1);2 = 头部清晰度与美学
+# Ranking formula version, recorded in report.db; bump it when the ranking changes so that
+# culling only new photos in an older folder is flagged. 1 = sharpness + aesthetics (also any
+# result without a record); 2 = head clarity + aesthetics
+RATING_FORMULA = 2
 # 头部清晰度的四项指标,等权 / the four equally weighted parts of head clarity
 CLARITY_FIELDS = ("norm_sharpness", "best_eye", "beak_vis", "confidence")
 BONUS_FLYING = 0.06       # 飞鸟加分 / flying bonus

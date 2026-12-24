@@ -305,6 +305,7 @@ def build_plan(directory: str, settings: Any, *, organize: bool, cfg: Any,
         plan["processed"] = {"existing": int(delta.existing_count), "new": int(delta.new_count),
                              "manual": int(delta.manual_count)}
         plan["previous_aesthetics_weight"] = delta.aesthetics_weight
+        plan["older_rating_formula"] = delta.older_formula
 
     layout = normalize_layout(cfg.folder_layout)
     birdid = _birdid_summary(settings, cfg, i18n)
@@ -328,6 +329,10 @@ def build_plan(directory: str, settings: Any, *, organize: bool, cfg: Any,
         notes.append(t("cli.plan_note_processed", **plan["processed"]))
         if cfg.rating_algorithm == "v2" and delta.aesthetics_weight not in (None, cfg.v2_aesthetics_weight):
             notes.append(t("cli.plan_note_aes_weight", old=delta.aesthetics_weight, new=cfg.v2_aesthetics_weight))
+        # 两次都只看美学时，算法改动不影响名次 / Aesthetics only both times: the formula does not matter
+        if (cfg.rating_algorithm == "v2" and delta.older_formula
+                and not delta.aesthetics_weight == cfg.v2_aesthetics_weight == 100):
+            notes.append(t("cli.plan_note_formula"))
     if plan["resume_available"]:
         notes.append(t("cli.plan_note_resume"))
     if not plan["moves_files"]:

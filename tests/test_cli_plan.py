@@ -284,7 +284,43 @@ def test_first_cull_stopped_halfway_has_no_previous_share(tmp_path: Path, monkey
     monkeypatch.setitem(get_advanced_config().config, "v2_aesthetics_weight", 75)
     plan = _plan(tmp_path)
     assert plan["resume_available"] and plan["previous_aesthetics_weight"] is None
+    assert plan["older_rating_formula"] is False
     assert not [n for n in plan["notes"] if "75%" in n]
+
+
+@pytest.mark.parametrize("algo,stored,share,now,older", [
+    ("v2", None, None, 35, True),    # 没有记录：旧版选的 / no record: culled by an older version
+    ("v2", "1", "35", 35, True), ("v2", "abc", "35", 35, True),
+    ("v2", "current", "35", 35, False), ("v2", "current", "35", 75, False),
+    ("v1", None, None, 35, False),
+    ("v2", None, "100", 100, False),  # 两次都只看美学，算法没有影响 / aesthetics only both times
+])
+def test_note_when_the_ranking_formula_changed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, algo: str, stored: Any,
+                                               share: Any, now: int, older: bool) -> None:
+    """旧照片是用旧排名算法定的星，就提示（V2 才提示）；桌面版用 older_rating_formula 弹窗。"""
+    from advanced_config import get_advanced_config
+    from core.rating_quota import RATING_FORMULA
+    from tools.i18n import get_i18n
+    from tools.report_db import ReportDB
+
+    _touch(tmp_path, "A.NEF", "B.NEF")
+    db = ReportDB(str(tmp_path))
+    db.insert_photo({"filename": "A", "original_path": "A.NEF", "current_path": "A.NEF", "rating": 2})
+    if stored is not None:
+        db.set_meta("v2_rating_formula", str(RATING_FORMULA) if stored == "current" else stored)
+    if share is not None:
+        db.set_meta("v2_aesthetics_weight", share)
+    db.close()
+    cfg = get_advanced_config()
+    monkeypatch.setitem(cfg.config, "rating_algorithm", algo)
+    monkeypatch.setitem(cfg.config, "v2_aesthetics_weight", now)
+    plan = _plan(tmp_path)
+    note = get_i18n().t("cli.plan_note_formula")
+    assert note != "cli.plan_note_formula"
+    assert plan["notes"].count(note) == int(older)
+    # 桌面版自己结合当前设置判断，这里只报告旧照片的事实
+    # The desktop app weighs the current settings itself; this only states the fact
+    assert plan["older_rating_formula"] is (stored != "current")
 
 
 def test_no_share_note_for_a_folder_never_culled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

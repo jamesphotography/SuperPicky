@@ -220,7 +220,7 @@ describe("shareChange", () => {
 
   it("reports folders where only new photos would be culled with another share", () => {
     const entries = [entry("/a"), entry("/b", { previousShare: 50 }), entry("/c", { previousShare: 75 })];
-    expect(shareChange(entries, 75)).toEqual({ dirs: ["/a", "/b"], previous: [35, 50], now: 75 });
+    expect(shareChange(entries, 75)).toEqual({ dirs: ["/a", "/b"], previous: [35, 50], shareFolders: 2, now: 75, formulaDirs: [] });
   });
 
   it("treats 0% as a real share", () => {
@@ -235,6 +235,23 @@ describe("shareChange", () => {
     expect(shareChange([entry("/a", { resumable: true })], 75)).toBeNull();
     expect(shareChange([entry("/a", { processed: { existing: 10, new: 0 } })], 75)).toBeNull();
     expect(shareChange([entry("/a")], null)).toBeNull();
+  });
+
+  it("reports folders rated with the older ranking formula, with or without a share change", () => {
+    const old = { olderFormula: true };
+    expect(shareChange([entry("/a", old), entry("/b")], 35)).toEqual({
+      dirs: ["/a"], previous: [], shareFolders: 0, now: 35, formulaDirs: ["/a"],
+    });
+    expect(shareChange([entry("/a", old), entry("/b")], 75)).toEqual({
+      dirs: ["/a", "/b"], previous: [35], shareFolders: 2, now: 75, formulaDirs: ["/a"],
+    });
+  });
+
+  it("ignores the formula when it cannot mix stars: aesthetics only both times, full rerun, V1", () => {
+    const old = { olderFormula: true };
+    expect(shareChange([entry("/a", { ...old, previousShare: 100 })], 100)).toBeNull();
+    expect(shareChange([entry("/a", { ...old, rerun: true })], 35)).toBeNull();
+    expect(shareChange([entry("/a", old)], null)).toBeNull();
   });
 });
 

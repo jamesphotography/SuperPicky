@@ -15,6 +15,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import core.photo_processor as pp
+from core.rating_quota import RATING_FORMULA
 from core.photo_processor import PhotoProcessor, ProcessingCallbacks, ProcessingSettings
 from tools.report_db import ReportDB
 
@@ -81,7 +82,8 @@ def _finish_batch(folder: Path, monkeypatch, percent: int, incremental: bool = F
     proc._resumed_completed_prefixes = ["SHARP", "PRETTY", "NOTOPIQ"]
     proc._process_images([], {n: ".NEF" for n in proc._resumed_completed_prefixes})
     return {"stars": dict(proc.file_ratings), "three": {Path(p["file"]).stem for p in proc.star_3_photos},
-            "meta": proc.report_db.get_meta("v2_aesthetics_weight")}
+            "meta": proc.report_db.get_meta("v2_aesthetics_weight"),
+            "formula": proc.report_db.get_meta("v2_rating_formula")}
 
 
 def test_sharpness_only_batch(tmp_path, monkeypatch):
@@ -96,6 +98,7 @@ def test_default_batch_still_rejects_low_aesthetics(tmp_path, monkeypatch):
     out = _finish_batch(tmp_path, monkeypatch, 35)
     assert out["stars"]["SHARP"] == 0
     assert out["meta"] == "35"
+    assert out["formula"] == str(RATING_FORMULA)
 
 
 def test_aesthetics_only_batch(tmp_path, monkeypatch):
@@ -110,7 +113,9 @@ def test_incremental_run_keeps_the_recorded_share(tmp_path, monkeypatch):
     db.insert_photo({"filename": "OLD", "original_path": "OLD.NEF", "current_path": "OLD.NEF", "has_bird": 0, "rating": -1})
     db.set_meta("v2_aesthetics_weight", "35")
     db.close()
-    assert _finish_batch(tmp_path, monkeypatch, 75, incremental=True)["meta"] == "35"
+    out = _finish_batch(tmp_path, monkeypatch, 75, incremental=True)
+    assert out["meta"] == "35"
+    assert out["formula"] is None  # 旧照片仍是旧算法的星级 / older stars keep the older formula
 
 
 def test_incremental_run_without_older_photos_records_the_share(tmp_path, monkeypatch):

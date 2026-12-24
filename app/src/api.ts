@@ -825,6 +825,8 @@ export interface SuperPickyPlan {
   processed: { existing: number; new: number; manual?: number } | null;
   /** Aesthetics share (%) the older photos were rated with; null when unknown or on older engines. */
   previousAestheticsWeight: number | null;
+  /** The older photos were rated with another ranking formula; false on engines that do not report it. */
+  olderRatingFormula: boolean;
   movesFiles: boolean;
   folders: SuperPickyPlanFolder[];
   settings: Record<string, unknown>;
@@ -852,6 +854,7 @@ export function toSuperPickyPlan(raw: Record<string, unknown>): SuperPickyPlan {
     processed: (raw.processed as SuperPickyPlan["processed"]) ?? null,
     previousAestheticsWeight:
       typeof raw.previous_aesthetics_weight === "number" ? raw.previous_aesthetics_weight : null,
+    olderRatingFormula: raw.older_rating_formula === true,
     movesFiles: raw.moves_files === true,
     folders: Array.isArray(raw.folders) ? (raw.folders as SuperPickyPlanFolder[]) : [],
     settings: (raw.settings as Record<string, unknown>) ?? {},

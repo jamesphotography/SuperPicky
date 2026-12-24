@@ -1713,6 +1713,8 @@
     "badgeDone": "Processed · nothing new",
     "shareTitle": "The aesthetics share has changed",
     "shareBody": "Older photos in {{folders}} folder(s) were rated with an aesthetics share of {{old}}; it is now {{now}}. If you cull only new photos, the older ones keep their stars, so the two are rated differently.",
+    "formulaTitle": "The rating formula has been updated",
+    "formulaBody": "Older photos in {{folders}} folder(s) were rated with the previous formula; the new one also looks at how visible the eye and beak are. If you cull only new photos, the older ones keep their stars, so the two are rated differently.",
     "shareHint": "To rate them all the same way, cull everything again. You will be asked before old results are cleared.",
     "shareRerunBtn": "Cull everything again…",
     "shareNewBtn": "Cull only new photos",

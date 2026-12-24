@@ -33,7 +33,7 @@ from datetime import datetime
 # 现有模块
 from tools.find_bird_util import raw_to_jpeg
 from ai_model import load_yolo_model, detect_and_draw_birds, read_image_bgr
-from core.rating_quota import W_TOPIQ, picked_indices
+from core.rating_quota import RATING_FORMULA, W_TOPIQ, picked_indices
 from tools.report_db import ReportDB, format_bird_head
 from tools.exiftool_manager import get_exiftool_manager
 from tools.file_utils import ensure_hidden_directory, clear_readonly_attribute
@@ -4620,17 +4620,18 @@ class PhotoProcessor:
                         self.report_db.update_photo(prefix, db_update)
                     except Exception as e:
                         self._log(f"[Rating] species floor DB update failed: {prefix}: {e}", "warning")
-            # 记下这批用的占比，下次选片前可提示占比变了。补跑新照片时旧星级没重排，不改记录；
+            # 记下这批用的占比和排名算法版本，下次选片前可提示变了。补跑新照片时旧星级没重排，不改记录；
             # 只用于提示，写不进去不影响选片
-            # Record the share for the next run's notice. Culling only new photos leaves the
+            # Record the share and the formula version for the next run's notice. Culling only new photos leaves the
             # older stars as they were, so the record stays; a failed write never stops the run
             keeps_older = getattr(self, "_incremental_mode", False) and bool(
                 self._historical_v2_ctx and self._historical_v2_ctx.photo_count)
             if self.report_db is not None and not keeps_older:
                 try:
                     self.report_db.set_meta("v2_aesthetics_weight", str(round(aes_weight * 100)))
+                    self.report_db.set_meta("v2_rating_formula", str(RATING_FORMULA))
                 except Exception as e:
-                    self._log(f"[Rating] aesthetics share not recorded: {e}", "warning")
+                    self._log(f"[Rating] aesthetics share / formula not recorded: {e}", "warning")
             # 每个保底提级记一行日志 / one log line per species-floor raise
             for prefix, res in v2_results.items():
                 if res.reason_key == "rating_v2.species_floor":

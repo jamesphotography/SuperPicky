@@ -1708,6 +1708,7 @@
     "plan_no_photos_root": "这个文件夹里没有可处理的照片（不含子文件夹）：{directory}",
     "plan_subfolders_hint": "有 {count} 个子文件夹里有照片，请分别选择这些子文件夹。",
     "plan_note_processed": "这个文件夹已有 {existing} 张照片的选片结果；还有 {new} 张没选过。",
+    "plan_note_formula": "这个文件夹是用旧的排名算法选的，现在的算法还会看眼睛和鸟喙是否清楚。只处理新照片时，旧照片的星级不变；想统一标准，请全部重新选片。",
     "plan_note_aes_weight": "这个文件夹上次选片的美学占比是 {old}%，现在是 {new}%。只处理新照片时，旧照片的星级不变；想统一标准，请全部重新选片。",
     "plan_note_resume": "上次处理没有完成，可以继续处理。",
     "plan_note_no_move": "不移动文件：星级只写进照片的元数据。",
