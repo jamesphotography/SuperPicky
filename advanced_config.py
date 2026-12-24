@@ -16,6 +16,7 @@ import sys
 from typing import Dict, Iterator, List, Optional
 from tools.i18n import t as _t
 from core.rating_quota import FOCUS_ARBITRATION_SHARPNESS as _V2_FOCUS_ARB_DEFAULT
+from core.rating_quota import W_TOPIQ as _V2_AES_WEIGHT_DEFAULT
 from config import get_app_config_dir, get_lazy_registry
 
 
@@ -68,6 +69,9 @@ class AdvancedConfig:
         # Custom mode starts from the strictest preset (master); users loosen from there.
         "custom_quota3": 20,            # 自选模式下的 3★ 配额百分比 (5-50)
         "custom_quota2": 30,            # 自选模式下的 2★ 配额百分比 (5-60,且 3★+2★≤95)
+        # V2 排名里美学分占多少(0-100%),其余归锐度;不属于档位
+        # Aesthetics share of the V2 ranking (0-100%), the rest is sharpness; not part of a preset
+        "v2_aesthetics_weight": round(_V2_AES_WEIGHT_DEFAULT * 100),
 
         # ARW 写入策略:
         #   sidecar: 只写 XMP 侧车，不修改 ARW（最安全，推荐）
@@ -601,6 +605,38 @@ class AdvancedConfig:
     def set_custom_quota2(self, value: float) -> None:
         """设置自选模式下的 2★ 配额百分比，取值范围 5–60（超出即截断；3★+2★ 应 ≤95）。"""
         self.config["custom_quota2"] = max(5, min(60, int(value)))
+        self.save()
+
+    @property
+    def v2_aesthetics_weight(self) -> int:
+        """
+        V2 排名里美学分的占比 (0-100%),其余归锐度。
+        读取时钳制;手改配置文件的无效值回退默认值。
+
+        返回:
+        int: 百分比
+
+        Aesthetics share of the V2 ranking in percent (0-100), the rest is
+        sharpness. Clamped on read; an invalid hand-edited value falls back to
+        the default.
+        """
+        default = self.DEFAULT_CONFIG["v2_aesthetics_weight"]
+        try:
+            value = round(float(self.config.get("v2_aesthetics_weight", default)))
+        except (TypeError, ValueError, OverflowError):  # 含 NaN / inf
+            return default
+        return max(0, min(100, value))
+
+    def set_v2_aesthetics_weight(self, value: float) -> None:
+        """
+        设置 V2 排名里美学分的占比，取值范围 0–100（超出即截断）。
+
+        参数:
+        value (float): 百分比
+
+        Set the aesthetics share of the V2 ranking in percent, clamped to 0-100.
+        """
+        self.config["v2_aesthetics_weight"] = max(0, min(100, int(value)))
         self.save()
 
     @property

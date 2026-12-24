@@ -672,6 +672,8 @@
     "quota3_label": "3★ 配额",
     "quota2_label": "2★ 配额",
     "quota_hint": "在可评星的照片里（无鸟、糊片不算），排在前面多少百分比评为这一星级。3★ 与 2★ 加起来不超过 95%，其余为 1★。",
+    "aes_weight_label": "美学占比",
+    "aes_weight_hint": "排名时美学分占多少，其余看头部锐度。0% 只看锐度，100% 只看美学。太模糊的照片仍会被淘汰，3★ 仍有最低锐度要求。改动从下次选片起生效。",
     "culling_nima_label": "美学阈值（TOPIQ）",
     "culling_detect_section": "检测开关",
     "culling_flight_label": "飞鸟检测",

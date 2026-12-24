@@ -672,6 +672,8 @@
     "quota3_label": "3★ 配額",
     "quota2_label": "2★ 配額",
     "quota_hint": "在可評星的照片裡（無鳥、糊片不算），排在前面多少百分比評為這一星級。3★ 與 2★ 加起來不超過 95%，其餘為 1★。",
+    "aes_weight_label": "美學佔比",
+    "aes_weight_hint": "排名時美學分佔多少，其餘看頭部銳利度。0% 只看銳利度，100% 只看美學。太模糊的照片仍會被淘汰，3★ 仍有最低銳利度要求。變更從下次選片起生效。",
     "culling_nima_label": "美學閾值（TOPIQ）",
     "culling_detect_section": "偵測開關",
     "culling_flight_label": "飛鳥偵測",

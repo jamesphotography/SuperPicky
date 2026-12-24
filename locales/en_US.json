@@ -672,6 +672,8 @@
     "quota3_label": "3★ quota",
     "quota2_label": "2★ quota",
     "quota_hint": "The top share of rankable photos (no-bird and blurry ones excluded) that gets this rating. 3★ and 2★ together stay at or below 95%; the rest get 1★.",
+    "aes_weight_label": "Aesthetics share",
+    "aes_weight_hint": "How much the aesthetics score counts in the ranking; the rest is head sharpness. 0% ranks by sharpness only, 100% by aesthetics only. Very blurry photos are still rejected, and 3★ still needs a minimum sharpness. Applies from the next cull.",
     "culling_nima_label": "Aesthetics Threshold (TOPIQ)",
     "culling_detect_section": "Detection Switches",
     "culling_flight_label": "Flight Detection",

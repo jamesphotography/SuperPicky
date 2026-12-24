@@ -408,3 +408,23 @@ def test_picked_indices():
     assert picked_indices(pool, 0.5, 0.35) == {2}
     assert picked_indices(pool, 0.5) == {2}
     assert picked_indices([], 0.25, 0.35) == set()
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("abc", 35), (float("nan"), 35), (float("inf"), 35), (None, 35), (500, 100), (-5, 0), (0, 0), (100, 100)])
+def test_aesthetics_weight_getter_survives_bad_values(tmp_path, raw, expected):
+    """手改配置文件写坏美学占比：回退默认或钳制到 0–100，不抛异常。"""
+    import json
+    from advanced_config import AdvancedConfig
+    path = tmp_path / "c.json"
+    path.write_text(json.dumps({"v2_aesthetics_weight": raw}), encoding="utf-8")
+    assert AdvancedConfig(config_file=str(path)).v2_aesthetics_weight == expected
+
+
+def test_aesthetics_weight_default_matches_rating_core(tmp_path):
+    """设置默认值与评星核心默认值一致，且「恢复默认设置」会还原它。"""
+    from advanced_config import AdvancedConfig
+    from core.rating_quota import W_TOPIQ
+    cfg = AdvancedConfig(config_file=str(tmp_path / "none.json"))
+    assert cfg.v2_aesthetics_weight / 100 == W_TOPIQ
+    assert "v2_aesthetics_weight" not in AdvancedConfig.PRESERVE_ON_RESET

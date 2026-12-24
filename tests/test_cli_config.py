@@ -243,6 +243,30 @@ def test_preset_moves_thresholds_and_reports_them() -> None:
     assert cfg.min_sharpness == 300
 
 
+def test_aesthetics_weight_is_independent_of_skill_level() -> None:
+    """美学占比不属于档位：改它不切自定义档，换档位也不动它。"""
+    from core.settings_schema import apply_changes
+
+    cfg = _cfg()
+    cfg.reset_to_default()
+    assert cfg.v2_aesthetics_weight == 35
+    res = apply_changes(cfg, [("v2_aesthetics_weight", "75")])
+    assert res.changed == {"v2_aesthetics_weight": 75}
+    assert cfg.skill_level == "intermediate"
+    apply_changes(cfg, [("skill_level", "master")])
+    assert cfg.v2_aesthetics_weight == 75
+
+
+def test_aesthetics_weight_is_on_the_common_page_under_v2_only() -> None:
+    """滑块在常用页「选片」里，只在 V2 评星时显示。"""
+    from core.settings_schema import SECTIONS
+
+    culling = next(s for s in SECTIONS if s.id == "culling")
+    f = next(f for f in culling.fields if f.key == "v2_aesthetics_weight")
+    assert (f.min, f.max, f.step, f.unit) == (0, 100, 5, "%")
+    assert f.visible_when == {"key": "rating_algorithm", "equals": "v2"}
+
+
 def test_quota_sum_capped_at_95() -> None:
     from core.settings_schema import apply_changes
 

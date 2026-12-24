@@ -445,6 +445,10 @@ def _build_sections() -> Tuple[Section, ...]:
                 ("master", "skill_level.master"),
                 ("custom", "skill_level.custom"),
             )),
+            # 不属于档位，所以不进 _RATING_KEYS / Not part of a preset, hence not in _RATING_KEYS
+            _real("v2_aesthetics_weight", "int", "settings.aes_weight_label",
+                  help_key="settings.aes_weight_hint", min=0, max=100, step=5, unit="%",
+                  visible_when=on),
             _real("flight_check", "bool", "settings.culling_flight_label"),
             _real("burst_check", "bool", "settings.culling_burst_label"),
             # 由外壳播放；放进表里是为了沿用用户在 4.x 的选择
