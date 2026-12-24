@@ -2526,9 +2526,6 @@ pub fn run() {
         .manage(launch)
         .setup(move |app| {
             use tauri::Manager;
-            // The window is created hidden (tauri.conf.json); this places and shows it.
-            window_state::restore(app.handle());
-            window_state::drive(app.handle());
             lightroom::start(Arc::clone(&app.state::<Arc<lightroom::LightroomState>>()), sp_worker_lightroom);
             let cache_root = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir().join("superpicky"));
             birdid_media::clear_paste_dir(&birdid_media::paste_dir(&cache_root));
@@ -2912,6 +2909,10 @@ pub fn run() {
                     let _ = handle.emit("menu-action", id);
                 }
             });
+            // The window is created hidden (tauri.conf.json); this places and shows it. After the
+            // menu: on Windows the menu bar takes its height from the window's content.
+            window_state::restore(app.handle());
+            window_state::drive(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
