@@ -43,6 +43,7 @@ mod update_check;
 mod video;
 mod watch;
 mod second_screen;
+mod window_state;
 #[cfg(target_os = "macos")]
 mod video_mac;
 mod video_ffmpeg;
@@ -2525,6 +2526,9 @@ pub fn run() {
         .manage(launch)
         .setup(move |app| {
             use tauri::Manager;
+            // The window is created hidden (tauri.conf.json); this places and shows it.
+            window_state::restore(app.handle());
+            window_state::drive(app.handle());
             lightroom::start(Arc::clone(&app.state::<Arc<lightroom::LightroomState>>()), sp_worker_lightroom);
             let cache_root = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir().join("superpicky"));
             birdid_media::clear_paste_dir(&birdid_media::paste_dir(&cache_root));
@@ -2910,7 +2914,10 @@ pub fn run() {
             });
             Ok(())
         })
-        .on_window_event(second_screen::on_window_event)
+        .on_window_event(|window, event| {
+            window_state::on_window_event(window, event);
+            second_screen::on_window_event(window, event);
+        })
         .register_asynchronous_uri_scheme_protocol("thumb", move |_ctx, request, responder| {
             for_protocol.handle(request, responder);
         })
@@ -3110,6 +3117,7 @@ pub fn run() {
                 handle_open_request(_app, &launch_events, &dir);
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                window_state::on_exit(_app);
                 thumbs_exit.flush_disk();
                 sp_runner_exit.cancel_on_exit();
                 sp_worker_exit.shutdown_on_exit();
