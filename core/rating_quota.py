@@ -6,7 +6,10 @@
 设计(2026-07-09 审定,详见 docs/plans/2026-07-09-rating-v2-quota.md):
 - 硬门槛保留绝对值:无鸟→-1;置信度<50%→0;归一化锐度<100→0;TOPIQ<3.5→0;
   关键点全不可见→1(角度不佳)。
-- 综合分 Q = (1−美学占比)×锐度批内百分位 + 美学占比×TOPIQ批内百分位,
+- 综合分 Q = (1−美学占比)×头部清晰度 + 美学占比×TOPIQ批内百分位;
+  头部清晰度 = 锐度、眼睛可见度、鸟喙可见度、有鸟置信度四项批内百分位的平均
+  (2026-12-24 起;此前只用锐度。依据:用户 1000 张打分,默认占比下同日照片两两比较的
+  一致率 67.5%→74.8%;40 对盲选 20 比 9 胜,11 对差不多),
   美学占比由用户设置(0–100%,默认 35%);0% 时不再用 TOPIQ 门槛淘汰。外加小幅加减分:飞鸟+0.06、精焦+0.04、脱焦−0.06、曝光问题−0.06。
 - 配额定星:3★ = Q 前 quota3%(且归一化锐度≥300 兜底),2★ = 其后 quota2%,
   其余 1★;眼睛可见度<0.5 的照片星级封顶 2★;
@@ -14,7 +17,9 @@
 
 Rating V2 core: batch-relative ranking with quotas (pure functions, no Qt/IO).
 Hard gates keep absolute semantics; the composite score Q ranks the gated
-photos within the batch (the aesthetics share is a user setting, 35% by
+photos within the batch by head clarity (the mean batch percentile of
+sharpness, eye visibility, beak visibility and bird confidence; sharpness
+alone before 2026-12-24) and aesthetics (the share is a user setting, 35% by
 default; at 0% the TOPIQ gate is off); stars are assigned by quota with absolute floors,
 an eye-visibility cap, and a per-burst 3-star cap.
 """
@@ -30,9 +35,11 @@ MIN_SHARPNESS = 100.0     # 归一化锐度硬门槛 / normalized sharpness hard
 MIN_TOPIQ = 3.5           # TOPIQ 硬门槛 / TOPIQ hard gate
 KEYPOINT_VIS_MIN = 0.3    # 关键点可见判定阈值 / keypoint visibility threshold
 
-# 美学占比默认值(0–1),其余归锐度;用户可在设置里改(v2_aesthetics_weight)
-# Default aesthetics share of Q (0-1), the rest is sharpness; user-adjustable
+# 美学占比默认值(0–1),其余归头部清晰度;用户可在设置里改(v2_aesthetics_weight)
+# Default aesthetics share of Q (0-1), the rest is head clarity; user-adjustable
 W_TOPIQ = 0.35
+# 头部清晰度的四项指标,等权 / the four equally weighted parts of head clarity
+CLARITY_FIELDS = ("norm_sharpness", "best_eye", "beak_vis", "confidence")
 BONUS_FLYING = 0.06       # 飞鸟加分 / flying bonus
 BONUS_FOCUS_BEST = 0.04   # 精焦加分 / head-focus bonus
 PENALTY_FOCUS_WORST = -0.06   # 脱焦减分 / focus-outside penalty
@@ -131,19 +138,44 @@ def _percentile_fn(values: List[float]):
     return pct
 
 
-def compute_q(photo: PhotoMetricsV2, pct_sharp, pct_topiq, aes_weight: float = W_TOPIQ) -> float:
+def _clarity_fn(pool: List[PhotoMetricsV2]):
+    """
+    返回 照片→头部清晰度(0-1) 的查询函数:CLARITY_FIELDS 各项批内百分位的平均。
+
+    参数:
+        pool: 排序池(含增量参考照片)/ ranking pool, incremental references included
+
+    Return a photo → head clarity (0-1) lookup: the mean of the photo's batch
+    percentiles over CLARITY_FIELDS.
+    """
+    def value(p: PhotoMetricsV2, name: str) -> float:
+        # report.db 的置信度只存两位小数,增量参考照片从库里读回,故统一取两位再比
+        # report.db stores confidence with two decimals; compare at that precision
+        v = getattr(p, name)
+        return round(v, 2) if name == "confidence" else v
+
+    pcts = [(name, _percentile_fn([value(p, name) for p in pool])) for name in CLARITY_FIELDS]
+
+    def clarity(photo: PhotoMetricsV2) -> float:
+        return sum(pct(value(photo, name)) for name, pct in pcts) / len(pcts)
+
+    return clarity
+
+
+def compute_q(photo: PhotoMetricsV2, clarity, pct_topiq, aes_weight: float = W_TOPIQ) -> float:
     """
     计算单张照片的综合质量分 Q。
 
     参数:
         photo: 照片指标
-        pct_sharp / pct_topiq: 批内百分位查询函数
-        aes_weight: 美学占比(0–1),其余归锐度 / aesthetics share, the rest is sharpness
+        clarity: 照片→头部清晰度(0-1),见 _clarity_fn / head clarity lookup
+        pct_topiq: 美学分→批内百分位 / aesthetics percentile lookup
+        aes_weight: 美学占比(0–1),其余归头部清晰度 / aesthetics share, the rest is head clarity
 
     返回:
         float: Q 分(理论范围约 -0.12 ~ 1.10)
     """
-    q = (1 - aes_weight) * pct_sharp(photo.norm_sharpness)
+    q = (1 - aes_weight) * clarity(photo)
     q += aes_weight * pct_topiq(photo.topiq if photo.topiq is not None else 0.0)
     if photo.is_flying:
         q += BONUS_FLYING
@@ -251,7 +283,7 @@ def assign_ratings(
         species_floor: 是否执行鸟种保底(见 apply_species_floor)
         reference_photos: 增量模式下的历史参考池（仅参与分位与组内配额参照，不改写历史结果）
         existing_floor_species: 历史库中已拥有 >=2★ 照片的鸟种集合（跳过二次保底）
-        aes_weight: 美学占比(0–1),其余归锐度 / aesthetics share, the rest is sharpness
+        aes_weight: 美学占比(0–1),其余归头部清晰度 / aesthetics share, the rest is head clarity
 
     返回:
         Dict[key, RatingV2Result]: 待定星照片的星级与原因
@@ -290,13 +322,15 @@ def assign_ratings(
                 ref_pool.append(ref)
 
     ranking_pool = pool + ref_pool
+    clarity = _clarity_fn(ranking_pool)
+    # 只给题注用:锐度本身的本批位置 / caption only: where the sharpness itself stands
     pct_sharp = _percentile_fn([p.norm_sharpness for p in ranking_pool])
     pct_topiq = _percentile_fn(
         [(p.topiq if p.topiq is not None else 0.0) for p in ranking_pool]
     )
 
     scored = sorted(
-        ((compute_q(p, pct_sharp, pct_topiq, aes_weight), p) for p in ranking_pool),
+        ((compute_q(p, clarity, pct_topiq, aes_weight), p) for p in ranking_pool),
         key=lambda x: -x[0])
 
     # V4.6: 按鸟种分组执行配额——排序仍用全局 Q(小样本鸟种的种内百分位

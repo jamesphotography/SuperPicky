@@ -349,23 +349,75 @@ def test_focus_cap_keeps_species_floor():
 # ---- 美学占比（0–1）：锐度 / 美学各占多少 / aesthetics share of the ranking ----
 
 def _sharp_and_pretty():
-    return [make_photo("sharp", sharp=800, topiq=4.0), make_photo("pretty", sharp=400, topiq=7.0)]
+    # 头部更清晰（四项都更好）对美学更高 / clearer head on all four parts vs prettier
+    return [make_photo("sharp", sharp=800, topiq=4.0, best_eye=0.95, beak_vis=0.95, confidence=0.95),
+            make_photo("pretty", sharp=400, topiq=7.0)]
 
 
 @pytest.mark.parametrize("weight,best", [(0.0, "sharp"), (0.35, "sharp"), (0.75, "pretty"), (1.0, "pretty")])
 def test_aes_weight_decides_who_ranks_first(weight, best):
-    """占比决定谁排第一：偏锐度时锐的在前，偏美学时美的在前。"""
+    """占比决定谁排第一：偏清晰度时清晰的在前，偏美学时美的在前。"""
     res = assign_ratings(_sharp_and_pretty(), quota3=50, quota2=50, species_floor=False, aes_weight=weight)
     assert max(res, key=lambda k: res[k].q_score) == best
 
 
-def test_default_weight_keeps_old_scores():
-    """默认 35% 与改动前的 0.65 / 0.35 公式逐位一致。"""
+def test_default_weight_is_35_percent():
+    """不传占比时按 35% 美学、65% 头部清晰度计算。"""
     old = assign_ratings(_sharp_and_pretty())
     new = assign_ratings(_sharp_and_pretty(), aes_weight=0.35)
     assert {k: (r.rating, r.q_score) for k, r in old.items()} == {k: (r.rating, r.q_score) for k, r in new.items()}
-    assert old["sharp"].q_score == 0.65 * 0.5
-    assert old["pretty"].q_score == 0.35 * 0.5
+    assert old["sharp"].q_score == pytest.approx(0.65 * 0.5)
+    assert old["pretty"].q_score == pytest.approx(0.35 * 0.5)
+
+
+# ---- 头部清晰度：锐度、眼、喙、有鸟把握各占四分之一 / head clarity: four equal parts ----
+
+@pytest.mark.parametrize("better", [
+    {"sharp": 800}, {"best_eye": 0.99}, {"beak_vis": 0.99}, {"confidence": 0.99}])
+def test_each_clarity_part_counts_a_quarter(better):
+    """四项里任何一项更好，都让排名分多同样的四分之一。"""
+    res = assign_ratings([make_photo("good", **better), make_photo("plain")],
+                         species_floor=False, aes_weight=0.0)
+    assert res["good"].q_score == pytest.approx(0.5 / 4)
+    assert res["plain"].q_score == 0
+
+
+def test_visible_eye_beats_slightly_sharper_hidden_eye():
+    """眼、喙看得清的照片，排在只是更锐、但眼喙看不清的照片前面。"""
+    res = assign_ratings([make_photo("hidden", sharp=700, best_eye=0.55, beak_vis=0.4),
+                          make_photo("clear", sharp=600, best_eye=0.95, beak_vis=0.95)],
+                         quota3=50, quota2=50, species_floor=False)
+    assert res["clear"].rating == 3
+    assert res["hidden"].rating == 2
+
+
+def test_clarity_is_ignored_at_full_aesthetics():
+    """100% 只看美学时，眼、喙、把握都不影响排名分。"""
+    res = assign_ratings([make_photo("a", best_eye=0.99, beak_vis=0.99, confidence=0.99), make_photo("b")],
+                         species_floor=False, aes_weight=1.0)
+    assert res["a"].q_score == res["b"].q_score
+
+
+def test_reason_args_still_report_plain_sharpness_position():
+    """题注「头部锐度（本批前 X%）」仍按锐度本身算，不混入其他三项。"""
+    res = assign_ratings([make_photo("sharp", sharp=800, best_eye=0.6), make_photo("soft", sharp=400, best_eye=0.99)],
+                         species_floor=False)
+    assert res["sharp"].reason_args["pct_sharp"] == 0.5
+    assert res["soft"].reason_args["pct_sharp"] == 0.0
+
+
+def test_reference_photos_count_for_every_clarity_part():
+    """增量选片：历史照片的眼、喙、把握也参与新照片的百分位。"""
+    ref = make_photo("ref", best_eye=0.6, beak_vis=0.6, confidence=0.6)
+    res = assign_ratings([make_photo("new")], reference_photos=[ref], species_floor=False, aes_weight=0.0)
+    assert res["new"].q_score == pytest.approx(0.5 * 3 / 4)  # 锐度相同，其余三项更好
+
+
+def test_confidence_compares_at_stored_precision():
+    """report.db 的有鸟置信度只存两位小数：刚算出的照片与库里读回的历史照片按同一精度比。"""
+    res = assign_ratings([make_photo("new", confidence=0.9049)], reference_photos=[make_photo("old", confidence=0.90)],
+                         species_floor=False, aes_weight=0.0)
+    assert res["new"].q_score == 0
 
 
 @pytest.mark.parametrize("topiq", [None, 2.0])

@@ -82,7 +82,7 @@ If I request a report or eBird export, confirm the local output path and any req
 
 ## How ratings work
 
-Since 4.5.0, stars come from photos competing within the same batch rather than against fixed scores. Sharpness and aesthetics become batch percentiles and are weighted into one ranking; stars are then handed out by quota.
+Since 4.5.0, stars come from photos competing within the same batch rather than against fixed scores. Head clarity (sharpness, eye and beak visibility, bird confidence) and aesthetics become batch percentiles and are weighted into one ranking; stars are then handed out by quota.
 
 | Stars | Who gets them |
 |---|---|

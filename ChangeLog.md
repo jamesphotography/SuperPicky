@@ -9,7 +9,8 @@
 - **More picture formats**: TIFF, PNG and WebP files are shown next to your RAW files, and HEIC / HIF on Mac. An edited picture with the same name as a RAW stays separate, with its own stars
 - **Viewing**: hold the mouse button for a magnifier; slideshow (S); with dual monitors, show the current photo on the other one (D); photos added to the open folder appear by themselves; optionally go to the next photo after each star
 - **A culling home page**: add folders, set the star split, sharpness, aesthetics, flight, burst and Bird ID in one place, and watch the bird crops and the log while it runs. You can keep browsing during a cull; photos in the folders being culled are locked against moving, deleting, renaming and editing until it finishes
-- **Choose sharpness or aesthetics**: a new slider in the culling settings sets how much each counts in the ranking, from sharpness only to aesthetics only
+- **Choose clarity or aesthetics**: a new slider in the culling settings sets how much each counts in the ranking, from head clarity only to aesthetics only
+- **Better picks when the eye is visible**: the clarity side of the ranking now looks at the eye, the beak and how sure the AI is of the bird as well as sharpness, so photos with a clearly visible head rank higher. Folders culled before keep their stars until you cull them again
 - **Results in the browser**: species, focus, head sharpness, aesthetics and burst groups become filters and sorts, bursts are stacked, and changing a rating or species is written back to SuperPicky's results
 - **Several folders in one go**: they are culled one after another. A stopped folder continues where it left off; a folder already culled only processes photos added since, so your own ratings stay. Culling everything again is one click away and asks first
 - **Identify a bird**: drop, choose or paste any photo, or take a screenshot. One click confirms the species for the photo and its burst

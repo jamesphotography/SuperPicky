@@ -39,7 +39,7 @@ def test_top_photo_caption_zh():
     lines = cap.split("\n")
     assert lines[0] == "3★ 优选 · 精选"
     assert lines[1] == "为什么是 3★：同种 18 张里排第 1，前 4 张评 3★"
-    assert lines[2].startswith("排名靠什么：头部锐度占 65%、美学分占 35%")
+    assert lines[2].startswith("排名靠什么：头部清晰度（锐度、眼睛、鸟喙、认鸟把握）占 65%、美学分占 35%")
     assert "✓ 头部清晰：头部锐度 631（本批前 3%）" in lines
     assert "✓ 对焦点落在鸟头上（精焦，加分）" in lines
     assert "✓ 美学分 5.9 / 10（本批前 9%）" in lines

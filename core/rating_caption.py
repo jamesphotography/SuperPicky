@@ -12,7 +12,7 @@ report.db 的 caption 列，在结果浏览器的「选片备注」里显示—�
 - 第 1 行结论：星级 + 档位名（优选 / 良好 / 普通 …）；
 - 第 2 行「为什么」：排名照片写出组内名次和各星级的名额分界（前 N 张 3★、第 a–b 张 2★），
   没拿到 3★ 的写明卡在哪条规则；被硬门槛挡下的写出具体数值与最低要求；
-- 排名照片再加一行「排名靠什么」（锐度/美学权重与加减分项）；
+- 排名照片再加一行「排名靠什么」（头部清晰度/美学权重与加减分项）；
 - 逐项依据：✓ 加分项 / ✗ 扣分项 / · 中性信息，数字后注明参照（本批位置、最低要求）；
 - 识别信息：有鸟置信度（YOLO 检测）、鸟种识别置信度（BirdTrace 模型）；识别置信度不够时说明如何处理。
 ISO 本身不是打分依据，不单独成行；只在 ISO 折算明显压低了锐度时，在锐度行注明。
@@ -118,7 +118,7 @@ class CaptionFacts:
     quota2: Optional[float] = None               # 2★ 配额 %
     sharp_floor3: Optional[float] = None         # 3★ 锐度兜底
     burst_cap: Optional[int] = None              # 连拍组 3★ 上限
-    weight_sharp: Optional[float] = None         # 综合分中锐度权重（0-1）
+    weight_sharp: Optional[float] = None         # 综合分中头部清晰度权重（0-1）
     weight_topiq: Optional[float] = None         # 综合分中美感权重（0-1）
     picked: bool = False                         # 是否「精选」
     # —— 鸟种识别（仅排序池照片：识鸟结果在收尾定星时才齐）/ Bird ID (pool photos) ——
