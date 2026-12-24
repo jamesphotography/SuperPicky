@@ -5,7 +5,10 @@
 import type { ReactNode, RefObject } from "react";
 import type { Opened, SuperPickyFolder } from "../api";
 import type { BurstEntry, BurstMark, BurstStack } from "../burstStack";
-import type { Selection } from "../selection";
+import type { FolderPanelProps } from "../panels/FolderPanel";
+import type { GridPanelProps } from "../panels/GridPanel";
+import type { KeptSelection, Selection } from "../selection";
+import type { SettingsPage } from "../SettingsWindow";
 
 /** 渲染时要用的主界面状态 / App state the culling part renders from. */
 export interface CullingState {
@@ -14,6 +17,9 @@ export interface CullingState {
   /** 当前照片 / The current photo. */
   selected: number | null;
   sel: Selection;
+  /** 正在显示首页 / The home page is shown over an open folder. */
+  home: boolean;
+  recursive: boolean;
 }
 
 /**
@@ -25,6 +31,18 @@ export interface CullingHost {
   folder(): Opened | null;
   /** 清掉普通筛选，只留最低星级 / Resets the ordinary filter, keeping only a minimum star rating. */
   setMinRating(min: number): void;
+  recursive(): boolean;
+  setRecursive(on: boolean): void;
+  load(path: string, recursive: boolean, opts?: LoadOptions): void;
+  /** 按记住的「含子文件夹」设置打开 / Opens with the saved subfolder choice. */
+  openAt(path: string): void;
+  /** 文件夹树要重新读取 / The folder tree must re-read its folders. */
+  treeChanged(): void;
+  setHome(home: boolean): void;
+  exitFullscreen(): void;
+  /** 退出专注模式，面板恢复显示 / Leaves focus mode so the panels are back. */
+  exitFocus(): void;
+  openSettings(page: SettingsPage): void;
   /** 顶部的普通提示和错误提示 / The notice and error bars at the top. */
   notify(text: string): void;
   fail(text: string): void;
@@ -34,12 +52,32 @@ export interface CullingHost {
   relist(): Promise<void>;
 }
 
+/** `App` 读取文件夹时的选项 / Options of the app's folder loading. */
+export interface LoadOptions {
+  refresh?: boolean;
+  keepPos?: number;
+  kept?: KeptSelection;
+  keepHome?: boolean;
+  applySpDefaults?: boolean;
+}
+
 export interface FolderOpenedOptions {
   /** 重新读取同一个文件夹，筛选保持不变 / Re-listing the same folder: filters stay. */
   refresh: boolean;
   /** 刷新后也套用选片结果的默认筛选 / Apply the default view of culling results even on a refresh. */
   applyDefaults?: boolean;
 }
+
+export type CullingGridProps = Pick<
+  GridPanelProps,
+  | "sp" | "spFilter" | "onSpFilter" | "spSpecies" | "onRunSuperPicky" | "spRunning" | "spProgressPct"
+  | "aesthetics" | "aeFilter" | "onAeFilter" | "onRunAesthetics" | "aeRunning" | "aeProgressPct"
+>;
+export type CullingFolderProps = Pick<
+  FolderPanelProps,
+  | "onRunSuperPicky" | "spRunningDir" | "canExportReport" | "canExportEbird" | "onExport"
+  | "onRunAesthetics" | "showAesthetics"
+>;
 
 export interface Culling {
   /** 每张照片的选片记录；没有结果时为 null / Culling record per photo, or null without results. */
@@ -72,7 +110,24 @@ export interface Culling {
   onCollectionOpened(generation: number, refresh: boolean): void;
   /** 结果文件读不了的提示 / Notice that a results file could not be read. */
   banner: ReactNode;
-  dialogs: ReactNode;
+  /** 鸟类统计占用主区域 / The statistics page fills the main area. */
+  statsOpen: boolean;
+  /** 有选鸟对话框开着 / One of the culling dialogs is showing. */
+  dialogOpen: boolean;
+  /** 开着的对话框要独占键盘 / An open dialog here takes the keyboard. */
+  keysBlocked: boolean;
+  /** 打开选鸟首页 / Shows the culling home page. */
+  openWorkbench(): void;
+  /** 点了主页按钮：选好要显示哪种首页 / The Home button was used: pick which home page shows. */
+  onGoHome(): void;
+  gridProps: CullingGridProps;
+  folderProps: CullingFolderProps;
+  /** 工具栏右侧的选片进度 / Culling progress in the toolbar. */
+  toolbarStatus: ReactNode;
+  /** 选鸟首页；null = 显示普通首页 / The culling home page, or null for the ordinary one. */
+  renderHome(tipsBar: ReactNode): ReactNode | null;
+  /** 分成几处插入，保持对话框之间的上下层顺序 / Inserted in several places to keep the stacking order. */
+  dialogs: { species: ReactNode; exports: ReactNode; top: ReactNode };
 }
 
 export type CullingHostRef = RefObject<CullingHost>;

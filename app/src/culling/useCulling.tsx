@@ -1,34 +1,57 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { aestheticsOn, visibleAesthetics } from "../advancedFeatures";
-import type { AestheticsRunState } from "../AestheticsDialog";
+import { aestheticsOn, labExports, visibleAesthetics } from "../advancedFeatures";
+import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "../AestheticsDialog";
 import {
+  aestheticsCancel,
+  aestheticsStart,
   loadAesthetics,
   loadSuperPicky,
   searchSpeciesRef,
+  setBirdidMenuEnabled,
+  setSpeciesLookupMenuEnabled,
+  superpickyCancel,
   superpickyForgetMissing,
   superpickyMarkNoBird,
   superpickyMergeSpecies,
   superpickyReidentify,
   superpickySetRating,
+  superpickyReset,
   superpickySetSpecies,
+  superpickyStart,
+  superpickyWarmup,
+  superpickyWorkerStatus,
+  type AestheticsEvent,
   type AestheticsFolder,
+  type AestheticsRunOptions,
+  type ExportKind,
   type Opened,
+  type SuperPickyEvent,
   type SuperPickyFolder,
+  type SuperPickyRunOptions,
+  type SuperPickyWorkerStatus,
 } from "../api";
 import { superpickyBurstStacks } from "../burstStack";
 import { collectionIdOfRoot } from "../collections";
+import { announceCompletion, queueDeservesSound } from "../completionSound";
 import { errorText } from "../errorText";
 import { entryPath } from "../entryPath";
+import { EbirdExportDialog, ReportExportDialog } from "../ExportDialogs";
 import { flushMarks, getMark, setRatingChangeHandler, setRatingClearsFlag, setSuperPickyRatings } from "../marks";
 import { assertPhotosFree, cullingDirs, photosLockedMessage, setPhotoLocks } from "../photoLocks";
+import { setSavedRecursive } from "../recursivePrefs";
 import { targets } from "../selection";
 import { getSettings, useSettings } from "../settings";
 import { SpeciesEditDialog } from "../SpeciesEditDialog";
 import { createRatingWriteback, type SpeciesName, type WritebackOutcome, type WritebackReport } from "../spWriteback";
-import type { SuperPickyRunState } from "../SuperPickyDialog";
+import { runQueue, type SpQueueItem, type SpSharedOptions } from "../spQueue";
+import { appendLog } from "../spRunLog";
+import { applySuperPickyEvent, type SuperPickyRunState } from "../SuperPickyDialog";
+import { SuperPickyWorkbench, type HomeViewMode } from "../SuperPickyWorkbench";
+import { listenSafe } from "../tauriListen";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "../superpickyRunner";
-import { ErrorBanner } from "../ui";
+import { ErrorBanner, ICON } from "../ui";
 import { useEngineCapabilities } from "../useEngineCapabilities";
 import {
   compareCulling,
@@ -50,7 +73,7 @@ import type { Culling, CullingHostRef, CullingState, FolderOpenedOptions } from 
  * 选鸟部分的全部状态和界面，由主界面调用一次。
  * All state and UI of the culling part; the app calls it once.
  */
-export function useCulling({ folder, view, selected, sel }: CullingState, host: CullingHostRef) {
+export function useCulling({ folder, view, selected, sel, home, recursive }: CullingState, host: CullingHostRef) {
   const { t, i18n } = useTranslation();
   const settings = useSettings();
   const engineCaps = useEngineCapabilities(true);
@@ -62,12 +85,50 @@ export function useCulling({ folder, view, selected, sel }: CullingState, host: 
   const [aeRun, setAeRun] = useState<AestheticsRunState | null>(null);
   const aeRunRef = useRef<AestheticsRunState | null>(null);
   aeRunRef.current = aeRun;
+  /** 多目录队列的取消标志：点取消后置 true，runQueue 据此停止后续文件夹。Cancellation flag for the multi-folder queue: set on cancel so runQueue stops the remaining folders. */
+  const spQueueCancelRef = useRef(false);
+  const [aeDialogDir, setAeDialogDir] = useState<string | null>(null);
   const marksLocked = isPathUnderRunningSuperPicky(folder?.root ?? null, spRun?.running ? spRun.dir : null);
   const notifyMarksLocked = useCallback(() => {
     host.current.notify(t("spRun.marksLocked"));
   }, [t]);
   // What the running jobs use right now, for every action that changes photo files.
   setPhotoLocks({ culling: cullingDirs(spRun), aesthetics: aeRun?.running ? aeRun.dir : null });
+
+  // ---- 选鸟首页和统计页 / Culling home and statistics page ----
+  const [homeMode, setHomeMode] = useState<HomeViewMode>(() => settings.startupMode);
+  const [spSeed, setSpSeed] = useState<string | null>(null);
+  const clearSpSeed = useCallback(() => setSpSeed(null), []);
+  /** Folders listed on the culling page; kept here so leaving the page does not lose them. */
+  const spDirsRef = useRef<string[]>([]);
+  const rememberSpDirs = useCallback((dirs: string[]) => {
+    spDirsRef.current = dirs;
+  }, []);
+  /** 报告 / eBird 导出对话框状态。Report / eBird export dialog state. */
+  const [spExportDialog, setSpExportDialog] = useState<{ kind: ExportKind; dir: string } | null>(null);
+  /** Bird statistics page shown in the main area; opening any folder leaves it. */
+  const [statsOpen, setStatsOpen] = useState(false);
+  const [statsNewTab, setStatsNewTab] = useState(false);
+  const [workerStatus, setWorkerStatus] = useState<SuperPickyWorkerStatus | null>(null);
+
+  // Subscribe to resident engine warmup status updates.
+  useEffect(() => {
+    void superpickyWorkerStatus()
+      .then(setWorkerStatus)
+      .catch(() => {});
+    return listenSafe<SuperPickyWorkerStatus>("superpicky-worker-status", (ev) => {
+      setWorkerStatus(ev.payload);
+    });
+  }, []);
+
+  // Lazily warm culling ONNX models in the background as soon as the user is on Culling Home
+  // (never spawned when starting in pure Fast Photo Browser mode).
+  useEffect(() => {
+    if ((home || !folder) && homeMode === "cull") {
+      const targets = settings.superpickyAutoIdentify ? ["cull", "birdid"] : ["cull"];
+      void superpickyWarmup(targets, getSuperPickyConfig(i18n.language)).catch(() => {});
+    }
+  }, [home, folder, homeMode, settings.superpickyAutoIdentify, i18n.language]);
 
   // ---- 读取结果、筛选和排序 / Results, filters and sort order ----
   const [sp, setSp] = useState<SuperPickyFolder | null>(null);
@@ -354,6 +415,422 @@ export function useCulling({ folder, view, selected, sel }: CullingState, host: 
     };
   }, [ratingWriteback]);
 
+  // ---- 选片任务和美学评分 / Culling runs and aesthetics scoring ----
+  useEffect(() => {
+    return listenSafe<SuperPickyEvent>("superpicky-progress", ({ payload }) => {
+      setSpRun((prev) => (prev && prev.running ? applySuperPickyEvent(prev, payload) : prev));
+    });
+  }, []);
+
+  useEffect(() => {
+    return listenSafe<AestheticsEvent>("aesthetics-progress", ({ payload }) => {
+      setAeRun((prev) => (prev && prev.running ? applyAestheticsEvent(prev, payload) : prev));
+      if (payload.event === "item_done") {
+        const cur = host.current.folder();
+        const runDir = aeRunRef.current?.dir;
+        if (cur && runDir && isPathUnderRunningSuperPicky(cur.root, runDir)) {
+          const normRun = runDir.replace(/\\/g, "/").replace(/\/+$/, "");
+          const normRoot = cur.root.replace(/\\/g, "/").replace(/\/+$/, "");
+          const absItem = `${normRun}/${payload.rel.replace(/\\/g, "/")}`;
+          const targetRel = absItem.startsWith(`${normRoot}/`) ? absItem.slice(normRoot.length + 1) : payload.rel;
+          const idx = cur.entries.findIndex((e) => e.rel === targetRel);
+          if (idx >= 0) {
+            setAesthetics((prev) => {
+              const base: AestheticsFolder = prev ?? {
+                dbPath: `${normRoot}/.birdsville/aesthetics.db`,
+                status: "partial",
+                matched: 0,
+                records: new Array(cur.entries.length).fill(null),
+                unreadable: [],
+              };
+              const records = [...base.records];
+              const wasNull = records[idx] === null;
+              records[idx] = payload.record;
+              return {
+                ...base,
+                matched: base.matched + (wasNull ? 1 : 0),
+                records,
+              };
+            });
+          }
+        }
+      }
+    });
+  }, []);
+
+  const openAestheticsFor = useCallback((dir: string) => {
+    if (aeRunRef.current?.running) {
+      setAeRun((prev) => (prev ? { ...prev, minimized: false, dialogOpen: true } : prev));
+      setAeDialogDir(aeRunRef.current.dir);
+      return;
+    }
+    setAeRun(null);
+    setAeDialogDir(dir);
+  }, []);
+
+  const handleStartAesthetics = useCallback(
+    async (dir: string, options: AestheticsRunOptions) => {
+      const s = getSettings();
+      setAeRun({
+        dir,
+        running: true,
+        minimized: false,
+        dialogOpen: true,
+        cancelling: false,
+        done: 0,
+        total: 0,
+        skipped: 0,
+        failed: 0,
+        current: "",
+        etaSeconds: 0,
+        stage: "loading_model",
+        outcome: null,
+        launchError: null,
+      });
+      try {
+        const outcome = await aestheticsStart(dir, options, {
+          baseUrl: s.omlxBaseUrl,
+          modelId: s.aestheticsModelId,
+        });
+        setAeRun((prev) =>
+          prev
+            ? {
+                ...prev,
+                running: false,
+                cancelling: false,
+                minimized: false,
+                dialogOpen: true,
+                outcome,
+              }
+            : prev,
+        );
+        host.current.treeChanged();
+        const cur = host.current.folder();
+        if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
+          const gen = cur.generation;
+          void loadAesthetics(cur.root, cur.entries.map((e) => e.rel))
+            .then((res) => {
+              if (host.current.folder()?.generation === gen) setAesthetics(res);
+            })
+            .catch(() => {});
+        }
+      } catch (e) {
+        setAeRun((prev) =>
+          prev
+            ? {
+                ...prev,
+                running: false,
+                cancelling: false,
+                launchError: errorText(e),
+              }
+            : prev,
+        );
+      }
+    },
+    [],
+  );
+
+  const handleCancelAesthetics = useCallback(() => {
+    setAeRun((prev) => (prev ? { ...prev, cancelling: true } : prev));
+    void aestheticsCancel();
+  }, []);
+
+  const openSpExport = useCallback((kind: ExportKind, dir: string) => {
+    setSpExportDialog({ kind, dir });
+  }, []);
+
+  const labExportEnabled = settings.labReportExport || settings.labEbirdExport;
+  const labCaps = useEngineCapabilities(labExportEnabled);
+
+  const { report: canExportReport, ebird: canExportEbird } = labExports(settings, labCaps);
+  const canIdentify = engineCaps.has("identify-json");
+  const canLookupSpecies = engineCaps.has("species-search");
+
+  useEffect(() => {
+    void setBirdidMenuEnabled(canIdentify).catch(() => {});
+  }, [canIdentify]);
+
+  useEffect(() => {
+    void setSpeciesLookupMenuEnabled(canLookupSpecies).catch(() => {});
+  }, [canLookupSpecies]);
+
+  const openSuperPickyFor = useCallback((dir: string) => {
+    host.current.exitFullscreen();
+    setStatsOpen(false);
+    host.current.exitFocus();
+    setHomeMode("cull");
+    host.current.setHome(true);
+    if (!spRunRef.current?.running) {
+      setSpRun(null);
+      // "Cull this folder" means this one: do not start folders listed earlier along with it.
+      spDirsRef.current = [];
+      setSpSeed(dir);
+    }
+  }, []);
+
+  /**
+   * 选片完成后刷新目录树与当前视图：用户正看着该文件夹（或其子目录）时重新加载。
+   * Refresh the folder tree and the current view after a culling run: reload when the user is viewing this folder (or a subfolder of it).
+   */
+  const refreshAfterRun = useCallback(
+    (dir: string, organized: boolean) => {
+      host.current.treeChanged();
+      // Auto-refresh if the user is currently viewing this folder (or a subfolder of it).
+      const cur = host.current.folder();
+      if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
+        const nextRec = organized ? true : host.current.recursive();
+        if (organized && !host.current.recursive()) {
+          host.current.setRecursive(true);
+          setSavedRecursive(cur.root, true);
+        }
+        host.current.load(cur.root, nextRec, { refresh: true, keepHome: true, applySpDefaults: true });
+      }
+    },
+    [],
+  );
+
+  const handleStartSuperPicky = useCallback(
+    async (dir: string, options: SuperPickyRunOptions) => {
+      await flushMarks();
+      const prevLog =
+        options.resume && spRunRef.current?.dir === dir
+          ? appendLog(spRunRef.current.log, {
+              level: "info",
+              message: t("workbench.logResuming"),
+            })
+          : [];
+      setSpRun({
+        dir,
+        running: true,
+        minimized: false,
+        dialogOpen: true,
+        cancelling: false,
+        organized: options.organize,
+        done: 0,
+        total: 0,
+        current: "",
+        stage: "scan",
+        warnings: 0,
+        log: prevLog,
+        preview: options.resume ? (spRunRef.current?.preview ?? null) : null,
+        recentPicks: options.resume ? (spRunRef.current?.recentPicks ?? []) : [],
+        outcome: null,
+        launchError: null,
+      });
+      try {
+        const outcome = await superpickyStart(dir, options, getSuperPickyConfig());
+        setSpRun((prev) =>
+          prev
+            ? {
+                ...prev,
+                running: false,
+                cancelling: false,
+                minimized: false,
+                dialogOpen: true,
+                outcome,
+              }
+            : prev,
+        );
+        refreshAfterRun(dir, options.organize);
+        if (outcome.status === "ok") void announceCompletion();
+      } catch (e) {
+        setSpRun((prev) =>
+          prev
+            ? {
+                ...prev,
+                running: false,
+                cancelling: false,
+                launchError: errorText(e),
+              }
+            : prev,
+        );
+      }
+    },
+    [refreshAfterRun, t],
+  );
+
+  /**
+   * 按队列逐个文件夹运行选片：先刷新标记一次，用 runQueue 串行调用引擎，
+   * 每项开始/完成时更新当前文件夹进度、队列日志与合计进度，全部结束后恢复队列完整结果。
+   *
+   * Run culling folder-by-folder as a queue: flush marks once, drive the engine
+   * serially through runQueue, update the current folder's progress, the queue
+   * log and the aggregate progress per item, and restore the full queue result
+   * when every folder has been processed.
+   */
+  const handleStartSuperPickyQueue = useCallback(
+    async (items: SpQueueItem[], shared: SpSharedOptions) => {
+      await flushMarks();
+      spQueueCancelRef.current = false;
+      const n = items.length;
+      // 照片总数只统计会处理的文件夹（skip 项的 photos 为 0）。
+      // The photo total counts only folders that will run (skip entries carry 0).
+      const totalPhotos = items.reduce((sum, it) => (it.action === "skip" ? sum : sum + it.photos), 0);
+      const firstRun = items.find((it) => it.action !== "skip");
+      setSpRun({
+        dir: firstRun?.dir ?? items[0]?.dir ?? "",
+        running: true,
+        minimized: false,
+        dialogOpen: true,
+        cancelling: false,
+        organized: shared.organize,
+        done: 0,
+        total: 0,
+        current: "",
+        stage: "scan",
+        warnings: 0,
+        log: [],
+        outcome: null,
+        launchError: null,
+        queue: { items, index: 0, totalPhotos, doneBefore: 0 },
+      });
+      const result = await runQueue(items, shared, {
+        start: (dir, opts) => superpickyStart(dir, opts, getSuperPickyConfig()),
+        isCancelled: () => spQueueCancelRef.current,
+        onItem: (i, item) => {
+          // 项结束且完成：先刷新目录树与当前视图（副作用放在状态更新之外，保持 updater 纯）。
+          // The entry finished as done: refresh the tree and the current view first (side effects stay outside the updater so it stays pure).
+          if (item.result === "done") {
+            refreshAfterRun(item.dir, shared.organize);
+          }
+          setSpRun((prev) => {
+            if (!prev || !prev.queue) return prev;
+            const q = prev.queue;
+            // 每次回调都把这一项换成最新状态。
+            // Replace this entry with its latest state on every callback.
+            const queueItems = q.items.map((it, k) => (k === i ? item : it));
+            // 项开始（还没有 result）且不是 skip：切到该文件夹、重置进度、插一行队列日志。
+            // Entry started (no result yet) and not a skip: switch to it, reset progress, log the queue line.
+            if (item.result === undefined && item.action !== "skip") {
+              return {
+                ...prev,
+                dir: item.dir,
+                done: 0,
+                total: 0,
+                current: "",
+                stage: "scan",
+                log: appendLog(prev.log, { level: "info", message: `[${i + 1}/${n}] ${item.dir}` }),
+                queue: { ...q, items: queueItems, index: i },
+              };
+            }
+            // 项完成：把它的照片数计入总进度的已完成部分。
+            // Entry done: count its photos into the finished part of the overall progress.
+            if (item.result === "done") {
+              return { ...prev, queue: { ...q, items: queueItems, doneBefore: q.doneBefore + item.photos } };
+            }
+            return { ...prev, queue: { ...q, items: queueItems } };
+          });
+        },
+      });
+      setSpRun((prev) =>
+        prev && prev.queue
+          ? {
+              ...prev,
+              running: false,
+              cancelling: false,
+              minimized: false,
+              dialogOpen: true,
+              queue: { ...prev.queue, items: result },
+            }
+          : prev,
+      );
+      if (queueDeservesSound(result, spQueueCancelRef.current)) void announceCompletion();
+    },
+    [refreshAfterRun],
+  );
+
+  const handleResetSuperPicky = useCallback(
+    async (dir: string, clearSpeciesLocks = false) => {
+      await flushMarks();
+      setSpRun({
+        dir,
+        running: false,
+        minimized: false,
+        dialogOpen: false,
+        cancelling: false,
+        organized: false,
+        done: 0,
+        total: 0,
+        current: "",
+        stage: null,
+        warnings: 0,
+        log: [
+          {
+            level: "info",
+            message: t("workbench.logResetStart", { dir }),
+          },
+        ],
+        preview: null,
+        recentPicks: [],
+        outcome: null,
+        launchError: null,
+      });
+      await superpickyReset(dir, getSuperPickyConfig(), clearSpeciesLocks);
+      host.current.treeChanged();
+      setSpRun((prev) =>
+        prev
+          ? {
+              ...prev,
+              log: appendLog(prev.log, {
+                level: "success",
+                message: t("workbench.logResetDone", { dir }),
+              }),
+            }
+          : prev,
+      );
+      const cur = host.current.folder();
+      if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
+        // 星级已清空，看结果时自动加的星级筛选也要清掉，否则照片页会一张都不显示。
+        // The stars are gone: drop the star filter the results view set, or no photo would show.
+        host.current.load(cur.root, host.current.recursive(), { refresh: true, keepHome: true, applySpDefaults: true });
+      }
+    },
+    [t],
+  );
+
+  const handleCancelSuperPicky = useCallback(() => {
+    // 队列运行时同时置位取消标志，runQueue 据此把当前项记「已停止」、其余记「未开始」。
+    // While a queue runs, also raise the cancellation flag so runQueue marks the current entry stopped and the rest not started.
+    spQueueCancelRef.current = true;
+    setSpRun((prev) => (prev ? { ...prev, cancelling: true } : prev));
+    void superpickyCancel();
+  }, []);
+
+  const handleViewSuperPickyResults = useCallback(
+    (dir: string, organized: boolean) => {
+      // The run stays: its log and result are still there when the user comes back.
+      host.current.setHome(false);
+      const cur = host.current.folder();
+      if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
+        const nextRec = organized ? true : host.current.recursive();
+        if (organized && !host.current.recursive()) {
+          host.current.setRecursive(true);
+          setSavedRecursive(cur.root, true);
+        }
+        host.current.load(cur.root, nextRec, { refresh: true, keepHome: true, applySpDefaults: true });
+      } else if (organized) {
+        setSavedRecursive(dir, true);
+        host.current.load(dir, true);
+      } else {
+        host.current.openAt(dir);
+      }
+    },
+    [],
+  );
+
+  const openWorkbench = () => {
+    setStatsOpen(false);
+    setHomeMode("cull");
+    host.current.setHome(true);
+  };
+  const onCullHome = (home || !folder) && homeMode === "cull";
+  /** 任务正用着打开的文件夹 / The run is working on the open folder. */
+  const busyHere = (run: { running: boolean; dir: string } | null) =>
+    Boolean(folder && run?.running && isPathUnderRunningSuperPicky(folder.root, run.dir));
+  const percent = (run: { done: number; total: number } | null) =>
+    run && run.total > 0 ? Math.min(100, Math.round((run.done / run.total) * 100)) : undefined;
+  const keysBlocked = spExportDialog !== null || speciesDialog !== null;
+
   const culling: Culling = {
     records: sp,
     filterActive: cullingActive(cullView),
@@ -371,7 +848,78 @@ export function useCulling({ folder, view, selected, sel }: CullingState, host: 
     banner: dbNotice && (
       <ErrorBanner className="shrink-0" message={dbNotice} onDismiss={() => setDbNotice(null)} />
     ),
-    dialogs: speciesDialog && folder && speciesDialog.generation === folder.generation && (
+    statsOpen,
+    dialogOpen: keysBlocked || (aeDialogDir !== null && !aeRun?.minimized),
+    keysBlocked,
+    openWorkbench,
+    onGoHome: () => {
+      setStatsOpen(false);
+      setHomeMode(spRun?.running ? "cull" : settings.startupMode);
+    },
+    gridProps: {
+      sp,
+      spFilter,
+      onSpFilter: setSpFilter,
+      spSpecies,
+      onRunSuperPicky: () => folder && openSuperPickyFor(folder.root),
+      spRunning: busyHere(spRun),
+      spProgressPct: percent(spRun),
+      aesthetics,
+      aeFilter,
+      onAeFilter: setAeFilter,
+      onRunAesthetics: aeOn ? () => folder && openAestheticsFor(folder.root) : undefined,
+      aeRunning: busyHere(aeRun),
+      aeProgressPct: percent(aeRun),
+    },
+    folderProps: {
+      onRunSuperPicky: openSuperPickyFor,
+      spRunningDir: spRun?.running ? spRun.dir : null,
+      canExportReport,
+      canExportEbird,
+      onExport: openSpExport,
+      onRunAesthetics: aeOn ? openAestheticsFor : undefined,
+      showAesthetics: aeOn,
+    },
+    toolbarStatus: spRun && spRun.running && !onCullHome && (
+            <button
+              type="button"
+              onClick={() => {
+                host.current.exitFullscreen();
+                openWorkbench();
+              }}
+              className="flex h-8 items-center gap-1.5 rounded-md bg-accent/20 px-2.5 text-xs font-medium text-accent transition-colors hover:bg-accent/30"
+              title={spRun.dir}
+            >
+              <Sparkles size={ICON.sm} className="animate-pulse text-accent" />
+              <span className="tabular">
+                SuperPicky {spRun.total > 0 ? `${Math.min(100, Math.round((spRun.done / spRun.total) * 100))}%` : "…"}
+                {spRun.queue && ` ${spRun.queue.index + 1}/${spRun.queue.items.length}`}
+              </span>
+            </button>
+          ),
+    renderHome: (tipsBar) =>
+      homeMode === "cull" ? (
+            <SuperPickyWorkbench
+              seedDir={spSeed}
+              onSeedUsed={clearSpSeed}
+              initialDirs={spDirsRef.current}
+              onDirsChange={rememberSpDirs}
+              runState={spRun}
+              onStart={(dir, opts) => void handleStartSuperPicky(dir, opts)}
+              onStartQueue={(items, shared) => void handleStartSuperPickyQueue(items, shared)}
+              onReset={handleResetSuperPicky}
+              onCancel={handleCancelSuperPicky}
+              onOpenSettings={() => host.current.openSettings("superpicky")}
+              onViewResults={handleViewSuperPickyResults}
+              canExportReport={canExportReport}
+              canExportEbird={canExportEbird}
+              onExport={openSpExport}
+              workerStatus={workerStatus}
+              tipsBar={tipsBar}
+            />
+      ) : null,
+    dialogs: {
+      species: speciesDialog && folder && speciesDialog.generation === folder.generation && (
       <SpeciesEditDialog
         count={speciesDialog.indices.length}
         current={{
@@ -385,7 +933,32 @@ export function useCulling({ folder, view, selected, sel }: CullingState, host: 
         onClose={() => setSpeciesDialog(null)}
       />
     ),
+      exports: (
+        <>
+          {spExportDialog?.kind === "report" && (
+            <ReportExportDialog dir={spExportDialog.dir} onClose={() => setSpExportDialog(null)} />
+          )}
+          {spExportDialog?.kind === "ebird" && (
+            <EbirdExportDialog dir={spExportDialog.dir} onClose={() => setSpExportDialog(null)} />
+          )}
+        </>
+      ),
+      top: aeDialogDir && (!aeRun || !aeRun.minimized) && (
+        <AestheticsDialog
+          dir={aeDialogDir}
+          defaultRecursive={folder?.root === aeDialogDir ? recursive : false}
+          runState={aeRun}
+          onStart={(dir, opts) => void handleStartAesthetics(dir, opts)}
+          onCancel={handleCancelAesthetics}
+          onMinimize={() => setAeRun((prev) => (prev ? { ...prev, minimized: true, dialogOpen: false } : prev))}
+          onClose={() => {
+            setAeDialogDir(null);
+            if (!aeRun?.running) setAeRun(null);
+          }}
+        />
+      ),
+    },
   };
   // 搬完之前主界面还要直接用到的部分 / Still used directly by the app until the move is complete.
-  return { ...culling, aeOn, aesthetics, setAesthetics, setSp, spFilter, setSpFilter, spSpecies, aeFilter, setAeFilter, spRun, setSpRun, spRunRef, aeRun, setAeRun, aeRunRef, ratingWriteback, refreshAfterWriteback, openSpeciesEditor, speciesDialog };
+  return { ...culling, aesthetics, homeMode, setHomeMode, setStatsOpen, statsNewTab, setStatsNewTab, spRun, aeRun, ratingWriteback, refreshAfterWriteback, openSpeciesEditor, canIdentify, canLookupSpecies };
 }

@@ -126,7 +126,7 @@ const isDrive = (n: FolderNode) => !!n.kind && DRIVE_KINDS.has(n.kind);
 export const DRAG_MIME = "application/x-birdsville-indices";
 export const FOLDER_DRAG_MIME = "application/x-birdsville-folder";
 
-interface Props {
+export interface FolderPanelProps {
   /** Show hidden folders (setting). */
   showHidden: boolean;
   /** Measure and show drive speeds (setting). */
@@ -203,7 +203,7 @@ export function FolderPanel({
   onExport,
   topSlot,
   collectionsSlot,
-}: Props) {
+}: FolderPanelProps) {
   const { t } = useTranslation();
   const settings = useSettings();
   const [roots, setRoots] = useState<FolderNode[]>([]);

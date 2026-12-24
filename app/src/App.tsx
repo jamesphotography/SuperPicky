@@ -5,7 +5,7 @@ import { listenSafe } from "./tauriListen";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { BarChart3, Bird, Columns2, Compass, Contrast, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, ImagePlus, Images, Inbox, Info, LayoutGrid, Maximize2, MonitorUp, PanelsLeftRight, Play, RefreshCw, RotateCcw, RotateCw, Search, Send, Settings2, Sparkles, Square, Tag, X } from "lucide-react";
+import { BarChart3, Bird, Columns2, Compass, Contrast, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, ImagePlus, Images, Inbox, Info, LayoutGrid, Maximize2, MonitorUp, PanelsLeftRight, Play, RefreshCw, RotateCcw, RotateCw, Search, Send, Settings2, Square, Tag, X } from "lucide-react";
 import clsx from "clsx";
 import { emitTo } from "@tauri-apps/api/event";
 import { CLOSED_EVENT, KEY_EVENT, PHOTO_EVENT, READY_EVENT, setSecondScreen, type SecondScreenPhoto } from "./secondScreen";
@@ -13,8 +13,6 @@ import appIcon from "./assets/app-icon.png";
 import { DevHud, type OpenTiming } from "./DevHud";
 import {
   Opened,
-  aestheticsCancel,
-  aestheticsStart,
   bumpImageVersions,
   imageVersion,
   setPreviewWanted,
@@ -25,7 +23,6 @@ import {
   OPEN_FOLDER_REQUEST,
   type OpenRequest,
   panoProbe,
-  loadAesthetics,
   openDefault,
   openCollection,
   openFolder,
@@ -45,35 +42,22 @@ import {
   reveal,
   rotateEntries,
   sendCancel,
-  setBirdidMenuEnabled,
   setFileMenuEnabled,
   setMenuLabels,
   setViewMenuEnabled,
   setPanoMenuVisible,
-  setSpeciesLookupMenuEnabled,
   setStatsMenuEnabled,
-  superpickyCancel,
-  superpickyReset,
   superpickySetSpecies,
-  superpickyStart,
   lightroomSetLanguage,
   superpickyTelemetry,
   superpickyWarmup,
-  superpickyWorkerStatus,
-  type SuperPickyWorkerStatus,
   thumbStats,
-  type AestheticsEvent,
-  type AestheticsFolder,
-  type AestheticsRunOptions,
   type ConflictPolicy,
   type Editor,
-  type ExportKind,
   type FilterMetaItem,
   type MetaApplyResult,
   type PartialTrashFailure,
   type RenameReport,
-  type SuperPickyEvent,
-  type SuperPickyRunOptions,
 } from "./api";
 import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
@@ -120,12 +104,9 @@ import { BatchesDialog } from "./Batches";
 import { MoveCopyDialog, PermanentDeletePhotosDialog, TrashPhotosConfirm } from "./FileOpsDialogs";
 import { replacePathPrefix } from "./favorites";
 import { invalidateFocus } from "./focus";
-import { applySuperPickyEvent } from "./SuperPickyDialog";
-import { SuperPickyWorkbench, type HomeViewMode } from "./SuperPickyWorkbench";
 import { HomeRightPanel } from "./HomeRightPanel";
 import { BirdIdPanel } from "./BirdIdPanel";
 import { BirdNameLookup } from "./BirdNameLookup";
-import { EbirdExportDialog, ReportExportDialog } from "./ExportDialogs";
 import { PanoramaDialog } from "./PanoramaDialog";
 import { ExifEditorDialog } from "./ExifEditorDialog";
 import { BatchRenameDialog } from "./BatchRenameDialog";
@@ -142,15 +123,10 @@ import type { PhotoMetadataInput } from "./applePhotos";
 import { MetadataFilterBar } from "./MetadataFilterBar";
 import { EMPTY_META_FILTER, isMetaFilterActive, matchesMetaFilter, type MetadataFilterState } from "./metadataFilter";
 import { canStitch } from "./pano";
-import { labExports, panoramaOn } from "./advancedFeatures";
-import { AestheticsDialog, applyAestheticsEvent } from "./AestheticsDialog";
+import { panoramaOn } from "./advancedFeatures";
 import { assertPhotosFree, photosLockedMessage } from "./photoLocks";
-import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
-import { useEngineCapabilities } from "./useEngineCapabilities";
-import { appendLog } from "./spRunLog";
-import { runQueue, type SpQueueItem, type SpSharedOptions } from "./spQueue";
+import { getSuperPickyConfig } from "./superpickyRunner";
 import { IS_MAC } from "./platform";
-import { announceCompletion, queueDeservesSound } from "./completionSound";
 import { viewAfterOpen } from "./openView";
 import { buildTimeKeys, compareEntryIndices, loadSortOrder, saveSortOrder, type SortOrder } from "./sortOrder";
 import {
@@ -228,14 +204,6 @@ export default function App() {
   /** False when BV_PANELS set the layout for screenshots: don't save it. */
   const savePanels = useRef(true);
   const [view, setView] = useState<"grid" | "loupe" | "compare">("grid");
-  // 选鸟部分：结果、筛选和选片任务都在里面。动作在下面定义好后填进 `cullingHost`。
-  // The culling part owns results, filters and runs. `cullingHost` is filled in further down.
-  const cullingHost = useRef<CullingHost>(null!);
-  const culling = useCulling({ folder, view, selected, sel }, cullingHost);
-  const cullingRef = useRef(culling);
-  cullingRef.current = culling;
-  const { records: sp, aesthetics, setAesthetics, spFilter, setSpFilter, spSpecies, aeFilter, setAeFilter, aeOn, spRun, setSpRun, spRunRef, aeRun, setAeRun, aeRunRef, ratingWriteback, refreshAfterWriteback, openSpeciesEditor, speciesDialog } = culling;
-  const { marksLocked, notifyMarksLocked } = culling;
   const [navViewport, setNavViewport] = useState<ViewportRect>(FULL_VIEWPORT);
   const navPanRef = useRef<((c: Center) => void) | null>(null);
   const navZoomRef = useRef<((z: Zoom, c?: Center) => void) | null>(null);
@@ -318,11 +286,14 @@ export default function App() {
   }, []);
   /** Home page shown over an open folder (header Home button); opening any folder leaves it. */
   const [home, setHome] = useState(false);
-  /** Bird statistics page shown in the main area; opening any folder leaves it. */
-  const [statsOpen, setStatsOpen] = useState(false);
-  const [statsNewTab, setStatsNewTab] = useState(false);
-  const statsOpenRef = useRef(false);
-  statsOpenRef.current = statsOpen;
+  // 选鸟部分：结果、筛选和选片任务都在里面。动作在下面定义好后填进 `cullingHost`。
+  // The culling part owns results, filters and runs. `cullingHost` is filled in further down.
+  const cullingHost = useRef<CullingHost>(null!);
+  const culling = useCulling({ folder, view, selected, sel, home, recursive }, cullingHost);
+  const cullingRef = useRef(culling);
+  cullingRef.current = culling;
+  const { records: sp, marksLocked, notifyMarksLocked, statsOpen } = culling;
+  const { aesthetics, homeMode, statsNewTab, spRun, aeRun, ratingWriteback, refreshAfterWriteback, openSpeciesEditor, canIdentify, canLookupSpecies } = culling;
   /**
    * Compare view: 2 to 6 photos compared side by side, plus the active slot.
    * `selected` always mirrors `indices[active]`, so the info panel, marks keys
@@ -394,16 +365,6 @@ export default function App() {
   const [batchesOpen, setBatchesOpen] = useState(false);
   // The settings window's page, or null when closed.
   const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null);
-  const [homeMode, setHomeMode] = useState<HomeViewMode>(() => settings.startupMode);
-  const [spSeed, setSpSeed] = useState<string | null>(null);
-  const clearSpSeed = useCallback(() => setSpSeed(null), []);
-  /** Folders listed on the culling page; kept here so leaving the page does not lose them. */
-  const spDirsRef = useRef<string[]>([]);
-  const rememberSpDirs = useCallback((dirs: string[]) => {
-    spDirsRef.current = dirs;
-  }, []);
-  /** 报告 / eBird 导出对话框状态。Report / eBird export dialog state. */
-  const [spExportDialog, setSpExportDialog] = useState<{ kind: ExportKind; dir: string } | null>(null);
   /** 单张识鸟面板状态。Single-photo BirdID dialog state. */
   const [birdIdDialog, setBirdIdDialog] = useState<{
     initialImage: string | null;
@@ -414,9 +375,6 @@ export default function App() {
     initialQuery: string | null;
     initialKey: string | null;
   } | null>(null);
-  /** 多目录队列的取消标志：点取消后置 true，runQueue 据此停止后续文件夹。Cancellation flag for the multi-folder queue: set on cancel so runQueue stops the remaining folders. */
-  const spQueueCancelRef = useRef(false);
-  const [aeDialogDir, setAeDialogDir] = useState<string | null>(null);
   const folderRef = useRef<Opened | null>(null);
   folderRef.current = folder;
   const recursiveRef = useRef(recursive);
@@ -431,27 +389,6 @@ export default function App() {
   const [splashVisible, setSplashVisible] = useState<boolean>(() => settings.showSplash);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [workerStatus, setWorkerStatus] = useState<SuperPickyWorkerStatus | null>(null);
-
-  // Subscribe to resident engine warmup status updates.
-  useEffect(() => {
-    void superpickyWorkerStatus()
-      .then(setWorkerStatus)
-      .catch(() => {});
-    return listenSafe<SuperPickyWorkerStatus>("superpicky-worker-status", (ev) => {
-      setWorkerStatus(ev.payload);
-    });
-  }, []);
-
-  // Lazily warm culling ONNX models in the background as soon as the user is on Culling Home
-  // (never spawned when starting in pure Fast Photo Browser mode).
-  useEffect(() => {
-    if ((home || !folder) && homeMode === "cull") {
-      const targets = settings.superpickyAutoIdentify ? ["cull", "birdid"] : ["cull"];
-      void superpickyWarmup(targets, getSuperPickyConfig(i18n.language)).catch(() => {});
-    }
-  }, [home, folder, homeMode, settings.superpickyAutoIdentify, i18n.language]);
-
   // The Lightroom plug-in gets bird names in the UI language.
   useEffect(() => {
     void lightroomSetLanguage(i18n.language).catch(() => {});
@@ -467,7 +404,7 @@ export default function App() {
   // Sync native Tools → Bird Stats menu enabled state with Labs setting, and close if turned off.
   useEffect(() => {
     void setStatsMenuEnabled(settings.labBirdStats).catch(() => {});
-    if (!settings.labBirdStats) setStatsOpen(false);
+    if (!settings.labBirdStats) cullingRef.current.setStatsOpen(false);
   }, [settings.labBirdStats]);
 
   // Trigger lightweight first-launch onboarding once the splash finishes (or immediately if splash is disabled).
@@ -573,7 +510,7 @@ export default function App() {
         const opened = await openFolder(path, rec, getSettings().showHidden, thumbDiskCacheFor(path));
         if (!opts?.keepHome) {
           setHome(false);
-          setStatsOpen(false);
+          cullingRef.current.setStatsOpen(false);
         }
         setCmp(null);
         setView((v) => viewAfterOpen(v, { sameFolder, refresh: !!opts?.refresh }));
@@ -679,7 +616,7 @@ export default function App() {
       try {
         setError(null);
         setHome(false);
-        setStatsOpen(false);
+        cullingRef.current.setStatsOpen(false);
         if (heavyScanTimerRef.current !== null) {
           window.clearTimeout(heavyScanTimerRef.current);
           heavyScanTimerRef.current = null;
@@ -1235,412 +1172,6 @@ export default function App() {
 
   const pathsOf = (indices: number[]): string[] =>
     folder ? indices.map((i) => entryPath(folder, i)).filter((p): p is string => p !== null) : [];
-  useEffect(() => {
-    return listenSafe<SuperPickyEvent>("superpicky-progress", ({ payload }) => {
-      setSpRun((prev) => (prev && prev.running ? applySuperPickyEvent(prev, payload) : prev));
-    });
-  }, []);
-
-  useEffect(() => {
-    return listenSafe<AestheticsEvent>("aesthetics-progress", ({ payload }) => {
-      setAeRun((prev) => (prev && prev.running ? applyAestheticsEvent(prev, payload) : prev));
-      if (payload.event === "item_done") {
-        const cur = folderRef.current;
-        const runDir = aeRunRef.current?.dir;
-        if (cur && runDir && isPathUnderRunningSuperPicky(cur.root, runDir)) {
-          const normRun = runDir.replace(/\\/g, "/").replace(/\/+$/, "");
-          const normRoot = cur.root.replace(/\\/g, "/").replace(/\/+$/, "");
-          const absItem = `${normRun}/${payload.rel.replace(/\\/g, "/")}`;
-          const targetRel = absItem.startsWith(`${normRoot}/`) ? absItem.slice(normRoot.length + 1) : payload.rel;
-          const idx = cur.entries.findIndex((e) => e.rel === targetRel);
-          if (idx >= 0) {
-            setAesthetics((prev) => {
-              const base: AestheticsFolder = prev ?? {
-                dbPath: `${normRoot}/.birdsville/aesthetics.db`,
-                status: "partial",
-                matched: 0,
-                records: new Array(cur.entries.length).fill(null),
-                unreadable: [],
-              };
-              const records = [...base.records];
-              const wasNull = records[idx] === null;
-              records[idx] = payload.record;
-              return {
-                ...base,
-                matched: base.matched + (wasNull ? 1 : 0),
-                records,
-              };
-            });
-          }
-        }
-      }
-    });
-  }, []);
-
-  const openAestheticsFor = useCallback((dir: string) => {
-    if (aeRunRef.current?.running) {
-      setAeRun((prev) => (prev ? { ...prev, minimized: false, dialogOpen: true } : prev));
-      setAeDialogDir(aeRunRef.current.dir);
-      return;
-    }
-    setAeRun(null);
-    setAeDialogDir(dir);
-  }, []);
-
-  const handleStartAesthetics = useCallback(
-    async (dir: string, options: AestheticsRunOptions) => {
-      const s = getSettings();
-      setAeRun({
-        dir,
-        running: true,
-        minimized: false,
-        dialogOpen: true,
-        cancelling: false,
-        done: 0,
-        total: 0,
-        skipped: 0,
-        failed: 0,
-        current: "",
-        etaSeconds: 0,
-        stage: "loading_model",
-        outcome: null,
-        launchError: null,
-      });
-      try {
-        const outcome = await aestheticsStart(dir, options, {
-          baseUrl: s.omlxBaseUrl,
-          modelId: s.aestheticsModelId,
-        });
-        setAeRun((prev) =>
-          prev
-            ? {
-                ...prev,
-                running: false,
-                cancelling: false,
-                minimized: false,
-                dialogOpen: true,
-                outcome,
-              }
-            : prev,
-        );
-        setTreeVersion((v) => v + 1);
-        const cur = folderRef.current;
-        if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
-          const gen = cur.generation;
-          void loadAesthetics(cur.root, cur.entries.map((e) => e.rel))
-            .then((res) => {
-              setFolder((now) => {
-                if (now?.generation === gen) setAesthetics(res);
-                return now;
-              });
-            })
-            .catch(() => {});
-        }
-      } catch (e) {
-        setAeRun((prev) =>
-          prev
-            ? {
-                ...prev,
-                running: false,
-                cancelling: false,
-                launchError: errorText(e),
-              }
-            : prev,
-        );
-      }
-    },
-    [],
-  );
-
-  const handleCancelAesthetics = useCallback(() => {
-    setAeRun((prev) => (prev ? { ...prev, cancelling: true } : prev));
-    void aestheticsCancel();
-  }, []);
-
-  const openSpExport = useCallback((kind: ExportKind, dir: string) => {
-    setSpExportDialog({ kind, dir });
-  }, []);
-
-  const labExportEnabled = settings.labReportExport || settings.labEbirdExport;
-  const labCaps = useEngineCapabilities(labExportEnabled);
-  const engineCaps = useEngineCapabilities(true);
-
-  const { report: canExportReport, ebird: canExportEbird } = labExports(settings, labCaps);
-  const canIdentify = engineCaps.has("identify-json");
-  const canLookupSpecies = engineCaps.has("species-search");
-
-  useEffect(() => {
-    void setBirdidMenuEnabled(canIdentify).catch(() => {});
-  }, [canIdentify]);
-
-  useEffect(() => {
-    void setSpeciesLookupMenuEnabled(canLookupSpecies).catch(() => {});
-  }, [canLookupSpecies]);
-
-  const openSuperPickyFor = useCallback((dir: string) => {
-    if (fullscreenRef.current) exitFullscreen();
-    setStatsOpen(false);
-    setLayout(exitFocus);
-    setHomeMode("cull");
-    setHome(true);
-    if (!spRunRef.current?.running) {
-      setSpRun(null);
-      // "Cull this folder" means this one: do not start folders listed earlier along with it.
-      spDirsRef.current = [];
-      setSpSeed(dir);
-    }
-  }, []);
-
-  /**
-   * 选片完成后刷新目录树与当前视图：用户正看着该文件夹（或其子目录）时重新加载。
-   * Refresh the folder tree and the current view after a culling run: reload when the user is viewing this folder (or a subfolder of it).
-   */
-  const refreshAfterRun = useCallback(
-    (dir: string, organized: boolean) => {
-      setTreeVersion((v) => v + 1);
-      // Auto-refresh if the user is currently viewing this folder (or a subfolder of it).
-      const cur = folderRef.current;
-      if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
-        const nextRec = organized ? true : recursiveRef.current;
-        if (organized && !recursiveRef.current) {
-          setRecursive(true);
-          setSavedRecursive(cur.root, true);
-        }
-        void load(cur.root, nextRec, { refresh: true, keepHome: true, applySpDefaults: true });
-      }
-    },
-    [load],
-  );
-
-  const handleStartSuperPicky = useCallback(
-    async (dir: string, options: SuperPickyRunOptions) => {
-      await flushMarks();
-      const prevLog =
-        options.resume && spRunRef.current?.dir === dir
-          ? appendLog(spRunRef.current.log, {
-              level: "info",
-              message: t("workbench.logResuming"),
-            })
-          : [];
-      setSpRun({
-        dir,
-        running: true,
-        minimized: false,
-        dialogOpen: true,
-        cancelling: false,
-        organized: options.organize,
-        done: 0,
-        total: 0,
-        current: "",
-        stage: "scan",
-        warnings: 0,
-        log: prevLog,
-        preview: options.resume ? (spRunRef.current?.preview ?? null) : null,
-        recentPicks: options.resume ? (spRunRef.current?.recentPicks ?? []) : [],
-        outcome: null,
-        launchError: null,
-      });
-      try {
-        const outcome = await superpickyStart(dir, options, getSuperPickyConfig());
-        setSpRun((prev) =>
-          prev
-            ? {
-                ...prev,
-                running: false,
-                cancelling: false,
-                minimized: false,
-                dialogOpen: true,
-                outcome,
-              }
-            : prev,
-        );
-        refreshAfterRun(dir, options.organize);
-        if (outcome.status === "ok") void announceCompletion();
-      } catch (e) {
-        setSpRun((prev) =>
-          prev
-            ? {
-                ...prev,
-                running: false,
-                cancelling: false,
-                launchError: errorText(e),
-              }
-            : prev,
-        );
-      }
-    },
-    [load, refreshAfterRun],
-  );
-
-  /**
-   * 按队列逐个文件夹运行选片：先刷新标记一次，用 runQueue 串行调用引擎，
-   * 每项开始/完成时更新当前文件夹进度、队列日志与合计进度，全部结束后恢复队列完整结果。
-   *
-   * Run culling folder-by-folder as a queue: flush marks once, drive the engine
-   * serially through runQueue, update the current folder's progress, the queue
-   * log and the aggregate progress per item, and restore the full queue result
-   * when every folder has been processed.
-   */
-  const handleStartSuperPickyQueue = useCallback(
-    async (items: SpQueueItem[], shared: SpSharedOptions) => {
-      await flushMarks();
-      spQueueCancelRef.current = false;
-      const n = items.length;
-      // 照片总数只统计会处理的文件夹（skip 项的 photos 为 0）。
-      // The photo total counts only folders that will run (skip entries carry 0).
-      const totalPhotos = items.reduce((sum, it) => (it.action === "skip" ? sum : sum + it.photos), 0);
-      const firstRun = items.find((it) => it.action !== "skip");
-      setSpRun({
-        dir: firstRun?.dir ?? items[0]?.dir ?? "",
-        running: true,
-        minimized: false,
-        dialogOpen: true,
-        cancelling: false,
-        organized: shared.organize,
-        done: 0,
-        total: 0,
-        current: "",
-        stage: "scan",
-        warnings: 0,
-        log: [],
-        outcome: null,
-        launchError: null,
-        queue: { items, index: 0, totalPhotos, doneBefore: 0 },
-      });
-      const result = await runQueue(items, shared, {
-        start: (dir, opts) => superpickyStart(dir, opts, getSuperPickyConfig()),
-        isCancelled: () => spQueueCancelRef.current,
-        onItem: (i, item) => {
-          // 项结束且完成：先刷新目录树与当前视图（副作用放在状态更新之外，保持 updater 纯）。
-          // The entry finished as done: refresh the tree and the current view first (side effects stay outside the updater so it stays pure).
-          if (item.result === "done") {
-            refreshAfterRun(item.dir, shared.organize);
-          }
-          setSpRun((prev) => {
-            if (!prev || !prev.queue) return prev;
-            const q = prev.queue;
-            // 每次回调都把这一项换成最新状态。
-            // Replace this entry with its latest state on every callback.
-            const queueItems = q.items.map((it, k) => (k === i ? item : it));
-            // 项开始（还没有 result）且不是 skip：切到该文件夹、重置进度、插一行队列日志。
-            // Entry started (no result yet) and not a skip: switch to it, reset progress, log the queue line.
-            if (item.result === undefined && item.action !== "skip") {
-              return {
-                ...prev,
-                dir: item.dir,
-                done: 0,
-                total: 0,
-                current: "",
-                stage: "scan",
-                log: appendLog(prev.log, { level: "info", message: `[${i + 1}/${n}] ${item.dir}` }),
-                queue: { ...q, items: queueItems, index: i },
-              };
-            }
-            // 项完成：把它的照片数计入总进度的已完成部分。
-            // Entry done: count its photos into the finished part of the overall progress.
-            if (item.result === "done") {
-              return { ...prev, queue: { ...q, items: queueItems, doneBefore: q.doneBefore + item.photos } };
-            }
-            return { ...prev, queue: { ...q, items: queueItems } };
-          });
-        },
-      });
-      setSpRun((prev) =>
-        prev && prev.queue
-          ? {
-              ...prev,
-              running: false,
-              cancelling: false,
-              minimized: false,
-              dialogOpen: true,
-              queue: { ...prev.queue, items: result },
-            }
-          : prev,
-      );
-      if (queueDeservesSound(result, spQueueCancelRef.current)) void announceCompletion();
-    },
-    [refreshAfterRun],
-  );
-
-  const handleResetSuperPicky = useCallback(
-    async (dir: string, clearSpeciesLocks = false) => {
-      await flushMarks();
-      setSpRun({
-        dir,
-        running: false,
-        minimized: false,
-        dialogOpen: false,
-        cancelling: false,
-        organized: false,
-        done: 0,
-        total: 0,
-        current: "",
-        stage: null,
-        warnings: 0,
-        log: [
-          {
-            level: "info",
-            message: t("workbench.logResetStart", { dir }),
-          },
-        ],
-        preview: null,
-        recentPicks: [],
-        outcome: null,
-        launchError: null,
-      });
-      await superpickyReset(dir, getSuperPickyConfig(), clearSpeciesLocks);
-      setTreeVersion((v) => v + 1);
-      setSpRun((prev) =>
-        prev
-          ? {
-              ...prev,
-              log: appendLog(prev.log, {
-                level: "success",
-                message: t("workbench.logResetDone", { dir }),
-              }),
-            }
-          : prev,
-      );
-      const cur = folderRef.current;
-      if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
-        // 星级已清空，看结果时自动加的星级筛选也要清掉，否则照片页会一张都不显示。
-        // The stars are gone: drop the star filter the results view set, or no photo would show.
-        void load(cur.root, recursiveRef.current, { refresh: true, keepHome: true, applySpDefaults: true });
-      }
-    },
-    [load, t],
-  );
-
-  const handleCancelSuperPicky = useCallback(() => {
-    // 队列运行时同时置位取消标志，runQueue 据此把当前项记「已停止」、其余记「未开始」。
-    // While a queue runs, also raise the cancellation flag so runQueue marks the current entry stopped and the rest not started.
-    spQueueCancelRef.current = true;
-    setSpRun((prev) => (prev ? { ...prev, cancelling: true } : prev));
-    void superpickyCancel();
-  }, []);
-
-  const handleViewSuperPickyResults = useCallback(
-    (dir: string, organized: boolean) => {
-      // The run stays: its log and result are still there when the user comes back.
-      setHome(false);
-      const cur = folderRef.current;
-      if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
-        const nextRec = organized ? true : recursiveRef.current;
-        if (organized && !recursiveRef.current) {
-          setRecursive(true);
-          setSavedRecursive(cur.root, true);
-        }
-        void load(cur.root, nextRec, { refresh: true, keepHome: true, applySpDefaults: true });
-      } else if (organized) {
-        setSavedRecursive(dir, true);
-        void load(dir, true);
-      } else {
-        openAt(dir);
-      }
-    },
-    [load, openAt],
-  );
-
   const openVideoExternal = useCallback(
     (idx: number) => {
       if (!folder || !folder.entries[idx]) return;
@@ -2030,14 +1561,14 @@ export default function App() {
     },
     viewGrid: () => {
       if (!folder) return;
-      setStatsOpen(false);
+      cullingRef.current.setStatsOpen(false);
       setHome(false);
       setCmp(null);
       setView("grid");
     },
     viewLoupe: () => {
       if (!folder || items.length === 0) return;
-      setStatsOpen(false);
+      cullingRef.current.setStatsOpen(false);
       setHome(false);
       if (selected === null) setSelected(items[0]);
       setCmp(null);
@@ -2045,7 +1576,7 @@ export default function App() {
     },
     viewCompare: () => {
       if (!folder || items.length < 2) return;
-      setStatsOpen(false);
+      cullingRef.current.setStatsOpen(false);
       setHome(false);
       enterCompare();
     },
@@ -2085,14 +1616,10 @@ export default function App() {
       updateSettings({ burstStackEnabled: next });
       if (next && view !== "grid") setView("grid");
     },
-    openWorkbench: () => {
-      setStatsOpen(false);
-      setHomeMode("cull");
-      setHome(true);
-    },
+    openWorkbench: () => culling.openWorkbench(),
     openStats: () => {
       if (!settings.labBirdStats) return;
-      setStatsOpen(true);
+      culling.setStatsOpen(true);
     },
     birdid: () => {
       if (!canIdentify) return;
@@ -2119,7 +1646,7 @@ export default function App() {
       setHelpOpen(true);
     },
     helpOnboarding: () => {
-      setStatsOpen(false);
+      cullingRef.current.setStatsOpen(false);
       setHome(true);
       setLayout((s) => ({ ...s, left: true, right: true }));
       setOnboardingOpen(true);
@@ -2147,7 +1674,7 @@ export default function App() {
       if (payload === "open-stats") return h.openStats();
       if (payload === "open-folder") return h.open();
       if (payload === "ingest") return h.ingest();
-      if (statsOpenRef.current) return;
+      if (cullingRef.current.statsOpen) return;
       switch (payload) {
         case "quick-export": h.quickExport(); break;
         case "apple-photos": h.applePhotos(); break;
@@ -2322,14 +1849,12 @@ export default function App() {
   const appDialogOpen =
     ingestSources !== null ||
     panoDialog !== null ||
-    (aeDialogDir !== null && !aeRun?.minimized) ||
     fileOpDialog !== null ||
     exifDialog !== null ||
     renameDialog !== null ||
     exportDialog !== null ||
     applePhotosDialog !== null ||
-    spExportDialog !== null ||
-    speciesDialog !== null ||
+    culling.dialogOpen ||
     batchesOpen;
 
   // 外部增删照片后自动刷新：等手停下来、没有对话框、不在对比或全屏时才做，并按文件找回选中的照片。
@@ -2457,6 +1982,17 @@ export default function App() {
   cullingHost.current = {
     folder: () => folderRef.current,
     setMinRating: (minRating) => setFilter({ ...NO_FILTER, minRating }),
+    recursive: () => recursiveRef.current,
+    setRecursive,
+    load: (path, rec, opts) => void load(path, rec, opts),
+    openAt,
+    treeChanged: () => setTreeVersion((v) => v + 1),
+    setHome,
+    exitFullscreen: () => {
+      if (fullscreenRef.current) exitFullscreen();
+    },
+    exitFocus: () => setLayout(exitFocus),
+    openSettings: setSettingsPage,
     notify: setFileOpNotice,
     fail: setSendError,
     whileBusy,
@@ -2475,7 +2011,7 @@ export default function App() {
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (settingsPage !== null || ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || applePhotosDialog !== null || spExportDialog !== null || speciesDialog !== null) return;
+      if (settingsPage !== null || ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || applePhotosDialog !== null || culling.keysBlocked) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       const key = shortcutKey(e);
@@ -2485,7 +2021,7 @@ export default function App() {
         if (document.querySelector("[data-popover-open]")) return;
         if (key === "escape" && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.altKey) {
           e.preventDefault();
-          setStatsOpen(false);
+          cullingRef.current.setStatsOpen(false);
         }
         return;
       }
@@ -2773,7 +2309,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, applePhotosDialog, spExportDialog, speciesDialog, appDialogOpen, openQuickExport, marksLocked, notifyMarksLocked, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, applePhotosDialog, culling.keysBlocked, appDialogOpen, openQuickExport, marksLocked, notifyMarksLocked, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {
@@ -2790,6 +2326,10 @@ export default function App() {
   /** 屏幕上是照片时才显示照片用的按钮。Photo buttons show only while photos are on screen. */
   const photoTools = folder !== null && !onHome && !statsOpen;
   const sendableCount = folder ? filterSendableIndices(targets(sel), folder.entries).length : 0;
+
+  const tipsBar = settings.showHomeTips ? (
+    <HomeTipsBar onOpenHelp={() => setHelpOpen(true)} onDismiss={() => updateSettings({ showHomeTips: false })} />
+  ) : undefined;
 
   return (
     <div className={clsx("flex h-full flex-col", fullscreen ? "gap-0 p-0" : clsx("gap-1.5 p-1.5", IS_MAC && "pt-1"))}>
@@ -2826,10 +2366,9 @@ export default function App() {
               return;
             }
             if (fullscreenRef.current) exitFullscreen();
-            setStatsOpen(false);
+            culling.onGoHome();
             setLayout(exitFocus);
             setView("grid");
-            setHomeMode(spRun?.running ? "cull" : settings.startupMode);
             setHome(true);
           }}
         />
@@ -2838,7 +2377,7 @@ export default function App() {
             <SegmentedControl
               iconOnly
               value={homeMode}
-              onChange={setHomeMode}
+              onChange={culling.setHomeMode}
               options={[
                 { id: "cull", label: t("workbench.modeCull"), icon: Bird },
                 { id: "browse", label: t("workbench.modeBrowse"), icon: Images },
@@ -2854,7 +2393,7 @@ export default function App() {
             onClick={() => {
               if (fullscreenRef.current) exitFullscreen();
               setLayout(exitFocus);
-              setStatsOpen((v) => !v);
+              culling.setStatsOpen((v) => !v);
             }}
           />
         )}
@@ -2875,25 +2414,7 @@ export default function App() {
           />
         )}
         <div data-tauri-drag-region className="ml-auto flex shrink-0 items-center gap-1.5 group-data-[fit~=3]/bar:gap-0.5">
-          {spRun && spRun.running && !((home || !folder) && homeMode === "cull") && (
-            <button
-              type="button"
-              onClick={() => {
-                if (fullscreenRef.current) exitFullscreen();
-                setStatsOpen(false);
-                setHomeMode("cull");
-                setHome(true);
-              }}
-              className="flex h-8 items-center gap-1.5 rounded-md bg-accent/20 px-2.5 text-xs font-medium text-accent transition-colors hover:bg-accent/30"
-              title={spRun.dir}
-            >
-              <Sparkles size={ICON.sm} className="animate-pulse text-accent" />
-              <span className="tabular">
-                SuperPicky {spRun.total > 0 ? `${Math.min(100, Math.round((spRun.done / spRun.total) * 100))}%` : "…"}
-                {spRun.queue && ` ${spRun.queue.index + 1}/${spRun.queue.items.length}`}
-              </span>
-            </button>
-          )}
+          {culling.toolbarStatus}
           {batches.length > 0 && (
             <button
               type="button"
@@ -3237,11 +2758,7 @@ export default function App() {
               }
             }}
             onDropPhotos={(indices, dest, mode) => void runMoveOrCopy(mode, indices, dest, "rename")}
-            onRunSuperPicky={openSuperPickyFor}
-            spRunningDir={spRun?.running ? spRun.dir : null}
-            canExportReport={canExportReport}
-            canExportEbird={canExportEbird}
-            onExport={openSpExport}
+            {...culling.folderProps}
             topSlot={
               folder &&
               !home &&
@@ -3305,14 +2822,12 @@ export default function App() {
                 }}
               />
             }
-            onRunAesthetics={aeOn ? openAestheticsFor : undefined}
-            showAesthetics={aeOn}
           />
           </div>
         }
         center={
           statsOpen ? (
-            <StatsPage onOpenPhoto={openStatsPhoto} onClose={() => setStatsOpen(false)} onNewTab={setStatsNewTab} blocked={appDialogOpen} />
+            <StatsPage onOpenPhoto={openStatsPhoto} onClose={() => cullingRef.current.setStatsOpen(false)} onNewTab={culling.setStatsNewTab} blocked={appDialogOpen} />
           ) : !home && folder && view === "compare" && cmp ? (
             <div className="flex h-full flex-col">
               <div className="min-h-0 flex-1">
@@ -3471,23 +2986,7 @@ export default function App() {
                 ).length
               }
               onOpenBatches={() => setBatchesOpen(true)}
-              sp={sp}
-              spFilter={spFilter}
-              onSpFilter={setSpFilter}
-              spSpecies={spSpecies}
-              onRunSuperPicky={() => openSuperPickyFor(folder.root)}
-              spRunning={Boolean(spRun?.running && isPathUnderRunningSuperPicky(folder.root, spRun.dir))}
-              spProgressPct={
-                spRun && spRun.total > 0 ? Math.min(100, Math.round((spRun.done / spRun.total) * 100)) : undefined
-              }
-              aesthetics={aesthetics}
-              aeFilter={aeFilter}
-              onAeFilter={setAeFilter}
-              onRunAesthetics={aeOn ? () => openAestheticsFor(folder.root) : undefined}
-              aeRunning={Boolean(aeRun?.running && isPathUnderRunningSuperPicky(folder.root, aeRun.dir))}
-              aeProgressPct={
-                aeRun && aeRun.total > 0 ? Math.min(100, Math.round((aeRun.done / aeRun.total) * 100)) : undefined
-              }
+              {...culling.gridProps}
               metaFilterOpen={metaFilterOpen}
               metaFilterActive={isMetaFilterActive(metaFilter)}
               onToggleMetaFilter={() => setMetaFilterOpen((v) => !v)}
@@ -3528,45 +3027,12 @@ export default function App() {
                 ) : null
               }
             />
-          ) : homeMode === "cull" ? (
-            <SuperPickyWorkbench
-              seedDir={spSeed}
-              onSeedUsed={clearSpSeed}
-              initialDirs={spDirsRef.current}
-              onDirsChange={rememberSpDirs}
-              runState={spRun}
-              onStart={(dir, opts) => void handleStartSuperPicky(dir, opts)}
-              onStartQueue={(items, shared) => void handleStartSuperPickyQueue(items, shared)}
-              onReset={handleResetSuperPicky}
-              onCancel={handleCancelSuperPicky}
-              onOpenSettings={() => setSettingsPage("superpicky")}
-              onViewResults={handleViewSuperPickyResults}
-              canExportReport={canExportReport}
-              canExportEbird={canExportEbird}
-              onExport={openSpExport}
-              workerStatus={workerStatus}
-              tipsBar={
-                settings.showHomeTips ? (
-                  <HomeTipsBar
-                    onOpenHelp={() => setHelpOpen(true)}
-                    onDismiss={() => updateSettings({ showHomeTips: false })}
-                  />
-                ) : undefined
-              }
-            />
           ) : (
-            <Welcome
+            culling.renderHome(tipsBar) ?? <Welcome
               recent={recent}
               onOpen={openRecent}
               onPick={pick}
-              tipsBar={
-                settings.showHomeTips ? (
-                  <HomeTipsBar
-                    onOpenHelp={() => setHelpOpen(true)}
-                    onDismiss={() => updateSettings({ showHomeTips: false })}
-                  />
-                ) : undefined
-              }
+              tipsBar={tipsBar}
             />
           )
         }
@@ -3579,7 +3045,7 @@ export default function App() {
               onOpenBirdId={() => setBirdIdDialog({ initialImage: null })}
               onOpenSpeciesLookup={() => setSpeciesLookupDialog({ initialQuery: null, initialKey: null })}
               onOpenIngest={() => setIngestSources([])}
-              onOpenStats={settings.labBirdStats ? () => setStatsOpen(true) : undefined}
+              onOpenStats={settings.labBirdStats ? () => culling.setStatsOpen(true) : undefined}
               onOpenVideoAnalysis={settings.labVideoAnalysis ? () => setVideoAnalysisOpen(true) : undefined}
               canIdentify={canIdentify}
               canLookupSpecies={canLookupSpecies}
@@ -3834,7 +3300,7 @@ export default function App() {
           }}
         />
       )}
-      {culling.dialogs}
+      {culling.dialogs.species}
       {renameDialog && folder && renameDialog.generation === folder.generation && (
         <BatchRenameDialog
           generation={renameDialog.generation}
@@ -4006,36 +3472,31 @@ export default function App() {
           }}
         />
       )}
-      {spExportDialog?.kind === "report" && (
-        <ReportExportDialog dir={spExportDialog.dir} onClose={() => setSpExportDialog(null)} />
-      )}
-      {spExportDialog?.kind === "ebird" && (
-        <EbirdExportDialog dir={spExportDialog.dir} onClose={() => setSpExportDialog(null)} />
-      )}
+      {culling.dialogs.exports}
       {updateDialogOpen && <UpdateCheckDialog onClose={() => setUpdateDialogOpen(false)} />}
       {videoAnalysisOpen && <VideoAnalysisDialog onClose={() => setVideoAnalysisOpen(false)} />}
       {helpOpen && (
         <HelpDialog
           onClose={() => setHelpOpen(false)}
           onOpenOnboarding={() => {
-            setStatsOpen(false);
+            cullingRef.current.setStatsOpen(false);
             setHome(true);
             setLayout((s) => ({ ...s, left: true, right: true }));
             setOnboardingOpen(true);
           }}
           onCheckUpdates={() => setUpdateDialogOpen(true)}
           onSwitchToBrowse={() => {
-            setStatsOpen(false);
+            cullingRef.current.setStatsOpen(false);
             setHome(true);
-            setHomeMode("browse");
+            culling.setHomeMode("browse");
           }}
           onSwitchToCull={() => {
-            setStatsOpen(false);
+            cullingRef.current.setStatsOpen(false);
             setHome(true);
-            setHomeMode("cull");
+            culling.setHomeMode("cull");
           }}
           onOpenBirdId={canIdentify ? () => setBirdIdDialog({ initialImage: null }) : undefined}
-          onOpenStats={settings.labBirdStats ? () => setStatsOpen(true) : undefined}
+          onOpenStats={settings.labBirdStats ? () => culling.setStatsOpen(true) : undefined}
           onOpenIngest={() => setIngestSources([])}
           onOpenSettings={() => setSettingsPage("general")}
         />
@@ -4045,7 +3506,7 @@ export default function App() {
           startupMode={settings.startupMode}
           onSelectMode={(startupMode) => {
             updateSettings({ startupMode });
-            if (home || !folder) setHomeMode(startupMode);
+            if (home || !folder) culling.setHomeMode(startupMode);
           }}
           onFinish={() => {
             updateSettings({ onboardingCompleted: true });
@@ -4068,7 +3529,7 @@ export default function App() {
           }}
           onOpenStats={() => {
             setSettingsPage(null);
-            setStatsOpen(true);
+            culling.setStatsOpen(true);
           }}
           general={
             <>
@@ -4098,7 +3559,7 @@ export default function App() {
                   value={settings.startupMode}
                   onChange={(startupMode) => {
                     updateSettings({ startupMode });
-                    if (home || !folder) setHomeMode(startupMode);
+                    if (home || !folder) culling.setHomeMode(startupMode);
                   }}
                 />
               </SettingRow>
@@ -4201,20 +3662,7 @@ export default function App() {
           }
         />
       )}
-      {aeDialogDir && (!aeRun || !aeRun.minimized) && (
-        <AestheticsDialog
-          dir={aeDialogDir}
-          defaultRecursive={folder?.root === aeDialogDir ? recursive : false}
-          runState={aeRun}
-          onStart={(dir, opts) => void handleStartAesthetics(dir, opts)}
-          onCancel={handleCancelAesthetics}
-          onMinimize={() => setAeRun((prev) => (prev ? { ...prev, minimized: true, dialogOpen: false } : prev))}
-          onClose={() => {
-            setAeDialogDir(null);
-            if (!aeRun?.running) setAeRun(null);
-          }}
-        />
-      )}
+      {culling.dialogs.top}
     </div>
   );
 }

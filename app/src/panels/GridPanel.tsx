@@ -63,7 +63,7 @@ export interface Counts {
   rejects: number;
 }
 
-interface Props {
+export interface GridPanelProps {
   folder: Opened;
   items: number[];
   counts: Counts;
@@ -122,7 +122,7 @@ interface Props {
   inQuickCollection?: ReadonlySet<number>;
 }
 
-export function GridPanel(p: Props) {
+export function GridPanel(p: GridPanelProps) {
   const { t } = useTranslation();
   const { folder, filter, onFilter } = p;
   const { showToolbarLabels, gridBirdCrop } = useSettings();
