@@ -110,71 +110,63 @@ export function QuotaBar({ q3, q2, disabled = false, onChange, onCommit }: Props
   const commitLatest = () => onCommit(latestRef.current[0], latestRef.current[1]);
 
   return (
-    <div className="flex flex-1 flex-col gap-1.5">
+    <div
+      ref={barRef}
+      className="relative flex h-7 min-w-0 flex-1 select-none overflow-hidden rounded-md border border-border-color bg-bg-primary text-xs font-semibold tabular"
+      aria-label={t("workbench.quotaLabel")}
+    >
       <div
-        ref={barRef}
-        className="relative flex h-7 w-full select-none overflow-hidden rounded-md border border-border-color bg-bg-primary text-xs font-semibold tabular"
-        aria-label={t("workbench.quotaLabel")}
+        className="flex items-center justify-center overflow-hidden whitespace-nowrap border-r-2 border-star bg-star/20 text-star"
+        style={{ width: `${q3}%` }}
       >
-        <div
-          className="flex items-center justify-center overflow-hidden whitespace-nowrap border-r-2 border-star bg-star/20 text-star"
-          style={{ width: `${q3}%` }}
-        >
-          {q3 >= 10 ? `3★ ${q3}%` : `${q3}%`}
-        </div>
-        <div
-          className="flex items-center justify-center overflow-hidden whitespace-nowrap border-r-2 border-pick bg-pick/20 text-pick"
-          style={{ width: `${q2}%` }}
-        >
-          {q2 >= 10 ? `2★ ${q2}%` : `${q2}%`}
-        </div>
-        <div
-          className="flex flex-1 items-center justify-center overflow-hidden whitespace-nowrap bg-info/15 text-info"
-        >
-          {q1 >= 12 ? `1★ ${q1}%` : `${q1}%`}
-        </div>
+        {q3 >= 10 ? `3★ ${q3}%` : `${q3}%`}
+      </div>
+      <div
+        className="flex items-center justify-center overflow-hidden whitespace-nowrap border-r-2 border-pick bg-pick/20 text-pick"
+        style={{ width: `${q2}%` }}
+      >
+        {q2 >= 10 ? `2★ ${q2}%` : `${q2}%`}
+      </div>
+      <div
+        className="flex flex-1 items-center justify-center overflow-hidden whitespace-nowrap bg-info/15 text-info"
+      >
+        {q1 >= 12 ? `1★ ${q1}%` : `${q1}%`}
+      </div>
 
-        {/* Draggable divider 1 (between 3★ and 2★) */}
-        <div
-          role="slider"
-          aria-label={t("workbench.quota3Aria")}
-          aria-valuemin={MIN_Q3}
-          aria-valuemax={MAX_Q3}
-          aria-valuenow={q3}
-          tabIndex={disabled ? -1 : 0}
-          onPointerDown={(e) => handlePointerDown("h1", e)}
-          onPointerMove={(e) => handlePointerMove("h1", e)}
-          onPointerUp={(e) => handlePointerUp("h1", e)}
-          onKeyDown={(e) => handleKeyDown("h1", e)}
-          onKeyUp={commitLatest}
-          onBlur={commitLatest}
-          className="absolute top-0 bottom-0 -ml-2 w-4 cursor-ew-resize"
-          style={{ left: `${q3}%` }}
-        />
-        {/* Draggable divider 2 (between 2★ and 1★) */}
-        <div
-          role="slider"
-          aria-label={t("workbench.quota2Aria")}
-          aria-valuemin={MIN_Q2}
-          aria-valuemax={MAX_Q2}
-          aria-valuenow={q2}
-          tabIndex={disabled ? -1 : 0}
-          onPointerDown={(e) => handlePointerDown("h2", e)}
-          onPointerMove={(e) => handlePointerMove("h2", e)}
-          onPointerUp={(e) => handlePointerUp("h2", e)}
-          onKeyDown={(e) => handleKeyDown("h2", e)}
-          onKeyUp={commitLatest}
-          onBlur={commitLatest}
-          className="absolute top-0 bottom-0 -ml-2 w-4 cursor-ew-resize"
-          style={{ left: `${q3 + q2}%` }}
-        />
-      </div>
-      <div className="flex items-center justify-between text-2xs text-text-tertiary">
-        <span>{t("workbench.quotaHint")}</span>
-        <span className="tabular">
-          3★ {q3}% · 2★ {q2}% · 1★ {q1}%
-        </span>
-      </div>
+      {/* Draggable divider 1 (between 3★ and 2★) */}
+      <div
+        role="slider"
+        aria-label={t("workbench.quota3Aria")}
+        aria-valuemin={MIN_Q3}
+        aria-valuemax={MAX_Q3}
+        aria-valuenow={q3}
+        tabIndex={disabled ? -1 : 0}
+        onPointerDown={(e) => handlePointerDown("h1", e)}
+        onPointerMove={(e) => handlePointerMove("h1", e)}
+        onPointerUp={(e) => handlePointerUp("h1", e)}
+        onKeyDown={(e) => handleKeyDown("h1", e)}
+        onKeyUp={commitLatest}
+        onBlur={commitLatest}
+        className="absolute top-0 bottom-0 -ml-2 w-4 cursor-ew-resize"
+        style={{ left: `${q3}%` }}
+      />
+      {/* Draggable divider 2 (between 2★ and 1★) */}
+      <div
+        role="slider"
+        aria-label={t("workbench.quota2Aria")}
+        aria-valuemin={MIN_Q2}
+        aria-valuemax={MAX_Q2}
+        aria-valuenow={q2}
+        tabIndex={disabled ? -1 : 0}
+        onPointerDown={(e) => handlePointerDown("h2", e)}
+        onPointerMove={(e) => handlePointerMove("h2", e)}
+        onPointerUp={(e) => handlePointerUp("h2", e)}
+        onKeyDown={(e) => handleKeyDown("h2", e)}
+        onKeyUp={commitLatest}
+        onBlur={commitLatest}
+        className="absolute top-0 bottom-0 -ml-2 w-4 cursor-ew-resize"
+        style={{ left: `${q3 + q2}%` }}
+      />
     </div>
   );
 }

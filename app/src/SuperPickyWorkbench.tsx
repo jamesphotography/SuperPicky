@@ -769,8 +769,8 @@ export function SuperPickyWorkbench({
 
           {/* Until the engine's settings are read the values are unknown: keep the room, show none. */}
           {params.ratingAlgorithm === "v2" ? (
-            <div className={clsx("flex items-start gap-3", !params.loaded && "invisible")}>
-              <span className="mt-1 w-16 shrink-0 text-xs text-text-secondary">
+            <div className={clsx("flex items-center gap-3", !params.loaded && "invisible")}>
+              <span className="w-16 shrink-0 text-xs text-text-secondary">
                 {t("workbench.quotaLabel")}
               </span>
               <QuotaBar
