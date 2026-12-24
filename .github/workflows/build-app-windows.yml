@@ -57,7 +57,7 @@ jobs:
           PYTHONUTF8: '1'
         run: |
           pnpm install --frozen-lockfile
-          pnpm tauri build --debug --no-bundle --features vendor-turbojpeg --config '{"identifier":"com.jamesphotography.superpicky.wintest"}'
+          pnpm tauri build --debug --no-bundle --features vendor-turbojpeg --config src-tauri/wintest.conf.json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/wintest.py target/debug/superpicky.exe com.jamesphotography.superpicky.wintest
           exit $LASTEXITCODE
