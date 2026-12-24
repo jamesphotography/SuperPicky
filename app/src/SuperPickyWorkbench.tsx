@@ -36,12 +36,15 @@ import { spPlatform } from "./platform";
 import { getSuperPickyConfig } from "./superpickyRunner";
 import {
   planStart,
+  shareChange,
   runOptionsFor,
   mergeFolders,
   overallProgress,
   type SpQueueItem,
   type SpRerunConfirm,
   type SpSharedOptions,
+  type SpShareChange,
+  type SpStartEntry,
 } from "./spQueue";
 import { consoleLines, formatElapsed, runCovers, type SpLogLine } from "./spRunLog";
 import type { SuperPickyRunState } from "./SuperPickyDialog";
@@ -68,6 +71,8 @@ interface QuickParams {
   birdidAuto: boolean;
   quota3: number;
   quota2: number;
+  /** Aesthetics share of the V2 ranking, %. */
+  aesShare: number;
   sharpness: number;
   aesthetics: number;
 }
@@ -81,6 +86,7 @@ const DEFAULT_PARAMS: QuickParams = {
   birdidAuto: true,
   quota3: 15,
   quota2: 25,
+  aesShare: 35,
   sharpness: 400,
   aesthetics: 5.0,
 };
@@ -98,6 +104,7 @@ function applyEngineValues(prev: QuickParams, vals: Record<string, unknown>): Qu
     birdidAuto: pick("birdid_auto_identify", Boolean, prev.birdidAuto),
     quota3: pick("rating_quota3", Number, prev.quota3),
     quota2: pick("rating_quota2", Number, prev.quota2),
+    aesShare: pick("v2_aesthetics_weight", Number, prev.aesShare),
     sharpness: pick("rating_sharpness", Number, prev.sharpness),
     aesthetics: pick("rating_aesthetics", Number, prev.aesthetics),
   };
@@ -172,6 +179,8 @@ export function SuperPickyWorkbench({
   const [resetConfirmDir, setResetConfirmDir] = useState<string | null>(null);
   /** A start that clears existing results, waiting for the user's OK. */
   const [rerunConfirm, setRerunConfirm] = useState<(SpRerunConfirm & { items: SpQueueItem[] }) | null>(null);
+  /** Only new photos would be culled, with another aesthetics share than the older ones. */
+  const [shareConfirm, setShareConfirm] = useState<(SpShareChange & { entries: SpStartEntry[] }) | null>(null);
   const [clearLocksOnReset, setClearLocksOnReset] = useState(false);
   const [copiedLog, setCopiedLog] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -424,15 +433,26 @@ export function SuperPickyWorkbench({
     } finally {
       setStarting(false);
     }
-    const { items, confirm } = planStart(
-      runnableEntries.map((e) => ({
-        dir: e.dir,
-        resumable: resumable(e),
-        processed: e.plan?.processed ?? null,
-        total: e.plan?.photos.total ?? 0,
-        rerun: e.mode === "rerun",
-      })),
-    );
+    const startEntries = runnableEntries.map((e): SpStartEntry => ({
+      dir: e.dir,
+      resumable: resumable(e),
+      processed: e.plan?.processed ?? null,
+      total: e.plan?.photos.total ?? 0,
+      rerun: e.mode === "rerun",
+      previousShare: e.plan?.previousAestheticsWeight,
+    }));
+    const { ratingAlgorithm, aesShare } = paramsRef.current;
+    const change = shareChange(startEntries, ratingAlgorithm === "v2" ? aesShare : null);
+    if (change) {
+      setShareConfirm({ ...change, entries: startEntries });
+      return;
+    }
+    startEntriesOrConfirm(startEntries);
+  };
+
+  /** Start, asking first when existing results would be cleared. */
+  const startEntriesOrConfirm = (startEntries: SpStartEntry[]) => {
+    const { items, confirm } = planStart(startEntries);
     if (confirm) {
       setRerunConfirm({ items, ...confirm });
       return;
@@ -985,6 +1005,50 @@ export function SuperPickyWorkbench({
         </footer>
         {tipsBar}
       </div>
+
+      {shareConfirm && (
+        <DialogShell
+          title={t("workbench.shareTitle")}
+          onClose={() => setShareConfirm(null)}
+          widthClass={DIALOG_WIDTH.confirm}
+        >
+          <div className="space-y-4 text-sm text-text-secondary">
+            <p className="m-0 leading-relaxed">
+              {t("workbench.shareBody", {
+                folders: shareConfirm.dirs.length,
+                old: shareConfirm.previous.map((v) => `${v}%`).join(" / "),
+                now: `${shareConfirm.now}%`,
+              })}
+            </p>
+            <p className="m-0 text-xs text-text-tertiary">{t("workbench.shareHint")}</p>
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <Button variant="ghost" onClick={() => setShareConfirm(null)}>
+                {t("common.cancel")}
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setShareConfirm(null);
+                  startEntriesOrConfirm(
+                    shareConfirm.entries.map((e) => (shareConfirm.dirs.includes(e.dir) ? { ...e, rerun: true } : e)),
+                  );
+                }}
+              >
+                {t("workbench.shareRerunBtn")}
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setShareConfirm(null);
+                  startEntriesOrConfirm(shareConfirm.entries);
+                }}
+              >
+                {t("workbench.shareNewBtn")}
+              </Button>
+            </div>
+          </div>
+        </DialogShell>
+      )}
 
       {rerunConfirm && (
         <DialogShell

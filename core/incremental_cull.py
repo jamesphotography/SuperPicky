@@ -57,8 +57,10 @@ class IncrementalDelta:
     existing_prefixes: Set[str] = field(default_factory=set)
     # 手动改过星级的张数（题注首行带手动标记）/ Photos whose rating was changed by hand
     manual_count: int = 0
-    # 上次整批选片用的美学占比（%）；没有记录按默认 / Aesthetics share of the last full cull
-    aesthetics_weight: int = round(W_TOPIQ * 100)
+    # 旧照片定星用的美学占比（%）：旧版选的没有记录，按默认；第一次选片中途停下时未知
+    # Aesthetics share behind the older stars: the default for results of older versions,
+    # None when the first cull was stopped before rating
+    aesthetics_weight: Optional[int] = round(W_TOPIQ * 100)
     new_raw_dict: Dict[str, str] = field(default_factory=dict)
     new_jpg_dict: Dict[str, str] = field(default_factory=dict)
     new_files_tbr: List[str] = field(default_factory=list)
@@ -83,6 +85,8 @@ class HistoricalV2Context:
     incremental rating, species floor, and picked calculation.
     """
 
+    # 本批之外已入库的照片数 / Photos on record besides this batch
+    photo_count: int = 0
     reference_photos: List[PhotoMetricsV2] = field(default_factory=list)
     existing_floor_species: Set[str] = field(default_factory=set)
     existing_star_3_scores: List[Tuple[float, float]] = field(default_factory=list)
@@ -268,6 +272,8 @@ def inspect_directory_delta(
                     delta.aesthetics_weight = int(share[0])
                 except (TypeError, ValueError):
                     pass
+            elif delta.has_resume_state:
+                delta.aesthetics_weight = None
 
     scan = scan_root_photos(dir_path, allowed_exts=allowed_exts)
     all_stems = set(scan.raw_dict) | set(scan.jpg_dict)
@@ -411,6 +417,7 @@ def load_historical_v2_context(
         prefix = row.get("filename")
         if not prefix or prefix in excluded:
             continue
+        ctx.photo_count += 1
 
         species_key = (
             (row.get("bird_species_en") or row.get("bird_species_cn") or "").strip()

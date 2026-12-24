@@ -823,6 +823,8 @@ export interface SuperPickyPlan {
   resumeAvailable: boolean;
   /** `manual`: photos whose rating was changed by hand (missing on older engines). */
   processed: { existing: number; new: number; manual?: number } | null;
+  /** Aesthetics share (%) the older photos were rated with; null when unknown or on older engines. */
+  previousAestheticsWeight: number | null;
   movesFiles: boolean;
   folders: SuperPickyPlanFolder[];
   settings: Record<string, unknown>;
@@ -848,6 +850,8 @@ export function toSuperPickyPlan(raw: Record<string, unknown>): SuperPickyPlan {
     removable: raw.removable === true,
     resumeAvailable: raw.resume_available === true,
     processed: (raw.processed as SuperPickyPlan["processed"]) ?? null,
+    previousAestheticsWeight:
+      typeof raw.previous_aesthetics_weight === "number" ? raw.previous_aesthetics_weight : null,
     movesFiles: raw.moves_files === true,
     folders: Array.isArray(raw.folders) ? (raw.folders as SuperPickyPlanFolder[]) : [],
     settings: (raw.settings as Record<string, unknown>) ?? {},

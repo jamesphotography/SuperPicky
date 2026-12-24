@@ -264,6 +264,27 @@ def test_note_when_the_aesthetics_share_changed(tmp_path: Path, monkeypatch: pyt
     if old is not None:
         assert f"{old}%" in expected and plan["notes"].index(expected) == 1
     assert plan["settings"]["aesthetics_weight"] == now
+    # 桌面版在点「开始」时用它和当前设置比较 / The desktop app compares this when Start is pressed
+    recorded = int(stored) if str(stored).isdigit() else 35
+    assert plan["previous_aesthetics_weight"] == recorded
+
+
+def test_first_cull_stopped_halfway_has_no_previous_share(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """第一次选片中途停下、还没有占比记录：不能说成「上次是 35%」。"""
+    from advanced_config import get_advanced_config
+    from tools.report_db import ReportDB
+    from tools.resume_state import ResumeStateManager
+
+    _touch(tmp_path, "A.NEF", "B.NEF")
+    db = ReportDB(str(tmp_path))
+    db.insert_photo({"filename": "A", "original_path": "A.NEF", "current_path": "A.NEF", "rating": 0})
+    db.close()
+    state = ResumeStateManager(str(tmp_path))
+    assert state.start(["A", "B"]) and state.mark_completed("A")
+    monkeypatch.setitem(get_advanced_config().config, "v2_aesthetics_weight", 75)
+    plan = _plan(tmp_path)
+    assert plan["resume_available"] and plan["previous_aesthetics_weight"] is None
+    assert not [n for n in plan["notes"] if "75%" in n]
 
 
 def test_no_share_note_for_a_folder_never_culled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

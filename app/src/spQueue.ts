@@ -200,6 +200,16 @@ export interface SpStartEntry {
   total: number;
   /** 用户选了「全部重选」。The user chose a full rerun. */
   rerun: boolean;
+  /** 旧照片定星用的美学占比（%），未知为空。Aesthetics share (%) behind the older stars, if known. */
+  previousShare?: number | null;
+}
+
+/** 补跑会让新旧照片用两种美学占比的文件夹。Folders where culling only new photos mixes two shares. */
+export interface SpShareChange {
+  dirs: string[];
+  /** 旧照片用过的占比（去重）。The distinct shares used before. */
+  previous: number[];
+  now: number;
 }
 
 /** 重选会清掉的内容，开始前必须给用户确认。What a full rerun clears; must be confirmed first. */
@@ -249,6 +259,30 @@ export function planStart(entries: SpStartEntry[]): { items: SpQueueItem[]; conf
           manual: cleared.reduce((n, e) => n + (e.processed?.manual ?? 0), 0),
         };
   return { items, confirm };
+}
+
+/**
+ * 只补跑新照片、而美学占比已经变了的文件夹：旧星级不会重排，开始前要让用户选。
+ *
+ * Folders about to cull only new photos although the aesthetics share changed: their older
+ * stars are not re-ranked, so the user must choose before the run starts.
+ *
+ * @param entries - 列表里可以开始的文件夹 / The startable folders.
+ * @param now - 现在的占比（%）；V1 评星不用占比，传 null / Current share; null under V1 rating.
+ * @returns 没有这样的文件夹时为 null / null when no folder is affected.
+ */
+export function shareChange(entries: SpStartEntry[], now: number | null): SpShareChange | null {
+  if (now === null) return null;
+  const { items } = planStart(entries);
+  const changed = entries.filter(
+    (e, i) => items[i].action === "incremental" && e.previousShare != null && e.previousShare !== now,
+  );
+  if (changed.length === 0) return null;
+  return {
+    dirs: changed.map((e) => e.dir),
+    previous: [...new Set(changed.map((e) => e.previousShare as number))],
+    now,
+  };
 }
 
 /**

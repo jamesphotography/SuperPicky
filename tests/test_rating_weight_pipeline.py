@@ -6,6 +6,7 @@
 The cull pipeline follows the aesthetics-share setting: gates, stars, picked
 flags and the value recorded in report.db. V1 rating is unaffected.
 """
+import sqlite3
 import types
 from pathlib import Path
 from typing import Dict, Set
@@ -106,6 +107,22 @@ def test_aesthetics_only_batch(tmp_path, monkeypatch):
 def test_incremental_run_keeps_the_recorded_share(tmp_path, monkeypatch):
     """只处理新照片时旧星级仍是旧占比排的，记录不能改成新占比。"""
     db = ReportDB(str(tmp_path))
+    db.insert_photo({"filename": "OLD", "original_path": "OLD.NEF", "current_path": "OLD.NEF", "has_bird": 0, "rating": -1})
     db.set_meta("v2_aesthetics_weight", "35")
     db.close()
     assert _finish_batch(tmp_path, monkeypatch, 75, incremental=True)["meta"] == "35"
+
+
+def test_incremental_run_without_older_photos_records_the_share(tmp_path, monkeypatch):
+    """文件夹里没有旧照片时，这批就是全部，占比要记下来。"""
+    assert _finish_batch(tmp_path, monkeypatch, 75, incremental=True)["meta"] == "75"
+
+
+def test_failing_to_record_the_share_does_not_lose_the_stars(tmp_path, monkeypatch):
+    """占比只用于提示，写不进去不能中断整批。"""
+    def locked(self, key, value):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(ReportDB, "set_meta", locked)
+    out = _finish_batch(tmp_path, monkeypatch, 0)
+    assert out["stars"] == {"SHARP": 3, "NOTOPIQ": 3, "PRETTY": 2}

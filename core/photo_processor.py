@@ -4510,11 +4510,6 @@ class PhotoProcessor:
                 existing_floor_species=existing_floor_species,
                 aes_weight=aes_weight,
             )
-            # 记下这批用的占比，下次选片前可提示占比变了；只处理新照片时旧星级没重排，不改记录
-            # Record the share for the next run's notice; an incremental run leaves
-            # older stars as they were, so it keeps the recorded value
-            if self.report_db is not None and not getattr(self, "_incremental_mode", False):
-                self.report_db.set_meta("v2_aesthetics_weight", str(round(aes_weight * 100)))
             v2_changed = 0
             for prefix, pend in v2_pending.items():
                 res = v2_results.get(prefix)
@@ -4625,6 +4620,17 @@ class PhotoProcessor:
                         self.report_db.update_photo(prefix, db_update)
                     except Exception as e:
                         self._log(f"[Rating] species floor DB update failed: {prefix}: {e}", "warning")
+            # 记下这批用的占比，下次选片前可提示占比变了。补跑新照片时旧星级没重排，不改记录；
+            # 只用于提示，写不进去不影响选片
+            # Record the share for the next run's notice. Culling only new photos leaves the
+            # older stars as they were, so the record stays; a failed write never stops the run
+            keeps_older = getattr(self, "_incremental_mode", False) and bool(
+                self._historical_v2_ctx and self._historical_v2_ctx.photo_count)
+            if self.report_db is not None and not keeps_older:
+                try:
+                    self.report_db.set_meta("v2_aesthetics_weight", str(round(aes_weight * 100)))
+                except Exception as e:
+                    self._log(f"[Rating] aesthetics share not recorded: {e}", "warning")
             # 每个保底提级记一行日志 / one log line per species-floor raise
             for prefix, res in v2_results.items():
                 if res.reason_key == "rating_v2.species_floor":

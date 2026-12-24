@@ -3,6 +3,7 @@ import type { SuperPickyRunOutcome, SuperPickyRunOptions } from "./api";
 import {
   folderAction,
   planStart,
+  shareChange,
   type SpStartEntry,
   folderKey,
   folderState,
@@ -203,6 +204,37 @@ describe("planStart", () => {
     ]);
     expect(plan.items.map((i) => i.action)).toEqual(["reprocess", "reprocess", "resume"]);
     expect(plan.confirm).toEqual({ folders: 2, photos: 20, manual: 2 });
+  });
+});
+
+describe("shareChange", () => {
+  const entry = (dir: string, over: Partial<SpStartEntry> = {}): SpStartEntry => ({
+    dir,
+    resumable: false,
+    processed: { existing: 8, new: 2 },
+    total: 10,
+    rerun: false,
+    previousShare: 35,
+    ...over,
+  });
+
+  it("reports folders where only new photos would be culled with another share", () => {
+    const entries = [entry("/a"), entry("/b", { previousShare: 50 }), entry("/c", { previousShare: 75 })];
+    expect(shareChange(entries, 75)).toEqual({ dirs: ["/a", "/b"], previous: [35, 50], now: 75 });
+  });
+
+  it("treats 0% as a real share", () => {
+    expect(shareChange([entry("/a", { previousShare: 0 })], 35)?.previous).toEqual([0]);
+    expect(shareChange([entry("/a")], 0)?.now).toBe(0);
+  });
+
+  it("stays silent when nothing is mixed: same share, unknown share, full rerun, resume, all done, V1", () => {
+    expect(shareChange([entry("/a")], 35)).toBeNull();
+    expect(shareChange([entry("/a", { previousShare: null }), entry("/b", { previousShare: undefined })], 75)).toBeNull();
+    expect(shareChange([entry("/a", { rerun: true })], 75)).toBeNull();
+    expect(shareChange([entry("/a", { resumable: true })], 75)).toBeNull();
+    expect(shareChange([entry("/a", { processed: { existing: 10, new: 0 } })], 75)).toBeNull();
+    expect(shareChange([entry("/a")], null)).toBeNull();
   });
 });
 
