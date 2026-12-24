@@ -77,22 +77,23 @@ def test_prepare_renames_hashes_and_lists_downloads(tmp_path: Path) -> None:
     out = tmp_path / "out"
     body = tmp_path / "body.md"
     rc = rt.main([
-        "prepare", "--tag", "v5.0.0-rc1", "--sha", "abcdef0123456", "--repo", "o/r",
+        "prepare", "--tag", "v5.0.0-rc1", "--repo", "o/r",
         "--mac-dir", str(tmp_path / "mac"), "--win-dir", str(tmp_path / "win"),
         "--out-dir", str(out), "--notes-in", str(notes), "--notes-out", str(body),
+        "--short-notes-dir", str(tmp_path / "short"),
     ])
     assert rc == 0
     names = sorted(p.name for p in out.iterdir())
     assert names == [
         "SHA256SUMS.txt",
-        "SuperPicky_v5.0.0-rc1_arm64_abcdef0.pkg",
-        "SuperPicky_v5.0.0-rc1_x64_abcdef0_setup.exe",
+        "SuperPicky_v5.0.0-rc1_Full_Mac_arm64.pkg",
+        "SuperPicky_v5.0.0-rc1_Full_Windows_x64_setup.exe",
     ]
     sums = (out / "SHA256SUMS.txt").read_text(encoding="utf-8")
     assert sums.count("\n") == 2 and "_setup.exe" in sums
     text = body.read_text(encoding="utf-8")
-    assert text.startswith("# SuperPicky 5.0.0\n\n中文说明")
-    url = "https://github.com/o/r/releases/download/v5.0.0-rc1/SuperPicky_v5.0.0-rc1_arm64_abcdef0.pkg"
+    assert text.startswith("## Download / 下载\n") and "# SuperPicky 5.0.0\n\n中文说明" in text
+    url = "https://github.com/o/r/releases/download/v5.0.0-rc1/SuperPicky_v5.0.0-rc1_Full_Mac_arm64.pkg"
     assert f"({url})" in text and f"(https://gh-proxy.com/{url})" in text
     assert "Intel Mac" in text
 
@@ -117,12 +118,13 @@ def test_prepare_adds_update_packages_and_site_manifest(tmp_path: Path) -> None:
     out = tmp_path / "out"
     body = tmp_path / "body.md"
     assert rt.main([
-        "prepare", "--tag", "v5.0.0-rc2", "--sha", "abcdef0123456", "--repo", "o/r",
+        "prepare", "--tag", "v5.0.0-rc2", "--repo", "o/r",
         "--mac-dir", str(tmp_path / "mac"), "--win-dir", str(tmp_path / "win"),
         "--mac-update-dir", str(tmp_path / "macu"), "--win-update-dir", str(tmp_path / "winu"),
         "--out-dir", str(out), "--notes-in", str(notes), "--notes-out", str(body),
+        "--short-notes-dir", str(tmp_path / "short"),
     ]) == 0
-    pkg, exe = "SuperPicky-5.0.0-rc2-update-arm64.pkg", "SuperPicky-5.0.0-rc2-update-x64.exe"
+    pkg, exe = "SuperPicky_v5.0.0-rc2_Update_Mac_arm64.pkg", "SuperPicky_v5.0.0-rc2_Update_Windows_x64.exe"
     assert (out / pkg).read_bytes() == b"macu" and (out / exe).read_bytes() == b"winu"
     sums = (out / "SHA256SUMS.txt").read_text(encoding="utf-8")
     assert pkg in sums and exe in sums and sums.count("\n") == 4
@@ -134,4 +136,30 @@ def test_prepare_adds_update_packages_and_site_manifest(tmp_path: Path) -> None:
     assert entry["sha256"] == rt.sha256_of(out / pkg)
     assert entry["models"] == rt.read_models(REPO_ROOT)
     text = body.read_text(encoding="utf-8")
-    assert f"/{pkg})" not in text and "-update-" in text
+    assert f"/{pkg})" not in text and "`Update`" in text
+
+
+def test_short_notes_win_over_changelog(tmp_path: Path) -> None:
+    """有简短说明就用它并附完整说明链接，RC 与正式版共用一份 / Short notes win and link the full list."""
+    fallback = tmp_path / "notes.md"
+    fallback.write_text("很长的说明\n", encoding="utf-8")
+    (tmp_path / "5.1.0.md").write_text("简短说明\n", encoding="utf-8")
+    for tag in ("v5.1.0", "v5.1.0-rc2"):
+        text = rt.release_notes(tag, "o/r", tmp_path, fallback)
+        assert text.startswith("简短说明") and "很长的说明" not in text
+        assert f"https://github.com/o/r/blob/{tag}/ChangeLog.md" in text
+
+
+def test_missing_short_notes_falls_back_with_warning(tmp_path: Path, capsys) -> None:
+    """没写简短说明时退回 ChangeLog 并给出警告 / Missing short notes: ChangeLog text plus a warning."""
+    fallback = tmp_path / "notes.md"
+    fallback.write_text("很长的说明\n", encoding="utf-8")
+    assert rt.release_notes("v5.1.0", "o/r", tmp_path, fallback) == "很长的说明"
+    assert "::warning::" in capsys.readouterr().out
+
+
+def test_current_version_has_bilingual_short_notes() -> None:
+    """当前版本的简短说明已写好，且中英文都有 / The current version has short notes in both languages."""
+    version = rt.read_versions(REPO_ROOT)["constants.py"]
+    text = rt.short_notes_path(f"v{version}", REPO_ROOT / "docs" / "release-notes").read_text(encoding="utf-8")
+    assert "What's new" in text and "新功能" in text

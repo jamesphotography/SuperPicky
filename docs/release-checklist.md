@@ -18,10 +18,12 @@ user-visible defect.
    `app/src-tauri/tauri.conf.json`、`app/package.json`、`app/engine.lock.json`。不一致时发布第一步就失败。
    Bump the four version fields; the first job fails if they differ.
 2. 在 `ChangeLog.md` 顶部写 `# SuperPicky 5.0.0` + `# SuperPicky 5.0.0（中文）` 两段（截取规则同 4.x）。
+   再写发布页用的简短说明 `docs/release-notes/5.0.0.md`（中英文各几条；RC 与正式版共用；没写会退回 ChangeLog 全文并警告）。
+   Also write the short bilingual notes for the release page in `docs/release-notes/<version>.md`.
    升级过 Rust 或前端依赖时，先重跑 `cd app && python3 scripts/build_third_party_notices.py` 更新第三方许可声明。
    After upgrading Rust or frontend packages, regenerate the third-party notices with that script.
 3. 推 tag `v5.0.0-rc1`：校验版本 → Mac（签名+公证）与 Windows 打包 → 建 **Release 草稿**
-   （RC 标 prerelease；附件 Mac `.pkg`、`_setup.exe`、两个轻量更新包、`SHA256SUMS.txt`、`update_packages.json`；正文末尾自动加下载清单，含 gh-proxy 大陆镜像）。
+   （RC 标 prerelease；附件：完整版 `_Full_Mac_arm64.pkg`、`_Full_Windows_x64_setup.exe`，更新版 `_Update_Mac_arm64.pkg`、`_Update_Windows_x64.exe`，`SHA256SUMS.txt`、`update_packages.json`；正文开头自动加下载表格，含 gh-proxy 大陆镜像）。
    Push the tag: versions checked, both platforms built, a **draft** release created.
 4. 下载草稿附件核对（Mac：`stapler validate` + `spctl`；两边核 SHA-256），确认后在 GitHub 上点 Publish。
    Verify the draft's assets, then publish by hand.

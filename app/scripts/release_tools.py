@@ -7,7 +7,8 @@ SuperPicky 5.0 发布辅助脚本（供 .github/workflows/release-app.yml 调用
 - check-version: 核对 tag 与四处版本号一致（constants.py、tauri.conf.json、package.json、
   engine.lock.json），不一致直接失败，避免发出「包名是新版、里面是旧版」的安装包。
 - prepare: 把 Mac / Windows 打包工作流的产物整理成 Release 附件（统一命名、合并
-  SHA256SUMS；有轻量更新包时另出 update_packages.json，供贴进官网清单），并在 ChangeLog 截出的说明末尾追加「Download / 下载」清单。
+  SHA256SUMS；有轻量更新包时另出 update_packages.json，供贴进官网清单），并生成发布页正文：
+  「Download / 下载」表格在前，后接 docs/release-notes/ 里的简短说明（没写则用 ChangeLog 截出的说明）。
 
 Release helper for SuperPicky 5.0, used by .github/workflows/release-app.yml.
 
@@ -17,7 +18,8 @@ Subcommands:
   named as the new version never contains the old one.
 - prepare: turn the mac / Windows build artifacts into release assets (uniform names,
   one SHA256SUMS, plus update_packages.json for the site manifest when update packages
-  are given) and append a "Download" list to the notes cut from ChangeLog.md.
+  are given) and write the release page: a "Download" table first, then the short notes
+  from docs/release-notes/ (or the text cut from ChangeLog.md when there are none).
 """
 
 from __future__ import annotations
@@ -42,6 +44,9 @@ VERSION_SOURCES = {
 }
 
 MIRROR_PREFIX = "https://gh-proxy.com/"
+
+# 发布页用的简短说明 / Short notes for the release page.
+SHORT_NOTES_DIR = REPO_ROOT / "docs" / "release-notes"
 
 
 def read_versions(root: Path) -> dict[str, str]:
@@ -122,8 +127,7 @@ def update_asset_names(tag: str) -> tuple[str, str]:
     tuple[str, str]: (Mac 安装包, Windows 安装器 / installer)
     """
 
-    version = tag.removeprefix("v")
-    return f"SuperPicky-{version}-update-arm64.pkg", f"SuperPicky-{version}-update-x64.exe"
+    return f"SuperPicky_{tag}_Update_Mac_arm64.pkg", f"SuperPicky_{tag}_Update_Windows_x64.exe"
 
 
 def site_update_packages(tag: str, repo: str, mac: Path, exe: Path, models: dict[str, str]) -> dict:
@@ -259,55 +263,104 @@ def single(directory: Path, pattern: str) -> Path:
     return found[0]
 
 
-def asset_names(tag: str, sha: str) -> tuple[str, str]:
+def asset_names(tag: str) -> tuple[str, str]:
     """
-    Release 附件的统一文件名（版本 + 平台 + 7 位提交号）。
+    完整安装包的文件名；`Full` 与轻量更新包的 `Update` 相对，让下载的人一眼分清。
+    Full installer file names; `Full` contrasts with `Update` on the light packages.
+
+    参数 / Parameters:
+    tag (str): Release tag
+
+    返回 / Return:
+    tuple[str, str]: (Mac 安装包, Windows 安装器 / installer)
+    """
+
+    return f"SuperPicky_{tag}_Full_Mac_arm64.pkg", f"SuperPicky_{tag}_Full_Windows_x64_setup.exe"
+
+
+def short_notes_path(tag: str, directory: Path) -> Path:
+    """
+    某个 tag 的简短说明文件；RC 与正式版共用一份（v5.1.0-rc2 → 5.1.0.md）。
+    The short notes file for a tag; RCs share the final version's file.
+
+    参数 / Parameters:
+    tag (str): Release tag
+    directory (Path): 简短说明目录 / Short notes directory
+
+    返回 / Return:
+    Path: 文件路径，不保证存在 / File path, which may not exist
+    """
+
+    return directory / f"{tag.removeprefix('v').split('-')[0]}.md"
+
+
+def release_notes(tag: str, repo: str, directory: Path, fallback: Path) -> str:
+    """
+    发布页的说明文字：有简短说明就用它并附完整说明的链接，否则用 ChangeLog 截出的全文并警告。
 
     参数:
     tag (str): Release tag
-    sha (str): 构建所用提交
+    repo (str): owner/name
+    directory (Path): 简短说明目录
+    fallback (Path): 从 ChangeLog.md 截出的说明
 
     返回:
-    tuple[str, str]: (Mac 安装包 名, Windows 安装器名)
+    str: Markdown，末尾不带换行
 
-    Uniform asset names (version + platform + 7-char commit).
+    Notes for the release page: the short notes plus a link to the full list, or the text
+    cut from ChangeLog.md with a warning when there are no short notes.
 
     Return:
-    tuple[str, str]: (mac installer name, Windows installer name)
+    str: Markdown without a trailing newline
     """
 
-    short = sha[:7]
-    return f"SuperPicky_{tag}_arm64_{short}.pkg", f"SuperPicky_{tag}_x64_{short}_setup.exe"
+    short = short_notes_path(tag, directory)
+    if not short.is_file():
+        print(f"::warning::{short.name} not found in {directory}; using the full ChangeLog text")
+        return fallback.read_text(encoding="utf-8").rstrip("\n")
+    link = f"https://github.com/{repo}/blob/{tag}/ChangeLog.md"
+    text = short.read_text(encoding="utf-8").rstrip("\n")
+    return f"{text}\n\n---\n\n[Full change list / 完整更新说明]({link})"
 
 
-def render_downloads(tag: str, repo: str, files: list[tuple[str, str, int]]) -> str:
+def render_downloads(tag: str, repo: str, files: list[tuple[str, str, int]], has_updates: bool) -> str:
     """
-    生成「Download / 下载」清单（GitHub 直链 + 大陆镜像）。
+    生成「Download / 下载」表格（GitHub 直链 + 大陆镜像）和 Full / Update 的区别。
 
     参数:
     tag (str): Release tag
     repo (str): owner/name
     files (list[tuple[str, str, int]]): (平台说明, 文件名, 字节数)
+    has_updates (bool): 附件里是否有轻量更新包
 
     返回:
     str: Markdown，以换行结尾
 
-    Build the "Download" list (GitHub link + mainland China mirror).
+    Build the "Download" table (GitHub link + mainland China mirror) and explain Full / Update.
 
     Return:
     str: Markdown, newline-terminated
     """
 
     base = f"https://github.com/{repo}/releases/download/{tag}"
-    lines = ["## Download / 下载", ""]
+    lines = [
+        "## Download / 下载",
+        "",
+        "**New install or coming from 4.x: get the Full version. / 新安装，或从 4.x 升级：请下载完整版（Full）。**",
+        "",
+        "| | GitHub | Mirror / 大陆镜像 |",
+        "|---|---|---|",
+    ]
     for label, name, size in files:
         url = f"{base}/{name}"
-        lines.append(f"- {label} — [{name}]({url}) · {display_size(size)} · [中国大陆镜像]({MIRROR_PREFIX}{url})")
-    lines += [
-        "- Intel Mac — not available in 5.0; please keep using 4.6 / 5.0 不支持 Intel Mac，请继续使用 4.6 系列",
-        "",
-        "SHA-256: `SHA256SUMS.txt`",
-    ]
+        lines.append(f"| {label} | [Full / 完整版 · {display_size(size)}]({url}) | [Mirror / 镜像]({MIRROR_PREFIX}{url}) |")
+    lines += ["", "- **`Full` / 完整版**: includes the AI models. / 包含 AI 模型，可以直接使用。"]
+    if has_updates:
+        lines.append(
+            "- **`Update` / 更新版**: no AI models; used by the in-app update, so you don't need to download it "
+            "yourself. / 不含 AI 模型，供应用内更新使用，不用自己下载。"
+        )
+    lines.append("- Intel Macs are not supported; please stay on 4.6. / 不支持 Intel Mac，请继续使用 4.6。")
     return "\n".join(lines) + "\n"
 
 
@@ -330,13 +383,13 @@ def cmd_check_version(args: argparse.Namespace) -> int:
 
 def cmd_prepare(args: argparse.Namespace) -> int:
     """
-    prepare 子命令：复制并改名两个安装包、写 SHA256SUMS.txt、追加下载清单。
-    The prepare subcommand: copy + rename both installers, write SHA256SUMS.txt, append downloads.
+    prepare 子命令：复制并改名两个安装包、写 SHA256SUMS.txt、生成发布页正文。
+    The prepare subcommand: copy + rename both installers, write SHA256SUMS.txt and the release page.
     """
 
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    pkg_name, exe_name = asset_names(args.tag, args.sha)
+    pkg_name, exe_name = asset_names(args.tag)
     pkg = out / pkg_name
     exe = out / exe_name
     shutil.copy2(single(Path(args.mac_dir), "*.pkg"), pkg)
@@ -353,22 +406,17 @@ def cmd_prepare(args: argparse.Namespace) -> int:
     sums = "".join(f"{sha256_of(p)}  {p.name}\n" for p in packages)
     (out / "SHA256SUMS.txt").write_text(sums, encoding="utf-8", newline="\n")
 
-    notes = Path(args.notes_in).read_text(encoding="utf-8").rstrip("\n")
+    notes = release_notes(args.tag, args.repo, Path(args.short_notes_dir), Path(args.notes_in))
     section = render_downloads(
         args.tag,
         args.repo,
         [
-            ("**Mac (Apple silicon, macOS 14+)**", pkg.name, pkg.stat().st_size),
-            ("**Windows 10/11 64-bit**", exe.name, exe.stat().st_size),
+            ("**Mac** · Apple silicon, macOS 14+", pkg.name, pkg.stat().st_size),
+            ("**Windows** · 10/11 64-bit", exe.name, exe.stat().st_size),
         ],
+        has_updates=len(packages) > 2,
     )
-    if len(packages) > 2:
-        section += (
-            "\nFiles named `-update-` are for the in-app update and contain no AI models; "
-            "for a first install use the links above. / 文件名带 `-update-` 的是应用内更新用的轻量包，"
-            "不含 AI 模型；首次安装请用上面的完整包。\n"
-        )
-    Path(args.notes_out).write_text(f"{notes}\n\n{section}", encoding="utf-8", newline="\n")
+    Path(args.notes_out).write_text(f"{section}\n---\n\n{notes}\n", encoding="utf-8", newline="\n")
     print(sums, end="")
     return 0
 
@@ -389,14 +437,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("prepare", help="整理 Release 附件与说明 / assemble assets and notes")
     p.add_argument("--tag", required=True)
-    p.add_argument("--sha", required=True)
     p.add_argument("--repo", required=True)
     p.add_argument("--mac-dir", required=True)
     p.add_argument("--win-dir", required=True)
     p.add_argument("--mac-update-dir", help="Mac 轻量更新包目录 / mac update package dir")
     p.add_argument("--win-update-dir", help="Windows 轻量更新包目录 / Windows update package dir")
     p.add_argument("--out-dir", required=True)
-    p.add_argument("--notes-in", required=True)
+    p.add_argument("--notes-in", required=True, help="ChangeLog 截出的说明，备用 / ChangeLog text, the fallback")
+    p.add_argument("--short-notes-dir", default=str(SHORT_NOTES_DIR), help="简短说明目录 / short notes dir")
     p.add_argument("--notes-out", required=True)
     p.set_defaults(func=cmd_prepare)
     return parser
