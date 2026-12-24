@@ -1708,6 +1708,7 @@
     "plan_no_photos_root": "這個資料夾裡沒有可處理的照片（不含子資料夾）：{directory}",
     "plan_subfolders_hint": "有 {count} 個子資料夾裡有照片，請分別選擇這些子資料夾。",
     "plan_note_processed": "這個資料夾已有 {existing} 張照片的選片結果；還有 {new} 張沒選過。",
+    "plan_note_aes_weight": "這個資料夾上次選片的美學佔比是 {old}%，現在是 {new}%。只處理新照片時，舊照片的星級不變；想統一標準，請全部重新選片。",
     "plan_note_resume": "上次處理沒有完成，可以繼續處理。",
     "plan_note_no_move": "不移動檔案：星級只寫進照片的中繼資料。",
     "plan_note_birdid_location": "識鳥國家/地區：{location}",

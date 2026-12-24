@@ -230,3 +230,45 @@ def test_plan_counts_manually_rated_photos(tmp_path: Path) -> None:
                          "current_path": f"{stem}.jpg", "rating": 1, "caption": caption})
     db.close()
     assert _plan(tmp_path)["processed"] == {"existing": 2, "new": 1, "manual": 1}
+
+
+@pytest.mark.parametrize("algo,stored,now,old", [
+    ("v2", "35", 75, 35), ("v2", "75", 75, None), ("v2", "0", 35, 0),
+    ("v2", None, 35, None), ("v2", None, 75, 35),   # None：旧文件夹没有记录，按默认 35%
+    ("v2", "abc", 35, None), ("v1", "35", 75, None),
+])
+def test_note_when_the_aesthetics_share_changed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, algo: str,
+                                                stored: Any, now: int, old: Any) -> None:
+    """
+    已有结果的文件夹，上次与现在的美学占比不同就提示（V2 才提示）；提示不放最后一条。
+    A culled folder whose recorded aesthetics share differs gets a note (V2 only), never as the last one.
+    """
+    from advanced_config import get_advanced_config
+    from tools.i18n import get_i18n
+    from tools.report_db import ReportDB
+
+    _touch(tmp_path, "A.NEF", "B.NEF")
+    db = ReportDB(str(tmp_path))
+    db.insert_photo({"filename": "A", "original_path": "A.NEF", "current_path": "A.NEF", "rating": 2})
+    if stored is not None:
+        db.set_meta("v2_aesthetics_weight", stored)
+    db.close()
+    cfg = get_advanced_config()
+    monkeypatch.setitem(cfg.config, "rating_algorithm", algo)
+    monkeypatch.setitem(cfg.config, "v2_aesthetics_weight", now)
+
+    plan = _plan(tmp_path)
+    expected = None if old is None else get_i18n().t("cli.plan_note_aes_weight", old=old, new=now)
+    assert [n for n in plan["notes"] if n == expected] == ([] if old is None else [expected])
+    assert len([n for n in plan["notes"] if f"{now}%" in n]) == (0 if old is None else 1)
+    if old is not None:
+        assert f"{old}%" in expected and plan["notes"].index(expected) == 1
+    assert plan["settings"]["aesthetics_weight"] == now
+
+
+def test_no_share_note_for_a_folder_never_culled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from advanced_config import get_advanced_config
+
+    _touch(tmp_path, "A.NEF")
+    monkeypatch.setitem(get_advanced_config().config, "v2_aesthetics_weight", 75)
+    assert not [n for n in _plan(tmp_path)["notes"] if "75%" in n]

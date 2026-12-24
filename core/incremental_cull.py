@@ -21,7 +21,7 @@ from core.folder_layout import LAYOUT_FLAT
 from core.iso_sharpness import display_aesthetic, display_head_sharpness
 from core.processed_lookup import _with_read_connection
 from core.rating_caption import MANUAL_MARK
-from core.rating_quota import PhotoMetricsV2, SPECIES_FLOOR_RATING
+from core.rating_quota import PhotoMetricsV2, SPECIES_FLOOR_RATING, W_TOPIQ
 from tools.resume_state import ResumeStateManager
 
 _BURST_DIR_RE = re.compile(r"^burst_(\d+)$")
@@ -57,6 +57,8 @@ class IncrementalDelta:
     existing_prefixes: Set[str] = field(default_factory=set)
     # 手动改过星级的张数（题注首行带手动标记）/ Photos whose rating was changed by hand
     manual_count: int = 0
+    # 上次整批选片用的美学占比（%）；没有记录按默认 / Aesthetics share of the last full cull
+    aesthetics_weight: int = round(W_TOPIQ * 100)
     new_raw_dict: Dict[str, str] = field(default_factory=dict)
     new_jpg_dict: Dict[str, str] = field(default_factory=dict)
     new_files_tbr: List[str] = field(default_factory=list)
@@ -259,6 +261,13 @@ def inspect_directory_delta(
                         row["original_path"] or "",
                         row["current_path"] or "",
                     )
+            share = _with_read_connection(db_path, lambda conn: conn.execute(
+                "SELECT value FROM meta WHERE key = 'v2_aesthetics_weight'").fetchone())
+            if share is not None:
+                try:
+                    delta.aesthetics_weight = int(share[0])
+                except (TypeError, ValueError):
+                    pass
 
     scan = scan_root_photos(dir_path, allowed_exts=allowed_exts)
     all_stems = set(scan.raw_dict) | set(scan.jpg_dict)

@@ -314,6 +314,7 @@ def build_plan(directory: str, settings: Any, *, organize: bool, cfg: Any,
         "skill_level": cfg.skill_level,
         "rating_algorithm": cfg.rating_algorithm,
         "quota3": rating["rating_quota3"], "quota2": rating["rating_quota2"],
+        "aesthetics_weight": cfg.v2_aesthetics_weight,
         "sharpness": settings.sharpness_threshold, "aesthetics": settings.nima_threshold,
         "flight": bool(settings.detect_flight), "burst": bool(settings.detect_burst),
         "birdid": birdid, "folder_layout": layout,
@@ -324,6 +325,8 @@ def build_plan(directory: str, settings: Any, *, organize: bool, cfg: Any,
     notes: List[str] = []
     if plan["processed"]:
         notes.append(t("cli.plan_note_processed", **plan["processed"]))
+        if cfg.rating_algorithm == "v2" and delta.aesthetics_weight != cfg.v2_aesthetics_weight:
+            notes.append(t("cli.plan_note_aes_weight", old=delta.aesthetics_weight, new=cfg.v2_aesthetics_weight))
     if plan["resume_available"]:
         notes.append(t("cli.plan_note_resume"))
     if not plan["moves_files"]:
