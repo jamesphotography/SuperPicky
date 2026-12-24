@@ -411,7 +411,7 @@ def cmd_prepare(args: argparse.Namespace) -> int:
         args.tag,
         args.repo,
         [
-            ("**Mac** · Apple silicon, macOS 14+", pkg.name, pkg.stat().st_size),
+            ("**Mac** · Apple silicon, macOS 15+", pkg.name, pkg.stat().st_size),
             ("**Windows** · 10/11 64-bit", exe.name, exe.stat().st_size),
         ],
         has_updates=len(packages) > 2,
