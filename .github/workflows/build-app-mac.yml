@@ -40,7 +40,9 @@ permissions:
 
 jobs:
   build-app-mac:
-    runs-on: macos-15
+    # macos-15 在 2026-12-25 连续 6 次分不到机器，改用 macos-26（同为 arm64 标准机型）。
+    # macos-15 failed to get a runner 6 times on 2026-12-25; macos-26 is also a standard arm64 runner.
+    runs-on: macos-26
     timeout-minutes: 150
 
     steps:
