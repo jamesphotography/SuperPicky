@@ -33,7 +33,6 @@ KEYPOINT_VIS_MIN = 0.3    # 关键点可见判定阈值 / keypoint visibility th
 # 美学占比默认值(0–1),其余归锐度;用户可在设置里改(v2_aesthetics_weight)
 # Default aesthetics share of Q (0-1), the rest is sharpness; user-adjustable
 W_TOPIQ = 0.35
-W_SHARP = 1 - W_TOPIQ
 BONUS_FLYING = 0.06       # 飞鸟加分 / flying bonus
 BONUS_FOCUS_BEST = 0.04   # 精焦加分 / head-focus bonus
 PENALTY_FOCUS_WORST = -0.06   # 脱焦减分 / focus-outside penalty

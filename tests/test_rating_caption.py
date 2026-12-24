@@ -211,7 +211,7 @@ def test_picked_stage_appends_suffix_and_keeps_db_prefix(monkeypatch):
     monkeypatch.setattr(pp, "get_exiftool_manager", lambda: writer)
     proc = pp.PhotoProcessor.__new__(pp.PhotoProcessor)
     proc.star_3_photos = [{"file": "/x/IMG_1.NEF", "nima": 6.0, "sharpness": 600.0}]
-    proc.config = types.SimpleNamespace(picked_top_percentage=25)
+    proc.config = types.SimpleNamespace(picked_top_percentage=25, rating_algorithm="v2", v2_aesthetics_weight=35)
     proc.i18n = I18n("zh_CN")
     proc._caption_facts = {"IMG_1": facts}
     proc.report_db = _FakeDB()

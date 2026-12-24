@@ -25,6 +25,7 @@ from collections import Counter, deque
 import numpy as np
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import partial
 from typing import Any, Dict, List, Optional, Callable, Set, Tuple
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -32,6 +33,7 @@ from datetime import datetime
 # 现有模块
 from tools.find_bird_util import raw_to_jpeg
 from ai_model import load_yolo_model, detect_and_draw_birds, read_image_bgr
+from core.rating_quota import W_TOPIQ, picked_indices
 from tools.report_db import ReportDB, format_bird_head
 from tools.exiftool_manager import get_exiftool_manager
 from tools.file_utils import ensure_hidden_directory, clear_readonly_attribute
@@ -424,6 +426,8 @@ class PhotoProcessor:
         self._stop_requested = False
         self._incremental_mode = False
         self._historical_v2_ctx: Optional[HistoricalV2Context] = None
+        # 本批采用的美学占比（0–1），见 _aesthetics_weight / aesthetics share of this batch
+        self._run_aes_weight: Optional[float] = None
         
         # 性能日志开关（支持 settings 和环境变量）
         env_perf = os.getenv("SUPERPICKY_PERF_LOG", "").strip().lower() in {"1", "true", "yes", "on"}
@@ -1949,10 +1953,14 @@ class PhotoProcessor:
             get_quota2_for_skill,
             MIN_SHARPNESS as V2_MIN_SHARPNESS,
             MIN_TOPIQ as V2_MIN_TOPIQ,
-            W_SHARP as V2_W_SHARP,
-            W_TOPIQ as V2_W_TOPIQ,
             needs_focus_check as needs_focus_check_v2,
         )
+        # 本批的美学占比只在这里取一次：中途改设置不影响本批，门槛、定星、题注、精选口径一致
+        # Read the aesthetics share once per batch, so gates, stars, captions and
+        # picked flags agree even if the setting changes while this batch runs
+        aes_weight = self._run_aes_weight = self._aesthetics_weight()
+        gate_photo_v2 = partial(gate_photo_v2, aes_weight=aes_weight)
+        needs_focus_check_v2 = partial(needs_focus_check_v2, aes_weight=aes_weight)
         v2_enabled = self.config.rating_algorithm == "v2"
         v2_pending: Dict[str, Dict] = {}
         # 被 V2 硬门槛淘汰、但检测到鸟的照片:星级与 EXIF 当场定稿,这里留一份
@@ -4500,7 +4508,13 @@ class PhotoProcessor:
                 min_confidence=self.settings.ai_confidence / 100.0,
                 reference_photos=ref_photos,
                 existing_floor_species=existing_floor_species,
+                aes_weight=aes_weight,
             )
+            # 记下这批用的占比，下次选片前可提示占比变了；只处理新照片时旧星级没重排，不改记录
+            # Record the share for the next run's notice; an incremental run leaves
+            # older stars as they were, so it keeps the recorded value
+            if self.report_db is not None and not getattr(self, "_incremental_mode", False):
+                self.report_db.set_meta("v2_aesthetics_weight", str(round(aes_weight * 100)))
             v2_changed = 0
             for prefix, pend in v2_pending.items():
                 res = v2_results.get(prefix)
@@ -4529,8 +4543,8 @@ class PhotoProcessor:
                     facts.quota2 = ra.get('quota2')
                     facts.sharp_floor3 = ra.get('sharp_floor3')
                     facts.burst_cap = ra.get('burst_cap')
-                    facts.weight_sharp = V2_W_SHARP
-                    facts.weight_topiq = V2_W_TOPIQ
+                    facts.weight_sharp = 1 - aes_weight
+                    facts.weight_topiq = aes_weight
                     self._fill_species_floor_facts(facts, prefix, ra)
                     # 鸟种识别信息：识鸟结果此刻已全部就绪。低置信度候选不写入鸟种、
                     # 不分目录，但上面分组时仍按候选鸟种排名——题注如实说明。
@@ -4555,11 +4569,13 @@ class PhotoProcessor:
                 self.file_ratings[prefix] = final_rating
                 self._update_stats(final_rating, pend['is_flying'],
                                    pend['has_exposure_issue'], pend['is_focus_precise'])
-                if (final_rating == 3 and pend.get('adj_topiq') is not None
-                        and pend.get('target_file')):
+                # 只看锐度时，没有美学分的 3★ 也参加精选
+                # Ranking by sharpness only: a 3★ photo without an aesthetics score also competes
+                if (final_rating == 3 and pend.get('target_file')
+                        and (pend.get('adj_topiq') is not None or aes_weight == 0)):
                     self.star_3_photos.append({
                         'file': pend['target_file'],
-                        'nima': pend['adj_topiq'],
+                        'nima': pend['adj_topiq'] if pend.get('adj_topiq') is not None else 0.0,
                         'sharpness': pend['adj_sharpness'],
                     })
                 if self.report_db:
@@ -5334,8 +5350,27 @@ class PhotoProcessor:
     # _load_csv_cache 和 _flush_csv_cache 已被 SQLite (ReportDB) 替代
     # 详见 tools/report_db.py
     
+    def _aesthetics_weight(self) -> float:
+        """
+        排名里美学分的占比：V2 用用户设置，V1 不用占比、固定为默认值（精选仍取两项交集）。
+
+        返回:
+        float: 0–1，其余归锐度
+
+        Aesthetics share of the ranking (0-1): the user's setting under V2; V1
+        has no share, so the default keeps its picked flags an intersection.
+        """
+        if self.config.rating_algorithm == "v2":
+            return self.config.v2_aesthetics_weight / 100
+        return W_TOPIQ
+
     def _calculate_picked_flags(self):
-        """Calculate picked flags - intersection of aesthetics + sharpness rankings among 3-star photos"""
+        """
+        在 3★ 照片里标出精选：美学与锐度都靠前；占比为 0% / 100% 时只看锐度 / 美学。
+
+        Flag picked photos among the 3-star ones: top in both aesthetics and
+        sharpness, or in the only one that counts at 0% / 100%.
+        """
         if len(self.star_3_photos) == 0:
             self._log(self.i18n.t("logs.no_three_star_skip_picked"))
             return
@@ -5364,28 +5399,24 @@ class PhotoProcessor:
                     for n_val, s_val in hist_ctx.existing_star_3_scores
                 )
 
+        aes_weight = getattr(self, "_run_aes_weight", None)
+        if aes_weight is None:
+            aes_weight = self._aesthetics_weight()
         top_count = max(1, int(len(picked_pool) * top_percent))
-        
-        # 美学排序（用列表索引避免历史记录 file=None 在集合里折叠成 1 条）
-        sorted_by_nima = sorted(range(len(picked_pool)), key=lambda idx: picked_pool[idx]['nima'], reverse=True)
-        nima_top_indices = set(sorted_by_nima[:top_count])
-        
-        # 锐度排序
-        sorted_by_sharpness = sorted(range(len(picked_pool)), key=lambda idx: picked_pool[idx]['sharpness'], reverse=True)
-        sharpness_top_indices = set(sorted_by_sharpness[:top_count])
-        
-        # 交集后过滤掉历史参考项，仅留本次新照片
-        picked_indices = nima_top_indices & sharpness_top_indices
+        # 过滤掉历史参考项，仅留本次新照片 / drop historical references, keep this run's photos
         picked_files = {
             picked_pool[idx]['file']
-            for idx in picked_indices
+            for idx in picked_indices(picked_pool, top_percent, aes_weight)
             if picked_pool[idx]['file'] is not None
         }
         
         if len(picked_files) > 0:
-            self._log(self.i18n.t("logs.picked_aesthetic_top", percent=self.config.picked_top_percentage, count=len(nima_top_indices)))
-            self._log(self.i18n.t("logs.picked_sharpness_top", percent=self.config.picked_top_percentage, count=len(sharpness_top_indices)))
-            self._log(self.i18n.t("logs.picked_intersection", count=len(picked_files)))
+            if aes_weight > 0:
+                self._log(self.i18n.t("logs.picked_aesthetic_top", percent=self.config.picked_top_percentage, count=top_count))
+            if aes_weight < 1:
+                self._log(self.i18n.t("logs.picked_sharpness_top", percent=self.config.picked_top_percentage, count=top_count))
+            if 0 < aes_weight < 1:
+                self._log(self.i18n.t("logs.picked_intersection", count=len(picked_files)))
             
             # Debug: show picked file paths
             for file_path in picked_files:
