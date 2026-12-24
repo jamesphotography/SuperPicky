@@ -478,9 +478,10 @@ pub fn rejected_species(cat: &Catalog) -> Vec<RejectedSpecies> {
 mod tests {
     use super::*;
     use crate::stats::counted::counted_cte;
-    use crate::stats::geo::Geo;
+    use crate::geo::Geo;
     use crate::stats::scan::scan;
-    use crate::stats::testutil::{SpRow, TempDir, make_report_db};
+    use crate::stats::testutil::{SpRow, make_report_db};
+    use crate::testutil::TempDir;
     use std::path::Path;
     use std::sync::atomic::AtomicBool;
 

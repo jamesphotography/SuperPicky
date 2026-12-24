@@ -428,7 +428,7 @@ mod tests {
 
     #[test]
     fn records_say_where_the_bird_is() {
-        let dir = crate::stats::testutil::TempDir::new("sp-bird");
+        let dir = crate::testutil::TempDir::new("sp-bird");
         let sp = dir.path().join(".superpicky");
         fs::create_dir_all(&sp).unwrap();
         let conn = Connection::open(sp.join("report.db")).unwrap();
@@ -456,7 +456,7 @@ mod tests {
     /// land elsewhere. The camera's own JPEG next to the RAW keeps it.
     #[test]
     fn an_exported_jpeg_does_not_take_the_photos_box() {
-        let dir = crate::stats::testutil::TempDir::new("sp-export");
+        let dir = crate::testutil::TempDir::new("sp-export");
         let sp = dir.path().join(".superpicky");
         fs::create_dir_all(&sp).unwrap();
         fs::create_dir_all(dir.path().join("3star")).unwrap();
@@ -488,7 +488,7 @@ mod tests {
     /// network share) is never looked up on disk, so it cannot mark a photo as a copy.
     #[test]
     fn a_recorded_path_outside_the_folder_is_not_looked_up() {
-        let dir = crate::stats::testutil::TempDir::new("sp-outside");
+        let dir = crate::testutil::TempDir::new("sp-outside");
         let culled = dir.path().join("culled");
         let sp = culled.join(".superpicky");
         fs::create_dir_all(&sp).unwrap();

@@ -129,7 +129,7 @@ pub(crate) fn grab_with(path: &Path, times: &[f64], edge: u32, timeout: Duration
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stats::testutil::TempDir;
+    use crate::testutil::TempDir;
 
     #[test]
     fn ffmpeg_grabs_frames() {

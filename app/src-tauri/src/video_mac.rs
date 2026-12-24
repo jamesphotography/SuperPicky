@@ -103,7 +103,7 @@ fn render_rgb8(cg: &CGImage) -> Option<Frame> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stats::testutil::TempDir;
+    use crate::testutil::TempDir;
     use crate::video::tests::test_video;
 
     #[test]

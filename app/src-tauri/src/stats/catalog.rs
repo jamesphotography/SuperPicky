@@ -483,7 +483,7 @@ pub fn parse_exif_datetime(s: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stats::testutil::TempDir;
+    use crate::testutil::TempDir;
 
     #[test]
     fn migrate_is_idempotent() {

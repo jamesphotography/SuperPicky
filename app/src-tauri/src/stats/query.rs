@@ -740,7 +740,7 @@ mod tests {
     fn real_library_e2e() {
         use crate::stats::catalog::Catalog;
         use crate::stats::confirm::{new_species, decide_species};
-        use crate::stats::geo::Geo;
+        use crate::geo::Geo;
         use std::path::{Path, PathBuf};
         use std::sync::atomic::AtomicBool;
         let root = PathBuf::from("/Volumes/990PRO4TB/2026");
@@ -749,7 +749,7 @@ mod tests {
             eprintln!("skipped: {root:?} not mounted");
             return;
         }
-        let dir = crate::stats::testutil::TempDir::new("e2e");
+        let dir = crate::testutil::TempDir::new("e2e");
         let cat = Catalog::open(&dir.path().join("cat.sqlite"), &reference).unwrap();
         let geo = Geo::load(&cat.conn.lock().unwrap(), "ref").unwrap();
         let t = std::time::Instant::now();

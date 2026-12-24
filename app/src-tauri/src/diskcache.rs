@@ -437,7 +437,7 @@ fn io_err(e: rusqlite::Error) -> std::io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stats::testutil::TempDir;
+    use crate::testutil::TempDir;
 
     fn cache(cap: u64) -> (TempDir, DiskCache) {
         let d = TempDir::new("diskcache");

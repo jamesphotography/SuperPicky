@@ -109,7 +109,7 @@ pub fn strip(path: &Path) -> Option<Vec<u8>> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::stats::testutil::TempDir;
+    use crate::testutil::TempDir;
 
     /// A 3 s 320×240 H.264 test video made by ffmpeg in `dir`; None without ffmpeg.
     pub(crate) fn test_video(dir: &Path, name: &str, extra: &[&str]) -> Option<PathBuf> {

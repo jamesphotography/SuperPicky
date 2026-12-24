@@ -1,7 +1,12 @@
-// stats/geo.rs — lat/lon → country/region via boundary rings.
+// geo.rs — lat/lon → country/region via boundary rings, shared by both editions.
 
 use std::collections::{HashMap, HashSet};
-use rusqlite::Connection;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+use rusqlite::{Connection, OpenFlags};
+use serde::Serialize;
+use tauri::State;
 
 // ---------------------------------------------------------------------------
 // Constants (matching Swift EBirdRegionFilter)
@@ -416,6 +421,85 @@ fn distance_to_ring_km(lat: f64, lon: f64, pts: &[i32]) -> f64 {
 }
 
 // ---------------------------------------------------------------------------
+// GeoState: place names for the place editor and card import
+// ---------------------------------------------------------------------------
+
+/// 地图坐标对应的国家 / 省州（英文名），查不到为 `None`。
+/// Country / state of a map point, English names; all `None` when unknown.
+#[derive(Serialize, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PointPlace {
+    pub country_code: Option<String>,
+    pub country: Option<String>,
+    pub state: Option<String>,
+}
+
+#[derive(Default)]
+struct Loaded {
+    geo: Arc<Geo>,
+    /// Region code → English name.
+    names: HashMap<String, String>,
+}
+
+/// 随包附带的地理库（只需要 `boundary`、`region` 两张表），第一次查询时才读入，不拖慢启动；
+/// 读不了就当作空库，查询结果为空，不影响其他功能。
+///
+/// The bundled geography file (only its `boundary` and `region` tables are used). It is read on
+/// the first lookup, not at start-up; when it cannot be read every lookup is simply empty.
+pub struct GeoState {
+    path: PathBuf,
+    loaded: OnceLock<Loaded>,
+}
+
+impl GeoState {
+    /// Remembers where the file is; nothing is read yet.
+    pub fn open(ref_path: &Path) -> GeoState {
+        GeoState { path: ref_path.to_path_buf(), loaded: OnceLock::new() }
+    }
+
+    /// The boundaries, shared with the bird statistics so they are held in memory once.
+    pub fn geo(&self) -> Arc<Geo> {
+        Arc::clone(&self.loaded().geo)
+    }
+
+    /// Country and state at a point; empty for invalid or unknown coordinates.
+    pub fn place(&self, lat: f64, lon: f64) -> PointPlace {
+        let l = self.loaded();
+        let at = l.geo.locate(lat, lon);
+        let name = |code: &Option<String>| code.as_ref().and_then(|c| l.names.get(c)).cloned();
+        PointPlace { country: name(&at.country), state: name(&at.region), country_code: at.country }
+    }
+
+    fn loaded(&self) -> &Loaded {
+        self.loaded.get_or_init(|| {
+            read_reference(&self.path).unwrap_or_else(|e| {
+                eprintln!("geo: boundary data unavailable: {e}");
+                Loaded::default()
+            })
+        })
+    }
+}
+
+fn read_reference(path: &Path) -> rusqlite::Result<Loaded> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(path, flags)?;
+    let geo = Arc::new(Geo::load(&conn, "main")?);
+    let names = conn
+        .prepare("SELECT code, name_en FROM region")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(Loaded { geo, names })
+}
+
+/// 离线查坐标所在的国家和省州，供导卡和地点编辑使用。
+/// Offline reverse geocode for card import and the place editor.
+#[tauri::command]
+pub async fn locate_point(lat: f64, lon: f64, state: State<'_, Arc<GeoState>>) -> Result<PointPlace, String> {
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || state.place(lat, lon)).await.map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -614,5 +698,50 @@ mod tests {
         // Release target is < 1 s; debug builds get 20× slack.
         let limit = if cfg!(debug_assertions) { 20_000 } else { 1_000 };
         assert!(ms < limit, "10k locates took {ms} ms");
+    }
+
+    /// A reference file holding only the geography tables, with a square around Sydney.
+    fn geography_only(dir: &std::path::Path) -> PathBuf {
+        let path = dir.join("geo.sqlite");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE region(code TEXT PRIMARY KEY, parent TEXT, name_en TEXT NOT NULL, name_zh TEXT NOT NULL);
+             CREATE TABLE boundary(region TEXT NOT NULL, level INTEGER NOT NULL, ring_id INTEGER NOT NULL, is_hole INTEGER NOT NULL,
+                min_lat REAL, max_lat REAL, min_lon REAL, max_lon REAL, area REAL NOT NULL, coords BLOB NOT NULL);
+             CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+             INSERT INTO region VALUES ('AU', NULL, 'Australia', '澳大利亚'), ('AU-NSW', 'AU', 'New South Wales', '新南威尔士州');",
+        )
+        .unwrap();
+        let ring: Vec<u8> = [(15000, -3500), (15200, -3500), (15200, -3300), (15000, -3300), (15000, -3500)]
+            .iter()
+            .flat_map(|&(lon, lat): &(i32, i32)| [lon.to_le_bytes(), lat.to_le_bytes()].concat())
+            .collect();
+        for (region, level) in [("AU", 0), ("AU-NSW", 1)] {
+            conn.execute(
+                "INSERT INTO boundary VALUES (?1, ?2, 0, 0, -35.0, -33.0, 150.0, 152.0, 4.0, ?3)",
+                rusqlite::params![region, level, ring],
+            )
+            .unwrap();
+        }
+        path
+    }
+
+    #[test]
+    fn locates_without_species_tables() {
+        let t = crate::testutil::TempDir::new("geo-only");
+        let state = GeoState::open(&geography_only(t.path()));
+        let p = state.place(-33.87, 151.21);
+        assert_eq!(p.country_code.as_deref(), Some("AU"));
+        assert_eq!(p.country.as_deref(), Some("Australia"));
+        assert_eq!(p.state.as_deref(), Some("New South Wales"));
+        assert_eq!(state.place(f64::NAN, 0.0), PointPlace::default());
+    }
+
+    #[test]
+    fn missing_database_gives_empty_place() {
+        let t = crate::testutil::TempDir::new("geo-missing");
+        let missing = t.path().join("none.sqlite");
+        assert_eq!(GeoState::open(&missing).place(-33.87, 151.21), PointPlace::default());
+        assert!(!missing.exists(), "looking a place up must not create the file");
     }
 }

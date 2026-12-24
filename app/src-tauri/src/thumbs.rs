@@ -830,7 +830,7 @@ fn status(code: StatusCode) -> Response<Vec<u8>> {
 mod tests {
     use super::*;
 
-    use crate::stats::testutil::TempDir;
+    use crate::testutil::TempDir;
 
     fn sample_nef() -> Option<PathBuf> {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/raw-pixls/nikon-z8");

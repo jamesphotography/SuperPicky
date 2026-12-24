@@ -17,6 +17,7 @@ mod fileops;
 mod filter_index;
 mod focus;
 mod folders;
+mod geo;
 mod ingest;
 mod ingest_meta;
 mod ingest_thumbs;
@@ -30,6 +31,8 @@ mod scanner;
 mod sound;
 mod staging;
 mod stats;
+#[cfg(test)]
+mod testutil;
 mod superpicky;
 mod pano;
 mod superpicky_engine;
@@ -2548,7 +2551,9 @@ pub fn run() {
                     .path()
                     .resolve("resources/species_ref.sqlite", BaseDirectory::Resource)
                     .unwrap_or_default();
-                app.manage(stats::commands::StatsState::open(&data_dir, &ref_path));
+                let geo = Arc::new(geo::GeoState::open(&ref_path));
+                app.manage(stats::commands::StatsState::open(&data_dir, &ref_path, geo.geo()));
+                app.manage(geo);
             }
 
             let open_item = MenuItemBuilder::with_id("open-folder", "Open Folder…")
@@ -3054,7 +3059,7 @@ pub fn run() {
             aesthetics_start,
             aesthetics_cancel,
             aesthetics_unload_model,
-            stats::commands::locate_point,
+            geo::locate_point,
             stats::commands::stats_roots,
             stats::commands::stats_add_root,
             stats::commands::stats_remove_root,

@@ -5,7 +5,6 @@ pub mod catalog;
 pub mod commands;
 pub mod counted;
 pub mod confirm;
-pub mod geo;
 pub mod query;
 pub mod records;
 pub mod refdata;

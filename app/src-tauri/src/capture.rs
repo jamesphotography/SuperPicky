@@ -153,7 +153,7 @@ fn key(path: &Path, size: u64, mtime: u64) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stats::testutil::TempDir;
+    use crate::testutil::TempDir;
     use std::path::PathBuf;
 
     fn sample_nef() -> Option<PathBuf> {

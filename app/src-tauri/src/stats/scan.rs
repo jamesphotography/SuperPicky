@@ -17,7 +17,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::Serialize;
 
 use super::catalog::{Catalog, Volume, is_fallback_key, parse_exif_datetime, photo_key, rel_to_mount, sqlite_uri, volume_of};
-use super::geo::{Geo, Located};
+use crate::geo::{Geo, Located};
 use super::bbox::{format_bbox, parse_bbox};
 use super::confirm::new_species_keys;
 use super::refdata::class_id_for_name;
@@ -802,7 +802,8 @@ fn scan_at(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stats::testutil::{SpRow, TempDir, make_report_db};
+    use crate::stats::testutil::{SpRow, make_report_db};
+    use crate::testutil::TempDir;
     use std::sync::atomic::AtomicBool;
 
     fn run(cat: &Catalog, roots: &[&Path]) -> ScanReport {

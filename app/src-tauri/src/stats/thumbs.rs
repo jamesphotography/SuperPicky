@@ -382,7 +382,7 @@ fn status(code: StatusCode) -> Response<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stats::testutil::TempDir;
+    use crate::testutil::TempDir;
     use std::path::Path;
 
     fn sample_dir() -> PathBuf {
@@ -583,9 +583,9 @@ mod tests {
 #[ignore]
 fn real_crops() {
     let (Ok(root), Ok(out)) = (std::env::var("BV_CROP_ROOT"), std::env::var("BV_CROP_OUT")) else { return };
-    let tmp = super::testutil::TempDir::new("crops");
+    let tmp = crate::testutil::TempDir::new("crops");
     let cat = Arc::new(Catalog::open_test());
-    let rep = super::scan::scan(&cat, &super::geo::Geo::empty(), &[PathBuf::from(root)], &std::sync::atomic::AtomicBool::new(false), &mut |_| {});
+    let rep = super::scan::scan(&cat, &crate::geo::Geo::empty(), &[PathBuf::from(root)], &std::sync::atomic::AtomicBool::new(false), &mut |_| {});
     println!("{rep:?}");
     let t = BirdThumbs::build(tmp.path().to_path_buf(), Arc::clone(&cat), CACHE_CAP);
     let ids: Vec<i64> = cat
