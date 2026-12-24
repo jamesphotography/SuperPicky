@@ -3,4 +3,6 @@
  * The only way into the culling part: `App.tsx` imports culling features from here and nowhere else.
  */
 export { useCulling } from "./useCulling";
+/** 调用引擎用的配置（批量改名撤销时同步选片记录）/ Engine settings, for keeping records in step with renames. */
+export { getSuperPickyConfig as engineConfig } from "../superpickyRunner";
 export type { Culling, CullingHost, CullingState } from "./types";

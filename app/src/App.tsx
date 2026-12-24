@@ -5,7 +5,7 @@ import { listenSafe } from "./tauriListen";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { BarChart3, Bird, Columns2, Compass, Contrast, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, ImagePlus, Images, Inbox, Info, LayoutGrid, Maximize2, MonitorUp, PanelsLeftRight, Play, RefreshCw, RotateCcw, RotateCw, Search, Send, Settings2, Square, Tag, X } from "lucide-react";
+import { Columns2, Compass, Contrast, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, ImagePlus, Inbox, Info, LayoutGrid, Maximize2, MonitorUp, Play, RefreshCw, RotateCcw, RotateCw, Search, Send, Settings2, Square, Tag, X } from "lucide-react";
 import clsx from "clsx";
 import { emitTo } from "@tauri-apps/api/event";
 import { CLOSED_EVENT, KEY_EVENT, PHOTO_EVENT, READY_EVENT, setSecondScreen, type SecondScreenPhoto } from "./secondScreen";
@@ -22,7 +22,6 @@ import {
   launchRequest,
   OPEN_FOLDER_REQUEST,
   type OpenRequest,
-  panoProbe,
   openDefault,
   openCollection,
   openFolder,
@@ -45,12 +44,6 @@ import {
   setFileMenuEnabled,
   setMenuLabels,
   setViewMenuEnabled,
-  setPanoMenuVisible,
-  setStatsMenuEnabled,
-  superpickySetSpecies,
-  lightroomSetLanguage,
-  superpickyTelemetry,
-  superpickyWarmup,
   thumbStats,
   type ConflictPolicy,
   type Editor,
@@ -64,7 +57,6 @@ import { LANGUAGES, setLanguage, type Language } from "./i18n";
 import { exitFocus, inFocus, initialLayout, toggleFocus, togglePane, toggleSides } from "./panelLayout";
 import { cycleInfoOverlay, getSettings, overrideSettingsForSession, updateSettings, useSettings, type Theme, type UiSize } from "./settings";
 import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, resetMarks, setMarksErrorHandler, toggleLabel, updateMark, useMarksVersion } from "./marks";
-import { type WritebackOutcome } from "./spWriteback";
 import { Button, ErrorBanner, IconButton, Popover, SegmentedControl, Switch, ICON } from "./ui";
 import { attachToolbarFit } from "./ui/toolbarFit";
 import { Workspace } from "./Workspace";
@@ -91,7 +83,6 @@ import { IngestDialog } from "./IngestDialog";
 import { all, contextPick, EMPTY, extendTo, keepSelection, onlyActive, prune, range, restoreKept, restorePos, setActive, single, targets, toggle, type KeptSelection, type Selection } from "./selection";
 import type { PickMods } from "./Grid";
 import { RecentList, Welcome } from "./Welcome";
-import { StatsPage } from "./stats/StatsPage";
 import { captureReadNow, thumbDiskCacheFor, useThumbDiskCache, within } from "./drives";
 import { ThumbCacheSettings } from "./ThumbCacheSettings";
 import { refreshFolderCache } from "./folderCache";
@@ -105,27 +96,18 @@ import { MoveCopyDialog, PermanentDeletePhotosDialog, TrashPhotosConfirm } from 
 import { replacePathPrefix } from "./favorites";
 import { invalidateFocus } from "./focus";
 import { HomeRightPanel } from "./HomeRightPanel";
-import { BirdIdPanel } from "./BirdIdPanel";
-import { BirdNameLookup } from "./BirdNameLookup";
-import { PanoramaDialog } from "./PanoramaDialog";
 import { ExifEditorDialog } from "./ExifEditorDialog";
 import { BatchRenameDialog } from "./BatchRenameDialog";
 import { QuickExportDialog } from "./QuickExportDialog";
 import { ApplePhotosDialog, type ApplePhotosScope } from "./ApplePhotosDialog";
 import { openExternalUrl } from "./api";
 import { UpdateCheckDialog } from "./UpdateCheckDialog";
-import { VideoAnalysisDialog } from "./VideoAnalysisDialog";
-import { SplashScreen } from "./SplashScreen";
-import { OnboardingDialog } from "./OnboardingDialog";
 import { HelpDialog } from "./HelpDialog";
 import { HomeTipsBar } from "./HomeTipsBar";
 import type { PhotoMetadataInput } from "./applePhotos";
 import { MetadataFilterBar } from "./MetadataFilterBar";
 import { EMPTY_META_FILTER, isMetaFilterActive, matchesMetaFilter, type MetadataFilterState } from "./metadataFilter";
-import { canStitch } from "./pano";
-import { panoramaOn } from "./advancedFeatures";
 import { assertPhotosFree, photosLockedMessage } from "./photoLocks";
-import { getSuperPickyConfig } from "./superpickyRunner";
 import { IS_MAC } from "./platform";
 import { viewAfterOpen } from "./openView";
 import { buildTimeKeys, compareEntryIndices, loadSortOrder, saveSortOrder, type SortOrder } from "./sortOrder";
@@ -153,7 +135,7 @@ import {
   toggleQuickCollection,
   useCollections,
 } from "./collections";
-import { useCulling, type CullingHost } from "./culling";
+import { engineConfig, useCulling, type CullingHost } from "./culling";
 import { entryPath } from "./entryPath";
 import { APP_NAME } from "./edition";
 
@@ -180,9 +162,6 @@ export default function App() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const benchMode = useRef(false);
   const pendingCompare = useRef(false);
-  const pendingPano = useRef<"open" | "preview" | null>(null);
-  const [panoSupported, setPanoSupported] = useState(false);
-  const [panoDialog, setPanoDialog] = useState<{ generation: number; indices: number[]; autoPreview: boolean } | null>(null);
   /** Full path of a freshly stitched file to select once the refreshed listing contains it. */
   const pendingSelectPath = useRef<string | null>(null);
   /** Multi-select; `selected` (the current photo) is its active member. */
@@ -293,7 +272,6 @@ export default function App() {
   const cullingRef = useRef(culling);
   cullingRef.current = culling;
   const { records: sp, marksLocked, notifyMarksLocked, statsOpen } = culling;
-  const { aesthetics, homeMode, statsNewTab, spRun, aeRun, ratingWriteback, refreshAfterWriteback, openSpeciesEditor, canIdentify, canLookupSpecies } = culling;
   /**
    * Compare view: 2 to 6 photos compared side by side, plus the active slot.
    * `selected` always mirrors `indices[active]`, so the info panel, marks keys
@@ -365,16 +343,6 @@ export default function App() {
   const [batchesOpen, setBatchesOpen] = useState(false);
   // The settings window's page, or null when closed.
   const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null);
-  /** 单张识鸟面板状态。Single-photo BirdID dialog state. */
-  const [birdIdDialog, setBirdIdDialog] = useState<{
-    initialImage: string | null;
-    confirmPath?: string | null;
-  } | null>(null);
-  /** 鸟名查询对话框状态。Bird-name lookup dialog state. */
-  const [speciesLookupDialog, setSpeciesLookupDialog] = useState<{
-    initialQuery: string | null;
-    initialKey: string | null;
-  } | null>(null);
   const folderRef = useRef<Opened | null>(null);
   folderRef.current = folder;
   const recursiveRef = useRef(recursive);
@@ -385,50 +353,7 @@ export default function App() {
   const [exportDialog, setExportDialog] = useState<{ generation: number; indices: number[] } | null>(null);
   const [applePhotosDialog, setApplePhotosDialog] = useState<{ scope: ApplePhotosScope } | null>(null);
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
-  const [videoAnalysisOpen, setVideoAnalysisOpen] = useState(false);
-  const [splashVisible, setSplashVisible] = useState<boolean>(() => settings.showSplash);
-  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  // The Lightroom plug-in gets bird names in the UI language.
-  useEffect(() => {
-    void lightroomSetLanguage(i18n.language).catch(() => {});
-  }, [i18n.language]);
-
-  // Warm BirdTrace model when the user opens the single-photo BirdID dialog.
-  useEffect(() => {
-    if (birdIdDialog) {
-      void superpickyWarmup(["birdid"], getSuperPickyConfig(i18n.language)).catch(() => {});
-    }
-  }, [birdIdDialog, i18n.language]);
-
-  // Sync native Tools → Bird Stats menu enabled state with Labs setting, and close if turned off.
-  useEffect(() => {
-    void setStatsMenuEnabled(settings.labBirdStats).catch(() => {});
-    if (!settings.labBirdStats) cullingRef.current.setStatsOpen(false);
-  }, [settings.labBirdStats]);
-
-  // Trigger lightweight first-launch onboarding once the splash finishes (or immediately if splash is disabled).
-  const onboardingCheckedRef = useRef(false);
-  useEffect(() => {
-    if (splashVisible || onboardingCheckedRef.current) return;
-    onboardingCheckedRef.current = true;
-    if (!settings.onboardingCompleted) {
-      setOnboardingOpen(true);
-    }
-  }, [splashVisible, settings.onboardingCompleted]);
-
-  // One anonymous launch report per start (the engine sends nothing when it is switched off).
-  // Waits until the first-launch guide, which tells the user about it, is done.
-  const launchReportedRef = useRef(false);
-  useEffect(() => {
-    if (splashVisible || !settings.onboardingCompleted || launchReportedRef.current) return;
-    const id = window.setTimeout(() => {
-      launchReportedRef.current = true;
-      void superpickyTelemetry("ping", getSuperPickyConfig()).catch(() => {});
-    }, 5000);
-    return () => window.clearTimeout(id);
-  }, [splashVisible, settings.onboardingCompleted]);
-
   // Global '?' shortcut to open Guide & Shortcuts (ignored inside text inputs).
   useEffect(() => {
     const onQuestionKey = (e: KeyboardEvent) => {
@@ -510,7 +435,7 @@ export default function App() {
         const opened = await openFolder(path, rec, getSettings().showHidden, thumbDiskCacheFor(path));
         if (!opts?.keepHome) {
           setHome(false);
-          cullingRef.current.setStatsOpen(false);
+          cullingRef.current.closeStats();
         }
         setCmp(null);
         setView((v) => viewAfterOpen(v, { sameFolder, refresh: !!opts?.refresh }));
@@ -616,7 +541,7 @@ export default function App() {
       try {
         setError(null);
         setHome(false);
-        cullingRef.current.setStatsOpen(false);
+        cullingRef.current.closeStats();
         if (heavyScanTimerRef.current !== null) {
           window.clearTimeout(heavyScanTimerRef.current);
           heavyScanTimerRef.current = null;
@@ -685,15 +610,6 @@ export default function App() {
     return out;
   }, [folder, collections.quick]);
 
-  /** Statistics page → browser: open the photo's folder and select the file once listed. */
-  const openStatsPhoto = useCallback(
-    (dir: string, fileName: string) => {
-      pendingSelectPath.current = `${dir.replace(/[\\/]$/, "")}/${fileName}`;
-      openAt(dir);
-    },
-    [openAt],
-  );
-
   const recent = useRecent();
   const openRecent = useCallback(
     (r: Recent) => {
@@ -745,7 +661,7 @@ export default function App() {
           setZoom(init.loupe);
         }
         pendingCompare.current = init.compare;
-        pendingPano.current = init.pano === "preview" ? "preview" : init.pano ? "open" : null;
+        if (init.pano) cullingRef.current.requestPano(init.pano === "preview" ? "preview" : "open");
         void load(init.path, init.recursive);
       }
     });
@@ -1440,15 +1356,8 @@ export default function App() {
     toggleClipping: () => {},
     slideshow: () => {},
     secondScreen: () => {},
-    birdCrop: () => {},
     burstStack: () => {},
-    openWorkbench: () => {},
-    openStats: () => {},
-    birdid: () => {},
-    speciesLookup: () => {},
-    panoStitch: () => {},
     helpGuide: () => {},
-    helpOnboarding: () => {},
     helpWebsite: () => {},
     aboutApp: () => {},
   });
@@ -1561,14 +1470,14 @@ export default function App() {
     },
     viewGrid: () => {
       if (!folder) return;
-      cullingRef.current.setStatsOpen(false);
+      cullingRef.current.closeStats();
       setHome(false);
       setCmp(null);
       setView("grid");
     },
     viewLoupe: () => {
       if (!folder || items.length === 0) return;
-      cullingRef.current.setStatsOpen(false);
+      cullingRef.current.closeStats();
       setHome(false);
       if (selected === null) setSelected(items[0]);
       setCmp(null);
@@ -1576,7 +1485,7 @@ export default function App() {
     },
     viewCompare: () => {
       if (!folder || items.length < 2) return;
-      cullingRef.current.setStatsOpen(false);
+      cullingRef.current.closeStats();
       setHome(false);
       enterCompare();
     },
@@ -1605,51 +1514,14 @@ export default function App() {
     secondScreen: () => {
       if (folder && !home) toggleSecondScreenRef.current();
     },
-    birdCrop: () => {
-      if (home || !culling.hasBirdCrops) return;
-      if (view !== "grid") setView("grid");
-      updateSettings({ gridBirdCrop: !settings.gridBirdCrop });
-    },
     burstStack: () => {
       if (!folder || home) return;
       const next = !settings.burstStackEnabled;
       updateSettings({ burstStackEnabled: next });
       if (next && view !== "grid") setView("grid");
     },
-    openWorkbench: () => culling.openWorkbench(),
-    openStats: () => {
-      if (!settings.labBirdStats) return;
-      culling.setStatsOpen(true);
-    },
-    birdid: () => {
-      if (!canIdentify) return;
-      const entry = selected !== null && folder ? folder.entries[selected] : null;
-      const activePath = entry && folder ? fullPathOfEntry(folder.root, entry.rel) : null;
-      const hasSpRec = selected !== null && Boolean(sp?.records[selected]);
-      setBirdIdDialog({
-        initialImage: activePath,
-        confirmPath: hasSpRec && activePath ? activePath : null,
-      });
-    },
-    speciesLookup: () => {
-      if (!canLookupSpecies) return;
-      setSpeciesLookupDialog({ initialQuery: null, initialKey: null });
-    },
-    panoStitch: () => {
-      if (!panoOn || !folder || home || panoDialog !== null) return;
-      const idxs = targets(sel).filter((i) => !folder.entries[i]?.isVideo);
-      if (idxs.length >= 2) {
-        setPanoDialog({ generation: folder.generation, indices: idxs, autoPreview: false });
-      }
-    },
     helpGuide: () => {
       setHelpOpen(true);
-    },
-    helpOnboarding: () => {
-      cullingRef.current.setStatsOpen(false);
-      setHome(true);
-      setLayout((s) => ({ ...s, left: true, right: true }));
-      setOnboardingOpen(true);
     },
     helpWebsite: () => {
       void openExternalUrl("https://superpicky.app");
@@ -1660,18 +1532,14 @@ export default function App() {
   };
   useEffect(() => {
     return listenSafe<string>("menu-action", ({ payload }) => {
+      if (cullingRef.current.onMenu(payload)) return;
       const h = menuHandlersRef.current;
       // Global actions available even while Stats is open
-      if (payload === "birdid") return h.birdid();
-      if (payload === "species-lookup") return h.speciesLookup();
       if (payload === "settings") return h.settings();
       if (payload === "check-updates") return h.checkUpdates();
       if (payload === "help-guide") return h.helpGuide();
-      if (payload === "help-onboarding") return h.helpOnboarding();
       if (payload === "help-website") return h.helpWebsite();
       if (payload === "about-app") return h.aboutApp();
-      if (payload === "open-workbench") return h.openWorkbench();
-      if (payload === "open-stats") return h.openStats();
       if (payload === "open-folder") return h.open();
       if (payload === "ingest") return h.ingest();
       if (cullingRef.current.statsOpen) return;
@@ -1701,9 +1569,7 @@ export default function App() {
         case "toggle-clipping": h.toggleClipping(); break;
         case "slideshow": h.slideshow(); break;
         case "second-screen": h.secondScreen(); break;
-        case "bird-crop": h.birdCrop(); break;
         case "burst-stack": h.burstStack(); break;
-        case "pano-stitch": h.panoStitch(); break;
       }
     });
   }, []);
@@ -1752,43 +1618,6 @@ export default function App() {
   const photoItemsCount = useMemo(
     () => (folder ? items.filter((i) => !folder.entries[i]?.isVideo).length : 0),
     [folder, items],
-  );
-
-  useEffect(() => {
-    void panoProbe()
-      .then((p) => setPanoSupported(p.supported))
-      .catch(() => setPanoSupported(false));
-  }, []);
-
-  const panoIndices = useMemo(() => (folder ? targets(sel) : []), [folder, sel]);
-  const panoOn = panoSupported && panoramaOn(settings);
-  const panoEnabled = panoOn && !!folder && canStitch(folder.entries, panoIndices);
-
-  useEffect(() => {
-    void setPanoMenuVisible(panoOn).catch(() => {});
-  }, [panoOn]);
-
-  // BV_PANO=1|preview: select every photo and open the panorama dialog once listed (dev screenshots).
-  useEffect(() => {
-    if (pendingPano.current && folder && photoItemsCount >= 2 && !pendingRestore.current) {
-      const autoPreview = pendingPano.current === "preview";
-      pendingPano.current = null;
-      const idxs = items.filter((i) => !folder.entries[i]?.isVideo);
-      setSel({ active: idxs[0] ?? null, anchor: idxs[0] ?? null, set: new Set(idxs) });
-      setPanoDialog({ generation: folder.generation, indices: idxs, autoPreview });
-    }
-  });
-
-  const handlePanoSaved = useCallback(
-    (path: string) => {
-      const cur = folder;
-      setPanoDialog(null);
-      if (!cur) return;
-      pendingSelectPath.current = path;
-      setFileOpNotice(t("pano.saved", { name: path.split(/[\\/]/).pop() ?? path }));
-      void load(cur.root, recursive, { refresh: true, keepPos: Math.max(0, selectedPos) });
-    },
-    [folder, recursive, selectedPos, load, t],
   );
 
   // BV_COMPARE=1: enter compare once the folder is listed.
@@ -1848,7 +1677,6 @@ export default function App() {
   /** Any app-level dialog is showing (minimized runs only show a badge). */
   const appDialogOpen =
     ingestSources !== null ||
-    panoDialog !== null ||
     fileOpDialog !== null ||
     exifDialog !== null ||
     renameDialog !== null ||
@@ -1992,7 +1820,23 @@ export default function App() {
       if (fullscreenRef.current) exitFullscreen();
     },
     exitFocus: () => setLayout(exitFocus),
+    setView,
+    showPanels: () => setLayout((l) => ({ ...l, left: true, right: true })),
+    items: () => items,
+    restoring: () => pendingRestore.current !== null,
+    select: (idxs) => setSel({ active: idxs[0] ?? null, anchor: idxs[0] ?? null, set: new Set(idxs) }),
+    showNewFile: (path) => {
+      const cur = folderRef.current;
+      if (!cur) return;
+      pendingSelectPath.current = path;
+      void load(cur.root, recursive, { refresh: true, keepPos: Math.max(0, selectedPos) });
+    },
+    openPhoto: (dir, fileName) => {
+      pendingSelectPath.current = `${dir.replace(/[\\/]$/, "")}/${fileName}`;
+      openAt(dir);
+    },
     openSettings: setSettingsPage,
+    openHelp: () => setHelpOpen(true),
     notify: setFileOpNotice,
     fail: setSendError,
     whileBusy,
@@ -2011,7 +1855,7 @@ export default function App() {
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (settingsPage !== null || ingestSources !== null || panoDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || applePhotosDialog !== null || culling.keysBlocked) return;
+      if (settingsPage !== null || ingestSources !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || applePhotosDialog !== null || culling.keysBlocked) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       const key = shortcutKey(e);
@@ -2021,7 +1865,7 @@ export default function App() {
         if (document.querySelector("[data-popover-open]")) return;
         if (key === "escape" && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.altKey) {
           e.preventDefault();
-          cullingRef.current.setStatsOpen(false);
+          cullingRef.current.closeStats();
         }
         return;
       }
@@ -2309,7 +2153,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, panoDialog, exifDialog, renameDialog, exportDialog, applePhotosDialog, culling.keysBlocked, appDialogOpen, openQuickExport, marksLocked, notifyMarksLocked, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, exifDialog, renameDialog, exportDialog, applePhotosDialog, culling.keysBlocked, appDialogOpen, openQuickExport, marksLocked, notifyMarksLocked, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {
@@ -2372,31 +2216,7 @@ export default function App() {
             setHome(true);
           }}
         />
-        {onHome && (
-          <div data-tour="mode-toggle" className="shrink-0">
-            <SegmentedControl
-              iconOnly
-              value={homeMode}
-              onChange={culling.setHomeMode}
-              options={[
-                { id: "cull", label: t("workbench.modeCull"), icon: Bird },
-                { id: "browse", label: t("workbench.modeBrowse"), icon: Images },
-              ]}
-            />
-          </div>
-        )}
-        {settings.labBirdStats && (
-          <IconButton
-            icon={BarChart3}
-            label={t("toolbar.stats")}
-            active={statsOpen}
-            onClick={() => {
-              if (fullscreenRef.current) exitFullscreen();
-              setLayout(exitFocus);
-              culling.setStatsOpen((v) => !v);
-            }}
-          />
-        )}
+        {culling.toolbarModes}
         {photoTools && (
           <SegmentedControl
             className="ml-4 shrink-0 group-data-[fit~=2]/bar:[&_button>span]:hidden group-data-[fit~=3]/bar:ml-0"
@@ -2582,14 +2402,7 @@ export default function App() {
               )}
             </Popover>
           )}
-          {panoOn && photoTools && (
-            <IconButton
-              icon={PanelsLeftRight}
-              label={t("pano.toolbarBtn")}
-              disabled={!panoEnabled}
-              onClick={() => setPanoDialog({ generation: folder.generation, indices: panoIndices, autoPreview: false })}
-            />
-          )}
+          {culling.toolbarPhoto}
           {photoTools && (
             <IconButton
               icon={RefreshCw}
@@ -2827,7 +2640,7 @@ export default function App() {
         }
         center={
           statsOpen ? (
-            <StatsPage onOpenPhoto={openStatsPhoto} onClose={() => cullingRef.current.setStatsOpen(false)} onNewTab={culling.setStatsNewTab} blocked={appDialogOpen} />
+            culling.renderPage(appDialogOpen)
           ) : !home && folder && view === "compare" && cmp ? (
             <div className="flex h-full flex-col">
               <div className="min-h-0 flex-1">
@@ -3039,16 +2852,10 @@ export default function App() {
         right={
           !statsOpen && (home || !folder) ? (
             <HomeRightPanel
-              spRun={spRun}
+              {...culling.homePanelProps}
               recent={recent}
               onOpenRecent={openRecent}
-              onOpenBirdId={() => setBirdIdDialog({ initialImage: null })}
-              onOpenSpeciesLookup={() => setSpeciesLookupDialog({ initialQuery: null, initialKey: null })}
               onOpenIngest={() => setIngestSources([])}
-              onOpenStats={settings.labBirdStats ? () => culling.setStatsOpen(true) : undefined}
-              onOpenVideoAnalysis={settings.labVideoAnalysis ? () => setVideoAnalysisOpen(true) : undefined}
-              canIdentify={canIdentify}
-              canLookupSpecies={canLookupSpecies}
             />
           ) : (
             <InfoPanel
@@ -3056,29 +2863,11 @@ export default function App() {
               idx={entry ? selected : null}
               entry={entry}
               mark={selected !== null ? getMark(selected) : getMark(-1)}
-              sp={sp && selected !== null ? (sp.records[selected] ?? null) : null}
-              aesthetics={aesthetics && selected !== null ? (aesthetics.records[selected] ?? null) : null}
+              {...culling.infoProps}
               rotVersion={rotVersion}
-              marksLocked={marksLocked}
-              onMarksLocked={notifyMarksLocked}
               clippingEnabled={settings.showClipping}
               onToggleClipping={() => updateSettings({ showClipping: !settings.showClipping })}
               onHoverClipping={setClipHover}
-              onEditSpecies={
-                folder && selected !== null && entry && !entry.isVideo && sp?.records[selected] ? openSpeciesEditor : undefined
-              }
-              onIdentifyBird={
-                canIdentify && folder && entry && !entry.isVideo
-                  ? () => {
-                      const imgPath = fullPathOfEntry(folder.root, entry.rel);
-                      const hasSpRec = selected !== null && Boolean(sp?.records[selected]);
-                      setBirdIdDialog({
-                        initialImage: imgPath,
-                        confirmPath: hasSpRec ? imgPath : null,
-                      });
-                    }
-                  : undefined
-              }
               onOpenExifEditor={
                 folder && targets(sel).length > 0
                   ? () => setExifDialog({ generation: folder.generation, indices: targets(sel) })
@@ -3091,7 +2880,7 @@ export default function App() {
       />
       {!fullscreen && settings.shortcutBar && !inFocus(layout) && (
         <ShortcutBar
-          view={statsOpen ? (statsNewTab ? "statsNew" : "stats") : !folder || home ? "empty" : view === "compare" && !cmp ? "loupe" : view}
+          view={culling.pageView ?? (!folder || home ? "empty" : view === "compare" && !cmp ? "loupe" : view)}
           canCompare={photoItemsCount >= 2}
           hasItems={items.length > 0}
           hasRecent={recent.length > 0}
@@ -3193,90 +2982,19 @@ export default function App() {
             onMove={() => setFileOpDialog({ kind: "move", indices: idxs })}
             onCopy={() => setFileOpDialog({ kind: "copy", indices: idxs })}
             onTrash={() => setFileOpDialog({ kind: "trash", indices: idxs })}
-            onStitch={
-              panoEnabled
-                ? () => setPanoDialog({ generation: folder.generation, indices: idxs, autoPreview: false })
-                : undefined
-            }
+            onStitch={culling.stitchSelection}
             onIdentify={
               activePath && sendable.length > 0
-                ? () => {
-                    const hasSpRec = selected !== null && Boolean(sp?.records[selected]);
-                    setBirdIdDialog({
-                      initialImage: activePath,
-                      confirmPath: hasSpRec ? activePath : null,
-                    });
-                  }
+                ? () => culling.identifyPhoto(activePath)
                 : undefined
             }
-            identifyDisabled={!canIdentify}
+            identifyDisabled={!culling.canIdentify}
             identifyTooltip={t("birdid.engineUnsupported")}
             onClose={() => setCtxMenu(null)}
           />
         );
       })()}
-      {birdIdDialog && (
-        <BirdIdPanel
-          initialImage={birdIdDialog.initialImage}
-          canLookupSpecies={canLookupSpecies}
-          onLookupSpecies={(query) =>
-            setSpeciesLookupDialog({ initialQuery: query, initialKey: query })
-          }
-          onConfirmSpecies={
-            birdIdDialog.confirmPath
-              ? async (species) => {
-                  const targetPath = birdIdDialog.confirmPath;
-                  if (!targetPath) return;
-                  if (marksLocked) {
-                    notifyMarksLocked();
-                    return;
-                  }
-                  await ratingWriteback.flush();
-                  await flushMarks();
-                  const cfg = getSuperPickyConfig();
-                  let out: WritebackOutcome;
-                  fileOpBusy.current = true;
-                  try {
-                    out = await superpickySetSpecies([targetPath], species, cfg);
-                  } finally {
-                    if (!pendingRestore.current) fileOpBusy.current = false;
-                  }
-                  if (out.status === "unsupported") throw new Error(t("spSpecies.unsupported"));
-                  if (out.status === "failed" && !out.items.some((i) => i.ok)) {
-                    throw new Error(t("spWriteback.error", { detail: out.detail ?? "?" }));
-                  }
-                  setBirdIdDialog(null);
-                  const failed = out.items.filter((i) => !i.ok);
-                  if (failed.length > 0) {
-                    const detail = failed
-                      .slice(0, 3)
-                      .map((f) => `${f.file}: ${errorText(f.error ?? "?")}`)
-                      .join("; ");
-                    setSendError(t("spSpecies.failed", { count: failed.length, detail }));
-                  }
-                  await refreshAfterWriteback.current(out.moved > 0).catch((e) => setSendError(errorText(e)));
-                }
-              : undefined
-          }
-          onClose={() => setBirdIdDialog(null)}
-        />
-      )}
-      {speciesLookupDialog && (
-        <BirdNameLookup
-          initialQuery={speciesLookupDialog.initialQuery}
-          initialKey={speciesLookupDialog.initialKey}
-          onClose={() => setSpeciesLookupDialog(null)}
-        />
-      )}
-      {panoDialog && (
-        <PanoramaDialog
-          generation={panoDialog.generation}
-          indices={panoDialog.indices}
-          autoPreview={panoDialog.autoPreview}
-          onClose={() => setPanoDialog(null)}
-          onSaved={handlePanoSaved}
-        />
-      )}
+      {culling.dialogs.photo}
       {exifDialog && folder && exifDialog.generation === folder.generation && (
         <ExifEditorDialog
           generation={exifDialog.generation}
@@ -3384,7 +3102,7 @@ export default function App() {
               const pairs = renameUndoBanner.pairs;
               if (refuseIfLocked(pairs.map(([, now]) => now))) return;
               setRenameUndoBanner((b) => (b ? { ...b, busy: true } : null));
-              void renameUndo(pairs, getSuperPickyConfig())
+              void renameUndo(pairs, engineConfig())
                 .then((recordsError) => {
                   setRenameUndoBanner(null);
                   if (recordsError !== null) {
@@ -3474,63 +3192,24 @@ export default function App() {
       )}
       {culling.dialogs.exports}
       {updateDialogOpen && <UpdateCheckDialog onClose={() => setUpdateDialogOpen(false)} />}
-      {videoAnalysisOpen && <VideoAnalysisDialog onClose={() => setVideoAnalysisOpen(false)} />}
+      {culling.dialogs.video}
       {helpOpen && (
         <HelpDialog
           onClose={() => setHelpOpen(false)}
-          onOpenOnboarding={() => {
-            cullingRef.current.setStatsOpen(false);
-            setHome(true);
-            setLayout((s) => ({ ...s, left: true, right: true }));
-            setOnboardingOpen(true);
-          }}
+          {...culling.helpProps}
           onCheckUpdates={() => setUpdateDialogOpen(true)}
-          onSwitchToBrowse={() => {
-            cullingRef.current.setStatsOpen(false);
-            setHome(true);
-            culling.setHomeMode("browse");
-          }}
-          onSwitchToCull={() => {
-            cullingRef.current.setStatsOpen(false);
-            setHome(true);
-            culling.setHomeMode("cull");
-          }}
-          onOpenBirdId={canIdentify ? () => setBirdIdDialog({ initialImage: null }) : undefined}
-          onOpenStats={settings.labBirdStats ? () => culling.setStatsOpen(true) : undefined}
           onOpenIngest={() => setIngestSources([])}
           onOpenSettings={() => setSettingsPage("general")}
         />
       )}
-      {onboardingOpen && (
-        <OnboardingDialog
-          startupMode={settings.startupMode}
-          onSelectMode={(startupMode) => {
-            updateSettings({ startupMode });
-            if (home || !folder) culling.setHomeMode(startupMode);
-          }}
-          onFinish={() => {
-            updateSettings({ onboardingCompleted: true });
-            setOnboardingOpen(false);
-          }}
-          onOpenHelp={() => setHelpOpen(true)}
-        />
-      )}
-      {splashVisible && <SplashScreen onDone={() => setSplashVisible(false)} />}
+      {culling.dialogs.intro}
       {settingsPage && (
         <SettingsWindow
           page={settingsPage}
           onPage={setSettingsPage}
           onClose={() => setSettingsPage(null)}
           onCheckUpdates={() => setUpdateDialogOpen(true)}
-          aestheticsRunning={Boolean(aeRun?.running)}
-          onOpenVideoAnalysis={() => {
-            setSettingsPage(null);
-            setVideoAnalysisOpen(true);
-          }}
-          onOpenStats={() => {
-            setSettingsPage(null);
-            culling.setStatsOpen(true);
-          }}
+          {...culling.settingsProps}
           general={
             <>
               <SettingRow label={t("settings.language")}>
@@ -3559,7 +3238,7 @@ export default function App() {
                   value={settings.startupMode}
                   onChange={(startupMode) => {
                     updateSettings({ startupMode });
-                    if (home || !folder) culling.setHomeMode(startupMode);
+                    culling.onStartupMode(startupMode);
                   }}
                 />
               </SettingRow>

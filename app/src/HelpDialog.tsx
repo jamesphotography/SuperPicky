@@ -26,7 +26,7 @@ import { Button, ICON, Kbd } from "./ui";
 
 export type HelpTab = "quickstart" | "features" | "shortcuts";
 
-interface Props {
+export interface HelpDialogProps {
   initialTab?: HelpTab;
   onClose: () => void;
   onOpenOnboarding: () => void;
@@ -61,7 +61,7 @@ export function HelpDialog({
   onOpenStats,
   onOpenIngest,
   onOpenSettings,
-}: Props) {
+}: HelpDialogProps) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<HelpTab>(initialTab);
   const mod = IS_MAC ? "⌘" : "Ctrl+";

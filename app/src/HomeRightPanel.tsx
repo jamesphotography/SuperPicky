@@ -7,7 +7,7 @@ import type { SuperPickyRunState } from "./SuperPickyDialog";
 import { useAgo } from "./Welcome";
 import { Kbd, ICON } from "./ui";
 
-interface Props {
+export interface HomeRightPanelProps {
   spRun: SuperPickyRunState | null;
   recent: Recent[];
   onOpenRecent: (r: Recent) => void;
@@ -57,7 +57,7 @@ export function HomeRightPanel({
   onOpenVideoAnalysis,
   canIdentify,
   canLookupSpecies,
-}: Props) {
+}: HomeRightPanelProps) {
   const { t } = useTranslation();
   const ago = useAgo();
   const [flash, setFlash] = useState(false);

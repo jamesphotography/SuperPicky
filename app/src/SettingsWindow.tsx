@@ -19,6 +19,18 @@ const PAGE_ICON = {
   about: Info,
 } as const;
 
+export interface SettingsWindowProps {
+  page: SettingsPage;
+  onPage: (page: SettingsPage) => void;
+  onClose: () => void;
+  onCheckUpdates?: () => void;
+  onOpenVideoAnalysis?: () => void;
+  onOpenStats?: () => void;
+  aestheticsRunning?: boolean;
+  general: ReactNode;
+  apps: ReactNode;
+}
+
 /**
  * Birdsville's settings window: a page list on the left, one page on the right.
  * `general` and `apps` are Birdsville's own settings (passed in, since they use app state);
@@ -35,17 +47,7 @@ export function SettingsWindow({
   aestheticsRunning,
   general,
   apps,
-}: {
-  page: SettingsPage;
-  onPage: (page: SettingsPage) => void;
-  onClose: () => void;
-  onCheckUpdates?: () => void;
-  onOpenVideoAnalysis?: () => void;
-  onOpenStats?: () => void;
-  aestheticsRunning?: boolean;
-  general: ReactNode;
-  apps: ReactNode;
-}) {
+}: SettingsWindowProps) {
   const { t } = useTranslation();
 
   useEffect(() => {

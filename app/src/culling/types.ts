@@ -5,10 +5,14 @@
 import type { ReactNode, RefObject } from "react";
 import type { Opened, SuperPickyFolder } from "../api";
 import type { BurstEntry, BurstMark, BurstStack } from "../burstStack";
+import type { HelpDialogProps } from "../HelpDialog";
+import type { HomeRightPanelProps } from "../HomeRightPanel";
+import type { InfoPanelProps } from "../panels/InfoPanel";
 import type { FolderPanelProps } from "../panels/FolderPanel";
 import type { GridPanelProps } from "../panels/GridPanel";
 import type { KeptSelection, Selection } from "../selection";
-import type { SettingsPage } from "../SettingsWindow";
+import type { Settings } from "../settings";
+import type { SettingsPage, SettingsWindowProps } from "../SettingsWindow";
 
 /** 渲染时要用的主界面状态 / App state the culling part renders from. */
 export interface CullingState {
@@ -42,7 +46,21 @@ export interface CullingHost {
   exitFullscreen(): void;
   /** 退出专注模式，面板恢复显示 / Leaves focus mode so the panels are back. */
   exitFocus(): void;
-  openSettings(page: SettingsPage): void;
+  setView(view: CullingState["view"]): void;
+  /** 展开左右两侧面板 / Opens both side panels. */
+  showPanels(): void;
+  /** 筛选、排序后显示的照片序号 / Indices of the photos shown, filtered and sorted. */
+  items(): number[];
+  /** 刷新后还在等着恢复选中位置 / A refresh is still waiting to restore the selection. */
+  restoring(): boolean;
+  select(indices: number[]): void;
+  /** 当前文件夹里多了一个文件：刷新并选中它 / A file was added to the open folder: re-list and select it. */
+  showNewFile(path: string): void;
+  /** 打开照片所在的文件夹并选中它 / Opens a photo's folder and selects the photo. */
+  openPhoto(dir: string, fileName: string): void;
+  /** null = 关闭设置窗口 / null closes the settings window. */
+  openSettings(page: SettingsPage | null): void;
+  openHelp(): void;
   /** 顶部的普通提示和错误提示 / The notice and error bars at the top. */
   notify(text: string): void;
   fail(text: string): void;
@@ -77,6 +95,23 @@ export type CullingFolderProps = Pick<
   FolderPanelProps,
   | "onRunSuperPicky" | "spRunningDir" | "canExportReport" | "canExportEbird" | "onExport"
   | "onRunAesthetics" | "showAesthetics"
+>;
+export type CullingInfoProps = Pick<
+  InfoPanelProps,
+  "sp" | "aesthetics" | "marksLocked" | "onMarksLocked" | "onEditSpecies" | "onIdentifyBird"
+>;
+export type CullingHomePanelProps = Pick<
+  HomeRightPanelProps,
+  | "spRun" | "onOpenBirdId" | "onOpenSpeciesLookup" | "onOpenStats" | "onOpenVideoAnalysis"
+  | "canIdentify" | "canLookupSpecies"
+>;
+export type CullingHelpProps = Pick<
+  HelpDialogProps,
+  "onOpenOnboarding" | "onSwitchToBrowse" | "onSwitchToCull" | "onOpenBirdId" | "onOpenStats"
+>;
+export type CullingSettingsProps = Pick<
+  SettingsWindowProps,
+  "aestheticsRunning" | "onOpenVideoAnalysis" | "onOpenStats"
 >;
 
 export interface Culling {
@@ -116,18 +151,39 @@ export interface Culling {
   dialogOpen: boolean;
   /** 开着的对话框要独占键盘 / An open dialog here takes the keyboard. */
   keysBlocked: boolean;
-  /** 打开选鸟首页 / Shows the culling home page. */
-  openWorkbench(): void;
+  closeStats(): void;
+  /** 改了「启动时显示」设置 / The start-up page setting changed. */
+  onStartupMode(mode: Settings["startupMode"]): void;
+  /** 处理选鸟相关的菜单项，返回 true 表示已处理 / Handles a culling menu item; true = handled. */
+  onMenu(id: string): boolean;
+  canIdentify: boolean;
+  /** 打开识鸟面板 / Opens the BirdID panel. */
+  identifyPhoto(path: string | null): void;
+  /** 接片所选照片；不能接片时为 undefined / Stitches the selection; undefined when it cannot. */
+  stitchSelection?: () => void;
+  requestPano(mode: "open" | "preview"): void;
   /** 点了主页按钮：选好要显示哪种首页 / The Home button was used: pick which home page shows. */
   onGoHome(): void;
   gridProps: CullingGridProps;
   folderProps: CullingFolderProps;
+  infoProps: CullingInfoProps;
+  homePanelProps: CullingHomePanelProps;
+  helpProps: CullingHelpProps;
+  settingsProps: CullingSettingsProps;
+  /** 占用主区域的整页对应的快捷键条 / Shortcut bar of the page that fills the main area. */
+  pageView: "stats" | "statsNew" | null;
+  /** 占用主区域的整页（鸟类统计）/ The page that fills the main area (bird statistics). */
+  renderPage(blocked: boolean): ReactNode | null;
+  /** 工具栏左侧：首页切换、统计 / Left of the toolbar: home mode, statistics. */
+  toolbarModes: ReactNode;
+  /** 工具栏照片按钮：接片 / Photo button in the toolbar: panorama. */
+  toolbarPhoto: ReactNode;
   /** 工具栏右侧的选片进度 / Culling progress in the toolbar. */
   toolbarStatus: ReactNode;
   /** 选鸟首页；null = 显示普通首页 / The culling home page, or null for the ordinary one. */
   renderHome(tipsBar: ReactNode): ReactNode | null;
   /** 分成几处插入，保持对话框之间的上下层顺序 / Inserted in several places to keep the stacking order. */
-  dialogs: { species: ReactNode; exports: ReactNode; top: ReactNode };
+  dialogs: Record<"photo" | "species" | "exports" | "video" | "intro" | "top", ReactNode>;
 }
 
 export type CullingHostRef = RefObject<CullingHost>;

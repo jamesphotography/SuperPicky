@@ -27,7 +27,7 @@ import {
 import { LABELS, toggleLabel, updateMark, type Mark } from "../marks";
 import { ICON } from "../ui";
 
-interface Props {
+export interface InfoPanelProps {
   generation: number;
   idx: number | null;
   entry: Entry | null;
@@ -84,7 +84,7 @@ export function InfoPanel({
   onHoverClipping,
   onEditSpecies,
   onIdentifyBird,
-}: Props) {
+}: InfoPanelProps) {
   const { t, i18n } = useTranslation();
   const [info, setInfo] = useState<FileInfo | null>(null);
   const [gpsCopied, setGpsCopied] = useState(false);
