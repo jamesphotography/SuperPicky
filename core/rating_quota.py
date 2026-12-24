@@ -6,15 +6,16 @@
 设计(2026-07-09 审定,详见 docs/plans/2026-07-09-rating-v2-quota.md):
 - 硬门槛保留绝对值:无鸟→-1;置信度<50%→0;归一化锐度<100→0;TOPIQ<3.5→0;
   关键点全不可见→1(角度不佳)。
-- 综合分 Q = 0.65×锐度批内百分位 + 0.35×TOPIQ批内百分位,
-  外加小幅加减分:飞鸟+0.06、精焦+0.04、脱焦−0.06、曝光问题−0.06。
+- 综合分 Q = (1−美学占比)×锐度批内百分位 + 美学占比×TOPIQ批内百分位,
+  美学占比由用户设置(0–100%,默认 35%);0% 时不再用 TOPIQ 门槛淘汰。外加小幅加减分:飞鸟+0.06、精焦+0.04、脱焦−0.06、曝光问题−0.06。
 - 配额定星:3★ = Q 前 quota3%(且归一化锐度≥300 兜底),2★ = 其后 quota2%,
   其余 1★;眼睛可见度<0.5 的照片星级封顶 2★;
   对焦点在鸟外(仲裁后仍为 WORST)→ 封顶 2★(不递补);同一连拍组 3★ 封顶 N 张。
 
 Rating V2 core: batch-relative ranking with quotas (pure functions, no Qt/IO).
 Hard gates keep absolute semantics; the composite score Q ranks the gated
-photos within the batch; stars are assigned by quota with absolute floors,
+photos within the batch (the aesthetics share is a user setting, 35% by
+default; at 0% the TOPIQ gate is off); stars are assigned by quota with absolute floors,
 an eye-visibility cap, and a per-burst 3-star cap.
 """
 
@@ -29,8 +30,10 @@ MIN_SHARPNESS = 100.0     # 归一化锐度硬门槛 / normalized sharpness hard
 MIN_TOPIQ = 3.5           # TOPIQ 硬门槛 / TOPIQ hard gate
 KEYPOINT_VIS_MIN = 0.3    # 关键点可见判定阈值 / keypoint visibility threshold
 
-W_SHARP = 0.65            # Q 中锐度百分位权重 / sharpness percentile weight
-W_TOPIQ = 0.35            # Q 中美学百分位权重 / aesthetics percentile weight
+# 美学占比默认值(0–1),其余归锐度;用户可在设置里改(v2_aesthetics_weight)
+# Default aesthetics share of Q (0-1), the rest is sharpness; user-adjustable
+W_TOPIQ = 0.35
+W_SHARP = 1 - W_TOPIQ
 BONUS_FLYING = 0.06       # 飞鸟加分 / flying bonus
 BONUS_FOCUS_BEST = 0.04   # 精焦加分 / head-focus bonus
 PENALTY_FOCUS_WORST = -0.06   # 脱焦减分 / focus-outside penalty
@@ -129,19 +132,20 @@ def _percentile_fn(values: List[float]):
     return pct
 
 
-def compute_q(photo: PhotoMetricsV2, pct_sharp, pct_topiq) -> float:
+def compute_q(photo: PhotoMetricsV2, pct_sharp, pct_topiq, aes_weight: float = W_TOPIQ) -> float:
     """
     计算单张照片的综合质量分 Q。
 
     参数:
         photo: 照片指标
         pct_sharp / pct_topiq: 批内百分位查询函数
+        aes_weight: 美学占比(0–1),其余归锐度 / aesthetics share, the rest is sharpness
 
     返回:
         float: Q 分(理论范围约 -0.12 ~ 1.10)
     """
-    q = W_SHARP * pct_sharp(photo.norm_sharpness)
-    q += W_TOPIQ * pct_topiq(photo.topiq if photo.topiq is not None else 0.0)
+    q = (1 - aes_weight) * pct_sharp(photo.norm_sharpness)
+    q += aes_weight * pct_topiq(photo.topiq if photo.topiq is not None else 0.0)
     if photo.is_flying:
         q += BONUS_FLYING
     if photo.focus_status == "BEST":
@@ -156,6 +160,7 @@ def compute_q(photo: PhotoMetricsV2, pct_sharp, pct_topiq) -> float:
 def gate_photo(
     photo: PhotoMetricsV2,
     min_confidence: float = MIN_CONFIDENCE,
+    aes_weight: float = W_TOPIQ,
 ) -> Optional[RatingV2Result]:
     """
     硬门槛判定。返回 None 表示通过全部门槛(进入排序);否则返回终局结果。
@@ -163,10 +168,12 @@ def gate_photo(
     参数:
         photo: 照片指标
         min_confidence: 置信度门槛(跟随用户 AI 置信度设置,默认 0.5)
+        aes_weight: 美学占比(0–1);为 0(只看锐度)时不用美学分淘汰照片
 
     Hard-gate check. None means the photo passes every gate and enters the
     ranking pool; otherwise the returned result is final. min_confidence
-    follows the user's AI-confidence setting.
+    follows the user's AI-confidence setting. With aes_weight 0 (sharpness
+    only) the aesthetics gate is off.
     """
     if not photo.detected:
         return RatingV2Result(-1, reason_key="rating_engine.reject_no_bird")
@@ -180,7 +187,7 @@ def gate_photo(
         return RatingV2Result(
             0, reason_key="rating_engine.low_sharpness",
             reason_args={"val": photo.norm_sharpness, "threshold": MIN_SHARPNESS})
-    if photo.topiq is not None and photo.topiq < MIN_TOPIQ:
+    if aes_weight > 0 and photo.topiq is not None and photo.topiq < MIN_TOPIQ:
         return RatingV2Result(
             0, reason_key="rating_engine.low_aesthetics",
             reason_args={"val": photo.topiq, "threshold": MIN_TOPIQ})
@@ -192,6 +199,7 @@ def needs_focus_check(
     v2_enabled: bool,
     photo: Optional[PhotoMetricsV2],
     min_confidence: float = MIN_CONFIDENCE,
+    aes_weight: float = W_TOPIQ,
 ) -> bool:
     """
     这张照片要不要做对焦检查（补读相机对焦点 + 判断落在鸟头/鸟身/鸟外）。
@@ -207,6 +215,7 @@ def needs_focus_check(
         v2_enabled: 是否启用 V2 评星
         photo: V2 硬门槛所需指标（对焦字段不参与判断）；未检测到鸟时为 None
         min_confidence: 有鸟置信度门槛（跟随用户 AI 置信度设置）
+        aes_weight: 美学占比（0–1），见 gate_photo / aesthetics share, see gate_photo
 
     返回:
         bool: 是否需要检查对焦
@@ -218,7 +227,7 @@ def needs_focus_check(
         return True
     if not v2_enabled or photo is None or not photo.detected:
         return False
-    return gate_photo(photo, min_confidence=min_confidence) is None
+    return gate_photo(photo, min_confidence=min_confidence, aes_weight=aes_weight) is None
 
 
 def assign_ratings(
@@ -230,6 +239,7 @@ def assign_ratings(
     species_floor: bool = True,
     reference_photos: Optional[List[PhotoMetricsV2]] = None,
     existing_floor_species: Optional[Set[str]] = None,
+    aes_weight: float = W_TOPIQ,
 ) -> Dict[str, RatingV2Result]:
     """
     对一批照片统一定星(V2 主入口)。
@@ -242,6 +252,7 @@ def assign_ratings(
         species_floor: 是否执行鸟种保底(见 apply_species_floor)
         reference_photos: 增量模式下的历史参考池（仅参与分位与组内配额参照，不改写历史结果）
         existing_floor_species: 历史库中已拥有 >=2★ 照片的鸟种集合（跳过二次保底）
+        aes_weight: 美学占比(0–1),其余归锐度 / aesthetics share, the rest is sharpness
 
     返回:
         Dict[key, RatingV2Result]: 待定星照片的星级与原因
@@ -257,7 +268,7 @@ def assign_ratings(
     target_keys: Set[str] = {p.key for p in photos}
 
     for p in photos:
-        gated = gate_photo(p, min_confidence=min_confidence)
+        gated = gate_photo(p, min_confidence=min_confidence, aes_weight=aes_weight)
         if gated is not None:
             results[p.key] = gated
         else:
@@ -276,7 +287,7 @@ def assign_ratings(
         for ref in reference_photos:
             if ref.key in target_keys:
                 continue
-            if gate_photo(ref, min_confidence=min_confidence) is None:
+            if gate_photo(ref, min_confidence=min_confidence, aes_weight=aes_weight) is None:
                 ref_pool.append(ref)
 
     ranking_pool = pool + ref_pool
@@ -286,7 +297,7 @@ def assign_ratings(
     )
 
     scored = sorted(
-        ((compute_q(p, pct_sharp, pct_topiq), p) for p in ranking_pool),
+        ((compute_q(p, pct_sharp, pct_topiq, aes_weight), p) for p in ranking_pool),
         key=lambda x: -x[0])
 
     # V4.6: 按鸟种分组执行配额——排序仍用全局 Q(小样本鸟种的种内百分位
@@ -372,6 +383,35 @@ def assign_ratings(
         )
 
     return results
+
+
+def picked_indices(pool: List[dict], top_percent: float, aes_weight: float = W_TOPIQ) -> Set[int]:
+    """
+    挑出精选照片：美学与锐度都排在前 top_percent 的；只看锐度（0）或只看美学（1）
+    时只比那一项。
+
+    参数:
+        pool: 3★ 照片，每项含 nima（美学分）与 sharpness
+        top_percent: 取前多少（0–1），至少 1 张
+        aes_weight: 美学占比（0–1）
+
+    返回:
+        Set[int]: 入选照片在 pool 里的下标
+
+    Pick the photos in the top share by both aesthetics and sharpness; with
+    aes_weight 0 or 1 only the one that counts is compared. Returns indices
+    into pool, so entries without a file stay distinct.
+    """
+    count = max(1, int(len(pool) * top_percent))
+
+    def top(key: str) -> Set[int]:
+        return set(sorted(range(len(pool)), key=lambda i: pool[i][key], reverse=True)[:count])
+
+    if aes_weight <= 0:
+        return top("sharpness")
+    if aes_weight >= 1:
+        return top("nima")
+    return top("nima") & top("sharpness")
 
 
 def apply_species_floor(

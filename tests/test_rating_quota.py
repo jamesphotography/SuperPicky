@@ -15,6 +15,8 @@ import os
 import sys
 import unittest
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.rating_quota import (
@@ -342,3 +344,67 @@ def test_focus_cap_keeps_species_floor():
     r = assign_ratings([_metrics(key="a", focus_status="WORST", species="X", species_confirmed=True)],
                        quota3=100, quota2=0)
     assert r["a"].rating == 2
+
+
+# ---- 美学占比（0–1）：锐度 / 美学各占多少 / aesthetics share of the ranking ----
+
+def _sharp_and_pretty():
+    return [make_photo("sharp", sharp=800, topiq=4.0), make_photo("pretty", sharp=400, topiq=7.0)]
+
+
+@pytest.mark.parametrize("weight,best", [(0.0, "sharp"), (0.35, "sharp"), (0.75, "pretty"), (1.0, "pretty")])
+def test_aes_weight_decides_who_ranks_first(weight, best):
+    """占比决定谁排第一：偏锐度时锐的在前，偏美学时美的在前。"""
+    res = assign_ratings(_sharp_and_pretty(), quota3=50, quota2=50, species_floor=False, aes_weight=weight)
+    assert max(res, key=lambda k: res[k].q_score) == best
+
+
+def test_default_weight_keeps_old_scores():
+    """默认 35% 与改动前的 0.65 / 0.35 公式逐位一致。"""
+    old = assign_ratings(_sharp_and_pretty())
+    new = assign_ratings(_sharp_and_pretty(), aes_weight=0.35)
+    assert {k: (r.rating, r.q_score) for k, r in old.items()} == {k: (r.rating, r.q_score) for k, r in new.items()}
+    assert old["sharp"].q_score == 0.65 * 0.5
+    assert old["pretty"].q_score == 0.35 * 0.5
+
+
+@pytest.mark.parametrize("topiq", [None, 2.0])
+def test_zero_weight_turns_off_only_the_aesthetics_gate(topiq):
+    """0% 时美学分低或没有美学分都不淘汰；锐度门槛照旧。"""
+    assert gate_photo(make_photo("a", sharp=600, topiq=topiq), aes_weight=0.0) is None
+    assert gate_photo(make_photo("b", sharp=50, topiq=topiq), aes_weight=0.0).rating == 0
+
+
+def test_low_aesthetics_still_gated_above_zero():
+    assert gate_photo(make_photo("a", topiq=2.0), aes_weight=0.05).rating == 0
+
+
+def test_zero_weight_ranks_low_aesthetics_photos_and_checks_their_focus():
+    """0% 时低美学照片进入排名（含增量参考池），也照常检查对焦。"""
+    from core.rating_quota import needs_focus_check
+    ugly = make_photo("ugly", sharp=800, topiq=2.0)
+    res = assign_ratings([ugly, make_photo("soft", sharp=400, topiq=7.0)], quota3=50, quota2=50, aes_weight=0.0)
+    assert res["ugly"].rating == 3
+    res = assign_ratings([make_photo("new", sharp=400)], reference_photos=[ugly], quota3=50, quota2=50, aes_weight=0.0)
+    assert res["new"].reason_args["group_size"] == 2
+    assert needs_focus_check(0, True, ugly, aes_weight=0.0)
+    assert not needs_focus_check(0, True, ugly)
+
+
+def test_full_aesthetics_keeps_sharpness_limits():
+    """100% 时仍淘汰糊片，3★ 仍有锐度兜底。"""
+    assert gate_photo(make_photo("a", sharp=50, topiq=8.0), aes_weight=1.0).rating == 0
+    res = assign_ratings([make_photo("b", sharp=250, topiq=8.0)], quota3=100, quota2=0, aes_weight=1.0)
+    assert res["b"].rating == 2
+
+
+def test_picked_indices():
+    """精选：0% 只看锐度，100% 只看美学，中间取两者交集。"""
+    from core.rating_quota import picked_indices
+    pool = [{"nima": 9, "sharpness": 1}, {"nima": 1, "sharpness": 9},
+            {"nima": 8, "sharpness": 8}, {"nima": 2, "sharpness": 2}]
+    assert picked_indices(pool, 0.25, 0.0) == {1}
+    assert picked_indices(pool, 0.25, 1.0) == {0}
+    assert picked_indices(pool, 0.5, 0.35) == {2}
+    assert picked_indices(pool, 0.5) == {2}
+    assert picked_indices([], 0.25, 0.35) == set()
