@@ -96,18 +96,10 @@ import { Workspace } from "./Workspace";
 import { FolderPanel } from "./panels/FolderPanel";
 import {
   GridPanel,
-  NO_AE_FILTER,
   NO_FILTER,
-  NO_SP_FILTER,
-  defaultSpViewState,
-  isAeFiltering,
   isFiltering,
-  isSpFiltering,
-  type AestheticsFilter,
   type Counts,
   type Filter,
-  type SpFilter,
-  hasBirdCrops,
 } from "./panels/GridPanel";
 import { InfoPanel } from "./panels/InfoPanel";
 import type { ClippingHover } from "./HistogramPanel";
@@ -159,11 +151,10 @@ import type { PhotoMetadataInput } from "./applePhotos";
 import { MetadataFilterBar } from "./MetadataFilterBar";
 import { EMPTY_META_FILTER, isMetaFilterActive, matchesMetaFilter, type MetadataFilterState } from "./metadataFilter";
 import { canStitch } from "./pano";
-import { aestheticsOn, labExports, panoramaOn, visibleAesthetics } from "./advancedFeatures";
+import { labExports, panoramaOn } from "./advancedFeatures";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "./AestheticsDialog";
 import { assertPhotosFree, cullingDirs, photosLockedMessage, setPhotoLocks } from "./photoLocks";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "./superpickyRunner";
-import { compareSp, type SpSortKey } from "./spSort";
 import { useEngineCapabilities } from "./useEngineCapabilities";
 import { appendLog } from "./spRunLog";
 import { runQueue, type SpQueueItem, type SpSharedOptions } from "./spQueue";
@@ -175,7 +166,6 @@ import {
   buildStackedTiles,
   countBurstControlItems,
   detectBurstStacks,
-  superpickyBurstStacks,
   pickStackCompareIndices,
   type BurstStack,
 } from "./burstStack";
@@ -196,6 +186,7 @@ import {
   toggleQuickCollection,
   useCollections,
 } from "./collections";
+import { useCulling, type CullingHost } from "./culling";
 import { APP_NAME } from "./edition";
 
 export default function App() {
@@ -214,8 +205,6 @@ export default function App() {
   const [cellSize, setCellSize] = useState(220);
   /** Main error banner: the full, already-translated message (each caller says what failed). */
   const [error, setError] = useState<string | null>(null);
-  /** A SuperPicky / aesthetics database of the open folder exists but could not be read. */
-  const [dbNotice, setDbNotice] = useState<string | null>(null);
   const [timing, setTiming] = useState<OpenTiming | null>(null);
   const { t, i18n } = useTranslation();
   const settings = useSettings();
@@ -243,13 +232,13 @@ export default function App() {
     setSortOrderState(order);
     saveSortOrder(order);
   }, []);
-  const [sp, setSp] = useState<SuperPickyFolder | null>(null);
-  const [spFilter, setSpFilter] = useState<SpFilter>(NO_SP_FILTER);
-  const [aeData, setAesthetics] = useState<AestheticsFolder | null>(null);
-  const [aeWanted, setAeFilter] = useState<AestheticsFilter>(NO_AE_FILTER);
-  const aeOn = aestheticsOn(settings);
-  // What the rest of the app sees: nothing while the feature is hidden.
-  const { data: aesthetics, filter: aeFilter } = visibleAesthetics(aeOn, aeData, aeWanted);
+  // 选鸟部分：结果、筛选和选片任务都在里面。动作在下面定义好后填进 `cullingHost`。
+  // The culling part owns results, filters and runs. `cullingHost` is filled in further down.
+  const cullingHost = useRef<CullingHost>(null!);
+  const culling = useCulling({ folder }, cullingHost);
+  const cullingRef = useRef(culling);
+  cullingRef.current = culling;
+  const { records: sp, aesthetics, setAesthetics, setSp, spFilter, setSpFilter, spSpecies, aeFilter, setAeFilter, aeOn } = culling;
   const [layout, setLayout] = useState(() => initialLayout(getSettings().panelLeft, getSettings().panelRight));
   /** False when BV_PANELS set the layout for screenshots: don't save it. */
   const savePanels = useRef(true);
@@ -443,6 +432,10 @@ export default function App() {
   aeRunRef.current = aeRun;
   const folderRef = useRef<Opened | null>(null);
   folderRef.current = folder;
+  cullingHost.current = {
+    folder: () => folderRef.current,
+    setMinRating: (minRating) => setFilter({ ...NO_FILTER, minRating }),
+  };
   const recursiveRef = useRef(recursive);
   recursiveRef.current = recursive;
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
@@ -570,10 +563,6 @@ export default function App() {
   const fileOpBusy = useRef(false);
   const pendingRestore = useRef<{ gen: number; pos: number; kept?: KeptSelection } | null>(null);
   const [marksReadyGen, setMarksReadyGen] = useState(0);
-  /** Generation whose SuperPicky lookup finished (found, absent or failed). */
-  const [spReadyGen, setSpReadyGen] = useState(0);
-  /** Generation whose Q-ReAlign aesthetics lookup finished. */
-  const [aeReadyGen, setAeReadyGen] = useState(0);
 
   // First-screen bookkeeping lives in refs: thumbnails load hundreds of times a second.
   const openStart = useRef(0);
@@ -619,60 +608,21 @@ export default function App() {
         }
         setFolder(opened);
         folderRef.current = opened;
-        setSp(null);
-        setAesthetics(null);
-        setDbNotice(null);
         if (!opts?.refresh) {
           setFilter(NO_FILTER);
-          setSpFilter(NO_SP_FILTER);
-          setAeFilter(NO_AE_FILTER);
           setMetaFilter(EMPTY_META_FILTER);
           setMetaIndex(null);
           setDistancesLoadedGen(0);
           setMarksNotice(null);
         } else if (opts?.applySpDefaults) {
           setFilter(NO_FILTER);
-          setSpFilter(NO_SP_FILTER);
         }
         const gen = opened.generation;
         if (heavyScanTimerRef.current !== null) {
           window.clearTimeout(heavyScanTimerRef.current);
           heavyScanTimerRef.current = null;
         }
-        const rels = opened.entries.map((e) => e.rel);
-        // A database that exists but cannot be read is shown, not mistaken for "no results".
-        const dbProblem = (key: string, detail: string) => {
-          if (folderRef.current?.generation === gen) setDbNotice(t(key, { detail }));
-        };
-        void loadSuperPicky(gen, opened.root, rels)
-          .then((res) => {
-            if (folderRef.current?.generation !== gen) return;
-            setSp(res);
-            // Unrated files (no xmp:Rating) show SuperPicky's star from report.db.
-            setSuperPickyRatings(gen, res ? res.records.map((r) => r?.rating ?? 0) : null);
-            if ((!opts?.refresh || opts?.applySpDefaults) && res) {
-              const defaults = defaultSpViewState(res);
-              setSpFilter(defaults.spFilter);
-              if (defaults.minRating > 0) {
-                setFilter({ ...NO_FILTER, minRating: defaults.minRating });
-              }
-            }
-            if (res?.unreadable.length) dbProblem("error.superpickyDbUnreadable", res.unreadable.join(", "));
-          })
-          .catch((e) => dbProblem("error.superpickyDbUnreadable", errorText(e)))
-          .finally(() => setSpReadyGen(gen));
-        if (aestheticsOn(getSettings())) {
-          void loadAesthetics(opened.root, rels)
-            .then((res) => {
-              if (folderRef.current?.generation !== gen) return;
-              setAesthetics(res);
-              if (res?.unreadable.length) dbProblem("error.aestheticsDbUnreadable", res.unreadable.join(", "));
-            })
-            .catch((e) => dbProblem("error.aestheticsDbUnreadable", errorText(e)))
-            .finally(() => setAeReadyGen(gen));
-        } else {
-          setAeReadyGen(gen); // Nothing to load, but the position restore waits for this.
-        }
+        cullingRef.current.onFolderOpened(opened, { refresh: !!opts?.refresh, applyDefaults: opts?.applySpDefaults });
         const startHeavyScans = () => {
           if (folderRef.current?.generation !== gen) return;
           // Known-fast drives: read capture times now. Slow or not-yet-known drives: cached ones only (no
@@ -759,20 +709,15 @@ export default function App() {
         resetMarks(gen);
         setFolder(opened);
         setCaptures(null);
-        setSp(null);
-        setAesthetics(null);
+        cullingRef.current.onCollectionOpened(gen, !!opts?.refresh);
         setMetaIndex(null);
         setDistancesLoadedGen(-1);
-        setSpReadyGen(gen);
-        setAeReadyGen(gen);
         if (opts?.refresh) {
           pendingRestore.current = { gen, pos: opts.keepPos ?? 0 };
         } else {
           setCmp(null);
           setZoom("fit");
           setFilter(NO_FILTER);
-          setSpFilter(NO_SP_FILTER);
-          setAeFilter(NO_AE_FILTER);
           setMetaFilter(EMPTY_META_FILTER);
           setSel(opened.entries.length > 0 ? single(0) : EMPTY);
           setView("grid");
@@ -985,18 +930,6 @@ export default function App() {
     }
   };
 
-  const spSpecies = useMemo<[string, number][]>(() => {
-    if (!sp) return [];
-    const isEn = i18n.language === "en";
-    const map = new Map<string, number>();
-    for (const r of sp.records) {
-      if (!r) continue;
-      const name = isEn ? r.speciesEn || r.speciesCn : r.speciesCn || r.speciesEn;
-      if (name) map.set(name, (map.get(name) ?? 0) + 1);
-    }
-    return [...map.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  }, [sp, i18n.language]);
-
   const timeKeys = useMemo(
     () => (folder ? buildTimeKeys(folder.entries, captures?.gen === folder.generation ? captures.taken : undefined) : undefined),
     [folder, captures],
@@ -1006,10 +939,8 @@ export default function App() {
     if (!folder) return [];
     const all = folder.entries.map((_, i) => i);
     const hasFilter = isFiltering(filter);
-    const useSp = !!sp && (isSpFiltering(spFilter) || spFilter.sort !== "name");
-    const useAe = !!aesthetics && (isAeFiltering(aeFilter) || aeFilter.sort !== "none");
     const useMeta = isMetaFilterActive(metaFilter);
-    if (!hasFilter && !useSp && !useAe && !useMeta && sortOrder === "name") return all;
+    if (!hasFilter && !culling.filterActive && !useMeta && sortOrder === "name") return all;
     const activeMetaList = metaIndex && metaIndex.gen === folder.generation ? metaIndex.items : null;
     const isEn = i18n.language === "en";
     const filtered = all.filter((i) => {
@@ -1026,56 +957,17 @@ export default function App() {
         if (filter.flag === "unflagged" && (e.isVideo || m.flag !== null)) return false;
         if (filter.labels.length > 0 && (!m.label || !filter.labels.includes(m.label))) return false;
       }
-      if (sp && isSpFiltering(spFilter)) {
-        if (e.isVideo) return false;
-        const r = sp.records[i];
-        if (!r) return false;
-        if (spFilter.species !== null) {
-          const name = isEn ? r.speciesEn || r.speciesCn : r.speciesCn || r.speciesEn;
-          if (name !== spFilter.species) return false;
-        }
-        if (spFilter.pickedOnly && !r.picked) return false;
-        if (spFilter.flying === "flying" && !r.isFlying) return false;
-        if (spFilter.flying === "perched" && r.isFlying) return false;
-        if (spFilter.focus === "BEST" && r.focusStatus !== "BEST") return false;
-        if (spFilter.focus === "GOOD" && r.focusStatus !== "GOOD") return false;
-        if (spFilter.focus === "BAD" && r.focusStatus !== "BAD" && r.focusStatus !== "WORST") return false;
-        if (spFilter.bird === "bird" && !r.hasBird) return false;
-        if (spFilter.bird === "nobird" && r.hasBird) return false;
-      }
-      if (aesthetics && isAeFiltering(aeFilter)) {
-        if (e.isVideo) return false;
-        const ar = aesthetics.records[i];
-        if (aeFilter.unscoredOnly) {
-          if (ar) return false;
-        } else if (aeFilter.minIaa !== null) {
-          if (!ar || Math.round(ar.iaaScore * 100) < aeFilter.minIaa) return false;
-        }
-      }
-      return true;
+      return culling.matches(i);
     });
-    if (sp && spFilter.sort !== "name") {
-      const key = (idx: number): SpSortKey =>
-        folder.entries[idx]?.isVideo
-          ? { record: null, rating: -Infinity }
-          : { record: sp.records[idx], rating: getMark(idx).rating };
-      filtered.sort(
-        (a, b) => compareSp(spFilter.sort, key(a), key(b)) || compareEntryIndices(folder.entries, a, b, sortOrder, timeKeys),
-      );
-    } else if (aesthetics && aeFilter.sort !== "none") {
-      const score = (idx: number): number => {
-        if (folder.entries[idx]?.isVideo) return -Infinity;
-        const ar = aesthetics.records[idx];
-        if (!ar) return -Infinity;
-        return aeFilter.sort === "iaa" ? ar.iaaScore : ar.iqaScore;
-      };
-      filtered.sort((a, b) => score(b) - score(a) || compareEntryIndices(folder.entries, a, b, sortOrder, timeKeys));
+    const byCulling = culling.compare;
+    if (byCulling) {
+      filtered.sort((a, b) => byCulling(a, b) || compareEntryIndices(folder.entries, a, b, sortOrder, timeKeys));
     } else if (sortOrder !== "name") {
       filtered.sort((a, b) => compareEntryIndices(folder.entries, a, b, sortOrder, timeKeys));
     }
     return filtered;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- marksVersion invalidates getMark
-  }, [folder, filter, sortOrder, timeKeys, sp, spFilter, aesthetics, aeFilter, metaFilter, metaIndex, marksVersion, i18n.language]);
+  }, [folder, filter, sortOrder, timeKeys, sp, culling.filterActive, culling.matches, culling.compare, metaFilter, metaIndex, marksVersion, i18n.language]);
 
   // Reset expanded stack IDs when switching folders.
   const folderGen = folder?.generation ?? -1;
@@ -1127,15 +1019,7 @@ export default function App() {
         sharpness,
       };
     };
-    const culled = sp ? baseItems.filter((i) => sp.records[i]) : [];
-    const spStacks = superpickyBurstStacks(
-      culled,
-      burstEntries,
-      (i) => sp?.records[i],
-      burstMark,
-      activeTaken,
-      settings.burstFps,
-    );
+    const spStacks = culling.groupBursts(baseItems, burstEntries, burstMark, activeTaken, settings.burstFps);
     if (!activeTaken) return spStacks;
     const others = sp ? baseItems.filter((i) => !sp.records[i]) : baseItems;
     return [
@@ -1146,7 +1030,7 @@ export default function App() {
       }),
     ];
     // eslint-disable-next-line react-hooks/exhaustive-deps -- marksVersion invalidates getMark
-  }, [folder, settings.burstStackEnabled, settings.burstFps, settings.burstMinCount, captures, baseItems, marksVersion, sp]);
+  }, [folder, settings.burstStackEnabled, settings.burstFps, settings.burstMinCount, captures, baseItems, marksVersion, sp, culling.groupBursts]);
 
   const { culled: culledCount, others: otherCount } = useMemo(
     () =>
@@ -1312,12 +1196,11 @@ export default function App() {
     const req = pendingRestore.current;
     if (!req || !folder || folder.generation !== req.gen || marksReadyGen !== req.gen) return;
     // A SuperPicky or Aesthetics filter shapes `items` too: wait for its results.
-    if (isSpFiltering(spFilter) && spReadyGen !== req.gen) return;
-    if (isAeFiltering(aeFilter) && aeReadyGen !== req.gen) return;
+    if (!cullingRef.current.filterReady(req.gen)) return;
     pendingRestore.current = null;
     setSel(req.kept ? restoreKept(req.kept, folder.entries, items, req.pos) : restorePos(items, req.pos));
     fileOpBusy.current = false;
-  }, [folder, items, marksReadyGen, spReadyGen, spFilter, aeReadyGen, aeFilter]);
+  }, [folder, items, marksReadyGen, culling.filterReady]);
 
   // Select a freshly stitched file once the refreshed listing (and the selection restore) is done.
   useEffect(() => {
@@ -1592,23 +1475,6 @@ export default function App() {
       }
     });
   }, []);
-
-  // Aesthetics turned on or off in Labs while a folder is open.
-  const aeWasOn = useRef(aeOn);
-  useEffect(() => {
-    if (aeWasOn.current === aeOn) return;
-    aeWasOn.current = aeOn;
-    setAesthetics(null);
-    setAeFilter(NO_AE_FILTER);
-    const cur = folderRef.current;
-    // Collections never carry scores, see openCollectionById.
-    if (!aeOn || !cur || collectionIdOfRoot(cur.root)) return;
-    void loadAesthetics(cur.root, cur.entries.map((e) => e.rel))
-      .then((res) => {
-        if (folderRef.current?.generation === cur.generation) setAesthetics(res);
-      })
-      .catch((e) => setDbNotice(t("error.aestheticsDbUnreadable", { detail: errorText(e) })));
-  }, [aeOn, t]);
 
   const openAestheticsFor = useCallback((dir: string) => {
     if (aeRunRef.current?.running) {
@@ -2204,7 +2070,7 @@ export default function App() {
   }, [hasSelection]);
 
   const viewMenuPhotos = !!folder && !home && !statsOpen && items.length > 0;
-  const viewMenuCrop = viewMenuPhotos && hasBirdCrops(sp);
+  const viewMenuCrop = viewMenuPhotos && culling.hasBirdCrops;
   useEffect(() => {
     void setViewMenuEnabled(viewMenuPhotos, viewMenuCrop).catch(() => {});
   }, [viewMenuPhotos, viewMenuCrop]);
@@ -2408,7 +2274,7 @@ export default function App() {
       if (folder && !home) toggleSecondScreenRef.current();
     },
     birdCrop: () => {
-      if (home || !hasBirdCrops(sp)) return;
+      if (home || !culling.hasBirdCrops) return;
       if (view !== "grid") setView("grid");
       updateSettings({ gridBirdCrop: !settings.gridBirdCrop });
     },
@@ -2957,7 +2823,7 @@ export default function App() {
         return;
       }
       // Z zooms in single view; in the grid it zooms the thumbnails to the bird.
-      if (key === "z" && view === "grid" && hasBirdCrops(sp)) {
+      if (key === "z" && view === "grid" && culling.hasBirdCrops) {
         e.preventDefault();
         if (!e.repeat) updateSettings({ gridBirdCrop: !getSettings().gridBirdCrop });
         return;
@@ -3439,9 +3305,7 @@ export default function App() {
         />
       )}
 
-      {dbNotice && (
-        <ErrorBanner className="shrink-0" message={dbNotice} onDismiss={() => setDbNotice(null)} />
-      )}
+      {culling.banner}
 
       {sendError && (
         <ErrorBanner
@@ -3947,7 +3811,7 @@ export default function App() {
           hasItems={items.length > 0}
           hasRecent={recent.length > 0}
           hasFolder={folder !== null}
-          hasBirdCrops={hasBirdCrops(sp)}
+          hasBirdCrops={culling.hasBirdCrops}
         />
       )}
       {ctxMenu && folder && (() => {

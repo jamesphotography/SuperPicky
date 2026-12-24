@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SuperPickyFolder, SuperPickyRecord } from "../api";
-import { defaultSpViewState, hasBirdCrops, NO_SP_FILTER } from "./GridPanel";
+import { defaultSpViewState, hasBirdCrops, NO_SP_FILTER } from "../culling/filter";
 
 function makeRecord(overrides: Partial<SuperPickyRecord> = {}): SuperPickyRecord {
   return {

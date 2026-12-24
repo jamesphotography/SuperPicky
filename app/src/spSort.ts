@@ -1,5 +1,5 @@
 import type { SuperPickyRecord } from "./api";
-import type { SpSort } from "./panels/GridPanel";
+import type { SpSort } from "./culling/filter";
 
 /** What a photo is sorted by: its SuperPicky record and the stars it shows now. */
 export interface SpSortKey {

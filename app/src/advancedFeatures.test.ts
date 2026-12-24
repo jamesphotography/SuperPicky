@@ -13,7 +13,7 @@ import {
 import en from "./i18n/locales/en.json";
 import zhCN from "./i18n/locales/zh-CN.json";
 import zhTW from "./i18n/locales/zh-TW.json";
-import { NO_AE_FILTER } from "./panels/GridPanel";
+import { NO_AE_FILTER } from "./culling/filter";
 import { getSettings, loadSettings } from "./settings";
 
 const LOCALES = [

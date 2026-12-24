@@ -23,6 +23,19 @@ import { BurstStackButton, type BurstStackControlProps } from "../BurstStackPopo
 import type { StackedTile } from "../burstStack";
 import { Grid, type PickMods } from "../Grid";
 import type { AestheticsFolder, Opened, SuperPickyFolder } from "../api";
+import {
+  isAeFiltering,
+  isSpFiltering,
+  hasBirdCrops,
+  NO_AE_FILTER,
+  NO_SP_FILTER,
+  type AestheticsFilter,
+  type AeSort,
+  type SpBirdFilter,
+  type SpFilter,
+  type SpFocusFilter,
+  type SpSort,
+} from "../culling/filter";
 import { toggleFolderCompleted, useCompletedFolders } from "../completedFolders";
 import { LABELS, type Label } from "../marks";
 import type { MediaFilter } from "../mediaFilter";
@@ -31,81 +44,6 @@ import type { SortOrder } from "../sortOrder";
 import { Popover, Slider, ICON } from "../ui";
 
 export type FlagFilter = "all" | "pick" | "unflagged" | "reject";
-export type SpFocusFilter = "all" | "BEST" | "GOOD" | "BAD";
-export type SpFlyingFilter = "all" | "flying" | "perched";
-export type SpBirdFilter = "all" | "bird" | "nobird";
-export type SpSort = "name" | "rating" | "sharpness" | "aesthetic" | "rarity" | "beauty";
-
-export interface SpFilter {
-  species: string | null;
-  pickedOnly: boolean;
-  flying: SpFlyingFilter;
-  focus: SpFocusFilter;
-  bird: SpBirdFilter;
-  sort: SpSort;
-}
-
-export const NO_SP_FILTER: SpFilter = {
-  species: null,
-  pickedOnly: false,
-  flying: "all",
-  focus: "all",
-  bird: "all",
-  sort: "name",
-};
-
-/** The folder has culled photos the grid can crop to the bird (toolbar button, Z). */
-export const hasBirdCrops = (sp: SuperPickyFolder | null | undefined): boolean =>
-  Boolean(sp?.records.some((r) => r?.birdCrop));
-
-export function isSpFiltering(s: SpFilter) {
-  return s.species !== null || s.pickedOnly || s.flying !== "all" || s.focus !== "all" || s.bird !== "all";
-}
-
-/**
- * 根据 SuperPicky 选片结果计算默认的排序与星级筛选：
- * - 存在锐度分（adjSharpness 或 headSharp）时，默认按锐度降序排列；
- * - 存在 2 星及以上照片时，默认筛选 2★+（否则保持不过滤，避免落入空列表）。
- *
- * Compute the default sort and star filter for a folder with SuperPicky culling results:
- * - Default to sharpness sort when any record has sharpness data (adjSharpness or headSharp);
- * - Default to 2★+ filter when any record has rating >= 2 (otherwise unfiltered to avoid an empty grid).
- */
-export function defaultSpViewState(sp: SuperPickyFolder | null): {
-  spFilter: SpFilter;
-  minRating: number;
-} {
-  if (!sp || sp.records.length === 0) {
-    return { spFilter: NO_SP_FILTER, minRating: 0 };
-  }
-  const hasSharpness = sp.records.some(
-    (r) => r != null && (r.adjSharpness != null || r.headSharp != null),
-  );
-  const hasTwoStarPlus = sp.records.some((r) => r != null && (r.rating ?? 0) >= 2);
-  return {
-    spFilter: hasSharpness ? { ...NO_SP_FILTER, sort: "sharpness" } : NO_SP_FILTER,
-    minRating: hasTwoStarPlus ? 2 : 0,
-  };
-}
-
-export type AeSort = "none" | "iaa" | "iqa";
-
-export interface AestheticsFilter {
-  minIaa: number | null;
-  unscoredOnly: boolean;
-  sort: AeSort;
-}
-
-export const NO_AE_FILTER: AestheticsFilter = {
-  minIaa: null,
-  unscoredOnly: false,
-  sort: "none",
-};
-
-export function isAeFiltering(f: AestheticsFilter) {
-  return f.minIaa !== null || f.unscoredOnly;
-}
-
 export interface Filter {
   minRating: number;
   flag: FlagFilter;

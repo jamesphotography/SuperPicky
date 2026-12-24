@@ -1,4 +1,4 @@
-import { NO_AE_FILTER, type AestheticsFilter } from "./panels/GridPanel";
+import { NO_AE_FILTER, type AestheticsFilter } from "./culling/filter";
 import type { Settings } from "./settings";
 
 /**
