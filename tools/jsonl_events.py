@@ -13,6 +13,7 @@ cooperative cancellation via stdin.
 
 from __future__ import annotations
 
+import codecs
 import io
 import json
 import os
@@ -76,16 +77,37 @@ def _normalize_utf8_stream(stream: Optional[TextIO], fd: int, mode: str) -> Text
     return stream
 
 
+def _ensure_utf8_stdin() -> None:
+    """
+    把 stdin 改为按 UTF-8 解码：外壳发给 serve 的请求是 UTF-8，而 Windows 管道默认用系统
+    代码页（中文系统为 GBK），含中文的文件夹路径会变成乱码或直接解码失败。
+    Decode stdin as UTF-8: the shell writes UTF-8 requests to `serve`, but a Windows pipe
+    defaults to the ANSI code page (GBK on Chinese systems), which garbles or rejects
+    non-ASCII folder paths.
+
+    已是 UTF-8 时不动：读过数据的流不允许再 reconfigure。
+    Left alone when already UTF-8: a stream that has been read cannot be reconfigured.
+    """
+    encoding = getattr(sys.stdin, "encoding", None)
+    if not encoding or codecs.lookup(encoding).name == "utf-8":
+        return
+    try:
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+    except Exception as exc:
+        print(f"[CLI] stdin UTF-8 setup failed: {exc}", file=sys.stderr)
+
+
 def ensure_cli_stdio() -> TextIO:
     """
-    确保 CLI 模式下 stdout/stderr 均为 UTF-8，即使在 Windows 窗口模式打包体中通过管道启动。
-    Ensure stdout/stderr are UTF-8 in CLI mode, including Windows windowed builds launched via pipes.
+    确保 CLI 模式下 stdin/stdout/stderr 均为 UTF-8，即使在 Windows 窗口模式打包体中通过管道启动。
+    Ensure stdin/stdout/stderr are UTF-8 in CLI mode, including Windows windowed builds launched via pipes.
 
     返回 / Returns:
         TextIO: 规范化后的真实 stdout 文本流 / The normalized real stdout text stream.
     """
     sys.stdout = _normalize_utf8_stream(sys.stdout, 1, "w")
     sys.stderr = _normalize_utf8_stream(sys.stderr, 2, "w")
+    _ensure_utf8_stdin()
     return sys.stdout
 
 
