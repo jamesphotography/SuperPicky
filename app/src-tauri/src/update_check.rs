@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-const DEFAULT_MANIFEST_URL: &str = "https://superpicky.app/downloads_github.json";
-const DEFAULT_DOWNLOAD_PAGE: &str = "https://superpicky.app/#download";
+use crate::brand;
+
 const DEFAULT_CF_PROXY: &str = "https://dl.superpicky.app";
 const GITHUB_RELEASE_PREFIX: &str =
     "https://github.com/jamesphotography/SuperPicky/releases/download/";
@@ -56,16 +56,17 @@ pub struct UpdateDownloadState {
     pub busy: AtomicBool,
 }
 
-fn manifest_url() -> String {
+/// Where to look for updates; `None` when this edition has no update source.
+fn manifest_url() -> Option<String> {
     if cfg!(debug_assertions)
         && let Ok(val) = std::env::var("SUPERPICKY_DOWNLOAD_MANIFEST_URL")
     {
         let trimmed = val.trim();
         if !trimmed.is_empty() {
-            return trimmed.to_string();
+            return Some(trimmed.to_string());
         }
     }
-    DEFAULT_MANIFEST_URL.to_string()
+    brand::MANIFEST_URL.map(str::to_string)
 }
 
 pub fn download_page_url() -> String {
@@ -77,7 +78,7 @@ pub fn download_page_url() -> String {
             return trimmed.to_string();
         }
     }
-    DEFAULT_DOWNLOAD_PAGE.to_string()
+    brand::DOWNLOAD_PAGE.unwrap_or_default().to_string()
 }
 
 pub fn current_platform_key() -> &'static str {
@@ -379,11 +380,21 @@ pub fn parse_manifest(payload: &str, platform_key: &str) -> Result<ParsedManifes
 pub fn check_site_version(current_version: &str) -> UpdateCheckResult {
     let current = normalize_version(current_version);
     let download_url = download_page_url();
-    let url = manifest_url();
+    let Some(url) = manifest_url() else {
+        return UpdateCheckResult {
+            current_version: current,
+            latest_version: None,
+            has_update: false,
+            download_url,
+            release_notes: None,
+            update_package: None,
+            error: None,
+        };
+    };
 
     let client = match reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(HTTP_TIMEOUT_SECS))
-        .user_agent(format!("SuperPicky/{current}"))
+        .user_agent(format!("{}/{current}", brand::NAME))
         .build()
     {
         Ok(c) => c,
@@ -483,7 +494,7 @@ where
         return Err("no download URLs available".to_string());
     }
 
-    let dir = std::env::temp_dir().join("SuperPicky-updates");
+    let dir = std::env::temp_dir().join(format!("{}-updates", brand::NAME));
     fs::create_dir_all(&dir).map_err(|e| format!("failed to create update temp dir: {e}"))?;
     let dest = dir.join(&filename);
     let part = dir.join(format!("{filename}.part"));
@@ -491,7 +502,7 @@ where
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(DOWNLOAD_CONNECT_TIMEOUT_SECS))
         .timeout(Duration::from_secs(DOWNLOAD_READ_TIMEOUT_SECS * 20))
-        .user_agent(format!("SuperPicky/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("{}/{}", brand::NAME, env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| e.to_string())?;
 

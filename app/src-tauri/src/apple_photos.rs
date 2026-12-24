@@ -15,7 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-pub const IMPORT_FOLDER_NAME: &str = "SuperPicky Imports";
+use crate::brand::PHOTOS_IMPORT_FOLDER as IMPORT_FOLDER_NAME;
+
 const DEFAULT_BATCH_SIZE: usize = 100;
 const DEFAULT_MAX_ARG_BYTES: usize = 256 * 1024;
 const MAX_AUTO_REPAIR_PASSES: usize = 2;

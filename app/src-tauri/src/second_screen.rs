@@ -26,7 +26,7 @@ pub async fn set_second_screen(app: AppHandle, open: bool) -> Result<(), String>
     let all = main.available_monitors().map_err(err)?;
     let current = main.current_monitor().map_err(err)?;
     let mut builder = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("index.html?window=second".into()))
-        .title("SuperPicky")
+        .title(crate::brand::NAME)
         .inner_size(1000.0, 700.0)
         // Dark from the first frame: no white flash in a dim room.
         .background_color(tauri::window::Color(17, 17, 17, 255))

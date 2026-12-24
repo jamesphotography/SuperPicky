@@ -196,8 +196,7 @@ import {
   toggleQuickCollection,
   useCollections,
 } from "./collections";
-
-const APP_NAME = "SuperPicky";
+import { APP_NAME } from "./edition";
 
 export default function App() {
   const [folder, setFolder] = useState<Opened | null>(null);

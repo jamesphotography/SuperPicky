@@ -8,6 +8,7 @@ mod camera_device;
 mod camera_mac;
 #[cfg(target_os = "windows")]
 mod camera_win;
+mod brand;
 mod capture;
 mod diskcache;
 mod drives;
@@ -625,11 +626,11 @@ fn default_staging_dir() -> String {
     default_staging_in(std::env::var_os(if cfg!(target_os = "windows") { "USERPROFILE" } else { "HOME" }))
 }
 
-/// `<home>/Pictures/SuperPicky`. Windows has no `HOME`: reading only that made the staging
+/// `<home>/Pictures/<brand::PICTURES_DIR>`. Windows has no `HOME`: reading only that made the staging
 /// folder relative to wherever the app was started.
 fn default_staging_in(home: Option<std::ffi::OsString>) -> String {
     let home = home.map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    home.join("Pictures").join("SuperPicky").to_string_lossy().into_owned()
+    home.join("Pictures").join(brand::PICTURES_DIR).to_string_lossy().into_owned()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1906,7 +1907,7 @@ fn birdid_paste_dir(app: &tauri::AppHandle) -> PathBuf {
     let cache_root = app
         .path()
         .app_cache_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("superpicky"));
+        .unwrap_or_else(|_| std::env::temp_dir().join(brand::TEMP_PREFIX));
     birdid_media::paste_dir(&cache_root)
 }
 
@@ -2529,7 +2530,7 @@ pub fn run() {
         .setup(move |app| {
             use tauri::Manager;
             lightroom::start(Arc::clone(&app.state::<Arc<lightroom::LightroomState>>()), sp_worker_lightroom);
-            let cache_root = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir().join("superpicky"));
+            let cache_root = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir().join(brand::TEMP_PREFIX));
             birdid_media::clear_paste_dir(&birdid_media::paste_dir(&cache_root));
             match diskcache::DiskCache::open_standalone(cache_root.join("thumbs"), thumbs::DISK_CAP) {
                 Ok(c) => thumbs_for_drives.attach_disk(c),
@@ -2546,7 +2547,7 @@ pub fn run() {
             camera_device::init();
             {
                 use tauri::path::BaseDirectory;
-                let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("superpicky"));
+                let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join(brand::TEMP_PREFIX));
                 let ref_path = app
                     .path()
                     .resolve("resources/species_ref.sqlite", BaseDirectory::Resource)
@@ -2734,7 +2735,7 @@ pub fn run() {
                 .item(&close_window_item)
                 .build()?;
 
-            let about_item = MenuItemBuilder::with_id("about-app", "About SuperPicky").build(app)?;
+            let about_item = MenuItemBuilder::with_id("about-app", format!("About {}", brand::NAME)).build(app)?;
 
             let help_guide_item = MenuItemBuilder::with_id("help-guide", "Guide & Shortcuts")
                 .accelerator("CmdOrCtrl+/")
@@ -2764,7 +2765,7 @@ pub fn run() {
                 let hide_others_item = PredefinedMenuItem::hide_others(app, None)?;
                 let show_all_item = PredefinedMenuItem::show_all(app, None)?;
                 let quit_item = PredefinedMenuItem::quit(app, None)?;
-                let app_menu = SubmenuBuilder::new(app, "SuperPicky")
+                let app_menu = SubmenuBuilder::new(app, brand::NAME)
                     .item(&about_item)
                     .item(&check_updates_item)
                     .separator()
