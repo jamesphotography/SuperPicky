@@ -162,4 +162,5 @@ def test_current_version_has_bilingual_short_notes() -> None:
     """当前版本的简短说明已写好，且中英文都有 / The current version has short notes in both languages."""
     version = rt.read_versions(REPO_ROOT)["constants.py"]
     text = rt.short_notes_path(f"v{version}", REPO_ROOT / "docs" / "release-notes").read_text(encoding="utf-8")
-    assert "What's new" in text and "新功能" in text
+    # 修复版的中文标题写「更新内容」/ Patch releases use 更新内容 as the Chinese heading
+    assert "What's new" in text and ("新功能" in text or "更新内容" in text)

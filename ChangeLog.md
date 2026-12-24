@@ -1,3 +1,19 @@
+# SuperPicky 5.0.1
+
+**What's new since 5.0.0:**
+
+- **Fixed on Windows**: on a Chinese-language system, culling a folder whose path contains Chinese characters found 0 photos or stopped with "unable to open database file". Bird ID had the same problem with such paths. If you ran into this, a folder with a garbled name may be left next to your photo folder; check that it holds no photos of yours, then delete it
+
+---
+
+# SuperPicky 5.0.1（中文）
+
+**相比 5.0.0：**
+
+- **修复 Windows 上中文路径无法选片**：中文系统里，照片文件夹的路径含中文时，选片会显示 0 张照片，或者报错「unable to open database file」。识鸟遇到这类路径也有同样的问题，一并修好。如果遇到过，照片文件夹旁边可能多出一个名字是乱码的文件夹（例如「娴嬭瘯」），确认里面没有你的照片后可以直接删除
+
+---
+
 # SuperPicky 5.0.0
 
 **What's new since 4.6.5 — a new app:**
