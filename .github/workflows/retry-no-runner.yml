@@ -1,0 +1,84 @@
+# 没排到 GitHub 的 Mac 机器时自动重跑（只重跑没成功的任务）。
+# GitHub 的 arm64 Mac 从 2026-11 起常常不够用：任务等约 15 分钟分不到机器就被取消，重跑多半能成。
+# 只在「所有没成功的任务都是没分到机器」时重跑；真正的报错、手动取消都不重跑。
+# 标签已重打或分支有新提交时也不重跑，免得旧的一次顶掉新的。总共最多跑 5 次（含第一次）。
+# 本文件必须在默认分支（master）上才会生效，sp5 上的是同一份；改动时两边一起改。
+#
+# Re-runs jobs that GitHub never assigned a Mac runner to (arm64 capacity has been short since
+# 2026-11; such jobs are cancelled after about 15 minutes). Only when every unsuccessful job is of
+# that kind: real failures and manual cancellations are left alone, and so are runs whose tag or
+# branch has moved on. At most 5 attempts in total, the first one included.
+# This file only takes effect on the default branch (master); keep the copy on sp5 the same.
+name: Retry when no runner
+
+on:
+  workflow_run:
+    workflows:
+      - Release SuperPicky 5.0
+      - Build SuperPicky 5.0 (macOS)
+      - Build SuperPicky Photo
+      - App CI
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+concurrency:
+  group: retry-no-runner-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    # 不处理来自 fork 的 PR / Pull requests, which may come from forks, are left out.
+    if: >-
+      github.event.workflow_run.event != 'pull_request' &&
+      contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Re-run jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          MAX_ATTEMPTS: '5'
+          PAUSE: '300'
+          POLL: '60'
+        run: |
+          set -euo pipefail
+          run="repos/$REPO/actions/runs/$RUN_ID"
+          while true; do
+            # 等这一次跑完 / Wait for the current attempt to finish
+            while [ "$(gh api "$run" --jq .status)" != completed ]; do sleep "$POLL"; done
+            attempt=$(gh api "$run" --jq .run_attempt)
+            if [ "$(gh api "$run" --jq .conclusion)" = success ]; then
+              echo "::notice::第 ${attempt} 次成功 / attempt ${attempt} succeeded"; exit 0
+            fi
+
+            gh api "$run/jobs?per_page=100" --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.id) \(.conclusion) \(.name)"' > jobs.txt
+            [ -s jobs.txt ] || { echo "没有可重跑的任务 / nothing to re-run"; exit 0; }
+            while read -r id conclusion name; do
+              why=$(gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message')
+              if [ "${conclusion}" != cancelled ] || ! grep -q 'not acquired by Runner' <<< "$why"; then
+                echo "::notice::「${name}」不是没排到机器（${conclusion}），不重跑 / not a runner shortage, left alone"; exit 0
+              fi
+            done < jobs.txt
+
+            if [ "${attempt}" -ge "$MAX_ATTEMPTS" ]; then
+              echo "::error::已跑 ${attempt} 次仍没排到机器 / still no runner after ${attempt} attempts"; exit 1
+            fi
+            sleep "$PAUSE"
+            ref=$(gh api "$run" --jq .head_branch)
+            sha=$(gh api "$run" --jq .head_sha)
+            now=$(gh api "repos/$REPO/commits/${ref}" --jq .sha || true)
+            if [ "$now" != "$sha" ]; then
+              echo "::notice::${ref} 已指向别的提交，不重跑旧的 / ${ref} has moved on, old run left alone"; exit 0
+            fi
+            # 暂停期间有人手动重跑过：回到开头等它 / Someone re-ran it meanwhile: go back and wait for that one
+            [ "$(gh api "$run" --jq '"\(.status) \(.run_attempt)"')" = "completed ${attempt}" ] || continue
+            echo "第 ${attempt} 次没排到机器，重跑 / no runner on attempt ${attempt}, re-running"
+            gh api -X POST "$run/rerun-failed-jobs"
+            sleep "$POLL"
+          done
