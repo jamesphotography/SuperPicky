@@ -57,8 +57,8 @@ import {
 } from "./api";
 import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
-import { exitFocus, inFocus, initialLayout, toggleFocus, togglePane, toggleSides } from "./panelLayout";
-import { cycleInfoOverlay, getSettings, overrideSettingsForSession, updateSettings, useSettings, type Theme, type UiSize } from "./settings";
+import { exitFocus, inFocus, initialLayout, isNarrow, savedSides, setNarrow, showSides, toggleFocus, togglePane, toggleSides } from "./panelLayout";
+import { cycleInfoOverlay, getSettings, overrideSettingsForSession, uiScale, updateSettings, useSettings, useUiScale, type Theme, type UiSize } from "./settings";
 import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, resetMarks, setMarksErrorHandler, toggleLabel, updateMark, useMarksVersion } from "./marks";
 import { Button, ErrorBanner, IconButton, Popover, SegmentedControl, Switch, ICON } from "./ui";
 import { attachToolbarFit } from "./ui/toolbarFit";
@@ -194,7 +194,17 @@ export default function App() {
     setSortOrderState(order);
     saveSortOrder(order);
   }, []);
-  const [layout, setLayout] = useState(() => initialLayout(getSettings().panelLeft, getSettings().panelRight));
+  const [layout, setLayout] = useState(() =>
+    setNarrow(initialLayout(getSettings().panelLeft, getSettings().panelRight), isNarrow(window.innerWidth, uiScale())),
+  );
+  const scale = useUiScale();
+  // 窗口窄时把地方让给照片 / A narrow window leaves the room to the photos.
+  useEffect(() => {
+    const fit = () => setLayout((s) => setNarrow(s, isNarrow(window.innerWidth, scale)));
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [scale]);
   /** False when BV_PANELS set the layout for screenshots: don't save it. */
   const savePanels = useRef(true);
   const [view, setView] = useState<"grid" | "loupe" | "compare">("grid");
@@ -2070,7 +2080,7 @@ export default function App() {
     },
     exitFocus: () => setLayout(exitFocus),
     setView,
-    showPanels: () => setLayout((l) => ({ ...l, left: true, right: true })),
+    showPanels: () => setLayout(showSides),
     items: () => items,
     restoring: () => pendingRestore.current !== null,
     select: (idxs) => setSel({ active: idxs[0] ?? null, anchor: idxs[0] ?? null, set: new Set(idxs) }),
@@ -2408,8 +2418,9 @@ export default function App() {
   useEffect(() => {
     if (inFocus(layout) || !savePanels.current) return;
     const cur = getSettings();
-    if (cur.panelLeft !== layout.left || cur.panelRight !== layout.right) {
-      updateSettings({ panelLeft: layout.left, panelRight: layout.right });
+    const { left, right } = savedSides(layout);
+    if (cur.panelLeft !== left || cur.panelRight !== right) {
+      updateSettings({ panelLeft: left, panelRight: right });
     }
   }, [layout]);
 

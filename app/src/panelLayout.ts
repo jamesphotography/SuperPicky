@@ -7,28 +7,61 @@ export interface Panes {
 export interface PanelLayout extends Panes {
   /** State saved when focus mode was entered; null = not in focus mode. */
   focus: Panes | null;
+  /**
+   * 窗口窄时右侧自动收起，这里记着宽窗口下它该不该显示；窗口够宽时为 null。
+   * While the window is narrow the right panel is hidden, and this keeps whether it belongs
+   * on screen in a wide window; null when the window is wide.
+   */
+  wideRight: boolean | null;
 }
 
+/** 窗口窄于这么多 rem 就收起右侧；按 rem 算，字号大时更早收 / Below this many rem the right panel hides. */
+const NARROW_REM = 64;
+
+export const isNarrow = (windowWidth: number, scale: number): boolean => windowWidth < NARROW_REM * 16 * scale;
+
 export function initialLayout(left: boolean, right: boolean): PanelLayout {
-  return { left, right, filmstrip: true, focus: null };
+  return { left, right, filmstrip: true, focus: null, wideRight: null };
 }
 
 export const inFocus = (s: PanelLayout): boolean => s.focus !== null;
 
 export function exitFocus(s: PanelLayout): PanelLayout {
   if (!s.focus) return s;
-  return { ...s.focus, focus: null };
+  return { ...s, ...s.focus, focus: null };
 }
 
 export function toggleSides(s: PanelLayout): PanelLayout {
   if (s.focus) return exitFocus(s);
   const open = s.left || s.right;
+  // 窄窗口里只打开左侧；右侧等变宽再出现 / While narrow only the left opens; the right waits for a wide window.
+  if (s.wideRight !== null) return { ...s, left: !open, right: false, wideRight: !open };
   return { ...s, left: !open, right: !open };
 }
 
+/** 两侧都打开（新手引导要指给用户看）/ Opens both sides, for the tour that points at them. */
+export function showSides(s: PanelLayout): PanelLayout {
+  return { ...s, left: true, right: true, wideRight: s.wideRight === null ? null : true };
+}
+
+/**
+ * 窗口变窄时收起右侧，变宽时恢复；窄窗口里手动开关右侧只管当前。
+ * Hides the right panel when the window becomes narrow and restores it when wide again. Toggling
+ * it by hand while narrow is temporary.
+ */
+export function setNarrow(s: PanelLayout, narrow: boolean): PanelLayout {
+  if (narrow === (s.wideRight !== null)) return s;
+  const right = narrow ? false : s.wideRight === true;
+  const wideRight = narrow ? (s.focus ?? s).right : null;
+  return s.focus ? { ...s, focus: { ...s.focus, right }, wideRight } : { ...s, right, wideRight };
+}
+
+/** 要记到下次启动的左右面板状态 / The side panels to remember for the next launch. */
+export const savedSides = (s: PanelLayout): { left: boolean; right: boolean } => ({ left: s.left, right: s.wideRight ?? s.right });
+
 export function toggleFocus(s: PanelLayout): PanelLayout {
   if (s.focus) return exitFocus(s);
-  return { left: false, right: false, filmstrip: false, focus: { left: s.left, right: s.right, filmstrip: s.filmstrip } };
+  return { ...s, left: false, right: false, filmstrip: false, focus: { left: s.left, right: s.right, filmstrip: s.filmstrip } };
 }
 
 export function togglePane(s: PanelLayout, which: keyof Panes): PanelLayout {
