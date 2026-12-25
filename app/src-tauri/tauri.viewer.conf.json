@@ -13,7 +13,7 @@
         "title": "SuperPicky Viewer",
         "width": 1400,
         "height": 900,
-        "maximized": true,
+        "visible": false,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
         "minWidth": 900,

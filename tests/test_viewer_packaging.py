@@ -120,3 +120,20 @@ def test_the_mac_name_is_localized() -> None:
     res = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "app/packaging/mac-viewer/en.lproj/InfoPlist.strings"],
                          capture_output=True, text=True)
     assert res.stdout == ""
+
+
+def test_the_viewer_window_differs_only_in_its_title() -> None:
+    """
+    纯净版的窗口配置会整段覆盖完整版的，漏改一处两版行为就不同（例如窗口记忆要求创建时隐藏）。
+    The viewer's window settings replace the full edition's as a whole, so they must stay in step
+    (window memory, for one, needs the window to be created hidden).
+    """
+    import json
+    from pathlib import Path
+
+    tauri = Path(__file__).resolve().parent.parent / "app/src-tauri"
+    full, viewer = (
+        json.loads((tauri / name).read_text(encoding="utf-8"))["app"]["windows"]
+        for name in ("tauri.conf.json", "tauri.viewer.conf.json")
+    )
+    assert [{**w, "title": ""} for w in viewer] == [{**w, "title": ""} for w in full]
