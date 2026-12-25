@@ -99,6 +99,12 @@
     "title": "導覽器",
     "close": "關閉鷹眼導覽器"
   },
+  "open": {
+    "missing": "找不到這張照片：{{name}}",
+    "unsupported": "暫不支援開啟這種檔案：{{name}}",
+    "failed": "無法開啟 {{name}}：{{detail}}",
+    "queued": "目前的操作或視窗結束後會開啟：{{name}}"
+  },
   "loupe": {
     "fit": "符合視窗",
     "loadingHd": "正在解碼高畫質原圖…",

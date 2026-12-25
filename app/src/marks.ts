@@ -98,9 +98,15 @@ export function toggleLabel(idx: number, label: Label) {
   updateMark(idx, { label: getMark(idx).label === label ? null : label });
 }
 
-/** Clears marks immediately when switching folders (before async XMP load). */
-export function resetMarks(gen: number) {
-  marks = new Map();
+/**
+ * Clears marks immediately when switching folders (before async XMP load).
+ * `carry`: the photo on screen is the same one in both listings (item `from` in the old,
+ * `to` in the new), so its mark stays visible until the XMP files are read. Its saves must
+ * have finished ({@link flushMarks}).
+ */
+export function resetMarks(gen: number, carry?: { from: number; to: number }) {
+  const kept = carry && marks.get(carry.from);
+  marks = kept ? new Map([[carry.to, kept]]) : new Map();
   touched = new Set();
   spRatings = null;
   generation = gen;

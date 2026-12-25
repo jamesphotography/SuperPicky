@@ -99,6 +99,12 @@
     "title": "导航器",
     "close": "关闭鹰眼导航器"
   },
+  "open": {
+    "missing": "找不到这张照片：{{name}}",
+    "unsupported": "暂不支持打开这种文件：{{name}}",
+    "failed": "无法打开 {{name}}：{{detail}}",
+    "queued": "当前操作或窗口结束后会打开：{{name}}"
+  },
   "loupe": {
     "fit": "适合窗口",
     "loadingHd": "正在解码高清原图…",

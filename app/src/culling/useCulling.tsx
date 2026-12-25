@@ -293,7 +293,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
         setSp(res);
         // Unrated files (no xmp:Rating) show SuperPicky's star from report.db.
         setSuperPickyRatings(gen, res ? res.records.map((r) => r?.rating ?? 0) : null);
-        if ((!refresh || applyDefaults) && res) {
+        if ((applyDefaults ?? !refresh) && res) {
           const defaults = defaultSpViewState(res);
           setSpFilter(defaults.spFilter);
           if (defaults.minRating > 0) host.current.setMinRating(defaults.minRating);

@@ -20,6 +20,9 @@ import {
   ingestEject,
   initialFolder,
   launchRequest,
+  openPhoto,
+  OPEN_FILES_ADDED,
+  type FilesAdded,
   OPEN_FOLDER_REQUEST,
   type OpenRequest,
   openDefault,
@@ -70,13 +73,13 @@ import {
 } from "./panels/GridPanel";
 import { InfoPanel } from "./panels/InfoPanel";
 import type { ClippingHover } from "./HistogramPanel";
-import { FULL_VIEWPORT, Loupe, type Center, type ViewportRect, type Zoom } from "./Loupe";
+import { FULL_VIEWPORT, Loupe, type Center, type SamePhoto, type ViewportRect, type Zoom } from "./Loupe";
 import { Navigator } from "./Navigator";
 import { Filmstrip } from "./Filmstrip";
 import { Compare } from "./Compare";
 import { buildCompareIndices, removeCompareSlot, type CompareState } from "./compareMath";
 import { ShortcutBar } from "./ShortcutBar";
-import { addRecent, useRecent, type Recent } from "./recent";
+import { addRecent, recentRecursive, useRecent, type Recent } from "./recent";
 import { getSavedRecursive, resolveRecursiveFor, setSavedRecursive } from "./recursivePrefs";
 import { useCards } from "./ingest";
 import { IngestDialog } from "./IngestDialog";
@@ -108,6 +111,7 @@ import { MetadataFilterBar } from "./MetadataFilterBar";
 import { EMPTY_META_FILTER, isMetaFilterActive, matchesMetaFilter, type MetadataFilterState } from "./metadataFilter";
 import { assertPhotosFree, photosLockedMessage } from "./photoLocks";
 import { IS_MAC } from "./platform";
+import { baseName, indexForFile, OpenQueue, selectionForFiles } from "./openFile";
 import { viewAfterOpen } from "./openView";
 import { buildTimeKeys, compareEntryIndices, loadSortOrder, saveSortOrder, type SortOrder } from "./sortOrder";
 import {
@@ -182,7 +186,9 @@ export default function App() {
   const [captures, setCaptures] = useState<{ gen: number; taken: (string | null)[] } | null>(null);
   const [capturesReading, setCapturesReading] = useState(false);
   const capturesFullGenRef = useRef(-1);
-  const [expandedStacks, setExpandedStacks] = useState<Set<string>>(() => new Set());
+  const [toggledStacks, setExpandedStacks] = useState<Set<string>>(() => new Set());
+  /** Photos opened by double-click: their burst stacks start expanded, or the photo would vanish into its cover. */
+  const [openedFiles, setOpenedFiles] = useState<{ gen: number; set: ReadonlySet<number> } | null>(null);
   const setSortOrder = useCallback((order: SortOrder) => {
     setSortOrderState(order);
     saveSortOrder(order);
@@ -304,8 +310,15 @@ export default function App() {
   const [secondScreen, setSecondScreenOpen] = useState(false);
   /** Bench: resolves when the loupe shows a given entry. */
   const shownWaiter = useRef<{ idx: number; resolve: () => void } | null>(null);
-  const onLoupeShown = useCallback((idx: number) => {
+  /** Opening a photo: resolves when that photo is on screen. */
+  const photoWaiter = useRef<{ generation: number; idx: number; resolve: () => void } | null>(null);
+  const onLoupeShown = useCallback((idx: number, generation: number) => {
     if (slideshowRef.current) setSlideShown(idx);
+    const p = photoWaiter.current;
+    if (p && p.idx === idx && p.generation === generation) {
+      photoWaiter.current = null;
+      p.resolve();
+    }
     const w = shownWaiter.current;
     if (w && w.idx === idx) {
       shownWaiter.current = null;
@@ -414,6 +427,14 @@ export default function App() {
   const marksNoticeTimerRef = useRef<number | null>(null);
   const heavyScanTimerRef = useRef<number | null>(null);
   const fileOpBusy = useRef(false);
+  /** Numbers every open; one that finishes after a newer began is dropped (see `OpenTurns` in Rust). */
+  const openSeq = useRef(0);
+  /** The latest double-clicked batch; more of its photos may still arrive. */
+  const openBatch = useRef<FilesAdded | null>(null);
+  /** Generation of a listing that holds just the double-clicked photo, while its folder is being read. */
+  const photoOnlyGen = useRef<number | null>(null);
+  /** The photo on screen under its old and its new listing: the old picture stays until the new one is as sharp. */
+  const [samePhoto, setSamePhoto] = useState<SamePhoto | null>(null);
   const pendingRestore = useRef<{ gen: number; pos: number; kept?: KeptSelection } | null>(null);
   const [marksReadyGen, setMarksReadyGen] = useState(0);
 
@@ -429,8 +450,18 @@ export default function App() {
     async (
       path: string,
       rec: boolean,
-      opts?: { refresh?: boolean; keepPos?: number; kept?: KeptSelection; keepHome?: boolean; applySpDefaults?: boolean },
-    ) => {
+      opts?: {
+        refresh?: boolean;
+        keepPos?: number;
+        kept?: KeptSelection;
+        keepHome?: boolean;
+        applySpDefaults?: boolean;
+        /** Double-clicked photos to select; `shown` is the listing that already shows the first one. */
+        photos?: { batch: FilesAdded; shown: Opened | null };
+      },
+    ): Promise<boolean> => {
+      const seq = ++openSeq.current;
+      const photos = opts?.photos;
       setError(null);
       setBench(null);
       openStart.current = performance.now();
@@ -441,12 +472,25 @@ export default function App() {
         // Nothing open yet (launch, BV_LOUPE): keep the view that was asked for.
         const sameFolder = !folderRef.current || folderRef.current.root === path;
         const opened = await openFolder(path, rec, getSettings().showHidden, thumbDiskCacheFor(path));
+        if (seq !== openSeq.current) return false;
+        if (photos?.shown) {
+          // Stars set while the folder was being read must be in the files before the marks are read again.
+          await flushMarks();
+          if (seq !== openSeq.current) return false;
+        }
+        /** The photo on screen, in the new listing. */
+        const kept = photos?.shown
+          ? indexForFile(opened.entries, opened.root, fullPathOfEntry(photos.shown.root, photos.shown.entries[0].rel))
+          : null;
+        photoOnlyGen.current = null;
         if (!opts?.keepHome) {
           setHome(false);
           cullingRef.current.closeStats();
         }
         setCmp(null);
-        setView((v) => viewAfterOpen(v, { sameFolder, refresh: !!opts?.refresh }));
+        // The photo is gone or not in the listing (hidden, say): never show another in its place.
+        if (photos && kept === null) setView("grid");
+        else setView((v) => viewAfterOpen(v, { sameFolder, refresh: !!opts?.refresh }));
         if (opts?.refresh) {
           pendingRestore.current = { gen: opened.generation, pos: opts.keepPos ?? 0, kept: opts.kept };
           // Old indices point at other photos in the new listing: select nothing
@@ -456,8 +500,18 @@ export default function App() {
           pendingRestore.current = null;
           // Opening another folder abandons a pending restore: never leave marks paused.
           fileOpBusy.current = false;
-          setSelected(opened.entries.length > 0 ? 0 : null);
-          addRecent(opened.root, rec, opened.kind);
+          const picked = photos && selectionForFiles(opened.entries, opened.root, photos.batch.files);
+          if (picked) {
+            setSel(kept === null ? picked : { active: kept, anchor: kept, set: new Set([kept, ...picked.set]) });
+            setOpenedFiles({ gen: opened.generation, set: picked.set });
+          } else {
+            setSelected(kept ?? (opened.entries.length > 0 ? 0 : null));
+          }
+          if (photos?.shown && kept !== null) {
+            setSamePhoto({ from: { generation: photos.shown.generation, idx: 0 }, to: { generation: opened.generation, idx: kept } });
+          }
+          // A photo opens its folder without subfolders; how the folder itself opens stays as it was.
+          addRecent(opened.root, photos ? (recentRecursive(opened.root) ?? resolveRecursiveFor(opened.root)) : rec, opened.kind);
         }
         setFolder(opened);
         folderRef.current = opened;
@@ -475,7 +529,11 @@ export default function App() {
           window.clearTimeout(heavyScanTimerRef.current);
           heavyScanTimerRef.current = null;
         }
-        cullingRef.current.onFolderOpened(opened, { refresh: !!opts?.refresh, applyDefaults: opts?.applySpDefaults });
+        cullingRef.current.onFolderOpened(opened, {
+          refresh: !!opts?.refresh,
+          // The default filter could hide the very photo that was double-clicked.
+          applyDefaults: photos ? false : opts?.applySpDefaults,
+        });
         const startHeavyScans = () => {
           if (folderRef.current?.generation !== gen) return;
           // Known-fast drives: read capture times now. Slow or not-yet-known drives: cached ones only (no
@@ -504,12 +562,13 @@ export default function App() {
               if (benchMode.current) void report(`marks ${(performance.now() - marksStart).toFixed(0)} ms`);
             })
             .catch((e) => {
+              if (folderRef.current?.generation !== gen) return;
               setMarksReadyGen(gen);
               setError(i18n.t("error.marksLoadFailed", { detail: errorText(e) }));
             });
         };
         // Always bind marks store to the new generation immediately before any user click.
-        resetMarks(gen);
+        resetMarks(gen, kept === null ? undefined : { from: 0, to: kept });
         // On large folders, give the first screen of thumbnails a 120 ms head
         // start before opening hundreds/thousands of files for EXIF & XMP.
         if (!opts?.refresh && opened.entries.length > 100) {
@@ -527,8 +586,15 @@ export default function App() {
             setTiming((t) => (t ? { ...t, gridMs } : t));
           }),
         );
+        if (photos) {
+          const where = kept === null ? "not listed" : `item ${kept + 1}`;
+          void report(`folder of the photo: ${where} of ${opened.entries.length}, ${photos.batch.files.length} asked for, listed in ${opened.listMs.toFixed(0)} ms`);
+        }
+        return true;
       } catch (e) {
+        if (seq !== openSeq.current) return false;
         setError(i18n.t("error.openFailed", { detail: errorText(e) }));
+        return true;
       }
     },
     [setSelected],
@@ -546,6 +612,7 @@ export default function App() {
   /** Opens the Quick Collection or a saved Named Collection as a virtual cross-folder view. */
   const openCollectionById = useCallback(
     async (id: string, opts?: { refresh?: boolean; keepPos?: number }) => {
+      const seq = ++openSeq.current;
       try {
         setError(null);
         setHome(false);
@@ -557,7 +624,9 @@ export default function App() {
         await flushMarks();
         const paths = getCollectionPaths(id);
         const { opened, missing } = await openCollection(id, paths, false);
+        if (seq !== openSeq.current) return;
         const gen = opened.generation;
+        photoOnlyGen.current = null;
         folderRef.current = opened;
         resetMarks(gen);
         setFolder(opened);
@@ -601,6 +670,7 @@ export default function App() {
             setError(i18n.t("error.marksLoadFailed", { detail: errorText(e) }));
           });
       } catch (e) {
+        if (seq !== openSeq.current) return;
         setError(i18n.t("error.openFailed", { detail: errorText(e) }));
       }
     },
@@ -679,14 +749,170 @@ export default function App() {
   // SuperPicky sorts photos into star/species subfolders, so its folders include
   // subfolders unless the user saved another choice for that folder.
   const openRequested = useRef<(req: OpenRequest) => void>(() => {});
-  openRequested.current = (req) => {
+  const openQueue = useRef(new OpenQueue());
+  const [openWaiting, setOpenWaiting] = useState(false);
+  const openBusy = useRef<() => boolean>(() => false);
+  const runOpenRequest = (req: OpenRequest) => {
+    openBatch.current = null;
+    if (req.files.length > 0) {
+      void openPhotos(req);
+      return;
+    }
     const rec = getSavedRecursive(req.path) ?? (req.superpicky ? true : resolveRecursiveFor(req.path));
     setRecursive(rec);
     void load(req.path, rec);
   };
+  const runOpenRequestRef = useRef(runOpenRequest);
+  runOpenRequestRef.current = runOpenRequest;
+  openRequested.current = (req) => {
+    if (openQueue.current.submit(req, openBusy.current(), runOpenRequest) === "ran") return;
+    setOpenWaiting(true);
+    setFileOpNotice(t("open.queued", { name: baseName(req.files[0] ?? req.path) }));
+  };
+  useEffect(() => {
+    if (!openWaiting) return;
+    const id = window.setInterval(() => {
+      const waiting = openQueue.current.drain(openBusy.current(), (req) => {
+        setFileOpNotice(null);
+        runOpenRequestRef.current(req);
+      });
+      if (!waiting) setOpenWaiting(false);
+    }, 150);
+    return () => window.clearInterval(id);
+  }, [openWaiting]);
+
+  /** Leaves whatever page or mode is showing for the single view of a double-clicked photo. */
+  const showSinglePhoto = () => {
+    setHome(false);
+    cullingRef.current.closeStats();
+    setHelpOpen(false);
+    setCtxMenu(null);
+    setCmp(null);
+    setSlideshow(false);
+    setZoom("fit");
+    setView((v) => viewAfterOpen(v, { sameFolder: false, refresh: false, photo: true }));
+  };
+
+  /** Resolves once the photo is on screen; gives up after a while (a damaged file never shows). */
+  const photoShown = (generation: number, idx: number) =>
+    new Promise<boolean>((resolve) => {
+      const id = window.setTimeout(() => resolve(false), 2000);
+      photoWaiter.current = {
+        generation,
+        idx,
+        resolve: () => {
+          window.clearTimeout(id);
+          resolve(true);
+        },
+      };
+    });
+
+  /**
+   * 双击的照片：先单独显示第一张，再在后台列出它所在的文件夹并接上。
+   * Double-clicked photos: shows the first one by itself, then lists its folder in the
+   * background and swaps the listing in under it.
+   */
+  const openPhotos = async (req: OpenRequest) => {
+    const start = performance.now();
+    const batch: FilesAdded = { path: req.path, files: [...req.files] };
+    openBatch.current = batch;
+    pendingSelectPath.current = null;
+    const reportShown = async (generation: number, idx: number, how: string) => {
+      const ok = await photoShown(generation, idx);
+      void report(ok ? `photo shown (${how}): ${(performance.now() - start).toFixed(0)} ms` : `photo not shown after 2 s (${how})`);
+    };
+
+    // Its folder is already open and shows it: just go there.
+    const picked =
+      folder && folder.root === req.path && photoOnlyGen.current !== folder.generation
+        ? selectionForFiles(folder.entries, folder.root, batch.files)
+        : null;
+    if (folder && picked?.active != null && picked.active === indexForFile(folder.entries, folder.root, batch.files[0]) && baseItems.includes(picked.active)) {
+      openSeq.current++; // whatever else was being opened is no longer wanted
+      setError(null);
+      setOpenedFiles({ gen: folder.generation, set: picked.set });
+      setSel(picked);
+      showSinglePhoto();
+      void reportShown(folder.generation, picked.active, "folder open");
+      return;
+    }
+
+    const seq = ++openSeq.current;
+    let shown: Opened;
+    try {
+      shown = await openPhoto(batch.files[0], thumbDiskCacheFor(req.path));
+    } catch (e) {
+      if (seq !== openSeq.current) return;
+      const code = String(e);
+      const name = baseName(batch.files[0]);
+      const rec = resolveRecursiveFor(req.path);
+      setRecursive(rec);
+      // The rest of the folder is still worth showing; if that is gone too, only the message remains.
+      if (!(await load(req.path, rec, { photos: { batch, shown: null } }))) return;
+      setError(
+        code === "fileMissing"
+          ? i18n.t("open.missing", { name })
+          : code === "fileUnsupported"
+            ? i18n.t("open.unsupported", { name })
+            : i18n.t("open.failed", { name, detail: errorText(e) }),
+      );
+      return;
+    }
+    if (seq !== openSeq.current) return;
+    const gen = shown.generation;
+    if (heavyScanTimerRef.current !== null) {
+      window.clearTimeout(heavyScanTimerRef.current);
+      heavyScanTimerRef.current = null;
+    }
+    photoOnlyGen.current = gen;
+    folderRef.current = shown;
+    setError(null);
+    setRecursive(false);
+    setFilter(NO_FILTER);
+    setMetaFilter(EMPTY_META_FILTER);
+    setMetaIndex(null);
+    setMarksNotice(null);
+    setOpenedFiles(null);
+    showSinglePhoto();
+    setSel(single(0));
+    setFolder(shown);
+    resetMarks(gen);
+    cullingRef.current.onCollectionOpened(gen, false);
+    void openMarks(gen)
+      .then(async () => {
+        const rotated = await refreshOriented(gen);
+        if (rotated.length > 0) {
+          bumpImageVersions(gen, rotated);
+          setRotVersion((v) => v + 1);
+        }
+      })
+      .catch(() => {}); // read again with the whole folder
+    // Read the folder only once the photo is up: on a slow drive the two would compete.
+    if (!shown.entries[0]?.isVideo) await reportShown(gen, 0, "opened");
+    if (seq !== openSeq.current) return;
+    await flushMarks();
+    if (seq !== openSeq.current) return;
+    await load(req.path, false, { keepHome: true, photos: { batch, shown } });
+  };
+
+  /** More photos of the batch just opened: add them to the selection. */
+  const addPhotos = useRef<(added: FilesAdded) => void>(() => {});
+  addPhotos.current = (added) => {
+    if (openQueue.current.add(added)) return;
+    const batch = openBatch.current;
+    if (!batch || batch.path !== added.path) return;
+    batch.files.push(...added.files);
+    // While the folder is still being read, `load` picks them up from the batch.
+    if (!folder || folder.root !== added.path || photoOnlyGen.current === folder.generation) return;
+    const more = selectionForFiles(folder.entries, folder.root, added.files);
+    if (!more) return;
+    setOpenedFiles((cur) => ({ gen: folder.generation, set: new Set([...(cur?.gen === folder.generation ? cur.set : []), ...more.set]) }));
+    setSel((s) => (s.active === null ? more : { ...s, set: new Set([...s.set, ...more.set]) }));
+  };
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
+    const stopAdded = listenSafe<FilesAdded>(OPEN_FILES_ADDED, ({ payload }) => addPhotos.current(payload));
     // Listen first, then collect the request kept from before start-up: none is lost.
     void listen<OpenRequest>(OPEN_FOLDER_REQUEST, (e) => openRequested.current(e.payload)).then(async (un) => {
       if (disposed) {
@@ -699,6 +925,7 @@ export default function App() {
     });
     return () => {
       disposed = true;
+      stopAdded();
       unlisten?.();
     };
   }, []);
@@ -894,6 +1121,15 @@ export default function App() {
     return map;
   }, [burstStacks]);
 
+  const openedStacks = useMemo(
+    () => (openedFiles && openedFiles.gen === folder?.generation ? burstStacks.filter((st) => st.members.some((m) => openedFiles.set.has(m))) : []),
+    [openedFiles, folder, burstStacks],
+  );
+  const expandedStacks = useMemo(
+    () => (openedStacks.length > 0 ? new Set([...toggledStacks, ...openedStacks.map((st) => st.id)]) : toggledStacks),
+    [toggledStacks, openedStacks],
+  );
+
   const stackedTiles = useMemo(
     () =>
       settings.burstStackEnabled && burstStacks.length > 0
@@ -926,12 +1162,11 @@ export default function App() {
     (stackId: string) => {
       const st = burstStacks.find((s) => s.id === stackId);
       const willExpand = !expandedStacks.has(stackId);
-      setExpandedStacks((prev) => {
-        const next = new Set(prev);
-        if (next.has(stackId)) next.delete(stackId);
-        else next.add(stackId);
-        return next;
-      });
+      const next = new Set(expandedStacks);
+      if (willExpand) next.add(stackId);
+      else next.delete(stackId);
+      setExpandedStacks(next);
+      setOpenedFiles(null); // `next` holds their stacks; from here on they are toggled like any other
       if (st) {
         if (willExpand) {
           // Expanding a burst stack selects all its frames by default so the user
@@ -950,6 +1185,7 @@ export default function App() {
   }, [burstStacks]);
 
   const collapseAllStacks = useCallback(() => {
+    setOpenedFiles(null);
     setExpandedStacks(new Set());
   }, []);
 
@@ -1694,6 +1930,8 @@ export default function App() {
     applePhotosDialog !== null ||
     culling.dialogOpen ||
     batchesOpen;
+
+  openBusy.current = () => fileOpBusy.current || pendingRestore.current !== null || appDialogOpen || settingsPage !== null;
 
   // 外部增删照片后自动刷新：等手停下来、没有对话框、不在对比或全屏时才做，并按文件找回选中的照片。
   // Photos added or deleted by other programs: reload once the user pauses, never under a dialog,
@@ -2724,6 +2962,7 @@ export default function App() {
                   onZoom={setZoom}
                   ownsThumbRange={fullscreen || !layout.filmstrip}
                   onShown={onLoupeShown}
+                  samePhoto={samePhoto}
                   onContext={onContext}
                   showFocusPoint={settings.showFocusPoint}
                   clipHighlights={settings.showClipping || clipHover === "highlights"}

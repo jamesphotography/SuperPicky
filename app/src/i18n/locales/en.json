@@ -101,6 +101,12 @@
     "title": "Navigator",
     "close": "Hide navigator"
   },
+  "open": {
+    "missing": "Can't find this photo: {{name}}",
+    "unsupported": "This kind of file can't be opened yet: {{name}}",
+    "failed": "Couldn't open {{name}}: {{detail}}",
+    "queued": "{{name}} will open when the current task or window is done"
+  },
   "loupe": {
     "fit": "Fit",
     "loadingHd": "Decoding full-res RAW…",

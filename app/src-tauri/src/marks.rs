@@ -10,6 +10,7 @@
 //! Writes go to a temporary file in the same folder, then rename over the
 //! original, so a crash never leaves a half-written file.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
@@ -75,6 +76,9 @@ impl Drop for RefreshGuard<'_> {
 #[derive(Default)]
 pub struct Store {
     folder: Mutex<Option<Folder>>,
+    /// 上一个列表，只供还没写完的标记使用；和 `folder` 同时要锁时先锁 `folder`。
+    /// The listing before, for saves still on their way. Lock `folder` first when taking both.
+    previous: Mutex<Option<Folder>>,
     /// One write at a time: a read-merge-write must not interleave.
     write: Mutex<()>,
     /// Prevents overlapping background refresh scans.
@@ -96,20 +100,30 @@ fn is_jpeg(p: &Path) -> bool {
 }
 
 impl Store {
-    pub fn set_folder(&self, generation: u64, paths: Vec<PathBuf>, xmp: Vec<Option<PathBuf>>) {
+    /// Replaces the listing. Sidecars written for the old one are carried over: the new
+    /// listing may have been read before they existed.
+    pub fn set_folder(&self, generation: u64, paths: Vec<PathBuf>, mut xmp: Vec<Option<PathBuf>>) {
         let len = paths.len();
         let orientations = vec![None; len];
         let stamps = vec![None; len];
         let written = vec![false; len];
-        *self.folder.lock().unwrap() = Some(Folder {
-            generation,
-            paths,
-            xmp,
-            orientations,
-            stamps,
-            written,
-            loaded: false,
-        });
+        let mut folder = self.folder.lock().unwrap();
+        if let Some(old) = folder.as_ref() {
+            let new_sidecars: HashMap<&PathBuf, &PathBuf> = old
+                .paths
+                .iter()
+                .zip(&old.xmp)
+                .zip(&old.written)
+                .filter_map(|((p, x), w)| if *w { Some((p, x.as_ref()?)) } else { None })
+                .collect();
+            if !new_sidecars.is_empty() {
+                for (path, slot) in paths.iter().zip(xmp.iter_mut()).filter(|(_, slot)| slot.is_none()) {
+                    *slot = new_sidecars.get(path).map(|x| x.to_path_buf());
+                }
+            }
+        }
+        let new = Folder { generation, paths, xmp, orientations, stamps, written, loaded: false };
+        *self.previous.lock().unwrap() = folder.replace(new);
     }
 
     pub fn xmp_path(&self, generation: u64, idx: usize) -> Option<PathBuf> {
@@ -409,8 +423,10 @@ impl Store {
         // Locked before the path is read: a rename in progress is about to change it.
         let _w = self.write.lock().unwrap();
         let (path, xmp) = {
-            let f = self.folder.lock().unwrap();
-            let f = f.as_ref().filter(|f| f.generation == generation).ok_or("folder changed")?;
+            let current = self.folder.lock().unwrap();
+            let previous = self.previous.lock().unwrap();
+            let f = [&*current, &*previous].into_iter().flatten().find(|f| f.generation == generation);
+            let f = f.ok_or("folder changed")?;
             (f.paths.get(index).cloned().ok_or("bad index")?, f.xmp.get(index).cloned().flatten())
         };
         if crate::scanner::is_video_path(&path) {
@@ -440,7 +456,10 @@ impl Store {
         save_sidecar(&sidecar, mark).map_err(err)?;
         let new_stamp = file_stamp(&sidecar);
         let mut f = self.folder.lock().unwrap();
-        if let Some(f) = f.as_mut().filter(|f| f.generation == generation) {
+        if let Some(f) = f.as_mut() {
+            // Saved for the previous listing: the same photo has another index now, if any.
+            let index = if f.generation == generation { Some(index) } else { f.paths.iter().position(|p| *p == path) };
+            let Some(index) = index else { return Ok(()) };
             if let Some(slot) = f.xmp.get_mut(index) {
                 *slot = Some(sidecar);
             }
@@ -588,6 +607,49 @@ mod tests {
 
     fn mark(rating: u8, flag: Option<&str>, label: Option<&str>) -> Mark {
         Mark { rating, flag: flag.map(String::from), label: label.map(String::from), no_rating: false }
+    }
+
+    /// 文件夹刚换成新列表时，还没写完的星级照样写进原来那张。
+    /// A star still on its way when the listing is replaced is written to the photo it was for.
+    #[test]
+    fn a_late_save_for_the_previous_listing_is_written() {
+        let dir = std::env::temp_dir().join(format!("bv-marks-late-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("A.NEF"), dir.join("B.NEF"));
+        fs::write(&a, b"a").unwrap();
+        fs::write(&b, b"b").unwrap();
+        let store = Store::default();
+        store.set_folder(1, vec![b.clone()], vec![None]);
+        store.set_folder(2, vec![a.clone(), b.clone()], vec![None, None]);
+        store.save(1, 0, &mark(3, None, None)).unwrap();
+        let loaded = store.load(2).unwrap();
+        assert!(loaded[0].is_none());
+        assert_eq!(loaded[1].as_ref().unwrap().rating, 3);
+        // Two listings ago is gone for good.
+        store.set_folder(3, vec![a], vec![None]);
+        assert!(store.save(1, 0, &mark(4, None, None)).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 列文件夹时打的星会新建 .xmp，而列表是在那之前读的：换上列表后星级不能消失。
+    /// A star set while the folder was being read creates an .xmp the listing does not know of.
+    #[test]
+    fn a_sidecar_created_during_the_listing_is_found() {
+        let dir = std::env::temp_dir().join(format!("bv-marks-during-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("A.NEF"), dir.join("B.NEF"));
+        fs::write(&a, b"a").unwrap();
+        fs::write(&b, b"b").unwrap();
+        let store = Store::default();
+        store.set_folder(1, vec![b.clone()], vec![None]);
+        store.save(1, 0, &mark(3, None, None)).unwrap();
+        store.set_folder(2, vec![a, b], vec![None, None]); // read before the save
+        let loaded = store.load(2).unwrap();
+        assert!(loaded[0].is_none());
+        assert_eq!(loaded[1].as_ref().unwrap().rating, 3);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// A star set while the photo is being renamed ends up on the renamed file.

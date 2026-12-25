@@ -71,6 +71,14 @@ const ANIM_MS = 160;
 /** How long a flip waits for the sharp preview before showing the thumbnail. */
 const THUMB_REVEAL_MS = 120;
 
+/** One photo as listed before and after its folder was read (see `openPhotos` in App). */
+export interface SamePhoto {
+  from: { generation: number; idx: number };
+  to: { generation: number; idx: number };
+}
+/** Longest the old picture of the {@link SamePhoto} stays while the new full-size one loads. */
+const SAME_PHOTO_WAIT_MS = 5000;
+
 interface Shown {
   key: string;
   generation: number;
@@ -197,6 +205,7 @@ interface ViewerProps {
   /** Overlay (name, marks), bottom left. */
   children?: ReactNode;
   className?: string;
+  samePhoto?: SamePhoto | null;
   onContext?: (idx: number, x: number, y: number) => void;
   /** Optional autofocus overlay drawn aligned to the image. */
   focus?: FocusInfo | null;
@@ -217,7 +226,7 @@ interface ViewerProps {
 }
 
 /** One zoomable image filling its box. */
-export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, children, className, onContext, focus, onHoverImage, reportRatio = true, onViewport, topRight, topLeft, clipHighlights = false, clipShadows = false }: ViewerProps) {
+export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, children, className, samePhoto, onContext, focus, onHoverImage, reportRatio = true, onViewport, topRight, topLeft, clipHighlights = false, clipShadows = false }: ViewerProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const dpr = window.devicePixelRatio || 1;
@@ -261,11 +270,23 @@ export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, child
   }
   const covering = held !== null && held.key !== key && shownKey !== key;
   if (held !== null && !covering) setHeld(null);
+  // The frame underneath is this very photo, zoomed in: a screen-sized picture would blur it for a moment.
+  const waitFull =
+    covering && z.zoom !== "fit" && !!samePhoto &&
+    held.generation === samePhoto.from.generation && held.idx === samePhoto.from.idx &&
+    generation === samePhoto.to.generation && idx === samePhoto.to.idx;
+  const waitFullRef = useRef(waitFull);
+  waitFullRef.current = waitFull;
   const revealTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(revealTimer.current), [key]);
   const onPaintable = useCallback(
-    (level: "thumb" | "screen") => {
-      if (level === "screen") {
+    (level: "thumb" | "screen" | "full") => {
+      if (waitFullRef.current && level !== "full") {
+        window.clearTimeout(revealTimer.current);
+        revealTimer.current = window.setTimeout(() => setShownKey(key), SAME_PHOTO_WAIT_MS);
+        return;
+      }
+      if (level !== "thumb") {
         setShownKey(key);
         return;
       }
@@ -404,7 +425,8 @@ interface Props {
   /** Report the thumbnail range ourselves (the filmstrip does it when shown). */
   ownsThumbRange: boolean;
   /** The screen preview of `idx` is on screen (bench timing). */
-  onShown?: (idx: number) => void;
+  onShown?: (idx: number, generation: number) => void;
+  samePhoto?: SamePhoto | null;
   onContext?: (idx: number, x: number, y: number) => void;
   showFocusPoint: boolean;
   clipHighlights?: boolean;
@@ -651,7 +673,7 @@ function LoupeInfoHud({
   );
 }
 
-export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, onContext, showFocusPoint, clipHighlights = false, clipShadows = false, rotVersion = 0, onOpenVideo, panRef, zoomRef, onViewport, floatingNav, infoOverlay = "off", sp = null }: Props) {
+export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, samePhoto, onContext, showFocusPoint, clipHighlights = false, clipShadows = false, rotVersion = 0, onOpenVideo, panRef, zoomRef, onViewport, floatingNav, infoOverlay = "off", sp = null }: Props) {
   const { t } = useTranslation();
   const idx = pos >= 0 ? items[pos] : null;
   const isVideo = idx !== null && !!entries[idx]?.isVideo;
@@ -695,7 +717,7 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
 
   const onScreenLoaded = useCallback(
     (shown: number, size: number) => {
-      onShown?.(shown);
+      onShown?.(shown, generation);
       if (shown !== idx) return;
       // Prefetch screen previews of neighbours after the current image is on screen.
       prefetched.current = warm(
@@ -767,6 +789,7 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
       z={z}
       onScreenLoaded={onScreenLoaded}
       onFullLoaded={onFullLoaded}
+      samePhoto={samePhoto}
       onContext={onContext}
       focus={showFocusPoint ? focus : null}
       clipHighlights={clipHighlights}
@@ -821,8 +844,8 @@ interface FrameProps {
   onZoom: (z: Zoom, c?: Center, opts?: { animate?: boolean }) => void;
   onScreenLoaded: (idx: number) => void;
   onFullLoaded?: (idx: number) => void;
-  /** The thumbnail, then the screen preview, is decoded and can paint. */
-  onPaintable?: (level: "thumb" | "screen") => void;
+  /** The thumbnail, then the screen preview (when zoomed also the full size), is decoded and can paint. */
+  onPaintable?: (level: "thumb" | "screen" | "full") => void;
   focus?: FocusInfo | null;
   clipHighlights?: boolean;
   clipShadows?: boolean;
@@ -1211,6 +1234,7 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
               // Decode the 8K full-size JPEG off the paint path before revealing.
               void decoded(img).then(() => {
                 setFullOk(true);
+                onPaintable?.("full");
                 onFullLoaded?.(idx);
               });
             }}

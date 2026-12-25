@@ -17,3 +17,10 @@ test("reloading the same folder keeps the view; compare falls back to loupe", ()
 test("a refresh into a different root (folder renamed) keeps the view", () => {
   expect(viewAfterOpen("loupe", { sameFolder: false, refresh: true })).toBe("loupe");
 });
+
+test("double-clicked photos show in the single view", () => {
+  for (const view of ["grid", "loupe", "compare"] as const) {
+    expect(viewAfterOpen(view, { sameFolder: false, refresh: false, photo: true })).toBe("loupe");
+    expect(viewAfterOpen(view, { sameFolder: true, refresh: false, photo: true })).toBe("loupe");
+  }
+});

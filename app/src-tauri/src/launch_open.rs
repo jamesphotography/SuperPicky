@@ -20,6 +20,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -138,6 +139,31 @@ where
 #[cfg(target_os = "macos")]
 pub fn paths_from_urls(urls: &[tauri::Url]) -> Vec<PathBuf> {
     urls.iter().filter(|u| u.scheme() == "file").filter_map(|u| u.to_file_path().ok()).collect()
+}
+
+/// 打开文件夹或照片的先后号：慢文件夹读完时如果已经打开了别的，就不再换过去。
+/// Numbers every open of a folder, photo or collection, so a slow listing that finishes
+/// after something newer was opened is dropped instead of taking the view back.
+#[derive(Default)]
+pub struct OpenTurns(AtomicU64);
+
+/// Error of an open that was dropped this way; the front end stays silent about it.
+pub const ERR_SUPERSEDED: &str = "openSuperseded";
+
+impl OpenTurns {
+    /// Starts an open, making every earlier one outdated.
+    pub fn start(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub fn is_current(&self, turn: u64) -> bool {
+        self.0.load(Ordering::SeqCst) == turn
+    }
+
+    /// `Err` once something newer has been opened.
+    pub fn check(&self, turn: u64) -> Result<(), String> {
+        if self.is_current(turn) { Ok(()) } else { Err(ERR_SUPERSEDED.into()) }
+    }
 }
 
 /// Photos of the latest double-click, to recognise the ones that follow.
@@ -440,5 +466,15 @@ mod tests {
         let urls = ["file:///p/%E9%B8%9F%20%23%201%25.NEF", "https://example.com/x.NEF", "file:///p/B.NEF"]
             .map(|u| tauri::Url::parse(u).unwrap());
         assert_eq!(paths_from_urls(&urls), [PathBuf::from("/p/鸟 # 1%.NEF"), PathBuf::from("/p/B.NEF")]);
+    }
+
+    #[test]
+    fn only_the_newest_open_is_current() {
+        let turns = OpenTurns::default();
+        let slow = turns.start();
+        assert!(turns.is_current(slow));
+        let newer = turns.start();
+        assert!(!turns.is_current(slow));
+        assert!(turns.is_current(newer));
     }
 }

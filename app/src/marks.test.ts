@@ -136,3 +136,18 @@ test("a changed rating clears the flag where SuperPicky manages the photo", asyn
   expect(getMark(3).flag).toBe("pick");
   expect(saved[saved.length - 1]).toMatchObject({ rating: 5, flag: "pick" });
 });
+
+// A double-clicked photo is item 0 of its own listing until its folder has been read.
+test("a star set while the folder is still being read stays on that photo", async () => {
+  loadResponse = [null];
+  await openMarks(100);
+  updateMark(0, { rating: 3 });
+  await flushMarks();
+  resetMarks(101, { from: 0, to: 2 });
+  expect(getMark(2).rating).toBe(3); // no blank moment before the XMP files are read
+  expect(getMark(0)).toEqual({ rating: 0, flag: null, label: null, noRating: true });
+  loadResponse = [null, null, { rating: 3, flag: null, label: null }];
+  await openMarks(101);
+  expect(getMark(2).rating).toBe(3);
+  expect(getMark(0).rating).toBe(0);
+});

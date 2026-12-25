@@ -82,7 +82,10 @@ export interface LoadOptions {
 export interface FolderOpenedOptions {
   /** 重新读取同一个文件夹，筛选保持不变 / Re-listing the same folder: filters stay. */
   refresh: boolean;
-  /** 刷新后也套用选片结果的默认筛选 / Apply the default view of culling results even on a refresh. */
+  /**
+   * 是否套用选片结果的默认筛选；不填时只有新打开的文件夹套用。
+   * Apply the default view of culling results; when left out, only a newly opened folder does.
+   */
   applyDefaults?: boolean;
 }
 

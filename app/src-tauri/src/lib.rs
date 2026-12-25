@@ -103,8 +103,10 @@ async fn open_folder(
     thumbs: State<'_, Arc<Thumbs>>,
     store: State<'_, Arc<marks::Store>>,
     watch: State<'_, Arc<watch::FolderWatch>>,
+    turns: State<'_, launch_open::OpenTurns>,
 ) -> Result<Opened, String> {
     let t = Instant::now();
+    let turn = turns.start();
     let root = PathBuf::from(&path);
     let kind = folders::standard_kind(&root);
     let watched = root.clone();
@@ -112,6 +114,7 @@ async fn open_folder(
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("{path}: {e}"))?;
+    turns.check(turn)?;
     let stamps = listing.entries.iter().map(|e| (e.size, e.mtime)).collect();
     let generation = thumbs.set_folder(listing.paths.clone(), stamps, disk_cache);
     store.set_folder(generation, listing.paths, listing.xmp);
@@ -137,13 +140,16 @@ async fn open_photo(
     thumbs: State<'_, Arc<Thumbs>>,
     store: State<'_, Arc<marks::Store>>,
     watch: State<'_, Arc<watch::FolderWatch>>,
+    turns: State<'_, launch_open::OpenTurns>,
 ) -> Result<Opened, String> {
     let t = Instant::now();
+    let turn = turns.start();
     let file = PathBuf::from(path);
     let root = file.parent().unwrap_or(&file).to_path_buf();
     let listing = tauri::async_runtime::spawn_blocking(move || scanner::list_one(&file))
         .await
         .map_err(|e| e.to_string())??;
+    turns.check(turn)?;
     let stamps = listing.entries.iter().map(|e| (e.size, e.mtime)).collect();
     let generation = thumbs.set_folder(listing.paths.clone(), stamps, disk_cache);
     store.set_folder(generation, listing.paths, listing.xmp);
@@ -172,11 +178,14 @@ async fn open_collection(
     thumbs: State<'_, Arc<Thumbs>>,
     store: State<'_, Arc<marks::Store>>,
     watch: State<'_, Arc<watch::FolderWatch>>,
+    turns: State<'_, launch_open::OpenTurns>,
 ) -> Result<OpenedCollection, String> {
     let t = Instant::now();
+    let turn = turns.start();
     let (listing, missing) = tauri::async_runtime::spawn_blocking(move || scanner::list_paths(&paths))
         .await
         .map_err(|e| e.to_string())?;
+    turns.check(turn)?;
     let stamps = listing.entries.iter().map(|e| (e.size, e.mtime)).collect();
     let generation = thumbs.set_folder(listing.paths.clone(), stamps, disk_cache);
     store.set_folder(generation, listing.paths, listing.xmp);
@@ -616,7 +625,7 @@ fn launch_request(state: tauri::State<'_, Arc<launch_open::LaunchState>>) -> Opt
 
 /// `BV_BENCH=1` 时把收到的打开请求写到终端 / With `BV_BENCH=1`, prints open requests to the terminal.
 fn log_open(when: &str, request: &impl std::fmt::Debug) {
-    if std::env::var_os("BV_BENCH").is_some_and(|v| v == "1") {
+    if bench_mode() {
         eprintln!("[bv] open request ({when}): {request:?}");
     }
 }
@@ -648,10 +657,20 @@ fn handle_open_request(app: &tauri::AppHandle, launch: &launch_open::LaunchState
     }
 }
 
-/// Prints a benchmark line from the front end to the terminal.
+/// With `BV_BENCH=1`, prints a benchmark line from the front end to the terminal, with the
+/// time since the program started.
 #[tauri::command]
 fn report(line: String) {
-    eprintln!("[bv] {line}");
+    if bench_mode() {
+        eprintln!("[bv] {line} [{} ms since start]", STARTED.elapsed().as_millis());
+    }
+}
+
+/// When the program started (set first thing in [`run`]).
+static STARTED: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+
+fn bench_mode() -> bool {
+    std::env::var_os("BV_BENCH").is_some_and(|v| v == "1")
 }
 
 #[derive(Default)]
@@ -1718,6 +1737,7 @@ fn ingest_close_sessions(ingest_thumbs: State<'_, Arc<ingest_thumbs::IngestThumb
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    std::sync::LazyLock::force(&STARTED);
     let marks_store = Arc::new(marks::Store::default());
     let thumbs = Thumbs::new(Arc::clone(&marks_store));
     thumbs.start_workers();
@@ -1751,6 +1771,7 @@ pub fn run() {
         .manage(ingest_thumbs)
         .manage(previews)
         .manage(marks_store)
+        .manage(launch_open::OpenTurns::default())
         .manage(Arc::new(SendState::default()))
         .manage(Arc::new(IngestState::default()))
         .manage(Arc::new(FolderMoveState::default()))
