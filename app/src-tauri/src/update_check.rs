@@ -376,7 +376,11 @@ pub fn parse_manifest(payload: &str, platform_key: &str) -> Result<ParsedManifes
 
 /// 查询官网发布清单，判断是否需要更新（不抛 panic，所有错误收敛进 `error` 字段）。
 /// Fetch the site manifest and evaluate whether a newer version is available.
-pub fn check_site_version(current_version: &str) -> UpdateCheckResult {
+///
+/// `with_package` 为假时不找轻量包：核对本机模型要读几百 MB，启动时的自动检查不需要。
+/// Without `with_package` no light package is looked up: checking the local models reads
+/// hundreds of MB, which the start-up check does not need.
+pub fn check_site_version(current_version: &str, with_package: bool) -> UpdateCheckResult {
     let current = normalize_version(current_version);
     let download_url = download_page_url();
     let url = manifest_url();
@@ -438,7 +442,7 @@ pub fn check_site_version(current_version: &str) -> UpdateCheckResult {
                 download_url,
                 release_notes: parsed.notes.clone(),
                 update_package: user_models_dir()
-                    .filter(|_| has_update)
+                    .filter(|_| has_update && with_package)
                     .and_then(|dir| offered_package(parsed, &dir)),
                 error: None,
             }

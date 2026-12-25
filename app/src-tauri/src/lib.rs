@@ -843,9 +843,9 @@ fn percent_encode(s: &str) -> String {
 }
 
 #[tauri::command]
-async fn check_for_updates() -> update_check::UpdateCheckResult {
-    tauri::async_runtime::spawn_blocking(|| {
-        update_check::check_site_version(env!("CARGO_PKG_VERSION"))
+async fn check_for_updates(with_package: bool) -> update_check::UpdateCheckResult {
+    tauri::async_runtime::spawn_blocking(move || {
+        update_check::check_site_version(env!("CARGO_PKG_VERSION"), with_package)
     })
     .await
     .unwrap_or_else(|e| update_check::UpdateCheckResult {

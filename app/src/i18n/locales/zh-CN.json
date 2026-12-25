@@ -432,6 +432,10 @@
     "helpWebsite": "访问官网 (superpicky.app)"
   },
   "update": {
+    "view": "查看更新",
+    "dismissVersion": "关闭，不再提示这个版本",
+    "autoLabel": "启动时自动检查更新",
+    "autoDesc": "打开软件后在后台查一次，有新版本才提示，不会自动下载或安装。",
     "title": "检查更新",
     "checkBtn": "检查更新",
     "checking": "正在检查最新版本…",

@@ -319,7 +319,12 @@ export interface UpdateDownloadProgress {
   phase: "downloading" | "verifying" | "done";
 }
 
-export const checkForUpdates = () => invoke<UpdateCheckResult>("check_for_updates");
+/**
+ * `withPackage`: also work out whether the light package fits this computer. That reads the
+ * whole local models (hundreds of MB), so the start-up check passes false.
+ */
+export const checkForUpdates = (withPackage = true) =>
+  invoke<UpdateCheckResult>("check_for_updates", { withPackage });
 
 export const downloadUpdatePackage = (pkg: UpdatePackageInfo) =>
   invoke<string>("download_update_package", { pkg });

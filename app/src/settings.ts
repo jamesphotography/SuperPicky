@@ -87,6 +87,10 @@ export interface Settings {
   autoRefresh: boolean;
   /** Slideshow: seconds per photo. */
   slideshowSeconds: number;
+  /** Look for a new version once per start, in the background (default on). */
+  autoCheckUpdates: boolean;
+  /** Version whose notice the user closed: not announced again. "" = none. */
+  dismissedUpdate: string;
 }
 
 const KEY = "bv.settings";
@@ -130,6 +134,8 @@ const DEFAULTS: Settings = {
   autoAdvance: false,
   autoRefresh: true,
   slideshowSeconds: 4,
+  autoCheckUpdates: true,
+  dismissedUpdate: "",
 };
 
 export function loadSettings(): Settings {
