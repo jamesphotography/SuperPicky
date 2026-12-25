@@ -194,6 +194,8 @@ export interface DriveEvent {
 }
 export const drivesStartup = (roots: { path: string; kind: FolderKind }[]) => invoke<void>("drives_startup", { roots });
 export const driveTouch = (root: string, kind: FolderKind, hint: string) => invoke<void>("drive_touch", { root, kind, hint });
+/** Which external editors are still there. Not `existingDirs`: a Windows program is a file. */
+export const existingApps = (paths: string[]) => invoke<boolean[]>("existing_apps", { paths });
 export const existingDirs = (paths: string[]) => invoke<boolean[]>("existing_dirs", { paths });
 export const fileInfo = (generation: number, index: number) =>
   invoke<FileInfo>("file_info", { generation, index });

@@ -223,6 +223,16 @@ async fn existing_dirs(paths: Vec<String>) -> Result<Vec<bool>, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Which of the external editors in `paths` are still installed.
+#[tauri::command]
+async fn existing_apps(paths: Vec<String>) -> Result<Vec<bool>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        paths.iter().map(|p| editors::is_installed(std::path::Path::new(p))).collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// Measures the solid-state drives among the tree's roots (in the background).
 #[tauri::command]
 fn drives_startup(roots: Vec<drives::DriveRoot>, drives: State<'_, Arc<drives::Drives>>) {
@@ -2958,6 +2968,7 @@ pub fn run() {
             marks_refresh_changed,
             set_preview_wanted,
             existing_dirs,
+            existing_apps,
             drives_startup,
             drive_touch,
             count_folder,

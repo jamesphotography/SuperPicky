@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, FolderOpen, Plus, Trash2 } from "lucide-react";
 import {
   editorName,
-  existingDirs,
+  existingApps,
   type Editor,
 } from "./api";
 import { IS_MAC } from "./platform";
@@ -26,7 +26,7 @@ export function EditorsSettings({ pendingBatches }: { pendingBatches: number }) 
       return;
     }
     let live = true;
-    void existingDirs(editors.map((e) => e.path))
+    void existingApps(editors.map((e) => e.path))
       .then((res) => live && setAvail(res))
       .catch(() => {});
     return () => {
