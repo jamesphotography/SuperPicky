@@ -69,6 +69,8 @@ python3 scripts/check_viewer.py --app target/viewer/release/bundle/macos/"SuperP
 
 选鸟代码只经 `src/culling/index.ts`（别名 `@culling`）和 Cargo feature `culling` 接入；新增导出要同时补 `stub.ts`。公共文案不要提鸟，看图版的说法放 `i18n/locales/viewer/`。
 Culling code comes in only through `@culling` and the `culling` Cargo feature; every new export also needs an entry in `stub.ts`. Viewer wording lives in `i18n/locales/viewer/`.
+两版都要测：CI（`app-ci.yml`）对两版各跑一遍；`build-viewer.yml` 打包后会用 `scripts/smoke_viewer.py` 真的打开一张照片（靠 `BV_BENCH=1` 时的「photo shown (opened)」那行，改这行要同步改脚本）。
+Both editions are tested in CI; `scripts/smoke_viewer.py` waits for the app's "photo shown (opened)" line, so change both together.
 
 Native deps: `brew install jpeg-turbo` (turbojpeg crate uses pkg-config).
 Edition 2024: `gen` is a reserved keyword — use `generation`.

@@ -1,0 +1,253 @@
+name: Build SuperPicky Viewer
+
+# SuperPicky 纯净版（SuperPicky Viewer）：与完整版同一套代码，不含选鸟、引擎和模型。
+# 触发方式同完整版：推 app-v* 测试 tag（以 -mac 结尾的只打 Mac）、手动，或由 release-app.yml 调用。
+# 只传 Artifact，不建 Release。与完整版的打包互不等待，这里失败不影响完整版。
+#
+# The viewer edition: same code as the full edition, without culling, engine or models. Same
+# triggers as the full edition's builds (app-v* test tags, manual, or called by release-app.yml).
+# Artifacts only. Runs apart from the full edition's builds; a failure here does not stop them.
+on:
+  push:
+    tags:
+      - 'app-v*'
+  workflow_dispatch:
+    inputs:
+      notarize:
+        description: 'Notarize with Apple (off = Developer ID signed only)'
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      notarize:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# 第三方 action 锁到提交 SHA，升级时同时改 SHA 和注释。
+# Third-party actions are pinned to commit SHAs; bump the SHA and the comment together.
+
+env:
+  PYTHONUTF8: '1'
+  TURBOJPEG_SOURCE: vendor
+  TURBOJPEG_STATIC: '1'
+
+jobs:
+  viewer-mac:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      # 只用来跑脚本，不装任何依赖 / Only runs scripts; no packages are installed.
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app
+
+      - name: Build viewer
+        working-directory: app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm tauri build --bundles app --config src-tauri/tauri.viewer.conf.json \
+            --features vendor-turbojpeg -- --no-default-features
+
+      # 先查再签名：带了选鸟内容就不必浪费公证 / Check first; no point notarizing a bad package.
+      - name: Check package contents
+        run: python app/scripts/check_viewer.py --app "app/target/release/bundle/macos/SuperPicky Viewer.app"
+
+      # 与 build-app-mac.yml 相同；.dmg 用应用证书签名，不需要安装器证书。
+      # Same as build-app-mac.yml; a .dmg is signed with the application certificate only.
+      - name: Import signing certificate
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PWD: ${{ secrets.MACOS_CERTIFICATE_PWD }}
+        run: |
+          KC="$RUNNER_TEMP/build.keychain-db"
+          KC_PWD="$(openssl rand -hex 16)"
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KC_PWD" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PWD" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$MACOS_CERTIFICATE_PWD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PWD" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          IDENTITY="$(security find-identity -v -p codesigning "$KC" | awk -F'"' '/Developer ID Application/ {print $2; exit}')"
+          if [ -z "$IDENTITY" ]; then echo "No Developer ID Application identity in the certificate" >&2; exit 1; fi
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "KEYCHAIN_PATH=$KC" >> "$GITHUB_ENV"
+
+      - name: Sign, build disk image, notarize
+        working-directory: app
+        env:
+          NOTARY_APPLE_ID: ${{ secrets.APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          if [ "${{ inputs.notarize }}" != "false" ]; then NOTARY=--notary-env; else NOTARY=; fi
+          python scripts/sign_notarize_mac.py --edition viewer \
+            --app "target/release/bundle/macos/SuperPicky Viewer.app" \
+            --identity "$SIGN_IDENTITY" $NOTARY --out-dir "$RUNNER_TEMP/dist"
+          (cd "$RUNNER_TEMP/dist" && shasum -a 256 *.dmg | tee SHA256SUMS.txt)
+
+      # 像用户那样从 .dmg 拷到「应用程序」，再双击打开一张照片。
+      # Copy it out of the .dmg as a user would, then open one photo.
+      - name: Install and smoke test
+        timeout-minutes: 10
+        run: |
+          hdiutil attach "$RUNNER_TEMP"/dist/*.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg"
+          ditto "$RUNNER_TEMP/dmg/SuperPicky Viewer.app" "/Applications/SuperPicky Viewer.app"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          APP="/Applications/SuperPicky Viewer.app"
+          codesign --verify --deep --strict "$APP"
+          if [ "${{ inputs.notarize }}" != "false" ]; then spctl -a -vv "$APP"; fi
+          python app/scripts/check_viewer.py --app "$APP"
+          python app/scripts/smoke_viewer.py --program "$APP/Contents/MacOS/superpicky-viewer" --photo img/_Z9W0960.jpg
+
+      - name: Upload disk image
+        uses: actions/upload-artifact@v7
+        with:
+          name: superpicky-viewer-mac-${{ github.sha }}
+          path: ${{ runner.temp }}/dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Remove temporary keychain
+        if: always()
+        run: |
+          if [ -n "${KEYCHAIN_PATH:-}" ]; then security delete-keychain "$KEYCHAIN_PATH" || true; fi
+
+  viewer-windows:
+    # 以 -mac 结尾的测试 tag 只打 Mac 包 / Test tags ending in -mac build the Mac package only.
+    if: ${{ !endsWith(github.ref_name, '-mac') }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app
+
+      # libjpeg-turbo 源码构建在 x64 上要 NASM / Building libjpeg-turbo from source on x64 needs NASM.
+      - name: Install NASM
+        run: |
+          # Chocolatey 源偶发 5xx，装不上就重试 / The Chocolatey feed sometimes returns 5xx.
+          foreach ($i in 1..4) {
+            choco install nasm -y --no-progress
+            if (Test-Path 'C:\Program Files\NASM\nasm.exe') { break }
+            Start-Sleep -Seconds (20 * $i)
+          }
+          if (-not (Test-Path 'C:\Program Files\NASM\nasm.exe')) { throw 'NASM install failed' }
+          $global:LASTEXITCODE = 0
+          "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Build viewer + NSIS installer
+        working-directory: app
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { throw 'pnpm install failed' }
+          # 引号必须有：PowerShell 会吃掉不带引号的 -- / Quoted, or PowerShell drops the bare --.
+          pnpm tauri build --bundles nsis --config src-tauri/tauri.viewer.conf.json --features vendor-turbojpeg '--' --no-default-features
+          if ($LASTEXITCODE -ne 0) { throw 'viewer build failed' }
+
+      # 装一遍、查内容、打开一张照片；登记进「打开方式」但不能改默认软件；卸载后登记要清掉。
+      # Install, check the contents, open one photo; the app must be offered under "Open with"
+      # without becoming any format's default, and uninstalling must remove those entries.
+      - name: Install, smoke test, uninstall
+        timeout-minutes: 10
+        run: |
+          $setup = Get-ChildItem app/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          "installer: $($setup.Name) ($([math]::Round($setup.Length / 1MB)) MB)"
+          $id = 'superpicky-viewer.Image'
+          function Get-Default($ext) { (Get-Item "Registry::HKEY_CLASSES_ROOT\.$ext" -ErrorAction SilentlyContinue)?.GetValue('') }
+          function Test-Offered($ext) {
+            $key = Get-Item "Registry::HKEY_CLASSES_ROOT\.$ext\OpenWithProgids" -ErrorAction SilentlyContinue
+            $key -and ($key.GetValueNames() -contains $id)
+          }
+          $exts = 'nef', 'cr3', 'arw', 'jpg', 'png'
+          $before = $exts | ForEach-Object { "$_=$(Get-Default $_)" }
+          $dest = Join-Path $env:RUNNER_TEMP 'viewer_install'
+          $p = Start-Process $setup.FullName -ArgumentList '/S', "/D=$dest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "install failed: $($p.ExitCode)" }
+          python app/scripts/check_viewer.py --app $dest
+          if ($LASTEXITCODE -ne 0) { throw 'package check failed' }
+          foreach ($e in $exts) { if (-not (Test-Offered $e)) { throw "not offered under Open with: .$e" } }
+          $after = $exts | ForEach-Object { "$_=$(Get-Default $_)" }
+          "defaults: $($after -join ', ')"
+          if (Compare-Object $before $after) { throw "default programs changed: $($before -join ', ')" }
+          $command = (Get-Item "Registry::HKEY_CLASSES_ROOT\$id\shell\open\command").GetValue('')
+          "open command: $command"
+          if ($command -ne "`"$dest\superpicky-viewer.exe`" `"%1`"") { throw 'wrong open command' }
+          python app/scripts/smoke_viewer.py --program (Join-Path $dest 'superpicky-viewer.exe') --photo img/_Z9W0960.jpg
+          if ($LASTEXITCODE -ne 0) { throw 'smoke test failed' }
+          # _?= 让卸载程序留在原处运行，-Wait 才真的等到它结束 / _?= runs it in place, so -Wait really waits.
+          Start-Process (Join-Path $dest 'uninstall.exe') -ArgumentList '/S', "_?=$dest" -Wait
+          foreach ($e in $exts) { if (Test-Offered $e) { throw "still offered after uninstall: .$e" } }
+          if (Test-Path "Registry::HKEY_CLASSES_ROOT\$id") { throw 'program entry left after uninstall' }
+
+      - name: Collect installer
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'dist'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item app/target/release/bundle/nsis/*.exe $out
+          Get-ChildItem $out -Filter *.exe | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Tee-Object -FilePath (Join-Path $out 'SHA256SUMS.txt')
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: superpicky-viewer-windows-${{ github.sha }}
+          path: ${{ runner.temp }}/dist/*
+          if-no-files-found: error
+          retention-days: 14

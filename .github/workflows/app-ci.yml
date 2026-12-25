@@ -1,10 +1,11 @@
 # SuperPicky 5.0 外壳（app/）推送时检查：前端测试+构建，Rust 测试+Clippy（macOS 与 Windows）。
 # 来源：Birdsville 原仓库的 ci.yml，并库后在 app/.github 下不生效，已删除；这里改为只在 app/ 有改动时运行。
+# 完整版和纯净版都查。
 # 不打包、不签名、不碰引擎；打包见 build-app-mac.yml / build-app-windows.yml。
 #
 # Push-time checks for the SuperPicky 5.0 shell (app/): front-end test + build, Rust tests +
 # Clippy on macOS and Windows. Ported from Birdsville's ci.yml (which stopped running once it
-# moved under app/.github). Runs only when app/ changes; no packaging, signing or engine.
+# moved under app/.github). Both editions are checked. Runs only when app/ changes; no packaging, signing or engine.
 name: App CI
 
 on:
@@ -49,14 +50,17 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+      - run: pnpm test:viewer
       - run: pnpm build
+      - run: pnpm build:viewer
 
   rust:
-    name: Rust (${{ matrix.os }})
+    name: Rust (${{ matrix.edition }}, ${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [macos-15, windows-latest]
+        edition: [superpicky, viewer]
     runs-on: ${{ matrix.os }}
     env:
       TURBOJPEG_SOURCE: vendor
@@ -110,11 +114,23 @@ jobs:
       - run: pnpm build
 
       - name: Run Rust tests
+        if: matrix.edition == 'superpicky'
         run: |
           cargo test -p bv-xmp
           cargo test -p bv-preview -p superpicky --features vendor-turbojpeg
 
       - name: Run Clippy
+        if: matrix.edition == 'superpicky'
         run: |
           cargo clippy -p bv-xmp --all-targets -- -D warnings
           cargo clippy -p bv-preview -p superpicky --all-targets --features vendor-turbojpeg -- -D warnings
+
+      # 纯净版去掉选鸟代码；公用的两个库上面已经查过。
+      # The viewer leaves the culling code out; the two shared crates are covered above.
+      - name: Run Rust tests (viewer)
+        if: matrix.edition == 'viewer'
+        run: cargo test -p superpicky --no-default-features --features vendor-turbojpeg
+
+      - name: Run Clippy (viewer)
+        if: matrix.edition == 'viewer'
+        run: cargo clippy -p superpicky --all-targets --no-default-features --features vendor-turbojpeg -- -D warnings
