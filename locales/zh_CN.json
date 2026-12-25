@@ -85,6 +85,8 @@
     "re_rate": "重新评星",
     "start_processing": "开始处理",
     "reset_short": "重置",
+    "stage_burst_scan": "正在读取拍摄时间 {done}/{total}…",
+    "stage_raw_convert": "正在提取预览图 {done}/{total}…",
     "stage_finalize_birdid": "正在汇总识鸟结果…",
     "stage_rating": "正在按配额定星（{count} 张）…",
     "stage_exif_write": "正在把评分写入照片 {done}/{total}…",

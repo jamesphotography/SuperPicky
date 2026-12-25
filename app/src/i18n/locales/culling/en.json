@@ -414,6 +414,18 @@
     "optFlight": "Flight detection",
     "optBurst": "Burst grouping",
     "optBirdId": "Auto bird ID",
+    "optLayout": "After culling",
+    "layoutNeedsBirdId": "Auto bird ID is off, so photos cannot be sorted by species: they will all go into “Other_Birds”.",
+    "layout": {
+      "species-first": "Sort by species",
+      "rating-first": "Sort by rating",
+      "flat": "Leave in place"
+    },
+    "layoutTip": {
+      "species-first": "Moves photos into subfolders when done: species, then rating",
+      "rating-first": "Moves photos into subfolders when done: rating, then species",
+      "flat": "Photos stay where they are; only ratings and species are written"
+    },
     "quotaLabel": "Star quota",
     "quota3Aria": "Adjust 3-star quota percentage",
     "quota2Aria": "Adjust 2-star quota percentage",

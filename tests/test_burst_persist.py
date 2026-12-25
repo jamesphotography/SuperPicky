@@ -138,3 +138,16 @@ def test_cli_summary_bursts_uses_detected_groups():
     assert s["bursts"] == 3
 
 
+
+
+def test_flat_layout_never_moves_files():
+    """
+    「平铺」时即使调用方要求整理也不搬文件；其余布局听调用方的。
+    With the flat layout nothing is moved even if asked; other layouts follow the caller.
+    """
+    for layout, requested, expected in (
+        ("flat", True, False), ("species-first", True, True),
+        ("rating-first", True, True), ("species-first", False, False),
+    ):
+        fake = types.SimpleNamespace(config=types.SimpleNamespace(folder_layout=layout))
+        assert PhotoProcessor._organizes(fake, requested) is expected

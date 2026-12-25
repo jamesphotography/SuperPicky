@@ -55,6 +55,8 @@ class IncrementalDelta:
     has_valid_db: bool = False
     existing_count: int = 0
     existing_prefixes: Set[str] = field(default_factory=set)
+    # 每张已入库照片的 (original_path, current_path) / Paths of every recorded photo
+    db_paths: Dict[str, Tuple[str, str]] = field(default_factory=dict)
     # 手动改过星级的张数（题注首行带手动标记）/ Photos whose rating was changed by hand
     manual_count: int = 0
     # 旧照片定星用的美学占比（%）：旧版选的没有记录，按默认；第一次选片中途停下时未知
@@ -244,7 +246,7 @@ def inspect_directory_delta(
             if video_auto_process is None:
                 video_auto_process = False
 
-    db_rows_by_prefix: Dict[str, Tuple[str, str]] = {}
+    db_rows_by_prefix = delta.db_paths
     if delta.has_report_db:
         def _query_existing(conn: sqlite3.Connection):
             # 旧库可能没有 caption 列 / Older databases may lack the caption column

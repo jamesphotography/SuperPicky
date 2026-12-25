@@ -28,6 +28,8 @@ from .utils import log_message
 
 # PhotoProcessor 状态键到 JSONL 简短英文阶段标识的映射 / Map status keys to short JSONL stages
 _STAGE_KEY_MAP: Dict[str, str] = {
+    "labels.stage_burst_scan": "prepare",
+    "labels.stage_raw_convert": "prepare",
     "labels.stage_finalize_birdid": "identify",
     "labels.stage_rating": "score",
     "labels.stage_exif_write": "write",

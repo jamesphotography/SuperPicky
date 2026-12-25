@@ -398,6 +398,18 @@
     "optFlight": "飞行检测",
     "optBurst": "连拍分组",
     "optBirdId": "自动识鸟",
+    "optLayout": "选片后",
+    "layoutNeedsBirdId": "没有勾选「自动识鸟」，照片不会按鸟种分开，会全部归到「其他鸟类」。",
+    "layout": {
+      "species-first": "按鸟种分文件夹",
+      "rating-first": "按星级分文件夹",
+      "flat": "留在原处"
+    },
+    "layoutTip": {
+      "species-first": "选完后把照片移动到子文件夹：先鸟种，再星级",
+      "rating-first": "选完后把照片移动到子文件夹：先星级，再鸟种",
+      "flat": "照片不移动，只写入星级和鸟种"
+    },
     "quotaLabel": "星级配额",
     "quota3Aria": "调整 3 星配额比例",
     "quota2Aria": "调整 2 星配额比例",

@@ -85,6 +85,8 @@
     "re_rate": "Re-Cull",
     "start_processing": "Start Culling",
     "reset_short": "Reset",
+    "stage_burst_scan": "Reading capture times {done}/{total}…",
+    "stage_raw_convert": "Extracting previews {done}/{total}…",
     "stage_finalize_birdid": "Finishing Bird ID…",
     "stage_rating": "Assigning star ratings ({count} photos)…",
     "stage_exif_write": "Writing ratings to photos {done}/{total}…",

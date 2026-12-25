@@ -29,6 +29,26 @@ export interface SpSharedOptions {
   flight: boolean | null;
 }
 
+/** 设置里的「组织方式」（folder_layout）/ The "Organize by" setting (folder_layout). */
+export type SpFolderLayout = "species-first" | "rating-first" | "flat";
+
+/** 引擎给的值转成组织方式；不认识的按引擎默认（先鸟种）。Engine value to layout; unknown ones fall back to the engine's default. */
+export function toFolderLayout(value: unknown): SpFolderLayout {
+  return value === "flat" || value === "rating-first" ? value : "species-first";
+}
+
+/**
+ * 选片台的参数转成引擎选项：是否搬照片只看「组织方式」，平铺就不搬。
+ * Quick parameters to engine options: only the layout setting decides whether photos are moved.
+ */
+export function sharedOptionsFrom(params: {
+  folderLayout: SpFolderLayout;
+  birdidAuto: boolean;
+  flightCheck: boolean;
+}): SpSharedOptions {
+  return { organize: params.folderLayout !== "flat", autoIdentify: params.birdidAuto, flight: params.flightCheck };
+}
+
 /** 判断规范化键是否为根目录（"/" 或 "C:/"），根目录不去末尾分隔符。True for root keys ("/" or "C:/"), which keep the trailing separator. */
 function isRootKey(key: string): boolean {
   return key === "/" || /^[A-Za-z]:\/$/.test(key);

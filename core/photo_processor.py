@@ -492,7 +492,7 @@ class PhotoProcessor:
 
     def _status(self, key: str, **kwargs) -> None:
         """
-        收尾阶段状态（只显示在状态条，不进日志）；回调出错不影响处理。
+        开头与收尾阶段的状态（只显示在状态条，不进日志）；回调出错不影响处理。
         Stage status for the banner only (not logged); callback errors are ignored.
         """
         if self.callbacks.stage:
@@ -806,6 +806,31 @@ class PhotoProcessor:
     def _sort_processing_files(self, files_tbr: List[str]) -> List[str]:
         return sorted(files_tbr, key=lambda item: self._resume_prefix(item).lower())
     
+    def _organizes(self, requested: bool) -> bool:
+        """
+        这次选片是否真的搬文件：「组织方式」设为平铺时，调用方要求整理也不搬
+        （否则连拍组仍会被收进 burst_ 子目录）。
+
+        参数:
+        requested (bool): 调用方是否要求整理
+
+        返回:
+        bool: 是否整理
+
+        Whether this run really moves files: with the "flat" layout nothing is
+        moved even when the caller asks to organize (burst groups would
+        otherwise still go into burst_ subfolders).
+
+        Parameters:
+        requested (bool): Whether the caller asked to organize
+
+        Return:
+        bool: Whether files are organized
+        """
+        from core.folder_layout import LAYOUT_FLAT, normalize_layout
+        layout = normalize_layout(getattr(self.config, "folder_layout", None))
+        return bool(requested) and layout != LAYOUT_FLAT
+
     def process(
         self,
         organize_files: bool = True,
@@ -834,6 +859,7 @@ class PhotoProcessor:
         exiftool_session_opened = False
         advanced_config = get_advanced_config()
         metadata_write_mode = str(advanced_config.get_metadata_write_mode()).strip().lower()
+        organize_files = self._organizes(organize_files)
 
         try:
             # 继续处理 = 整批重做：上一轮停止前处理过的照片也要重新进批（见 _scan_files）
@@ -1171,11 +1197,17 @@ class PhotoProcessor:
             return {}
         
         self._log(self.i18n.t("logs.burst_early_detecting", count=len(raw_filepaths)))
+        self._status("labels.stage_burst_scan", done=0, total=len(raw_filepaths))
         
         detector = BurstDetector(use_phash=False)  # 早期检测不用 pHash，后期再验证
         
         # 读取时间戳
-        photos = detector.read_timestamps(raw_filepaths)
+        photos = detector.read_timestamps(
+            raw_filepaths,
+            progress=lambda done, total: self._status("labels.stage_burst_scan", done=done, total=total),
+            should_stop=self._should_stop,
+        )
+        self._check_cancelled()
         
         # 纯时间戳检测（不过滤星级）
         groups = detector.detect_groups_by_time_only(photos)
@@ -1556,6 +1588,7 @@ class PhotoProcessor:
                             "logs.raw_conversion_progress",
                             done=done, total=total, rate=rate, eta=eta,
                         ))
+                        self._status("labels.stage_raw_convert", done=done, total=total)
 
                     # 阶段内响应「停止」：否则 1000 张要全部提取完才会检查取消，
                     # 用户点停止像没反应。cancel_futures 掐掉排队任务，运行中的

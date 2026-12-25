@@ -39,6 +39,9 @@ import {
   planStart,
   shareChange,
   runOptionsFor,
+  sharedOptionsFrom,
+  toFolderLayout,
+  type SpFolderLayout,
   mergeFolders,
   overallProgress,
   type SpQueueItem,
@@ -76,10 +79,14 @@ interface QuickParams {
   aesShare: number;
   sharpness: number;
   aesthetics: number;
+  /** Where photos go after culling; "flat" leaves them in place. */
+  folderLayout: SpFolderLayout;
 }
 
 /** Engine stages after the last photo is scored (tools/cli_processor.py `_STAGE_KEY_MAP`). */
 const FINISHING_STAGES = new Set(["identify", "score", "write", "organize", "cleanup"]);
+/** Engine stage before the first photo is scored: reading capture times, extracting previews. */
+const PREPARE_STAGE = "prepare";
 
 const DEFAULT_PARAMS: QuickParams = {
   loaded: false,
@@ -93,6 +100,7 @@ const DEFAULT_PARAMS: QuickParams = {
   aesShare: 35,
   sharpness: 400,
   aesthetics: 5.0,
+  folderLayout: "species-first",
 };
 
 /** Takes engine setting values over into the quick parameters; other keys are ignored. */
@@ -111,6 +119,7 @@ function applyEngineValues(prev: QuickParams, vals: Record<string, unknown>): Qu
     aesShare: pick("v2_aesthetics_weight", Number, prev.aesShare),
     sharpness: pick("rating_sharpness", Number, prev.sharpness),
     aesthetics: pick("rating_aesthetics", Number, prev.aesthetics),
+    folderLayout: pick("folder_layout", toFolderLayout, prev.folderLayout),
   };
 }
 
@@ -250,10 +259,9 @@ export function SuperPickyWorkbench({
   const fetchPlanFor = useCallback(
     (dir: string) => {
       const cfg = getSuperPickyConfig(i18n.language);
+      const { folderLayout, birdidAuto, flightCheck } = params;
       const opts: SuperPickyRunOptions = {
-        organize: false,
-        autoIdentify: params.birdidAuto,
-        flight: params.flightCheck,
+        ...sharedOptionsFrom({ folderLayout, birdidAuto, flightCheck }),
         resume: false,
       };
       void superpickyPlan(dir, opts, cfg)
@@ -279,7 +287,7 @@ export function SuperPickyWorkbench({
           );
         });
     },
-    [i18n.language, params.birdidAuto, params.flightCheck],
+    [i18n.language, params.birdidAuto, params.flightCheck, params.folderLayout],
   );
 
   const addDirs = useCallback(
@@ -477,11 +485,7 @@ export function SuperPickyWorkbench({
   };
 
   const startItems = (items: SpQueueItem[]) => {
-    const shared: SpSharedOptions = {
-      autoIdentify: paramsRef.current.birdidAuto,
-      organize: false,
-      flight: paramsRef.current.flightCheck,
-    };
+    const shared = sharedOptionsFrom(paramsRef.current);
     if (items.length === 1) {
       const options = runOptionsFor(items[0].action, shared);
       if (options) onStart(items[0].dir, options);
@@ -547,6 +551,8 @@ export function SuperPickyWorkbench({
   const prog = useMemo(() => {
     if (!runState) return { pct: 0, info: "" };
     // After the last photo the engine sends its own progress text ("writing ratings 120/600…").
+    // Before the first one it counts by itself too ("reading capture times 1200/7177…").
+    const ownText = !!runState.current && runState.stage === PREPARE_STAGE;
     const finishing =
       runState.total > 0 && runState.done >= runState.total && !!runState.current && FINISHING_STAGES.has(runState.stage ?? "");
     if (runState.queue) {
@@ -564,7 +570,7 @@ export function SuperPickyWorkbench({
     const pct =
       runState.total > 0 ? Math.min(100, Math.round((runState.done / runState.total) * 100)) : 0;
     const info = running
-      ? finishing
+      ? finishing || ownText
         ? runState.current
         : `${runState.current || runState.stage || t("workbench.running")} (${runState.done}/${runState.total})`
       : doneOutcome?.summary
@@ -787,9 +793,35 @@ export function SuperPickyWorkbench({
                   />
                   <span>{t("workbench.optBirdId")}</span>
                 </label>
+                <label className="flex items-center gap-1.5 select-none" title={t(`workbench.layoutTip.${params.folderLayout}`)}>
+                  <span>{t("workbench.optLayout")}</span>
+                  <select
+                    disabled={running}
+                    value={params.folderLayout}
+                    onChange={(e) => {
+                      const v = toFolderLayout(e.target.value);
+                      setParams((p) => ({ ...p, folderLayout: v }));
+                      saver.save([["folder_layout", JSON.stringify(v)]]);
+                    }}
+                    className="rounded-md border border-border-color bg-surface px-1.5 py-0.5 text-xs text-text-primary"
+                  >
+                    {(["species-first", "rating-first", "flat"] as const).map((v) => (
+                      <option key={v} value={v}>
+                        {t(`workbench.layout.${v}`)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
             </div>
           </div>
+
+          {params.loaded && params.folderLayout === "species-first" && !params.birdidAuto && (
+            <p className="mx-0 mb-1.5 mt-0 flex items-center gap-1.5 text-xs text-warning">
+              <AlertTriangle size={ICON.sm} className="shrink-0" />
+              {t("workbench.layoutNeedsBirdId")}
+            </p>
+          )}
 
           {/* Until the engine's settings are read the values are unknown: keep the room, show none. */}
           {params.ratingAlgorithm === "v2" ? (

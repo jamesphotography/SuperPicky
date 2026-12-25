@@ -329,3 +329,33 @@ def test_no_share_note_for_a_folder_never_culled(tmp_path: Path, monkeypatch: py
     _touch(tmp_path, "A.NEF")
     monkeypatch.setitem(get_advanced_config().config, "v2_aesthetics_weight", 75)
     assert not [n for n in _plan(tmp_path)["notes"] if "75%" in n]
+
+
+def test_photos_moved_by_the_last_run_can_be_culled_again(tmp_path: Path) -> None:
+    """
+    选片后照片已移进子文件夹：仍可重选，张数按现存照片算；文件都不在了才拦。
+    After a run moved the photos into subfolders the folder can be culled again;
+    only when the files are gone is it blocked.
+    """
+    from tools.report_db import ReportDB
+
+    moved = {"a": "Robin/3star/a.NEF", "b": "Robin/2star/b.NEF", "gone": "Robin/2star/gone.NEF"}
+    _touch(tmp_path / "Robin" / "3star", "a.NEF")
+    _touch(tmp_path / "Robin" / "2star", "b.NEF")
+    db = ReportDB(str(tmp_path))
+    for name, rel in moved.items():
+        db.insert_photo({"filename": name, "original_path": name + ".NEF",
+                         "current_path": rel, "rating": 2})
+    db.close()
+    plan = _plan(tmp_path)
+    assert plan["blocked"] is None
+    assert plan["photos"]["total"] == 2 and plan["photos"]["by_format"] == {"NEF": 2}
+    assert plan["processed"]["new"] == 0
+
+    _touch(tmp_path, "c.NEF")
+    plan = _plan(tmp_path)
+    assert plan["photos"]["total"] == 3 and plan["processed"]["new"] == 1
+
+    for rel in ("Robin/3star/a.NEF", "Robin/2star/b.NEF", "c.NEF"):
+        (tmp_path / rel).unlink()
+    assert _plan(tmp_path)["blocked"]["code"] == "no_photos"

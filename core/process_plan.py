@@ -190,6 +190,33 @@ def _count_photos(directory: str, cfg: Any) -> Tuple[int, Dict[str, int], int]:
     return total, dict(sorted(by_format.items())), len(scan.filtered_out)
 
 
+def _organized_photos(directory: str, db_paths: Dict[str, Tuple[str, str]],
+                      allowed_exts: Any) -> List[str]:
+    """
+    选过的照片里，现在位于子文件夹且文件还在的那些。
+
+    参数:
+    directory (str): 选片目录
+    db_paths (Dict[str, Tuple[str, str]]): report.db 里每张照片的 (original_path, current_path)
+    allowed_exts: 允许的小写扩展名集合；None 表示全部
+
+    返回:
+    List[str]: 相对路径（"/" 分隔）
+
+    Culled photos that now sit in a subfolder and still exist, as relative
+    "/"-separated paths.
+    """
+    found: List[str] = []
+    for _original, current in db_paths.values():
+        rel = current.replace("\\", "/")
+        if "/" not in rel or (allowed_exts is not None
+                              and os.path.splitext(rel)[1].lower() not in allowed_exts):
+            continue
+        if os.path.isfile(os.path.join(directory, *rel.split("/"))):
+            found.append(rel)
+    return found
+
+
 def _birdid_summary(settings: Any, cfg: Any, i18n: Any) -> Dict[str, Any]:
     """
     识鸟这一项的摘要：开没开、数据源、国家 / 省州代码和一句显示文字。
@@ -274,6 +301,15 @@ def build_plan(directory: str, settings: Any, *, organize: bool, cfg: Any,
         return plan
 
     total, by_format, filtered_out = _count_photos(directory, cfg)
+    delta = inspect_directory_delta(directory)
+    # 上次选片已移进鸟种 / 星级子文件夹的照片也算：重置后重选会先把它们移回来
+    # Photos the last run moved into species / rating subfolders count too:
+    # culling again after a reset moves them back first
+    for rel in _organized_photos(directory, delta.db_paths, cfg.get_allowed_extensions()):
+        total += 1
+        key = os.path.splitext(rel)[1].lstrip(".").upper()
+        by_format[key] = by_format.get(key, 0) + 1
+    by_format = dict(sorted(by_format.items()))
     plan["photos"] = {"total": total, "by_format": by_format, "filtered_out": filtered_out}
     if total == 0:
         try:
@@ -300,7 +336,6 @@ def build_plan(directory: str, settings: Any, *, organize: bool, cfg: Any,
         plan["resume_available"] = bool(ResumeStateManager(directory).exists())
     except Exception:
         plan["resume_available"] = False
-    delta = inspect_directory_delta(directory)
     if delta.has_valid_db and delta.existing_count > 0:
         plan["processed"] = {"existing": int(delta.existing_count), "new": int(delta.new_count),
                              "manual": int(delta.manual_count)}

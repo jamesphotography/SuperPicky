@@ -11,6 +11,8 @@ import {
   mergeFolders,
   overallProgress,
   runOptionsFor,
+  sharedOptionsFrom,
+  toFolderLayout,
   runQueue,
   validateNewFolder,
 } from "./spQueue";
@@ -491,5 +493,24 @@ describe("runQueue", () => {
     expect(results[0]).not.toBe(items[0]);
     expect(items[0].result).toBeUndefined();
     expect(results[0].result).toBe("done");
+  });
+});
+
+describe("sharedOptionsFrom", () => {
+  const base = { birdidAuto: true, flightCheck: false };
+
+  it("lets the layout setting decide whether photos are moved", () => {
+    for (const layout of ["species-first", "rating-first"] as const) {
+      const shared = sharedOptionsFrom({ ...base, folderLayout: layout });
+      expect(shared).toEqual({ organize: true, autoIdentify: true, flight: false });
+      expect(runOptionsFor("process", shared)?.organize).toBe(true);
+    }
+    expect(sharedOptionsFrom({ ...base, folderLayout: "flat" }).organize).toBe(false);
+  });
+
+  it("falls back to the engine's default layout for unknown values", () => {
+    expect(["flat", "rating-first", "species-first", "x", null].map(toFolderLayout)).toEqual([
+      "flat", "rating-first", "species-first", "species-first", "species-first",
+    ]);
   });
 });
