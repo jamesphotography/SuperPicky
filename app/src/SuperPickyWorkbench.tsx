@@ -31,7 +31,7 @@ import {
   type SuperPickyWorkerStatus,
 } from "./api";
 import { QuotaBar } from "./QuotaBar";
-import { createConfigSaver, engineConfigJobs, onEngineConfigChanged } from "./engineConfigSaver";
+import { createConfigReader, createConfigSaver, engineConfigJobs, onEngineConfigChanged } from "./engineConfigSaver";
 import { valuesOf } from "./engineSettings";
 import { spPlatform } from "./platform";
 import { getSuperPickyConfig } from "./superpickyRunner";
@@ -233,20 +233,32 @@ export function SuperPickyWorkbench({
   // Leaving the home page must not drop a value still being edited.
   useEffect(() => () => saver.commit(), [saver]);
 
+  const readConfig = useMemo(
+    () =>
+      createConfigReader({
+        serial: engineConfigJobs,
+        get: async () => {
+          const got = await superpickyConfigGet(getSuperPickyConfig(i18n.language));
+          // null: an engine without readable settings; the defaults are all there is.
+          return got ? valuesOf(got) : {};
+        },
+        isDirty: saver.isDirty,
+        onValues: (values) => {
+          // The ref too: Start uses these values right after reading, before the next render.
+          paramsRef.current = { ...applyEngineValues(paramsRef.current, values), loaded: true };
+          setParams((prev) => ({ ...applyEngineValues(prev, values), loaded: true }));
+        },
+      }),
+    [i18n.language, saver],
+  );
+
   // Quick parameters mirror the engine's settings: read them at the start and whenever the
   // settings page changed something. What the user is editing here is left alone.
   useEffect(() => {
     let live = true;
     const read = () => {
-      void superpickyConfigGet(getSuperPickyConfig(i18n.language))
-        .then((got) => {
-          if (!live) return;
-          // null: an engine without readable settings; the defaults are all there is.
-          const fresh = Object.fromEntries(Object.entries(got ? valuesOf(got) : {}).filter(([key]) => !saver.isDirty(key)));
-          setParams((prev) => ({ ...applyEngineValues(prev, fresh), loaded: true }));
-        })
-        // Settings cannot be read: show the defaults rather than an empty card for good.
-        .catch(() => live && setParams((prev) => ({ ...prev, loaded: true })));
+      // Settings cannot be read: show the defaults rather than an empty card for good.
+      void readConfig().catch(() => live && setParams((prev) => ({ ...prev, loaded: true })));
     };
     read();
     const stop = onEngineConfigChanged(read);
@@ -254,7 +266,7 @@ export function SuperPickyWorkbench({
       live = false;
       stop();
     };
-  }, [i18n.language, saver]);
+  }, [readConfig]);
 
   const fetchPlanFor = useCallback(
     (dir: string) => {
@@ -452,10 +464,13 @@ export function SuperPickyWorkbench({
       await saver.flush();
     } catch (e) {
       setActionError(t("workbench.saveBeforeStartFailed", { detail: errorText(e) }));
-      return;
-    } finally {
       setStarting(false);
+      return;
     }
+    // Bird ID and the layout go to the engine as options: take what is stored now, not what
+    // this page last read. Unreadable settings leave the values shown here.
+    await readConfig().catch(() => undefined);
+    setStarting(false);
     const startEntries = runnableEntries.map((e): SpStartEntry => ({
       dir: e.dir,
       resumable: resumable(e),

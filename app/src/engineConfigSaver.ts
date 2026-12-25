@@ -52,6 +52,27 @@ interface ConfigSaverDeps {
   onError: (error: unknown) => void;
 }
 
+interface ConfigReaderDeps {
+  serial: Serial;
+  get: () => Promise<Record<string, unknown>>;
+  isDirty: (key: string) => boolean;
+  onValues: (values: Record<string, unknown>) => void;
+}
+
+/**
+ * 读引擎设置，和保存排同一条队：前面的保存先存完才读，先发的读取也不会后到、把旧值盖回来。
+ *
+ * Reads the engine's settings on the same chain as the saves: a read sees every save asked for
+ * before it, and an earlier, slower read can never arrive last and put an old value back.
+ */
+export function createConfigReader({ serial, get, isDirty, onValues }: ConfigReaderDeps): () => Promise<void> {
+  return () =>
+    serial(async () => {
+      const values = await get();
+      onValues(Object.fromEntries(Object.entries(values).filter(([key]) => !isDirty(key))));
+    });
+}
+
 export interface ConfigSaver {
   /** Notes a value still being edited (slider drag); sent by `commit` or `flush`. */
   edit: (key: string, value: string) => void;

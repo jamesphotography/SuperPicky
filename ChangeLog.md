@@ -8,6 +8,7 @@
 - **Culling starts sooner**: reading the capture times of 1,585 Nikon RAW files went from 15 to 3 seconds in our test, and the progress is now shown from the start
 - **Update notice**: SuperPicky checks for a new version once at startup and only tells you when there is one. Nothing is downloaded by itself; you can turn it off in Settings → About
 - **Fixed**: "Organize by" had no effect in 5.0, so culled photos always stayed in one folder. Photos now go into species or rating folders again, as you set it. **Prefer them left where they are? Choose "Leave in place" on the culling page before you start**
+- **Fixed**: a change made in Settings, such as turning on automatic bird identification, could be missed when culling was started right after it. The log now also says whether bird identification was on
 - **Fixed**: a folder whose photos had already been sorted into subfolders, including by 4.x, was reported as having no photos and could not be culled again
 - **Fixed on Windows**: apps you added for editing no longer show as "not found"
 - **Fixed**: the temporary workspace listed ordinary folders as "damaged batches", and its location could then not be changed. Your photos were not affected
@@ -27,6 +28,7 @@
 - **选片开始得更快**：实测读取 1585 张尼康 RAW 的拍摄时间从 15 秒降到 3 秒，并且从一开始就显示进度
 - **新版本提示**：启动时检查一次，有新版本才提示，不会自动下载；可以在「设置 → 关于」里关闭
 - **修复「组织方式」设置不起作用**：5.0 里不管怎么选，选片后照片都平铺在原文件夹。现在会按设置分到鸟种或星级文件夹。**如果你习惯照片留在原处，请在开始前把选片页面的「选片后」改成「留在原处」**
+- **修复刚改完设置就开始选片时，可能仍按旧设置处理**：比如刚打开自动识鸟，却没有识别鸟种。日志开头现在会写明这次有没有开识鸟、照片怎么分文件夹
 - **修复已经分好文件夹的照片无法重选**：包括 4.x 整理过的文件夹，之前会提示没有照片
 - **修复 Windows 上添加的修图软件显示「找不到该应用」**
 - **修复临时工作区误报「损坏的批次」**：普通文件夹被当成了批次，还导致工作区位置改不了。照片没有受影响

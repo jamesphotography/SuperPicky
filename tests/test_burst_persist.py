@@ -15,6 +15,7 @@ folders, so in no-organize mode (Birdsville's default) the database had no
 groups at all. The engine is now the single source: it writes every detected
 group at the end of a run, organized or not; viewers only read.
 """
+import pytest
 import os
 import types
 
@@ -151,3 +152,25 @@ def test_flat_layout_never_moves_files():
     ):
         fake = types.SimpleNamespace(config=types.SimpleNamespace(folder_layout=layout))
         assert PhotoProcessor._organizes(fake, requested) is expected
+
+
+@pytest.mark.parametrize("auto_identify, organize, expected", [
+    (True, True, "cli.yes|advanced_settings.folder_layout_species_first"),
+    (False, True, "cli.no|advanced_settings.folder_layout_species_first"),
+    (False, False, "cli.no|advanced_settings.folder_layout_flat"),
+])
+def test_log_says_whether_bird_id_is_on(auto_identify: bool, organize: bool, expected: str) -> None:
+    """日志开头写明有没有开识鸟、怎么分文件夹 / The log states Bird ID and layout."""
+    from types import SimpleNamespace
+
+    from core.photo_processor import PhotoProcessor
+
+    lines: list[str] = []
+    fake = SimpleNamespace(
+        config=SimpleNamespace(folder_layout="species-first"),
+        settings=SimpleNamespace(auto_identify=auto_identify),
+        i18n=SimpleNamespace(t=lambda key, **kw: f"{kw['birdid']}|{kw['layout']}" if kw else key),
+        _log=lines.append,
+    )
+    PhotoProcessor._log_run_options(fake, organize)
+    assert lines == [expected]

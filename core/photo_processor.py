@@ -806,6 +806,28 @@ class PhotoProcessor:
     def _sort_processing_files(self, files_tbr: List[str]) -> List[str]:
         return sorted(files_tbr, key=lambda item: self._resume_prefix(item).lower())
     
+    def _log_run_options(self, organize_files: bool) -> None:
+        """
+        在日志开头写明这次有没有开自动识鸟、照片怎么分文件夹；用户反馈「没识鸟 / 没分文件夹」时
+        直接看日志就知道引擎收到的是什么。
+
+        参数:
+        organize_files (bool): 这次是否真的搬文件
+
+        State at the top of the log whether Bird ID is on and how photos are
+        sorted, so a user's log shows what the engine was actually asked to do.
+
+        Parameters:
+        organize_files (bool): Whether this run really moves files.
+        """
+        from core.folder_layout import LAYOUT_FLAT, normalize_layout
+        layout = normalize_layout(getattr(self.config, "folder_layout", None)) if organize_files else LAYOUT_FLAT
+        self._log(self.i18n.t(
+            "logs.run_options",
+            birdid=self.i18n.t("cli.yes" if self.settings.auto_identify else "cli.no"),
+            layout=self.i18n.t("advanced_settings.folder_layout_" + layout.replace("-", "_")),
+        ))
+
     def _organizes(self, requested: bool) -> bool:
         """
         这次选片是否真的搬文件：「组织方式」设为平铺时，调用方要求整理也不搬
@@ -860,6 +882,7 @@ class PhotoProcessor:
         advanced_config = get_advanced_config()
         metadata_write_mode = str(advanced_config.get_metadata_write_mode()).strip().lower()
         organize_files = self._organizes(organize_files)
+        self._log_run_options(organize_files)
 
         try:
             # 继续处理 = 整批重做：上一轮停止前处理过的照片也要重新进批（见 _scan_files）
