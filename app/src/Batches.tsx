@@ -15,6 +15,7 @@ import {
 } from "./api";
 import { DIALOG_WIDTH } from "./FileOpsDialogs";
 import { assertPhotosFree } from "./photoLocks";
+import { IS_MAC } from "./platform";
 import { formatBytes, refreshBatches } from "./sendto";
 import { Button, ErrorBanner, IconButton, ICON } from "./ui";
 
@@ -134,7 +135,7 @@ export function BatchesDialog({ batches, onClose, onWrittenBack }: Props) {
                     </Button>
                   )}
                   <Button size="sm" variant="secondary" icon={FolderOpen} onClick={() => void reveal(b.path)}>
-                    {t("batches.reveal")}
+                    {t(IS_MAC ? "send.reveal" : "send.revealExplorer")}
                   </Button>
                   {!b.broken && (
                     <Button size="sm" variant="ghost" icon={Trash2} onClick={() => setDiscarding(b)}>

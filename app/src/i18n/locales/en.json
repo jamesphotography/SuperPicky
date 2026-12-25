@@ -545,7 +545,6 @@
     "outputs_other": "{{count}} outputs",
     "broken": "Damaged batch (manifest unreadable)",
     "writeBack": "Write back",
-    "reveal": "Reveal in Finder",
     "discard": "Discard",
     "confirmTitle": "Confirm Write-Back",
     "colSource": "File in batch",

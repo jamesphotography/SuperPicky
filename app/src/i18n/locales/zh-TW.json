@@ -521,7 +521,6 @@
     "outputs_other": "{{count}} 個成果",
     "broken": "損毀的批次（清單無法讀取）",
     "writeBack": "寫回",
-    "reveal": "在 Finder 中顯示",
     "discard": "放棄",
     "confirmTitle": "確認寫回",
     "colSource": "批次內檔案",

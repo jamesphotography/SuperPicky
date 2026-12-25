@@ -334,6 +334,22 @@ fn dir_bytes(dir: &Path) -> u64 {
     sum
 }
 
+/// 是不是我们建的批次：有清单，或名字是 `batchLabel`（src/sendto.ts）起的「2026-12-07 1530 …」
+/// （复制中断时还没写清单）。工作区可能被选成照片目录甚至软件安装目录，里面别的文件夹不算批次。
+///
+/// Whether a folder is one of our batches: it has a manifest, or a name made by `batchLabel`
+/// (src/sendto.ts), "2026-12-07 1530 …" (a copy cut short has no manifest yet). The workspace may
+/// be a photo folder or even the program folder; other folders in there are not batches.
+fn is_batch_dir(path: &Path, name: &str) -> bool {
+    let stamp = name.as_bytes();
+    let named_by_us = stamp.len() > 16
+        && stamp[..16].iter().zip(b"0000-00-00 0000 ").all(|(c, want)| match want {
+            b'0' => c.is_ascii_digit(),
+            _ => c == want,
+        });
+    named_by_us || path.join(MANIFEST).is_file()
+}
+
 pub fn list_batches(workspace: &Path) -> Vec<BatchInfo> {
     let Ok(rd) = fs::read_dir(workspace) else { return Vec::new() };
     let mut out = Vec::new();
@@ -347,6 +363,9 @@ pub fn list_batches(workspace: &Path) -> Vec<BatchInfo> {
             continue;
         }
         let path = entry.path();
+        if !is_batch_dir(&path, &name) {
+            continue;
+        }
         let bytes = dir_bytes(&path);
         match read_manifest(&path) {
             Some(m) => {
@@ -775,6 +794,23 @@ mod tests {
         assert_eq!(found, expected);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 工作区选成了软件安装目录：别的文件夹不是批次，不能报「损坏」。
+    /// The workspace was set to the program folder: folders that are not ours are no broken batches.
+    #[test]
+    fn list_ignores_folders_that_are_not_batches() {
+        let ws = tmp("foreign");
+        for name in ["resources", "engine", "SuperBirdIDPlugin.lrplugin", "2026-12-03", "2026-12-03 湿地"] {
+            fs::create_dir_all(ws.join(name)).unwrap();
+        }
+        assert!(list_batches(&ws).is_empty());
+        // 复制到一半中断的批次没有清单，按名字仍认得出 / A copy cut short has no manifest; its name still tells.
+        fs::create_dir_all(ws.join("2026-12-07 1530 鸻鹬")).unwrap();
+        let batches = list_batches(&ws);
+        assert_eq!(batches.len(), 1);
+        assert!(batches[0].broken && batches[0].name == "2026-12-07 1530 鸻鹬");
+        let _ = fs::remove_dir_all(ws);
     }
 
     #[test]

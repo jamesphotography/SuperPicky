@@ -3681,7 +3681,7 @@ export default function App() {
           }
           apps={
             <>
-              <EditorsSettings pendingBatches={batches.length} />
+              <EditorsSettings pendingBatches={batches.filter((b) => !b.broken).length} />
               <CullingAppSettings />
             </>
           }

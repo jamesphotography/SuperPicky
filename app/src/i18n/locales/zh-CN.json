@@ -521,7 +521,6 @@
     "outputs_other": "{{count}} 个成果",
     "broken": "损坏的批次（清单无法读取）",
     "writeBack": "写回",
-    "reveal": "在访达中显示",
     "discard": "放弃",
     "confirmTitle": "确认写回",
     "colSource": "批次内文件",
