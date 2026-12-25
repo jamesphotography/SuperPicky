@@ -302,7 +302,7 @@ fn offered_package(manifest: ParsedManifest, models_dir: &Path) -> Option<Update
     ready.then_some(pkg)
 }
 
-/// 能在应用里直接下载安装的包；纯净版不带模型，只要求清单里有校验值。
+/// 能在应用里直接下载安装的包；摄影版不带模型，只要求清单里有校验值。
 /// The package that can be installed from inside the app. The viewer has no models, so it only
 /// needs a checksum in the manifest.
 #[cfg(feature = "culling")]
@@ -315,7 +315,7 @@ fn installable(manifest: ParsedManifest) -> Option<UpdatePackageInfo> {
     manifest.update_package.filter(|p| p.sha256.is_some())
 }
 
-/// 有没有本版能装的新版本。纯净版与 SuperPicky 共用版本号，但某次发布可能没带纯净版，
+/// 有没有本版能装的新版本。摄影版与 SuperPicky 共用版本号，但某次发布可能没带摄影版，
 /// 清单里没有它的安装包时不提示更新。
 /// Whether there is a newer version of this edition. The viewer shares SuperPicky's version
 /// numbers, but a release may come without it, so no package means no update.

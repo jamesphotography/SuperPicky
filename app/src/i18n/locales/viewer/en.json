@@ -1,13 +1,13 @@
 {
   "app": {
-    "name": "SuperPicky Viewer",
-    "brandTitle": "SuperPicky Viewer"
+    "name": "SuperPicky Photo",
+    "brandTitle": "SuperPicky Photo"
   },
   "empty": {
     "title": "Open a folder to start viewing"
   },
   "error": {
-    "exiftoolUnavailable": "ExifTool could not start. Please reinstall SuperPicky Viewer."
+    "exiftoolUnavailable": "ExifTool could not start. Please reinstall SuperPicky Photo."
   },
   "info": {
     "addTagPlaceholder": "Add tag (Enter)…"
@@ -19,7 +19,7 @@
     "tabGeneral": "General",
     "titlePlaceholder": "Enter photo title…",
     "clearGpsHint": "Removes latitude, longitude, altitude, and country/state/city/location tags from XMP to protect your privacy. RAW originals are never modified.",
-    "exiftoolMissingDesc": "The full EXIF / MakerNotes view uses the ExifTool that comes with SuperPicky Viewer, but it could not start. Security software may be blocking it. Please reinstall SuperPicky Viewer and try again."
+    "exiftoolMissingDesc": "The full EXIF / MakerNotes view uses the ExifTool that comes with SuperPicky Photo, but it could not start. Security software may be blocking it. Please reinstall SuperPicky Photo and try again."
   },
   "batchRename": {
     "managedBySuperpicky": "These photos were culled in the full SuperPicky. Rename them there so its results stay matched."
@@ -61,6 +61,6 @@
     "lightweightHint": "Your settings are kept. On a Mac, quit the app first, then drag the new version into Applications and choose Replace.",
     "downloadUpdatePkg": "Download Update",
     "downloadReady": "The update is downloaded and verified. Click below to open it:",
-    "manualFallbackHint": "If the download keeps failing, click Open Website and download SuperPicky Viewer there. Your settings will be kept."
+    "manualFallbackHint": "If the download keeps failing, click Open Website and download SuperPicky Photo there. Your settings will be kept."
   }
 }

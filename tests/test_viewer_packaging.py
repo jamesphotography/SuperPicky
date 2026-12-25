@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-纯净版（SuperPicky Viewer）的签名、dmg 和许可声明。
+摄影版（SuperPicky Photo）的签名、dmg 和许可声明。
 Signing, the dmg and the license notices of the viewer edition.
 """
 
@@ -39,9 +39,9 @@ def _record(monkeypatch: pytest.MonkeyPatch, mod: ModuleType, out: str = "") -> 
 
 
 def _app(tmp_path: Path) -> Path:
-    app = tmp_path / "SuperPicky Viewer.app"
+    app = tmp_path / "SuperPicky Photo.app"
     (app / "Contents/MacOS").mkdir(parents=True)
-    (app / "Contents/MacOS/superpicky-viewer").write_bytes(b"x")
+    (app / "Contents/MacOS/superpicky-photo").write_bytes(b"x")
     return app
 
 
@@ -51,7 +51,7 @@ def test_the_viewer_is_signed_without_entitlements(monkeypatch: pytest.MonkeyPat
     app = _app(tmp_path)
     mod.sign_viewer_app(app, "ID")
     signing = [c for c in seen if "--sign" in c]
-    assert [c[-1] for c in signing] == [str(app / "Contents/MacOS/superpicky-viewer"), str(app)]
+    assert [c[-1] for c in signing] == [str(app / "Contents/MacOS/superpicky-photo"), str(app)]
     assert all("runtime" in c and "--entitlements" not in c for c in signing)
 
 
@@ -79,8 +79,8 @@ def test_the_dmg_holds_the_app_and_an_applications_link(monkeypatch: pytest.Monk
 
     monkeypatch.setattr(mod.subprocess, "run", fake_run)
     dmg = mod.build_dmg(_app(tmp_path), tmp_path / "out", "5.1.0", "ID")
-    assert dmg.name == "SuperPicky_Viewer_v5.1.0_arm64_abc1234.dmg"
-    assert held == ["Applications", "SuperPicky Viewer.app"]
+    assert dmg.name == "SuperPicky_Photo_v5.1.0_arm64_abc1234.dmg"
+    assert held == ["Applications", "SuperPicky Photo.app"]
     assert any(c[0] == "codesign" and "--sign" in c and c[-1] == str(dmg) for c in seen)
 
 
@@ -97,7 +97,7 @@ def test_a_dmg_is_assessed_as_a_disk_image(monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_the_notices_cover_what_is_packed_and_nothing_else() -> None:
     text = NOTICES.read_text(encoding="utf-8")
-    for need in ("SuperPicky Viewer", "ExifTool", "libjpeg-turbo", "SQLite", "OpenStreetMap", "AGPL-3.0"):
+    for need in ("SuperPicky Photo", "ExifTool", "libjpeg-turbo", "SQLite", "OpenStreetMap", "AGPL-3.0"):
         assert need in text, need
     for bad in ("BirdTrace", "AviList", "ONNX", "engine package", "Flask"):
         assert bad not in text, bad
@@ -110,7 +110,7 @@ def test_the_notices_cover_what_is_packed_and_nothing_else() -> None:
 def test_the_mac_name_is_localized() -> None:
     """访达和程序坞里的名字跟随系统语言 / Finder and the Dock show the name in the system language."""
     conf = json.loads((ROOT / "app/src-tauri/tauri.viewer.conf.json").read_text(encoding="utf-8"))
-    names = {"en": "SuperPicky Viewer", "zh-Hans": "SuperPicky 纯净版", "zh-Hant": "SuperPicky 純淨版"}
+    names = {"en": "SuperPicky Photo", "zh-Hans": "SuperPicky 摄影版", "zh-Hant": "SuperPicky 攝影版"}
     files = conf["bundle"]["macOS"]["files"]
     assert set(files) == {f"Resources/{lang}.lproj/InfoPlist.strings" for lang in names}
     for lang, name in names.items():
@@ -124,7 +124,7 @@ def test_the_mac_name_is_localized() -> None:
 
 def test_the_viewer_window_differs_only_in_its_title() -> None:
     """
-    纯净版的窗口配置会整段覆盖完整版的，漏改一处两版行为就不同（例如窗口记忆要求创建时隐藏）。
+    摄影版的窗口配置会整段覆盖完整版的，漏改一处两版行为就不同（例如窗口记忆要求创建时隐藏）。
     The viewer's window settings replace the full edition's as a whole, so they must stay in step
     (window memory, for one, needs the window to be created hidden).
     """

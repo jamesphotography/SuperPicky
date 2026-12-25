@@ -35,7 +35,7 @@ const CONTRIBUTORS: readonly Contributor[] = [
     name: "Jordan Yu",
     handle: "@triple333sR9",
     url: "https://github.com/triple333sR9",
-    // 纯净版没有模型 / The viewer has no models.
+    // 摄影版没有模型 / The viewer has no models.
     roleKey: HAS_CULLING ? "about.roleModelTraining" : undefined,
   },
   { name: "yblpoi", handle: "@yblpoi", url: "https://github.com/yblpoi" },

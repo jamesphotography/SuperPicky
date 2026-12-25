@@ -6,6 +6,9 @@
 - 标 ◆ 的是我替你定的，不同意请直接改。
 
 
+> **2026-12-25 改名（以此为准）：** 中文名「SuperPicky 摄影版」，英文名「SuperPicky Photo」，程序名 `superpicky-photo`，
+> 应用标识 `com.jamesphotography.superpicky.photo`。代码里的版本代号（`viewer`、`viewer_packages`、`VIEWER_PUBLIC`）不变。
+
 > **2026-12-25 决定（以此为准，下文与此不符的地方作废）：** 不另起品牌。中文名「SuperPicky 纯净版」，英文名「SuperPicky Viewer」，
 > 仍是单独的安装包，可与完整版同时安装。应用标识 `com.jamesphotography.superpicky.viewer`，沿用 SuperPicky 的图标和官网。
 > **版本号、发布页和更新清单都与 SuperPicky 共用**：推 `v5.*` 时一起出；清单 `downloads_github.json` 里用 `viewer_packages`、

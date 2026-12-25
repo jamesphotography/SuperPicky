@@ -59,13 +59,13 @@ pnpm tauri build --no-bundle    # release binary: target/release/superpicky
 BV_OPEN=DIR [BV_RECURSIVE=1] [BV_BENCH=1] [BV_LOUPE=fit|full] [BV_COMPARE=1] [BV_PANO=1|preview] [BV_UI_SIZE=standard|large|xlarge] [BV_THEME=dark|grey] [BV_PANELS=noleft|noright|none|focus] ./target/release/superpicky   # auto-open; BV_BENCH prints timings to stderr
 ```
 
-纯净版（SuperPicky Viewer，不含选鸟，同一套代码，版本号跟随 SuperPicky）/ Viewer edition (no culling, same code, same version number):
+摄影版（SuperPicky Photo，不含选鸟，同一套代码，版本号跟随 SuperPicky）/ Viewer edition (no culling, same code, same version number):
 
 ```bash
 pnpm test:viewer && pnpm build:viewer                        # @culling → culling/stub.ts
 cargo test -p superpicky --no-default-features               # CARGO_TARGET_DIR=$PWD/target/viewer
 CARGO_TARGET_DIR=$PWD/target/viewer TURBOJPEG_SOURCE=vendor TURBOJPEG_STATIC=1 pnpm tauri build --bundles app --config src-tauri/tauri.viewer.conf.json --features vendor-turbojpeg -- --no-default-features
-python3 scripts/check_viewer.py --app target/viewer/release/bundle/macos/"SuperPicky Viewer.app"
+python3 scripts/check_viewer.py --app target/viewer/release/bundle/macos/"SuperPicky Photo.app"
 ```
 
 选鸟代码只经 `src/culling/index.ts`（别名 `@culling`）和 Cargo feature `culling` 接入；新增导出要同时补 `stub.ts`。公共文案不要提鸟，看图版的说法放 `i18n/locales/viewer/`。

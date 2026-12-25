@@ -20,7 +20,7 @@ import { ALL_FILTER_DIMENSIONS } from "./metadataFilter";
 const LANGS = ["en", "zh-CN", "zh-TW"] as const;
 const BIRD_WORDS = /鸟|鳥|物种|物種|SuperPicky|Birdsville|eBird|YOLO|\bbirds?\b|species/i;
 /** 本软件自己的名字，检查时先去掉 / This app's own name, removed before checking. */
-const OWN_NAMES = { en: "SuperPicky Viewer", "zh-CN": "SuperPicky 纯净版", "zh-TW": "SuperPicky 純淨版" };
+const OWN_NAMES = { en: "SuperPicky Photo", "zh-CN": "SuperPicky 摄影版", "zh-TW": "SuperPicky 攝影版" };
 /** 只有这一处要说出完整版：请用户去那里改名 / The only text that names the full edition. */
 const MAY_NAME_SUPERPICKY = ["batchRename.managedBySuperpicky"];
 
@@ -40,7 +40,7 @@ describe("viewer edition", () => {
   it("is an edition of SuperPicky: own name and identifier, same version", () => {
     expect(tauriConf.productName).toBe(OWN_NAMES.en);
     expect(tauriConf.app.windows[0].title).toBe(OWN_NAMES.en);
-    expect(tauriConf.identifier).toBe("com.jamesphotography.superpicky.viewer");
+    expect(tauriConf.identifier).toBe("com.jamesphotography.superpicky.photo");
     // 版本号只写在 tauri.conf.json 一处 / The version lives in tauri.conf.json only.
     expect(tauriConf).not.toHaveProperty("version");
     for (const lang of LANGS) {

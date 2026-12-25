@@ -1,11 +1,11 @@
 # SuperPicky 5.0 发布：推 v5.* tag →
 #   1. 核对 tag 与四处版本号一致（app/scripts/release_tools.py check-version）；
-#   2. 调用 Mac（签名+公证）与 Windows 打包工作流，同时打纯净版（build-viewer.yml）；
+#   2. 调用 Mac（签名+公证）与 Windows 打包工作流，同时打摄影版（build-viewer.yml）；
 #   3. 建 GitHub Release **草稿**（RC 标 prerelease）：附件为 Mac 安装包（.pkg）、Windows 安装器、两个轻量更新包、
 #      SHA256SUMS、update_packages.json（贴进官网清单用），
 #      正文 = 下载表格（直链 + 大陆镜像）+ docs/release-notes/<版本>.md 简短说明；没写时用 ChangeLog.md 最新一段。
-# 纯净版打包失败，或仓库变量 VIEWER_PUBLIC 不是 true 时，草稿里只有完整版，不耽误它发布；
-# 纯净版的包仍可在本次运行的 Artifact 里下载。
+# 摄影版打包失败，或仓库变量 VIEWER_PUBLIC 不是 true 时，草稿里只有完整版，不耽误它发布；
+# 摄影版的包仍可在本次运行的 Artifact 里下载。
 # 草稿不对外可见；验证附件、人工确认后再在 GitHub 上点 Publish。官网与 downloads_github.json
 # 不在这里改（见 docs/release-checklist.md）。测试打包继续用 app-v* tag，不建 Release。
 #
@@ -71,7 +71,7 @@ jobs:
   release:
     name: Draft GitHub Release
     needs: [check, mac, windows, viewer]
-    # 等纯净版打完，但不要求它成功 / Waits for the viewer but does not need it to succeed.
+    # 等摄影版打完，但不要求它成功 / Waits for the viewer but does not need it to succeed.
     if: ${{ !cancelled() && needs.check.result == 'success' && needs.mac.result == 'success' && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -99,7 +99,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           path: ${{ runner.temp }}/artifacts
-          pattern: superpicky-viewer-*-${{ github.sha }}
+          pattern: superpicky-photo-*-${{ github.sha }}
 
       - name: Note a release without the viewer
         if: env.WITH_VIEWER != 'true'
@@ -114,7 +114,7 @@ jobs:
           A="$RUNNER_TEMP/artifacts"
           VIEWER=()
           if [ "$WITH_VIEWER" = "true" ]; then
-            VIEWER=(--mac-viewer-dir "$A/superpicky-viewer-mac-$GITHUB_SHA" --win-viewer-dir "$A/superpicky-viewer-windows-$GITHUB_SHA")
+            VIEWER=(--mac-viewer-dir "$A/superpicky-photo-mac-$GITHUB_SHA" --win-viewer-dir "$A/superpicky-photo-windows-$GITHUB_SHA")
           fi
           python app/scripts/release_tools.py prepare --tag "$TAG" --repo "$GITHUB_REPOSITORY" \
             --mac-dir "$A/superpicky-app-mac-$GITHUB_SHA" --win-dir "$A/superpicky-app-windows-$GITHUB_SHA" \

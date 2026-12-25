@@ -1,6 +1,6 @@
 # SuperPicky 5.0 外壳（app/）推送时检查：前端测试+构建，Rust 测试+Clippy（macOS 与 Windows）。
 # 来源：Birdsville 原仓库的 ci.yml，并库后在 app/.github 下不生效，已删除；这里改为只在 app/ 有改动时运行。
-# 完整版和纯净版都查。
+# 完整版和摄影版都查。
 # 不打包、不签名、不碰引擎；打包见 build-app-mac.yml / build-app-windows.yml。
 #
 # Push-time checks for the SuperPicky 5.0 shell (app/): front-end test + build, Rust tests +
@@ -126,7 +126,7 @@ jobs:
           cargo clippy -p bv-xmp --all-targets -- -D warnings
           cargo clippy -p bv-preview -p superpicky --all-targets --features vendor-turbojpeg -- -D warnings
 
-      # 纯净版去掉选鸟代码；公用的两个库上面已经查过。
+      # 摄影版去掉选鸟代码；公用的两个库上面已经查过。
       # The viewer leaves the culling code out; the two shared crates are covered above.
       - name: Run Rust tests (viewer)
         if: matrix.edition == 'viewer'

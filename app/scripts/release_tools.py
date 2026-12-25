@@ -132,7 +132,7 @@ def update_asset_names(tag: str) -> tuple[str, str]:
 
 def viewer_asset_names(tag: str) -> tuple[str, str]:
     """
-    纯净版安装包的文件名 / Viewer edition file names.
+    摄影版安装包的文件名 / Viewer edition file names.
 
     参数 / Parameters:
     tag (str): Release tag
@@ -141,7 +141,7 @@ def viewer_asset_names(tag: str) -> tuple[str, str]:
     tuple[str, str]: (Mac dmg, Windows 安装器 / installer)
     """
 
-    return f"SuperPicky_{tag}_Viewer_Mac_arm64.dmg", f"SuperPicky_{tag}_Viewer_Windows_x64_setup.exe"
+    return f"SuperPicky_{tag}_Photo_Mac_arm64.dmg", f"SuperPicky_{tag}_Photo_Windows_x64_setup.exe"
 
 
 def site_entry(tag: str, repo: str, path: Path) -> dict:
@@ -362,7 +362,7 @@ def render_downloads(tag: str, repo: str, files: list[tuple[str, str, int]], has
     repo (str): owner/name
     files (list[tuple[str, str, int]]): (平台说明, 文件名, 字节数)
     has_updates (bool): 附件里是否有轻量更新包
-    viewer (list | None): 纯净版安装包，格式同 files / Viewer packages, same shape as files
+    viewer (list | None): 摄影版安装包，格式同 files / Viewer packages, same shape as files
 
     返回:
     str: Markdown，以换行结尾
@@ -387,7 +387,7 @@ def render_downloads(tag: str, repo: str, files: list[tuple[str, str, int]], has
         lines.append(f"| {label} | [Full / 完整版 · {display_size(size)}]({url}) | [Mirror / 镜像]({MIRROR_PREFIX}{url}) |")
     for label, name, size in viewer or []:
         url = f"{base}/{name}"
-        lines.append(f"| {label} | [Viewer / 纯净版 · {display_size(size)}]({url}) | [Mirror / 镜像]({MIRROR_PREFIX}{url}) |")
+        lines.append(f"| {label} | [Photo / 摄影版 · {display_size(size)}]({url}) | [Mirror / 镜像]({MIRROR_PREFIX}{url}) |")
     lines += ["", "- **`Full` / 完整版**: includes the AI models. / 包含 AI 模型，可以直接使用。"]
     if has_updates:
         lines.append(
@@ -396,7 +396,7 @@ def render_downloads(tag: str, repo: str, files: list[tuple[str, str, int]], has
         )
     if viewer:
         lines.append(
-            "- **`Viewer` / 纯净版**: just a fast photo viewer, without bird culling or AI models; it can be "
+            "- **`Photo` / 摄影版**: just a fast photo viewer, without bird culling or AI models; it can be "
             "installed next to the full version. / 只看图，不含选鸟和 AI 模型，可以和完整版同时安装。"
         )
     lines.append("- Intel Macs are not supported; please stay on 4.6. / 不支持 Intel Mac，请继续使用 4.6。")
@@ -498,8 +498,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--win-dir", required=True)
     p.add_argument("--mac-update-dir", help="Mac 轻量更新包目录 / mac update package dir")
     p.add_argument("--win-update-dir", help="Windows 轻量更新包目录 / Windows update package dir")
-    p.add_argument("--mac-viewer-dir", help="Mac 纯净版目录 / mac viewer dir")
-    p.add_argument("--win-viewer-dir", help="Windows 纯净版目录 / Windows viewer dir")
+    p.add_argument("--mac-viewer-dir", help="Mac 摄影版目录 / mac viewer dir")
+    p.add_argument("--win-viewer-dir", help="Windows 摄影版目录 / Windows viewer dir")
     p.add_argument("--out-dir", required=True)
     p.add_argument("--notes-in", required=True, help="ChangeLog 截出的说明，备用 / ChangeLog text, the fallback")
     p.add_argument("--short-notes-dir", default=str(SHORT_NOTES_DIR), help="简短说明目录 / short notes dir")

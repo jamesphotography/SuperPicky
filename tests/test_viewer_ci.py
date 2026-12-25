@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-纯净版的 CI：打包任务、与完整版的关系、启动检查脚本。
+摄影版的 CI：打包任务、与完整版的关系、启动检查脚本。
 The viewer's CI: its build jobs, how they relate to the full edition, and the start-up check.
 """
 
@@ -49,7 +49,7 @@ def test_the_viewer_is_built_for_test_tags_and_releases() -> None:
 
 
 def test_a_broken_viewer_does_not_stop_the_full_release() -> None:
-    """纯净版失败或没公开时照常发完整版 / The full edition is released without the viewer when that fails."""
+    """摄影版失败或没公开时照常发完整版 / The full edition is released without the viewer when that fails."""
     flow = _flow("release-app.yml")
     release = flow["jobs"]["release"]
     assert flow["jobs"]["viewer"]["uses"].endswith("build-viewer.yml")
@@ -66,11 +66,11 @@ def test_a_broken_viewer_does_not_stop_the_full_release() -> None:
 def test_the_release_downloads_what_the_viewer_uploads() -> None:
     jobs = _flow("build-viewer.yml")["jobs"]
     uploaded = {s["with"]["name"] for j in jobs.values() for s in j["steps"] if "upload-artifact" in s.get("uses", "")}
-    assert uploaded == {f"superpicky-viewer-{p}-${{{{ github.sha }}}}" for p in ("mac", "windows")}
+    assert uploaded == {f"superpicky-photo-{p}-${{{{ github.sha }}}}" for p in ("mac", "windows")}
     steps = _flow("release-app.yml")["jobs"]["release"]["steps"]
     patterns = [s["with"]["pattern"] for s in steps if "download-artifact" in s.get("uses", "")]
-    # 完整版的下载不能把纯净版一起带下来 / The full edition's download must not pick up the viewer.
-    assert patterns == ["superpicky-app-*-${{ github.sha }}", "superpicky-viewer-*-${{ github.sha }}"]
+    # 完整版的下载不能把摄影版一起带下来 / The full edition's download must not pick up the viewer.
+    assert patterns == ["superpicky-app-*-${{ github.sha }}", "superpicky-photo-*-${{ github.sha }}"]
     assert "--mac-viewer-dir" in _text(_flow("release-app.yml")["jobs"]["release"])
 
 
@@ -99,7 +99,7 @@ def _smoke() -> ModuleType:
 
 
 def _program(tmp_path: Path, body: str) -> Path:
-    """冒充纯净版的小程序 / A small program standing in for the viewer."""
+    """冒充摄影版的小程序 / A small program standing in for the viewer."""
     path = tmp_path / "fake"
     path.write_text(f"#!{sys.executable}\nimport sys, time, os\n{body}\n", encoding="utf-8")
     path.chmod(0o755)
@@ -133,7 +133,7 @@ SHOWN_THEN_WAIT = "print('[bv] photo shown (opened): 5 ms', file=sys.stderr, flu
 @pytest.mark.parametrize("opened_by_the_viewer", [True, False])
 def test_the_start_up_check_and_the_lightroom_port(tmp_path: Path, opened_by_the_viewer: bool) -> None:
     """
-    纯净版自己监听 Lightroom 端口算问题；完整版本来就开着则不算。
+    摄影版自己监听 Lightroom 端口算问题；完整版本来就开着则不算。
     The viewer listening on the Lightroom port is a problem; the full edition already running is not.
     """
     import socket

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""生成 app/THIRD_PARTY_NOTICES.txt 和纯净版的 THIRD_PARTY_NOTICES.viewer.txt：外壳用到的 Rust 和前端包、随包附带的其他软件的许可声明。
+"""生成 app/THIRD_PARTY_NOTICES.txt 和摄影版的 THIRD_PARTY_NOTICES.viewer.txt：外壳用到的 Rust 和前端包、随包附带的其他软件的许可声明。
 
 升级依赖后重跑：`cd app && python3 scripts/build_third_party_notices.py`（需要 cargo 和装好的
 node_modules）。引擎的 Python 依赖不在这里，由 engine_licenses.py 在打包时直接放进引擎包。
@@ -52,10 +52,10 @@ licence file. Texts: https://github.com/corydolphin/flask-cors/blob/main/LICENSE
 https://github.com/google/flatbuffers/blob/master/LICENSE
 """
 
-VIEWER_HEADER = """SuperPicky Viewer — Third-Party Notices
+VIEWER_HEADER = """SuperPicky Photo — Third-Party Notices
 =======================================
 
-SuperPicky Viewer is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
+SuperPicky Photo is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
 Source code: https://github.com/jamesphotography/SuperPicky
 
 It includes the software below.

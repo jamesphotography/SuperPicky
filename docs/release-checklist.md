@@ -29,8 +29,8 @@ user-visible defect.
    Verify the draft's assets, then publish by hand.
 5. 公开后再改官网（测试版方框）；RC 不改 `downloads_github.json` 的 `latest`。
 6. 只想打包测试、不发布：推 `app-v*` tag（以 `-mac` 结尾的只打 Mac；产物只存为运行的 Artifact）。
-7. 纯净版（SuperPicky Viewer）与完整版同一版本号、同一次发布，由 `build-viewer.yml` 同时打。仓库变量 `VIEWER_PUBLIC` 为 `true` 时才放进草稿；
-   没设、或纯净版打包失败时，草稿只有完整版，运行页会有一条警告。纯净版失败但仍想带上：修好后在同一次运行里点「Re-run failed jobs」，草稿会重建，
+7. 摄影版（SuperPicky Photo）与完整版同一版本号、同一次发布，由 `build-viewer.yml` 同时打。仓库变量 `VIEWER_PUBLIC` 为 `true` 时才放进草稿；
+   没设、或摄影版打包失败时，草稿只有完整版，运行页会有一条警告。摄影版失败但仍想带上：修好后在同一次运行里点「Re-run failed jobs」，草稿会重建，
    所以要先删掉已有的草稿（否则会报错，或多出一个重复的草稿）。
    The viewer shares the version and release. It joins the draft only when it built and `VIEWER_PUBLIC` is `true`; it never holds up the full edition.
 

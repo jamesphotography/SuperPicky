@@ -10,7 +10,7 @@ SuperPicky 5.0 macOS 发布签名 + 安装包 + 公证 / macOS release signing, 
         --installer-identity "Developer ID Installer: James Zhen Yu (JWR6FDB52H)" \
         [--notary-profile superpicky | --notary-env] [--out-dir DIR]
 
-    纯净版 / Viewer edition: 加 `--edition viewer`，输出 .dmg，不需要安装器证书和引擎
+    摄影版 / Viewer edition: 加 `--edition viewer`，输出 .dmg，不需要安装器证书和引擎
     / add `--edition viewer`; makes a .dmg and needs neither the installer certificate nor the engine
 
 前提 / Prerequisite:
@@ -282,10 +282,10 @@ def sign_app(app: Path, identity: str) -> None:
 
 def sign_viewer_app(app: Path, identity: str) -> None:
     """
-    签纯净版：没有引擎，也不需要任何权限。
+    签摄影版：没有引擎，也不需要任何权限。
 
     参数:
-    app (Path): SuperPicky Viewer.app
+    app (Path): SuperPicky Photo.app
     identity (str): Developer ID Application 证书名
 
     异常:
@@ -301,7 +301,7 @@ def sign_viewer_app(app: Path, identity: str) -> None:
     run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)], "verify")
     out = run(["codesign", "-d", "--entitlements", "-", "--xml", str(app)], "entitlements")
     if "automation.apple-events" in out.stdout + out.stderr:
-        raise SystemExit("纯净版不该有控制其他程序的权限 / the viewer must not have the Apple Events entitlement")
+        raise SystemExit("摄影版不该有控制其他程序的权限 / the viewer must not have the Apple Events entitlement")
 
 
 def build_dmg(app: Path, out_dir: Path, version: str, identity: str) -> Path:
@@ -321,7 +321,7 @@ def build_dmg(app: Path, out_dir: Path, version: str, identity: str) -> Path:
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     commit = run(["git", "-C", str(APP_ROOT), "rev-parse", "--short=7", "HEAD"], "git").stdout.strip()
-    dmg = out_dir / f"SuperPicky_Viewer_v{version}_arm64_{commit}.dmg"
+    dmg = out_dir / f"SuperPicky_Photo_v{version}_arm64_{commit}.dmg"
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp) / "dmg"
         stage.mkdir()
@@ -517,7 +517,7 @@ def main() -> None:
     parser.add_argument("--app", required=True, type=Path)
     parser.add_argument("--identity", required=True)
     parser.add_argument("--edition", choices=("superpicky", "viewer"), default="superpicky",
-                        help="viewer = 纯净版，输出 .dmg / viewer makes a .dmg")
+                        help="viewer = 摄影版，输出 .dmg / viewer makes a .dmg")
     parser.add_argument("--installer-identity", default="",
                         help="Developer ID Installer 证书名（本机）；CI 用 INSTALLER_P12 环境变量"
                              " / installer certificate name (local); CI uses INSTALLER_P12")

@@ -25,13 +25,13 @@ mod edition {
     pub const GEO_DATA: &str = "resources/species_ref.sqlite";
 }
 
-/// 纯净版：SuperPicky 去掉选鸟部分的一个版本。
+/// 摄影版：SuperPicky 去掉选鸟部分的一个版本。
 /// The viewer: SuperPicky without the culling part.
 #[cfg(not(feature = "culling"))]
 mod edition {
-    pub const NAME: &str = "SuperPicky Viewer";
-    pub const PICTURES_DIR: &str = "SuperPicky Viewer";
-    pub const TEMP_PREFIX: &str = "superpicky-viewer";
+    pub const NAME: &str = "SuperPicky Photo";
+    pub const PICTURES_DIR: &str = "SuperPicky Photo";
+    pub const TEMP_PREFIX: &str = "superpicky-photo";
     pub const PACKAGES_KEY: &str = "viewer_packages";
     pub const NOTES_KEY: &str = "viewer_notes";
     pub const GEO_DATA: &str = "resources/geo_ref.sqlite";

@@ -1,6 +1,6 @@
-name: Build SuperPicky Viewer
+name: Build SuperPicky Photo
 
-# SuperPicky 纯净版（SuperPicky Viewer）：与完整版同一套代码，不含选鸟、引擎和模型。
+# SuperPicky 摄影版（SuperPicky Photo）：与完整版同一套代码，不含选鸟、引擎和模型。
 # 触发方式同完整版：推 app-v* 测试 tag（以 -mac 结尾的只打 Mac）、手动，或由 release-app.yml 调用。
 # 只传 Artifact，不建 Release。与完整版的打包互不等待，这里失败不影响完整版。
 #
@@ -77,7 +77,7 @@ jobs:
 
       # 先查再签名：带了选鸟内容就不必浪费公证 / Check first; no point notarizing a bad package.
       - name: Check package contents
-        run: python app/scripts/check_viewer.py --app "app/target/release/bundle/macos/SuperPicky Viewer.app"
+        run: python app/scripts/check_viewer.py --app "app/target/release/bundle/macos/SuperPicky Photo.app"
 
       # 与 build-app-mac.yml 相同；.dmg 用应用证书签名，不需要安装器证书。
       # Same as build-app-mac.yml; a .dmg is signed with the application certificate only.
@@ -110,7 +110,7 @@ jobs:
         run: |
           if [ "${{ inputs.notarize }}" != "false" ]; then NOTARY=--notary-env; else NOTARY=; fi
           python scripts/sign_notarize_mac.py --edition viewer \
-            --app "target/release/bundle/macos/SuperPicky Viewer.app" \
+            --app "target/release/bundle/macos/SuperPicky Photo.app" \
             --identity "$SIGN_IDENTITY" $NOTARY --out-dir "$RUNNER_TEMP/dist"
           (cd "$RUNNER_TEMP/dist" && shasum -a 256 *.dmg | tee SHA256SUMS.txt)
 
@@ -120,18 +120,18 @@ jobs:
         timeout-minutes: 10
         run: |
           hdiutil attach "$RUNNER_TEMP"/dist/*.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg"
-          ditto "$RUNNER_TEMP/dmg/SuperPicky Viewer.app" "/Applications/SuperPicky Viewer.app"
+          ditto "$RUNNER_TEMP/dmg/SuperPicky Photo.app" "/Applications/SuperPicky Photo.app"
           hdiutil detach "$RUNNER_TEMP/dmg"
-          APP="/Applications/SuperPicky Viewer.app"
+          APP="/Applications/SuperPicky Photo.app"
           codesign --verify --deep --strict "$APP"
           if [ "${{ inputs.notarize }}" != "false" ]; then spctl -a -vv "$APP"; fi
           python app/scripts/check_viewer.py --app "$APP"
-          python app/scripts/smoke_viewer.py --program "$APP/Contents/MacOS/superpicky-viewer" --photo img/_Z9W0960.jpg
+          python app/scripts/smoke_viewer.py --program "$APP/Contents/MacOS/superpicky-photo" --photo img/_Z9W0960.jpg
 
       - name: Upload disk image
         uses: actions/upload-artifact@v7
         with:
-          name: superpicky-viewer-mac-${{ github.sha }}
+          name: superpicky-photo-mac-${{ github.sha }}
           path: ${{ runner.temp }}/dist/*
           if-no-files-found: error
           retention-days: 14
@@ -208,7 +208,7 @@ jobs:
         run: |
           $setup = Get-ChildItem app/target/release/bundle/nsis/*.exe | Select-Object -First 1
           "installer: $($setup.Name) ($([math]::Round($setup.Length / 1MB)) MB)"
-          $id = 'superpicky-viewer.Image'
+          $id = 'superpicky-photo.Image'
           function Get-Default($ext) { (Get-Item "Registry::HKEY_CLASSES_ROOT\.$ext" -ErrorAction SilentlyContinue)?.GetValue('') }
           function Test-Offered($ext) {
             $key = Get-Item "Registry::HKEY_CLASSES_ROOT\.$ext\OpenWithProgids" -ErrorAction SilentlyContinue
@@ -227,8 +227,8 @@ jobs:
           if (Compare-Object $before $after) { throw "default programs changed: $($before -join ', ')" }
           $command = (Get-Item "Registry::HKEY_CLASSES_ROOT\$id\shell\open\command").GetValue('')
           "open command: $command"
-          if ($command -ne "`"$dest\superpicky-viewer.exe`" `"%1`"") { throw 'wrong open command' }
-          python app/scripts/smoke_viewer.py --program (Join-Path $dest 'superpicky-viewer.exe') --photo img/_Z9W0960.jpg
+          if ($command -ne "`"$dest\superpicky-photo.exe`" `"%1`"") { throw 'wrong open command' }
+          python app/scripts/smoke_viewer.py --program (Join-Path $dest 'superpicky-photo.exe') --photo img/_Z9W0960.jpg
           if ($LASTEXITCODE -ne 0) { throw 'smoke test failed' }
           # _?= 让卸载程序留在原处运行，-Wait 才真的等到它结束 / _?= runs it in place, so -Wait really waits.
           Start-Process (Join-Path $dest 'uninstall.exe') -ArgumentList '/S', "_?=$dest" -Wait
@@ -247,7 +247,7 @@ jobs:
       - name: Upload installer
         uses: actions/upload-artifact@v7
         with:
-          name: superpicky-viewer-windows-${{ github.sha }}
+          name: superpicky-photo-windows-${{ github.sha }}
           path: ${{ runner.temp }}/dist/*
           if-no-files-found: error
           retention-days: 14

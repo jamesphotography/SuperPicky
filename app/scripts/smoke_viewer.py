@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-启动检查：像双击照片那样打开纯净版，等到照片真的显示出来。
+启动检查：像双击照片那样打开摄影版，等到照片真的显示出来。
 
 Start-up check: opens a photo with the viewer the way a double-click does, and waits until
 the photo is really on screen.
@@ -23,7 +23,7 @@ from pathlib import Path
 
 # 程序在 BV_BENCH=1 时，照片显示后会打印这一行（App.tsx）/ Printed by the app once the photo shows.
 SHOWN = "photo shown (opened)"
-# SuperPicky 为 Lightroom 插件监听的端口，纯净版不该有 / SuperPicky's Lightroom port; not the viewer's.
+# SuperPicky 为 Lightroom 插件监听的端口，摄影版不该有 / SuperPicky's Lightroom port; not the viewer's.
 LIGHTROOM_PORT = 5156
 
 
@@ -39,7 +39,7 @@ def check(program: Path, photo: Path, timeout: float = 90, settle: float = 5, po
     打开一张照片（复制到带中文和空格的临时文件夹），返回发现的问题。
 
     参数 / Parameters:
-    program (Path): 纯净版程序本体 / The viewer's program file.
+    program (Path): 摄影版程序本体 / The viewer's program file.
     photo (Path): 样片，只读不改 / Sample photo; only read.
     timeout (float): 等照片显示的秒数 / Seconds to wait for the photo.
     settle (float): 显示后再观察多久，确认没有退出 / Seconds to keep watching for a crash afterwards.
@@ -52,7 +52,7 @@ def check(program: Path, photo: Path, timeout: float = 90, settle: float = 5, po
         folder = Path(tmp) / "照片 1"
         folder.mkdir()
         copy = Path(shutil.copy2(photo, folder))
-        # 完整版可能本来就开着，那不是纯净版的问题 / The full edition may already be running; not the viewer's doing.
+        # 完整版可能本来就开着，那不是摄影版的问题 / The full edition may already be running; not the viewer's doing.
         taken = listening(port)
         proc = subprocess.Popen(
             [str(program), str(copy)],

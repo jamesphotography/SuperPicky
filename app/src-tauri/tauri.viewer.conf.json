@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "SuperPicky Viewer",
-  "identifier": "com.jamesphotography.superpicky.viewer",
-  "mainBinaryName": "superpicky-viewer",
+  "productName": "SuperPicky Photo",
+  "identifier": "com.jamesphotography.superpicky.photo",
+  "mainBinaryName": "superpicky-photo",
   "build": {
     "beforeBuildCommand": "pnpm build:viewer",
     "frontendDist": "../dist-viewer"
@@ -10,7 +10,7 @@
   "app": {
     "windows": [
       {
-        "title": "SuperPicky Viewer",
+        "title": "SuperPicky Photo",
         "width": 1400,
         "height": 900,
         "visible": false,

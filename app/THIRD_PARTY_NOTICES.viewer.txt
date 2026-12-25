@@ -1,7 +1,7 @@
-SuperPicky Viewer — Third-Party Notices
+SuperPicky Photo — Third-Party Notices
 =======================================
 
-SuperPicky Viewer is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
+SuperPicky Photo is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
 Source code: https://github.com/jamesphotography/SuperPicky
 
 It includes the software below.

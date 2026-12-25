@@ -1,13 +1,13 @@
 {
   "app": {
-    "name": "SuperPicky 纯净版",
-    "brandTitle": "SuperPicky 纯净版"
+    "name": "SuperPicky 摄影版",
+    "brandTitle": "SuperPicky 摄影版"
   },
   "empty": {
     "title": "打开一个文件夹开始看图"
   },
   "error": {
-    "exiftoolUnavailable": "ExifTool 无法启动，请重新安装 SuperPicky 纯净版"
+    "exiftoolUnavailable": "ExifTool 无法启动，请重新安装 SuperPicky 摄影版"
   },
   "info": {
     "addTagPlaceholder": "输入标签（回车）…"
@@ -19,7 +19,7 @@
     "tabGeneral": "通用",
     "titlePlaceholder": "输入照片标题…",
     "clearGpsHint": "将移除 XMP 中的经纬度、海拔及国家/省/市/地点字段，保护位置隐私。RAW 原片不会被修改。",
-    "exiftoolMissingDesc": "完整 EXIF / MakerNotes 由 SuperPicky 纯净版 自带的 ExifTool 读取，但它没能启动，可能被安全软件拦截。请重新安装 SuperPicky 纯净版 后再试。"
+    "exiftoolMissingDesc": "完整 EXIF / MakerNotes 由 SuperPicky 摄影版 自带的 ExifTool 读取，但它没能启动，可能被安全软件拦截。请重新安装 SuperPicky 摄影版 后再试。"
   },
   "batchRename": {
     "managedBySuperpicky": "这些照片用 SuperPicky 完整版选过片，请到完整版里改名，否则选片结果会对不上。"
@@ -60,6 +60,6 @@
     "lightweightHint": "更新会保留全部设置。Mac 上请先退出本软件，再把新版拖进「应用程序」并选择「替换」。",
     "downloadUpdatePkg": "下载更新",
     "downloadReady": "更新已下载并校验通过，点击下方按钮打开：",
-    "manualFallbackHint": "如果一直下载失败，请点击「打开官网」下载 SuperPicky 纯净版，覆盖安装后设置会保留。"
+    "manualFallbackHint": "如果一直下载失败，请点击「打开官网」下载 SuperPicky 摄影版，覆盖安装后设置会保留。"
   }
 }
