@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import tauriConf from "../src-tauri/tauri.conf.json";
-import en from "./i18n/locales/en.json";
-import zhCN from "./i18n/locales/zh-CN.json";
-import zhTW from "./i18n/locales/zh-TW.json";
+import { buildResources } from "./i18n/resources";
+
+const { en, "zh-CN": zhCN, "zh-TW": zhTW } = buildResources("superpicky");
 
 function collectStringValues(obj: unknown, prefix = ""): [string, string][] {
   if (typeof obj === "string") return [[prefix, obj]];

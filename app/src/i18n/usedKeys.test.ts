@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import en from "./locales/en.json";
-import zhCN from "./locales/zh-CN.json";
-import zhTW from "./locales/zh-TW.json";
+import { buildResources } from "./resources";
+
+const { en, "zh-CN": zhCN, "zh-TW": zhTW } = buildResources("superpicky");
 
 const sources = import.meta.glob("../**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 

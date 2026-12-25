@@ -4,9 +4,9 @@ import engineZhCN from "../../locales/zh_CN.json";
 import engineZhTW from "../../locales/zh_TW.json";
 import { labExports } from "./advancedFeatures";
 import { MAX_COMPARE } from "./compareMath";
-import en from "./i18n/locales/en.json";
-import zhCN from "./i18n/locales/zh-CN.json";
-import zhTW from "./i18n/locales/zh-TW.json";
+import { buildResources } from "./i18n/resources";
+
+const { en, "zh-CN": zhCN, "zh-TW": zhTW } = buildResources("superpicky");
 
 const LOCALES = [
   ["en", en, engineEn],

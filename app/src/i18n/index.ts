@@ -1,8 +1,7 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
-import en from "./locales/en.json";
-import zhCN from "./locales/zh-CN.json";
-import zhTW from "./locales/zh-TW.json";
+import { EDITION } from "../edition";
+import { buildResources } from "./resources";
 import { IS_MAC } from "../platform";
 import { platformKeys } from "../platformText";
 
@@ -42,11 +41,13 @@ i18n.on("languageChanged", (lng) => {
   document.documentElement.lang = lng;
 });
 
+const texts = platformKeys(buildResources(EDITION), IS_MAC);
+
 void i18n.use(initReactI18next).init({
   resources: {
-    en: { translation: platformKeys(en, IS_MAC) },
-    "zh-CN": { translation: platformKeys(zhCN, IS_MAC) },
-    "zh-TW": { translation: platformKeys(zhTW, IS_MAC) },
+    en: { translation: texts.en },
+    "zh-CN": { translation: texts["zh-CN"] },
+    "zh-TW": { translation: texts["zh-TW"] },
   },
   lng: initialLanguage(),
   fallbackLng: "en",
