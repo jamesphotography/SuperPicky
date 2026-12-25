@@ -56,7 +56,7 @@
 
 | 你的电脑 | 选哪个安装包 |
 |---|---|
-| 苹果芯片的 Mac（macOS 14 Sonoma 或更新） | Mac 版 `.pkg` |
+| 苹果芯片的 Mac（macOS 15 Sequoia 或更新） | Mac 版 `.pkg` |
 | Windows 10 / 11 64 位 | Windows 版 `_setup.exe`，有没有显卡都用这一个 |
 | Intel Mac | 请继续用 [4.6 系列](https://superpicky.app/downloads.html)，5.0 不支持 Intel Mac |
 

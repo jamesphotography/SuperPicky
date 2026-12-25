@@ -56,7 +56,7 @@ Get the latest release from **[superpicky.app](https://superpicky.app/#download)
 
 | Your computer | Installer |
 |---|---|
-| Mac with Apple silicon (macOS 14 Sonoma or newer) | `.pkg` for Mac |
+| Mac with Apple silicon (macOS 15 Sequoia or newer) | `.pkg` for Mac |
 | Windows 10 / 11, 64-bit | `_setup.exe` for Windows: one installer for every computer, with or without a graphics card |
 | Intel Mac | Stay on [4.6](https://superpicky.app/downloads.html); 5.0 does not support Intel Macs |
 

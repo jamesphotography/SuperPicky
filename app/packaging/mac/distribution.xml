@@ -7,7 +7,8 @@
     <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
     <volume-check>
         <allowed-os-versions>
-            <os-version min="14.0"/>
+            <!-- 内置的 OpenCV 只提供 macOS 15 及以上的版本 / The bundled OpenCV is built for macOS 15 or newer. -->
+            <os-version min="15.0"/>
         </allowed-os-versions>
     </volume-check>
 
