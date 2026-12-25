@@ -751,5 +751,97 @@
     "revealWin": "Show in Explorer",
     "open": "Open",
     "exportBusy": "Culling in progress — export once finished"
+  },
+  "toolbar": {
+    "stats": "Bird stats"
+  },
+  "settings": {
+    "advancedLabs": "Advanced (needs components you install yourself)",
+    "advancedHide": "Hide again",
+    "labPanorama": "Panorama stitching",
+    "labPanoramaDesc": "Stitch selected photos into a panorama. You need to install Hugin yourself.",
+    "labAesthetics": "Landscape aesthetics scoring",
+    "labAestheticsDesc": "Scores photos for aesthetics and image quality with oMLX on this computer. Separate from the aesthetics score used for culling birds.",
+    "labAestheticsRunning": "Scoring is running. Cancel it before turning this off.",
+    "startupMode": "Startup view",
+    "labsIntro": "Experimental features in progress; off by default.",
+    "labReportExport": "Export report",
+    "labReportExportDesc": "Export an HTML report with species, star stats and photo previews for culled folders",
+    "labEbirdExport": "Export eBird checklist",
+    "labEbirdExportDesc": "Export an eBird-importable CSV saved locally only (never uploaded)",
+    "labVideoAnalysis": "Standalone video analysis",
+    "labVideoAnalysisDesc": "Enable smart bird detection and species identification for wildlife videos in Labs and Home quick tools",
+    "labsEngineTooOld": "Current culling engine does not support this — please update",
+    "labBirdStats": "Bird Stats & Lifers Dashboard",
+    "labBirdStatsDesc": "Scan culled folders for yearly totals, lifers, and gear statistics (enables entries in the titlebar, right tools panel, and Tools menu).",
+    "labBirdStatsOpen": "Open Stats",
+    "gridBirdCrop": "Crop grid thumbnails to the bird",
+    "gridBirdCropDesc": "In culled folders, grid thumbnails zoom in on the bird, always keeping its head and whole body. Display only: photos are not changed, and a double-click still opens the full frame. You can also switch it with the crop button in the grid toolbar or the Z key.",
+    "gridBirdCropSpeed": "Thumbnails take 4–8 times as long to generate, so fast scrolling may have to wait; ones already shown are cached."
+  },
+  "error": {
+    "superpickyDbUnreadable": "Could not read the culling records (damaged, in use, or an unsupported version), so culling data is not shown: {{detail}}",
+    "aestheticsDbUnreadable": "Could not read the aesthetics score database (damaged or in use), so scores are not shown: {{detail}}",
+    "birdIdTimeout": "Bird ID timed out. Please try again.",
+    "cullRunning": "A cull is running. Try again when it finishes.",
+    "engineStart": "The culling engine could not start. Restart the app; if that does not help, reinstall it."
+  },
+  "grid": {
+    "birdCropShort": "Bird crop",
+    "birdCrop": "Crop to the bird (Z): display only, photos are not changed"
+  },
+  "info": {
+    "fillFromSp": "Fill in the identified species"
+  },
+  "exifEditor": {
+    "speciesSearchTitle": "Offline Bird Species Tagger (11,359 species)",
+    "speciesAlsoFillTitle": "Also fill Title",
+    "speciesSearchPlaceholder": "Search Chinese, English, pinyin, or scientific name…",
+    "searching": "Searching…",
+    "spSyncTitle": "Sync identified species ({{count}} identified)",
+    "spWriteTitle": "Write Title",
+    "spFormatCnEn": "Chinese (English)",
+    "spFormatCnOnly": "Chinese only",
+    "spFormatEnOnly": "English only",
+    "spWriteCaption": "Write caption to Description",
+    "spKwCn": "Chinese name tag",
+    "spKwEn": "English name tag",
+    "spKwFlight": "Flight tag",
+    "spKwPicked": "Picked tag (SuperPicky)",
+    "spPreviewHeading": "Preview (first 3 photos)"
+  },
+  "quickExport": {
+    "birdCrop": "Crop to bird",
+    "birdCropHint": "Export every photo with the grid's bird crop. Photos you cropped by hand keep your crop; photos without a bird position are exported whole."
+  },
+  "help": {
+    "scBirdId": "Identify bird",
+    "scLookup": "Bird name lookup",
+    "trackCullTitle": "Smart Bird Culling Track (Wildlife / Birding)",
+    "trackCullSub": "Automated ratings, flight detection & species organization",
+    "trackCullStep1": "Add one or more folders in the Culling Workbench, check your star quotas, and click Start Culling.",
+    "trackCullStep2": "Results default to sharpness sort showing 2★+ keepers; use 1-click BirdID and Confirm to lock species.",
+    "trackCullStep3": "Open Bird Stats to track lifers, yearly totals, and lens/camera statistics.",
+    "featCullTitle": "Smart Culling Workbench",
+    "featCullDesc": "Score focus, sharpness, aesthetics, and flight across multi-folder queues with resumable runs.",
+    "featBirdIdTitle": "1-Click BirdID & Confirm Lock",
+    "featBirdIdDesc": "Identify from the current photo or a screenshot, then lock species across the burst group.",
+    "featStatsTitle": "Bird Stats & Lifers",
+    "featStatsDesc": "Scan culled folders to browse lifers, yearly sightings, and gear breakdowns.",
+    "featPanoTitle": "Built-in Panorama Stitch (⌘⇧P)",
+    "featPanoDesc": "Select overlapping landscape or aerial frames in Grid and press ⌘⇧P to stitch.",
+    "scPano": "Panorama stitch",
+    "scBirdCrop": "Crop grid thumbnails to the bird (culled folders)"
+  },
+  "about": {
+    "ackBirdTrace": "Bird species identification model · CC BY-NC 4.0",
+    "ackAviList": "The Global Avian Checklist (AviList Core Team, 2025) · CC BY 4.0",
+    "telemetryLabel": "Send anonymous usage statistics",
+    "telemetryDesc": "Once per start: the app version, operating system, processor type, language, engine runtime version and a random ID that changes daily, so we can tell how many people use SuperPicky. No photos, file paths or personal information are ever sent."
+  },
+  "settingsWindow": {
+    "superpicky": "Culling",
+    "labs": "Labs",
+    "engineHealth": "Culling engine"
   }
 }

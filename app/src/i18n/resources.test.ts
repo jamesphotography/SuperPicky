@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { buildResources, SHARED_TEXTS, CULLING_TEXTS } from "./resources";
-import snapshot from "./resources.snapshot.json";
 
 /** 所有叶子键的完整路径 / Full path of every leaf key. */
 function keys(node: object, prefix = ""): string[] {
@@ -15,10 +14,9 @@ const withoutPlural = (all: string[]) => [...new Set(all.map((k) => k.replace(/_
 const LANGS = ["en", "zh-CN", "zh-TW"] as const;
 
 describe("texts split into shared and culling files", () => {
-  const all = buildResources("superpicky");
-
-  it.each(LANGS)("%s: SuperPicky shows the same texts as before the split", (lang) => {
-    expect(all[lang]).toEqual(snapshot[lang]);
+  it.each(LANGS)("%s: SuperPicky gets both files, groups merged key by key", (lang) => {
+    const all = keys(buildResources("superpicky")[lang]).sort();
+    expect(all).toEqual([...keys(SHARED_TEXTS[lang]), ...keys(CULLING_TEXTS[lang])].sort());
   });
 
   it("the three languages have the same keys in each file", () => {

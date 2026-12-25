@@ -89,7 +89,6 @@ import { refreshFolderCache } from "./folderCache";
 import { formatBytes, filterSendableIndices, initEditors, sendTo, useBatches, useSendProgress } from "./sendto";
 import { EditorMenuList, SendContextMenu } from "./SendMenu";
 import { EditorsSettings } from "./EditorsSettings";
-import { LightroomSettings } from "./LightroomSettings";
 import { SettingsWindow, type SettingsPage } from "./SettingsWindow";
 import { BatchesDialog } from "./Batches";
 import { MoveCopyDialog, PermanentDeletePhotosDialog, TrashPhotosConfirm } from "./FileOpsDialogs";
@@ -135,7 +134,15 @@ import {
   toggleQuickCollection,
   useCollections,
 } from "./collections";
-import { engineConfig, useCulling, type CullingHost } from "./culling";
+import {
+  BirdCropSetting,
+  CullingAppSettings,
+  engineConfig,
+  StartupModeSetting,
+  useCulling,
+  type CullingHost,
+} from "@culling";
+import { SettingRow } from "./SettingRow";
 import { entryPath } from "./entryPath";
 import { APP_NAME } from "./edition";
 
@@ -3229,19 +3236,7 @@ export default function App() {
                   onChange={(theme) => updateSettings({ theme })}
                 />
               </SettingRow>
-              <SettingRow label={t("settings.startupMode")}>
-                <SegmentedControl
-                  options={[
-                    { id: "cull", label: t("workbench.modeCull") },
-                    { id: "browse", label: t("workbench.modeBrowse") },
-                  ]}
-                  value={settings.startupMode}
-                  onChange={(startupMode) => {
-                    updateSettings({ startupMode });
-                    culling.onStartupMode(startupMode);
-                  }}
-                />
-              </SettingRow>
+              <StartupModeSetting onChange={culling.onStartupMode} />
               <SettingRow label={t("settings.uiSize")}>
                 <SegmentedControl
                   options={[
@@ -3278,15 +3273,7 @@ export default function App() {
                 onChange={(showNavigator) => updateSettings({ showNavigator })}
                 label={t("settings.showNavigator")}
               />
-              <div className="flex flex-col gap-1">
-                <Switch
-                  checked={settings.gridBirdCrop}
-                  onChange={(gridBirdCrop) => updateSettings({ gridBirdCrop })}
-                  label={t("settings.gridBirdCrop")}
-                />
-                <span className="pl-9 text-xs text-text-tertiary">{t("settings.gridBirdCropDesc")}</span>
-                <span className="pl-9 text-xs text-text-tertiary">{t("settings.gridBirdCropSpeed")}</span>
-              </div>
+              <BirdCropSetting />
               <Switch
                 checked={settings.autoAdvance}
                 onChange={(autoAdvance) => updateSettings({ autoAdvance })}
@@ -3336,21 +3323,12 @@ export default function App() {
           apps={
             <>
               <EditorsSettings pendingBatches={batches.length} />
-              <LightroomSettings />
+              <CullingAppSettings />
             </>
           }
         />
       )}
       {culling.dialogs.top}
-    </div>
-  );
-}
-
-function SettingRow({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <span className="text-xs font-medium text-text-secondary">{label}</span>
-      {children}
     </div>
   );
 }

@@ -8,7 +8,6 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
-  Bird,
   CheckCircle2,
   ChevronRight,
   Clapperboard,
@@ -25,12 +24,12 @@ import {
   Monitor,
   Pencil,
   Server,
-  Sparkles,
   Star,
   Trash2,
   type LucideIcon,
 } from "lucide-react";
 import clsx from "clsx";
+import { CullingFolderBadges, CullingFolderMenu } from "@culling";
 import {
   countFolder,
   driveTouch,
@@ -50,7 +49,6 @@ import {
   folderTrash,
   listFolders,
   reveal,
-  superpickyFolderStatus,
   type CardInfo,
   type ConflictPolicy,
   type ExportKind,
@@ -76,8 +74,6 @@ import {
   within,
 } from "../drives";
 import { folderCacheState, requestFolderCache, useFolderCache } from "../folderCache";
-import { useSettings } from "../settings";
-import { isPathUnderRunningSuperPicky } from "../superpickyRunner";
 import {
   addFavorite,
   isFavorite,
@@ -98,7 +94,7 @@ import {
   useCompletedFolders,
 } from "../completedFolders";
 import { resolveStagingDir } from "../sendto";
-import { Button, ContextMenu, ErrorBanner, ICON } from "../ui";
+import { Button, ContextMenu, MenuButton, ErrorBanner, ICON } from "../ui";
 import { DialogShell } from "../FileOpsDialogs";
 import { useAgo } from "../Welcome";
 
@@ -205,7 +201,6 @@ export function FolderPanel({
   collectionsSlot,
 }: FolderPanelProps) {
   const { t } = useTranslation();
-  const settings = useSettings();
   const [roots, setRoots] = useState<FolderNode[]>([]);
   const [children, setChildren] = useState<Map<string, FolderNode[]>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -222,28 +217,6 @@ export function FolderPanel({
     fromFav?: boolean;
     favIdx?: number;
   } | null>(null);
-  // 当前右键文件夹是否直接含 .superpicky/report.db（查询中为 false，不显示导出项）。
-  // Whether the context-menu folder directly holds .superpicky/report.db (false while probing).
-  const [ctxHasReportDb, setCtxHasReportDb] = useState(false);
-
-  const exportEnabled =
-    (settings.labReportExport && canExportReport) || (settings.labEbirdExport && canExportEbird);
-
-  useEffect(() => {
-    setCtxHasReportDb(false);
-    if (!ctx || !exportEnabled) return;
-    let stale = false;
-    void superpickyFolderStatus(ctx.path)
-      .then((st) => {
-        if (!stale) setCtxHasReportDb(st.hasReportDb);
-      })
-      .catch(() => {
-        if (!stale) setCtxHasReportDb(false);
-      });
-    return () => {
-      stale = true;
-    };
-  }, [ctx, exportEnabled]);
   const [dialog, setDialog] = useState<FolderDialog | null>(null);
   const [inputVal, setInputVal] = useState("");
   const [opErr, setOpErr] = useState<string | null>(null);
@@ -961,7 +934,7 @@ export function FolderPanel({
         <ContextMenu x={ctx.x} y={ctx.y} onClose={() => setCtx(null)}>
           {ctx.fromFav ? (
             <>
-              <MenuBtn
+              <MenuButton
                 icon={ArrowUp}
                 label={t("settings.moveUp")}
                 disabled={ctx.favIdx === 0}
@@ -970,7 +943,7 @@ export function FolderPanel({
                   setCtx(null);
                 }}
               />
-              <MenuBtn
+              <MenuButton
                 icon={ArrowDown}
                 label={t("settings.moveDown")}
                 disabled={ctx.favIdx === favorites.length - 1}
@@ -979,7 +952,7 @@ export function FolderPanel({
                   setCtx(null);
                 }}
               />
-              <MenuBtn
+              <MenuButton
                 icon={Star}
                 label={t("favorites.remove")}
                 onClick={() => {
@@ -987,7 +960,7 @@ export function FolderPanel({
                   setCtx(null);
                 }}
               />
-              <MenuBtn
+              <MenuButton
                 icon={CheckCircle2}
                 label={isFolderCompleted(ctx.path) ? t("folders.unmarkDone") : t("folders.markDone")}
                 onClick={() => {
@@ -999,7 +972,7 @@ export function FolderPanel({
             </>
           ) : (
             <>
-              <MenuBtn
+              <MenuButton
                 icon={Star}
                 label={isFavorite(ctx.path) ? t("favorites.remove") : t("favorites.add")}
                 onClick={() => {
@@ -1008,7 +981,7 @@ export function FolderPanel({
                   setCtx(null);
                 }}
               />
-              <MenuBtn
+              <MenuButton
                 icon={FolderPlus}
                 label={t("fileops.newSubfolder")}
                 onClick={() => {
@@ -1019,7 +992,7 @@ export function FolderPanel({
               />
               {!ctx.isRoot && (
                 <>
-                  <MenuBtn
+                  <MenuButton
                     icon={CheckCircle2}
                     label={isFolderCompleted(ctx.path) ? t("folders.unmarkDone") : t("folders.markDone")}
                     onClick={() => {
@@ -1027,7 +1000,7 @@ export function FolderPanel({
                       setCtx(null);
                     }}
                   />
-                  <MenuBtn
+                  <MenuButton
                     icon={FolderInput}
                     label={t("fileops.moveFolder")}
                     onClick={() => {
@@ -1036,7 +1009,7 @@ export function FolderPanel({
                       void pickDestAndMove(path);
                     }}
                   />
-                  <MenuBtn
+                  <MenuButton
                     icon={Pencil}
                     label={t("fileops.renameFolder")}
                     onClick={() => {
@@ -1045,7 +1018,7 @@ export function FolderPanel({
                       void openRename(path, name);
                     }}
                   />
-                  <MenuBtn
+                  <MenuButton
                     icon={Trash2}
                     label={t("fileops.moveToTrash")}
                     onClick={() => {
@@ -1059,7 +1032,7 @@ export function FolderPanel({
               <div className="my-1 h-px bg-border-color" />
             </>
           )}
-          <MenuBtn
+          <MenuButton
             icon={Copy}
             label={t("send.copyPath")}
             onClick={() => {
@@ -1067,55 +1040,17 @@ export function FolderPanel({
               setCtx(null);
             }}
           />
-          {onRunSuperPicky && (
-            <MenuBtn
-              icon={Sparkles}
-              label={t("spRun.folderMenu")}
-              onClick={() => {
-                const target = ctx.path;
-                setCtx(null);
-                onRunSuperPicky(target);
-              }}
-            />
-          )}
-          {onExport && ctxHasReportDb && settings.labReportExport && canExportReport && (
-            <MenuBtn
-              icon={FileText}
-              label={t("spRun.exportReport")}
-              disabled={isPathUnderRunningSuperPicky(ctx.path, spRunningDir)}
-              title={isPathUnderRunningSuperPicky(ctx.path, spRunningDir) ? t("export.exportBusy") : undefined}
-              onClick={() => {
-                const target = ctx.path;
-                setCtx(null);
-                onExport("report", target);
-              }}
-            />
-          )}
-          {onExport && ctxHasReportDb && settings.labEbirdExport && canExportEbird && (
-            <MenuBtn
-              icon={Download}
-              label={t("spRun.exportEbird")}
-              disabled={isPathUnderRunningSuperPicky(ctx.path, spRunningDir)}
-              title={isPathUnderRunningSuperPicky(ctx.path, spRunningDir) ? t("export.exportBusy") : undefined}
-              onClick={() => {
-                const target = ctx.path;
-                setCtx(null);
-                onExport("ebird", target);
-              }}
-            />
-          )}
-          {onRunAesthetics && (
-            <MenuBtn
-              icon={Sparkles}
-              label={t("aesthetics.folderMenu")}
-              onClick={() => {
-                const target = ctx.path;
-                setCtx(null);
-                onRunAesthetics(target);
-              }}
-            />
-          )}
-          <MenuBtn
+          <CullingFolderMenu
+            dir={ctx.path}
+            onClose={() => setCtx(null)}
+            onRunSuperPicky={onRunSuperPicky}
+            onRunAesthetics={onRunAesthetics}
+            spRunningDir={spRunningDir}
+            canExportReport={canExportReport}
+            canExportEbird={canExportEbird}
+            onExport={onExport}
+          />
+          <MenuButton
             icon={FolderOpen}
             label={IS_MAC ? t("send.reveal") : t("send.revealExplorer")}
             onClick={() => {
@@ -1498,36 +1433,6 @@ export function FolderPanel({
   );
 }
 
-function MenuBtn({
-  icon: Icon,
-  label,
-  disabled,
-  title,
-  onClick,
-}: {
-  icon: LucideIcon;
-  label: string;
-  disabled?: boolean;
-  title?: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      title={title}
-      onClick={onClick}
-      className={clsx(
-        "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors",
-        disabled ? "cursor-not-allowed text-text-tertiary opacity-45" : "text-text-primary hover:bg-bg-tertiary",
-      )}
-    >
-      <Icon size={ICON.sm} className="text-text-secondary" />
-      <span>{label}</span>
-    </button>
-  );
-}
-
 interface RowProps {
   /** Show the disk-cache mark (folders, not drives or standard places). */
   cacheMark: boolean;
@@ -1649,23 +1554,7 @@ const FolderRow = memo(function FolderRow({
         </span>
       ) : (
         <>
-          {node.hasSuperpicky && (
-            <span title={t("spRun.folderProcessedBadge")} className="inline-flex shrink-0 items-center">
-              <Bird size={ICON.sm} className="text-success" aria-label={t("spRun.folderProcessedBadge")} />
-            </span>
-          )}
-          {showAesthetics && node.aestheticsStatus && (
-            <span
-              title={node.aestheticsStatus === "done" ? t("aesthetics.badgeDone") : t("aesthetics.badgePartial")}
-              className="inline-flex shrink-0 items-center"
-            >
-              <Sparkles
-                size={ICON.sm}
-                className={node.aestheticsStatus === "done" ? "text-warning" : "text-warning/50"}
-                aria-label={node.aestheticsStatus === "done" ? t("aesthetics.badgeDone") : t("aesthetics.badgePartial")}
-              />
-            </span>
-          )}
+          <CullingFolderBadges node={node} showAesthetics={showAesthetics} />
           {completed && (
             <CheckCircle2
               size={ICON.sm}

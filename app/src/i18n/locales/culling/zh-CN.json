@@ -735,5 +735,97 @@
     "revealWin": "在资源管理器中显示",
     "open": "打开",
     "exportBusy": "正在选片，完成后再导出"
+  },
+  "toolbar": {
+    "stats": "鸟类统计"
+  },
+  "settings": {
+    "advancedLabs": "高级（需自行安装组件）",
+    "advancedHide": "重新隐藏",
+    "labPanorama": "全景接片",
+    "labPanoramaDesc": "选中多张照片拼成全景，需要自己安装 Hugin。",
+    "labAesthetics": "风光美学打分",
+    "labAestheticsDesc": "用本机的 oMLX 给照片打美感和画质分，和选鸟的美学分无关。",
+    "labAestheticsRunning": "正在打分，请先取消任务再关闭。",
+    "startupMode": "启动默认页",
+    "labsIntro": "这里是还在完善的功能，默认关闭。",
+    "labReportExport": "导出报告",
+    "labReportExportDesc": "选过的文件夹可以导出一份 HTML 报告：鸟种、星级统计和照片预览",
+    "labEbirdExport": "导出 eBird 清单",
+    "labEbirdExportDesc": "选过的文件夹可以导出 eBird 可导入的 CSV，只保存在本机，不上传",
+    "labVideoAnalysis": "独立视频分析",
+    "labVideoAnalysisDesc": "开启后可在实验室或首页快捷工具中对拍鸟视频抽帧找鸟、识鸟并按鸟种归类",
+    "labsEngineTooOld": "当前选片引擎不支持，请更新",
+    "labBirdStats": "鸟类统计与生涯图鉴",
+    "labBirdStatsDesc": "全盘扫描已选鸟目录，按时间、新鸟种和器材维度统计拍鸟成就（开启后在顶栏、右侧工具栏与「工具」菜单中显示入口）。",
+    "labBirdStatsOpen": "打开统计",
+    "gridBirdCrop": "网格按鸟裁剪显示",
+    "gridBirdCropDesc": "在选过鸟的文件夹里，网格缩略图自动裁到鸟的位置，保证鸟头和整只鸟完整。只影响网格显示，不改照片；双击打开仍是完整画面。也可以用网格工具栏的裁剪按钮或 Z 键切换。",
+    "gridBirdCropSpeed": "开启后，生成缩略图的时间是原来的 4–8 倍，快速滚动时可能要等一下；看过的会缓存。"
+  },
+  "error": {
+    "superpickyDbUnreadable": "无法读取选片记录（可能已损坏、正被使用或版本不支持），选片数据未显示：{{detail}}",
+    "aestheticsDbUnreadable": "无法读取美学评分数据库（可能已损坏或正被使用），评分未显示：{{detail}}",
+    "birdIdTimeout": "识鸟超时，请重试",
+    "cullRunning": "正在选片，请等它结束后再试",
+    "engineStart": "选鸟引擎无法启动，请重启应用；仍不行请重新安装"
+  },
+  "grid": {
+    "birdCropShort": "鸟裁剪",
+    "birdCrop": "按鸟裁剪显示（Z）：只改显示，不改照片"
+  },
+  "info": {
+    "fillFromSp": "一键填入识别出的鸟种"
+  },
+  "exifEditor": {
+    "speciesSearchTitle": "离线鸟种库快速打标（11,359 种）",
+    "speciesAlsoFillTitle": "同时填入标题",
+    "speciesSearchPlaceholder": "输入中文名、英文名、拼音或拉丁学名搜索…",
+    "searching": "搜索中…",
+    "spSyncTitle": "一键同步识别出的鸟种信息（{{count}} 张已识别）",
+    "spWriteTitle": "写入标题",
+    "spFormatCnEn": "中文 (英文)",
+    "spFormatCnOnly": "仅中文",
+    "spFormatEnOnly": "仅英文",
+    "spWriteCaption": "摘要写入描述",
+    "spKwCn": "中文鸟名标签",
+    "spKwEn": "英文鸟名标签",
+    "spKwFlight": "飞版标签 (Flight)",
+    "spKwPicked": "精选标签 (SuperPicky)",
+    "spPreviewHeading": "写入预览（前 3 张）"
+  },
+  "quickExport": {
+    "birdCrop": "按鸟裁剪",
+    "birdCropHint": "每张都按网格里的保头裁剪导出。手动裁切过的照片用你自己的裁切；没有鸟框的照片导出整图。"
+  },
+  "help": {
+    "scBirdId": "识鸟",
+    "scLookup": "鸟名查询",
+    "trackCullTitle": "智能选鸟路线（生态 / 鸟类摄影）",
+    "trackCullSub": "自动评星、飞版识别与鸟种整理",
+    "trackCullStep1": "在选鸟工作台拖入或添加一个或多个拍鸟目录，确认参数与星级配额后点「开始选片」。",
+    "trackCullStep2": "完成后默认按锐度排序并聚焦 2 星以上好片；随时可用一键识鸟并点击「确认」锁定鸟种。",
+    "trackCullStep3": "在「鸟类统计」回顾全年拍鸟记录、新鸟种与常用器材统计。",
+    "featCullTitle": "智能选鸟工作台",
+    "featCullDesc": "批量评估对焦、锐度、美学与飞版，支持多目录队列、暂停断点续传与连拍分组。",
+    "featBirdIdTitle": "一键识鸟 & 确认锁定",
+    "featBirdIdDesc": "支持截图识鸟或识别当前照片，确认后自动锁定同组连拍且在普通重置时保留。",
+    "featStatsTitle": "鸟类统计与图鉴",
+    "featStatsDesc": "全盘扫描已选鸟目录，按时间、新鸟种、器材维度统计拍鸟生涯成就。",
+    "featPanoTitle": "内置全景接片 (⌘⇧P)",
+    "featPanoDesc": "在网格中选中多张连续风光/航拍照片，按 ⌘⇧P 直接预览并拼接高分辨率全景图。",
+    "scPano": "全景接片",
+    "scBirdCrop": "网格按鸟裁剪显示（选过鸟的文件夹）"
+  },
+  "about": {
+    "ackBirdTrace": "鸟类物种识别模型 · CC BY-NC 4.0",
+    "ackAviList": "全球鸟类分类名录（AviList Core Team, 2025）· CC BY 4.0",
+    "telemetryLabel": "发送匿名使用统计",
+    "telemetryDesc": "每次启动发送一次版本号、操作系统、处理器架构、语言、引擎运行环境版本和一个每日变更的随机编号，用于了解有多少人在使用。不含任何照片、文件路径或个人信息。"
+  },
+  "settingsWindow": {
+    "superpicky": "选片",
+    "labs": "实验室",
+    "engineHealth": "选片引擎"
   }
 }

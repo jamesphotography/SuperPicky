@@ -24,7 +24,7 @@ import {
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { flushMarks, getMark } from "./marks";
 import { useEscape } from "./metadata/shared";
-import { getSuperPickyConfig } from "./superpickyRunner";
+import { engineConfig } from "@culling";
 import { Button, ICON } from "./ui";
 
 const LAST_OPTS_KEY = "bv.batchRenameOpts";
@@ -187,7 +187,7 @@ export function BatchRenameDialog({
           newStem: r.newStem,
           extCase: opts.extCase,
         }));
-      const report = await renameApply(generation, applyItems, getSuperPickyConfig());
+      const report = await renameApply(generation, applyItems, engineConfig());
       onRenamed(report);
       onClose();
     } catch (e) {

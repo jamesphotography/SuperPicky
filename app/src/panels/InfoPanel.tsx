@@ -1,29 +1,23 @@
 import { errorText } from "../errorText";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bird, Check, ChevronDown, ChevronRight, Copy, Crown, Feather, Flag as FlagIcon, Lock, MapPin, Pencil, Plus, SlidersHorizontal, Sparkles, Tag, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Copy, Flag as FlagIcon, MapPin, Plus, SlidersHorizontal, Tag, X } from "lucide-react";
 import clsx from "clsx";
+import { CullingInfo, FillFromRecordButton, KeywordSuggestions } from "@culling";
 import {
   fileInfo,
   metaApplyXmp,
   metaReadBatch,
   openInMaps,
-  searchSpeciesRef,
   type AestheticsRecord,
   type BatchMetaSummary,
+  type EditorPatch,
   type Entry,
   type FileInfo,
-  type SpeciesRefInfo,
   type SuperPickyRecord,
 } from "../api";
 import { Histogram, type ClippingHover } from "../HistogramPanel";
-import {
-  DEFAULT_SP_SYNC_OPTIONS,
-  buildSuperPickyPatch,
-  parseKeywordsInput,
-  speciesToKeywords,
-  speciesToTitle,
-} from "../exifEditor";
+import { parseKeywordsInput } from "../exifEditor";
 import { LABELS, toggleLabel, updateMark, type Mark } from "../marks";
 import { ICON } from "../ui";
 
@@ -85,7 +79,7 @@ export function InfoPanel({
   onEditSpecies,
   onIdentifyBird,
 }: InfoPanelProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [info, setInfo] = useState<FileInfo | null>(null);
   const [gpsCopied, setGpsCopied] = useState(false);
   const [copiedText, setCopiedText] = useState<string | null>(null);
@@ -413,16 +407,13 @@ export function InfoPanel({
         </>
       )}
 
-      {sp && (
-        <SuperPickyCard
-          sp={sp}
-          isEn={i18n.language === "en"}
-          onEditSpecies={onEditSpecies}
-          onIdentifyBird={onIdentifyBird}
-          onCopy={copyField}
-        />
-      )}
-      {aesthetics && <AestheticsCard ae={aesthetics} />}
+      <CullingInfo
+        sp={sp}
+        aesthetics={aesthetics}
+        onEditSpecies={onEditSpecies}
+        onIdentifyBird={onIdentifyBird}
+        onCopy={copyField}
+      />
 
       <dl className="grid grid-cols-[max-content_1fr] gap-x-2 gap-y-1.5 text-sm">
         {rows.map(([k, v]) => (
@@ -517,272 +508,6 @@ export function InfoPanel({
   );
 }
 
-/** RGB histogram of the grid thumbnail, drawn Lightroom-style (additive). */
-function SuperPickyCard({
-  sp,
-  isEn,
-  onEditSpecies,
-  onIdentifyBird,
-  onCopy,
-}: {
-  sp: SuperPickyRecord;
-  isEn: boolean;
-  onEditSpecies?: () => void;
-  onIdentifyBird?: () => void;
-  onCopy?: (text: string) => void;
-}) {
-  const { t } = useTranslation();
-  const [captionExpanded, setCaptionExpanded] = useState(false);
-  const species = isEn ? sp.speciesEn || sp.speciesCn : sp.speciesCn || sp.speciesEn;
-  const altSpecies = isEn ? sp.altSpeciesEn || sp.altSpeciesCn : sp.altSpeciesCn || sp.altSpeciesEn;
-  const sharp = sp.adjSharpness ?? sp.headSharp;
-  const aesthetic = sp.adjTopiq ?? sp.nimaScore;
-  const focusColor =
-    sp.focusStatus === "BEST"
-      ? "bg-success/20 text-success"
-      : sp.focusStatus === "GOOD"
-        ? "bg-info/20 text-info"
-        : sp.focusStatus
-          ? "bg-reject/20 text-reject"
-          : "";
-  const focusLabel =
-    sp.focusStatus === "BEST"
-      ? t("sp.focusBest")
-      : sp.focusStatus === "GOOD"
-        ? t("sp.focusGood")
-        : sp.focusStatus
-          ? t("sp.focusBad")
-          : null;
-
-  const metrics: [string, string][] = [];
-  if (sharp !== null) metrics.push([t("sp.sharpness"), sharp.toFixed(1)]);
-  if (aesthetic !== null) metrics.push([t("sp.aesthetic"), aesthetic.toFixed(2)]);
-  if (sp.rarity !== null) metrics.push([t("sp.rarity"), sp.rarity.toFixed(1)]);
-  if (sp.aestheticIndex !== null) metrics.push([t("sp.beauty"), sp.aestheticIndex.toFixed(1)]);
-  if (sp.burstId !== null) {
-    metrics.push([t("sp.burst"), sp.burstPos !== null ? `#${sp.burstId} · ${sp.burstPos}` : `#${sp.burstId}`]);
-  }
-  if (sp.exposureStatus) metrics.push([t("sp.exposure"), sp.exposureStatus]);
-
-  const speciesActions = (
-    <>
-      {onIdentifyBird && (
-        <button
-          type="button"
-          onClick={onIdentifyBird}
-          title={t("birdid.title")}
-          aria-label={t("birdid.title")}
-          className="rounded p-0.5 text-text-tertiary hover:bg-bg-tertiary hover:text-text-primary"
-        >
-          <Bird size={ICON.xs} />
-        </button>
-      )}
-      {onEditSpecies && (
-        <button
-          type="button"
-          onClick={onEditSpecies}
-          title={t("spSpecies.edit")}
-          aria-label={t("spSpecies.edit")}
-          className="rounded p-0.5 text-text-tertiary hover:bg-bg-tertiary hover:text-text-primary"
-        >
-          <Pencil size={ICON.xs} />
-        </button>
-      )}
-    </>
-  );
-
-  return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border-color bg-bg-primary/60 p-2.5 text-xs">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-2xs font-semibold tracking-wider text-text-tertiary uppercase">{t("sp.sectionTitle")}</span>
-        {sp.iucn && (
-          <span
-            className={clsx(
-              "rounded px-1.5 py-px text-2xs font-semibold",
-              ["CR", "EN", "VU"].some((c) => sp.iucn?.startsWith(c))
-                ? "bg-warning/20 text-warning"
-                : "bg-bg-tertiary text-text-secondary",
-            )}
-          >
-            IUCN {sp.iucn}
-          </span>
-        )}
-      </div>
-
-      {species ? (
-        <div className="flex items-center justify-between gap-1.5">
-          <span
-            onDoubleClick={() => onCopy?.(species)}
-            className="inline-flex min-w-0 cursor-pointer items-center gap-1 truncate rounded px-1 -mx-1 text-sm font-semibold text-text-primary hover:bg-surface/80 transition-colors"
-            title={`${species} · ${t("info.doubleClickCopy")}`}
-          >
-            <span className="truncate">{species}</span>
-            {sp.speciesLocked && (
-              <span
-                className="shrink-0 text-text-tertiary"
-                title={t("sp.lockedHint")}
-                aria-label={t("sp.lockedHint")}
-              >
-                <Lock size={ICON.xs} />
-              </span>
-            )}
-          </span>
-          <div className="flex shrink-0 items-center gap-1">
-            {sp.speciesConf !== null && (
-              <span className="tabular text-xs text-text-tertiary">
-                {Math.round(sp.speciesConf <= 1 ? sp.speciesConf * 100 : sp.speciesConf)}%
-              </span>
-            )}
-            {speciesActions}
-          </div>
-        </div>
-      ) : altSpecies ? (
-        <div className="flex items-center justify-between gap-1.5 text-text-tertiary">
-          <span
-            onDoubleClick={() => onCopy?.(altSpecies)}
-            className="min-w-0 cursor-pointer truncate rounded px-1 -mx-1 italic hover:bg-surface/80 hover:text-text-secondary transition-colors"
-            title={`${altSpecies} · ${t("info.doubleClickCopy")}`}
-          >
-            <span className="mr-1 not-italic rounded bg-bg-tertiary/80 px-1 py-px text-2xs text-text-tertiary">
-              {t("sp.candidatePrefix")}
-            </span>
-            {altSpecies}
-          </span>
-          <div className="flex shrink-0 items-center gap-1">
-            {sp.altConf !== null && (
-              <span className="tabular text-xs text-text-tertiary">
-                {Math.round(sp.altConf <= 1 ? sp.altConf * 100 : sp.altConf)}%
-              </span>
-            )}
-            {speciesActions}
-          </div>
-        </div>
-      ) : !sp.hasBird ? (
-        <div className="flex items-center justify-between gap-1.5 text-text-tertiary">
-          <span>{t("sp.noBird")}</span>
-          <div className="flex shrink-0 items-center gap-1">{speciesActions}</div>
-        </div>
-      ) : (
-        <div className="flex items-center justify-between gap-1.5 text-text-tertiary">
-          <span>{t("sp.unidentified")}</span>
-          <div className="flex shrink-0 items-center gap-1">{speciesActions}</div>
-        </div>
-      )}
-
-      <div className="flex flex-wrap items-center gap-1.5">
-        {sp.picked && (
-          <span className="inline-flex items-center gap-1 rounded bg-warning/20 px-1.5 py-0.5 text-xs font-medium text-warning">
-            <Crown size={ICON.xs} />
-            {t("sp.picked")}
-          </span>
-        )}
-        {sp.isFlying && (
-          <span className="inline-flex items-center gap-1 rounded bg-info/20 px-1.5 py-0.5 text-xs font-medium text-info">
-            <Feather size={ICON.xs} />
-            {t("sp.flying")}
-          </span>
-        )}
-        {focusLabel && (
-          <span className={clsx("rounded px-1.5 py-0.5 text-xs font-medium", focusColor)}>
-            {focusLabel}
-          </span>
-        )}
-      </div>
-
-      {metrics.length > 0 && (
-        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-          {metrics.map(([k, v]) => (
-            <div key={k} className="flex items-baseline justify-between gap-1">
-              <dt className="text-text-tertiary">{k}</dt>
-              <dd
-                onDoubleClick={() => onCopy?.(`${k}: ${v}`)}
-                title={`${k}: ${v} · ${t("info.doubleClickCopy")}`}
-                className="tabular m-0 cursor-pointer rounded px-1 -mx-1 font-medium text-text-primary hover:bg-surface/80 transition-colors"
-              >
-                {v}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-
-      {sp.caption && (
-        <button
-          type="button"
-          onClick={() => setCaptionExpanded((v) => !v)}
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            onCopy?.(sp.caption!);
-          }}
-          aria-expanded={captionExpanded}
-          title={t("info.doubleClickCopy")}
-          className={clsx(
-            "m-0 w-full cursor-pointer border-t border-border-color pt-1.5 text-left text-xs leading-relaxed text-text-secondary whitespace-pre-wrap hover:text-text-primary transition-colors",
-            !captionExpanded && "line-clamp-2",
-          )}
-        >
-          {sp.caption}
-        </button>
-      )}
-    </div>
-  );
-}
-
-const PROB_COLORS = [
-  "bg-success",
-  "bg-info",
-  "bg-warning",
-  "bg-speed-orange",
-  "bg-reject",
-];
-
-function AestheticsCard({ ae }: { ae: AestheticsRecord }) {
-  const { t } = useTranslation();
-  const levels = t("aesthetics.levels", { returnObjects: true }) as string[];
-  const iaa = ae.iaaScore * 100;
-  const iqa = ae.iqaScore * 100;
-
-  return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border-color bg-bg-primary/60 p-2.5 text-xs">
-      <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1 text-2xs font-semibold tracking-wider text-warning uppercase">
-          <Sparkles size={ICON.xs} />
-          {t("aesthetics.cardTitle")}
-        </span>
-      </div>
-      <div className="grid grid-cols-2 gap-2">
-        <div className="rounded bg-bg-secondary/70 px-2 py-1.5">
-          <div className="text-2xs text-text-tertiary">{t("aesthetics.iaaLabel")}</div>
-          <div className={clsx("tabular text-base font-semibold", iaa >= 75 ? "text-warning" : "text-text-primary")}>
-            {iaa.toFixed(1)}
-            <span className="ml-0.5 text-2xs font-normal text-text-tertiary">/ 100</span>
-          </div>
-        </div>
-        <div className="rounded bg-bg-secondary/70 px-2 py-1.5">
-          <div className="text-2xs text-text-tertiary">{t("aesthetics.iqaLabel")}</div>
-          <div className="tabular text-base font-semibold text-text-primary">
-            {iqa.toFixed(1)}
-            <span className="ml-0.5 text-2xs font-normal text-text-tertiary">/ 100</span>
-          </div>
-        </div>
-      </div>
-      <div
-        className="flex h-1.5 w-full overflow-hidden rounded-full bg-bg-secondary"
-        title={ae.iaaProbs
-          .map((p, i) => `${Array.isArray(levels) ? (levels[i] ?? "") : ""}: ${(p * 100).toFixed(1)}%`)
-          .join(" · ")}
-      >
-        {ae.iaaProbs.map((p, i) => (
-          <div key={i} className={PROB_COLORS[i]} style={{ width: `${Math.max(0, p * 100)}%` }} />
-        ))}
-      </div>
-      <div className="truncate font-mono text-2xs text-text-tertiary" title={ae.modelId}>
-        {ae.modelId}
-      </div>
-    </div>
-  );
-}
-
 /** Compact read-only metadata block in InfoPanel; double-click any field to edit inline. */
 function InlineMetaEditor({
   generation,
@@ -797,8 +522,7 @@ function InlineMetaEditor({
   rotVersion: number;
   onOpenExifEditor?: () => void;
 }) {
-  const { t, i18n } = useTranslation();
-  const preferTw = i18n.language === "zh-TW";
+  const { t } = useTranslation();
   const [metaOpen, setMetaOpen] = useState<boolean>(() => {
     try {
       return localStorage.getItem(META_OPEN_KEY) === "1";
@@ -823,11 +547,9 @@ function InlineMetaEditor({
   const [descDraft, setDescDraft] = useState("");
   const [keywords, setKeywords] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState("");
-  const [spHits, setSpHits] = useState<SpeciesRefInfo[]>([]);
   const [savedFlash, setSavedFlash] = useState(false);
   const [saveErr, setSaveErr] = useState<string | null>(null);
   const flashTimer = useRef<number | null>(null);
-  const spSeq = useRef(0);
 
   const flashSaved = () => {
     setSaveErr(null);
@@ -850,7 +572,6 @@ function InlineMetaEditor({
     setEditing(null);
     setSaveErr(null);
     setTagInput("");
-    setSpHits([]);
     const timer = window.setTimeout(() => {
       void metaReadBatch(generation, [idx])
         .then((res) => {
@@ -867,29 +588,6 @@ function InlineMetaEditor({
       window.clearTimeout(timer);
     };
   }, [generation, idx, rotVersion]);
-
-  useEffect(() => {
-    if (editing !== "keywords") {
-      setSpHits([]);
-      return;
-    }
-    const q = tagInput.trim();
-    if (!q || q.includes(",") || q.includes("，")) {
-      setSpHits([]);
-      return;
-    }
-    const seq = ++spSeq.current;
-    const timer = window.setTimeout(() => {
-      searchSpeciesRef(q)
-        .then((rows) => {
-          if (seq === spSeq.current) setSpHits(rows.slice(0, 6));
-        })
-        .catch(() => {
-          if (seq === spSeq.current) setSpHits([]);
-        });
-    }, 160);
-    return () => window.clearTimeout(timer);
-  }, [editing, tagInput]);
 
   const applyOne = async (patch: Parameters<typeof metaApplyXmp>[0]["patch"]) => {
     try {
@@ -925,7 +623,6 @@ function InlineMetaEditor({
   const addTags = (raw: string) => {
     const items = parseKeywordsInput(raw).filter((k) => !keywords.includes(k));
     setTagInput("");
-    setSpHits([]);
     if (items.length === 0) return;
     setKeywords((cur) => [...cur, ...items]);
     void applyOne({ keywords: { mode: "append", items } });
@@ -936,12 +633,12 @@ function InlineMetaEditor({
     void applyOne({ keywords: { mode: "remove", items: [kw] } });
   };
 
-  const pickSpecies = (species: SpeciesRefInfo) => {
-    const add = speciesToKeywords(species, preferTw).filter((k) => !keywords.includes(k));
+  /** 采用一条联想：补上关键词，没有标题时一并填上 / Takes a suggestion: adds its keywords, and its title when there is none. */
+  const pickSuggestion = (suggestion: { title: string; keywords: string[] }) => {
+    const add = suggestion.keywords.filter((k) => !keywords.includes(k));
     const curTitle = (meta?.title ?? "").trim();
-    const nextTitle = curTitle ? undefined : speciesToTitle(species, preferTw);
+    const nextTitle = curTitle ? undefined : suggestion.title;
     setTagInput("");
-    setSpHits([]);
     if (add.length > 0) setKeywords((cur) => [...cur, ...add]);
     if (nextTitle) {
       setTitleDraft(nextTitle);
@@ -955,23 +652,15 @@ function InlineMetaEditor({
     }
   };
 
-  const spPatch = sp ? buildSuperPickyPatch(sp, DEFAULT_SP_SYNC_OPTIONS) : null;
-  const applySpInline = () => {
-    if (!spPatch) return;
-    if (spPatch.title) {
-      setTitleDraft(spPatch.title);
-      setMeta((m) => (m ? { ...m, title: spPatch.title ?? null } : m));
+  /** 一次写入多项：先更新显示，再存盘 / Writes several fields at once: shows them, then saves. */
+  const applyPatch = (patch: EditorPatch) => {
+    if (patch.title) {
+      setTitleDraft(patch.title);
+      setMeta((m) => (m ? { ...m, title: patch.title ?? null } : m));
     }
-    if (spPatch.keywords && spPatch.keywords.items.length > 0) {
-      setKeywords((cur) => {
-        const next = [...cur];
-        for (const k of spPatch.keywords!.items) {
-          if (!next.includes(k)) next.push(k);
-        }
-        return next;
-      });
-    }
-    void applyOne(spPatch);
+    const added = patch.keywords?.items ?? [];
+    if (added.length > 0) setKeywords((cur) => [...new Set([...cur, ...added])]);
+    void applyOne(patch);
   };
 
   const inputCls =
@@ -1012,16 +701,7 @@ function InlineMetaEditor({
           )}
         </button>
         <div className="flex items-center gap-1">
-          {spPatch && (
-            <button
-              type="button"
-              onClick={applySpInline}
-              title={t("info.fillFromSp")}
-              className="rounded p-1 text-warning hover:bg-surface transition-colors"
-            >
-              <Sparkles size={ICON.xs} />
-            </button>
-          )}
+          <FillFromRecordButton sp={sp} onApply={applyPatch} />
           {onOpenExifEditor && (
             <button
               type="button"
@@ -1157,7 +837,6 @@ function InlineMetaEditor({
                   } else if (e.key === "Escape") {
                     e.preventDefault();
                     setTagInput("");
-                    setSpHits([]);
                     setEditing(null);
                   }
                 }}
@@ -1179,26 +858,7 @@ function InlineMetaEditor({
                 </button>
               )}
             </div>
-            {spHits.length > 0 && (
-              <div className="max-h-36 overflow-y-auto rounded border border-border-color bg-bg-primary divide-y divide-border-color">
-                {spHits.map((s) => {
-                  const zh = preferTw ? (s.zhTw ?? s.zh) : (s.zh ?? s.zhTw);
-                  return (
-                    <button
-                      key={s.classId}
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => pickSpecies(s)}
-                      className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs hover:bg-surface"
-                    >
-                      <Bird size={ICON.xs} className="shrink-0 text-success" />
-                      <span className="truncate font-medium text-text-primary">{zh || s.en}</span>
-                      {zh && <span className="truncate text-text-tertiary">{s.en}</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            <KeywordSuggestions query={tagInput} onPick={pickSuggestion} />
           </dd>
         ) : (
           <dd

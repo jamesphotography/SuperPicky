@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bird, Bookmark, BookmarkCheck, BookmarkMinus, CheckSquare, ChevronRight, Columns2, Copy, FolderInput, FolderOpen, ImageDown, ImagePlus, Layers, PanelsLeftRight, Pencil, RotateCcw, RotateCw, Send, Tag, Trash2, XCircle } from "lucide-react";
+import { Bookmark, BookmarkCheck, BookmarkMinus, CheckSquare, ChevronRight, Columns2, Copy, FolderInput, FolderOpen, ImageDown, ImagePlus, Layers, Pencil, RotateCcw, RotateCw, Send, Tag, Trash2, XCircle } from "lucide-react";
 import clsx from "clsx";
+import { CullingPhotoMenu } from "@culling";
 import { existingDirs, reveal, type Editor } from "./api";
 import { ContextMenu, Kbd, ICON } from "./ui";
 
@@ -408,43 +409,13 @@ export function SendContextMenu({
           <Kbd>F2</Kbd>
         </button>
       )}
-      {onStitch && (
-        <button
-          type="button"
-          onClick={() => {
-            onClose();
-            onStitch();
-          }}
-          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
-        >
-          <PanelsLeftRight size={ICON.sm} className="text-text-secondary" />
-          <span>{t("pano.menuItem")}</span>
-        </button>
-      )}
-      {onIdentify && (
-        <button
-          type="button"
-          disabled={identifyDisabled}
-          title={identifyDisabled ? identifyTooltip : undefined}
-          onClick={() => {
-            if (identifyDisabled) return;
-            onClose();
-            onIdentify();
-          }}
-          className={clsx(
-            "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm",
-            identifyDisabled
-              ? "cursor-not-allowed text-text-tertiary opacity-50"
-              : "text-text-primary hover:bg-bg-tertiary",
-          )}
-        >
-          <span className="flex items-center gap-2">
-            <Bird size={ICON.sm} className={identifyDisabled ? "text-text-tertiary" : "text-text-secondary"} />
-            <span>{t("menu.birdid")}</span>
-          </span>
-          <Kbd>{`${MOD}⇧I`}</Kbd>
-        </button>
-      )}
+      <CullingPhotoMenu
+        onStitch={onStitch}
+        onIdentify={onIdentify}
+        identifyDisabled={identifyDisabled}
+        identifyTooltip={identifyTooltip}
+        onClose={onClose}
+      />
       {onRotate && (
         <>
           <div className="my-1 h-px bg-border-color" />

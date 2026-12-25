@@ -3,25 +3,22 @@ import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "./api";
 import clsx from "clsx";
 import {
-  BarChart3,
-  Bird,
   BookOpen,
   Columns2,
   Compass,
   ExternalLink,
   HardDriveDownload,
   Keyboard,
-  Layers,
   RefreshCw,
-  ScanSearch,
   Sparkles,
   Tags,
   Zap,
+  type LucideIcon,
 } from "lucide-react";
+import { useCullingHelp } from "@culling";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
-import { panoramaOn, videoCopyKeys } from "./advancedFeatures";
+import { videoCopyKeys } from "./advancedFeatures";
 import { IS_MAC } from "./platform";
-import { useSettings } from "./settings";
 import { Button, ICON, Kbd } from "./ui";
 
 export type HelpTab = "quickstart" | "features" | "shortcuts";
@@ -37,6 +34,21 @@ export interface HelpDialogProps {
   onOpenStats?: () => void;
   onOpenIngest: () => void;
   onOpenSettings: () => void;
+}
+
+/** 功能地图里的一张卡片；没有 `onAction` 的只作介绍 / A card of the feature map; without `onAction` it only explains. */
+export interface HelpFeature {
+  icon: LucideIcon;
+  title: string;
+  desc: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}
+
+/** 快捷键表里的一行 / One row of the shortcut tables. */
+export interface HelpShortcut {
+  keys: string[];
+  label: string;
 }
 
 const WEBSITE_URL = "https://superpicky.app";
@@ -85,8 +97,8 @@ export function HelpDialog({
     { id: "shortcuts", label: t("help.tabShortcuts"), icon: Keyboard },
   ];
 
-  const panoOn = IS_MAC && panoramaOn(useSettings());
-  const features = [
+  const culling = useCullingHelp({ onClose, onSwitchToCull, onOpenBirdId, onOpenStats });
+  const features: HelpFeature[] = [
     {
       icon: Zap,
       title: t("help.featBrowseTitle"),
@@ -97,42 +109,7 @@ export function HelpDialog({
         onSwitchToBrowse();
       },
     },
-    {
-      icon: Bird,
-      title: t("help.featCullTitle"),
-      desc: t("help.featCullDesc"),
-      actionLabel: t("help.tryNow"),
-      onAction: () => {
-        onClose();
-        onSwitchToCull();
-      },
-    },
-    {
-      icon: ScanSearch,
-      title: t("help.featBirdIdTitle"),
-      desc: t("help.featBirdIdDesc"),
-      actionLabel: onOpenBirdId ? t("help.openAction") : undefined,
-      onAction: onOpenBirdId
-        ? () => {
-            onClose();
-            onOpenBirdId();
-          }
-        : undefined,
-    },
-    ...(onOpenStats
-      ? [
-          {
-            icon: BarChart3,
-            title: t("help.featStatsTitle"),
-            desc: t("help.featStatsDesc"),
-            actionLabel: t("help.openAction"),
-            onAction: () => {
-              onClose();
-              onOpenStats();
-            },
-          },
-        ]
-      : []),
+    ...culling.features,
     {
       icon: HardDriveDownload,
       title: t("help.featIngestTitle"),
@@ -148,9 +125,7 @@ export function HelpDialog({
       title: t("help.featCompareTitle"),
       desc: t("help.featCompareDesc"),
     },
-    ...(panoOn
-      ? [{ icon: Layers, title: t("help.featPanoTitle"), desc: t("help.featPanoDesc") }]
-      : []),
+    ...culling.moreFeatures,
     {
       icon: Tags,
       title: t("help.featMetaTitle"),
@@ -165,7 +140,7 @@ export function HelpDialog({
         { keys: ["G"], label: t("help.scGrid") },
         { keys: ["E", "Enter"], label: t("help.scLoupe") },
         { keys: ["C"], label: t("help.scCompare") },
-        { keys: ["Z"], label: t("help.scBirdCrop") },
+        ...culling.viewKeys,
         { keys: ["Tab"], label: t("help.scPanels") },
         { keys: [`${shift}Tab`], label: t("help.scFocus") },
         { keys: ["F"], label: t("keys.fullscreen") },
@@ -208,9 +183,7 @@ export function HelpDialog({
         { keys: [`${mod}${shift}E`], label: t("keys.quickExport") },
         { keys: [`${mod}E`, `${mod}${alt}E`], label: t("help.scSendTo") },
         { keys: [`${mod}${shift}R`, "F2"], label: t("help.scBatchRename") },
-        { keys: [`${mod}${shift}I`], label: t("help.scBirdId") },
-        { keys: [`${mod}${shift}F`], label: t("help.scLookup") },
-        ...(panoOn ? [{ keys: [`${mod}${shift}P`], label: t("help.scPano") }] : []),
+        ...culling.toolKeys,
         { keys: [`${mod}/`, "?"], label: t("help.scHelp") },
       ],
     },
@@ -268,25 +241,7 @@ export function HelpDialog({
                   </ol>
                 </div>
 
-                {/* Track B: Smart Bird Culling */}
-                <div className="flex flex-col gap-3 rounded-lg border border-border-color bg-bg-primary/60 p-4">
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-7 w-7 items-center justify-center rounded-md bg-surface text-text-primary">
-                      <Bird size={ICON.sm} />
-                    </span>
-                    <div className="flex flex-col">
-                      <span className="text-sm font-semibold text-text-primary">
-                        {t("help.trackCullTitle")}
-                      </span>
-                      <span className="text-2xs text-text-tertiary">{t("help.trackCullSub")}</span>
-                    </div>
-                  </div>
-                  <ol className="m-0 flex list-decimal flex-col gap-2 pl-4 text-xs leading-relaxed text-text-secondary">
-                    <li>{t("help.trackCullStep1")}</li>
-                    <li>{t("help.trackCullStep2")}</li>
-                    <li>{t("help.trackCullStep3")}</li>
-                  </ol>
-                </div>
+                {culling.track}
               </div>
 
               <div className="rounded-lg border border-border-color bg-bg-primary/50 p-3.5 text-xs leading-relaxed text-text-secondary">

@@ -1,17 +1,16 @@
 import { errorText } from "./errorText";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bird, Check, FileSearch, MapPin, Search, ShieldAlert, Sparkles, Tag, Trash2 } from "lucide-react";
+import { Check, FileSearch, MapPin, ShieldAlert, Tag, Trash2 } from "lucide-react";
 import clsx from "clsx";
+import { useCullingMetadata } from "@culling";
 import {
   metaApplyXmp,
   metaReadBatch,
-  searchSpeciesRef,
   type BatchMetaSummary,
   type EditorPatch,
   type MetaApplyResult,
   type PlacePatch,
-  type SpeciesRefInfo,
   type SuperPickyRecord,
 } from "./api";
 import { useCustomTags } from "./customTags";
@@ -29,17 +28,11 @@ import {
 import { useEscape } from "./metadata/shared";
 import { Button, ICON } from "./ui";
 import {
-  DEFAULT_SP_SYNC_OPTIONS,
-  buildSuperPickyPatch,
   buildSuperPickyPerItemPatches,
-  countSyncableSuperPicky,
   formatKeywordsInput,
   isPatchEmpty,
   parseKeywordsInput,
-  speciesToKeywords,
-  speciesToTitle,
   type KeywordEditMode,
-  type SuperPickySyncOptions,
 } from "./exifEditor";
 
 export interface ExifEditorDialogProps {
@@ -89,8 +82,7 @@ export function ExifEditorDialog({
   onClose,
   onApplied,
 }: ExifEditorDialogProps) {
-  const { t, i18n } = useTranslation();
-  const preferTw = i18n.language === "zh-TW";
+  const { t } = useTranslation();
   const presets = useMetaPresets();
   const savedPlaces = usePlaces();
 
@@ -115,21 +107,6 @@ export function ExifEditorDialog({
   const [presetId, setPresetId] = useState("");
   const [overwritePreset, setOverwritePreset] = useState(false);
   const [managePresetsOpen, setManagePresetsOpen] = useState(false);
-
-  // Offline bird species search
-  const [spQuery, setSpQuery] = useState("");
-  const [spHits, setSpHits] = useState<SpeciesRefInfo[]>([]);
-  const [spSearching, setSpSearching] = useState(false);
-  const [spFillTitle, setSpFillTitle] = useState(true);
-  const spSeq = useRef(0);
-
-  // SuperPicky one-click sync
-  const syncableSpCount = useMemo(
-    () => countSyncableSuperPicky(indices, spRecords),
-    [indices, spRecords],
-  );
-  const [spSyncEnabled, setSpSyncEnabled] = useState(false);
-  const [spOpts, setSpOpts] = useState<SuperPickySyncOptions>(DEFAULT_SP_SYNC_OPTIONS);
 
   // Place / GPS
   const [placeMode, setPlaceMode] = useState<PlaceMode>("keep");
@@ -172,36 +149,7 @@ export function ExifEditorDialog({
     };
   }, [generation, indices]);
 
-  // Debounced offline bird species search
-  useEffect(() => {
-    const q = spQuery.trim();
-    if (!q) {
-      setSpHits([]);
-      setSpSearching(false);
-      return;
-    }
-    const seq = ++spSeq.current;
-    setSpSearching(true);
-    const timer = window.setTimeout(() => {
-      searchSpeciesRef(q)
-        .then((rows) => {
-          if (seq === spSeq.current) {
-            setSpHits(rows.slice(0, 12));
-            setSpSearching(false);
-          }
-        })
-        .catch(() => {
-          if (seq === spSeq.current) {
-            setSpHits([]);
-            setSpSearching(false);
-          }
-        });
-    }, 160);
-    return () => window.clearTimeout(timer);
-  }, [spQuery]);
-
-  const handlePickSpecies = (sp: SpeciesRefInfo) => {
-    const kws = speciesToKeywords(sp, preferTw);
+  const handlePickSpecies = ({ title: name, keywords: kws }: { title: string | null; keywords: string[] }) => {
     const cur = parseKeywordsInput(kwInput);
     const merged = [...cur];
     for (const k of kws) {
@@ -210,12 +158,10 @@ export function ExifEditorDialog({
     if (kwMode === "remove") setKwMode("append");
     setKwInput(formatKeywordsInput(merged));
     setKwDirty(true);
-    if (spFillTitle) {
-      setTitle(speciesToTitle(sp, preferTw));
+    if (name !== null) {
+      setTitle(name);
       setTitleDirty(true);
     }
-    setSpQuery("");
-    setSpHits([]);
   };
 
   const handleClickExistingKeyword = (kw: string) => {
@@ -286,30 +232,16 @@ export function ExifEditorDialog({
     overwriteGps,
   ]);
 
-  const spPreviewRows = useMemo(() => {
-    if (!spSyncEnabled || !spRecords) return [];
-    const rows: { name: string; title?: string | null; keywords: string[] }[] = [];
-    for (let i = 0; i < indices.length && rows.length < 3; i++) {
-      const idx = indices[i];
-      const patch = buildSuperPickyPatch(spRecords[idx], spOpts);
-      if (patch) {
-        rows.push({
-          name: entryNames[i] ?? `#${idx + 1}`,
-          title: patch.title,
-          keywords: patch.keywords?.items ?? [],
-        });
-      }
-    }
-    return rows;
-  }, [spSyncEnabled, spRecords, indices, entryNames, spOpts]);
+  const culling = useCullingMetadata({ indices, entryNames, spRecords, onPickSpecies: handlePickSpecies });
+  const { syncOptions } = culling;
 
   const canApply = useMemo(() => {
     if (loading || applying) return false;
     if (summary && summary.editable === 0) return false;
     if (placeMode === "set" && !hasCoords(placeDraft)) return false;
-    if (spSyncEnabled && syncableSpCount > 0) return true;
+    if (syncOptions) return true;
     return !isPatchEmpty(basePatch);
-  }, [loading, applying, summary, placeMode, placeDraft, spSyncEnabled, syncableSpCount, basePatch]);
+  }, [loading, applying, summary, placeMode, placeDraft, syncOptions, basePatch]);
 
   const handleApply = async () => {
     if (!canApply) return;
@@ -318,11 +250,11 @@ export function ExifEditorDialog({
     try {
       beforeApply();
       let res: MetaApplyResult;
-      if (spSyncEnabled && syncableSpCount > 0) {
+      if (syncOptions) {
         const perItem = buildSuperPickyPerItemPatches(
           indices,
           spRecords,
-          spOpts,
+          syncOptions,
           isPatchEmpty(basePatch) ? null : basePatch,
         );
         res = await metaApplyXmp({ generation, perItem });
@@ -572,201 +504,10 @@ export function ExifEditorDialog({
                     </div>
                   </div>
 
-                  {/* Section 2: Offline Bird Species Quick Tagger */}
-                  <div className="rounded-xl border border-border-color bg-bg-primary/60 p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-sm font-semibold text-text-primary">
-                        <Bird size={ICON.md} className="text-success" />
-                        <span>{t("exifEditor.speciesSearchTitle")}</span>
-                      </div>
-                      <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={spFillTitle}
-                          onChange={(e) => setSpFillTitle(e.target.checked)}
-                        />
-                        {t("exifEditor.speciesAlsoFillTitle")}
-                      </label>
-                    </div>
-                    <div className="relative">
-                      <Search
-                        size={ICON.sm}
-                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary"
-                      />
-                      <input
-                        type="text"
-                        value={spQuery}
-                        onChange={(e) => setSpQuery(e.target.value)}
-                        placeholder={t("exifEditor.speciesSearchPlaceholder")}
-                        className={clsx(FIELD_CLS, "pl-9")}
-                      />
-                    </div>
-                    {spSearching && (
-                      <div className="text-xs text-text-tertiary">{t("exifEditor.searching")}</div>
-                    )}
-                    {spHits.length > 0 && (
-                      <div className="max-h-48 overflow-y-auto rounded-lg border border-border-color bg-bg-secondary divide-y divide-border-color">
-                        {spHits.map((sp) => {
-                          const zh = preferTw ? (sp.zhTw ?? sp.zh) : (sp.zh ?? sp.zhTw);
-                          return (
-                            <button
-                              key={sp.classId}
-                              type="button"
-                              onClick={() => handlePickSpecies(sp)}
-                              className="flex w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-sm hover:bg-surface transition-colors"
-                            >
-                              <div className="min-w-0 truncate">
-                                <span className="font-medium text-text-primary">
-                                  {zh || sp.en}
-                                </span>
-                                {zh && (
-                                  <span className="ml-2 text-text-secondary">{sp.en}</span>
-                                )}
-                              </div>
-                              {sp.sci && (
-                                <span className="shrink-0 text-xs italic text-text-tertiary">
-                                  {sp.sci}
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
+                  {/* Section 2: Species (culling edition) */}
+                  {culling.section}
 
-                  {/* Section 3: SuperPicky One-Click Sync */}
-                  {syncableSpCount > 0 && (
-                    <div className="rounded-xl border border-border-color bg-bg-primary/60 p-4 space-y-3">
-                      <label className="flex items-center justify-between gap-3 cursor-pointer select-none">
-                        <span className="flex items-center gap-2 text-sm font-semibold text-text-primary">
-                          <Sparkles size={ICON.md} className="text-warning" />
-                          {t("exifEditor.spSyncTitle", { count: syncableSpCount })}
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={spSyncEnabled}
-                          onChange={(e) => setSpSyncEnabled(e.target.checked)}
-                        />
-                      </label>
-                      {spSyncEnabled && (
-                        <div className="space-y-3 border-t border-border-color pt-3">
-                          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-text-secondary">
-                            <label className="flex items-center gap-2 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={spOpts.writeTitle}
-                                onChange={(e) =>
-                                  setSpOpts((o) => ({ ...o, writeTitle: e.target.checked }))
-                                }
-                              />
-                              {t("exifEditor.spWriteTitle")}
-                            </label>
-                            {spOpts.writeTitle && (
-                              <select
-                                value={spOpts.titleFormat}
-                                onChange={(e) =>
-                                  setSpOpts((o) => ({
-                                    ...o,
-                                    titleFormat: e.target.value as SuperPickySyncOptions["titleFormat"],
-                                  }))
-                                }
-                                className="rounded-md border border-border-color bg-bg-secondary px-2.5 py-1 text-sm text-text-primary"
-                              >
-                                <option value="cnEn">{t("exifEditor.spFormatCnEn")}</option>
-                                <option value="cnOnly">{t("exifEditor.spFormatCnOnly")}</option>
-                                <option value="enOnly">{t("exifEditor.spFormatEnOnly")}</option>
-                              </select>
-                            )}
-                            <label className="flex items-center gap-2 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={spOpts.writeCaptionToDescription}
-                                onChange={(e) =>
-                                  setSpOpts((o) => ({
-                                    ...o,
-                                    writeCaptionToDescription: e.target.checked,
-                                  }))
-                                }
-                              />
-                              {t("exifEditor.spWriteCaption")}
-                            </label>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-text-secondary">
-                            <label className="flex items-center gap-2 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={spOpts.includeCnKeyword}
-                                onChange={(e) =>
-                                  setSpOpts((o) => ({ ...o, includeCnKeyword: e.target.checked }))
-                                }
-                              />
-                              {t("exifEditor.spKwCn")}
-                            </label>
-                            <label className="flex items-center gap-2 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={spOpts.includeEnKeyword}
-                                onChange={(e) =>
-                                  setSpOpts((o) => ({ ...o, includeEnKeyword: e.target.checked }))
-                                }
-                              />
-                              {t("exifEditor.spKwEn")}
-                            </label>
-                            <label className="flex items-center gap-2 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={spOpts.includeFlightKeyword}
-                                onChange={(e) =>
-                                  setSpOpts((o) => ({
-                                    ...o,
-                                    includeFlightKeyword: e.target.checked,
-                                  }))
-                                }
-                              />
-                              {t("exifEditor.spKwFlight")}
-                            </label>
-                            <label className="flex items-center gap-2 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={spOpts.includePickedKeyword}
-                                onChange={(e) =>
-                                  setSpOpts((o) => ({
-                                    ...o,
-                                    includePickedKeyword: e.target.checked,
-                                  }))
-                                }
-                              />
-                              {t("exifEditor.spKwPicked")}
-                            </label>
-                          </div>
-                          {spPreviewRows.length > 0 && (
-                            <div className="rounded-lg bg-bg-secondary p-3 space-y-1.5 text-xs">
-                              <div className="font-medium text-text-tertiary">
-                                {t("exifEditor.spPreviewHeading")}
-                              </div>
-                              {spPreviewRows.map((r) => (
-                                <div
-                                  key={r.name}
-                                  className="flex items-baseline justify-between gap-3 text-text-secondary"
-                                >
-                                  <span className="truncate font-mono text-text-tertiary">
-                                    {r.name}
-                                  </span>
-                                  <span className="truncate text-text-primary">
-                                    {r.title ? `${r.title} · ` : ""}
-                                    {r.keywords.join(", ")}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Section 4: Author / Copyright Preset */}
+                  {/* Section 3: Author / Copyright Preset */}
                   <div className="rounded-xl border border-border-color bg-bg-primary/60 p-4 space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-semibold text-text-primary">

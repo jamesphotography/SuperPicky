@@ -1,17 +1,14 @@
 import { openThirdPartyNotices } from "./api";
-import { errorText } from "./errorText";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getVersion } from "@tauri-apps/api/app";
 import { NO_TAPS, UNLOCK_TAPS, nextUnlockTap } from "./advancedFeatures";
 import { getSettings, updateSettings } from "./settings";
 import { Code2, ExternalLink, Globe, Heart, RefreshCw, Scale, Users } from "lucide-react";
-import { openExternalUrl, superpickyTelemetry } from "./api";
+import { cullingAcknowledgments, CullingAboutSections } from "@culling";
+import { openExternalUrl } from "./api";
 import appIcon from "./assets/app-icon.png";
-import { EngineDoctorPanel } from "./EngineDoctorPanel";
-import { engineConfigJobs } from "./engineConfigSaver";
-import { getSuperPickyConfig } from "./superpickyRunner";
-import { Button, ICON, Switch } from "./ui";
+import { Button, ICON } from "./ui";
 
 interface Contributor {
   name: string;
@@ -59,19 +56,6 @@ const CONTRIBUTORS: readonly Contributor[] = [
   { name: "lincleejun", handle: "@lincleejun", url: "https://github.com/lincleejun" },
 ];
 
-const ACKNOWLEDGMENTS: readonly { name: string; descKey: string; url: string }[] = [
-  {
-    name: "BirdTrace FastViT-MA36 (Warden)",
-    descKey: "about.ackBirdTrace",
-    url: "https://huggingface.co/warden123/BirdTrace-FastViT-MA36-10K",
-  },
-  {
-    name: "AviList v2025",
-    descKey: "about.ackAviList",
-    url: "https://doi.org/10.2173/avilist.v2025",
-  },
-];
-
 const WEBSITE_URL = "https://superpicky.app";
 const REPO_URL = "https://github.com/jamesphotography/SuperPicky";
 const SPONSORS_URL = "https://superpicky.app/sponsors.html";
@@ -105,25 +89,6 @@ export function AboutSettingsPage({ onCheckUpdates }: { onCheckUpdates?: () => v
       .then(setVersion)
       .catch(() => setVersion(null));
   }, []);
-
-  // null: still reading, or the engine has no statistics (then the switch is not shown).
-  const [telemetry, setTelemetry] = useState<boolean | null>(null);
-  const [telemetryError, setTelemetryError] = useState<string | null>(null);
-  useEffect(() => {
-    void superpickyTelemetry("status", getSuperPickyConfig())
-      .then(setTelemetry)
-      .catch(() => setTelemetry(null));
-  }, []);
-  const switchTelemetry = (on: boolean) => {
-    setTelemetry(on);
-    setTelemetryError(null);
-    void engineConfigJobs(() => superpickyTelemetry(on ? "on" : "off", getSuperPickyConfig()))
-      .then(setTelemetry)
-      .catch((e) => {
-        setTelemetry(!on);
-        setTelemetryError(errorText(e));
-      });
-  };
 
   return (
     <div className="flex flex-col gap-5 pb-2">
@@ -261,7 +226,7 @@ export function AboutSettingsPage({ onCheckUpdates }: { onCheckUpdates?: () => v
           {t("about.creditsTitle")}
         </span>
         <div className="flex flex-col gap-1.5 rounded-lg border border-border-color bg-bg-primary/40 p-3">
-          {ACKNOWLEDGMENTS.map((ack) => (
+          {cullingAcknowledgments.map((ack) => (
             <button
               key={ack.name}
               type="button"
@@ -281,22 +246,7 @@ export function AboutSettingsPage({ onCheckUpdates }: { onCheckUpdates?: () => v
         </div>
       </section>
 
-      {/* 4. Anonymous usage statistics */}
-      {telemetry !== null && (
-        <section className="flex flex-col gap-1.5">
-          <Switch checked={telemetry} onChange={switchTelemetry} label={t("about.telemetryLabel")} />
-          <p className="m-0 text-xs leading-relaxed text-text-tertiary">{t("about.telemetryDesc")}</p>
-          {telemetryError && <p className="m-0 text-xs text-danger">{telemetryError}</p>}
-        </section>
-      )}
-
-      {/* 5. Engine Health Diagnostics */}
-      <section className="flex flex-col gap-2">
-        <span className="text-xs font-semibold uppercase tracking-wide text-text-tertiary">
-          {t("settingsWindow.engineHealth")}
-        </span>
-        <EngineDoctorPanel />
-      </section>
+      <CullingAboutSections />
     </div>
   );
 }

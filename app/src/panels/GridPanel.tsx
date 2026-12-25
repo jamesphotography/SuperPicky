@@ -1,10 +1,6 @@
 import { useTranslation } from "react-i18next";
 import {
-  Bird,
   CheckCircle2,
-  Crop,
-  Crown,
-  Feather,
   Film,
   Flag as FlagIcon,
   FolderTree,
@@ -15,33 +11,28 @@ import {
   Minus,
   RotateCcw,
   SlidersHorizontal,
-  Sparkles,
   X,
 } from "lucide-react";
 import clsx from "clsx";
+import {
+  BirdCropButton,
+  CullingFilters,
+  CullingMoreFilters,
+  CullingSortSelect,
+  RunCullingButton,
+} from "@culling";
 import { BurstStackButton, type BurstStackControlProps } from "../BurstStackPopover";
 import type { StackedTile } from "../burstStack";
 import { Grid, type PickMods } from "../Grid";
 import type { AestheticsFolder, Opened, SuperPickyFolder } from "../api";
-import {
-  isAeFiltering,
-  isSpFiltering,
-  hasBirdCrops,
-  NO_AE_FILTER,
-  NO_SP_FILTER,
-  type AestheticsFilter,
-  type AeSort,
-  type SpBirdFilter,
-  type SpFilter,
-  type SpFocusFilter,
-  type SpSort,
-} from "../culling/filter";
+import type { AestheticsFilter, SpFilter } from "../culling/filter";
 import { toggleFolderCompleted, useCompletedFolders } from "../completedFolders";
 import { LABELS, type Label } from "../marks";
 import type { MediaFilter } from "../mediaFilter";
-import { updateSettings, useSettings } from "../settings";
+import { useSettings } from "../settings";
 import type { SortOrder } from "../sortOrder";
 import { Popover, Slider, ICON } from "../ui";
+import { GridActionButton } from "./GridActionButton";
 
 export type FlagFilter = "all" | "pick" | "unflagged" | "reject";
 export interface Filter {
@@ -160,45 +151,6 @@ export function GridPanel(p: GridPanelProps) {
     </button>
   );
 
-  const actionBtn = ({
-    icon,
-    label,
-    title,
-    active,
-    activeCls,
-    badge,
-    onClick,
-  }: {
-    icon: React.ReactNode;
-    label: string;
-    title: string;
-    active?: boolean;
-    activeCls?: string;
-    badge?: string;
-    onClick: () => void;
-  }) => (
-    <button
-      type="button"
-      title={title}
-      aria-label={title}
-      aria-pressed={active}
-      onClick={onClick}
-      className={clsx(
-        "flex shrink-0 items-center justify-center rounded-md transition-colors",
-        showToolbarLabels ? "flex-col gap-0.5 px-1.5 py-0.5" : "h-7 min-w-7 gap-1 px-1.5",
-        active
-          ? (activeCls ?? "bg-card-active text-text-primary")
-          : "text-text-secondary hover:bg-surface hover:text-text-primary",
-      )}
-    >
-      <span className="flex items-center gap-1">
-        {icon}
-        {badge && <span className="tabular text-2xs font-medium leading-none">{badge}</span>}
-      </span>
-      {showToolbarLabels && <span className="text-2xs leading-none">{label}</span>}
-    </button>
-  );
-
   const mediaIcons: Record<MediaFilter, React.ReactNode> = {
     all: <LayoutGrid size={ICON.sm} />,
     photos: <Image size={ICON.sm} />,
@@ -211,10 +163,6 @@ export function GridPanel(p: GridPanelProps) {
     (p.sp && p.spFilter
       ? (p.spFilter.focus !== "all" ? 1 : 0) + (p.spFilter.bird !== "all" ? 1 : 0)
       : 0);
-  const unifiedSortValue =
-    p.sp && p.spFilter && p.spFilter.sort !== "name"
-      ? `sp:${p.spFilter.sort}`
-      : `base:${p.sortOrder}`;
 
   return (
     <div className="flex h-full flex-col">
@@ -229,72 +177,55 @@ export function GridPanel(p: GridPanelProps) {
 
         <div className="flex items-center gap-0.5">
           {p.pendingBatches && p.pendingBatches > 0 && p.onOpenBatches
-            ? actionBtn({
-                icon: <Inbox size={ICON.sm} className="text-select" />,
-                label: t("batches.pendingHint", { count: p.pendingBatches }),
-                title: t("batches.pendingHint", { count: p.pendingBatches }),
-                active: true,
-                activeCls: "bg-select/20 text-text-primary hover:bg-select/30",
-                badge: String(p.pendingBatches),
-                onClick: p.onOpenBatches,
-              })
+            ? <GridActionButton
+                icon={<Inbox size={ICON.sm} className="text-select" />}
+                label={t("batches.pendingHint", { count: p.pendingBatches })}
+                title={t("batches.pendingHint", { count: p.pendingBatches })}
+                active
+                activeCls="bg-select/20 text-text-primary hover:bg-select/30"
+                badge={String(p.pendingBatches)}
+                onClick={p.onOpenBatches}
+              />
             : null}
-          {!isCollection &&
-            actionBtn({
-              icon: <FolderTree size={ICON.sm} />,
-              label: t("toolbar.subfolders"),
-              title: t("toolbar.subfolders"),
-              active: p.recursive,
-              activeCls: "bg-select/20 text-select hover:bg-select/30",
-              onClick: () => p.onRecursive(!p.recursive),
-            })}
-          {!isCollection &&
-            actionBtn({
-              icon: <CheckCircle2 size={ICON.sm} className={isCompleted ? "text-success" : undefined} />,
-              label: isCompleted ? t("folders.doneBadge") : t("folders.markDoneShort"),
-              title: isCompleted ? t("folders.unmarkDone") : t("folders.markDone"),
-              active: isCompleted,
-              activeCls: "bg-success/20 text-success hover:bg-success/30",
-              onClick: () => toggleFolderCompleted(folder.root),
-            })}
-          {p.onToggleMetaFilter &&
-            actionBtn({
-              icon: (
+          {!isCollection && (
+            <GridActionButton
+              icon={<FolderTree size={ICON.sm} />}
+              label={t("toolbar.subfolders")}
+              title={t("toolbar.subfolders")}
+              active={p.recursive}
+              activeCls="bg-select/20 text-select hover:bg-select/30"
+              onClick={() => p.onRecursive(!p.recursive)}
+            />
+          )}
+          {!isCollection && (
+            <GridActionButton
+              icon={<CheckCircle2 size={ICON.sm} className={isCompleted ? "text-success" : undefined} />}
+              label={isCompleted ? t("folders.doneBadge") : t("folders.markDoneShort")}
+              title={isCompleted ? t("folders.unmarkDone") : t("folders.markDone")}
+              active={isCompleted}
+              activeCls="bg-success/20 text-success hover:bg-success/30"
+              onClick={() => toggleFolderCompleted(folder.root)}
+            />
+          )}
+          {p.onToggleMetaFilter && (
+            <GridActionButton
+              icon={
                 <Search
                   size={ICON.sm}
                   className={p.metaFilterOpen || p.metaFilterActive ? "text-select" : undefined}
                 />
-              ),
-              label: t("keys.metaFilter"),
-              title: t("metaFilter.toolbarBtn"),
-              active: Boolean(p.metaFilterOpen || p.metaFilterActive),
-              activeCls: "bg-select/20 text-select hover:bg-select/30",
-              badge: p.metaFilterActive ? String(p.items.length) : undefined,
-              onClick: p.onToggleMetaFilter,
-            })}
-          {hasBirdCrops(p.sp) &&
-            actionBtn({
-              icon: <Crop size={ICON.sm} />,
-              label: t("grid.birdCropShort"),
-              title: t("grid.birdCrop"),
-              active: gridBirdCrop,
-              activeCls: "bg-select/20 text-select hover:bg-select/30",
-              onClick: () => updateSettings({ gridBirdCrop: !gridBirdCrop }),
-            })}
+              }
+              label={t("keys.metaFilter")}
+              title={t("metaFilter.toolbarBtn")}
+              active={Boolean(p.metaFilterOpen || p.metaFilterActive)}
+              activeCls="bg-select/20 text-select hover:bg-select/30"
+              badge={p.metaFilterActive ? String(p.items.length) : undefined}
+              onClick={p.onToggleMetaFilter}
+            />
+          )}
+          <BirdCropButton sp={p.sp} />
           {p.burstControl && <BurstStackButton {...p.burstControl} showLabel={showToolbarLabels} />}
-          {p.onRunSuperPicky &&
-            actionBtn({
-              icon: <Bird size={ICON.sm} className={p.spRunning ? "animate-pulse text-select" : "text-select"} />,
-              label: t("spRun.gridBtn"),
-              title:
-                p.spRunning && p.spProgressPct !== undefined
-                  ? `${t("spRun.gridBtn")} ${p.spProgressPct}%`
-                  : t("spRun.gridBtn"),
-              active: p.spRunning,
-              activeCls: "bg-select/25 text-white hover:bg-select/35",
-              badge: p.spRunning && p.spProgressPct !== undefined ? `${p.spProgressPct}%` : undefined,
-              onClick: p.onRunSuperPicky,
-            })}
+          <RunCullingButton onRun={p.onRunSuperPicky} running={p.spRunning} percent={p.spProgressPct} />
         </div>
 
         {/* Right: compact media (when videos exist), rating, flag, more filters popover + unified sort */}
@@ -392,50 +323,7 @@ export function GridPanel(p: GridPanelProps) {
               </div>
             </div>
             {p.sp && p.spFilter && p.onSpFilter && (
-              <>
-                <div className="space-y-1.5">
-                  <div className="text-2xs font-medium text-text-tertiary">{t("sp.focusLabel")}</div>
-                  <div className="flex rounded bg-bg-primary p-0.5">
-                    {(["all", "BEST", "GOOD", "BAD"] as SpFocusFilter[]).map((fk) => (
-                      <button
-                        key={fk}
-                        type="button"
-                        onClick={() => p.onSpFilter!({ ...p.spFilter!, focus: fk })}
-                        className={clsx(
-                          "h-6 flex-1 rounded-sm px-1.5 text-xs transition-colors",
-                          p.spFilter!.focus === fk ? "bg-card-active text-text-primary" : "text-text-tertiary hover:text-text-primary",
-                        )}
-                      >
-                        {fk === "all"
-                          ? t("sp.focusAll")
-                          : fk === "BEST"
-                            ? t("sp.focusBest")
-                            : fk === "GOOD"
-                              ? t("sp.focusGood")
-                              : t("sp.focusBad")}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="space-y-1.5">
-                  <div className="text-2xs font-medium text-text-tertiary">{t("sp.birdLabel")}</div>
-                  <div className="flex rounded bg-bg-primary p-0.5">
-                    {(["all", "bird", "nobird"] as SpBirdFilter[]).map((bk) => (
-                      <button
-                        key={bk}
-                        type="button"
-                        onClick={() => p.onSpFilter!({ ...p.spFilter!, bird: bk })}
-                        className={clsx(
-                          "h-6 flex-1 rounded-sm px-1.5 text-xs transition-colors",
-                          p.spFilter!.bird === bk ? "bg-card-active text-text-primary" : "text-text-tertiary hover:text-text-primary",
-                        )}
-                      >
-                        {bk === "all" ? t("sp.birdAll") : bk === "bird" ? t("sp.hasBird") : t("sp.noBird")}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </>
+              <CullingMoreFilters filter={p.spFilter} onFilter={p.onSpFilter} />
             )}
           </Popover>
           {isFiltering(filter) && (
@@ -451,29 +339,12 @@ export function GridPanel(p: GridPanelProps) {
             </button>
           )}
           {p.sp && p.spFilter && p.onSpFilter ? (
-            <select
-              value={unifiedSortValue}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v.startsWith("sp:")) {
-                  p.onSpFilter!({ ...p.spFilter!, sort: v.slice(3) as SpSort });
-                } else {
-                  p.onSpFilter!({ ...p.spFilter!, sort: "name" });
-                  p.onSortOrder(v.slice(5) as SortOrder);
-                }
-              }}
-              aria-label={t("sort.label")}
-              title={t("sort.label")}
-              className="h-6 rounded bg-bg-primary px-1.5 text-xs text-text-primary outline-none ring-1 ring-border-color focus:ring-accent"
-            >
-              <option value="sp:rating">{t("sp.sortRating")}</option>
-              <option value="sp:sharpness">{t("sp.sortSharpness")}</option>
-              <option value="sp:aesthetic">{t("sp.sortAesthetic")}</option>
-              <option value="sp:rarity">{t("sp.sortRarity")}</option>
-              <option value="sp:beauty">{t("sp.sortBeauty")}</option>
-              <option value="base:time">{t("sort.time")}</option>
-              <option value="base:name">{t("sort.name")}</option>
-            </select>
+            <CullingSortSelect
+              filter={p.spFilter}
+              onFilter={p.onSpFilter}
+              sortOrder={p.sortOrder}
+              onSortOrder={p.onSortOrder}
+            />
           ) : (
             <select
               value={p.sortOrder}
@@ -489,137 +360,15 @@ export function GridPanel(p: GridPanelProps) {
         </div>
       </div>
 
-      {p.sp && p.spFilter && p.onSpFilter && (
-        <div className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-border-color bg-bg-primary/40 px-3.5 py-1.5 text-xs text-text-secondary">
-          <span className="inline-flex items-center gap-1 font-semibold text-text-secondary" title={p.sp.dbPath}>
-            <Sparkles size={ICON.sm} />
-            {t("sp.sectionTitle")}
-            <span className="tabular font-normal text-text-tertiary">({p.sp.matched})</span>
-          </span>
-
-          {p.spSpecies && p.spSpecies.length > 0 && (
-            <select
-              value={p.spFilter.species ?? ""}
-              onChange={(e) => p.onSpFilter!({ ...p.spFilter!, species: e.target.value || null })}
-              className="h-6 max-w-[11.25rem] rounded bg-bg-secondary px-1.5 text-xs text-text-primary outline-none ring-1 ring-border-color focus:ring-accent"
-            >
-              <option value="">{t("sp.allSpecies")}</option>
-              {p.spSpecies.map(([name, cnt]) => (
-                <option key={name} value={name}>
-                  {name} ({cnt})
-                </option>
-              ))}
-            </select>
-          )}
-
-          <button
-            type="button"
-            aria-pressed={p.spFilter.pickedOnly}
-            onClick={() => p.onSpFilter!({ ...p.spFilter!, pickedOnly: !p.spFilter!.pickedOnly })}
-            className={clsx(
-              "inline-flex h-6 items-center gap-1 rounded px-2 transition-colors",
-              p.spFilter.pickedOnly ? "bg-warning/20 text-warning" : "bg-bg-secondary text-text-secondary hover:text-text-primary",
-            )}
-          >
-            <Crown size={ICON.xs} />
-            <span>{t("sp.picked")}</span>
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={p.spFilter.flying === "flying"}
-            onClick={() =>
-              p.onSpFilter!({
-                ...p.spFilter!,
-                flying: p.spFilter!.flying === "flying" ? "all" : "flying",
-              })
-            }
-            className={clsx(
-              "inline-flex h-6 items-center gap-1 rounded px-2 transition-colors",
-              p.spFilter.flying === "flying" ? "bg-info/20 text-info" : "bg-bg-secondary text-text-secondary hover:text-text-primary",
-            )}
-          >
-            <Feather size={ICON.xs} />
-            <span>{t("sp.flying")}</span>
-          </button>
-
-          {isSpFiltering(p.spFilter) && (
-            <button
-              type="button"
-              className="ml-auto text-text-secondary underline-offset-2 hover:underline"
-              onClick={() => p.onSpFilter!({ ...NO_SP_FILTER, sort: p.spFilter!.sort })}
-            >
-              {t("filter.clear")}
-            </button>
-          )}
-        </div>
-      )}
-
-      {p.aesthetics && p.aeFilter && p.onAeFilter && (
-        <div className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-border-color bg-bg-primary/40 px-3.5 py-1.5 text-xs text-text-secondary">
-          <span className="inline-flex items-center gap-1 font-semibold text-warning" title={p.aesthetics.dbPath}>
-            <Sparkles size={ICON.sm} />
-            Q-ReAlign
-            <span className="tabular font-normal text-text-tertiary">({p.aesthetics.matched})</span>
-          </span>
-
-          <div className="flex rounded bg-bg-secondary p-0.5">
-            {[
-              { key: "all", label: t("aesthetics.filterAll"), min: null, unscored: false },
-              { key: "65", label: t("aesthetics.filterGe65"), min: 65, unscored: false },
-              { key: "70", label: t("aesthetics.filterGe70"), min: 70, unscored: false },
-              { key: "75", label: t("aesthetics.filterGe75"), min: 75, unscored: false },
-              { key: "80", label: t("aesthetics.filterGe80"), min: 80, unscored: false },
-              { key: "unscored", label: t("aesthetics.filterUnscored"), min: null, unscored: true },
-            ].map((opt) => {
-              const active =
-                p.aeFilter!.unscoredOnly === opt.unscored &&
-                p.aeFilter!.minIaa === opt.min;
-              return (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() =>
-                    p.onAeFilter!({
-                      ...p.aeFilter!,
-                      minIaa: opt.min,
-                      unscoredOnly: opt.unscored,
-                    })
-                  }
-                  className={clsx(
-                    "h-5 rounded-sm px-1.5 text-xs transition-colors",
-                    active ? "bg-card-active text-text-primary" : "text-text-tertiary hover:text-text-primary",
-                  )}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="ml-auto flex items-center gap-2">
-            <select
-              value={p.aeFilter.sort}
-              onChange={(e) => p.onAeFilter!({ ...p.aeFilter!, sort: e.target.value as AeSort })}
-              aria-label={t("aesthetics.sortLabel")}
-              className="h-6 rounded bg-bg-secondary px-1.5 text-xs text-text-primary outline-none ring-1 ring-border-color focus:ring-accent"
-            >
-              <option value="none">{t("aesthetics.sortNone")}</option>
-              <option value="iaa">{t("aesthetics.sortIaa")}</option>
-              <option value="iqa">{t("aesthetics.sortIqa")}</option>
-            </select>
-            {isAeFiltering(p.aeFilter) && (
-              <button
-                type="button"
-                className="text-text-secondary underline-offset-2 hover:underline"
-                onClick={() => p.onAeFilter!({ ...NO_AE_FILTER, sort: p.aeFilter!.sort })}
-              >
-                {t("filter.clear")}
-              </button>
-            )}
-          </div>
-        </div>
-      )}
+      <CullingFilters
+        sp={p.sp}
+        spFilter={p.spFilter}
+        onSpFilter={p.onSpFilter}
+        spSpecies={p.spSpecies}
+        aesthetics={p.aesthetics}
+        aeFilter={p.aeFilter}
+        onAeFilter={p.onAeFilter}
+      />
 
       {p.metaFilterSlot}
 

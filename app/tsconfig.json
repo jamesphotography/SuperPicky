@@ -13,6 +13,7 @@
     "isolatedModules": true,
     "noEmit": true,
     "jsx": "react-jsx",
+    "paths": { "@culling": ["./src/culling/index.ts"] },
 
     /* Linting */
     "strict": true,
