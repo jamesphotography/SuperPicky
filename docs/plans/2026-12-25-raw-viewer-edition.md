@@ -343,6 +343,12 @@ pub fn requests_from_paths(paths: &[PathBuf], cwd: &Path) -> Option<OpenRequest>
 - [ ] **Step 4:** 运行全部 Python 测试 `python3 -m pytest`，预期通过。
 - [ ] **Step 5:** 本机打一个签名版 `.dmg`，启动冒烟，再运行 `check_viewer.py`；提交 `feat(viewer): 更新检查、许可声明与 dmg 安装包`。
 
+> **2026-12-25 改动（任务 12、13 以此为准）：** 纯净版与 SuperPicky 共用版本号、Release 和更新清单（见规格开头）。
+> 因此不建 `release-viewer.yml`，没有 `viewer-v*` tag，也不需要 `--latest=false`。`release-app.yml` 增加纯净版打包任务，
+> 成功时把两个目录传给 `release_tools.py prepare --mac-viewer-dir --win-viewer-dir`；打包失败或 `VIEWER_PUBLIC` 不是 `true`
+> 时照常发布 SuperPicky，不带纯净版。发布说明写进同一版本的 `docs/release-notes/<版本>.md`。
+> 官网清单把 `update_packages.json` 里的 `viewer_packages` 一并贴进 `latest`。
+
 ### Task 12: CI 与发布流程
 
 **Files:**

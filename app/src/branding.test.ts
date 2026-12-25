@@ -38,7 +38,6 @@ describe("SuperPicky branding", () => {
     "spSpecies.unsupported",
     "engineSettings.unsupported",
     "doctor.unsupported",
-    "about.siblingApp",
     "applePhotos.folderHint",
     "applePhotos.permBody",
     "lightroom.desc",

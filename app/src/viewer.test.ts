@@ -11,7 +11,7 @@ import hooks from "../packaging/windows/viewer-hooks.nsh?raw";
 import { tipKeys, videoCopyKeys } from "./advancedFeatures";
 import { BUILTIN_RENAME_PRESETS, DEFAULT_RENAME_OPTIONS, RENAME_TOKENS } from "./batchRename";
 import type { CullingHost, CullingState } from "./culling/types";
-import { APP_NAME, EDITION, HAS_APPLE_PHOTOS, HAS_CULLING, HAS_UPDATES, TOOLBAR, WEBSITE_URL } from "./edition";
+import { EDITION, HAS_APPLE_PHOTOS, HAS_CULLING, TOOLBAR } from "./edition";
 import { getSettings } from "./settings";
 import { WATERMARK_TOKENS } from "./export/watermarks";
 import { buildResources } from "./i18n/resources";
@@ -19,8 +19,10 @@ import { ALL_FILTER_DIMENSIONS } from "./metadataFilter";
 
 const LANGS = ["en", "zh-CN", "zh-TW"] as const;
 const BIRD_WORDS = /鸟|鳥|物种|物種|SuperPicky|Birdsville|eBird|YOLO|\bbirds?\b|species/i;
-/** 只有这两处要说出 SuperPicky：介绍它，以及请用户去那里改名 / The only two texts that name SuperPicky. */
-const MAY_NAME_SUPERPICKY = ["about.siblingApp", "batchRename.managedBySuperpicky"];
+/** 本软件自己的名字，检查时先去掉 / This app's own name, removed before checking. */
+const OWN_NAMES = { en: "SuperPicky Viewer", "zh-CN": "SuperPicky 纯净版", "zh-TW": "SuperPicky 純淨版" };
+/** 只有这一处要说出完整版：请用户去那里改名 / The only text that names the full edition. */
+const MAY_NAME_SUPERPICKY = ["batchRename.managedBySuperpicky"];
 
 function leaves(node: object, prefix = ""): [string, string][] {
   return Object.entries(node).flatMap(([k, v]) =>
@@ -32,11 +34,24 @@ describe("viewer edition", () => {
   it("is built without culling", () => {
     expect(EDITION).toBe("viewer");
     expect(HAS_CULLING).toBe(false);
-    expect(HAS_UPDATES).toBe(false);
     expect(HAS_APPLE_PHOTOS).toBe(false);
-    expect(WEBSITE_URL).toBeNull();
-    expect(APP_NAME).toBe(tauriConf.productName);
-    expect(tauriConf.app.windows[0].title).toBe(APP_NAME);
+  });
+
+  it("is an edition of SuperPicky: own name and identifier, same version", () => {
+    expect(tauriConf.productName).toBe(OWN_NAMES.en);
+    expect(tauriConf.app.windows[0].title).toBe(OWN_NAMES.en);
+    expect(tauriConf.identifier).toBe("com.jamesphotography.superpicky.viewer");
+    // 版本号只写在 tauri.conf.json 一处 / The version lives in tauri.conf.json only.
+    expect(tauriConf).not.toHaveProperty("version");
+    for (const lang of LANGS) {
+      const text = new Map(leaves(buildResources()[lang]));
+      expect([text.get("app.name"), text.get("app.brandTitle")]).toEqual([OWN_NAMES[lang], OWN_NAMES[lang]]);
+    }
+  });
+
+  it.each(LANGS)("the update texts in %s promise no models or light package", (lang) => {
+    const found = leaves(buildResources()[lang]).filter(([k, text]) => /^(update|help)\./.test(k) && /模型|轻量|輕量|lightweight|\bmodels?\b/i.test(text));
+    expect(found).toEqual([]);
   });
 
   it("the empty culling part changes nothing", () => {
@@ -69,13 +84,8 @@ describe("viewer edition", () => {
     expect(getSettings()).toMatchObject({ startupMode: "browse", showSplash: false, onboardingCompleted: true, gridBirdCrop: false });
   });
 
-  it("names its maker in About", () => {
-    const line = (lang: (typeof LANGS)[number]) => leaves(buildResources()[lang]).find(([k]) => k === "about.siblingApp")?.[1];
-    expect(LANGS.map(line)).toEqual(["From the maker of SuperPicky", "与 SuperPicky 同一作者", "與 SuperPicky 同一作者"]);
-  });
-
   it.each(LANGS)("no text in %s mentions birds", (lang) => {
-    const found = leaves(buildResources()[lang]).filter(([, text]) => BIRD_WORDS.test(text));
+    const found = leaves(buildResources()[lang]).filter(([, text]) => BIRD_WORDS.test(text.split(OWN_NAMES[lang]).join("")));
     expect(found.filter(([key]) => !MAY_NAME_SUPERPICKY.includes(key))).toEqual([]);
   });
 

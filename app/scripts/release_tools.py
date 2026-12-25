@@ -130,6 +130,41 @@ def update_asset_names(tag: str) -> tuple[str, str]:
     return f"SuperPicky_{tag}_Update_Mac_arm64.pkg", f"SuperPicky_{tag}_Update_Windows_x64.exe"
 
 
+def viewer_asset_names(tag: str) -> tuple[str, str]:
+    """
+    纯净版安装包的文件名 / Viewer edition file names.
+
+    参数 / Parameters:
+    tag (str): Release tag
+
+    返回 / Return:
+    tuple[str, str]: (Mac dmg, Windows 安装器 / installer)
+    """
+
+    return f"SuperPicky_{tag}_Viewer_Mac_arm64.dmg", f"SuperPicky_{tag}_Viewer_Windows_x64_setup.exe"
+
+
+def site_entry(tag: str, repo: str, path: Path) -> dict:
+    """
+    官网清单里一个安装包的内容 / One package in the site manifest.
+
+    参数 / Parameters:
+    tag (str): Release tag
+    repo (str): owner/name
+    path (Path): 安装包 / Package file
+
+    返回 / Return:
+    dict: 文件名、下载地址、校验值、大小 / File name, URL, checksum and size
+    """
+
+    return {
+        "filename": path.name,
+        "url": f"https://github.com/{repo}/releases/download/{tag}/{path.name}",
+        "sha256": sha256_of(path),
+        "size": path.stat().st_size,
+    }
+
+
 def site_update_packages(tag: str, repo: str, mac: Path, exe: Path, models: dict[str, str]) -> dict:
     """
     官网 downloads_github.json 里 `latest.update_packages` 的内容；客户端用 `models` 判断本机
@@ -150,13 +185,7 @@ def site_update_packages(tag: str, repo: str, mac: Path, exe: Path, models: dict
     """
 
     def entry(path: Path) -> dict:
-        return {
-            "filename": path.name,
-            "url": f"https://github.com/{repo}/releases/download/{tag}/{path.name}",
-            "sha256": sha256_of(path),
-            "size": path.stat().st_size,
-            "models": models,
-        }
+        return {**site_entry(tag, repo, path), "models": models}
 
     return {"update_packages": {"macos_arm64": entry(mac), "windows_x64": entry(exe)}}
 
@@ -323,7 +352,8 @@ def release_notes(tag: str, repo: str, directory: Path, fallback: Path) -> str:
     return f"{text}\n\n---\n\n[Full change list / 完整更新说明]({link})"
 
 
-def render_downloads(tag: str, repo: str, files: list[tuple[str, str, int]], has_updates: bool) -> str:
+def render_downloads(tag: str, repo: str, files: list[tuple[str, str, int]], has_updates: bool,
+                     viewer: list[tuple[str, str, int]] | None = None) -> str:
     """
     生成「Download / 下载」表格（GitHub 直链 + 大陆镜像）和 Full / Update 的区别。
 
@@ -332,6 +362,7 @@ def render_downloads(tag: str, repo: str, files: list[tuple[str, str, int]], has
     repo (str): owner/name
     files (list[tuple[str, str, int]]): (平台说明, 文件名, 字节数)
     has_updates (bool): 附件里是否有轻量更新包
+    viewer (list | None): 纯净版安装包，格式同 files / Viewer packages, same shape as files
 
     返回:
     str: Markdown，以换行结尾
@@ -354,11 +385,19 @@ def render_downloads(tag: str, repo: str, files: list[tuple[str, str, int]], has
     for label, name, size in files:
         url = f"{base}/{name}"
         lines.append(f"| {label} | [Full / 完整版 · {display_size(size)}]({url}) | [Mirror / 镜像]({MIRROR_PREFIX}{url}) |")
+    for label, name, size in viewer or []:
+        url = f"{base}/{name}"
+        lines.append(f"| {label} | [Viewer / 纯净版 · {display_size(size)}]({url}) | [Mirror / 镜像]({MIRROR_PREFIX}{url}) |")
     lines += ["", "- **`Full` / 完整版**: includes the AI models. / 包含 AI 模型，可以直接使用。"]
     if has_updates:
         lines.append(
             "- **`Update` / 更新版**: no AI models; used by the in-app update, so you don't need to download it "
             "yourself. / 不含 AI 模型，供应用内更新使用，不用自己下载。"
+        )
+    if viewer:
+        lines.append(
+            "- **`Viewer` / 纯净版**: just a fast photo viewer, without bird culling or AI models; it can be "
+            "installed next to the full version. / 只看图，不含选鸟和 AI 模型，可以和完整版同时安装。"
         )
     lines.append("- Intel Macs are not supported; please stay on 4.6. / 不支持 Intel Mac，请继续使用 4.6。")
     return "\n".join(lines) + "\n"
@@ -395,12 +434,28 @@ def cmd_prepare(args: argparse.Namespace) -> int:
     shutil.copy2(single(Path(args.mac_dir), "*.pkg"), pkg)
     shutil.copy2(single(Path(args.win_dir), "*-setup.exe"), exe)
     packages = [pkg, exe]
+    site: dict = {}
     if args.mac_update_dir and args.win_update_dir:
         up_pkg, up_exe = (out / name for name in update_asset_names(args.tag))
         shutil.copy2(single(Path(args.mac_update_dir), "*.pkg"), up_pkg)
         shutil.copy2(single(Path(args.win_update_dir), "*-setup.exe"), up_exe)
         packages += [up_pkg, up_exe]
-        site = site_update_packages(args.tag, args.repo, up_pkg, up_exe, read_models(REPO_ROOT))
+        site.update(site_update_packages(args.tag, args.repo, up_pkg, up_exe, read_models(REPO_ROOT)))
+    viewer: list[tuple[str, str, int]] = []
+    if args.mac_viewer_dir and args.win_viewer_dir:
+        v_dmg, v_exe = (out / name for name in viewer_asset_names(args.tag))
+        shutil.copy2(single(Path(args.mac_viewer_dir), "*.dmg"), v_dmg)
+        shutil.copy2(single(Path(args.win_viewer_dir), "*-setup.exe"), v_exe)
+        packages += [v_dmg, v_exe]
+        site["viewer_packages"] = {
+            "macos_arm64": site_entry(args.tag, args.repo, v_dmg),
+            "windows_x64": site_entry(args.tag, args.repo, v_exe),
+        }
+        viewer = [
+            ("**Mac** · Apple silicon", v_dmg.name, v_dmg.stat().st_size),
+            ("**Windows** · 10/11 64-bit", v_exe.name, v_exe.stat().st_size),
+        ]
+    if site:
         (out / "update_packages.json").write_text(
             json.dumps(site, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     sums = "".join(f"{sha256_of(p)}  {p.name}\n" for p in packages)
@@ -414,7 +469,8 @@ def cmd_prepare(args: argparse.Namespace) -> int:
             ("**Mac** · Apple silicon, macOS 14+", pkg.name, pkg.stat().st_size),
             ("**Windows** · 10/11 64-bit", exe.name, exe.stat().st_size),
         ],
-        has_updates=len(packages) > 2,
+        has_updates="update_packages" in site,
+        viewer=viewer,
     )
     Path(args.notes_out).write_text(f"{section}\n---\n\n{notes}\n", encoding="utf-8", newline="\n")
     print(sums, end="")
@@ -442,6 +498,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--win-dir", required=True)
     p.add_argument("--mac-update-dir", help="Mac 轻量更新包目录 / mac update package dir")
     p.add_argument("--win-update-dir", help="Windows 轻量更新包目录 / Windows update package dir")
+    p.add_argument("--mac-viewer-dir", help="Mac 纯净版目录 / mac viewer dir")
+    p.add_argument("--win-viewer-dir", help="Windows 纯净版目录 / Windows viewer dir")
     p.add_argument("--out-dir", required=True)
     p.add_argument("--notes-in", required=True, help="ChangeLog 截出的说明，备用 / ChangeLog text, the fallback")
     p.add_argument("--short-notes-dir", default=str(SHORT_NOTES_DIR), help="简短说明目录 / short notes dir")

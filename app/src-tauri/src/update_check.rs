@@ -4,7 +4,9 @@
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+#[cfg(feature = "culling")]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -56,17 +58,17 @@ pub struct UpdateDownloadState {
     pub busy: AtomicBool,
 }
 
-/// Where to look for updates; `None` when this edition has no update source.
-fn manifest_url() -> Option<String> {
+/// Where to look for updates.
+fn manifest_url() -> String {
     if cfg!(debug_assertions)
         && let Ok(val) = std::env::var("SUPERPICKY_DOWNLOAD_MANIFEST_URL")
     {
         let trimmed = val.trim();
         if !trimmed.is_empty() {
-            return Some(trimmed.to_string());
+            return trimmed.to_string();
         }
     }
-    brand::MANIFEST_URL.map(str::to_string)
+    brand::MANIFEST_URL.to_string()
 }
 
 pub fn download_page_url() -> String {
@@ -78,7 +80,7 @@ pub fn download_page_url() -> String {
             return trimmed.to_string();
         }
     }
-    brand::DOWNLOAD_PAGE.unwrap_or_default().to_string()
+    brand::DOWNLOAD_PAGE.to_string()
 }
 
 pub fn current_platform_key() -> &'static str {
@@ -243,6 +245,7 @@ pub struct ParsedManifest {
     pub update_package: Option<UpdatePackageInfo>,
     /// 新版要用的模型（文件名, sha256），轻量包里不带 / Models the new version needs but the
     /// light package does not contain, as (file name, sha256). Empty when missing or malformed.
+    #[cfg(feature = "culling")]
     pub models: Vec<(String, String)>,
 }
 
@@ -254,6 +257,7 @@ fn parse_sha256(v: &serde_json::Value) -> Option<String> {
 
 /// 引擎存放模型的用户目录，规则与 `core/model_paths.py` 的 `get_user_models_dir` 一致。
 /// Where the engine keeps its models; same rule as `get_user_models_dir` in `core/model_paths.py`.
+#[cfg(feature = "culling")]
 fn user_models_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("SUPERPICKY_MODELS_DIR").filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(dir));
@@ -269,6 +273,7 @@ fn user_models_dir() -> Option<PathBuf> {
     Some(base.join("SuperPicky").join("models"))
 }
 
+#[cfg(feature = "culling")]
 fn file_sha256(path: &Path) -> std::io::Result<String> {
     let mut f = File::open(path)?;
     let mut h = Sha256::new();
@@ -286,6 +291,7 @@ fn file_sha256(path: &Path) -> std::io::Result<String> {
 /// Offer the light package only when the local models are exactly the ones the new version
 /// needs: it ships none, so missing models break culling and stale ones silently change
 /// results. Otherwise (or when the manifest lacks checksums) the UI points to the full installer.
+#[cfg(feature = "culling")]
 fn offered_package(manifest: ParsedManifest, models_dir: &Path) -> Option<UpdatePackageInfo> {
     let pkg = manifest.update_package.filter(|p| p.sha256.is_some())?;
     let ready = !manifest.models.is_empty()
@@ -294,6 +300,27 @@ fn offered_package(manifest: ParsedManifest, models_dir: &Path) -> Option<Update
             .iter()
             .all(|(name, sha)| file_sha256(&models_dir.join(name)).is_ok_and(|got| got == *sha));
     ready.then_some(pkg)
+}
+
+/// 能在应用里直接下载安装的包；纯净版不带模型，只要求清单里有校验值。
+/// The package that can be installed from inside the app. The viewer has no models, so it only
+/// needs a checksum in the manifest.
+#[cfg(feature = "culling")]
+fn installable(manifest: ParsedManifest) -> Option<UpdatePackageInfo> {
+    offered_package(manifest, &user_models_dir()?)
+}
+
+#[cfg(not(feature = "culling"))]
+fn installable(manifest: ParsedManifest) -> Option<UpdatePackageInfo> {
+    manifest.update_package.filter(|p| p.sha256.is_some())
+}
+
+/// 有没有本版能装的新版本。纯净版与 SuperPicky 共用版本号，但某次发布可能没带纯净版，
+/// 清单里没有它的安装包时不提示更新。
+/// Whether there is a newer version of this edition. The viewer shares SuperPicky's version
+/// numbers, but a release may come without it, so no package means no update.
+fn has_update(manifest: &ParsedManifest, current: &str) -> bool {
+    is_newer_version(&manifest.tag, current) && (cfg!(feature = "culling") || manifest.update_package.is_some())
 }
 
 /// 解析官网 `downloads_github.json` 中的版本、更新说明与当前平台轻量更新包。
@@ -312,7 +339,7 @@ pub fn parse_manifest(payload: &str, platform_key: &str) -> Result<ParsedManifes
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "manifest missing 'latest.tag'".to_string())?;
     let notes = latest
-        .get("notes")
+        .get(brand::NOTES_KEY)
         .and_then(|n| n.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
@@ -328,7 +355,7 @@ pub fn parse_manifest(payload: &str, platform_key: &str) -> Result<ParsedManifes
         .unwrap_or_default();
 
     let update_package = latest
-        .get("update_packages")
+        .get(brand::PACKAGES_KEY)
         .and_then(|m| m.get(platform_key))
         .and_then(|p| p.as_object())
         .and_then(|obj| {
@@ -354,8 +381,9 @@ pub fn parse_manifest(payload: &str, platform_key: &str) -> Result<ParsedManifes
         });
 
     // 任何一项不合规就整体作废，不能只核对一部分模型 / One bad entry voids the whole list.
+    #[cfg(feature = "culling")]
     let models = latest
-        .get("update_packages")
+        .get(brand::PACKAGES_KEY)
         .and_then(|m| m.get(platform_key)?.get("models")?.as_object())
         .and_then(|obj| {
             obj.iter()
@@ -371,6 +399,7 @@ pub fn parse_manifest(payload: &str, platform_key: &str) -> Result<ParsedManifes
         tag,
         notes,
         update_package,
+        #[cfg(feature = "culling")]
         models,
     })
 }
@@ -380,17 +409,7 @@ pub fn parse_manifest(payload: &str, platform_key: &str) -> Result<ParsedManifes
 pub fn check_site_version(current_version: &str) -> UpdateCheckResult {
     let current = normalize_version(current_version);
     let download_url = download_page_url();
-    let Some(url) = manifest_url() else {
-        return UpdateCheckResult {
-            current_version: current,
-            latest_version: None,
-            has_update: false,
-            download_url,
-            release_notes: None,
-            update_package: None,
-            error: None,
-        };
-    };
+    let url = manifest_url();
 
     let client = match reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(HTTP_TIMEOUT_SECS))
@@ -441,16 +460,14 @@ pub fn check_site_version(current_version: &str) -> UpdateCheckResult {
 
     match parse_manifest(&body, current_platform_key()) {
         Ok(parsed) => {
-            let has_update = is_newer_version(&parsed.tag, &current);
+            let has_update = has_update(&parsed, &current);
             UpdateCheckResult {
                 has_update,
                 current_version: current,
                 latest_version: Some(parsed.tag.clone()),
                 download_url,
                 release_notes: parsed.notes.clone(),
-                update_package: user_models_dir()
-                    .filter(|_| has_update)
-                    .and_then(|dir| offered_package(parsed, &dir)),
+                update_package: if has_update { installable(parsed) } else { None },
                 error: None,
             }
         }
@@ -783,6 +800,12 @@ impl Sha256 {
 mod tests {
     use super::*;
 
+    /// 把清单样例换成当前版本读的字段 / Puts a sample manifest under the fields this edition reads.
+    fn for_this_edition(json: &str) -> String {
+        json.replace("\"update_packages\"", &format!("\"{}\"", brand::PACKAGES_KEY))
+            .replace("\"notes\"", &format!("\"{}\"", brand::NOTES_KEY))
+    }
+
     #[test]
     fn compares_release_and_prerelease_versions() {
         assert!(is_newer_version("v5.0.0", "5.0.0-rc1"));
@@ -797,7 +820,7 @@ mod tests {
 
     #[test]
     fn parses_manifest_with_update_packages_and_proxies() {
-        let ok = r#"{
+        let ok = &for_this_edition(r#"{
             "latest": {
                 "tag": "v5.1.0",
                 "notes": "Bug fixes",
@@ -811,7 +834,7 @@ mod tests {
                     }
                 }
             }
-        }"#;
+        }"#);
         let parsed = parse_manifest(ok, "macos_arm64").unwrap();
         assert_eq!(parsed.tag, "5.1.0");
         assert_eq!(parsed.notes.as_deref(), Some("Bug fixes"));
@@ -834,9 +857,28 @@ mod tests {
                 "url": "https://github.com/jamesphotography/SuperPicky/releases/download/v5.1.0/u.dmg"
                 {pkg_extra} }} }} }} }}"#
         );
-        parse_manifest(&json, "macos_arm64").unwrap()
+        parse_manifest(&for_this_edition(&json), "macos_arm64").unwrap()
     }
 
+    /// The viewer reads only its own packages: SuperPicky's update must never replace it.
+    #[cfg(not(feature = "culling"))]
+    #[test]
+    fn the_viewer_takes_only_its_own_package() {
+        let own = manifest(&format!(r#", "sha256": "{ABC}""#));
+        assert!(has_update(&own, "5.0.1") && !has_update(&own, "5.1.0"));
+        assert!(installable(own).is_some());
+        assert!(installable(manifest("")).is_none(), "no checksum");
+        let full_only = format!(
+            r#"{{"latest": {{"tag": "v5.1.0", "notes": "birds", "update_packages": {{"macos_arm64": {{
+                "url": "https://github.com/jamesphotography/SuperPicky/releases/download/v5.1.0/u.pkg",
+                "sha256": "{ABC}"}} }} }} }}"#
+        );
+        let m = parse_manifest(&full_only, "macos_arm64").unwrap();
+        assert!(m.update_package.is_none() && m.notes.is_none());
+        assert!(!has_update(&m, "5.0.1"), "a release without the viewer is no update");
+    }
+
+    #[cfg(feature = "culling")]
     #[test]
     fn light_package_is_offered_only_when_local_models_match() {
         let dir = std::env::temp_dir().join(format!("sp-models-{}", std::process::id()));

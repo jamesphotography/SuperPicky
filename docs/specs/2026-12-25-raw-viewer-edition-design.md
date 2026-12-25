@@ -5,6 +5,13 @@
 - 文中「看图版」指新软件，代码里暂用 `viewer`；「选鸟版」指 SuperPicky。
 - 标 ◆ 的是我替你定的，不同意请直接改。
 
+
+> **2026-12-25 决定（以此为准，下文与此不符的地方作废）：** 不另起品牌。中文名「SuperPicky 纯净版」，英文名「SuperPicky Viewer」，
+> 仍是单独的安装包，可与完整版同时安装。应用标识 `com.jamesphotography.superpicky.viewer`，沿用 SuperPicky 的图标和官网。
+> **版本号、发布页和更新清单都与 SuperPicky 共用**：推 `v5.*` 时一起出；清单 `downloads_github.json` 里用 `viewer_packages`、
+> `viewer_notes` 两个字段，与完整版的 `update_packages`、`notes` 分开。不再有 `viewer-v*` tag、单独的 Release 和 1.0 版本号。
+> 某次发布没带纯净版时，纯净版不提示更新。
+
 ## 1. 目的
 
 SuperPicky 只做选鸟，用户面窄。看图版把其中「RAW 秒开」的能力单独拿出来，给**所有拍 RAW 的人**用：风光、人像、体育、婚礼、野生动物都算。

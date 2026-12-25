@@ -164,3 +164,31 @@ def test_current_version_has_bilingual_short_notes() -> None:
     text = rt.short_notes_path(f"v{version}", REPO_ROOT / "docs" / "release-notes").read_text(encoding="utf-8")
     # 修复版的中文标题写「更新内容」/ Patch releases use 更新内容 as the Chinese heading
     assert "What's new" in text and ("新功能" in text or "更新内容" in text)
+
+
+def test_prepare_adds_the_viewer_edition(tmp_path: Path) -> None:
+    """纯净版进同一个发布页和同一份清单，单独一段、不带模型 / The viewer joins the page and manifest, without models."""
+    for name, file in (("mac", "a_arm64.pkg"), ("win", "a_x64-setup.exe"),
+                       ("macv", "v_arm64.dmg"), ("winv", "v_x64-setup.exe")):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / file).write_bytes(name.encode())
+    notes = tmp_path / "notes.md"
+    notes.write_text("说明\n", encoding="utf-8")
+    out, body = tmp_path / "out", tmp_path / "body.md"
+    assert rt.main([
+        "prepare", "--tag", "v5.1.0", "--repo", "o/r",
+        "--mac-dir", str(tmp_path / "mac"), "--win-dir", str(tmp_path / "win"),
+        "--mac-viewer-dir", str(tmp_path / "macv"), "--win-viewer-dir", str(tmp_path / "winv"),
+        "--out-dir", str(out), "--notes-in", str(notes), "--notes-out", str(body),
+        "--short-notes-dir", str(tmp_path / "short"),
+    ]) == 0
+    dmg, exe = "SuperPicky_v5.1.0_Viewer_Mac_arm64.dmg", "SuperPicky_v5.1.0_Viewer_Windows_x64_setup.exe"
+    assert (out / dmg).read_bytes() == b"macv" and (out / exe).read_bytes() == b"winv"
+    sums = (out / "SHA256SUMS.txt").read_text(encoding="utf-8")
+    assert dmg in sums and exe in sums and sums.count("\n") == 4
+    site = json.loads((out / "update_packages.json").read_text(encoding="utf-8"))
+    assert set(site) == {"viewer_packages"}
+    entry = site["viewer_packages"]["macos_arm64"]
+    assert entry["sha256"] == rt.sha256_of(out / dmg) and "models" not in entry
+    text = body.read_text(encoding="utf-8")
+    assert f"/{dmg})" in text and f"/{exe})" in text and "纯净版" in text and "`Update`" not in text

@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""生成 app/THIRD_PARTY_NOTICES.txt：外壳用到的 Rust 和前端包、随包附带的其他软件的许可声明。
+"""生成 app/THIRD_PARTY_NOTICES.txt 和纯净版的 THIRD_PARTY_NOTICES.viewer.txt：外壳用到的 Rust 和前端包、随包附带的其他软件的许可声明。
 
 升级依赖后重跑：`cd app && python3 scripts/build_third_party_notices.py`（需要 cargo 和装好的
 node_modules）。引擎的 Python 依赖不在这里，由 engine_licenses.py 在打包时直接放进引擎包。
 
-Writes app/THIRD_PARTY_NOTICES.txt: the licences of the shell's Rust and frontend packages and of
+Writes app/THIRD_PARTY_NOTICES.txt and THIRD_PARTY_NOTICES.viewer.txt (viewer edition): the licences of the shell's Rust and frontend packages and of
 the other software shipped with the app. Run it again after upgrading dependencies. The engine's
 Python packages are not in here; engine_licenses.py puts their licences into the engine package.
 """
@@ -52,15 +52,37 @@ licence file. Texts: https://github.com/corydolphin/flask-cors/blob/main/LICENSE
 https://github.com/google/flatbuffers/blob/master/LICENSE
 """
 
+VIEWER_HEADER = """SuperPicky Viewer — Third-Party Notices
+=======================================
+
+SuperPicky Viewer is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
+Source code: https://github.com/jamesphotography/SuperPicky
+
+It includes the software below.
+
+ExifTool by Phil Harvey — https://exiftool.org
+  Free software, under the same terms as Perl itself (GNU GPL or the Artistic License).
+  The Windows version includes Strawberry Perl; its licences are in exiftool/exiftool_files.
+
+libjpeg-turbo — https://libjpeg-turbo.org
+  This software is based in part on the work of the Independent JPEG Group.
+  Licensed under the IJG License and the Modified (3-clause) BSD License.
+
+SQLite — https://sqlite.org — public domain.
+
+Maps and place search: © OpenStreetMap contributors (ODbL).
+"""
+
 Package = Tuple[str, str, str, Path]
 
 
-def rust_packages() -> List[Package]:
+def rust_packages(viewer: bool) -> List[Package]:
     """进安装包的 Rust 包（不含构建和测试依赖）。/ Rust packages that end up in the app."""
+    features = ["--no-default-features"] if viewer else []
     found: Dict[str, Package] = {}
     for target in TARGETS:
         raw = subprocess.run(
-            ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target],
+            ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target, *features],
             cwd=APP, capture_output=True, check=True,
         ).stdout
         meta = json.loads(raw.decode("utf-8"))
@@ -116,11 +138,13 @@ def section(title: str, packages: List[Package]) -> str:
 
 def main() -> None:
     """写出声明文件。/ Write the notices file."""
-    rust, npm = rust_packages(), npm_packages()
-    out = APP / "THIRD_PARTY_NOTICES.txt"
-    body = "\n\n".join([HEADER, section("Frontend packages", npm), section("Rust packages", rust)])
-    out.write_text(body, encoding="utf-8", newline="\n")
-    print(f"{out}: {len(rust)} Rust + {len(npm)} npm, {out.stat().st_size // 1024} KB")
+    npm = npm_packages()
+    for name, header, viewer in (("THIRD_PARTY_NOTICES.txt", HEADER, False),
+                                 ("THIRD_PARTY_NOTICES.viewer.txt", VIEWER_HEADER, True)):
+        rust, out = rust_packages(viewer), APP / name
+        body = "\n\n".join([header, section("Frontend packages", npm), section("Rust packages", rust)])
+        out.write_text(body, encoding="utf-8", newline="\n")
+        print(f"{out}: {len(rust)} Rust + {len(npm)} npm, {out.stat().st_size // 1024} KB")
 
 
 if __name__ == "__main__":

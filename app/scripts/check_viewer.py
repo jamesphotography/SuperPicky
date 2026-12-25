@@ -19,6 +19,8 @@ from pathlib import Path
 FORBIDDEN_NAMES = (".onnx", "superpickyengine", "species_ref.sqlite", "superbirdidplugin", "done.wav")
 # 程序本体里只有 SuperPicky 的代码才会用到的字样 / Strings only SuperPicky's own code puts into the program.
 FORBIDDEN_CODE = (b"SuperPickyEngine", b"birdstats.sqlite", b"SuperBirdIDPlugin", b"/System/Applications/Photos.app")
+# 纯净版自己的名字，检查字样前先去掉 / The viewer's own names, removed before looking for words.
+OWN_NAMES = re.compile(r"SuperPicky Viewer|superpicky[-.]viewer")
 # 系统弹窗里不该出现的字样 / Words that must not show up in system prompts.
 FORBIDDEN_WORDS = re.compile(r"superpicky|species|bird|鸟|鳥", re.IGNORECASE)
 REQUIRED = ("geo_ref.sqlite", "exiftool")
@@ -67,7 +69,7 @@ def problems(app: Path, max_mb: float) -> list[str]:
         if "NSAppleEventsUsageDescription" in info:
             found.append("申请了控制其他程序的权限 / asks to control other apps: NSAppleEventsUsageDescription")
         for key, value in info.items():
-            if isinstance(value, str) and FORBIDDEN_WORDS.search(value):
+            if isinstance(value, str) and FORBIDDEN_WORDS.search(OWN_NAMES.sub("", value)):
                 found.append(f"Info.plist 提到选鸟 / culling words in Info.plist: {key}")
     size = sum(p.stat().st_size for p in files) / 1_000_000
     if size > max_mb:

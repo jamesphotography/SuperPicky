@@ -35,7 +35,7 @@ const CONTRIBUTORS: readonly Contributor[] = [
     name: "Jordan Yu",
     handle: "@triple333sR9",
     url: "https://github.com/triple333sR9",
-    // 看图版没有模型 / The viewer has no models.
+    // 纯净版没有模型 / The viewer has no models.
     roleKey: HAS_CULLING ? "about.roleModelTraining" : undefined,
   },
   { name: "yblpoi", handle: "@yblpoi", url: "https://github.com/yblpoi" },
@@ -59,7 +59,6 @@ const CONTRIBUTORS: readonly Contributor[] = [
   { name: "lincleejun", handle: "@lincleejun", url: "https://github.com/lincleejun" },
 ];
 
-const SUPERPICKY_URL = "https://superpicky.app";
 const REPO_URL = "https://github.com/jamesphotography/SuperPicky";
 const SPONSORS_URL = "https://superpicky.app/sponsors.html";
 
@@ -135,21 +134,15 @@ export function AboutSettingsPage({ onCheckUpdates }: { onCheckUpdates?: () => v
 
       {/* Quick external links */}
       <div className="flex flex-wrap items-center gap-2">
-        {WEBSITE_URL !== null && (
-          <Button size="sm" variant="secondary" icon={Globe} onClick={() => void openExternalUrl(WEBSITE_URL as string)}>
-            {t("about.linkWebsite")}
-          </Button>
-        )}
+        <Button size="sm" variant="secondary" icon={Globe} onClick={() => void openExternalUrl(WEBSITE_URL)}>
+          {t("about.linkWebsite")}
+        </Button>
         <Button size="sm" variant="secondary" icon={Code2} onClick={() => void openExternalUrl(REPO_URL)}>
           {t("about.linkGitHub")}
         </Button>
-        {HAS_CULLING ? (
+        {HAS_CULLING && (
           <Button size="sm" variant="secondary" icon={Heart} onClick={() => void openExternalUrl(SPONSORS_URL)}>
             {t("about.linkSponsors")}
-          </Button>
-        ) : (
-          <Button size="sm" variant="secondary" icon={ExternalLink} onClick={() => void openExternalUrl(SUPERPICKY_URL)}>
-            {t("about.siblingApp")}
           </Button>
         )}
         <Button size="sm" variant="secondary" icon={Scale} onClick={() => void openThirdPartyNotices().catch(() => {})}>

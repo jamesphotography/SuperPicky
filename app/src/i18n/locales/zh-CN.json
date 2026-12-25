@@ -1057,8 +1057,7 @@
     "creditsTitle": "开源模型、数据与技术致谢",
     "techStack": "核心技术栈：Rust + Tauri + React · ONNX Runtime · ExifTool · FFmpeg",
     "roleModelTraining": "模型训练",
-    "roleCommunityQa": "测试与建议",
-    "siblingApp": "与 SuperPicky 同一作者"
+    "roleCommunityQa": "测试与建议"
   },
   "folderWatch": {
     "added_other": "发现 {{count}} 张新照片，已刷新"

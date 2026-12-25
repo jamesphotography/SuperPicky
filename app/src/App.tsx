@@ -149,7 +149,7 @@ import {
 } from "@culling";
 import { SettingRow } from "./SettingRow";
 import { entryPath } from "./entryPath";
-import { APP_NAME, HAS_APPLE_PHOTOS, HAS_CULLING, HAS_UPDATES, TOOLBAR, WEBSITE_URL, type ToolbarItem } from "./edition";
+import { HAS_APPLE_PHOTOS, HAS_CULLING, TOOLBAR, WEBSITE_URL, type ToolbarItem } from "./edition";
 import { OpenFolderMenu, RatingButtons, SortSelect } from "./ViewerToolbar";
 
 export default function App() {
@@ -1537,12 +1537,12 @@ export default function App() {
       closeWindow: t("menu.closeWindow"),
       help: t("menu.help"),
       helpGuide: t("menu.helpGuide"),
-      about: t("menu.about", { app: APP_NAME }),
+      about: t("menu.about", { app: t("app.name") }),
       services: t("menu.services"),
-      hide: t("menu.hide", { app: APP_NAME }),
+      hide: t("menu.hide", { app: t("app.name") }),
       hideOthers: t("menu.hideOthers"),
       showAll: t("menu.showAll"),
-      quit: t("menu.quit", { app: APP_NAME }),
+      quit: t("menu.quit", { app: t("app.name") }),
       ...(HAS_CULLING && {
         applePhotos: t("menu.applePhotos"),
         birdCrop: t("menu.birdCrop"),
@@ -1771,7 +1771,7 @@ export default function App() {
       setHelpOpen(true);
     },
     helpWebsite: () => {
-      if (WEBSITE_URL !== null) void openExternalUrl(WEBSITE_URL);
+      void openExternalUrl(WEBSITE_URL);
     },
     aboutApp: () => {
       setSettingsPage("about");
@@ -3510,7 +3510,7 @@ export default function App() {
         <HelpDialog
           onClose={() => setHelpOpen(false)}
           {...culling.helpProps}
-          onCheckUpdates={HAS_UPDATES ? () => setUpdateDialogOpen(true) : undefined}
+          onCheckUpdates={() => setUpdateDialogOpen(true)}
           onOpenIngest={() => setIngestSources([])}
           onOpenSettings={() => setSettingsPage("general")}
         />
@@ -3521,7 +3521,7 @@ export default function App() {
           page={settingsPage}
           onPage={setSettingsPage}
           onClose={() => setSettingsPage(null)}
-          onCheckUpdates={HAS_UPDATES ? () => setUpdateDialogOpen(true) : undefined}
+          onCheckUpdates={() => setUpdateDialogOpen(true)}
           {...culling.settingsProps}
           general={
             <>

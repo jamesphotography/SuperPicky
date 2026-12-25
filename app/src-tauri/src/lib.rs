@@ -2000,7 +2000,7 @@ pub fn run() {
             {
                 // 选鸟版的「检查更新」在「工具」菜单里 / SuperPicky has this entry in its Tools menu.
                 #[cfg(not(feature = "culling"))]
-                if brand::MANIFEST_URL.is_some() {
+                {
                     help_builder = help_builder.separator().item(&check_updates_item);
                 }
                 help_builder = help_builder.separator().item(&about_item);
@@ -2018,9 +2018,8 @@ pub fn run() {
                 let quit_item = PredefinedMenuItem::quit(app, None)?;
                 let app_menu = SubmenuBuilder::new(app, brand::NAME)
                     .item(&about_item);
-                // 没有更新来源时不显示「检查更新」/ No update source, no "Check for Updates".
-                let app_menu = if brand::MANIFEST_URL.is_some() { app_menu.item(&check_updates_item) } else { app_menu };
                 let app_menu = app_menu
+                    .item(&check_updates_item)
                     .separator()
                     .item(&settings_item)
                     .separator()

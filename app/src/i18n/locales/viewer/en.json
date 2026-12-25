@@ -1,13 +1,13 @@
 {
   "app": {
-    "name": "RawViewer",
-    "brandTitle": "RawViewer"
+    "name": "SuperPicky Viewer",
+    "brandTitle": "SuperPicky Viewer"
   },
   "empty": {
     "title": "Open a folder to start viewing"
   },
   "error": {
-    "exiftoolUnavailable": "ExifTool could not start. Please reinstall RawViewer."
+    "exiftoolUnavailable": "ExifTool could not start. Please reinstall SuperPicky Viewer."
   },
   "info": {
     "addTagPlaceholder": "Add tag (Enter)…"
@@ -19,10 +19,10 @@
     "tabGeneral": "General",
     "titlePlaceholder": "Enter photo title…",
     "clearGpsHint": "Removes latitude, longitude, altitude, and country/state/city/location tags from XMP to protect your privacy. RAW originals are never modified.",
-    "exiftoolMissingDesc": "The full EXIF / MakerNotes view uses the ExifTool that comes with RawViewer, but it could not start. Security software may be blocking it. Please reinstall RawViewer and try again."
+    "exiftoolMissingDesc": "The full EXIF / MakerNotes view uses the ExifTool that comes with SuperPicky Viewer, but it could not start. Security software may be blocking it. Please reinstall SuperPicky Viewer and try again."
   },
   "batchRename": {
-    "managedBySuperpicky": "SuperPicky has culled these photos. Rename them in SuperPicky so its results stay matched."
+    "managedBySuperpicky": "These photos were culled in the full SuperPicky. Rename them there so its results stay matched."
   },
   "quickExport": {
     "metaStripGps": "Strip GPS (hide location)",
@@ -43,7 +43,8 @@
     "featBrowseDescNoSkim": "Open RAW, HEIF, and video folders instantly.",
     "scGroupCulling": "Rating & Flags",
     "trackBrowseStep2": "Browse Grid, press Enter / E for Loupe, C to compare 2–6 photos, P/X to flag and 1–5 to rate.",
-    "trackBrowseStep3": "Select photos to batch edit EXIF/rename or quick export."
+    "trackBrowseStep3": "Select photos to batch edit EXIF/rename or quick export.",
+    "proTip3": "Use Check for Updates below to get the latest version."
   },
   "tips": {
     "fastBrowser": "Tip: Click any folder on the left to browse its RAW files instantly.",
@@ -54,5 +55,12 @@
     "communityThanks": "Special thanks to everyone who reported issues, shared sample photos, helped with translations, or sponsored the project.",
     "creditsTitle": "Technology & credits",
     "techStack": "Built with Rust + Tauri + React · ExifTool · FFmpeg"
+  },
+  "update": {
+    "packageSize": "Installer {{size}}",
+    "lightweightHint": "Your settings are kept. On a Mac, quit the app first, then drag the new version into Applications and choose Replace.",
+    "downloadUpdatePkg": "Download Update",
+    "downloadReady": "The update is downloaded and verified. Click below to open it:",
+    "manualFallbackHint": "If the download keeps failing, click Open Website and download SuperPicky Viewer there. Your settings will be kept."
   }
 }

@@ -10,6 +10,9 @@ SuperPicky 5.0 macOS 发布签名 + 安装包 + 公证 / macOS release signing, 
         --installer-identity "Developer ID Installer: James Zhen Yu (JWR6FDB52H)" \
         [--notary-profile superpicky | --notary-env] [--out-dir DIR]
 
+    纯净版 / Viewer edition: 加 `--edition viewer`，输出 .dmg，不需要安装器证书和引擎
+    / add `--edition viewer`; makes a .dmg and needs neither the installer certificate nor the engine
+
 前提 / Prerequisite:
     `.app` 已由 `TURBOJPEG_SOURCE=vendor TURBOJPEG_STATIC=1 pnpm tauri build --bundles app
     --features vendor-turbojpeg` 构建（静态链接 libjpeg-turbo，见 check_no_local_libs），并已用 `scripts/embed-engine.sh`
@@ -277,6 +280,61 @@ def sign_app(app: Path, identity: str) -> None:
         raise SystemExit("主程序 Apple Events 权限没写进签名 / app Apple Events entitlement missing")
 
 
+def sign_viewer_app(app: Path, identity: str) -> None:
+    """
+    签纯净版：没有引擎，也不需要任何权限。
+
+    参数:
+    app (Path): SuperPicky Viewer.app
+    identity (str): Developer ID Application 证书名
+
+    异常:
+    SystemExit: 签名失败，或签名里带了「控制其他程序」的权限
+
+    Sign the viewer: it has no engine and needs no entitlements. Fails when the signature
+    carries the permission to control other apps.
+    """
+    for exe in sorted((app / "Contents" / "MacOS").iterdir()):
+        if exe.is_file() and not exe.is_symlink():
+            codesign(exe, identity)
+    codesign(app, identity)
+    run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)], "verify")
+    out = run(["codesign", "-d", "--entitlements", "-", "--xml", str(app)], "entitlements")
+    if "automation.apple-events" in out.stdout + out.stderr:
+        raise SystemExit("纯净版不该有控制其他程序的权限 / the viewer must not have the Apple Events entitlement")
+
+
+def build_dmg(app: Path, out_dir: Path, version: str, identity: str) -> Path:
+    """
+    把已签名的 .app 做成带「应用程序」快捷方式的 .dmg 并签名。
+
+    参数:
+    app (Path): 已签名的 .app
+    out_dir (Path): 输出目录
+    version (str): 版本号
+    identity (str): Developer ID Application 证书名
+
+    返回:
+    Path: dmg 路径
+
+    Put the signed .app into a .dmg with an Applications shortcut, and sign it.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    commit = run(["git", "-C", str(APP_ROOT), "rev-parse", "--short=7", "HEAD"], "git").stdout.strip()
+    dmg = out_dir / f"SuperPicky_Viewer_v{version}_arm64_{commit}.dmg"
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp) / "dmg"
+        stage.mkdir()
+        run(["ditto", str(app), str(stage / app.name)], "stage")
+        (stage / "Applications").symlink_to("/Applications")
+        # 系统偶尔占用刚建好的映像，重试即可 / macOS sometimes holds the new image for a moment.
+        run_retry(["hdiutil", "create", "-volname", app.stem, "-srcfolder", str(stage), "-fs", "HFS+",
+                   "-format", "UDZO", "-ov", str(dmg)], "dmg", ("resource busy",))
+    codesign(dmg, identity)
+    run(["codesign", "--verify", "--strict", str(dmg)], "verify dmg")
+    return dmg
+
+
 def render_pkg_files(work: Path, version: str, component_pkg: str) -> None:
     """
     把 app/packaging/mac 的模板填好，放进 work（distribution.xml 与 resources/）。
@@ -424,7 +482,7 @@ def notarize(pkg: Path, auth: list[str]) -> None:
     并打印苹果给出的原因。
 
     参数:
-    pkg (Path): 已签名的安装包
+    pkg (Path): 已签名的安装包（.pkg 或 .dmg）
     auth (list[str]): notary_auth() 给的认证参数（含密码，不打印命令）
 
     异常:
@@ -449,7 +507,8 @@ def notarize(pkg: Path, auth: list[str]) -> None:
     # 刚通过时票据可能还没同步到 CDN / A fresh ticket may not have reached the CDN yet.
     run_retry(["xcrun", "stapler", "staple", str(pkg)], "staple")
     run(["xcrun", "stapler", "validate", str(pkg)], "staple validate")
-    run(["spctl", "-a", "-t", "install", "-vv", str(pkg)], "spctl pkg")
+    kind = ["open", "--context", "context:primary-signature"] if pkg.suffix == ".dmg" else ["install"]
+    run(["spctl", "-a", "-t", *kind, "-vv", str(pkg)], "spctl")
 
 
 def main() -> None:
@@ -457,6 +516,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     parser.add_argument("--app", required=True, type=Path)
     parser.add_argument("--identity", required=True)
+    parser.add_argument("--edition", choices=("superpicky", "viewer"), default="superpicky",
+                        help="viewer = 纯净版，输出 .dmg / viewer makes a .dmg")
     parser.add_argument("--installer-identity", default="",
                         help="Developer ID Installer 证书名（本机）；CI 用 INSTALLER_P12 环境变量"
                              " / installer certificate name (local); CI uses INSTALLER_P12")
@@ -482,8 +543,12 @@ def main() -> None:
     auth = notary_auth(args.notary_profile, args.notary_env) if notarizing else []
 
     check_no_local_libs(app)
-    sign_app(app, args.identity)
-    pkg = build_pkg(app, args.out_dir, version, args.installer_identity, args.name_suffix)
+    if args.edition == "viewer":
+        sign_viewer_app(app, args.identity)
+        pkg = build_dmg(app, args.out_dir, version, args.identity)
+    else:
+        sign_app(app, args.identity)
+        pkg = build_pkg(app, args.out_dir, version, args.installer_identity, args.name_suffix)
     print(f"[pkg] {pkg} ({pkg.stat().st_size / 1e6:.0f} MB)", flush=True)
     if notarizing:
         # 只需公证一次：安装器装出来的 .app 没有隔离标记，首次打开不查票据；

@@ -348,16 +348,14 @@ export function HelpDialog({
                 {t("update.checkBtn")}
               </Button>
             )}
-            {WEBSITE_URL !== null && (
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={ExternalLink}
-                onClick={() => void openExternalUrl(WEBSITE_URL as string)}
-              >
-                {t("help.website")}
-              </Button>
-            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={ExternalLink}
+              onClick={() => void openExternalUrl(WEBSITE_URL)}
+            >
+              {t("help.website")}
+            </Button>
           </div>
           <Button
             size="sm"

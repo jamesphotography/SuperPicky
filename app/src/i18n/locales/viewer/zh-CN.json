@@ -1,13 +1,13 @@
 {
   "app": {
-    "name": "RawViewer",
-    "brandTitle": "RawViewer"
+    "name": "SuperPicky 纯净版",
+    "brandTitle": "SuperPicky 纯净版"
   },
   "empty": {
     "title": "打开一个文件夹开始看图"
   },
   "error": {
-    "exiftoolUnavailable": "ExifTool 无法启动，请重新安装 RawViewer"
+    "exiftoolUnavailable": "ExifTool 无法启动，请重新安装 SuperPicky 纯净版"
   },
   "info": {
     "addTagPlaceholder": "输入标签（回车）…"
@@ -19,10 +19,10 @@
     "tabGeneral": "通用",
     "titlePlaceholder": "输入照片标题…",
     "clearGpsHint": "将移除 XMP 中的经纬度、海拔及国家/省/市/地点字段，保护位置隐私。RAW 原片不会被修改。",
-    "exiftoolMissingDesc": "完整 EXIF / MakerNotes 由 RawViewer 自带的 ExifTool 读取，但它没能启动，可能被安全软件拦截。请重新安装 RawViewer 后再试。"
+    "exiftoolMissingDesc": "完整 EXIF / MakerNotes 由 SuperPicky 纯净版 自带的 ExifTool 读取，但它没能启动，可能被安全软件拦截。请重新安装 SuperPicky 纯净版 后再试。"
   },
   "batchRename": {
-    "managedBySuperpicky": "这些照片用 SuperPicky 选过片，请到 SuperPicky 里改名，否则选片结果会对不上。"
+    "managedBySuperpicky": "这些照片用 SuperPicky 完整版选过片，请到完整版里改名，否则选片结果会对不上。"
   },
   "quickExport": {
     "metaStripGps": "清除 GPS（隐藏位置）",
@@ -42,7 +42,8 @@
     "featBrowseDesc": "秒开 RAW / HEIF / 视频，支持悬停 12 帧速览与极速缩略图缓存。",
     "featBrowseDescNoSkim": "秒开 RAW / HEIF / 视频文件夹，配合极速缩略图缓存。",
     "scGroupCulling": "评级与旗标",
-    "trackBrowseStep3": "选中多张照片可批量改 EXIF/重命名或快速导出。"
+    "trackBrowseStep3": "选中多张照片可批量改 EXIF/重命名或快速导出。",
+    "proTip3": "想看有没有新版本，点击下方「检查更新」。"
   },
   "tips": {
     "fastBrowser": "小贴士：点左侧任意目录，马上就能浏览里面的 RAW",
@@ -53,5 +54,12 @@
     "communityThanks": "特别感谢所有在 GitHub 提交 Issue、贡献测试样片、翻译建议与赞助支持本项目的摄影师与社区成员。",
     "creditsTitle": "技术与致谢",
     "techStack": "核心技术栈：Rust + Tauri + React · ExifTool · FFmpeg"
+  },
+  "update": {
+    "packageSize": "安装包 {{size}}",
+    "lightweightHint": "更新会保留全部设置。Mac 上请先退出本软件，再把新版拖进「应用程序」并选择「替换」。",
+    "downloadUpdatePkg": "下载更新",
+    "downloadReady": "更新已下载并校验通过，点击下方按钮打开：",
+    "manualFallbackHint": "如果一直下载失败，请点击「打开官网」下载 SuperPicky 纯净版，覆盖安装后设置会保留。"
   }
 }

@@ -1,0 +1,3 @@
+/* 访达、程序坞和菜单栏里的名字 / Name in Finder, the Dock and the menu bar. */
+"CFBundleDisplayName" = "SuperPicky Viewer";
+"CFBundleName" = "SuperPicky Viewer";

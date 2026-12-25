@@ -1084,8 +1084,7 @@
     "creditsTitle": "Open-Source Models, Data & Credits",
     "techStack": "Built with Rust + Tauri + React · ONNX Runtime · ExifTool · FFmpeg",
     "roleModelTraining": "Model Training",
-    "roleCommunityQa": "QA & Feedback",
-    "siblingApp": "From the maker of SuperPicky"
+    "roleCommunityQa": "QA & Feedback"
   },
   "folderWatch": {
     "added_one": "{{count}} new photo found, folder refreshed",

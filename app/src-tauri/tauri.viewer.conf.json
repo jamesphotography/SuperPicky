@@ -1,9 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "RawViewer",
-  "version": "1.0.0",
-  "identifier": "com.jamesphotography.viewer-dev",
-  "mainBinaryName": "rawviewer",
+  "productName": "SuperPicky Viewer",
+  "identifier": "com.jamesphotography.superpicky.viewer",
+  "mainBinaryName": "superpicky-viewer",
   "build": {
     "beforeBuildCommand": "pnpm build:viewer",
     "frontendDist": "../dist-viewer"
@@ -11,7 +10,7 @@
   "app": {
     "windows": [
       {
-        "title": "RawViewer",
+        "title": "SuperPicky Viewer",
         "width": 1400,
         "height": 900,
         "maximized": true,
@@ -32,10 +31,17 @@
       "resources/species_ref.sqlite": null,
       "resources/sounds/done.wav": null,
       "../../SuperBirdIDPlugin.lrplugin/": null,
-      "resources/geo_ref.sqlite": "resources/geo_ref.sqlite"
+      "resources/geo_ref.sqlite": "resources/geo_ref.sqlite",
+      "../THIRD_PARTY_NOTICES.txt": null,
+      "../THIRD_PARTY_NOTICES.viewer.txt": "THIRD_PARTY_NOTICES.txt"
     },
     "macOS": {
-      "infoPlist": "Info.viewer.plist"
+      "infoPlist": "Info.viewer.plist",
+      "files": {
+        "Resources/en.lproj/InfoPlist.strings": "../packaging/mac-viewer/en.lproj/InfoPlist.strings",
+        "Resources/zh-Hans.lproj/InfoPlist.strings": "../packaging/mac-viewer/zh-Hans.lproj/InfoPlist.strings",
+        "Resources/zh-Hant.lproj/InfoPlist.strings": "../packaging/mac-viewer/zh-Hant.lproj/InfoPlist.strings"
+      }
     },
     "windows": {
       "nsis": {

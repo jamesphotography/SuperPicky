@@ -9,7 +9,7 @@ const host = process.env.TAURI_DEV_HOST;
 const src = (path: string) => fileURLToPath(new URL(`./src/${path}`, import.meta.url));
 const viewerTitle = {
   name: "viewer-title",
-  transformIndexHtml: (html: string) => html.replace("<title>SuperPicky</title>", "<title>RawViewer</title>"),
+  transformIndexHtml: (html: string) => html.replace("<title>SuperPicky</title>", "<title>SuperPicky Viewer</title>"),
 };
 
 // https://vite.dev/config/
