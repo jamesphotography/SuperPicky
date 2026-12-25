@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- 出现在「打开方式」里；Alternate 表示不抢默认软件。格式和 scanner.rs 的 EXTENSIONS 一致。
+       Offered under "Open With"; Alternate never takes over the default app. Same formats as
+       EXTENSIONS in scanner.rs. -->
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Photo</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>nef</string>
+        <string>nrw</string>
+        <string>cr3</string>
+        <string>cr2</string>
+        <string>arw</string>
+        <string>raf</string>
+        <string>orf</string>
+        <string>ori</string>
+        <string>dng</string>
+        <string>pef</string>
+        <string>rw2</string>
+        <string>jpg</string>
+        <string>jpeg</string>
+        <string>hif</string>
+        <string>heif</string>
+        <string>heic</string>
+        <string>tif</string>
+        <string>tiff</string>
+        <string>png</string>
+        <string>webp</string>
+      </array>
+    </dict>
+  </array>
+</dict>
+</plist>

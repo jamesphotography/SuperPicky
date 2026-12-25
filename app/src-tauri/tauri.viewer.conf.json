@@ -35,7 +35,12 @@
       "resources/geo_ref.sqlite": "resources/geo_ref.sqlite"
     },
     "macOS": {
-      "infoPlist": null
+      "infoPlist": "Info.viewer.plist"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "../packaging/windows/viewer-hooks.nsh"
+      }
     }
   }
 }

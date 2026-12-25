@@ -5,6 +5,9 @@
 import { describe, expect, it } from "vitest";
 import * as culling from "@culling";
 import tauriConf from "../src-tauri/tauri.viewer.conf.json";
+import plist from "../src-tauri/Info.viewer.plist?raw";
+import scanner from "../src-tauri/src/scanner.rs?raw";
+import hooks from "../packaging/windows/viewer-hooks.nsh?raw";
 import { tipKeys, videoCopyKeys } from "./advancedFeatures";
 import { BUILTIN_RENAME_PRESETS, DEFAULT_RENAME_OPTIONS, RENAME_TOKENS } from "./batchRename";
 import type { CullingHost, CullingState } from "./culling/types";
@@ -149,3 +152,58 @@ const HIDDEN_IN_VIEWER = [
   "burstStack.engineMixed",
   "burstStack.engineAll",
 ];
+
+// 「打开方式」：格式表以 scanner.rs 为准，加了新格式这里会提醒 / "Open with": scanner.rs is the list of formats.
+describe("open with", () => {
+  const rustList = (name: string) =>
+    [...(new RegExp(`const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\]`).exec(scanner)?.[1] ?? "").matchAll(/"(\w+)"/g)].map((m) => m[1]);
+  const formats = rustList("EXTENSIONS");
+  const heif = rustList("HEIF");
+
+  it("reads the formats from the scanner", () => {
+    expect(formats).toContain("nef");
+    expect(heif.sort()).toEqual(["heic", "heif", "hif"]);
+  });
+
+  it("macOS: every picture format, as an alternate viewer", () => {
+    expect(tauriConf.bundle.macOS.infoPlist).toBe("Info.viewer.plist");
+    const listed = /<key>CFBundleTypeExtensions<\/key>\s*<array>([^]*?)<\/array>/.exec(plist)?.[1] ?? "";
+    expect([...listed.matchAll(/<string>(\w+)<\/string>/g)].map((m) => m[1]).sort()).toEqual([...formats].sort());
+    expect(plist).toMatch(/<key>CFBundleTypeRole<\/key>\s*<string>Viewer<\/string>/);
+    expect(plist).toMatch(/<key>LSHandlerRank<\/key>\s*<string>Alternate<\/string>/);
+    expect(plist.match(/<key>LSHandlerRank<\/key>/g)).toHaveLength(1);
+  });
+
+  it("Windows: every format it can show, without HEIF", () => {
+    expect(tauriConf.bundle.windows.nsis.installerHooks).toBe("../packaging/windows/viewer-hooks.nsh");
+    const listed = [...hooks.matchAll(/^\s*!insertmacro \$\{ACTION\} "(\w+)"/gm)].map((m) => m[1]);
+    expect(listed.sort()).toEqual(formats.filter((f) => !heif.includes(f)).sort());
+  });
+
+  it("Windows: never touches the default program", () => {
+    // Tauri's own associations overwrite each extension's default program.
+    expect(tauriConf.bundle).not.toHaveProperty("fileAssociations");
+    const writes = [...hooks.matchAll(/^\s*WriteReg\w+ SHCTX "([^"]+)" "([^"]*)"/gm)];
+    expect(writes.length).toBeGreaterThan(0);
+    for (const [, key, name] of writes) {
+      if (/^Software\\Classes\\\./.test(key)) {
+        expect(key).toBe("Software\\Classes\\.${EXT}\\OpenWithProgids");
+        expect(name).toBe("${VIEWER_PROGID}");
+      } else {
+        expect(key).toMatch(/^Software\\Classes\\(\$\{VIEWER_PROGID\}|\$\{VIEWER_APPKEY\})(\\|$)/);
+      }
+    }
+    expect(hooks).not.toMatch(/UserChoice|APP_ASSOCIATE/);
+  });
+
+  it("Windows: uninstalling removes its own entries and nothing else", () => {
+    const deletes = [...hooks.matchAll(/^\s*(DeleteReg\w+) (.*)$/gm)].map((m) => `${m[1]} ${m[2].trim()}`);
+    expect(deletes.sort()).toEqual([
+      'DeleteRegKey SHCTX "Software\\Classes\\${VIEWER_APPKEY}"',
+      'DeleteRegKey SHCTX "Software\\Classes\\${VIEWER_PROGID}"',
+      'DeleteRegValue SHCTX "Software\\Classes\\.${EXT}\\OpenWithProgids" "${VIEWER_PROGID}"',
+    ]);
+    expect(hooks).toMatch(/!macro NSIS_HOOK_POSTINSTALL/);
+    expect(hooks).toMatch(/!macro NSIS_HOOK_PREUNINSTALL/);
+  });
+});

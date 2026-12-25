@@ -77,3 +77,11 @@ M3 Max、本机 SSD、macOS 27.3，发布构建（不含引擎，独立应用标
 
 首屏和滚动都在 10% 以内。单张慢翻的 p50 高 1–8 ms，不到一帧；大图与预览代码没有改动，
 目前当作波动，任务 8 改动单张打开流程时用更多轮次再比。
+
+## 「打开方式」待测（Windows）
+
+`app/packaging/windows/viewer-hooks.nsh` 还没有编译和安装过。打出 Windows 安装包后，在干净的系统上核对：
+
+1. 安装前后，`.jpg`、`.nef`、`.cr3`、`.arw` 的默认软件不变。
+2. 右键「打开方式」里有看图版，双击和一次打开多张都正常，能手动设为默认。
+3. 卸载后，`HKCU\Software\Classes` 下的 `rawviewer.Image`、`Applications\rawviewer.exe` 和各扩展名 `OpenWithProgids` 里的 `rawviewer.Image` 都已清除。
