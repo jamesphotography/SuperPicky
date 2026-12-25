@@ -59,7 +59,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-latest]
+        # macos-15 常排不到机器，与打包流程一样用 macos-26 / macos-15 often gets no runner; same as the builds.
+        os: [macos-26, windows-latest]
         edition: [superpicky, viewer]
     runs-on: ${{ matrix.os }}
     env:

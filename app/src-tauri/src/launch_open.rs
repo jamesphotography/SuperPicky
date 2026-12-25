@@ -349,9 +349,11 @@ mod tests {
     fn relative_photo_uses_cwd() {
         let d = tmp();
         std::fs::create_dir(d.join("sub")).unwrap();
-        let files = touch(&d, &["sub/A.NEF"]);
+        touch(&d, &["sub/A.NEF"]);
         let got = from_args(&["bv", "sub/../sub/A.NEF"], &d).unwrap();
-        assert_eq!((got.path, got.files), (d.join("sub").to_string_lossy().into_owned(), strings(&files)));
+        // 逐级 join，Windows 上才是反斜杠 / Joined level by level, so Windows gets backslashes.
+        let photo = d.join("sub").join("A.NEF");
+        assert_eq!((got.path, got.files), (d.join("sub").to_string_lossy().into_owned(), strings(&[photo])));
         std::fs::remove_dir_all(d).unwrap();
     }
 
@@ -363,9 +365,10 @@ mod tests {
         let got = requests_from_paths(std::slice::from_ref(&gone), Path::new("/")).unwrap();
         assert_eq!((got.path, got.files), (d.to_string_lossy().into_owned(), strings(&[gone])));
         // 文件夹也没了 / Its folder is gone too.
-        let lost = d.join("no/such/A.NEF");
+        let folder = d.join("no").join("such");
+        let lost = folder.join("A.NEF");
         let got = requests_from_paths(std::slice::from_ref(&lost), Path::new("/")).unwrap();
-        assert_eq!((got.path, got.files), (d.join("no/such").to_string_lossy().into_owned(), strings(&[lost])));
+        assert_eq!((got.path, got.files), (folder.to_string_lossy().into_owned(), strings(&[lost])));
         std::fs::remove_dir_all(d).unwrap();
     }
 
