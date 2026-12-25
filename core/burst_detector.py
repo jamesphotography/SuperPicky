@@ -8,9 +8,10 @@
 4. 分组处理 (子目录 + 标签)
 """
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, List, Optional, Tuple, Dict
+from typing import Any, Callable, List, Optional, Tuple, Dict
 import os
 import subprocess
 import json
@@ -101,26 +102,155 @@ class BurstDetector:
 
         return find_exiftool()
     
-    def read_timestamps(self, filepaths: List[str]) -> List[PhotoTimestamp]:
+    # 同时读取的 ExifTool 进程数上限，与 RAW 预览提取一致
+    # Most ExifTool processes reading at once, same as the RAW preview stage
+    READ_WORKERS = 4
+    # 每个进程一次至少读这么多张，免得进程启动时间盖过读取时间
+    # Fewest files per process, so start-up does not outweigh the reading
+    MIN_READ_CHUNK = 50
+
+    def read_timestamps(
+        self,
+        filepaths: List[str],
+        progress: Optional[Callable[[int, int], None]] = None,
+        should_stop: Optional[Callable[[], bool]] = None,
+    ) -> List[PhotoTimestamp]:
         """
-        批量读取照片的精确时间戳
-        
-        Args:
-            filepaths: 文件路径列表
-            
-        Returns:
-            PhotoTimestamp 列表
+        批量读取照片的精确时间戳（分块并行）。
+
+        多数相机只需要标准 EXIF，用 -fast2 跳过厂商私有数据（尼康的要解密，占一半时间）；
+        需要私有数据的（见 _needs_full_read）再完整读一遍，结果与逐张完整读取相同。
+
+        参数:
+        filepaths (List[str]): 文件路径列表
+        progress (Callable): 每读完一块调用一次 (已读张数, 总张数)，在调用方线程执行
+        should_stop (Callable): 返回 True 时不再读后面的块
+
+        返回:
+        List[PhotoTimestamp]: 与输入顺序一致；读不到的文件不在其中
+
+        Read precise capture times in parallel chunks. Most cameras only need
+        standard EXIF, so -fast2 skips maker notes (Nikon's are encrypted and took
+        half the time); files that need them (see _needs_full_read) are read again
+        in full, giving the same result as a full read of every file.
+
+        Parameters:
+        filepaths (List[str]): file paths
+        progress (Callable): called with (read, total) after each chunk, on the caller's thread
+        should_stop (Callable): when it returns True the remaining chunks are skipped
+
+        Return:
+        List[PhotoTimestamp]: in input order; unreadable files are left out
         """
-        if not filepaths:
+        # 路径按行传给 ExifTool，含换行的名字会被拆成别的参数，跳过
+        # Paths go to ExifTool one per line; a name with a line break would be split into other arguments
+        paths = [os.path.abspath(p) for p in filepaths if "\n" not in p and "\r" not in p]
+        if not paths:
             return []
-        
-        # V3.9.4: 预处理路径，确保全部是规范的绝对路径
-        filepaths = [os.path.abspath(p) for p in filepaths]
-        
-        # 使用 exiftool 批量读取，使用 -@ - 避免命令行长度限制
+
+        total = len(paths)
+        workers = max(1, min(self.READ_WORKERS, os.cpu_count() or 1, total // self.MIN_READ_CHUNK))
+        size = max(self.MIN_READ_CHUNK, -(-total // (workers * 5)))
+        chunks = [paths[i:i + size] for i in range(0, total, size)]
+        # 一批通常来自同一台相机：先看第一张，需要完整读取的就不用读两遍
+        # A batch usually comes from one camera: check the first file to avoid reading everything twice
+        first = self._run_exiftool(paths[:1], fast=True) if len(chunks) > 1 else []
+        full_only = any(self._needs_full_read(item) for item in first)
+
+        results: Dict[int, List[dict]] = {}
+        done = 0
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {pool.submit(self._read_chunk, chunk, full_only): i for i, chunk in enumerate(chunks)}
+            for future in as_completed(futures):
+                index = futures[future]
+                results[index] = future.result()
+                done += len(chunks[index])
+                if progress:
+                    progress(done, total)
+                if should_stop and should_stop():
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    break
+        return self._parse_exif_timestamps([item for i in sorted(results) for item in results[i]])
+
+    def _needs_full_read(self, item: dict) -> bool:
+        """
+        快速读取的结果够不够用：登记了连拍序号的厂商、以及标准 EXIF 里没有机身序列号的
+        相机（如奥林巴斯），这些值只在厂商私有数据里。
+
+        参数:
+        item (dict): -fast2 读到的记录
+
+        返回:
+        bool: True 表示要完整再读一遍
+
+        Whether the quick read is not enough: makers with a burst sequence number,
+        and cameras without a body serial in standard EXIF (e.g. Olympus), keep
+        those values in maker notes only.
+
+        Parameters:
+        item (dict): a record read with -fast2
+
+        Return:
+        bool: True when the file must be read again in full
+        """
+        make = str(item.get('Make', '')).strip().upper()
+        return make in self.SEQUENCE_READERS or not item.get('SerialNumber')
+
+    def _read_chunk(self, paths: List[str], full_only: bool) -> List[dict]:
+        """
+        读一块文件，必要时对其中一部分补一次完整读取。
+
+        参数:
+        paths (List[str]): 这一块的绝对路径
+        full_only (bool): True 时直接完整读取
+
+        返回:
+        List[dict]: ExifTool 记录
+
+        Read one chunk, reading some files again in full when needed.
+
+        Parameters:
+        paths (List[str]): absolute paths of the chunk
+        full_only (bool): read in full right away
+
+        Return:
+        List[dict]: ExifTool records
+        """
+        items = self._run_exiftool(paths, fast=not full_only)
+        if full_only:
+            return items
+        again = [item['SourceFile'] for item in items if item.get('SourceFile') and self._needs_full_read(item)]
+        if not again:
+            return items
+        full = {item.get('SourceFile'): item for item in self._run_exiftool(again, fast=False)}
+        return [full.get(item.get('SourceFile'), item) for item in items]
+
+    def _run_exiftool(self, paths: List[str], fast: bool) -> List[dict]:
+        """
+        跑一次 ExifTool 读取连拍检测要用的标签；失败时打印原因并返回空列表。
+
+        参数:
+        paths (List[str]): 绝对路径
+        fast (bool): 是否用 -fast2 跳过厂商私有数据
+
+        返回:
+        List[dict]: 每个文件一条记录
+
+        Run ExifTool once for the tags burst detection uses; on failure print why
+        and return an empty list.
+
+        Parameters:
+        paths (List[str]): absolute paths
+        fast (bool): skip maker notes with -fast2
+
+        Return:
+        List[dict]: one record per file
+        """
+        # 使用 -@ - 避免命令行长度限制 / -@ - avoids the command-line length limit
         cmd = [
             self.exiftool_path,
-            '-charset', 'utf8',
+            '-charset', 'utf8', '-charset', 'filename=utf8',
+            *(['-fast2'] if fast else []),
             '-json',
             '-DateTimeOriginal',
             '-SubSecTimeOriginal',
@@ -131,61 +261,37 @@ class BurstDetector:
             '-SequenceNumber',
             '-@', '-'
         ]
-        
         try:
-            # 将路径列表转换为换行符分隔的字符串
-            paths_input = "\n".join(filepaths)
-            
-            # V3.9.4: 在 Windows 上隐藏控制台窗口
-            creationflags = subprocess.CREATE_NO_WINDOW if sys.platform.startswith('win') else 0
-            
             result = subprocess.run(
                 cmd,
-                input=paths_input.encode('utf-8'),  # 转换为字节
+                input="\n".join(paths).encode('utf-8'),
                 capture_output=True,
-                text=False,  # 使用 bytes 模式，避免自动解码
-                timeout=max(60, len(filepaths) // 10),  # 根据文件数量动态调整超时
-                creationflags=creationflags
+                timeout=max(60, len(paths)),
+                # 在 Windows 上隐藏控制台窗口 / no console window on Windows
+                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform.startswith('win') else 0,
             )
-            
             stdout_bytes = result.stdout or b""
             if not stdout_bytes.strip():
                 if result.stderr:
-                    stderr_bytes = result.stderr
-                    decoded_stderr = None
-                    for encoding in ['utf-8', 'gbk', 'gb2312', 'latin-1']:
-                        try:
-                            decoded_stderr = stderr_bytes.decode(encoding)
-                            break
-                        except UnicodeDecodeError:
-                            continue
-                    if decoded_stderr is None and stderr_bytes:
-                        decoded_stderr = stderr_bytes.decode('latin-1')
-                    print(f"⚠️ ExifTool 输出为空: {decoded_stderr}")
+                    print(f"⚠️ ExifTool 输出为空: {self._decode(result.stderr)}")
                 return []
-            
-            # 解码输出
-            decoded_output = None
-            for encoding in ['utf-8', 'gbk', 'gb2312', 'latin-1']:
-                try:
-                    decoded_output = stdout_bytes.decode(encoding)
-                    break
-                except UnicodeDecodeError:
-                    continue
-            
-            if decoded_output is None:
-                decoded_output = stdout_bytes.decode('latin-1')
-            
-            exif_data = json.loads(decoded_output)
-            return self._parse_exif_timestamps(exif_data)
-            
+            return json.loads(self._decode(stdout_bytes))
         except subprocess.TimeoutExpired:
             print("⚠️ ExifTool 读取超时")
-            return []
         except json.JSONDecodeError as e:
             print(f"⚠️ 解析 EXIF JSON 失败: {e}")
-            return []
-    
+        return []
+
+    @staticmethod
+    def _decode(data: bytes) -> str:
+        """ExifTool 输出转文字，不是 UTF-8 时依次试其他编码 / Decode ExifTool output, trying other encodings after UTF-8."""
+        for encoding in ('utf-8', 'gbk'):
+            try:
+                return data.decode(encoding)
+            except UnicodeDecodeError:
+                continue
+        return data.decode('latin-1')
+
     def _parse_exif_timestamps(self, exif_data: List[dict]) -> List[PhotoTimestamp]:
         """
         解析 EXIF 数据为 PhotoTimestamp 列表
