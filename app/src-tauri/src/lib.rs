@@ -476,6 +476,12 @@ mod tests {
     }
 
     #[test]
+    fn ampersands_survive_in_menu_labels() {
+        assert_eq!(super::menu_text("Guide & Shortcuts"), "Guide && Shortcuts");
+        assert_eq!(super::menu_text("指南"), "指南");
+    }
+
+    #[test]
     fn menu_labels_deserializes_from_camel_case_json() {
         let json = r#"{
             "file": "文件",
@@ -1294,6 +1300,12 @@ async fn open_third_party_notices(app: AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// 菜单把单个 `&` 当成快捷字母的标记而不显示，要写成两个。
+/// Menus take a single `&` as a mnemonic mark and drop it, so it is doubled.
+fn menu_text(label: &str) -> String {
+    label.replace('&', "&&")
+}
+
 #[tauri::command]
 fn set_menu_labels(labels: MenuLabels, menu: State<'_, MenuState>) {
     let _ = menu.file_submenu.set_text(&labels.file);
@@ -1404,7 +1416,7 @@ fn set_menu_labels(labels: MenuLabels, menu: State<'_, MenuState>) {
         let _ = menu.help_submenu.set_text(label);
     }
     if let Some(label) = &labels.help_guide {
-        let _ = menu.help_guide_item.set_text(label);
+        let _ = menu.help_guide_item.set_text(menu_text(label));
     }
     #[cfg(feature = "culling")]
     if let Some(label) = &labels.help_onboarding {
@@ -1965,7 +1977,7 @@ pub fn run() {
 
             let about_item = MenuItemBuilder::with_id("about-app", format!("About {}", brand::NAME)).build(app)?;
 
-            let help_guide_item = MenuItemBuilder::with_id("help-guide", "Guide & Shortcuts")
+            let help_guide_item = MenuItemBuilder::with_id("help-guide", menu_text("Guide & Shortcuts"))
                 .accelerator("CmdOrCtrl+/")
                 .build(app)?;
             #[cfg(feature = "culling")]

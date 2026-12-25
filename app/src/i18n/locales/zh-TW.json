@@ -1058,7 +1058,7 @@
     "techStack": "核心技術棧：Rust + Tauri + React · ONNX Runtime · ExifTool · FFmpeg",
     "roleModelTraining": "模型訓練",
     "roleCommunityQa": "測試與建議",
-    "siblingApp": "拍鳥？試試 SuperPicky"
+    "siblingApp": "與 SuperPicky 同一作者"
   },
   "folderWatch": {
     "added_other": "發現 {{count}} 張新照片，已重新整理"

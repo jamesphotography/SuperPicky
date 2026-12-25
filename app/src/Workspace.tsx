@@ -17,6 +17,8 @@ interface Props {
   showRight: boolean;
   /** Edge handles that collapse/expand the side panels (hidden in focus mode). */
   handles: boolean;
+  /** 右侧没有面板时设为 false / False where there is no right panel. */
+  rightHandle?: boolean;
   onToggleLeft: () => void;
   onToggleRight: () => void;
   left: ReactNode;
@@ -46,7 +48,7 @@ function EdgeHandle({ side, open, label, onClick }: { side: "left" | "right"; op
   );
 }
 
-export function Workspace({ showLeft, showRight, handles, onToggleLeft, onToggleRight, left, center, right, overlay }: Props) {
+export function Workspace({ showLeft, showRight, handles, rightHandle = true, onToggleLeft, onToggleRight, left, center, right, overlay }: Props) {
   const { t } = useTranslation();
   return (
     <div className="flex min-h-0 flex-1 gap-1.5">
@@ -55,7 +57,7 @@ export function Workspace({ showLeft, showRight, handles, onToggleLeft, onToggle
         {center}
         {overlay}
         {handles && <EdgeHandle side="left" open={showLeft} label={t("keys.toggleLeftPanel")} onClick={onToggleLeft} />}
-        {handles && <EdgeHandle side="right" open={showRight} label={t("keys.toggleRightPanel")} onClick={onToggleRight} />}
+        {handles && rightHandle && <EdgeHandle side="right" open={showRight} label={t("keys.toggleRightPanel")} onClick={onToggleRight} />}
       </main>
       {showRight && <aside className="w-[18.75rem] shrink-0 overflow-hidden rounded-lg bg-bg-secondary">{right}</aside>}
     </div>

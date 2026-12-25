@@ -44,7 +44,8 @@ const VIDEO_WORKERS: usize = 2;
 
 /// Shown for files that have no usable preview. A real image, so the front
 /// end can tell it apart from a cancelled request (which errors).
-const NO_PREVIEW_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200" viewBox="0 0 300 200"><rect width="300" height="200" fill="#2a2a2a"/><text x="150" y="105" fill="#888" font-family="sans-serif" font-size="18" text-anchor="middle">no preview</text></svg>"##;
+/// 图标代替文字，各语言通用 / A picture instead of words, so it suits every language.
+const NO_PREVIEW_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200" viewBox="0 0 300 200"><rect width="300" height="200" fill="#2a2a2a"/><g data-kind="no-preview" transform="translate(126 76) scale(2)" fill="none" stroke="#777" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3-3a2 2 0 0 0-3 0l-9 9"/><path d="M2 2l20 20"/></g></svg>"##;
 
 /// What a `thumb://` request asks for: the grid thumbnail (a video's poster)
 /// a video's 12-frame skim strip (`/<gen>-<idx>-strip`), or the bird cropped out of a
@@ -1186,7 +1187,7 @@ mod tests {
             MakeItem::Svg(bytes) => {
                 let text = String::from_utf8(bytes).unwrap();
                 assert!(text.contains("<svg") && text.contains("MP4"));
-                assert!(!text.contains("no preview"));
+                assert!(!text.contains("no-preview"));
             }
             other => panic!("expected video SVG placeholder, got {other:?}"),
         }

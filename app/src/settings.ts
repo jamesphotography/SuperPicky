@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { Editor } from "./api";
+import { HAS_CULLING } from "./edition";
 
 export type Theme = "dark" | "grey";
 export type StartupMode = "cull" | "browse";
@@ -92,9 +93,10 @@ export interface Settings {
 const KEY = "bv.settings";
 const DEFAULTS: Settings = {
   theme: "dark",
-  startupMode: "cull",
-  showSplash: true,
-  onboardingCompleted: false,
+  // 看图版没有选片首页、启动画面、新手引导和鸟的裁剪 / The viewer has no culling home, splash, guide or bird crops.
+  startupMode: HAS_CULLING ? "cull" : "browse",
+  showSplash: HAS_CULLING,
+  onboardingCompleted: !HAS_CULLING,
   showHomeTips: true,
   uiSize: "standard",
   devHud: false,
@@ -126,7 +128,7 @@ const DEFAULTS: Settings = {
   advancedUnlocked: false,
   labPanorama: false,
   labAesthetics: false,
-  gridBirdCrop: true,
+  gridBirdCrop: HAS_CULLING,
   autoAdvance: false,
   autoRefresh: true,
   slideshowSeconds: 4,

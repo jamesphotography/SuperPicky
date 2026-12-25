@@ -1085,7 +1085,7 @@
     "techStack": "Built with Rust + Tauri + React · ONNX Runtime · ExifTool · FFmpeg",
     "roleModelTraining": "Model Training",
     "roleCommunityQa": "QA & Feedback",
-    "siblingApp": "Photograph birds? Try SuperPicky"
+    "siblingApp": "From the maker of SuperPicky"
   },
   "folderWatch": {
     "added_one": "{{count}} new photo found, folder refreshed",

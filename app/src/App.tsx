@@ -5,7 +5,7 @@ import { listenSafe } from "./tauriListen";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { Columns2, Compass, Contrast, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, ImagePlus, Inbox, Info, LayoutGrid, Maximize2, MonitorUp, Play, RefreshCw, RotateCcw, RotateCw, Search, Send, Settings2, Square, Tag, X } from "lucide-react";
+import { Columns2, Compass, Contrast, Copy, Crosshair, Download, FolderOpen, History, House, ImageDown, ImagePlus, Inbox, Info, LayoutGrid, Maximize2, MonitorUp, PanelLeft, PanelRight, Play, RefreshCw, RotateCcw, RotateCw, Search, Send, Settings2, Square, Tag, X } from "lucide-react";
 import clsx from "clsx";
 import { emitTo } from "@tauri-apps/api/event";
 import { CLOSED_EVENT, KEY_EVENT, PHOTO_EVENT, READY_EVENT, setSecondScreen, type SecondScreenPhoto } from "./secondScreen";
@@ -149,7 +149,8 @@ import {
 } from "@culling";
 import { SettingRow } from "./SettingRow";
 import { entryPath } from "./entryPath";
-import { APP_NAME, HAS_APPLE_PHOTOS, HAS_CULLING, HAS_UPDATES, WEBSITE_URL } from "./edition";
+import { APP_NAME, HAS_APPLE_PHOTOS, HAS_CULLING, HAS_UPDATES, TOOLBAR, WEBSITE_URL, type ToolbarItem } from "./edition";
+import { OpenFolderMenu, RatingButtons, SortSelect } from "./ViewerToolbar";
 
 export default function App() {
   const [folder, setFolder] = useState<Opened | null>(null);
@@ -2419,6 +2420,24 @@ export default function App() {
   const photoTools = folder !== null && !onHome && !statsOpen;
   const sendableCount = folder ? filterSendableIndices(targets(sel), folder.entries).length : 0;
 
+  /** 这个版本的顶栏有没有这一项 / Whether this edition's top bar has the item. */
+  const inBar = (item: ToolbarItem) => TOOLBAR.includes(item);
+  const goHome = () => {
+    if (fullscreenRef.current) exitFullscreen();
+    culling.onGoHome();
+    setLayout(exitFocus);
+    setView("grid");
+    setHome(true);
+  };
+  const reloadFolder = () => {
+    if (!folder) return;
+    if (activeCollectionId) void openCollectionById(activeCollectionId, { refresh: true, keepPos: Math.max(0, selectedPos) });
+    else void load(folder.root, recursive);
+  };
+  /** 顶栏打星的对象，和按数字键一样 / What the top bar's stars rate, same as the number keys. */
+  const rateable =
+    folder && selected !== null ? (view === "grid" ? targets(sel) : [selected]).filter((i) => !folder.entries[i]?.isVideo) : [];
+
   const tipsBar = settings.showHomeTips ? (
     <HomeTipsBar onOpenHelp={() => setHelpOpen(true)} onDismiss={() => updateSettings({ showHomeTips: false })} />
   ) : undefined;
@@ -2447,7 +2466,16 @@ export default function App() {
             {t("app.byline")}
           </span>
         </span>
-        <IconButton
+        {inBar("openFolder") && (
+          <OpenFolderMenu
+            recent={recent}
+            onPick={pick}
+            onOpenRecent={openRecent}
+            onHome={onHome ? undefined : goHome}
+            onReload={photoTools ? reloadFolder : undefined}
+          />
+        )}
+        {inBar("home") && <IconButton
           icon={House}
           label={onHome && folder ? `${t("keys.backToPhotos")} (Esc)` : t("toolbar.home")}
           active={onHome}
@@ -2457,13 +2485,9 @@ export default function App() {
               if (folder) setHome(false);
               return;
             }
-            if (fullscreenRef.current) exitFullscreen();
-            culling.onGoHome();
-            setLayout(exitFocus);
-            setView("grid");
-            setHome(true);
+            goHome();
           }}
-        />
+        />}
         {culling.toolbarModes}
         {photoTools && (
           <SegmentedControl
@@ -2497,7 +2521,16 @@ export default function App() {
               </span>
             </button>
           )}
-          {photoTools && view !== "grid" && (
+          {photoTools && inBar("rating") && (
+            <RatingButtons
+              rating={selected !== null ? getMark(selected).rating : 0}
+              disabled={rateable.length === 0 || marksLocked}
+              onRate={(rating) => {
+                if (!fileOpBusy.current) rateable.forEach((i) => updateMark(i, { rating }));
+              }}
+            />
+          )}
+          {photoTools && view !== "grid" && inBar("overlays") && (
             <>
               <IconButton
                 icon={Crosshair}
@@ -2526,6 +2559,10 @@ export default function App() {
                 active={settings.showNavigator}
                 onClick={() => updateSettings({ showNavigator: !settings.showNavigator })}
               />
+            </>
+          )}
+          {photoTools && view !== "grid" && inBar("slideshow") && (
+            <>
               <IconButton
                 icon={Maximize2}
                 label={`${t("keys.fullscreen")} (F)`}
@@ -2542,7 +2579,7 @@ export default function App() {
               />
             </>
           )}
-          {photoTools && sendableCount > 0 && (
+          {photoTools && sendableCount > 0 && inBar("rotate") && (
             <>
               <IconButton
                 icon={RotateCcw}
@@ -2587,7 +2624,8 @@ export default function App() {
               )}
             </div>
           )}
-          {photoTools && targets(sel).length > 0 && (
+          {photoTools && inBar("sort") && <SortSelect value={sortOrder} onChange={setSortOrder} />}
+          {photoTools && targets(sel).length > 0 && inBar("export") && (
             <IconButton
               icon={ImageDown}
               label={t("quickExport.toolbarBtn")}
@@ -2596,7 +2634,7 @@ export default function App() {
               onClick={() => setExportDialog({ generation: folder.generation, indices: targets(sel) })}
             />
           )}
-          {photoTools && targets(sel).length > 0 && (
+          {photoTools && targets(sel).length > 0 && inBar("metadata") && (
             <IconButton
               icon={Tag}
               label={t("exifEditor.toolbarBtn")}
@@ -2604,7 +2642,7 @@ export default function App() {
               onClick={() => setExifDialog({ generation: folder.generation, indices: targets(sel) })}
             />
           )}
-          {photoTools && (targets(sel).length > 0 || (IS_MAC && photoItemsCount > 0)) && (
+          {photoTools && inBar("send") && (targets(sel).length > 0 || (IS_MAC && photoItemsCount > 0)) && (
             <Popover
               trigger={(isOpen, toggle) => (
                 <IconButton
@@ -2651,17 +2689,8 @@ export default function App() {
             </Popover>
           )}
           {culling.toolbarPhoto}
-          {photoTools && (
-            <IconButton
-              icon={RefreshCw}
-              label={t("toolbar.reload")}
-              onClick={() => {
-                if (activeCollectionId) void openCollectionById(activeCollectionId, { refresh: true, keepPos: Math.max(0, selectedPos) });
-                else void load(folder.root, recursive);
-              }}
-            />
-          )}
-          {photoTools && recent.length > 0 && (
+          {photoTools && inBar("reload") && <IconButton icon={RefreshCw} label={t("toolbar.reload")} onClick={reloadFolder} />}
+          {photoTools && recent.length > 0 && inBar("recent") && (
             <Popover
               trigger={(isOpen, toggle) => (
                 <IconButton icon={History} className="group-data-[fit~=4]/bar:hidden" label={t("recent.title")} active={isOpen} onClick={toggle} />
@@ -2682,18 +2711,45 @@ export default function App() {
               )}
             </Popover>
           )}
-          <IconButton
+          {inBar("panels") && (
+            <>
+              <IconButton
+                icon={PanelLeft}
+                label={t("keys.toggleLeftPanel")}
+                active={layout.left}
+                onClick={() => setLayout((s) => togglePane(s, "left"))}
+              />
+              {!onHome && (
+                <IconButton
+                  icon={PanelRight}
+                  label={t("keys.toggleRightPanel")}
+                  active={layout.right}
+                  onClick={() => setLayout((s) => togglePane(s, "right"))}
+                />
+              )}
+            </>
+          )}
+          {/* 看图版的全屏放在最右，网格里也有 / The viewer's fullscreen sits at the far right, in the grid too. */}
+          {photoTools && inBar("panels") && inBar("fullscreen") && (
+            <IconButton
+              icon={Maximize2}
+              label={`${t("keys.fullscreen")} (F)`}
+              disabled={items.length === 0}
+              onClick={() => enterFullscreen(view, selected ?? items[0] ?? null)}
+            />
+          )}
+          {inBar("ingest") && <IconButton
             icon={Download}
             label={t("ingest.toolbarBtn")}
             active={ingestSources !== null}
             onClick={() => setIngestSources([])}
-          />
-          <IconButton
+          />}
+          {inBar("settings") && <IconButton
             icon={Settings2}
             label={t("toolbar.settings")}
             active={settingsPage !== null}
             onClick={() => setSettingsPage((p) => (p ? null : "general"))}
-          />
+          />}
         </div>
       </header>
       )}
@@ -2779,7 +2835,8 @@ export default function App() {
       <Workspace
         layout="lightroom"
         showLeft={!fullscreen && layout.left && !statsOpen}
-        showRight={!fullscreen && layout.right && !statsOpen}
+        showRight={!fullscreen && layout.right && !statsOpen && (HAS_CULLING || !onHome)}
+        rightHandle={HAS_CULLING || !onHome}
         handles={!fullscreen && !inFocus(layout) && !statsOpen}
         onToggleLeft={() => setLayout((s) => togglePane(s, "left"))}
         onToggleRight={() => setLayout((s) => togglePane(s, "right"))}
@@ -3051,7 +3108,9 @@ export default function App() {
               {...culling.gridProps}
               metaFilterOpen={metaFilterOpen}
               metaFilterActive={isMetaFilterActive(metaFilter)}
-              onToggleMetaFilter={() => setMetaFilterOpen((v) => !v)}
+              // 顶栏已有排序和筛选时，网格上方不再重复 / Not repeated above the grid when the top bar has them.
+              hideSort={inBar("sort")}
+              onToggleMetaFilter={inBar("sort") ? undefined : () => setMetaFilterOpen((v) => !v)}
               burstControl={{
                 enabled: settings.burstStackEnabled,
                 fps: settings.burstFps,
@@ -3095,6 +3154,11 @@ export default function App() {
               onOpen={openRecent}
               onPick={pick}
               tipsBar={tipsBar}
+              {...(!HAS_CULLING && {
+                cards,
+                onIngest: (sources: string[]) => setIngestSources(sources),
+                onSettings: () => setSettingsPage("general"),
+              })}
             />
           )
         }

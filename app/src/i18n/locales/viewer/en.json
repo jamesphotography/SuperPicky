@@ -42,6 +42,7 @@
     "featBrowseDesc": "Open RAW, HEIF, and video folders instantly, with 12-frame hover video skim.",
     "featBrowseDescNoSkim": "Open RAW, HEIF, and video folders instantly.",
     "scGroupCulling": "Rating & Flags",
+    "trackBrowseStep2": "Browse Grid, press Enter / E for Loupe, C to compare 2–6 photos, P/X to flag and 1–5 to rate.",
     "trackBrowseStep3": "Select photos to batch edit EXIF/rename or quick export."
   },
   "tips": {

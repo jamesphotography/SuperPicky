@@ -62,6 +62,8 @@ export interface GridPanelProps {
   onFilter: (f: Filter) => void;
   sortOrder: SortOrder;
   onSortOrder: (o: SortOrder) => void;
+  /** 排序已在顶栏时不再显示 / Set when the top bar already has the sort order. */
+  hideSort?: boolean;
   recursive: boolean;
   onRecursive: (v: boolean) => void;
   cellSize: number;
@@ -252,6 +254,8 @@ export function GridPanel(p: GridPanelProps) {
               ))}
             </div>
           )}
+          {/* 顶栏也有一排打星的星星，这里写明是筛选 / The top bar has rating stars too, so say these filter. */}
+          {p.hideSort && <span className="text-text-tertiary">{t("filter.title")}</span>}
           <div className="flex items-center" role="group" aria-label={t("filter.rating")}>
             {[1, 2, 3, 4, 5].map((n) => (
               <button
@@ -345,7 +349,7 @@ export function GridPanel(p: GridPanelProps) {
               sortOrder={p.sortOrder}
               onSortOrder={p.onSortOrder}
             />
-          ) : (
+          ) : p.hideSort ? null : (
             <select
               value={p.sortOrder}
               onChange={(e) => p.onSortOrder(e.target.value as SortOrder)}

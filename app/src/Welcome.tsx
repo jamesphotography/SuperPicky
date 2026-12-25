@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Folder, FolderOpen, History, Images, X } from "lucide-react";
+import { Download, Folder, FolderOpen, HardDrive, History, Images, Settings2, X } from "lucide-react";
 import clsx from "clsx";
-import { existingDirs, type FolderKind } from "./api";
+import { existingDirs, type CardInfo, type FolderKind } from "./api";
 import { clearRecent, removeRecent, type Recent } from "./recent";
 import { Button, Kbd, ICON } from "./ui";
 
@@ -116,9 +116,14 @@ interface Props {
   onOpen: (r: Recent) => void;
   onPick: () => void;
   tipsBar?: React.ReactNode;
+  /** 以下三项只有看图版传入 / Only the viewer passes the next three. */
+  cards?: CardInfo[];
+  /** 打开导卡窗口，空列表表示稍后再选来源 / Opens the import window; an empty list means no source chosen yet. */
+  onIngest?: (sources: string[]) => void;
+  onSettings?: () => void;
 }
 
-export function Welcome({ recent, onOpen, onPick, tipsBar }: Props) {
+export function Welcome({ recent, onOpen, onPick, tipsBar, cards = [], onIngest, onSettings }: Props) {
   const { t } = useTranslation();
   const ago = useAgo();
   const available = useAvailable(recent.slice(0, 1));
@@ -135,10 +140,32 @@ export function Welcome({ recent, onOpen, onPick, tipsBar }: Props) {
         <Images size={ICON.hero} strokeWidth={1.5} className="text-text-tertiary" />
         <div className="text-lg font-semibold">{t("empty.title")}</div>
         <div className="text-sm text-text-secondary">{t("empty.hint")}</div>
-        <Button variant="primary" icon={FolderOpen} className="mt-2" onClick={onPick}>
-          {t("toolbar.openFolder")}
-        </Button>
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+          <Button variant="primary" icon={FolderOpen} onClick={onPick}>
+            {t("toolbar.openFolder")}
+          </Button>
+          {onIngest && (
+            <Button icon={Download} onClick={() => onIngest([])}>
+              {t("ingest.toolbarBtn")}
+            </Button>
+          )}
+        </div>
       </div>
+
+      {onIngest && cards.length > 0 && (
+        <section className="mt-10 flex w-full max-w-lg flex-col gap-2">
+          <h2 className="px-1 text-xs font-semibold tracking-wide text-text-tertiary">{t("ingest.cardsTitle")}</h2>
+          {cards.map((card) => (
+            <div key={card.path} title={card.path} className="flex items-center gap-3 rounded-lg border border-border-color bg-surface px-4 py-2.5">
+              <HardDrive size={ICON.md} className="shrink-0 text-select" />
+              <span className="min-w-0 flex-1 truncate text-sm font-medium">{card.name}</span>
+              <Button size="sm" onClick={() => onIngest([card.path])}>
+                {t("ingest.importBtn")}
+              </Button>
+            </div>
+          ))}
+        </section>
+      )}
 
       {last && (
         <div className="mt-10 flex w-full max-w-lg flex-col gap-6">
@@ -182,7 +209,16 @@ export function Welcome({ recent, onOpen, onPick, tipsBar }: Props) {
           )}
         </div>
       )}
-      {tipsBar && <div className="mt-auto w-full max-w-lg pt-6">{tipsBar}</div>}
+      {(tipsBar || onSettings) && (
+        <div className="mt-auto flex w-full max-w-lg flex-col items-center gap-2 pt-6">
+          {tipsBar && <div className="w-full">{tipsBar}</div>}
+          {onSettings && (
+            <Button size="sm" variant="ghost" icon={Settings2} onClick={onSettings}>
+              {t("toolbar.settings")}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

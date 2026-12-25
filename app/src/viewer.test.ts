@@ -11,7 +11,8 @@ import hooks from "../packaging/windows/viewer-hooks.nsh?raw";
 import { tipKeys, videoCopyKeys } from "./advancedFeatures";
 import { BUILTIN_RENAME_PRESETS, DEFAULT_RENAME_OPTIONS, RENAME_TOKENS } from "./batchRename";
 import type { CullingHost, CullingState } from "./culling/types";
-import { APP_NAME, EDITION, HAS_APPLE_PHOTOS, HAS_CULLING, HAS_UPDATES, WEBSITE_URL } from "./edition";
+import { APP_NAME, EDITION, HAS_APPLE_PHOTOS, HAS_CULLING, HAS_UPDATES, TOOLBAR, WEBSITE_URL } from "./edition";
+import { getSettings } from "./settings";
 import { WATERMARK_TOKENS } from "./export/watermarks";
 import { buildResources } from "./i18n/resources";
 import { ALL_FILTER_DIMENSIONS } from "./metadataFilter";
@@ -58,6 +59,19 @@ describe("viewer edition", () => {
     expect(homes).toEqual([true]);
     expect(culling.cullingSettingsPages).toEqual([]);
     expect(culling.engineConfig()).toBeUndefined();
+  });
+
+  it("the toolbar holds only browsing, rating and filtering", () => {
+    expect(TOOLBAR).toEqual(["openFolder", "views", "rating", "filter", "sort", "panels", "fullscreen"]);
+  });
+
+  it("starts in the browser, without splash, guide or bird crops", () => {
+    expect(getSettings()).toMatchObject({ startupMode: "browse", showSplash: false, onboardingCompleted: true, gridBirdCrop: false });
+  });
+
+  it("names its maker in About", () => {
+    const line = (lang: (typeof LANGS)[number]) => leaves(buildResources()[lang]).find(([k]) => k === "about.siblingApp")?.[1];
+    expect(LANGS.map(line)).toEqual(["From the maker of SuperPicky", "与 SuperPicky 同一作者", "與 SuperPicky 同一作者"]);
   });
 
   it.each(LANGS)("no text in %s mentions birds", (lang) => {
