@@ -3,6 +3,7 @@
  * The only way into the culling part, imported as `@culling`; the viewer edition replaces it with an empty one.
  */
 export { useCulling } from "./useCulling";
+export { ApplePhotosDialog } from "../ApplePhotosDialog";
 export { CullingFilters, CullingMoreFilters, CullingSortSelect, BirdCropButton, RunCullingButton } from "./FilterControls";
 export { BirdCropOption, useBirdCrops } from "./BirdCropOption";
 export { CullingFolderBadges, CullingFolderMenu } from "./FolderActions";
@@ -20,7 +21,6 @@ export {
   StartupModeSetting,
   type CullingSettingsPageId,
 } from "./SettingsPages";
-/** 调用引擎用的配置（批量改名撤销时同步选片记录）/ Engine settings, for keeping records in step with renames. */
 export type { Culling, CullingHost, CullingState } from "./types";
 
 import type { SuperPickyConfig } from "../api";

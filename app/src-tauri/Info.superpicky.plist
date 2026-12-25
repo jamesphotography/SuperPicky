@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSAppleEventsUsageDescription</key>
-  <string>RawViewer uses Apple Events to import your selected photos into Apple Photos albums and write titles, descriptions, and keywords.</string>
+  <string>SuperPicky uses Apple Events to import your selected photos into Apple Photos albums and write species titles, descriptions, and keywords.</string>
 </dict>
 </plist>

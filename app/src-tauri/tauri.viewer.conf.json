@@ -35,7 +35,7 @@
       "resources/geo_ref.sqlite": "resources/geo_ref.sqlite"
     },
     "macOS": {
-      "infoPlist": "Info.viewer.plist"
+      "infoPlist": null
     }
   }
 }

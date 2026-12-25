@@ -27,7 +27,6 @@ mod edition {
 mod edition {
     pub const NAME: &str = "RawViewer";
     pub const PICTURES_DIR: &str = "RawViewer";
-    pub const PHOTOS_IMPORT_FOLDER: &str = "RawViewer Imports";
     pub const TEMP_PREFIX: &str = "rawviewer";
     pub const MANIFEST_URL: Option<&str> = None;
     pub const DOWNLOAD_PAGE: Option<&str> = None;
@@ -42,7 +41,7 @@ mod tests {
     #[cfg(not(feature = "culling"))]
     #[test]
     fn the_viewer_shares_no_name_or_address_with_superpicky() {
-        for v in [NAME, PICTURES_DIR, PHOTOS_IMPORT_FOLDER, TEMP_PREFIX, GEO_DATA] {
+        for v in [NAME, PICTURES_DIR, TEMP_PREFIX, GEO_DATA] {
             assert!(!v.to_lowercase().contains("superpicky") && !v.contains("species"), "{v}");
         }
         assert_eq!((MANIFEST_URL, DOWNLOAD_PAGE), (None, None));

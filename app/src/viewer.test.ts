@@ -8,7 +8,7 @@ import tauriConf from "../src-tauri/tauri.viewer.conf.json";
 import { tipKeys, videoCopyKeys } from "./advancedFeatures";
 import { BUILTIN_RENAME_PRESETS, DEFAULT_RENAME_OPTIONS, RENAME_TOKENS } from "./batchRename";
 import type { CullingHost, CullingState } from "./culling/types";
-import { APP_NAME, EDITION, HAS_CULLING, HAS_UPDATES, WEBSITE_URL } from "./edition";
+import { APP_NAME, EDITION, HAS_APPLE_PHOTOS, HAS_CULLING, HAS_UPDATES, WEBSITE_URL } from "./edition";
 import { WATERMARK_TOKENS } from "./export/watermarks";
 import { buildResources } from "./i18n/resources";
 import { ALL_FILTER_DIMENSIONS } from "./metadataFilter";
@@ -29,6 +29,7 @@ describe("viewer edition", () => {
     expect(EDITION).toBe("viewer");
     expect(HAS_CULLING).toBe(false);
     expect(HAS_UPDATES).toBe(false);
+    expect(HAS_APPLE_PHOTOS).toBe(false);
     expect(WEBSITE_URL).toBeNull();
     expect(APP_NAME).toBe(tauriConf.productName);
     expect(tauriConf.app.windows[0].title).toBe(APP_NAME);
@@ -59,6 +60,11 @@ describe("viewer edition", () => {
   it.each(LANGS)("no text in %s mentions birds", (lang) => {
     const found = leaves(buildResources()[lang]).filter(([, text]) => BIRD_WORDS.test(text));
     expect(found.filter(([key]) => !MAY_NAME_SUPERPICKY.includes(key))).toEqual([]);
+  });
+
+  it.each(LANGS)("no text in %s offers the import to Apple Photos", (lang) => {
+    const found = leaves(buildResources()[lang]).filter(([, text]) => /Apple Photos|Apple (照片|相片)|osascript/i.test(text));
+    expect(found).toEqual([]);
   });
 
   it("the three languages have the same keys", () => {
@@ -100,7 +106,7 @@ describe("viewer bundle", () => {
   it("reaches the app but none of the culling code", () => {
     expect(files.size).toBeGreaterThan(80);
     expect([...files].filter((f) => f.startsWith("./culling/")).sort()).toEqual(["./culling/filter.ts", "./culling/stub.ts"]);
-    expect([...files].filter((f) => /SuperPicky(Dialog|Workbench)|BirdId|\/stats\/|Aesthetics|Panorama|Onboarding|Lightroom/.test(f))).toEqual([]);
+    expect([...files].filter((f) => /SuperPicky(Dialog|Workbench)|BirdId|\/stats\/|Aesthetics|Panorama|Onboarding|Lightroom|[aA]pplePhotos/.test(f))).toEqual([]);
   });
 
   it("has every text the screens use", () => {
@@ -120,13 +126,15 @@ describe("viewer bundle", () => {
     for (const lang of LANGS) {
       const have = new Set(leaves(buildResources()[lang]).map(([k]) => k));
       const missing = [...used, ...dynamic].filter((k) => !have.has(k) && !have.has(`${k}_other`) && !cullingOnly.test(k));
-      expect(missing, lang).toEqual(HIDDEN_IN_VIEWER.filter((k) => missing.includes(k)));
+      expect(missing.filter((k) => !HIDDEN_IN_VIEWER.includes(k)), lang).toEqual([]);
     }
   });
 });
 
 /** 代码里有、但看图版走不到的文案 / Texts in shared code on paths the viewer never takes. */
 const HIDDEN_IN_VIEWER = [
+  "menu.applePhotos",
+  "applePhotos.menuItem",
   "menu.birdCrop",
   "menu.tools",
   "menu.openWorkbench",

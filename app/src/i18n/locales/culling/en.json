@@ -857,7 +857,8 @@
     "speciesLookup": "Bird Name Lookup…",
     "panoStitch": "Panorama Stitch…",
     "helpOnboarding": "Welcome Guide…",
-    "helpWebsite": "Visit Website (superpicky.app)"
+    "helpWebsite": "Visit Website (superpicky.app)",
+    "applePhotos": "Import to Apple Photos…"
   },
   "batchRename": {
     "preset": {
@@ -877,5 +878,35 @@
   "burstStack": {
     "engineMixed": "{{culled}} culled photos keep the burst groups found during culling; the settings below only affect the other {{others}}.",
     "engineAll": "Bursts in this folder were grouped during culling. To change them, adjust the burst settings in Settings → Culling and cull again."
+  },
+  "applePhotos": {
+    "menuItem": "Import to Apple Photos…",
+    "title": "Import to Apple Photos",
+    "scopeLabel": "Import scope",
+    "scopeSelected": "Selected ({{count}})",
+    "scopeFiltered": "All filtered ({{count}})",
+    "albumLabel": "Target album name",
+    "albumPlaceholder": "e.g. 2026-12-21 Birding Picks",
+    "folderHint": "Created inside the \"SuperPicky Imports\" folder in Photos.",
+    "optMetadata": "Write species title, description & rating/pick keywords",
+    "optSkipDuplicates": "Skip duplicates already in Photos",
+    "noPhotos": "No still photos available in this scope (videos are skipped).",
+    "startBtn": "Import {{count}} photos",
+    "phaseImporting": "Importing into Apple Photos…",
+    "phaseRepairing": "Repairing photo metadata…",
+    "batchProgress": "Batch {{i}} / {{n}}",
+    "runningHint": "Photos imports in batches in the background. Keep Photos open until done.",
+    "statusFailed": "Import failed",
+    "statusCancelled": "Import cancelled",
+    "statusDone": "Import complete",
+    "sumImported": "Imported",
+    "sumSkipped": "Skipped",
+    "sumFailed": "Failed",
+    "sumMetaOk": "Metadata",
+    "permTitle": "Apple Photos Automation permission required",
+    "permBody": "macOS denied SuperPicky permission to control Photos (error -1743). Enable Photos under System Settings → Privacy & Security → Automation → SuperPicky, then retry.",
+    "openSettings": "Open System Settings",
+    "metaFailedNote": "Metadata could not be written for {{count}} photo(s). You can retry now.",
+    "retryMetadata": "Retry metadata"
   }
 }

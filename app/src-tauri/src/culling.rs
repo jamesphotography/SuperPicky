@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicU64;
 use super::*;
 
 /// 选鸟部分的菜单项，前端按 id 处理 / Culling menu entries, handled by the front end by id.
-pub(crate) const MENU_ACTIONS: [&str; 6] = ["bird-crop", "open-workbench", "open-stats", "birdid", "species-lookup", "pano-stitch"];
+pub(crate) const MENU_ACTIONS: [&str; 7] = ["apple-photos", "bird-crop", "open-workbench", "open-stats", "birdid", "species-lookup", "pano-stitch"];
 
 pub(crate) struct CullingMenu {
     pub(crate) bird_crop_item: MenuItem<Wry>,
@@ -103,6 +103,55 @@ impl ExitHandles {
     }
 }
 
+/// Opens macOS System Settings -> Privacy & Security -> Automation.
+#[tauri::command]
+pub(crate) fn apple_photos_open_automation_settings() -> Result<(), String> {
+    apple_photos::open_automation_settings()
+}
+
+/// Cancels an in-flight Apple Photos import (gives `osascript` a 5s grace period).
+#[tauri::command]
+pub(crate) fn apple_photos_cancel(state: State<'_, Arc<apple_photos::ApplePhotosState>>) {
+    state.cancel();
+}
+
+/// Imports selected / filtered photos into Apple Photos (`SuperPicky Imports / <album>`).
+#[tauri::command]
+pub(crate) async fn apple_photos_import(
+    app: tauri::AppHandle,
+    album_name: String,
+    items: Vec<apple_photos::ApplePhotosCandidate>,
+    skip_duplicates: bool,
+    state: State<'_, Arc<apple_photos::ApplePhotosState>>,
+) -> Result<apple_photos::ApplePhotosResult, String> {
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        apple_photos::run_import(&state, &album_name, &items, skip_duplicates, |p| {
+            let _ = app.emit("apple-photos-progress", p);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Retries metadata writes for Photos media items that failed on first write.
+#[tauri::command]
+pub(crate) async fn apple_photos_retry_metadata(
+    app: tauri::AppHandle,
+    album_name: String,
+    targets: Vec<apple_photos::ApplePhotosRepairTarget>,
+    state: State<'_, Arc<apple_photos::ApplePhotosState>>,
+) -> Result<apple_photos::ApplePhotosResult, String> {
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        apple_photos::run_retry_metadata(&state, &album_name, &targets, |p| {
+            let _ = app.emit("apple-photos-progress", p);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// 登记选鸟部分的状态、插件和图片协议 / Registers the culling state, plug-in and image protocols.
 pub(crate) fn install(builder: tauri::Builder<Wry>) -> (tauri::Builder<Wry>, ExitHandles) {
     // One slot for both culling paths: a cull (resident or one-shot) and a reset never overlap.
@@ -116,6 +165,7 @@ pub(crate) fn install(builder: tauri::Builder<Wry>) -> (tauri::Builder<Wry>, Exi
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(Arc::clone(&pano))
         .manage(Arc::new(BirdIdState::default()))
+        .manage(Arc::new(apple_photos::ApplePhotosState::default()))
         .manage(Arc::clone(&runner))
         .manage(Arc::clone(&worker))
         .manage(Arc::new(lightroom::LightroomState::default()))

@@ -34,12 +34,6 @@
       "species": "Title"
     }
   },
-  "applePhotos": {
-    "albumPlaceholder": "e.g. 2026-12-21 Trip Picks",
-    "folderHint": "Created inside the \"RawViewer Imports\" folder in Photos.",
-    "optMetadata": "Write title, description & rating/pick keywords",
-    "permBody": "macOS denied RawViewer permission to control Photos (error -1743). Enable Photos under System Settings → Privacy & Security → Automation → RawViewer, then retry."
-  },
   "help": {
     "trackBrowseTitle": "Get started",
     "trackBrowseSub": "Fast RAW viewing for any kind of photography",
@@ -47,7 +41,8 @@
     "proTip2": "Prefer a cleaner home page? Turn off Home Tips in Settings → General.",
     "featBrowseDesc": "Open RAW, HEIF, and video folders instantly, with 12-frame hover video skim.",
     "featBrowseDescNoSkim": "Open RAW, HEIF, and video folders instantly.",
-    "scGroupCulling": "Rating & Flags"
+    "scGroupCulling": "Rating & Flags",
+    "trackBrowseStep3": "Select photos to batch edit EXIF/rename or quick export."
   },
   "tips": {
     "fastBrowser": "Tip: Click any folder on the left to browse its RAW files instantly.",

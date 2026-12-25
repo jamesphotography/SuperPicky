@@ -2,6 +2,7 @@
 mod aesthetics;
 #[cfg(feature = "culling")]
 mod aesthetics_run;
+#[cfg(feature = "culling")]
 mod apple_photos;
 mod batch_rename;
 #[cfg(feature = "culling")]
@@ -988,6 +989,7 @@ struct MenuState {
     open_item: MenuItem<Wry>,
     ingest_item: MenuItem<Wry>,
     quick_export_item: MenuItem<Wry>,
+    #[cfg(feature = "culling")]
     apple_photos_item: Option<MenuItem<Wry>>,
     move_item: MenuItem<Wry>,
     copy_item: MenuItem<Wry>,
@@ -1052,6 +1054,7 @@ struct MenuLabels {
     ingest: String,
     quick_export: String,
     #[serde(default)]
+    #[cfg(feature = "culling")]
     apple_photos: Option<String>,
     batch_rename: String,
     edit_metadata: String,
@@ -1232,6 +1235,7 @@ fn set_menu_labels(labels: MenuLabels, menu: State<'_, MenuState>) {
     let _ = menu.open_item.set_text(&labels.open_folder);
     let _ = menu.ingest_item.set_text(&labels.ingest);
     let _ = menu.quick_export_item.set_text(&labels.quick_export);
+    #[cfg(feature = "culling")]
     if let (Some(item), Some(label)) = (&menu.apple_photos_item, &labels.apple_photos) {
         let _ = item.set_text(label);
     }
@@ -1666,55 +1670,6 @@ fn ingest_close_sessions(ingest_thumbs: State<'_, Arc<ingest_thumbs::IngestThumb
     ingest_thumbs.clear();
 }
 
-/// Opens macOS System Settings -> Privacy & Security -> Automation.
-#[tauri::command]
-fn apple_photos_open_automation_settings() -> Result<(), String> {
-    apple_photos::open_automation_settings()
-}
-
-/// Cancels an in-flight Apple Photos import (gives `osascript` a 5s grace period).
-#[tauri::command]
-fn apple_photos_cancel(state: State<'_, Arc<apple_photos::ApplePhotosState>>) {
-    state.cancel();
-}
-
-/// Imports selected / filtered photos into Apple Photos (`SuperPicky Imports / <album>`).
-#[tauri::command]
-async fn apple_photos_import(
-    app: tauri::AppHandle,
-    album_name: String,
-    items: Vec<apple_photos::ApplePhotosCandidate>,
-    skip_duplicates: bool,
-    state: State<'_, Arc<apple_photos::ApplePhotosState>>,
-) -> Result<apple_photos::ApplePhotosResult, String> {
-    let state = Arc::clone(&state);
-    tauri::async_runtime::spawn_blocking(move || {
-        apple_photos::run_import(&state, &album_name, &items, skip_duplicates, |p| {
-            let _ = app.emit("apple-photos-progress", p);
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-/// Retries metadata writes for Photos media items that failed on first write.
-#[tauri::command]
-async fn apple_photos_retry_metadata(
-    app: tauri::AppHandle,
-    album_name: String,
-    targets: Vec<apple_photos::ApplePhotosRepairTarget>,
-    state: State<'_, Arc<apple_photos::ApplePhotosState>>,
-) -> Result<apple_photos::ApplePhotosResult, String> {
-    let state = Arc::clone(&state);
-    tauri::async_runtime::spawn_blocking(move || {
-        apple_photos::run_retry_metadata(&state, &album_name, &targets, |p| {
-            let _ = app.emit("apple-photos-progress", p);
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let marks_store = Arc::new(marks::Store::default());
@@ -1753,7 +1708,6 @@ pub fn run() {
         .manage(Arc::new(IngestState::default()))
         .manage(Arc::new(FolderMoveState::default()))
         .manage(Arc::new(update_check::UpdateDownloadState::default()))
-        .manage(Arc::new(apple_photos::ApplePhotosState::default()))
         .manage(focus_store)
         .manage(Arc::new(watch::FolderWatch::default()))
         .manage(launch);
@@ -1794,12 +1748,12 @@ pub fn run() {
             let quick_export_item = MenuItemBuilder::with_id("quick-export", "Quick Export…")
                 .accelerator("CmdOrCtrl+Shift+E")
                 .build(app)?;
-            #[cfg(target_os = "macos")]
+            #[cfg(all(feature = "culling", target_os = "macos"))]
             let apple_photos_item = Some(
                 MenuItemBuilder::with_id("apple-photos", "Import to Apple Photos…")
                     .build(app)?,
             );
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "culling", not(target_os = "macos")))]
             let apple_photos_item: Option<MenuItem<Wry>> = None;
             let settings_item = MenuItemBuilder::with_id("settings", "Settings…")
                 .accelerator("CmdOrCtrl+,")
@@ -1830,6 +1784,7 @@ pub fn run() {
                 .item(&ingest_item)
                 .separator()
                 .item(&quick_export_item);
+            #[cfg(feature = "culling")]
             if let Some(item) = &apple_photos_item {
                 file_builder = file_builder.item(item);
             }
@@ -2023,6 +1978,7 @@ pub fn run() {
                 open_item,
                 ingest_item,
                 quick_export_item,
+                #[cfg(feature = "culling")]
                 apple_photos_item,
                 move_item,
                 copy_item,
@@ -2085,7 +2041,6 @@ pub fn run() {
                     "open-folder"
                         | "ingest"
                         | "quick-export"
-                        | "apple-photos"
                         | "settings"
                         | "check-updates"
                         | "batch-rename"
@@ -2263,10 +2218,14 @@ pub fn run() {
             culling::superpicky_species_search,
             #[cfg(feature = "culling")]
             culling::superpicky_species_info,
-            apple_photos_import,
-            apple_photos_retry_metadata,
-            apple_photos_cancel,
-            apple_photos_open_automation_settings,
+            #[cfg(feature = "culling")]
+            culling::apple_photos_import,
+            #[cfg(feature = "culling")]
+            culling::apple_photos_retry_metadata,
+            #[cfg(feature = "culling")]
+            culling::apple_photos_cancel,
+            #[cfg(feature = "culling")]
+            culling::apple_photos_open_automation_settings,
             #[cfg(feature = "culling")]
             culling::superpicky_config_get,
             #[cfg(feature = "culling")]

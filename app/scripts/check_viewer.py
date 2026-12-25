@@ -17,8 +17,8 @@ from pathlib import Path
 
 # 文件或文件夹名里出现这些（不分大小写）就算带了选鸟内容 / Names that mean culling content was packed.
 FORBIDDEN_NAMES = (".onnx", "superpickyengine", "species_ref.sqlite", "superbirdidplugin", "done.wav")
-# 程序本体里只有选鸟代码才会用到的字样 / Strings only the culling code puts into the program.
-FORBIDDEN_CODE = (b"SuperPickyEngine", b"birdstats.sqlite", b"SuperBirdIDPlugin")
+# 程序本体里只有 SuperPicky 的代码才会用到的字样 / Strings only SuperPicky's own code puts into the program.
+FORBIDDEN_CODE = (b"SuperPickyEngine", b"birdstats.sqlite", b"SuperBirdIDPlugin", b"/System/Applications/Photos.app")
 # 系统弹窗里不该出现的字样 / Words that must not show up in system prompts.
 FORBIDDEN_WORDS = re.compile(r"superpicky|species|bird|鸟|鳥", re.IGNORECASE)
 REQUIRED = ("geo_ref.sqlite", "exiftool")
@@ -56,14 +56,17 @@ def problems(app: Path, max_mb: float) -> list[str]:
         data = p.read_bytes()
         for code in FORBIDDEN_CODE:
             if code in data:
-                found.append(f"程序里有选鸟代码 / culling code in the program: {code.decode()} ({p.relative_to(app)})")
+                found.append(f"程序里有 SuperPicky 专用代码 / SuperPicky-only code in the program: {code.decode()} ({p.relative_to(app)})")
     names = {p.stem if p.suffix.lower() == ".exe" else p.name for p in files}
     for need in REQUIRED:
         if need not in names:
             found.append(f"缺少文件 / missing: {need}")
     plist = app / "Contents" / "Info.plist"
     if plist.is_file():
-        for key, value in plistlib.loads(plist.read_bytes()).items():
+        info = plistlib.loads(plist.read_bytes())
+        if "NSAppleEventsUsageDescription" in info:
+            found.append("申请了控制其他程序的权限 / asks to control other apps: NSAppleEventsUsageDescription")
+        for key, value in info.items():
             if isinstance(value, str) and FORBIDDEN_WORDS.search(value):
                 found.append(f"Info.plist 提到选鸟 / culling words in Info.plist: {key}")
     size = sum(p.stat().st_size for p in files) / 1_000_000

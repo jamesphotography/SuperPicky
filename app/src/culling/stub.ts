@@ -59,6 +59,7 @@ const empty = {
     renderHome: () => null,
     dialogs: { photo: null, species: null, exports: null, video: null, intro: null, top: null },
   }),
+  ApplePhotosDialog: Nothing,
   CullingFilters: Nothing,
   CullingMoreFilters: Nothing,
   CullingSortSelect: Nothing,
@@ -88,6 +89,7 @@ const empty = {
 
 export const {
   useCulling,
+  ApplePhotosDialog,
   CullingFilters,
   CullingMoreFilters,
   CullingSortSelect,

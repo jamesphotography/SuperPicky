@@ -2,6 +2,9 @@
   "bundle": {
     "resources": {
       "../../exiftools_mac/": "exiftool/"
+    },
+    "macOS": {
+      "infoPlist": "Info.superpicky.plist"
     }
   }
 }

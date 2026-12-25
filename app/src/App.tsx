@@ -98,7 +98,7 @@ import { HomeRightPanel } from "./HomeRightPanel";
 import { ExifEditorDialog } from "./ExifEditorDialog";
 import { BatchRenameDialog } from "./BatchRenameDialog";
 import { QuickExportDialog } from "./QuickExportDialog";
-import { ApplePhotosDialog, type ApplePhotosScope } from "./ApplePhotosDialog";
+import type { ApplePhotosScope } from "./ApplePhotosDialog";
 import { openExternalUrl } from "./api";
 import { UpdateCheckDialog } from "./UpdateCheckDialog";
 import { HelpDialog } from "./HelpDialog";
@@ -141,10 +141,11 @@ import {
   StartupModeSetting,
   useCulling,
   type CullingHost,
+  ApplePhotosDialog,
 } from "@culling";
 import { SettingRow } from "./SettingRow";
 import { entryPath } from "./entryPath";
-import { APP_NAME, HAS_CULLING, HAS_UPDATES, WEBSITE_URL } from "./edition";
+import { APP_NAME, HAS_APPLE_PHOTOS, HAS_CULLING, HAS_UPDATES, WEBSITE_URL } from "./edition";
 
 export default function App() {
   const [folder, setFolder] = useState<Opened | null>(null);
@@ -1257,7 +1258,6 @@ export default function App() {
       openFolder: t("menu.openFolder"),
       ingest: t("menu.ingest"),
       quickExport: t("menu.quickExport"),
-      applePhotos: t("menu.applePhotos"),
       settings: t("menu.settings"),
       checkUpdates: t("menu.checkUpdates"),
       batchRename: t("menu.batchRename"),
@@ -1307,6 +1307,7 @@ export default function App() {
       showAll: t("menu.showAll"),
       quit: t("menu.quit", { app: APP_NAME }),
       ...(HAS_CULLING && {
+        applePhotos: t("menu.applePhotos"),
         birdCrop: t("menu.birdCrop"),
         tools: t("menu.tools"),
         openWorkbench: t("menu.openWorkbench"),
@@ -1391,7 +1392,7 @@ export default function App() {
       if (!home && exportDialog === null) openQuickExport();
     },
     applePhotos: () => {
-      if (!IS_MAC || !folder || home) return;
+      if (!HAS_APPLE_PHOTOS || !folder || home) return;
       const idxs = targets(sel);
       setApplePhotosDialog({ scope: idxs.length > 0 ? "selected" : "filtered" });
     },
@@ -2389,7 +2390,7 @@ export default function App() {
                       }}
                     />
                   )}
-                  {IS_MAC && photoItemsCount > 0 && (
+                  {HAS_APPLE_PHOTOS && photoItemsCount > 0 && (
                     <>
                       {sendableCount > 0 && <div className="my-1 border-t border-border-color" />}
                       <button
@@ -2977,7 +2978,7 @@ export default function App() {
             }
             onPick={(ed) => void handleSend(ed)}
             onApplePhotos={
-              IS_MAC && (sendable.length > 0 || photoItemsCount > 0)
+              HAS_APPLE_PHOTOS && (sendable.length > 0 || photoItemsCount > 0)
                 ? () =>
                     setApplePhotosDialog({
                       scope: sendable.length > 0 ? "selected" : "filtered",
@@ -3079,7 +3080,7 @@ export default function App() {
           onClose={() => setExportDialog(null)}
         />
       )}
-      {IS_MAC && applePhotosDialog && folder && (() => {
+      {HAS_APPLE_PHOTOS && applePhotosDialog && folder && (() => {
         const toInputs = (idxs: readonly number[]): PhotoMetadataInput[] =>
           filterSendableIndices(idxs, folder.entries).map((idx) => ({
             path: fullPathOfEntry(folder.root, folder.entries[idx].rel),

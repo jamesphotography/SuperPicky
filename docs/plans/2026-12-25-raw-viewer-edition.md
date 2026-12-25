@@ -339,7 +339,7 @@ pub fn requests_from_paths(paths: &[PathBuf], cwd: &Path) -> Option<OpenRequest>
 
 - [ ] **Step 1:** 写测试：看图版清单没有 `models` 时仍提供更新包，但缺 `sha256` 时不提供；SuperPicky 缺 `models` 时仍引导下载完整包（现有行为）；看图版许可声明不含 `BirdTrace`、`AviList`、`ONNX`，含 ExifTool、libjpeg-turbo、SQLite、OpenStreetMap；`check-viewer-version` 版本不符时失败；`prepare-viewer` 的文件名和校验值正确。
 - [ ] **Step 2:** 运行 `python3 -m pytest tests/test_release_tools.py tests/test_sign_notarize_retry.py tests/test_viewer_packaging.py`，预期新测试失败。
-- [ ] **Step 3:** 实现。不带新参数时，三个脚本的行为和输出与现在完全相同。
+- [ ] **Step 3:** 实现。不带新参数时，三个脚本的行为和输出与现在完全相同。看图版签名不带 `automation.apple-events` 权限（12-25 用户决定去掉「导入到照片 App」），脚本要反过来确认它不存在。
 - [ ] **Step 4:** 运行全部 Python 测试 `python3 -m pytest`，预期通过。
 - [ ] **Step 5:** 本机打一个签名版 `.dmg`，启动冒烟，再运行 `check_viewer.py`；提交 `feat(viewer): 更新检查、许可声明与 dmg 安装包`。
 

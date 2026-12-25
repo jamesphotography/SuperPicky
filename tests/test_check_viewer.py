@@ -64,15 +64,28 @@ def test_culling_code_in_the_program_is_refused(app: Path) -> None:
     assert "SuperPickyEngine" in out.stdout
 
 
-def test_culling_words_in_system_prompts_are_refused(app: Path) -> None:
-    """Info.plist 里的文字会出现在系统权限弹窗里 / Info.plist texts show up in system permission prompts."""
+def test_culling_words_in_info_plist_are_refused(app: Path) -> None:
+    """Info.plist 里的文字会出现在系统界面里 / Info.plist texts show up in the system's own screens."""
     plist = app / "Contents/Info.plist"
-    plist.write_bytes(plistlib.dumps({"NSAppleEventsUsageDescription": "SuperPicky writes species titles"}))
+    plist.write_bytes(plistlib.dumps({"CFBundleName": "SuperPicky"}))
+    out = run(app)
+    assert out.returncode == 1
+    assert "CFBundleName" in out.stdout
+    plist.write_bytes(plistlib.dumps({"CFBundleName": "RawViewer", "NSHighResolutionCapable": True}))
+    assert run(app).returncode == 0
+
+
+def test_controlling_other_apps_is_refused(app: Path) -> None:
+    """看图版不控制别的程序，不该申请这项权限 / The viewer controls no other app, so it must not ask to."""
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"NSAppleEventsUsageDescription": "RawViewer writes titles"}))
     out = run(app)
     assert out.returncode == 1
     assert "NSAppleEventsUsageDescription" in out.stdout
-    plist.write_bytes(plistlib.dumps({"NSAppleEventsUsageDescription": "RawViewer writes titles", "LSRequires": True}))
-    assert run(app).returncode == 0
+
+
+def test_photos_import_code_is_refused(app: Path) -> None:
+    (app / "Contents/MacOS/rawviewer").write_bytes(b"\x00tell application \"/System/Applications/Photos.app\"\x00")
+    assert run(app).returncode == 1
 
 
 def test_size_limit(app: Path) -> None:

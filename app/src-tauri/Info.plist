@@ -8,7 +8,5 @@
     <string>zh-Hans</string>
     <string>zh-Hant</string>
   </array>
-  <key>NSAppleEventsUsageDescription</key>
-  <string>SuperPicky uses Apple Events to import your selected photos into Apple Photos albums and write species titles, descriptions, and keywords.</string>
 </dict>
 </plist>
