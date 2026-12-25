@@ -391,6 +391,22 @@
 
 /* --- Filmstrip (under the loupe) --- */
 
+/* 胶片条的滑块要一眼看得见、好点中。不要写 scrollbar-width：WebKit 会因此改用系统滚动条，
+   深色背景上就成了黑色滑块（#181）。
+   Easy to see and grab. Never set scrollbar-width here: WebKit then ignores these rules and
+   draws the system scrollbar, a black thumb on the dark background. */
+.filmstrip::-webkit-scrollbar {
+  height: 11px;
+}
+.filmstrip::-webkit-scrollbar-thumb {
+  min-width: 48px;
+  background-color: color-mix(in srgb, var(--color-text-primary) 50%, transparent);
+  border-width: 2px;
+}
+.filmstrip::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--color-text-primary) 75%, transparent);
+}
+
 .film-cell {
   position: absolute;
   top: 0;

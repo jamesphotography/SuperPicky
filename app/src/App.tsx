@@ -1331,10 +1331,18 @@ export default function App() {
   }, [folder, items, marksReadyGen]);
 
   // The filter hid some selected photos: drop them (keeps the object when nothing changed).
+  // 对比时不清理：比的可能是收起的连拍里的照片，本来就不在列表里；换掉当前照片会让下一次标记打错照片。
+  // Not in compare: its photos may be inside a collapsed burst, so never in `items`, and replacing
+  // the current one would put the next mark on the wrong photo. Leaving compare catches up.
+  const comparing = view === "compare";
+  const lastItems = useRef<{ gen: number; items: readonly number[] }>({ gen: -1, items: [] });
   useEffect(() => {
+    if (comparing) return;
+    const prev = lastItems.current.gen === folderGen ? lastItems.current.items : [];
+    lastItems.current = { gen: folderGen, items };
     if (pendingRestore.current) return;
-    setSel((s) => prune(s, items));
-  }, [items]);
+    setSel((s) => prune(s, items, prev, (i) => stackByMember.get(i)?.coverIndex));
+  }, [items, folderGen, stackByMember, comparing]);
 
   /** Grid and filmstrip clicks: ⌘ toggles, Shift selects a range. */
   const onPick = useCallback(

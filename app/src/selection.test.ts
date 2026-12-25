@@ -1,4 +1,5 @@
 import { describe, expect, it, test } from "vitest";
+import { buildStackedTiles, detectBurstStacks } from "./burstStack";
 import { all, contextPick, EMPTY, extendTo, isMulti, onlyActive, pickModsOf, prune, range, keepSelection, restoreKept, restorePos, setActive, single, targets, toggle } from "./selection";
 
 const items = [10, 11, 12, 13, 14];
@@ -55,6 +56,37 @@ test("prune selects the first photo when photos come back after an empty filter"
   expect(targets(none)).toEqual([]);
   expect(targets(prune(none, items))).toEqual([10]);
   expect(prune(EMPTY, [])).toBe(EMPTY);
+});
+
+// issue #181：按 X 后当前照片从列表里消失，不能跳回第一张。
+// Marking the current photo can hide it: stay where the user was, never jump to the first photo.
+describe("prune keeps the place when the current photo is hidden (#181)", () => {
+  test("a filter hides it: the next photo, or the one before at the end", () => {
+    expect(prune(single(12), [10, 11, 13, 14], items).active).toBe(13);
+    expect(prune(single(12), [10, 14], items).active).toBe(14);
+    expect(prune(single(14), [10, 11, 12], items).active).toBe(12);
+  });
+
+  test("rejecting a collapsed burst's cover selects that burst's new cover", () => {
+    const entries = Array.from({ length: 12 }, (_, i) => ({ rel: `P${10 + i}.ORF`, kind: "image" as const }));
+    // 3 组连拍，每组 4 张 / Three bursts of four frames, 50 ms apart.
+    const taken = entries.map((_, i) => `2026:12:20 10:00:${10 + Math.floor(i / 4) * 10}.${String((i % 4) * 50).padStart(3, "0")}`);
+    const base = entries.map((_, i) => i);
+    const listing = (flags: Record<number, number>) => {
+      const stacks = detectBurstStacks(base, entries, taken, (i) => ({ rating: 0, pick: flags[i] ?? 0 }), { fps: 10, minCount: 4 });
+      const coverOf = (i: number) => stacks.find((st) => st.members.includes(i))?.coverIndex;
+      return { shown: buildStackedTiles(base, stacks, new Set()).map((t) => t.index), coverOf };
+    };
+    const before = listing({ 4: 1 });
+    expect(before.shown).toEqual([0, 4, 8]);
+    const after = listing({ 4: 1, 8: -1 });
+    expect(after.shown).toEqual([0, 4, 9]);
+    expect(prune(single(8), after.shown, before.shown, after.coverOf).active).toBe(9);
+  });
+
+  test("a cover that is not shown is ignored", () => {
+    expect(prune(single(12), [10, 11, 13], items, () => 99).active).toBe(13);
+  });
 });
 
 test("contextPick", () => {

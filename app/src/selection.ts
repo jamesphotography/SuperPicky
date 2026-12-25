@@ -76,18 +76,51 @@ export function onlyActive(s: Selection): Selection {
  * Drops photos the filter hid. Returns `s` itself when nothing changes.
  * 筛选曾经一张不剩、照片又回来时选中第一张：否则没有当前照片，快捷键全都没反应。
  * With photos in view there is always a current one, or every shortcut would do nothing.
+ *
+ * 当前照片消失时留在原处（见 `standIn`），不跳回第一张（#181）。
+ * When the current photo is the one hidden, stay in its place (see `standIn`), not at the first photo.
+ *
+ * @param prev 变化前的列表，用来找原来的位置 / The list before the change, to find the old place.
+ * @param coverOf 照片所在连拍堆叠的封面 / Cover of the burst stack a photo belongs to.
  */
-export function prune(s: Selection, items: readonly number[]): Selection {
+export function prune(
+  s: Selection,
+  items: readonly number[],
+  prev: readonly number[] = [],
+  coverOf?: (idx: number) => number | undefined,
+): Selection {
   if (s.active === null && s.set.size === 0) return items.length ? single(items[0]) : s;
   const visible = new Set(items);
   let gone = false;
   for (const i of s.set) if (!visible.has(i)) gone = true;
   const activeGone = s.active !== null && !visible.has(s.active);
   if (!gone && !activeGone) return s;
-  if (activeGone) return items.length ? single(items[0]) : EMPTY;
+  if (activeGone && s.active !== null) return items.length ? single(standIn(s.active, items, visible, prev, coverOf)) : EMPTY;
   const set = new Set([...s.set].filter((i) => visible.has(i)));
   const anchor = s.anchor !== null && visible.has(s.anchor) ? s.anchor : s.active;
   return { active: s.active, anchor, set };
+}
+
+/**
+ * 顶替消失照片的那张：同一组连拍的封面 > 原列表里后面最近的一张 > 前面最近的一张 > 第一张。
+ * What takes a hidden photo's place: its burst's cover, else the nearest one after it in the
+ * old list, else the nearest before it, else the first photo. `items` must not be empty.
+ */
+function standIn(
+  gone: number,
+  items: readonly number[],
+  visible: ReadonlySet<number>,
+  prev: readonly number[],
+  coverOf?: (idx: number) => number | undefined,
+): number {
+  const cover = coverOf?.(gone);
+  if (cover !== undefined && visible.has(cover)) return cover;
+  const from = prev.indexOf(gone);
+  if (from >= 0) {
+    for (let p = from + 1; p < prev.length; p++) if (visible.has(prev[p])) return prev[p];
+    for (let p = from - 1; p >= 0; p--) if (visible.has(prev[p])) return prev[p];
+  }
+  return items[0];
 }
 
 /** Makes `idx` current, keeping the selection when it is part of it (compare view, right click). */

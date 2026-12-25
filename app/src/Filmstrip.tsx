@@ -91,7 +91,7 @@ export function Filmstrip({ generation, entries, items, pos, partnerPos = -1, se
   return (
     <div
       ref={ref}
-      className="shrink-0 overflow-x-auto overflow-y-hidden border-t border-border-color [contain:strict] [scrollbar-width:thin]"
+      className="filmstrip shrink-0 overflow-x-auto overflow-y-hidden border-t border-border-color [contain:strict]"
       style={{ height }}
     >
       <div style={{ width: v.getTotalSize(), height: "100%", position: "relative" }}>
