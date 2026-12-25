@@ -42,6 +42,13 @@ describe("style guard", () => {
     });
   }
 
+  // 各处的 px-* 会盖掉基础样式的右内边距，箭头就压在文字上。
+  // px-* on a select would override the base padding and put the arrow over the text.
+  it("a select always keeps room for its arrow", () => {
+    const rule = /\n {2}select \{([\s\S]*?)\n {2}\}/.exec(styles)?.[1] ?? "";
+    expect(rule).toMatch(/padding-right: [\d.]+rem !important;/);
+  });
+
   it("@theme font sizes are all rem", () => {
     const theme = /@theme\s*\{([\s\S]*?)\n\}/.exec(styles)?.[1] ?? "";
     const sizes = [...theme.matchAll(/--text-[\w-]+:\s*([^;]+);/g)].map((m) => m[1].trim());

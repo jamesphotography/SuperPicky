@@ -405,29 +405,32 @@ export function GridPanel(p: GridPanelProps) {
         )}
       </div>
 
-      <footer className="tabular flex h-8 shrink-0 items-center gap-4 border-t border-border-color px-3.5 text-xs text-text-secondary">
-        <span>
-          {p.selectedPos >= 0
-            ? t("status.position", { pos: p.selectedPos + 1, total: p.items.length })
-            : t("status.shown", { shown: p.items.length, total: folder.entries.length })}
-        </span>
-        {p.selection.size > 1 && <span className="text-text-primary">{t("status.selectedCount", { count: p.selection.size })}</span>}
-        <span>{t("status.rated", { count: p.counts.rated })}</span>
-        <span className="text-pick">{t("status.picks", { count: p.counts.picks })}</span>
-        <span className="text-reject">{t("status.rejects", { count: p.counts.rejects })}</span>
-        {p.statusNotice && <span className="text-success">{p.statusNotice}</span>}
-        <Slider
-          className="ml-auto w-32"
-          label={t("toolbar.thumbSize")}
-          min={140}
-          max={480}
-          step={10}
-          value={p.cellSize}
-          onChange={p.onCellSize}
-          iconMin={Image}
-          iconMax={Image}
-        />
-      </footer>
+      {/* 窄的时候先收起计数，不换行 / When narrow, counts go first; nothing wraps. */}
+      <div className="@container shrink-0">
+        <footer className="tabular flex h-8 items-center gap-4 overflow-hidden border-t border-border-color px-3.5 text-xs whitespace-nowrap text-text-secondary">
+          <span>
+            {p.selectedPos >= 0
+              ? t("status.position", { pos: p.selectedPos + 1, total: p.items.length })
+              : t("status.shown", { shown: p.items.length, total: folder.entries.length })}
+          </span>
+          {p.selection.size > 1 && <span className="text-text-primary">{t("status.selectedCount", { count: p.selection.size })}</span>}
+          <span className="@max-sm:hidden">{t("status.rated", { count: p.counts.rated })}</span>
+          <span className="text-pick @max-2xs:hidden">{t("status.picks", { count: p.counts.picks })}</span>
+          <span className="text-reject @max-2xs:hidden">{t("status.rejects", { count: p.counts.rejects })}</span>
+          {p.statusNotice && <span className="text-success">{p.statusNotice}</span>}
+          <Slider
+            className="ml-auto w-32 min-w-20 shrink"
+            label={t("toolbar.thumbSize")}
+            min={140}
+            max={480}
+            step={10}
+            value={p.cellSize}
+            onChange={p.onCellSize}
+            iconMin={Image}
+            iconMax={Image}
+          />
+        </footer>
+      </div>
     </div>
   );
 }

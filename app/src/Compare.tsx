@@ -280,8 +280,8 @@ export function Compare({
   return (
     <div className="flex h-full flex-col">
       {/* Compact shared Compare bar: count, focus-align toggle, reset to focus, shared zoom controls */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-color bg-bg-secondary/80 px-2.5 py-1 text-xs">
-        <div className="flex items-center gap-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-color bg-bg-secondary/80 px-2.5 py-1 text-xs whitespace-nowrap">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium text-text-primary">
             {t("compare.countBadge", { count: indices.length })}
           </span>

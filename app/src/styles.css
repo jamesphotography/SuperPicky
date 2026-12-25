@@ -217,7 +217,8 @@
     background-position: calc(100% - 12px) 50%, calc(100% - 7px) 50%;
     background-size: 5px 5px, 5px 5px;
     background-repeat: no-repeat;
-    padding-right: 1.75rem;
+    /* 压过各处的 px-*，给箭头留位置 / Beats any px-* so the arrow never covers the text. */
+    padding-right: 1.5rem !important;
   }
 
   ::-webkit-scrollbar {

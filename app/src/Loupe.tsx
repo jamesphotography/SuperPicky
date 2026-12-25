@@ -217,6 +217,8 @@ interface ViewerProps {
   onViewport?: (vp: ViewportRect) => void;
   /** Optional floating overlay inside the viewer (e.g. floating navigator). */
   topRight?: ReactNode;
+  /** 底部文字放不下时换到第二行；对比的小格子不用 / Bottom label may take a second line; not for small compare panes. */
+  wrapLabel?: boolean;
   /** Optional floating overlay at top-left (e.g. EXIF info HUD). */
   topLeft?: ReactNode;
   /** Highlight (red) clipping overlay (J). */
@@ -226,7 +228,7 @@ interface ViewerProps {
 }
 
 /** One zoomable image filling its box. */
-export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, children, className, samePhoto, onContext, focus, onHoverImage, reportRatio = true, onViewport, topRight, topLeft, clipHighlights = false, clipShadows = false }: ViewerProps) {
+export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, children, className, samePhoto, onContext, focus, onHoverImage, reportRatio = true, onViewport, topRight, topLeft, wrapLabel = false, clipHighlights = false, clipShadows = false }: ViewerProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const dpr = window.devicePixelRatio || 1;
@@ -349,7 +351,7 @@ export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, child
       {topLeft}
       {topRight}
       {children && (
-        <div className="tabular pointer-events-none absolute bottom-2.5 left-2.5 flex max-w-[calc(100%-1.25rem)] items-center whitespace-nowrap gap-2 rounded-md bg-black/55 px-2.5 py-1 text-xs text-white/90">
+        <div className={clsx("tabular pointer-events-none absolute bottom-2.5 left-2.5 flex max-w-[calc(100%-1.25rem)] items-center gap-x-2 gap-y-1 whitespace-nowrap rounded-md bg-black/55 px-2.5 py-1 text-xs text-white/90", wrapLabel && "flex-wrap")}>
           {children}
         </div>
       )}
@@ -810,6 +812,7 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
         ) : null
       }
       topRight={floatingNav}
+      wrapLabel
     >
       <span className="min-w-0 truncate">{fileName(entries[idx])}</span>
       {entries[idx].hasDop && (
