@@ -90,7 +90,7 @@
     "stage_finalize_birdid": "正在彙整識鳥結果…",
     "stage_rating": "正在按配額定星（{count} 張）…",
     "stage_exif_write": "正在把評分寫入照片 {done}/{total}…",
-    "stage_organizing": "正在整理檔案 {done}/{total}…",
+    "stage_organizing": "正在整理照片 {done}/{total}…",
     "stage_cleanup": "正在清理暫存檔…",
     "stage_video": "正在處理影片 {done}/{total}…",
     "stop_processing": "停止",

@@ -90,7 +90,7 @@
     "stage_finalize_birdid": "Finishing Bird ID…",
     "stage_rating": "Assigning star ratings ({count} photos)…",
     "stage_exif_write": "Writing ratings to photos {done}/{total}…",
-    "stage_organizing": "Organizing files {done}/{total}…",
+    "stage_organizing": "Organizing photos {done}/{total}…",
     "stage_cleanup": "Cleaning up temporary files…",
     "stage_video": "Processing videos {done}/{total}…",
     "stop_processing": "Stop",

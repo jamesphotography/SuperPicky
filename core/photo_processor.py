@@ -5769,7 +5769,10 @@ class PhotoProcessor:
         # V4.3.0: Progress feedback for the file-organizing stage. The main bar is
         # already at 100% after AI analysis; moving thousands of files (especially on
         # a memory card) is slow, so keep reporting progress and warn against closing.
-        total_to_move = len(files_to_move)
+        # 张数按照片算：同一张的 RAW、XMP、同名 JPG 只算一张（文件名主干相同且相邻）。
+        # Counted in photos: a photo's RAW, XMP and JPG share a stem, sit together and count once.
+        stems = [os.path.splitext(f['filename'])[0] for f in files_to_move]
+        total_to_move = len(set(stems))
         self._log("\n" + self.i18n.t("logs.organizing_start", count=total_to_move), "info")
 
         # 创建文件夹（使用实际的目录名，支持多层）
@@ -5781,26 +5784,31 @@ class PhotoProcessor:
 
         # 移动文件
         moved_count = 0
-        for idx, file_info in enumerate(files_to_move, 1):
+        moved_photos: Set[str] = set()
+        done_photos = 0
+        for idx, file_info in enumerate(files_to_move):
             src_path = os.path.join(self.dir_path, file_info['filename'])
             dst_folder = os.path.join(self.dir_path, file_info['folder'])
             dst_path = os.path.join(dst_folder, file_info['filename'])
 
             try:
-                if os.path.exists(dst_path):
-                    continue
-                shutil.move(src_path, dst_path)
-                moved_count += 1
+                if not os.path.exists(dst_path):
+                    shutil.move(src_path, dst_path)
+                    moved_count += 1
+                    moved_photos.add(stems[idx])
             except Exception as e:
                 self._log(self.i18n.t("logs.move_failed", filename=file_info['filename'], error=str(e)), "warning")
 
             # 每 50 张或最后一张上报一次，让用户看到「100% 之后仍在整理文件」
-            if idx % 50 == 0 or idx == total_to_move:
-                self._log(self.i18n.t("logs.organizing_progress", done=idx, total=total_to_move), "info")
-            if idx % 10 == 0 or idx == total_to_move:
-                self._status("labels.stage_organizing", done=idx, total=total_to_move)
+            if idx + 1 < len(stems) and stems[idx + 1] == stems[idx]:
+                continue  # 这张照片还有文件没搬完 / this photo still has files to move
+            done_photos += 1
+            if done_photos % 50 == 0 or done_photos == total_to_move:
+                self._log(self.i18n.t("logs.organizing_progress", done=done_photos, total=total_to_move), "info")
+            if done_photos % 10 == 0 or done_photos == total_to_move:
+                self._status("labels.stage_organizing", done=done_photos, total=total_to_move)
 
-        self._log(self.i18n.t("logs.organizing_complete", moved=moved_count), "info")
+        self._log(self.i18n.t("logs.organizing_complete", moved=len(moved_photos)), "info")
         
         # V4.0.5: 更正 current_path - 更新数据库中所有移动文件的位置
         # 这确保 current_path 指向最新的原始文件位置 (如 3star_excellent/Bird/DSC_1234.NEF)
