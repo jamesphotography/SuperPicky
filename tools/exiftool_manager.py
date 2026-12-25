@@ -87,6 +87,16 @@ def parse_exiftool_json(output: bytes) -> Optional[List[Dict[str, Any]]]:
     return None
 
 
+def has_line_break(text: str) -> bool:
+    """
+    文本里是否有换行。常驻进程按行读参数，带换行的文件名会被拆成额外的参数。
+
+    Whether the text holds a line break. The resident process reads one argument
+    per line, so such a file name would be split into extra arguments.
+    """
+    return '\n' in text or '\r' in text
+
+
 def replace_keyword_in_list(
     existing: List[str], old_kw: Optional[str], new_kw: str
 ) -> Optional[List[str]]:
@@ -607,6 +617,8 @@ class _ExifToolProcess:
         its output. On failure: log, stop the process (auto-restart on next
         call), and re-raise.
         """
+        if any(has_line_break(arg) for arg in args):
+            raise ValueError(f"ExifTool argument contains a line break ({self.role})")
         with self.lock:
             self.start()
             if not self.process:
@@ -1272,7 +1284,8 @@ class ExifToolManager:
         for photo in dict.fromkeys(photo_paths):
             for source in self._photo_location_sources(photo):
                 key = self._file_version_key(source)
-                if key is None:
+                # 带换行的文件名跳过，别让它拖累整批 / skip, so it cannot fail the batch
+                if key is None or has_line_break(key[0]):
                     continue
                 with lock:
                     known = key in cache and key in subjects
@@ -2634,7 +2647,7 @@ class ExifToolManager:
         
         for item in other_items:
             file_path = item['file']
-            if not os.path.exists(file_path):
+            if not os.path.exists(file_path) or has_line_break(file_path):
                 other_missing += 1
                 continue
                 
@@ -3053,8 +3066,9 @@ class ExifToolManager:
             batch_end = min(batch_start + batch_size, total)
             batch_files = file_paths[batch_start:batch_end]
 
-            # 过滤不存在的文件
-            valid_files = [f for f in batch_files if os.path.exists(f)]
+            # 过滤不存在的文件，以及文件名带换行、不能安全交给常驻进程的
+            # Drop missing files and names with line breaks (unsafe for the resident process)
+            valid_files = [f for f in batch_files if os.path.exists(f) and not has_line_break(f)]
             stats['failed'] += len(batch_files) - len(valid_files)
 
             if not valid_files:

@@ -151,3 +151,26 @@ def test_finishing_text_reaches_the_app():
     assert events[-1] == {"event": "progress", "done": 600, "total": 600,
                           "current": "正在把评分写入照片 16/600…", "stage": "write"}
     assert all(e["current"] != "不该出现" for e in events)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows 文件名不能含换行 / no line breaks in Windows names")
+@pytest.mark.parametrize("mode", ["embedded", "sidecar"])
+def test_line_break_in_file_name_cannot_add_arguments(mgr, monkeypatch, tmp_path, mode):
+    """文件名里的换行不能变成额外的 ExifTool 参数；同批其他照片照常写入。"""
+    monkeypatch.setattr(ExifToolManager, "_get_metadata_write_mode", lambda self: mode)
+    good, victim, source = _photos(tmp_path, 3)
+    evil = os.path.join(str(tmp_path), "x\n-XMP:Title=hacked\n照片01.jpg")
+    os.rename(source, evil)
+    before = open(evil, "rb").read()
+    monkeypatch.chdir(tmp_path)
+    assert mgr.batch_set_metadata([_item(evil), _item(good)]) == {"success": 1, "failed": 1}
+    assert open(evil, "rb").read() == before
+    assert "Title" not in _read(mgr, victim, "-XMP:Title")
+    written = good if mode == "embedded" else os.path.splitext(good)[0] + ".xmp"
+    assert _read(mgr, written, "-XMP:Title")["Title"] == "红脚鹬"
+    assert mgr.batch_reset_metadata([evil], log_callback=lambda _m: None) == {"success": 0, "failed": 1}
+    assert open(evil, "rb").read() == before
+    assert "Title" not in _read(mgr, victim, "-XMP:Title")
+    assert mgr.prefetch_write_reads([evil, good]) is True
+    with pytest.raises(ValueError):
+        mgr._write_proc.send_command(["-json", evil])
