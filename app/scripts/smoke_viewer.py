@@ -52,6 +52,8 @@ def check(program: Path, photo: Path, timeout: float = 90, settle: float = 5, po
         folder = Path(tmp) / "照片 1"
         folder.mkdir()
         copy = Path(shutil.copy2(photo, folder))
+        # 完整版可能本来就开着，那不是纯净版的问题 / The full edition may already be running; not the viewer's doing.
+        taken = listening(port)
         proc = subprocess.Popen(
             [str(program), str(copy)],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
@@ -81,7 +83,7 @@ def check(program: Path, photo: Path, timeout: float = 90, settle: float = 5, po
             time.sleep(settle)
             if proc.poll() is not None:
                 return f"显示照片后退出了 / the program quit after the photo: exit code {proc.returncode}"
-            if listening(port):
+            if not taken and listening(port):
                 return f"端口 {port} 有程序在监听 / something is listening on port {port}"
             return None
         finally:

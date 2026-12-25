@@ -126,16 +126,28 @@ def test_the_start_up_check(tmp_path: Path, body: str, expected: str | None) -> 
     assert problem is None if expected is None else (problem and expected in problem)
 
 
+SHOWN_THEN_WAIT = "print('[bv] photo shown (opened): 5 ms', file=sys.stderr, flush=True); time.sleep(60)"
+
+
 @pytest.mark.skipif(os.name == "nt", reason="needs a shebang script")
-def test_the_start_up_check_notices_the_lightroom_port(tmp_path: Path) -> None:
-    """纯净版不该监听 Lightroom 插件的端口 / The viewer must not listen for the Lightroom plug-in."""
+@pytest.mark.parametrize("opened_by_the_viewer", [True, False])
+def test_the_start_up_check_and_the_lightroom_port(tmp_path: Path, opened_by_the_viewer: bool) -> None:
+    """
+    纯净版自己监听 Lightroom 端口算问题；完整版本来就开着则不算。
+    The viewer listening on the Lightroom port is a problem; the full edition already running is not.
+    """
     import socket
 
+    photo = tmp_path / "a.jpg"
+    photo.write_bytes(b"x")
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
-        s.listen()
-        photo = tmp_path / "a.jpg"
-        photo.write_bytes(b"x")
-        body = "print('[bv] photo shown (opened): 5 ms', file=sys.stderr, flush=True); time.sleep(60)"
-        problem = _smoke().check(_program(tmp_path, body), photo, timeout=5, settle=0.2, port=s.getsockname()[1])
-    assert problem and "listening" in problem
+        port = s.getsockname()[1]
+        body = SHOWN_THEN_WAIT
+        if opened_by_the_viewer:
+            s.close()
+            body = f"import socket; s = socket.socket(); s.bind(('127.0.0.1', {port})); s.listen()\n" + body
+        else:
+            s.listen()
+        problem = _smoke().check(_program(tmp_path, body), photo, timeout=5, settle=0.2, port=port)
+    assert (problem is not None and "listening" in problem) if opened_by_the_viewer else problem is None
