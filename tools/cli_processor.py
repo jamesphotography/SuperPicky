@@ -169,6 +169,7 @@ class CLIProcessor:
                 should_stop=lambda: self._stop_requested or self._cancel_requested,
                 item_progress=self._item_progress,
                 stage=self._on_stage,
+                status=self._on_status,
                 crop_preview=self._crop_preview if self._jsonl_emitter is not None else None,
             )
         )
@@ -280,19 +281,29 @@ class CLIProcessor:
             pass
 
     def _on_stage(self, stage_key: str) -> None:
-        """收尾阶段切换回调，映射为英文短标识 / Map post-processing stage key to short tag."""
+        """
+        收尾阶段切换：只记下英文短标识，事件由紧跟着的 _on_status 发出（带进度文字）。
+        在这里也发一条的话，界面会在文件名和进度文字之间来回跳。
+
+        Record the post-processing stage tag; _on_status, called right after with
+        the progress text, emits the event. Emitting here too made the app flicker
+        between the file name and the text.
+        """
         mapped = _STAGE_KEY_MAP.get(stage_key, "")
-        if not mapped:
-            return
-        self._last_stage = mapped
-        if self._jsonl_emitter is not None:
+        if mapped:
+            self._last_stage = mapped
+
+    def _on_status(self, text: str) -> None:
+        """
+        收尾状态文字（如「正在把评分写入照片 120/600…」）放进 progress 的 current，
+        界面原样显示；此前一直停在最后一张的文件名上，看不出还在做什么。
+
+        Send the localized post-processing text as the progress event's current,
+        shown verbatim by the app, which used to stay on the last file name.
+        """
+        if self._jsonl_emitter is not None and self._last_stage in _STAGE_KEY_MAP.values():
             self._jsonl_emitter.emit_progress(
-                self._last_done,
-                self._last_total,
-                self._last_current,
-                mapped,
-                force=True,
-            )
+                self._last_done, self._last_total, text, self._last_stage, force=True)
 
     def _available_stems(self) -> List[str]:
         """按核心格式筛选检查 JPEG 和待提取 RAW / Find eligible JPEG and RAW stems."""

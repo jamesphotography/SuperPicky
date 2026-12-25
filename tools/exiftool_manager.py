@@ -5,12 +5,14 @@ ExifTool管理器
 用于设置照片评分和锐度值到EXIF/IPTC元数据
 """
 
+import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import shutil
-from typing import Any, Callable, Optional, List, Dict, Tuple
+from typing import Any, Callable, Iterable, Optional, List, Dict, Tuple
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from constants import ALL_RATING_FOLDER_NAMES, SIDECAR_RAW_EXTENSIONS
@@ -51,6 +53,38 @@ def merge_keyword_lists(existing: List[str], additions: List[str]) -> Optional[L
             merged.append(kw)
             seen.add(kw)
     return merged if len(merged) != len(existing) else None
+
+
+def parse_exiftool_json(output: bytes) -> Optional[List[Dict[str, Any]]]:
+    """
+    从常驻进程的输出里取出 ``-json`` 结果；前后的警告行和 {ready} 忽略。
+
+    stderr 并进了 stdout，警告里常有方括号（``Warning: [minor] …``），所以不能取
+    「第一个 [ 到最后一个 ]」，要从 ``[{`` 处按 JSON 语法解析出完整的一段。
+
+    参数:
+    output (bytes): exiftool 输出
+
+    返回:
+    Optional[List[Dict[str, Any]]]: 每个文件一个字典；没有 JSON 时为 None
+
+    Extract the ``-json`` result from resident-process output, ignoring warning
+    lines and {ready}. stderr is merged into stdout and warnings carry brackets
+    ("[minor]"), so parse a real JSON array starting at "[{" instead of slicing
+    from the first "[" to the last "]". Returns None when there is no JSON.
+    """
+    decoder = json.JSONDecoder()
+    for encoding in ('utf-8', 'gbk', 'gb2312', 'latin-1'):
+        try:
+            text = output.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+        for match in re.finditer(r'\[\s*\{', text):
+            try:
+                return decoder.raw_decode(text, match.start())[0]
+            except ValueError:
+                continue
+    return None
 
 
 def replace_keyword_in_list(
@@ -692,6 +726,10 @@ RESET_ARG_FIELDS = {
 # Batch-write idle timeout: max seconds between two file results
 BATCH_IDLE_TIMEOUT = 60.0
 
+# 写入前预读缓存的条数上限（照片 + 边车）；要装得下一次选片的全部照片，否则预读白做
+# Cap on the pre-write read cache (photos + sidecars); must hold a whole run
+WRITE_READ_CACHE_MAX = 100_000
+
 
 class ExifToolManager:
     """ExifTool管理器 - 使用本地打包的exiftool"""
@@ -1153,6 +1191,7 @@ class ExifToolManager:
             state['_location_protected_lock'] = threading.Lock()
             state.setdefault('_location_protected_paths', [])
             state.setdefault('_location_cache', {})
+            state.setdefault('_subject_cache', {})
         return state['_location_protected_lock'], state['_location_cache'], state['_location_protected_paths']
 
     def _read_location_groups(self, path: str) -> Optional[List[Tuple[str, str, str]]]:
@@ -1174,10 +1213,8 @@ class ExifToolManager:
         """
         if not path or not os.path.exists(path):
             return []
-        try:
-            st = os.stat(path)
-            key = (os.path.abspath(path), st.st_mtime_ns, st.st_size)
-        except OSError:
+        key = self._file_version_key(path)
+        if key is None:
             return None
         lock, cache, _ = self._location_state()
         with lock:
@@ -1189,10 +1226,81 @@ class ExifToolManager:
             return None
         groups = groups_from_exiftool_json(data)
         with lock:
-            if len(cache) > 4096:
+            if len(cache) > WRITE_READ_CACHE_MAX:
                 cache.clear()
             cache[key] = groups
         return groups
+
+    @staticmethod
+    def _file_version_key(path: str) -> Optional[Tuple[str, int, int]]:
+        """
+        文件当前版本的缓存键（绝对路径, 修改时间, 大小）；文件一改键就变。取不到为 None。
+
+        Cache key for the file's current version (absolute path, mtime, size);
+        None when the file cannot be stat'ed.
+        """
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        return os.path.abspath(path), st.st_mtime_ns, st.st_size
+
+    def prefetch_write_reads(self, photo_paths: Iterable[str]) -> bool:
+        """
+        用一条命令读好这些照片写入前要看的内容（现有地点与关键字），放进缓存。
+
+        写入前逐张读两次曾占收尾写入的八成以上时间。这里整批一次读完，并用 -fast2 跳过
+        厂商私有数据（地点、关键字不在里面）。走 write 进程：评分时它闲着，不挡对焦点读取。
+        缓存按文件版本记，之后文件被改过会自动重读；这里没读到的文件，写入时照旧单独读。
+
+        参数:
+        photo_paths (Iterable[str]): 照片路径；旁边的 .xmp 边车会一起读
+
+        返回:
+        bool: 读取成功（或本来就都读过）为 True；ExifTool 出错或超时为 False
+
+        Read what a write needs to know first (existing place and keywords) for
+        many photos with one command, into the caches. Two reads per photo used
+        to take over 80% of the final write pass. -fast2 skips maker notes, which
+        hold neither. Runs on the write process, idle while photos are scored.
+        Entries are keyed by file version; anything missed is read singly later.
+        Returns False when ExifTool failed or timed out.
+        """
+        lock, cache, _ = self._location_state()
+        subjects = self.__dict__.setdefault('_subject_cache', {})
+        wanted: Dict[str, Tuple[str, int, int]] = {}
+        for photo in dict.fromkeys(photo_paths):
+            for source in self._photo_location_sources(photo):
+                key = self._file_version_key(source)
+                if key is None:
+                    continue
+                with lock:
+                    known = key in cache and key in subjects
+                if not known:
+                    wanted[os.path.normcase(key[0])] = key
+        if not wanted:
+            return True
+        args = ['-json', '-fast2', *LOCATION_READ_ARGS, '-XMP-dc:Subject',
+                *(key[0] for key in wanted.values())]
+        try:
+            rows = parse_exiftool_json(
+                self._write_proc.send_command(args, timeout=BATCH_IDLE_TIMEOUT))
+        except Exception as e:
+            print(f"⚠️ [ExifTool] batch read before writing failed, reading one by one: {e}")
+            return False
+        for row in rows or []:
+            key = wanted.get(os.path.normcase(os.path.abspath(str(row.get('SourceFile', '')))))
+            if key is None:
+                continue
+            subject = row.get('XMP-dc:Subject')
+            values = [] if subject is None else subject if isinstance(subject, list) else [subject]
+            with lock:
+                if len(cache) > WRITE_READ_CACHE_MAX:
+                    cache.clear()
+                    subjects.clear()
+                cache[key] = groups_from_exiftool_json(row)
+                subjects[key] = [str(v) for v in values]
+        return True
 
     def _photo_location_sources(self, photo_path: str) -> List[str]:
         """
@@ -1412,25 +1520,7 @@ class ExifToolManager:
         the first file's dict; None when there is no output or no JSON. Raises
         on process or JSON errors so the caller can log its own component name.
         """
-        import json
-        import re
-        output_bytes = self._send_command(args, timeout=10)
-        if not output_bytes.strip():
-            return None
-        # 解码并提取 JSON 数组部分 [...]（去掉 {ready}）
-        # Decode and keep only the JSON array (drop the {ready} marker)
-        decoded = None
-        for encoding in ['utf-8', 'gbk', 'gb2312', 'latin-1']:
-            try:
-                match = re.search(r'\[.*\]', output_bytes.decode(encoding), re.DOTALL)
-            except UnicodeDecodeError:
-                continue
-            if match:
-                decoded = match.group(0)
-                break
-        if decoded is None:
-            return None
-        data = json.loads(decoded)
+        data = parse_exiftool_json(self._send_command(args, timeout=10))
         return data[0] if data else None
 
     @staticmethod
@@ -1585,6 +1675,9 @@ class ExifToolManager:
         """
         if not file_path or not os.path.exists(file_path):
             return []
+        cached = self.__dict__.get('_subject_cache', {}).get(self._file_version_key(file_path))
+        if cached is not None:
+            return list(cached)
         try:
             data = self.read_metadata(file_path, extra_args=['-XMP-dc:Subject']) or {}
         except Exception:
@@ -2477,6 +2570,12 @@ class ExifToolManager:
         if not files_metadata:
             return stats
 
+        # 写入前要看的内容整批读一次；读不成就由下面逐张读，结果一样只是慢
+        # Read what the writes need in one go; on failure each write reads its own
+        self.prefetch_write_reads(
+            it['file'] for it in files_metadata
+            if it.get('file') and (it.get('keywords') or any(it.get(k) is not None for k in SCORE_ITEM_KEYS)))
+
         if global_mode == "sidecar":
             from tools.i18n import t as _t
             print(_t("logs.exif_sidecar_mode", count=len(files_metadata)))
@@ -2791,28 +2890,7 @@ class ExifToolManager:
             args = ['-json'] + extra_args + [file_path]
 
         try:
-            output_bytes = self._send_command(args, timeout=15)
-            if not output_bytes.strip():
-                return None
-            
-            import json
-            # 解码并提取 JSON 内容
-            decoded = None
-            for encoding in ['utf-8', 'gbk', 'gb2312', 'latin-1']:
-                try:
-                    raw_decoded = output_bytes.decode(encoding)
-                    import re
-                    match = re.search(r'\[.*\]', raw_decoded, re.DOTALL)
-                    if match:
-                        decoded = match.group(0)
-                        break
-                except UnicodeDecodeError:
-                    continue
-            
-            if decoded is None:
-                return None
-                
-            data = json.loads(decoded)
+            data = parse_exiftool_json(self._send_command(args, timeout=15))
             return data[0] if data else None
 
         except Exception as e:

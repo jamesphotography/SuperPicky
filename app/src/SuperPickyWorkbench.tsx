@@ -78,6 +78,9 @@ interface QuickParams {
   aesthetics: number;
 }
 
+/** Engine stages after the last photo is scored (tools/cli_processor.py `_STAGE_KEY_MAP`). */
+const FINISHING_STAGES = new Set(["identify", "score", "write", "organize", "cleanup"]);
+
 const DEFAULT_PARAMS: QuickParams = {
   loaded: false,
   skillLevel: "intermediate",
@@ -543,6 +546,9 @@ export function SuperPickyWorkbench({
   // Progress computation
   const prog = useMemo(() => {
     if (!runState) return { pct: 0, info: "" };
+    // After the last photo the engine sends its own progress text ("writing ratings 120/600…").
+    const finishing =
+      runState.total > 0 && runState.done >= runState.total && !!runState.current && FINISHING_STAGES.has(runState.stage ?? "");
     if (runState.queue) {
       const ratio = overallProgress(
         runState.queue.doneBefore,
@@ -558,7 +564,9 @@ export function SuperPickyWorkbench({
     const pct =
       runState.total > 0 ? Math.min(100, Math.round((runState.done / runState.total) * 100)) : 0;
     const info = running
-      ? `${runState.current || runState.stage || t("workbench.running")} (${runState.done}/${runState.total})`
+      ? finishing
+        ? runState.current
+        : `${runState.current || runState.stage || t("workbench.running")} (${runState.done}/${runState.total})`
       : doneOutcome?.summary
         ? t("workbench.doneSummaryLine", {
             total: doneOutcome.summary.total ?? runState.total,

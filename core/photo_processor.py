@@ -41,6 +41,7 @@ from tools.resume_state import ResumeStateManager
 from advanced_config import get_advanced_config
 from core.rating_engine import RatingEngine, create_rating_engine_from_config
 from core.keypoint_detector import KeypointDetector, get_keypoint_detector
+from core.metadata_batch import merge_items_by_file
 from core.rating_caption import CaptionFacts, build_caption, outcome_from_reason_key
 from core.iso_sharpness import ISO_BASE, ISO_MIN_FACTOR, ISO_PENALTY_FACTOR, iso_sharpness_factor
 from core.ordered_decode import OrderedDecodeGate
@@ -1698,7 +1699,13 @@ class PhotoProcessor:
         # batch on a slow external drive sat at 0 for ages (#150). Proprietary
         # RAWs are written one sidecar at a time anyway, so this costs little.
         exif_final_batch_size = min(metadata_batch_size, 16)
-        metadata_batch_limit = [metadata_batch_size]
+        # 收尾阶段的写入先攒在这里，全部备齐后按文件合并再写；None 表示还在评分阶段
+        # Final-phase writes collect here, then get merged per file; None while scoring
+        final_metadata: Optional[List[Dict]] = None
+        # 等着预读的照片；预读失败一次就不再试（写入时会照旧逐张读）
+        # Photos waiting for a batched pre-read; given up after one failure
+        prefetch_files: List[str] = []
+        prefetch_enabled = [True]
         
         metadata_async_enabled = os.getenv("SUPERPICKY_EXIF_ASYNC", "1").strip().lower() not in {"0", "false", "no", "off"}
         metadata_queue_max_batches = 6
@@ -1759,6 +1766,18 @@ class PhotoProcessor:
                     if batch is None:
                         metadata_queue.task_done()
                         break
+                    if isinstance(batch, tuple):
+                        # 预读请求：趁评分时写入线程空着，先读好收尾要看的内容
+                        # Pre-read request, served while the writer is idle during scoring
+                        try:
+                            if prefetch_enabled[0] and not exiftool_mgr.prefetch_write_reads(batch):
+                                prefetch_enabled[0] = False
+                        except Exception as e:
+                            prefetch_enabled[0] = False
+                            metadata_writer_errors.append(e)
+                        finally:
+                            metadata_queue.task_done()
+                        continue
                     exif_start = time.time()
                     try:
                         write_metadata_batch(batch)
@@ -1789,6 +1808,13 @@ class PhotoProcessor:
             batch = metadata_batch.copy()
             metadata_batch.clear()
             exif_guard.add_queued(len(batch), [it.get('file') for it in batch])
+            submit_metadata_batch(batch)
+
+        def submit_metadata_batch(batch: List[Dict]) -> None:
+            """
+            把已记账的一批交给写入线程；没有写入线程时当场写。
+            Hand an already-registered batch to the writer thread, or write it now.
+            """
             if metadata_async_enabled and metadata_queue is not None:
                 enqueue_start = time.time()
                 metadata_queue.put(batch)  # 队列满时会背压，避免内存无限增长
@@ -1805,9 +1831,28 @@ class PhotoProcessor:
         def queue_metadata(item: Dict):
             if not item or not item.get('file'):
                 return
+            if final_metadata is not None:
+                final_metadata.append(item)
+                return
             metadata_batch.append(item)
-            if len(metadata_batch) >= metadata_batch_limit[0]:
+            if len(metadata_batch) >= metadata_batch_size:
                 flush_metadata_batch()
+
+        def request_write_prefetch(path: str) -> None:
+            """
+            记下一张收尾才写的照片，攒够一批就请写入线程预读；队列忙时跳过，不拖慢评分。
+            Note a photo written only at the end and ask the writer thread to pre-read
+            each full batch; skipped when the queue is busy so scoring never waits.
+            """
+            if not metadata_async_enabled or not prefetch_enabled[0]:
+                return
+            prefetch_files.append(path)
+            if len(prefetch_files) >= exif_final_batch_size:
+                try:
+                    metadata_queue.put_nowait(tuple(prefetch_files))
+                except queue.Full:
+                    pass
+                prefetch_files.clear()
 
         def queue_star_metadata(item: Dict, original_prefix: str, in_pool: bool):
             """
@@ -1820,6 +1865,8 @@ class PhotoProcessor:
             """
             if in_pool and original_prefix in v2_pending:
                 v2_pending[original_prefix]['items'].append(item)
+                if item and item.get('file'):
+                    request_write_prefetch(item['file'])
             else:
                 if original_prefix in v2_gated and item:
                     # 留副本:写入队列可能改动条目 / keep a copy; the writer may mutate it
@@ -4371,7 +4418,10 @@ class PhotoProcessor:
         # 收尾开始：进度条此后停在 99%，状态条逐步说明在做什么
         # Post-processing starts: the bar stays at 99%, the banner names each step
         self._status("labels.stage_finalize_birdid")
-        metadata_batch_limit[0] = exif_final_batch_size
+        # 评分阶段没凑满一批的条目一并留到最后，和同一文件的其他条目合并
+        # Items short of a full batch wait too, to merge with others for the same file
+        final_metadata = metadata_batch.copy()
+        metadata_batch.clear()
 
         if yolo_prefetch_thread is not None:
             try:
@@ -4710,16 +4760,21 @@ class PhotoProcessor:
                     queue_metadata({'file': title_file, 'title': unconfirmed_title})
 
         # 批量落盘 EXIF 队列（避免每张图一次写入）
-        if metadata_batch:
-            pending_with_caption = sum(1 for it in metadata_batch if it.get('caption'))
+        final_metadata = merge_items_by_file(final_metadata)
+        if final_metadata:
+            pending_with_caption = sum(1 for it in final_metadata if it.get('caption'))
             self._log(self.i18n.t("logs.exif_batch_submit",
-                count=len(metadata_batch), caption_count=pending_with_caption))
+                count=len(final_metadata), caption_count=pending_with_caption))
+        exif_write_start = time.time()
+        # 先把总数记全再开写，进度的分母才不会边写边涨
+        # Register every item up front so the progress total does not grow mid-way
+        exif_guard.add_queued(len(final_metadata), [it['file'] for it in final_metadata])
         exif_final_phase.set()
         if exif_guard.total:
             self._status("labels.stage_exif_write", done=exif_guard.photos_done,
                          total=exif_guard.photos_total)
-        exif_write_start = time.time()
-        flush_metadata_batch()
+        for start in range(0, len(final_metadata), exif_final_batch_size):
+            submit_metadata_batch(final_metadata[start:start + exif_final_batch_size])
         if metadata_async_enabled and metadata_queue is not None:
             pending_batches = metadata_queue.qsize()
             if pending_batches > 0:
