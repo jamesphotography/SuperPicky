@@ -63,6 +63,11 @@ fn windows_defaults_in(program_files: &Path) -> Vec<Editor> {
     .collect()
 }
 
+/// Whether the program is still there: a macOS `.app` is a folder, a Windows `.exe` a file.
+pub fn is_installed(app: &Path) -> bool {
+    app.exists()
+}
+
 /// Strips a trailing `.app` / `.exe` extension (case-insensitive) from the program's file name.
 pub fn display_name(app: &Path) -> String {
     let Some(name) = app.file_name().and_then(|n| n.to_str()) else {
@@ -201,6 +206,18 @@ mod tests {
         assert_eq!(display_name(Path::new("/usr/local/bin/editor")), "editor");
         assert_eq!(display_name(Path::new("Photoshop.exe")), "Photoshop");
         assert_eq!(display_name(Path::new("DxO.PhotoLab.EXE")), "DxO.PhotoLab");
+    }
+
+    /// Windows: every added program was reported missing, because only folders counted.
+    #[test]
+    fn installed_programs_are_files_or_bundles() {
+        let dir = std::env::temp_dir().join(format!("sp-installed-{}", std::process::id()));
+        let (bundle, exe) = (dir.join("DxO.app"), dir.join("PureRAWv6.exe"));
+        fs::create_dir_all(&bundle).unwrap();
+        fs::write(&exe, b"").unwrap();
+        let got = [&bundle, &exe, &dir.join("Gone.exe")].map(|p| is_installed(p));
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, [true, true, false]);
     }
 
     #[test]

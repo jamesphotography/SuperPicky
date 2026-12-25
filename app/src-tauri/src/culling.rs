@@ -597,6 +597,13 @@ pub(crate) async fn birdid_save_dropped_file(
     .map_err(|e| e.to_string())?
 }
 
+/// Folders of the drop the page just received (macOS; Windows answers with an event,
+/// see `folder_drop`). Not async: AppKit's pasteboard is read on the main thread.
+#[tauri::command]
+pub(crate) fn dropped_folders() -> Vec<String> {
+    crate::folder_drop::last_dropped()
+}
+
 /// Registers an existing image/RAW file for `preview://localhost/adhoc-<token>-<size>` display.
 #[tauri::command]
 pub(crate) fn birdid_preview_token(path: String, previews: State<'_, Arc<Previews>>) -> Result<u64, String> {

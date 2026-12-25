@@ -37,6 +37,7 @@ const empty = {
     onMenu: () => false,
     canIdentify: false,
     identifyPhoto: noop,
+    startupDone: true,
     requestPano: noop,
     onGoHome: noop,
     gridProps: {},

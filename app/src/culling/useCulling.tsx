@@ -1063,6 +1063,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       canIdentify,
       canLookupSpecies,
     },
+    startupDone: !splashVisible && settings.onboardingCompleted,
     helpProps: {
       onOpenOnboarding: openOnboarding,
       onSwitchToBrowse: () => showHomeMode("browse"),

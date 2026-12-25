@@ -12,6 +12,7 @@ import { CLOSED_EVENT, KEY_EVENT, PHOTO_EVENT, READY_EVENT, setSecondScreen, typ
 import appIcon from "./assets/app-icon.png";
 import { DevHud, type OpenTiming } from "./DevHud";
 import {
+  checkForUpdates,
   Opened,
   bumpImageVersions,
   imageVersion,
@@ -104,6 +105,7 @@ import { QuickExportDialog } from "./QuickExportDialog";
 import type { ApplePhotosScope } from "./ApplePhotosDialog";
 import { openExternalUrl } from "./api";
 import { UpdateCheckDialog } from "./UpdateCheckDialog";
+import { versionToAnnounce } from "./updateNotice";
 import { HelpDialog } from "./HelpDialog";
 import { HomeTipsBar } from "./HomeTipsBar";
 import type { PhotoMetadataInput } from "./applePhotos";
@@ -386,6 +388,28 @@ export default function App() {
   const [applePhotosDialog, setApplePhotosDialog] = useState<{ scope: ApplePhotosScope } | null>(null);
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  /** Newer version found by the start-up check, shown as a notice. */
+  const [newVersion, setNewVersion] = useState<string | null>(null);
+
+  const { startupDone } = culling;
+  // Look for a new version once per start, in the background; errors stay silent.
+  const updateCheckedRef = useRef(false);
+  useEffect(() => {
+    if (!startupDone || !settings.autoCheckUpdates || updateCheckedRef.current) return;
+    const id = window.setTimeout(() => {
+      if (benchMode.current) return;
+      updateCheckedRef.current = true;
+      void checkForUpdates(false)
+        .then((r) => setNewVersion(versionToAnnounce(r, getSettings().dismissedUpdate)))
+        .catch(() => {});
+    }, 3000);
+    return () => window.clearTimeout(id);
+  }, [startupDone, settings.autoCheckUpdates]);
+  const openUpdateDialog = () => {
+    setNewVersion(null);
+    setUpdateDialogOpen(true);
+  };
+
   // Global '?' shortcut to open Guide & Shortcuts (ignored inside text inputs).
   useEffect(() => {
     const onQuestionKey = (e: KeyboardEvent) => {
@@ -1646,9 +1670,7 @@ export default function App() {
     settings: () => {
       setSettingsPage((p) => (p === null ? "general" : p));
     },
-    checkUpdates: () => {
-      setUpdateDialogOpen(true);
-    },
+    checkUpdates: openUpdateDialog,
     batchRename: () => {
       const idxs = targets(sel);
       if (folder && !home && idxs.length > 0 && renameDialog === null) {
@@ -2805,6 +2827,24 @@ export default function App() {
         </div>
       )}
 
+      {newVersion && settings.autoCheckUpdates && (
+        <div className="flex shrink-0 items-center gap-2 rounded-md bg-bg-secondary px-3 py-1.5 text-xs text-text-primary">
+          <span className="min-w-0 flex-1 truncate">{t("update.availableTitle", { version: `v${newVersion}` })}</span>
+          <Button size="sm" variant="primary" onClick={openUpdateDialog}>
+            {t("update.view")}
+          </Button>
+          <IconButton
+            icon={X}
+            label={t("update.dismissVersion")}
+            size="sm"
+            onClick={() => {
+              updateSettings({ dismissedUpdate: newVersion });
+              setNewVersion(null);
+            }}
+          />
+        </div>
+      )}
+
       {fileOpNotice && (
         <div className="flex shrink-0 items-center justify-between gap-2 rounded-md bg-bg-secondary px-3 py-1.5 text-xs text-text-primary">
           <span>{fileOpNotice}</span>
@@ -3521,7 +3561,7 @@ export default function App() {
         <HelpDialog
           onClose={() => setHelpOpen(false)}
           {...culling.helpProps}
-          onCheckUpdates={() => setUpdateDialogOpen(true)}
+          onCheckUpdates={openUpdateDialog}
           onOpenIngest={() => setIngestSources([])}
           onOpenSettings={() => setSettingsPage("general")}
         />
@@ -3532,7 +3572,7 @@ export default function App() {
           page={settingsPage}
           onPage={setSettingsPage}
           onClose={() => setSettingsPage(null)}
-          onCheckUpdates={() => setUpdateDialogOpen(true)}
+          onCheckUpdates={openUpdateDialog}
           {...culling.settingsProps}
           general={
             <>

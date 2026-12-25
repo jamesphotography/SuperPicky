@@ -4,13 +4,13 @@ import { useTranslation } from "react-i18next";
 import clsx from "clsx";
 import { getVersion } from "@tauri-apps/api/app";
 import { NO_TAPS, UNLOCK_TAPS, nextUnlockTap } from "./advancedFeatures";
-import { getSettings, updateSettings } from "./settings";
+import { getSettings, updateSettings, useSettings } from "./settings";
 import { Code2, ExternalLink, Globe, Heart, RefreshCw, Scale, Users } from "lucide-react";
 import { cullingAcknowledgments, CullingAboutSections } from "@culling";
 import { HAS_CULLING, WEBSITE_URL } from "./edition";
 import { openExternalUrl } from "./api";
 import appIcon from "./assets/app-icon.png";
-import { Button, ICON } from "./ui";
+import { Button, ICON, Switch } from "./ui";
 
 interface Contributor {
   name: string;
@@ -93,6 +93,8 @@ export function AboutSettingsPage({ onCheckUpdates }: { onCheckUpdates?: () => v
       .catch(() => setVersion(null));
   }, []);
 
+  const { autoCheckUpdates } = useSettings();
+
   return (
     <div className="flex flex-col gap-5 pb-2">
       {/* 1. Brand Hero */}
@@ -130,6 +132,15 @@ export function AboutSettingsPage({ onCheckUpdates }: { onCheckUpdates?: () => v
             {t("update.checkBtn")}
           </Button>
         )}
+      </section>
+
+      <section className="flex flex-col gap-1.5">
+        <Switch
+          checked={autoCheckUpdates}
+          onChange={(on) => updateSettings({ autoCheckUpdates: on })}
+          label={t("update.autoLabel")}
+        />
+        <p className="m-0 text-xs leading-relaxed text-text-tertiary">{t("update.autoDesc")}</p>
       </section>
 
       {/* Quick external links */}

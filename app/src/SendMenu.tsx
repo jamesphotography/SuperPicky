@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Bookmark, BookmarkCheck, BookmarkMinus, CheckSquare, ChevronRight, Columns2, Copy, FolderInput, FolderOpen, ImageDown, ImagePlus, Layers, Pencil, RotateCcw, RotateCw, Send, Tag, Trash2, XCircle } from "lucide-react";
 import clsx from "clsx";
 import { CullingPhotoMenu } from "@culling";
-import { existingDirs, reveal, type Editor } from "./api";
+import { existingApps, reveal, type Editor } from "./api";
 import { ContextMenu, Kbd, ICON } from "./ui";
 
 const IS_MAC = navigator.userAgent.includes("Mac");
@@ -18,7 +18,7 @@ function useEditorAvailability(editors: Editor[]): boolean[] {
       return;
     }
     let live = true;
-    void existingDirs(editors.map((e) => e.path))
+    void existingApps(editors.map((e) => e.path))
       .then((res) => live && setOk(res))
       .catch(() => {});
     return () => {

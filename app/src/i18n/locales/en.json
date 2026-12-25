@@ -406,6 +406,10 @@
     "helpGuide": "Guide & Shortcuts"
   },
   "update": {
+    "view": "View update",
+    "dismissVersion": "Close and don't show this version again",
+    "autoLabel": "Check for updates at startup",
+    "autoDesc": "Checks once in the background after the app opens and tells you only when there is a new version. Nothing is downloaded or installed by itself.",
     "title": "Check for Updates",
     "checkBtn": "Check for Updates",
     "checking": "Checking for the latest version…",

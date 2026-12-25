@@ -159,6 +159,8 @@ export interface Culling {
   onStartupMode(mode: Settings["startupMode"]): void;
   /** 处理选鸟相关的菜单项，返回 true 表示已处理 / Handles a culling menu item; true = handled. */
   onMenu(id: string): boolean;
+  /** 启动图与首次引导都已结束，可以弹提示 / Splash and first-run guide are over; notices may show. */
+  startupDone: boolean;
   canIdentify: boolean;
   /** 打开识鸟面板 / Opens the BirdID panel. */
   identifyPhoto(path: string | null): void;

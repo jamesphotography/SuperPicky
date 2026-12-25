@@ -24,6 +24,8 @@ mod exiftool;
 mod fileops;
 mod filter_index;
 mod focus;
+#[cfg(feature = "culling")]
+mod folder_drop;
 mod folders;
 mod geo;
 mod ingest;
@@ -282,6 +284,16 @@ async fn existing_dirs(paths: Vec<String>) -> Result<Vec<bool>, String> {
     tauri::async_runtime::spawn_blocking(move || paths.iter().take(64).map(|p| std::path::Path::new(p).is_dir()).collect())
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Which of the external editors in `paths` are still installed.
+#[tauri::command]
+async fn existing_apps(paths: Vec<String>) -> Result<Vec<bool>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        paths.iter().map(|p| editors::is_installed(std::path::Path::new(p))).collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Measures the solid-state drives among the tree's roots (in the background).
@@ -923,10 +935,10 @@ fn percent_encode(s: &str) -> String {
 }
 
 #[tauri::command]
-async fn check_for_updates(app: AppHandle) -> update_check::UpdateCheckResult {
+async fn check_for_updates(with_package: bool, app: AppHandle) -> update_check::UpdateCheckResult {
     let version = app.package_info().version.to_string();
     let current_version = version.clone();
-    tauri::async_runtime::spawn_blocking(move || update_check::check_site_version(&version))
+    tauri::async_runtime::spawn_blocking(move || update_check::check_site_version(&version, with_package))
     .await
     .unwrap_or_else(|e| update_check::UpdateCheckResult {
         current_version,
@@ -1812,6 +1824,10 @@ pub fn run() {
             app.manage(captures);
             app.manage(drives::Drives::new(app.handle().clone(), thumbs_for_drives));
             camera_device::init();
+            #[cfg(all(target_os = "windows", feature = "culling"))]
+            if let Some(win) = app.get_webview_window("main") {
+                folder_drop::attach(&win);
+            }
             let ref_path = app
                 .path()
                 .resolve(brand::GEO_DATA, tauri::path::BaseDirectory::Resource)
@@ -2200,6 +2216,7 @@ pub fn run() {
             marks_refresh_changed,
             set_preview_wanted,
             existing_dirs,
+            existing_apps,
             drives_startup,
             drive_touch,
             count_folder,
@@ -2299,6 +2316,8 @@ pub fn run() {
             culling::birdid_cleanup_paste,
             #[cfg(feature = "culling")]
             culling::birdid_save_dropped_file,
+            #[cfg(feature = "culling")]
+            culling::dropped_folders,
             #[cfg(feature = "culling")]
             culling::birdid_preview_token,
             #[cfg(feature = "culling")]
