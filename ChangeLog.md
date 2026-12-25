@@ -1,3 +1,25 @@
+# SuperPicky 5.0.3
+
+**What's new since 5.0.2:**
+
+- **Fixed: manual focus shots marked as missed focus.** On Panasonic, Canon, Fujifilm, Sony and Olympus / OM System cameras, sharp photos taken with manual focus could get a red label and a lower star rating. **To update photos you have already culled, cull that folder again**
+- **Fixed**: with burst stacking or a filter on, pressing X to reject a photo could jump back to the first photo in the folder. It now stays where you were
+- **Fixed**: when comparing the photos of a collapsed burst, a second mark could land on a different photo from the one you were looking at
+- **Easier to see**: the buttons that hide the side panels are now always visible and wider, and the filmstrip's scroll bar is lighter and thicker
+
+---
+
+# SuperPicky 5.0.3（中文）
+
+**相比 5.0.2：**
+
+- **修复手动对焦的照片被误判为脱焦**：松下、佳能、富士、索尼和奥林巴斯 / OM System 相机用手动对焦拍的照片，即使清晰也可能被打上红标、星级偏低。**已经选过的照片，需要对那个文件夹重新选片才会更新**
+- **修复按 X 排除照片后跳回第一张**：打开连拍堆叠或使用筛选时可能出现，现在会停在原来的位置
+- **修复对比时标记打错照片**：对比一组收起的连拍时，连续标记的第二下可能打到另一张照片上
+- **更容易看到的按钮和滑块**：两侧面板的折叠按钮现在一直可见，也更宽；底部胶片条的滑块颜色更浅、更粗
+
+---
+
 # SuperPicky 5.0.2
 
 **What's new since 5.0.1:**
