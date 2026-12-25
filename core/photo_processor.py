@@ -63,6 +63,7 @@ from core.focus_point_detector import (
     invalidate_exif_cache,
     verify_focus_in_bbox,
     arbitrate_focus_weights,
+    weights_without_focus_point,
 )
 from core.burst_species import BirdIdOutcome, reconcile_burst_species
 from core.incremental_cull import (
@@ -3918,35 +3919,14 @@ class PhotoProcessor:
                     elif raw_ext is not None:
                         # V3.9.3: 支持对焦检测的 RAW 文件但无法获取对焦点数据
                         if raw_ext.lower() in focus_supported_raw_exts and raw_path is not None:
-                            # 检查是否是手动对焦模式。
-                            # 走常驻 ExifTool 读进程而非每张 spawn 子进程:
-                            # 子进程冷启动 Mac ~30-80ms、Windows 100-300ms
-                            # (进程创建 + Defender 扫描),对焦点缺失的批次每张都付一次。
-                            # Check for manual-focus mode via the persistent
-                            # ExifTool read process instead of spawning a
-                            # subprocess per photo (~30-80ms on Mac, 100-300ms
-                            # on Windows with process creation + Defender).
-                            # FocusMode 已包含在合并读取超集内，这里走检测器缓存，
-                            # 不再额外开一次 exiftool 往返。
-                            # FocusMode is part of the merged superset, so reuse the
-                            # detector cache instead of a fourth round-trip.
-                            is_manual_focus = False
+                            # 手动对焦不扣分，自动对焦却没有对焦点则轻微扣分。
+                            # No penalty for manual focus; a mild one when autofocus left no point.
                             try:
-                                _fm_meta = get_focus_detector().read_exif(
-                                    raw_path, ['FocusMode'])
-                                focus_mode = str(
-                                    (_fm_meta or {}).get('FocusMode', '')).strip().lower()
-                                if 'manual' in focus_mode or focus_mode == 'mf' or focus_mode == 'm':
-                                    is_manual_focus = True
-                            except Exception:
-                                pass
-                        
-                            if is_manual_focus:
-                                focus_sharpness_weight = 1.0
-                                focus_topiq_weight = 1.0
-                            else:
-                                focus_sharpness_weight = 0.7
-                                focus_topiq_weight = 0.9
+                                focus_sharpness_weight, focus_topiq_weight = (
+                                    weights_without_focus_point(get_focus_detector(), raw_path))
+                            except Exception as e:
+                                self._log(f"  ⚠️ Focus: FocusMode read failed: {e}", "warning")
+                                focus_sharpness_weight, focus_topiq_weight = 0.7, 0.9
                     # V4.7(issue#107): 锐度仲裁——BAD/WORST(权重<0.9)且鸟头实测锐度
                     # 达标(≥用户阈值,与评星硬门槛同源)时升为GOOD(0.9/1.0)。
                     # 像素证据优先于EXIF对焦点元数据;真糊照片锐度不达标维持原判。

@@ -50,6 +50,59 @@ class FocusPointResult:
         return str(self.focus_result).lower() == 'focus'
 
 
+# 手动对焦在 ExifTool -n 下的取值：(厂商名片段, FocusMode 第一个数)。
+# 依据 ExifTool 各品牌的 FocusMode 对照表；尼康返回文字，不在表里。
+# app/src-tauri/src/focus.rs 的 is_manual_mode 是同一张表，改动要同步。
+# FocusMode values that mean manual focus under ExifTool -n, from its per-brand
+# tables (Nikon returns text). Keep is_manual_mode in focus.rs in step.
+_MANUAL_FOCUS_VALUES: Tuple[Tuple[str, frozenset], ...] = (
+    ('PANASONIC', frozenset({2})),
+    ('CANON', frozenset({3, 6})),
+    ('FUJI', frozenset({1})),
+    ('SONY', frozenset({0})),
+    ('OLYMPUS', frozenset({10})),
+    ('OM DIGITAL', frozenset({10})),
+)
+
+
+def is_manual_focus_mode(make: object, focus_mode: object) -> bool:
+    """
+    判断 EXIF 的对焦模式是不是手动对焦。
+
+    -n 读取时除尼康外都是数字，而且同一个数字在各品牌含义不同，必须连厂商一起判断。
+    自动对焦后再手动微调（索尼 DMF、奥林巴斯 S-AF+MF）仍算自动对焦。
+
+    参数:
+    make (object): EXIF 的 Make
+    focus_mode (object): EXIF 的 FocusMode，数字或文字；奥林巴斯是 "10 16" 这样的两个数
+
+    返回:
+    bool: 手动对焦为 True；取值缺失或不认识时为 False
+
+    Whether an EXIF FocusMode means manual focus. Under -n it is a number for every
+    brand but Nikon, and the numbers differ per brand, so the make is needed.
+    Autofocus with a manual touch-up (Sony DMF, Olympus S-AF+MF) counts as autofocus.
+
+    Parameters:
+    make (object): EXIF Make
+    focus_mode (object): EXIF FocusMode, number or text ("10 16" on Olympus)
+
+    Return:
+    bool: True for manual focus; False when missing or unknown
+    """
+    text = str(focus_mode if focus_mode is not None else '').strip().upper()
+    if not text:
+        return False
+    if 'MF' in text or 'MANUAL' in text or text == 'M':
+        return True
+    try:
+        value = int(text.split()[0])
+    except ValueError:
+        return False
+    make_text = str(make or '').upper()
+    return any(name in make_text and value in values for name, values in _MANUAL_FOCUS_VALUES)
+
+
 class FocusPointDetector:
     """
     对焦点检测器 - 多相机品牌支持
@@ -233,7 +286,7 @@ class FocusPointDetector:
         
         # 检查是否为 AF 模式
         focus_mode = str(exif_data.get('FocusMode', '')).strip()
-        if not focus_mode or 'MF' in focus_mode.upper() or 'MANUAL' in focus_mode.upper():
+        if not focus_mode or is_manual_focus_mode(exif_data.get('Make'), focus_mode):
             return None  # 手动对焦无数据
         
         # 获取对焦坐标
@@ -294,8 +347,9 @@ class FocusPointDetector:
         
         # 检查是否为 AF 模式
         focus_mode = str(exif_data.get('FocusMode', '')).strip()
-        # Sony FocusMode: 1=MF, 2=AF-S, 3=AF-C, 4=AF-A 等
-        if focus_mode == '1' or 'MF' in focus_mode.upper() or 'MANUAL' in focus_mode.upper():
+        # Sony FocusMode: 0=手动, 2=AF-S, 3=AF-C, 4=AF-A, 6=DMF（老机型 1=AF-S）
+        # Sony FocusMode: 0=manual, 2=AF-S, 3=AF-C, 4=AF-A, 6=DMF (1=AF-S on older bodies)
+        if is_manual_focus_mode(exif_data.get('Make'), focus_mode):
             return None  # 手动对焦无数据
         
         # Sony FocusLocation 格式: "imgW imgH focusX focusY"
@@ -369,7 +423,7 @@ class FocusPointDetector:
         
         # 检查 AF 模式
         focus_mode = str(exif_data.get('FocusMode', '')).strip()
-        if 'MF' in focus_mode.upper() or 'MANUAL' in focus_mode.upper():
+        if is_manual_focus_mode(exif_data.get('Make'), focus_mode):
             return None
         
         # 获取图像尺寸
@@ -486,7 +540,7 @@ class FocusPointDetector:
         
         # 检查 AF 模式
         focus_mode = str(exif_data.get('FocusMode', '')).strip()
-        if 'MF' in focus_mode.upper() or focus_mode == 'MF; MF':
+        if is_manual_focus_mode(exif_data.get('Make'), focus_mode):
             return None
         
         # 获取图像尺寸
@@ -495,7 +549,8 @@ class FocusPointDetector:
         
         # 尝试方法 1: AF Point Selected (归一化坐标)
         af_point_selected = exif_data.get('AFPointSelected', '')
-        if af_point_selected and af_point_selected != '0 0':
+        # 全 0 是「没有对焦点」，不是左上角 / All zeros mean "no point", not the top-left corner
+        if af_point_selected and set(str(af_point_selected).split()) != {'0'}:
             try:
                 parts = str(af_point_selected).split()
                 if len(parts) >= 2:
@@ -554,6 +609,8 @@ class FocusPointDetector:
                     area_y = int(area_parts[1])
                     area_w = int(area_parts[2])
                     area_h = int(area_parts[3])
+                    if not any((area_x, area_y, area_w, area_h)):
+                        return None  # 相机没有记录对焦点 / the camera recorded no point
                     
                     # 计算中心点并归一化
                     center_x = area_x + area_w // 2
@@ -598,7 +655,7 @@ class FocusPointDetector:
         
         # 检查 AF 模式
         focus_mode = str(exif_data.get('FocusMode', '')).strip()
-        if 'MF' in focus_mode.upper() or 'MANUAL' in focus_mode.upper():
+        if is_manual_focus_mode(exif_data.get('Make'), focus_mode):
             return None
         
         # 获取 Focus Pixel
@@ -667,16 +724,12 @@ class FocusPointDetector:
         
         # 检查 AF 模式
         focus_mode = str(exif_data.get('FocusMode', '')).strip()
-        if 'MF' in focus_mode.upper() or 'MANUAL' in focus_mode.upper():
+        if is_manual_focus_mode(exif_data.get('Make'), focus_mode):
             return None
         
         # 获取 AF Point Position (归一化坐标)
         af_point_position = exif_data.get('AFPointPosition', '')
         if not af_point_position:
-            return None
-        
-        # 检查是否为无效值
-        if '4.194e' in str(af_point_position):  # Panasonic 的 "未找到" 标记
             return None
         
         try:
@@ -687,6 +740,11 @@ class FocusPointDetector:
             else:
                 return None
         except (ValueError, IndexError):
+            return None
+
+        # 坐标应在 0–1 之间；「没有对焦点」记为 4194303.999 或 16777216
+        # Coordinates are 0-1; "no point" is stored as 4194303.999 or 16777216
+        if not (0.0 <= norm_x <= 1.0 and 0.0 <= norm_y <= 1.0):
             return None
         
         # 获取图像尺寸计算像素坐标
@@ -1058,6 +1116,40 @@ def verify_focus_in_bbox(
         return (0.8, 0.9)  # V4.0: BBox内，锐度×0.8，美学×0.9（远距小鸟减轻惩罚）
     else:
         return (0.5, 0.8)  # V4.0: BBox外，锐度×0.5，美学×0.8
+
+
+def weights_without_focus_point(
+    detector: FocusPointDetector,
+    raw_path: str,
+) -> Tuple[float, float]:
+    """
+    RAW 里没有对焦点时的 (锐度权重, 美学权重)。
+
+    手动对焦本来就没有对焦点，不扣分；自动对焦却没有对焦点，轻微扣分。
+    FocusMode 在合并读取的缓存里，不会多开一次 exiftool 往返。
+
+    参数:
+    detector (FocusPointDetector): 对焦点检测器
+    raw_path (str): RAW 文件路径
+
+    返回:
+    Tuple[float, float]: 手动对焦 (1.0, 1.0)，其他情况（含读取失败）(0.7, 0.9)
+
+    (sharpness weight, aesthetics weight) for a RAW without a focus point. Manual
+    focus never has one, so there is no penalty; autofocus without one gets a mild
+    penalty. FocusMode comes from the merged-read cache, not another exiftool call.
+
+    Parameters:
+    detector (FocusPointDetector): the focus point detector
+    raw_path (str): path of the RAW file
+
+    Return:
+    Tuple[float, float]: (1.0, 1.0) for manual focus, else (0.7, 0.9), failed reads included
+    """
+    exif = detector.read_exif(raw_path, ['Make', 'FocusMode']) or {}
+    if is_manual_focus_mode(exif.get('Make'), exif.get('FocusMode')):
+        return (1.0, 1.0)
+    return (0.7, 0.9)
 
 
 def arbitrate_focus_weights(

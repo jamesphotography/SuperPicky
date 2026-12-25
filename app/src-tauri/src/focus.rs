@@ -366,9 +366,33 @@ fn parse_f64s(s: &str) -> Vec<f64> {
     s.split_whitespace().filter_map(|p| p.parse::<f64>().ok()).collect()
 }
 
-fn is_manual_mode(s: &str) -> bool {
-    let u = s.trim().to_ascii_uppercase();
-    u.contains("MF") || u.contains("MANUAL")
+/// 手动对焦：`-n` 下除尼康外都是数字，各品牌含义不同。与引擎
+/// `core/focus_point_detector.py` 的 `is_manual_focus_mode` 是同一张表，改动要同步。
+/// Manual focus. Under `-n` FocusMode is a number for every brand but Nikon, and the numbers
+/// differ per brand. Same table as the engine's `is_manual_focus_mode`; keep them in step.
+fn is_manual_mode(map: &serde_json::Map<String, Value>) -> bool {
+    let mode = val_str(map, "FocusMode").unwrap_or_default().trim().to_ascii_uppercase();
+    if mode.contains("MF") || mode.contains("MANUAL") {
+        return true;
+    }
+    let Some(value) = mode.split_whitespace().next().and_then(|v| v.parse::<i64>().ok()) else {
+        return false;
+    };
+    let make = val_str(map, "Make").unwrap_or_default().to_ascii_uppercase();
+    let manual: &[i64] = if make.contains("PANASONIC") {
+        &[2]
+    } else if make.contains("CANON") {
+        &[3, 6]
+    } else if make.contains("FUJI") {
+        &[1]
+    } else if make.contains("SONY") {
+        &[0] // 1 是老机型的 AF-S / 1 is AF-S on older bodies
+    } else if make.contains("OLYMPUS") || make.contains("OM DIGITAL") {
+        &[10]
+    } else {
+        &[]
+    };
+    manual.contains(&value)
 }
 
 /// Applies EXIF orientation (3 = 180°, 6 = 90° CW, 8 = 270° CW) to a normalized box.
@@ -426,7 +450,7 @@ pub fn parse_focus_with_orientation(
 
 fn parse_nikon(map: &serde_json::Map<String, Value>, orientation: i64) -> Option<FocusInfo> {
     let fm = val_str(map, "FocusMode").unwrap_or_default();
-    if fm.trim().is_empty() || is_manual_mode(&fm) {
+    if fm.trim().is_empty() || is_manual_mode(map) {
         return None;
     }
     let mut raw_x = val_f64(map, "AFAreaXPosition")?;
@@ -480,8 +504,7 @@ fn parse_nikon(map: &serde_json::Map<String, Value>, orientation: i64) -> Option
 }
 
 fn parse_sony(map: &serde_json::Map<String, Value>, orientation: i64) -> Option<FocusInfo> {
-    let fm = val_str(map, "FocusMode").unwrap_or_default();
-    if fm.trim() == "1" || is_manual_mode(&fm) {
+    if is_manual_mode(map) {
         return None;
     }
     let loc = parse_ints(&val_str(map, "FocusLocation")?);
@@ -506,8 +529,7 @@ fn parse_sony(map: &serde_json::Map<String, Value>, orientation: i64) -> Option<
 }
 
 fn parse_canon(map: &serde_json::Map<String, Value>, orientation: i64) -> Option<FocusInfo> {
-    let fm = val_str(map, "FocusMode").unwrap_or_default();
-    if is_manual_mode(&fm) {
+    if is_manual_mode(map) {
         return None;
     }
     let img_w = val_f64(map, "AFImageWidth").or_else(|| val_f64(map, "ExifImageWidth"))?;
@@ -572,8 +594,7 @@ fn parse_canon(map: &serde_json::Map<String, Value>, orientation: i64) -> Option
 }
 
 fn parse_olympus(map: &serde_json::Map<String, Value>, orientation: i64) -> Option<FocusInfo> {
-    let fm = val_str(map, "FocusMode").unwrap_or_default();
-    if is_manual_mode(&fm) {
+    if is_manual_mode(map) {
         return None;
     }
 
@@ -611,8 +632,7 @@ fn parse_olympus(map: &serde_json::Map<String, Value>, orientation: i64) -> Opti
 }
 
 fn parse_fujifilm(map: &serde_json::Map<String, Value>, orientation: i64) -> Option<FocusInfo> {
-    let fm = val_str(map, "FocusMode").unwrap_or_default();
-    if is_manual_mode(&fm) {
+    if is_manual_mode(map) {
         return None;
     }
     let img_w = val_f64(map, "ExifImageWidth")?;
@@ -656,16 +676,14 @@ fn parse_fujifilm(map: &serde_json::Map<String, Value>, orientation: i64) -> Opt
 }
 
 fn parse_panasonic(map: &serde_json::Map<String, Value>, orientation: i64) -> Option<FocusInfo> {
-    let fm = val_str(map, "FocusMode").unwrap_or_default();
-    if is_manual_mode(&fm) {
+    if is_manual_mode(map) {
         return None;
     }
     let pos_s = val_str(map, "AFPointPosition")?;
-    if pos_s.contains("4.194e") {
-        return None;
-    }
     let pos = parse_f64s(&pos_s);
-    if pos.len() < 2 {
+    // 坐标应在 0–1 之间；「没有对焦点」记为 4194303.999 或 16777216。
+    // Coordinates are 0-1; "no point" is stored as 4194303.999 or 16777216.
+    if pos.len() < 2 || !pos[..2].iter().all(|v| (0.0..=1.0).contains(v)) {
         return None;
     }
     let (mut w, mut h) = (0.0, 0.0);
@@ -803,6 +821,45 @@ mod tests {
         assert!((info.x - 0.5).abs() < 1e-3);
         assert!((info.y - 0.5).abs() < 1e-3);
         assert!(info.focused);
+    }
+
+    /// issue #180：`-n` 下对焦模式是数字，手动对焦不能画出假对焦点。
+    /// With `-n` FocusMode is a number; manual focus must not show a made-up point.
+    #[test]
+    fn manual_focus_has_no_point() {
+        // (EXIF, 手动取值, 自动取值) / (EXIF, manual value, autofocus value)
+        let cases = [
+            (json!({"Make": "Panasonic", "AFPointPosition": "0.5 0.5"}), json!(2), json!(1)),
+            (
+                json!({"Make": "Canon", "AFImageWidth": 6000, "AFImageHeight": 4000,
+                       "AFAreaXPositions": "100", "AFAreaYPositions": "100", "AFPointsInFocus": 1}),
+                json!(3),
+                json!(1),
+            ),
+            (
+                json!({"Make": "FUJIFILM", "FocusPixel": "2000 1000", "ExifImageWidth": 4416, "ExifImageHeight": 2944}),
+                json!(1),
+                json!(0),
+            ),
+            // 1 是老索尼机型的 AF-S / 1 is AF-S on older Sony bodies.
+            (json!({"Make": "SONY", "FocusLocation": "8640 5760 4320 2880"}), json!(0), json!(1)),
+            (json!({"Make": "OM Digital Solutions", "AFPointSelected": "0.5 0.5 0.5 0.5"}), json!("10 16"), json!("0 17")),
+        ];
+        for (exif, manual, auto) in cases {
+            let mut m = exif.as_object().unwrap().clone();
+            m.insert("FocusMode".into(), manual);
+            assert!(parse_focus(&m).is_none(), "manual: {m:?}");
+            m.insert("FocusMode".into(), auto);
+            assert!(parse_focus(&m).is_some(), "auto: {m:?}");
+        }
+    }
+
+    #[test]
+    fn panasonic_empty_position_is_not_a_point() {
+        for pos in ["4194303.999 4194303.999", "4.194e+06 4.194e+06", "16777216 16777216"] {
+            let v = json!({"Make": "Panasonic", "FocusMode": 1, "AFPointPosition": pos});
+            assert!(parse_focus(v.as_object().unwrap()).is_none(), "{pos}");
+        }
     }
 
     #[test]
