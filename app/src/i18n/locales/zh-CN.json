@@ -306,7 +306,6 @@
     "wheel": "滚轮",
     "twoFinger": "双指滑动",
     "zoomFree": "缩放",
-    "birdCrop": "按鸟裁剪",
     "slideshow": "幻灯片放映",
     "secondScreen": "双显示器：在另一台显示器上显示当前照片"
   },
@@ -342,7 +341,6 @@
   "menu": {
     "slideshow": "幻灯片放映 (S)",
     "secondScreen": "在另一台显示器上显示 (D)",
-    "birdCrop": "网格按鸟裁剪显示 (Z)",
     "burstStack": "连拍堆叠 (⌥S)",
     "file": "文件",
     "openFolder": "打开文件夹…",
@@ -371,12 +369,6 @@
     "toggleFocusPoint": "对焦点叠加 (A)",
     "toggleInfoOverlay": "信息叠加 (I)",
     "toggleClipping": "高光/暗部溢出警告",
-    "tools": "工具",
-    "openWorkbench": "智能选鸟工作台",
-    "openStats": "鸟类统计",
-    "birdid": "识鸟…",
-    "speciesLookup": "鸟名查询…",
-    "panoStitch": "全景拼接…",
     "edit": "编辑",
     "undo": "撤销",
     "redo": "重做",
@@ -396,9 +388,7 @@
     "showAll": "全部显示",
     "quit": "退出 {{app}}",
     "help": "帮助",
-    "helpGuide": "使用指南与快捷键",
-    "helpOnboarding": "新手引导…",
-    "helpWebsite": "访问官网 (superpicky.app)"
+    "helpGuide": "使用指南与快捷键"
   },
   "update": {
     "title": "检查更新",
@@ -756,18 +746,14 @@
     "menuItem": "批量重命名…",
     "customTemplate": "自定义模板",
     "preset": {
-      "birdArchive": "拍鸟归档（日期_鸟种_序号）",
       "dateOriginal": "日期 + 原文件名",
       "datetimeCamera": "日期时间 + 机身 + 序号",
-      "speciesOriginal": "鸟种 + 原文件名",
       "seqOnly": "纯递增序号"
     },
     "insertToken": "插入变量",
     "tokenTip": {
       "date": "拍摄日期 YYYYMMDD",
       "time": "拍摄时间 HHMMSS",
-      "species": "鸟种中文名（识别结果 / XMP 标题）",
-      "speciesEn": "鸟种英文名",
       "seq": "递增序号（:0001 表示 4 位补零）",
       "name": "原文件名（不含扩展名）",
       "camera": "相机型号",
@@ -805,8 +791,6 @@
     "summaryConflicts": "{{count}} 项冲突将被跳过",
     "applyBtn": "重命名 {{count}} 项",
     "applying": "重命名中…",
-    "cullUnfinished": "这个文件夹有一次没做完的选片，请先继续做完或重置，再改名。",
-    "recordsFailed": "照片已改名，但选片结果没有全部跟着更新：{{detail}}",
     "doneBanner": "已重命名 {{entries}} 项（共 {{files}} 个文件，含伴随文件）",
     "undoBtn": "撤销重命名",
     "undoneToast": "已还原全部重命名文件",
@@ -934,9 +918,7 @@
     "menuSelectAll": "选中此连拍组全部 ({{count}} 张)",
     "menuCompare": "焦点多图对比此连拍组 ({{count}} 张)",
     "menuKeepCover": "仅保留当前封面，其余 {{count}} 张标废",
-    "rejectedOthers": "已将连拍组其余 {{count}} 张标为废片",
-    "engineMixed": "已选片的 {{culled}} 张按选片时的连拍分组显示，下面两项只影响其余 {{others}} 张。",
-    "engineAll": "本文件夹的连拍分组在选片时已经确定。要改分组，请到「设置 → 选片」调整连拍参数后重新选片。"
+    "rejectedOthers": "已将连拍组其余 {{count}} 张标为废片"
   },
   "histogram": {
     "lumaShort": "亮",
@@ -980,8 +962,7 @@
   "settingsWindow": {
     "general": "通用",
     "apps": "外部应用",
-    "about": "关于",
-    "aboutTagline": "快速浏览 RAW 与鸟类照片选片"
+    "about": "关于"
   },
   "applePhotos": {
     "menuItem": "导入到 Apple Photos…",
@@ -1079,7 +1060,6 @@
     "compare": "小贴士：网格中选中 2–6 张照片按 C 键，可并排同步缩放对比合焦细节",
     "doubleClickCopy": "小贴士：右侧信息栏的鸟名、相机、镜头、曝光参数，双击即可复制到剪贴板",
     "videoSkim": "小贴士：鼠标悬停在视频缩略图上左右滑动，可 12 帧无卡顿速览视频内容",
-    "speciesLock": "小贴士：一键识鸟点击「确认」后会锁定整组连拍，普通重置不会清除",
     "panoStitch": "小贴士：网格中选中多张连续风光或航拍片，按 ⌘⇧P 可直接内置全景接片",
     "afPoint": "小贴士：大图或对比视图按 A 显示相机对焦点，按 J 显示高光/阴影溢出警告",
     "helpShortcut": "小贴士：随时按 ? 或 ⌘/ 打开完整功能地图与快捷键速查表",
@@ -1102,7 +1082,8 @@
     "creditsTitle": "开源模型、数据与技术致谢",
     "techStack": "核心技术栈：Rust + Tauri + React · ONNX Runtime · ExifTool · FFmpeg",
     "roleModelTraining": "模型训练",
-    "roleCommunityQa": "测试与建议"
+    "roleCommunityQa": "测试与建议",
+    "siblingApp": "拍鸟？试试 SuperPicky"
   },
   "folderWatch": {
     "added_other": "发现 {{count}} 张新照片，已刷新"

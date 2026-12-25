@@ -21,5 +21,10 @@ export {
   type CullingSettingsPageId,
 } from "./SettingsPages";
 /** 调用引擎用的配置（批量改名撤销时同步选片记录）/ Engine settings, for keeping records in step with renames. */
-export { getSuperPickyConfig as engineConfig } from "../superpickyRunner";
 export type { Culling, CullingHost, CullingState } from "./types";
+
+import type { SuperPickyConfig } from "../api";
+import { getSuperPickyConfig } from "../superpickyRunner";
+
+/** 改名时让选片结果跟着改用的引擎设置；看图版没有 / Engine settings for keeping culling results in step with renames; the viewer has none. */
+export const engineConfig = (): SuperPickyConfig | undefined => getSuperPickyConfig();

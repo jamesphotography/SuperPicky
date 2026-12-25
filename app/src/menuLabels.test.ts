@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildResources } from "./i18n/resources";
 
-const { en, "zh-CN": zhCN, "zh-TW": zhTW } = buildResources("superpicky");
+const { en, "zh-CN": zhCN, "zh-TW": zhTW } = buildResources();
 
 const NEW_MENU_KEYS = [
   "quickExport",

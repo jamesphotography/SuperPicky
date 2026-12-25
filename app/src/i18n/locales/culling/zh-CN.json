@@ -826,6 +826,40 @@
   "settingsWindow": {
     "superpicky": "选片",
     "labs": "实验室",
-    "engineHealth": "选片引擎"
+    "engineHealth": "选片引擎",
+    "aboutTagline": "快速浏览 RAW 与鸟类照片选片"
+  },
+  "keys": {
+    "birdCrop": "按鸟裁剪"
+  },
+  "menu": {
+    "birdCrop": "网格按鸟裁剪显示 (Z)",
+    "tools": "工具",
+    "openWorkbench": "智能选鸟工作台",
+    "openStats": "鸟类统计",
+    "birdid": "识鸟…",
+    "speciesLookup": "鸟名查询…",
+    "panoStitch": "全景拼接…",
+    "helpOnboarding": "新手引导…",
+    "helpWebsite": "访问官网 (superpicky.app)"
+  },
+  "batchRename": {
+    "preset": {
+      "birdArchive": "拍鸟归档（日期_鸟种_序号）",
+      "speciesOriginal": "鸟种 + 原文件名"
+    },
+    "tokenTip": {
+      "species": "鸟种中文名（识别结果 / XMP 标题）",
+      "speciesEn": "鸟种英文名"
+    },
+    "cullUnfinished": "这个文件夹有一次没做完的选片，请先继续做完或重置，再改名。",
+    "recordsFailed": "照片已改名，但选片结果没有全部跟着更新：{{detail}}"
+  },
+  "tips": {
+    "speciesLock": "小贴士：一键识鸟点击「确认」后会锁定整组连拍，普通重置不会清除"
+  },
+  "burstStack": {
+    "engineMixed": "已选片的 {{culled}} 张按选片时的连拍分组显示，下面两项只影响其余 {{others}} 张。",
+    "engineAll": "本文件夹的连拍分组在选片时已经确定。要改分组，请到「设置 → 选片」调整连拍参数后重新选片。"
   }
 }

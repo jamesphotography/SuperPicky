@@ -1,7 +1,10 @@
+#[cfg(feature = "culling")]
 mod aesthetics;
+#[cfg(feature = "culling")]
 mod aesthetics_run;
 mod apple_photos;
 mod batch_rename;
+#[cfg(feature = "culling")]
 mod birdid_media;
 mod camera_device;
 #[cfg(target_os = "macos")]
@@ -10,6 +13,9 @@ mod camera_mac;
 mod camera_win;
 mod brand;
 mod capture;
+#[cfg(feature = "culling")]
+mod culling;
+mod cull_folder;
 mod diskcache;
 mod drives;
 mod editors;
@@ -29,17 +35,26 @@ mod previews;
 mod quick_export;
 mod replace;
 mod scanner;
+#[cfg(feature = "culling")]
 mod sound;
 mod staging;
+#[cfg(feature = "culling")]
 mod stats;
 #[cfg(test)]
 mod testutil;
+#[cfg(feature = "culling")]
 mod superpicky;
+#[cfg(feature = "culling")]
 mod pano;
+#[cfg(feature = "culling")]
 mod superpicky_engine;
+#[cfg(feature = "culling")]
 mod engine_worker;
+#[cfg(feature = "culling")]
 mod lightroom;
+#[cfg(feature = "culling")]
 mod superpicky_run;
+#[cfg(feature = "culling")]
 mod superpicky_writeback;
 mod thumbs;
 mod uncached;
@@ -53,8 +68,8 @@ mod video_ffmpeg;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -404,7 +419,7 @@ mod tests {
     fn default_staging_folder_is_under_the_home_folder() {
         let home = std::env::temp_dir();
         let got = super::default_staging_in(Some(home.clone().into_os_string()));
-        assert_eq!(std::path::PathBuf::from(got), home.join("Pictures").join("SuperPicky"));
+        assert_eq!(std::path::PathBuf::from(got), home.join("Pictures").join(super::brand::PICTURES_DIR));
     }
 
     #[test]
@@ -835,13 +850,13 @@ fn percent_encode(s: &str) -> String {
 }
 
 #[tauri::command]
-async fn check_for_updates() -> update_check::UpdateCheckResult {
-    tauri::async_runtime::spawn_blocking(|| {
-        update_check::check_site_version(env!("CARGO_PKG_VERSION"))
-    })
+async fn check_for_updates(app: AppHandle) -> update_check::UpdateCheckResult {
+    let version = app.package_info().version.to_string();
+    let current_version = version.clone();
+    tauri::async_runtime::spawn_blocking(move || update_check::check_site_version(&version))
     .await
     .unwrap_or_else(|e| update_check::UpdateCheckResult {
-        current_version: env!("CARGO_PKG_VERSION").to_string(),
+        current_version,
         latest_version: None,
         has_update: false,
         download_url: update_check::download_page_url(),
@@ -868,7 +883,8 @@ async fn download_update_package(
         .store(false, std::sync::atomic::Ordering::Release);
     let state_clone = Arc::clone(&state);
     let res = tauri::async_runtime::spawn_blocking(move || {
-        let out = update_check::download_package(&pkg, &state_clone.cancel, |prog| {
+        let version = app.package_info().version.to_string();
+        let out = update_check::download_package(&pkg, &version, &state_clone.cancel, |prog| {
             let _ = app.emit("update-download-progress", prog);
         });
         state_clone
@@ -967,39 +983,6 @@ async fn rotate_entries(
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-async fn load_superpicky(
-    generation: u64,
-    root: String,
-    rels: Vec<String>,
-    thumbs: State<'_, Arc<Thumbs>>,
-) -> Result<Option<superpicky::SuperPickyFolder>, String> {
-    let thumbs = Arc::clone(&thumbs);
-    tauri::async_runtime::spawn_blocking(move || {
-        let folder = superpicky::load_for_folder(std::path::Path::new(&root), &rels);
-        // Known before the grid asks for the crops.
-        let birds = folder.iter().flat_map(|f| &f.records).map(|r| r.as_ref().and_then(|r| r.bird.clone())).collect();
-        thumbs.set_birds(generation, birds);
-        folder
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn load_aesthetics(root: String, rels: Vec<String>) -> Result<Option<aesthetics::AestheticsFolder>, String> {
-    tauri::async_runtime::spawn_blocking(move || aesthetics::load_for_folder(std::path::Path::new(&root), &rels))
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn aesthetics_folder_status(dir: String) -> Result<aesthetics::FolderAestheticsStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || aesthetics::folder_status(std::path::Path::new(&dir)))
-        .await
-        .map_err(|e| e.to_string())
-}
-
 struct MenuState {
     file_submenu: Submenu<Wry>,
     open_item: MenuItem<Wry>,
@@ -1040,23 +1023,18 @@ struct MenuState {
     toggle_clipping_item: MenuItem<Wry>,
     slideshow_item: MenuItem<Wry>,
     second_screen_item: MenuItem<Wry>,
-    bird_crop_item: MenuItem<Wry>,
     burst_stack_item: MenuItem<Wry>,
-    tools_submenu: Submenu<Wry>,
-    open_workbench_item: MenuItem<Wry>,
-    open_stats_item: MenuItem<Wry>,
-    birdid_item: MenuItem<Wry>,
-    species_lookup_item: MenuItem<Wry>,
-    pano_stitch_item: MenuItem<Wry>,
-    /// Whether `pano_stitch_item` is in the Tools menu (hidden until enabled in Labs).
-    pano_visible: Mutex<bool>,
+    #[cfg(feature = "culling")]
+    culling: culling::CullingMenu,
     window_submenu: Submenu<Wry>,
     minimize_item: PredefinedMenuItem<Wry>,
     maximize_item: PredefinedMenuItem<Wry>,
     close_window_item: PredefinedMenuItem<Wry>,
     help_submenu: Submenu<Wry>,
     help_guide_item: MenuItem<Wry>,
+    #[cfg(feature = "culling")]
     help_onboarding_item: MenuItem<Wry>,
+    #[cfg(feature = "culling")]
     help_website_item: MenuItem<Wry>,
     about_item: MenuItem<Wry>,
     services_item: Option<PredefinedMenuItem<Wry>>,
@@ -1078,10 +1056,13 @@ struct MenuLabels {
     batch_rename: String,
     edit_metadata: String,
     metadata_filter: String,
+    #[cfg(feature = "culling")]
     #[serde(default)]
     birdid: Option<String>,
+    #[cfg(feature = "culling")]
     #[serde(default)]
     species_lookup: Option<String>,
+    #[cfg(feature = "culling")]
     #[serde(default)]
     pano_stitch: Option<String>,
     #[serde(default)]
@@ -1136,14 +1117,18 @@ struct MenuLabels {
     slideshow: Option<String>,
     #[serde(default)]
     second_screen: Option<String>,
+    #[cfg(feature = "culling")]
     #[serde(default)]
     bird_crop: Option<String>,
     #[serde(default)]
     burst_stack: Option<String>,
+    #[cfg(feature = "culling")]
     #[serde(default)]
     tools: Option<String>,
+    #[cfg(feature = "culling")]
     #[serde(default)]
     open_workbench: Option<String>,
+    #[cfg(feature = "culling")]
     #[serde(default)]
     open_stats: Option<String>,
     window: String,
@@ -1156,8 +1141,10 @@ struct MenuLabels {
     #[serde(default)]
     help_guide: Option<String>,
     #[serde(default)]
+    #[cfg(feature = "culling")]
     help_onboarding: Option<String>,
     #[serde(default)]
+    #[cfg(feature = "culling")]
     help_website: Option<String>,
     about: String,
     services: String,
@@ -1193,14 +1180,6 @@ impl Drop for FolderMoveGuard {
     }
 }
 
-#[derive(Default)]
-struct BirdIdState {
-    /// Monotonic request counter: a newer identify call supersedes an older in-flight one.
-    active_seq: AtomicU64,
-    /// Last temporary paste / screenshot file created in `birdid-paste/`, cleaned on next paste or close.
-    last_temp: Mutex<Option<PathBuf>>,
-}
-
 #[tauri::command]
 fn set_file_menu_enabled(has_selection: bool, menu: State<'_, MenuState>) {
     let _ = menu.move_item.set_enabled(has_selection);
@@ -1214,28 +1193,27 @@ fn set_file_menu_enabled(has_selection: bool, menu: State<'_, MenuState>) {
     let _ = menu.toggle_quick_item.set_enabled(has_selection);
 }
 
-#[tauri::command]
-fn set_birdid_menu_enabled(enabled: bool, menu: State<'_, MenuState>) {
-    let _ = menu.birdid_item.set_enabled(enabled);
-}
-
-#[tauri::command]
-fn set_species_lookup_menu_enabled(enabled: bool, menu: State<'_, MenuState>) {
-    let _ = menu.species_lookup_item.set_enabled(enabled);
-}
-
-#[tauri::command]
-fn set_stats_menu_enabled(enabled: bool, menu: State<'_, MenuState>) {
-    let _ = menu.open_stats_item.set_enabled(enabled);
-}
-
 /// View items that need photos on screen; `bird_crop` also needs a culled folder.
 #[tauri::command]
 fn set_view_menu_enabled(photos: bool, bird_crop: bool, menu: State<'_, MenuState>) {
     let _ = menu.slideshow_item.set_enabled(photos);
     let _ = menu.second_screen_item.set_enabled(photos);
     let _ = menu.burst_stack_item.set_enabled(photos);
-    let _ = menu.bird_crop_item.set_enabled(bird_crop);
+    #[cfg(feature = "culling")]
+    let _ = menu.culling.bird_crop_item.set_enabled(bird_crop);
+    #[cfg(not(feature = "culling"))]
+    let _ = bird_crop;
+}
+
+/// 选鸟部分自己的菜单项 / Menu entries that belong to the culling part.
+fn is_culling_action(id: &str) -> bool {
+    #[cfg(feature = "culling")]
+    return culling::MENU_ACTIONS.contains(&id);
+    #[cfg(not(feature = "culling"))]
+    {
+        let _ = id;
+        false
+    }
 }
 
 /// Opens the third-party licence texts shipped with the app.
@@ -1246,26 +1224,6 @@ async fn open_third_party_notices(app: AppHandle) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
-}
-
-/// Adds or removes Tools → Panorama Stitch, right after Bird Name Lookup. Calling it again
-/// with the same value does nothing.
-#[tauri::command]
-fn set_pano_menu_visible(visible: bool, menu: State<'_, MenuState>) -> Result<(), String> {
-    let mut shown = menu.pano_visible.lock().unwrap_or_else(|e| e.into_inner());
-    if *shown == visible {
-        return Ok(());
-    }
-    if visible {
-        let items = menu.tools_submenu.items().map_err(|e| e.to_string())?;
-        let after = items.iter().position(|i| i.id() == menu.species_lookup_item.id());
-        let at = after.map_or(items.len(), |i| i + 1);
-        menu.tools_submenu.insert(&menu.pano_stitch_item, at).map_err(|e| e.to_string())?;
-    } else {
-        menu.tools_submenu.remove(&menu.pano_stitch_item).map_err(|e| e.to_string())?;
-    }
-    *shown = visible;
-    Ok(())
 }
 
 #[tauri::command]
@@ -1356,31 +1314,13 @@ fn set_menu_labels(labels: MenuLabels, menu: State<'_, MenuState>) {
     if let Some(label) = &labels.second_screen {
         let _ = menu.second_screen_item.set_text(label);
     }
-    if let Some(label) = &labels.bird_crop {
-        let _ = menu.bird_crop_item.set_text(label);
-    }
     if let Some(label) = &labels.burst_stack {
         let _ = menu.burst_stack_item.set_text(label);
     }
 
-    if let Some(label) = &labels.tools {
-        let _ = menu.tools_submenu.set_text(label);
-    }
-    if let Some(label) = &labels.open_workbench {
-        let _ = menu.open_workbench_item.set_text(label);
-    }
-    if let Some(label) = &labels.open_stats {
-        let _ = menu.open_stats_item.set_text(label);
-    }
-    if let Some(label) = &labels.birdid {
-        let _ = menu.birdid_item.set_text(label);
-    }
-    if let Some(label) = &labels.species_lookup {
-        let _ = menu.species_lookup_item.set_text(label);
-    }
-    if let Some(label) = &labels.pano_stitch {
-        let _ = menu.pano_stitch_item.set_text(label);
-    }
+
+    #[cfg(feature = "culling")]
+    menu.culling.set_labels(&labels);
 
     let _ = menu.window_submenu.set_text(&labels.window);
     let _ = menu.minimize_item.set_text(&labels.minimize);
@@ -1397,9 +1337,11 @@ fn set_menu_labels(labels: MenuLabels, menu: State<'_, MenuState>) {
     if let Some(label) = &labels.help_guide {
         let _ = menu.help_guide_item.set_text(label);
     }
+    #[cfg(feature = "culling")]
     if let Some(label) = &labels.help_onboarding {
         let _ = menu.help_onboarding_item.set_text(label);
     }
+    #[cfg(feature = "culling")]
     if let Some(label) = &labels.help_website {
         let _ = menu.help_website_item.set_text(label);
     }
@@ -1724,358 +1666,6 @@ fn ingest_close_sessions(ingest_thumbs: State<'_, Arc<ingest_thumbs::IngestThumb
     ingest_thumbs.clear();
 }
 
-#[tauri::command]
-async fn superpicky_probe(
-    config: Option<superpicky_run::SuperPickyConfig>,
-) -> Result<superpicky_run::ProbeStatus, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    tauri::async_runtime::spawn_blocking(move || superpicky_run::probe_status(&cfg))
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn superpicky_has_checkpoint(dir: String) -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        superpicky_run::has_resume_checkpoint(std::path::Path::new(&dir))
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn superpicky_folder_status(dir: String) -> Result<superpicky_run::FolderSpStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        superpicky_run::folder_status(std::path::Path::new(&dir))
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn superpicky_reset(
-    dir: String,
-    clear_species_locks: Option<bool>,
-    config: Option<superpicky_run::SuperPickyConfig>,
-    runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>,
-) -> Result<(), String> {
-    let cfg = superpicky_run::resolve_config(config);
-    let runner = Arc::clone(&runner);
-    let clear_locks = clear_species_locks.unwrap_or(false);
-    tauri::async_runtime::spawn_blocking(move || {
-        runner.reset(&cfg, std::path::Path::new(&dir), clear_locks)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn superpicky_analyze_video(
-    path: String,
-    options: superpicky_run::VideoAnalyzeOptions,
-    config: Option<superpicky_run::SuperPickyConfig>,
-) -> Result<serde_json::Value, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    tauri::async_runtime::spawn_blocking(move || {
-        superpicky_run::run_video_analysis(&cfg, std::path::Path::new(&path), &options)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-/// 导出报告或 eBird 清单（阻塞子进程放在后台线程池，不卡住界面）。
-/// Export a report or eBird checklist (runs the blocking subprocess on a worker thread).
-#[tauri::command]
-async fn superpicky_export(
-    kind: superpicky_run::ExportKind,
-    dir: String,
-    output: String,
-    options: superpicky_run::ExportOptions,
-    config: Option<superpicky_run::SuperPickyConfig>,
-    runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>,
-) -> Result<String, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    let runner = Arc::clone(&runner);
-    tauri::async_runtime::spawn_blocking(move || {
-        runner.export(
-            &cfg,
-            kind,
-            std::path::Path::new(&dir),
-            std::path::Path::new(&output),
-            &options,
-        )
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-fn superpicky_warmup(
-    targets: Option<Vec<String>>,
-    config: Option<superpicky_run::SuperPickyConfig>,
-    app: AppHandle,
-    worker: State<'_, Arc<engine_worker::EngineWorker>>,
-) {
-    let cfg = superpicky_run::resolve_config(config);
-    let target_list = targets.unwrap_or_else(|| vec!["cull".into()]);
-    let worker = Arc::clone(&worker);
-    worker.warmup(cfg, target_list, move |status| {
-        let _ = app.emit("superpicky-worker-status", status);
-    });
-}
-
-#[tauri::command]
-fn superpicky_worker_status(
-    worker: State<'_, Arc<engine_worker::EngineWorker>>,
-) -> engine_worker::WorkerStatus {
-    worker.status()
-}
-
-#[tauri::command]
-async fn superpicky_start(
-    dir: String,
-    options: superpicky_run::RunOptions,
-    config: Option<superpicky_run::SuperPickyConfig>,
-    app: AppHandle,
-    runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>,
-    worker: State<'_, Arc<engine_worker::EngineWorker>>,
-) -> Result<superpicky_run::RunOutcome, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    let runner = Arc::clone(&runner);
-    let worker = Arc::clone(&worker);
-    tauri::async_runtime::spawn_blocking(move || {
-        let path = std::path::Path::new(&dir);
-        if let Some(outcome) = worker.run_process(&cfg, path, &options, |ev| {
-            let _ = app.emit("superpicky-progress", ev);
-        })? {
-            return Ok(outcome);
-        }
-        runner.run(&cfg, path, &options, |ev| {
-            let _ = app.emit("superpicky-progress", ev);
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-/// The engine's pre-run summary for the culling dialog (`process DIR --plan`);
-/// `None` when the engine is too old to offer it.
-#[tauri::command]
-async fn superpicky_plan(
-    dir: String,
-    options: superpicky_run::RunOptions,
-    config: Option<superpicky_run::SuperPickyConfig>,
-) -> Result<Option<serde_json::Map<String, serde_json::Value>>, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    tauri::async_runtime::spawn_blocking(move || superpicky_engine::plan(&cfg, std::path::Path::new(&dir), &options))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-/// Identifies a single photo via `identify <image> --json` without touching the photo or report.db.
-/// Does not take the culling mutex; if a newer identify request arrives while this one is running,
-/// returns `Ok(None)` so the superseded result is discarded.
-#[tauri::command]
-async fn superpicky_identify(
-    image: String,
-    options: superpicky_engine::IdentifyOptions,
-    config: Option<superpicky_run::SuperPickyConfig>,
-    state: State<'_, Arc<BirdIdState>>,
-    worker: State<'_, Arc<engine_worker::EngineWorker>>,
-) -> Result<Option<superpicky_engine::IdentifyResult>, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    let seq = state.active_seq.fetch_add(1, Ordering::AcqRel) + 1;
-    let state = Arc::clone(&state);
-    let worker = Arc::clone(&worker);
-    let res = tauri::async_runtime::spawn_blocking(move || {
-        let path = std::path::Path::new(&image);
-        if let Some(warm_res) = worker.identify(&cfg, path, &options)? {
-            return Ok(warm_res);
-        }
-        superpicky_engine::identify(&cfg, path, &options)
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-    if state.active_seq.load(Ordering::Acquire) != seq {
-        return Ok(None);
-    }
-    res.map(Some)
-}
-
-fn birdid_paste_dir(app: &tauri::AppHandle) -> PathBuf {
-    use tauri::Manager;
-    let cache_root = app
-        .path()
-        .app_cache_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join(brand::TEMP_PREFIX));
-    birdid_media::paste_dir(&cache_root)
-}
-
-/// Reads an image from the OS clipboard, saves it to `<cache>/birdid-paste/<ts>.png`,
-/// deletes any previous temporary paste file, and returns its path (`None` if no image).
-#[tauri::command]
-async fn birdid_paste_image(
-    app: tauri::AppHandle,
-    state: State<'_, Arc<BirdIdState>>,
-) -> Result<Option<String>, String> {
-    use tauri_plugin_clipboard_manager::ClipboardExt;
-    let dir = birdid_paste_dir(&app);
-    let state = Arc::clone(&state);
-    tauri::async_runtime::spawn_blocking(move || {
-        let img = match app.clipboard().read_image() {
-            Ok(img) => img,
-            Err(_) => return Ok(None),
-        };
-        let width = img.width();
-        let height = img.height();
-        let rgba = img.rgba().to_vec();
-        let path = birdid_media::save_rgba_as_png(&dir, width, height, &rgba)?;
-        let prev = state.last_temp.lock().unwrap().replace(path.clone());
-        if let Some(old) = prev {
-            birdid_media::remove_paste_file(&dir, &old);
-        }
-        Ok(Some(path.to_string_lossy().into_owned()))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-/// Captures a screenshot via the OS tool (`screencapture -i -x` on macOS, `ms-screenclip:` on Windows).
-/// On Windows the window is minimized until the snip reaches the clipboard, the user opens the
-/// window again, or a minute passes.
-/// On macOS, temporarily hides the calling window before launching `screencapture` and
-/// unconditionally restores + focuses it via a Drop guard when capture finishes or cancels.
-#[tauri::command]
-async fn birdid_screenshot(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-    state: State<'_, Arc<BirdIdState>>,
-) -> Result<Option<String>, String> {
-    let dir = birdid_paste_dir(&app);
-    let state = Arc::clone(&state);
-    tauri::async_runtime::spawn_blocking(move || {
-        #[cfg(target_os = "macos")]
-        struct WindowRestoreGuard(tauri::WebviewWindow);
-        #[cfg(target_os = "macos")]
-        impl Drop for WindowRestoreGuard {
-            fn drop(&mut self) {
-                let _ = self.0.show();
-                let _ = self.0.set_focus();
-            }
-        }
-
-        #[cfg(target_os = "macos")]
-        let _restore_guard = {
-            let _ = window.hide();
-            std::thread::sleep(std::time::Duration::from_millis(220));
-            WindowRestoreGuard(window)
-        };
-        #[cfg(target_os = "windows")]
-        let maybe_path = {
-            use tauri_plugin_clipboard_manager::ClipboardExt;
-            let before = birdid_media::clipboard_sequence();
-            let _ = window.minimize();
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            let shot = birdid_media::capture_screenshot(&dir).and_then(|_| {
-                birdid_media::wait_for_snip(
-                    || {
-                        // Opening the window again without a snip means the user gave up.
-                        let back = !window.is_minimized().unwrap_or(true);
-                        if birdid_media::clipboard_sequence() == before {
-                            return Ok(if back { birdid_media::SnipPoll::Cancelled } else { birdid_media::SnipPoll::Waiting });
-                        }
-                        // The image can lag behind the change; text copied meanwhile is not a snip.
-                        match app.clipboard().read_image() {
-                            Ok(img) => birdid_media::save_rgba_as_png(&dir, img.width(), img.height(), img.rgba())
-                                .map(birdid_media::SnipPoll::Ready),
-                            Err(_) if back => Ok(birdid_media::SnipPoll::Cancelled),
-                            Err(_) => Ok(birdid_media::SnipPoll::Waiting),
-                        }
-                    },
-                    std::time::Duration::from_millis(250),
-                    std::time::Duration::from_secs(60),
-                )
-            });
-            let _ = window.unminimize();
-            let _ = window.set_focus();
-            shot?
-        };
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        let _ = window;
-
-        #[cfg(not(target_os = "windows"))]
-        let maybe_path = birdid_media::capture_screenshot(&dir)?;
-        if let Some(path) = maybe_path {
-            let prev = state.last_temp.lock().unwrap().replace(path.clone());
-            if let Some(old) = prev {
-                birdid_media::remove_paste_file(&dir, &old);
-            }
-            Ok(Some(path.to_string_lossy().into_owned()))
-        } else {
-            Ok(None)
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-/// Deletes the temporary paste / screenshot file created by the BirdID panel (called on close).
-#[tauri::command]
-fn birdid_cleanup_paste(app: tauri::AppHandle, state: State<'_, Arc<BirdIdState>>) {
-    let dir = birdid_paste_dir(&app);
-    if let Some(old) = state.last_temp.lock().unwrap().take() {
-        birdid_media::remove_paste_file(&dir, &old);
-    }
-}
-
-/// Saves a dropped file (HTML5 drag-and-drop fallback when `dragDropEnabled` is false)
-/// into `<cache>/birdid-paste/` and returns its path.
-#[tauri::command]
-async fn birdid_save_dropped_file(
-    app: tauri::AppHandle,
-    name: String,
-    bytes: Vec<u8>,
-    state: State<'_, Arc<BirdIdState>>,
-) -> Result<String, String> {
-    let dir = birdid_paste_dir(&app);
-    let state = Arc::clone(&state);
-    tauri::async_runtime::spawn_blocking(move || {
-        let path = birdid_media::save_dropped_bytes(&dir, &name, &bytes)?;
-        let prev = state.last_temp.lock().unwrap().replace(path.clone());
-        if let Some(old) = prev {
-            birdid_media::remove_paste_file(&dir, &old);
-        }
-        Ok(path.to_string_lossy().into_owned())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-/// Registers an existing image/RAW file for `preview://localhost/adhoc-<token>-<size>` display.
-#[tauri::command]
-fn birdid_preview_token(path: String, previews: State<'_, Arc<Previews>>) -> Result<u64, String> {
-    let p = PathBuf::from(&path);
-    if !p.is_file() {
-        return Err("File not found".into());
-    }
-    Ok(previews.register_adhoc(p))
-}
-
-/// Searches bird species via `species search <query> --json`.
-#[tauri::command]
-async fn superpicky_species_search(
-    query: String,
-    limit: Option<u32>,
-    config: Option<superpicky_run::SuperPickyConfig>,
-) -> Result<superpicky_engine::SpeciesSearchResult, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    tauri::async_runtime::spawn_blocking(move || {
-        superpicky_engine::species_search(&cfg, &query, limit)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
 /// Opens macOS System Settings -> Privacy & Security -> Automation.
 #[tauri::command]
 fn apple_photos_open_automation_settings() -> Result<(), String> {
@@ -2125,344 +1715,6 @@ async fn apple_photos_retry_metadata(
     .map_err(|e| e.to_string())?
 }
 
-/// Fetches species details via `species info <key> --json`.
-#[tauri::command]
-async fn superpicky_species_info(
-    key: String,
-    config: Option<superpicky_run::SuperPickyConfig>,
-) -> Result<superpicky_engine::SpeciesInfo, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    tauri::async_runtime::spawn_blocking(move || superpicky_engine::species_info(&cfg, &key))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-type JsonMap = serde_json::Map<String, serde_json::Value>;
-
-/// The engine's culling settings for the settings window; `None` for an engine too old.
-#[tauri::command]
-async fn superpicky_config_get(config: Option<superpicky_run::SuperPickyConfig>) -> Result<Option<Vec<JsonMap>>, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    tauri::async_runtime::spawn_blocking(move || superpicky_engine::config_get(&cfg))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-/// Writes engine settings as `[key, value]` pairs (all or none).
-#[tauri::command]
-async fn superpicky_config_set(
-    pairs: Vec<(String, String)>,
-    config: Option<superpicky_run::SuperPickyConfig>,
-) -> Result<JsonMap, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    tauri::async_runtime::spawn_blocking(move || superpicky_engine::config_set(&cfg, &pairs))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-/// Restores the engine's default settings (the engine backs up the old file).
-#[tauri::command]
-async fn superpicky_config_restore(config: Option<superpicky_run::SuperPickyConfig>) -> Result<JsonMap, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    tauri::async_runtime::spawn_blocking(move || superpicky_engine::config_restore(&cfg))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-/// Country list (`country` empty) or one country's regions, for the Bird ID location picker.
-#[tauri::command]
-async fn superpicky_regions(
-    country: Option<String>,
-    system_country: Option<String>,
-    config: Option<superpicky_run::SuperPickyConfig>,
-) -> Result<Option<JsonMap>, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    tauri::async_runtime::spawn_blocking(move || {
-        superpicky_engine::regions(&cfg, country.as_deref(), system_country.as_deref())
-    })
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-/// The engine's health check for the About page; `deep` loads every model once.
-#[tauri::command]
-async fn superpicky_doctor(deep: bool, config: Option<superpicky_run::SuperPickyConfig>) -> Result<Option<JsonMap>, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    tauri::async_runtime::spawn_blocking(move || superpicky_engine::doctor(&cfg, deep))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-/// The folder's previous processing log for the console; `None` on an older engine.
-#[tauri::command]
-async fn superpicky_previous_log(
-    dir: String,
-    config: Option<superpicky_run::SuperPickyConfig>,
-) -> Result<Option<Vec<JsonMap>>, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    tauri::async_runtime::spawn_blocking(move || superpicky_engine::previous_log(&cfg, std::path::Path::new(&dir)))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-/// Anonymous usage statistics switch and launch report. A development build never reports.
-#[tauri::command]
-async fn superpicky_telemetry(
-    action: String,
-    config: Option<superpicky_run::SuperPickyConfig>,
-) -> Result<Option<bool>, String> {
-    if cfg!(debug_assertions) && action == "ping" {
-        return Ok(None);
-    }
-    let cfg = superpicky_run::resolve_config(config);
-    tauri::async_runtime::spawn_blocking(move || superpicky_engine::telemetry(&cfg, &action))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-fn play_completion_sound(app: tauri::AppHandle) -> Result<(), String> {
-    use tauri::Manager;
-    let wav = app
-        .path()
-        .resolve("resources/sounds/done.wav", tauri::path::BaseDirectory::Resource)
-        .map_err(|e| e.to_string())?;
-    sound::play(&wav).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn superpicky_cancel(
-    runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>,
-    worker: State<'_, Arc<engine_worker::EngineWorker>>,
-) -> bool {
-    // Not short-circuited: while falling back to the one-shot engine only the runner has a job.
-    let worker_hit = worker.cancel_process();
-    runner.cancel() || worker_hit
-}
-
-/// Writes a rating change back into the SuperPicky results holding `paths`
-/// (report.db, caption, rating folder); see `superpicky_writeback`.
-#[tauri::command]
-async fn superpicky_set_rating(
-    paths: Vec<String>,
-    rating: u8,
-    config: Option<superpicky_run::SuperPickyConfig>,
-    state: State<'_, Arc<superpicky_writeback::WritebackState>>,
-    store: State<'_, Arc<marks::Store>>,
-) -> Result<superpicky_writeback::WritebackOutcome, String> {
-    if rating > 5 {
-        return Err(format!("rating must be 0-5, got {rating}"));
-    }
-    let cfg = superpicky_run::resolve_config(config);
-    let store = Arc::clone(&store);
-    let state = Arc::clone(&state);
-    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
-    tauri::async_runtime::spawn_blocking(move || superpicky_writeback::set_rating(&state, &cfg, &paths, rating, &store))
-        .await
-        .map_err(|e| e.to_string())
-}
-
-/// Changes the species of `paths` in their SuperPicky results (bursts change as a group).
-#[tauri::command]
-async fn superpicky_set_species(
-    paths: Vec<String>,
-    species: superpicky_writeback::SpeciesName,
-    config: Option<superpicky_run::SuperPickyConfig>,
-    state: State<'_, Arc<superpicky_writeback::WritebackState>>,
-) -> Result<superpicky_writeback::WritebackOutcome, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    let state = Arc::clone(&state);
-    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
-    tauri::async_runtime::spawn_blocking(move || superpicky_writeback::set_species(&state, &cfg, &paths, &species))
-        .await
-        .map_err(|e| e.to_string())
-}
-
-/// Marks `paths` as not a bird in their SuperPicky results.
-#[tauri::command]
-async fn superpicky_mark_no_bird(
-    paths: Vec<String>,
-    config: Option<superpicky_run::SuperPickyConfig>,
-    state: State<'_, Arc<superpicky_writeback::WritebackState>>,
-) -> Result<superpicky_writeback::WritebackOutcome, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    let state = Arc::clone(&state);
-    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
-    tauri::async_runtime::spawn_blocking(move || superpicky_writeback::mark_no_bird(&state, &cfg, &paths))
-        .await
-        .map_err(|e| e.to_string())
-}
-
-/// Retags every photo of `from` as `to` in the SuperPicky batch holding `path`.
-#[tauri::command]
-async fn superpicky_merge_species(
-    path: String,
-    from: superpicky_writeback::SpeciesName,
-    to: superpicky_writeback::SpeciesName,
-    config: Option<superpicky_run::SuperPickyConfig>,
-    state: State<'_, Arc<superpicky_writeback::WritebackState>>,
-) -> Result<superpicky_writeback::WritebackOutcome, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    let state = Arc::clone(&state);
-    tauri::async_runtime::spawn_blocking(move || {
-        superpicky_writeback::merge_species(&state, &cfg, std::path::Path::new(&path), &from, &to)
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-/// Re-identifies `paths` with SuperPicky (read-only) and returns candidate species.
-#[tauri::command]
-async fn superpicky_reidentify(
-    paths: Vec<String>,
-    top: Option<u8>,
-    config: Option<superpicky_run::SuperPickyConfig>,
-    state: State<'_, Arc<superpicky_writeback::WritebackState>>,
-) -> Result<superpicky_writeback::ReidOutcome, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    let state = Arc::clone(&state);
-    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
-    tauri::async_runtime::spawn_blocking(move || superpicky_writeback::reidentify(&state, &cfg, &paths, top.unwrap_or(5)))
-        .await
-        .map_err(|e| e.to_string())
-}
-
-/// After photos were deleted, or moved to `moved_to` outside their batch: drops their SuperPicky records (report.db), so
-/// SuperPicky's reports stop counting them; see `superpicky_writeback::forget_missing`.
-#[tauri::command]
-async fn superpicky_forget_missing(
-    paths: Vec<String>,
-    moved_to: Option<String>,
-    config: Option<superpicky_run::SuperPickyConfig>,
-    state: State<'_, Arc<superpicky_writeback::WritebackState>>,
-) -> Result<superpicky_writeback::WritebackOutcome, String> {
-    let cfg = superpicky_run::resolve_config(config);
-    let state = Arc::clone(&state);
-    let mut paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
-    tauri::async_runtime::spawn_blocking(move || {
-        if let Some(dest) = moved_to {
-            paths = superpicky_writeback::moved_out_of_batch(&paths, std::path::Path::new(&dest));
-        }
-        superpicky_writeback::forget_missing(&state, &cfg, &paths)
-    })
-        .await
-        .map_err(|e| e.to_string())
-}
-
-/// Drops the cached SuperPicky capabilities (after the program path changes).
-#[tauri::command]
-fn superpicky_writeback_forget(state: State<'_, Arc<superpicky_writeback::WritebackState>>) {
-    state.forget();
-}
-
-/// Hugin toolchain status for the panorama dialog. `user_dir` = a bin folder the user picked.
-#[tauri::command]
-async fn pano_probe(user_dir: Option<String>) -> Result<pano::toolchain::ProbeStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        pano::toolchain::probe(user_dir.as_deref().map(std::path::Path::new))
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn pano_default_options(preset: pano::pipeline::Preset) -> pano::pipeline::Options {
-    preset.default_options()
-}
-
-#[tauri::command]
-async fn pano_run(
-    generation: u64,
-    indices: Vec<u32>,
-    options: pano::pipeline::Options,
-    preview: bool,
-    app: AppHandle,
-    thumbs: State<'_, Arc<Thumbs>>,
-    runner: State<'_, Arc<pano::runner::PanoRunner>>,
-) -> Result<pano::runner::RunOutcome, String> {
-    let paths: Vec<std::path::PathBuf> = indices
-        .iter()
-        .map(|&i| thumbs.path(generation, i).ok_or_else(|| "pano.error.stale".to_string()))
-        .collect::<Result<_, _>>()?;
-    pano::runner::validate_selection(&paths)?;
-    let frames: Vec<pano::pipeline::Frame> = paths
-        .into_iter()
-        .zip(indices.iter())
-        .map(|(path, &i)| {
-            let orientation = thumbs
-                .orientation(generation, i)
-                .or_else(|| bv_preview::RawFile::open(&path).ok().and_then(|r| r.info().orientation))
-                .unwrap_or(1);
-            pano::pipeline::Frame { path, orientation }
-        })
-        .collect();
-    let runner = Arc::clone(&runner);
-    tauri::async_runtime::spawn_blocking(move || {
-        runner.run_job(|cancel| {
-            let tc = pano::toolchain::locate(None).map_err(|_| "pano.error.toolchain".to_string())?;
-            let mode = if preview { pano::pipeline::Mode::Preview } else { pano::pipeline::Mode::Final };
-            pano::pipeline::run(&tc, &frames, &options, mode, cancel, &mut |p| {
-                let _ = app.emit("pano-progress", p);
-            })
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-fn pano_cancel(runner: State<'_, Arc<pano::runner::PanoRunner>>) -> bool {
-    runner.cancel()
-}
-
-#[tauri::command]
-async fn aesthetics_probe(
-    dir: String,
-    recursive: bool,
-    config: Option<aesthetics_run::AestheticsConfig>,
-) -> Result<aesthetics_run::AestheticsProbeResult, String> {
-    let cfg = aesthetics_run::resolve_config(config);
-    tauri::async_runtime::spawn_blocking(move || {
-        aesthetics_run::probe(&cfg, std::path::Path::new(&dir), recursive)
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn aesthetics_start(
-    dir: String,
-    options: aesthetics_run::AestheticsRunOptions,
-    config: Option<aesthetics_run::AestheticsConfig>,
-    app: AppHandle,
-    runner: State<'_, Arc<aesthetics_run::AestheticsRunner>>,
-) -> Result<aesthetics_run::AestheticsRunOutcome, String> {
-    let cfg = aesthetics_run::resolve_config(config);
-    let runner = Arc::clone(&runner);
-    tauri::async_runtime::spawn_blocking(move || {
-        runner.run(&cfg, std::path::Path::new(&dir), &options, |ev| {
-            let _ = app.emit("aesthetics-progress", ev);
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-fn aesthetics_cancel(runner: State<'_, Arc<aesthetics_run::AestheticsRunner>>) -> bool {
-    runner.cancel()
-}
-
-#[tauri::command]
-async fn aesthetics_unload_model(
-    config: Option<aesthetics_run::AestheticsConfig>,
-) -> Result<(), String> {
-    let cfg = aesthetics_run::resolve_config(config);
-    tauri::async_runtime::spawn_blocking(move || aesthetics_run::unload_configured_model(&cfg))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let marks_store = Arc::new(marks::Store::default());
@@ -2473,20 +1725,8 @@ pub fn run() {
     let previews_protocol = Arc::clone(&previews);
     let thumbs_for_drives = Arc::clone(&thumbs);
     let thumbs_exit = Arc::clone(&thumbs);
-    // One slot for both culling paths: a cull (resident or one-shot) and a reset never overlap.
-    let sp_slot: Arc<superpicky_run::RunSlot> = Arc::default();
-    let sp_runner = Arc::new(superpicky_run::SuperPickyRunner::with_slot(Arc::clone(&sp_slot)));
-    let sp_runner_exit = Arc::clone(&sp_runner);
-    let sp_worker = Arc::new(engine_worker::EngineWorker::with_slot(sp_slot));
-    let sp_worker_exit = Arc::clone(&sp_worker);
-    let sp_worker_lightroom = Arc::clone(&sp_worker);
     let focus_store = Arc::new(focus::FocusStore::new());
     let focus_exit = Arc::clone(&focus_store);
-    let ae_runner = Arc::new(aesthetics_run::AestheticsRunner::new());
-    let ae_runner_exit = Arc::clone(&ae_runner);
-    let pano_runner = Arc::new(pano::runner::PanoRunner::new());
-    let pano_runner_exit = Arc::clone(&pano_runner);
-    let pano_protocol = Arc::clone(&pano_runner);
     let ingest_thumbs = ingest_thumbs::IngestThumbs::new();
     let ingest_thumbs_protocol = Arc::clone(&ingest_thumbs);
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/"));
@@ -2495,7 +1735,7 @@ pub fn run() {
     #[cfg(target_os = "macos")]
     let launch_events = Arc::clone(&launch);
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // Must be the first plugin: a second launch (e.g. SuperPicky opening a folder while
         // Birdsville is running) hands its arguments to this instance and exits.
         .plugin(tauri_plugin_single_instance::init(move |app, args, cwd| {
@@ -2505,33 +1745,25 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_clipboard_manager::init())
         .manage(thumbs)
         .manage(ingest_thumbs)
-        .manage(pano_runner)
         .manage(previews)
         .manage(marks_store)
         .manage(Arc::new(SendState::default()))
         .manage(Arc::new(IngestState::default()))
         .manage(Arc::new(FolderMoveState::default()))
-        .manage(Arc::new(BirdIdState::default()))
         .manage(Arc::new(update_check::UpdateDownloadState::default()))
         .manage(Arc::new(apple_photos::ApplePhotosState::default()))
         .manage(focus_store)
         .manage(Arc::new(watch::FolderWatch::default()))
-        .manage(sp_runner)
-        .manage(sp_worker)
-        .manage(Arc::new(lightroom::LightroomState::default()))
-        // Rating write-back to SuperPicky; a write-back still running at exit is left to
-        // finish (it is short, and stopping it mid-move would split a photo from its sidecar).
-        .manage(Arc::new(superpicky_writeback::WritebackState::new()))
-        .manage(ae_runner)
-        .manage(launch)
+        .manage(launch);
+    #[cfg(feature = "culling")]
+    let (builder, culling_exit) = culling::install(builder);
+
+    builder
         .setup(move |app| {
             use tauri::Manager;
-            lightroom::start(Arc::clone(&app.state::<Arc<lightroom::LightroomState>>()), sp_worker_lightroom);
             let cache_root = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir().join(brand::TEMP_PREFIX));
-            birdid_media::clear_paste_dir(&birdid_media::paste_dir(&cache_root));
             match diskcache::DiskCache::open_standalone(cache_root.join("thumbs"), thumbs::DISK_CAP) {
                 Ok(c) => thumbs_for_drives.attach_disk(c),
                 Err(e) => eprintln!("thumbnail disk cache disabled: {e}"),
@@ -2545,17 +1777,14 @@ pub fn run() {
             app.manage(captures);
             app.manage(drives::Drives::new(app.handle().clone(), thumbs_for_drives));
             camera_device::init();
-            {
-                use tauri::path::BaseDirectory;
-                let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join(brand::TEMP_PREFIX));
-                let ref_path = app
-                    .path()
-                    .resolve("resources/species_ref.sqlite", BaseDirectory::Resource)
-                    .unwrap_or_default();
-                let geo = Arc::new(geo::GeoState::open(&ref_path));
-                app.manage(stats::commands::StatsState::open(&data_dir, &ref_path, geo.geo()));
-                app.manage(geo);
-            }
+            let ref_path = app
+                .path()
+                .resolve(brand::GEO_DATA, tauri::path::BaseDirectory::Resource)
+                .unwrap_or_default();
+            let geo = Arc::new(geo::GeoState::open(&ref_path));
+            #[cfg(feature = "culling")]
+            culling::setup(app, &cache_root, &ref_path, &geo);
+            app.manage(geo);
 
             let open_item = MenuItemBuilder::with_id("open-folder", "Open Folder…")
                 .accelerator("CmdOrCtrl+O")
@@ -2676,9 +1905,11 @@ pub fn run() {
             let toggle_clipping_item = MenuItemBuilder::with_id("toggle-clipping", "Highlight/Shadow Clipping").build(app)?;
             let slideshow_item = MenuItemBuilder::with_id("slideshow", "Slideshow (S)").enabled(false).build(app)?;
             let second_screen_item = MenuItemBuilder::with_id("second-screen", "Show on Other Display (D)").enabled(false).build(app)?;
-            let bird_crop_item = MenuItemBuilder::with_id("bird-crop", "Crop Grid to Birds (Z)").enabled(false).build(app)?;
             let burst_stack_item = MenuItemBuilder::with_id("burst-stack", "Burst Stacking").enabled(false).build(app)?;
-            let view_menu = SubmenuBuilder::new(app, "View")
+            #[cfg(feature = "culling")]
+            let culling_menu = culling::CullingMenu::build(app, &check_updates_item)?;
+
+            let view_builder = SubmenuBuilder::new(app, "View")
                 .item(&view_grid_item)
                 .item(&view_loupe_item)
                 .item(&view_compare_item)
@@ -2694,36 +1925,10 @@ pub fn run() {
                 .item(&toggle_focus_point_item)
                 .item(&toggle_info_overlay_item)
                 .item(&toggle_clipping_item)
-                .separator()
-                .item(&bird_crop_item)
-                .item(&burst_stack_item)
-                .build()?;
-
-            let open_workbench_item = MenuItemBuilder::with_id("open-workbench", "Smart Culling Workbench").build(app)?;
-            let open_stats_item = MenuItemBuilder::with_id("open-stats", "Bird Statistics").build(app)?;
-            let birdid_item = MenuItemBuilder::with_id("birdid", "Identify Bird…")
-                .accelerator("CmdOrCtrl+Shift+I")
-                .enabled(false)
-                .build(app)?;
-            let species_lookup_item = MenuItemBuilder::with_id("species-lookup", "Bird Name Lookup…")
-                .accelerator("CmdOrCtrl+Shift+F")
-                .enabled(false)
-                .build(app)?;
-            let pano_stitch_item = MenuItemBuilder::with_id("pano-stitch", "Panorama Stitch…")
-                .accelerator("CmdOrCtrl+Shift+P")
-                .build(app)?;
-            #[allow(unused_mut)]
-            let mut tools_builder = SubmenuBuilder::new(app, "Tools")
-                .item(&open_workbench_item)
-                .item(&open_stats_item)
-                .separator()
-                .item(&birdid_item)
-                .item(&species_lookup_item);
-            #[cfg(not(target_os = "macos"))]
-            {
-                tools_builder = tools_builder.separator().item(&check_updates_item);
-            }
-            let tools_menu = tools_builder.build()?;
+                .separator();
+            #[cfg(feature = "culling")]
+            let view_builder = view_builder.item(&culling_menu.bird_crop_item);
+            let view_menu = view_builder.item(&burst_stack_item).build()?;
 
             let minimize_item = PredefinedMenuItem::minimize(app, None)?;
             let maximize_item = PredefinedMenuItem::maximize(app, None)?;
@@ -2740,18 +1945,29 @@ pub fn run() {
             let help_guide_item = MenuItemBuilder::with_id("help-guide", "Guide & Shortcuts")
                 .accelerator("CmdOrCtrl+/")
                 .build(app)?;
+            #[cfg(feature = "culling")]
             let help_onboarding_item =
                 MenuItemBuilder::with_id("help-onboarding", "Welcome Guide…").build(app)?;
+            #[cfg(feature = "culling")]
             let help_website_item =
                 MenuItemBuilder::with_id("help-website", "Visit Website…").build(app)?;
             #[allow(unused_mut)]
-            let mut help_builder = SubmenuBuilder::new(app, "Help")
-                .item(&help_guide_item)
-                .item(&help_onboarding_item)
-                .separator()
-                .item(&help_website_item);
+            let mut help_builder = SubmenuBuilder::new(app, "Help").item(&help_guide_item);
+            // 看图版没有新手引导和官网 / The viewer has no welcome guide and no website.
+            #[cfg(feature = "culling")]
+            {
+                help_builder = help_builder
+                    .item(&help_onboarding_item)
+                    .separator()
+                    .item(&help_website_item);
+            }
             #[cfg(not(target_os = "macos"))]
             {
+                // 选鸟版的「检查更新」在「工具」菜单里 / SuperPicky has this entry in its Tools menu.
+                #[cfg(not(feature = "culling"))]
+                if brand::MANIFEST_URL.is_some() {
+                    help_builder = help_builder.separator().item(&check_updates_item);
+                }
                 help_builder = help_builder.separator().item(&about_item);
             }
             let help_menu = help_builder.build()?;
@@ -2766,8 +1982,10 @@ pub fn run() {
                 let show_all_item = PredefinedMenuItem::show_all(app, None)?;
                 let quit_item = PredefinedMenuItem::quit(app, None)?;
                 let app_menu = SubmenuBuilder::new(app, brand::NAME)
-                    .item(&about_item)
-                    .item(&check_updates_item)
+                    .item(&about_item);
+                // 没有更新来源时不显示「检查更新」/ No update source, no "Check for Updates".
+                let app_menu = if brand::MANIFEST_URL.is_some() { app_menu.item(&check_updates_item) } else { app_menu };
+                let app_menu = app_menu
                     .separator()
                     .item(&settings_item)
                     .separator()
@@ -2792,12 +2010,10 @@ pub fn run() {
             let (services_item, hide_item, hide_others_item, show_all_item, quit_item) =
                 (None, None, None, None, None);
 
+            let menu_builder = menu_builder.item(&file_menu).item(&edit_menu).item(&photo_menu).item(&view_menu);
+            #[cfg(feature = "culling")]
+            let menu_builder = menu_builder.item(&culling_menu.tools_submenu);
             let menu = menu_builder
-                .item(&file_menu)
-                .item(&edit_menu)
-                .item(&photo_menu)
-                .item(&view_menu)
-                .item(&tools_menu)
                 .item(&window_menu)
                 .item(&help_menu)
                 .build()?;
@@ -2842,22 +2058,18 @@ pub fn run() {
                 toggle_clipping_item,
                 slideshow_item,
                 second_screen_item,
-                bird_crop_item,
                 burst_stack_item,
-                tools_submenu: tools_menu,
-                open_workbench_item,
-                open_stats_item,
-                birdid_item,
-                species_lookup_item,
-                pano_stitch_item,
-                pano_visible: Mutex::new(false),
+                #[cfg(feature = "culling")]
+                culling: culling_menu,
                 window_submenu: window_menu,
                 minimize_item,
                 maximize_item,
                 close_window_item,
                 help_submenu: help_menu,
                 help_guide_item,
+                #[cfg(feature = "culling")]
                 help_onboarding_item,
+                #[cfg(feature = "culling")]
                 help_website_item,
                 about_item,
                 services_item,
@@ -2896,13 +2108,7 @@ pub fn run() {
                         | "toggle-clipping"
                         | "slideshow"
                         | "second-screen"
-                        | "bird-crop"
                         | "burst-stack"
-                        | "open-workbench"
-                        | "open-stats"
-                        | "birdid"
-                        | "species-lookup"
-                        | "pano-stitch"
                         | "move-photos"
                         | "copy-photos"
                         | "trash-photos"
@@ -2910,7 +2116,8 @@ pub fn run() {
                         | "help-onboarding"
                         | "help-website"
                         | "about-app"
-                ) {
+                ) || is_culling_action(id)
+                {
                     let _ = handle.emit("menu-action", id);
                 }
             });
@@ -2922,12 +2129,6 @@ pub fn run() {
         })
         .register_asynchronous_uri_scheme_protocol("preview", move |_ctx, request, responder| {
             previews_protocol.handle(request, responder);
-        })
-        .register_asynchronous_uri_scheme_protocol("birdthumb", |ctx, request, responder| {
-            stats::commands::serve_thumb(ctx.app_handle(), request, responder);
-        })
-        .register_asynchronous_uri_scheme_protocol("pano", move |_ctx, request, responder| {
-            responder.respond(pano_protocol.handle(request));
         })
         .register_asynchronous_uri_scheme_protocol("ingestthumb", move |_ctx, request, responder| {
             ingest_thumbs_protocol.handle(request, responder);
@@ -2978,15 +2179,22 @@ pub fn run() {
             open_external_url,
             focus_point,
             rotate_entries,
-            load_superpicky,
-            load_aesthetics,
-            aesthetics_folder_status,
+            #[cfg(feature = "culling")]
+            culling::load_superpicky,
+            #[cfg(feature = "culling")]
+            culling::load_aesthetics,
+            #[cfg(feature = "culling")]
+            culling::aesthetics_folder_status,
             set_file_menu_enabled,
-            set_birdid_menu_enabled,
-            set_species_lookup_menu_enabled,
-            set_stats_menu_enabled,
+            #[cfg(feature = "culling")]
+            culling::set_birdid_menu_enabled,
+            #[cfg(feature = "culling")]
+            culling::set_species_lookup_menu_enabled,
+            #[cfg(feature = "culling")]
+            culling::set_stats_menu_enabled,
             set_menu_labels,
-            set_pano_menu_visible,
+            #[cfg(feature = "culling")]
+            culling::set_pano_menu_visible,
             set_view_menu_enabled,
             open_third_party_notices,
             folder_create,
@@ -3011,85 +2219,160 @@ pub fn run() {
             ingest_cancel,
             ingest_eject,
             ingest_close_sessions,
-            superpicky_probe,
-            superpicky_has_checkpoint,
-            superpicky_folder_status,
-            superpicky_reset,
-            superpicky_analyze_video,
-            superpicky_export,
-            superpicky_warmup,
+            #[cfg(feature = "culling")]
+            culling::superpicky_probe,
+            #[cfg(feature = "culling")]
+            culling::superpicky_has_checkpoint,
+            #[cfg(feature = "culling")]
+            culling::superpicky_folder_status,
+            #[cfg(feature = "culling")]
+            culling::superpicky_reset,
+            #[cfg(feature = "culling")]
+            culling::superpicky_analyze_video,
+            #[cfg(feature = "culling")]
+            culling::superpicky_export,
+            #[cfg(feature = "culling")]
+            culling::superpicky_warmup,
+            #[cfg(feature = "culling")]
             lightroom::lightroom_set_language,
+            #[cfg(feature = "culling")]
             lightroom::lightroom_plugin_status,
+            #[cfg(feature = "culling")]
             lightroom::lightroom_install_plugin,
-            superpicky_worker_status,
-            superpicky_start,
-            superpicky_cancel,
-            superpicky_plan,
-            superpicky_identify,
-            birdid_paste_image,
-            birdid_screenshot,
-            birdid_cleanup_paste,
-            birdid_save_dropped_file,
-            birdid_preview_token,
-            superpicky_species_search,
-            superpicky_species_info,
+            #[cfg(feature = "culling")]
+            culling::superpicky_worker_status,
+            #[cfg(feature = "culling")]
+            culling::superpicky_start,
+            #[cfg(feature = "culling")]
+            culling::superpicky_cancel,
+            #[cfg(feature = "culling")]
+            culling::superpicky_plan,
+            #[cfg(feature = "culling")]
+            culling::superpicky_identify,
+            #[cfg(feature = "culling")]
+            culling::birdid_paste_image,
+            #[cfg(feature = "culling")]
+            culling::birdid_screenshot,
+            #[cfg(feature = "culling")]
+            culling::birdid_cleanup_paste,
+            #[cfg(feature = "culling")]
+            culling::birdid_save_dropped_file,
+            #[cfg(feature = "culling")]
+            culling::birdid_preview_token,
+            #[cfg(feature = "culling")]
+            culling::superpicky_species_search,
+            #[cfg(feature = "culling")]
+            culling::superpicky_species_info,
             apple_photos_import,
             apple_photos_retry_metadata,
             apple_photos_cancel,
             apple_photos_open_automation_settings,
-            superpicky_config_get,
-            superpicky_config_set,
-            superpicky_config_restore,
-            superpicky_regions,
-            superpicky_doctor,
-            superpicky_previous_log,
-            superpicky_telemetry,
-            play_completion_sound,
-            superpicky_set_rating,
-            superpicky_set_species,
-            superpicky_mark_no_bird,
-            superpicky_merge_species,
-            superpicky_reidentify,
-            superpicky_forget_missing,
-            superpicky_writeback_forget,
-            aesthetics_probe,
-            pano_probe,
-            pano_default_options,
-            pano_run,
-            pano_cancel,
-            aesthetics_start,
-            aesthetics_cancel,
-            aesthetics_unload_model,
+            #[cfg(feature = "culling")]
+            culling::superpicky_config_get,
+            #[cfg(feature = "culling")]
+            culling::superpicky_config_set,
+            #[cfg(feature = "culling")]
+            culling::superpicky_config_restore,
+            #[cfg(feature = "culling")]
+            culling::superpicky_regions,
+            #[cfg(feature = "culling")]
+            culling::superpicky_doctor,
+            #[cfg(feature = "culling")]
+            culling::superpicky_previous_log,
+            #[cfg(feature = "culling")]
+            culling::superpicky_telemetry,
+            #[cfg(feature = "culling")]
+            culling::play_completion_sound,
+            #[cfg(feature = "culling")]
+            culling::superpicky_set_rating,
+            #[cfg(feature = "culling")]
+            culling::superpicky_set_species,
+            #[cfg(feature = "culling")]
+            culling::superpicky_mark_no_bird,
+            #[cfg(feature = "culling")]
+            culling::superpicky_merge_species,
+            #[cfg(feature = "culling")]
+            culling::superpicky_reidentify,
+            #[cfg(feature = "culling")]
+            culling::superpicky_forget_missing,
+            #[cfg(feature = "culling")]
+            culling::superpicky_writeback_forget,
+            #[cfg(feature = "culling")]
+            culling::aesthetics_probe,
+            #[cfg(feature = "culling")]
+            culling::pano_probe,
+            #[cfg(feature = "culling")]
+            culling::pano_default_options,
+            #[cfg(feature = "culling")]
+            culling::pano_run,
+            #[cfg(feature = "culling")]
+            culling::pano_cancel,
+            #[cfg(feature = "culling")]
+            culling::aesthetics_start,
+            #[cfg(feature = "culling")]
+            culling::aesthetics_cancel,
+            #[cfg(feature = "culling")]
+            culling::aesthetics_unload_model,
             geo::locate_point,
+            #[cfg(feature = "culling")]
             stats::commands::stats_roots,
+            #[cfg(feature = "culling")]
             stats::commands::stats_add_root,
+            #[cfg(feature = "culling")]
             stats::commands::stats_remove_root,
+            #[cfg(feature = "culling")]
             stats::commands::stats_scan,
+            #[cfg(feature = "culling")]
             stats::commands::stats_scan_cancel,
+            #[cfg(feature = "culling")]
             stats::commands::stats_scan_status,
+            #[cfg(feature = "culling")]
             stats::commands::stats_overview,
+            #[cfg(feature = "culling")]
             stats::commands::stats_life_list,
+            #[cfg(feature = "culling")]
             stats::commands::stats_years,
+            #[cfg(feature = "culling")]
             stats::commands::stats_year,
+            #[cfg(feature = "culling")]
             stats::commands::stats_regions,
+            #[cfg(feature = "culling")]
             stats::commands::stats_region_species,
+            #[cfg(feature = "culling")]
             stats::commands::stats_species,
+            #[cfg(feature = "culling")]
             stats::commands::stats_species_records,
+            #[cfg(feature = "culling")]
             stats::commands::stats_record_photos,
+            #[cfg(feature = "culling")]
             stats::commands::stats_override_record,
+            #[cfg(feature = "culling")]
             stats::commands::stats_new_species,
+            #[cfg(feature = "culling")]
             stats::commands::stats_new_species_photos,
+            #[cfg(feature = "culling")]
             stats::commands::stats_decide_species,
+            #[cfg(feature = "culling")]
             stats::commands::stats_unreject,
+            #[cfg(feature = "culling")]
             stats::commands::stats_undo_species,
+            #[cfg(feature = "culling")]
             stats::commands::stats_rejected_species,
+            #[cfg(feature = "culling")]
             stats::commands::stats_unidentified_count,
+            #[cfg(feature = "culling")]
             stats::commands::stats_species_info,
+            #[cfg(feature = "culling")]
             stats::commands::stats_search_species,
+            #[cfg(feature = "culling")]
             stats::commands::stats_region_names,
+            #[cfg(feature = "culling")]
             stats::commands::stats_thumbs_wanted,
+            #[cfg(feature = "culling")]
             stats::commands::stats_clear_thumb_cache,
+            #[cfg(feature = "culling")]
             stats::commands::stats_ref_meta,
+            #[cfg(feature = "culling")]
             stats::commands::stats_photo_location,
             meta_editor::meta_read_batch,
             meta_editor::meta_apply_xmp,
@@ -3099,6 +2382,7 @@ pub fn run() {
             batch_rename::rename_apply,
             batch_rename::rename_undo,
             quick_export::quick_export_start,
+            #[cfg(feature = "culling")]
             quick_export::quick_export_bird_crops,
             quick_export::quick_export_cancel,
             quick_export::list_system_fonts,
@@ -3117,11 +2401,9 @@ pub fn run() {
             }
             if matches!(event, tauri::RunEvent::Exit) {
                 thumbs_exit.flush_disk();
-                sp_runner_exit.cancel_on_exit();
-                sp_worker_exit.shutdown_on_exit();
+                #[cfg(feature = "culling")]
+                culling_exit.stop_all();
                 focus_exit.shutdown_on_exit();
-                ae_runner_exit.cancel_on_exit();
-                pano_runner_exit.cancel_on_exit();
             }
         });
 }

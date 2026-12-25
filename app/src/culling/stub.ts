@@ -1,0 +1,116 @@
+/**
+ * 看图版里 `@culling` 指向这里：和 `index.ts` 导出相同的名字，但什么都不做、什么都不显示。
+ * What `@culling` means in the viewer edition: the same names as `index.ts`, doing and showing nothing.
+ */
+import { createElement, Fragment } from "react";
+import type { Culling, CullingHostRef, CullingState } from "./types";
+
+const Nothing = () => createElement(Fragment);
+const noop = () => {};
+const NO_BURSTS: Culling["groupBursts"] = () => [];
+/** 每次渲染都返回同一个对象，依赖它的 effect 才不会反复执行 / Stable objects, so effects depending on them do not re-run. */
+const NO_CROPS = { available: false, on: false, toggle: noop, crops: null, load: async () => null };
+const NO_METADATA = { syncOptions: null, section: null };
+const NO_FOLDER_PROPS: Culling["folderProps"] = {};
+
+const empty = {
+  useCulling: (_state: CullingState, host: CullingHostRef): Culling => ({
+    records: null,
+    filterActive: false,
+    matches: () => true,
+    compare: null,
+    filterReady: () => true,
+    groupBursts: NO_BURSTS,
+    hasBirdCrops: false,
+    marksLocked: false,
+    notifyMarksLocked: noop,
+    flushWriteback: async () => {},
+    onPhotosRemoved: async () => {},
+    onFolderOpened: noop,
+    onCollectionOpened: noop,
+    banner: null,
+    statsOpen: false,
+    dialogOpen: false,
+    keysBlocked: false,
+    closeStats: noop,
+    onStartupMode: noop,
+    onMenu: () => false,
+    canIdentify: false,
+    identifyPhoto: noop,
+    requestPano: noop,
+    onGoHome: noop,
+    gridProps: {},
+    folderProps: NO_FOLDER_PROPS,
+    infoProps: {},
+    homePanelProps: {
+      spRun: null,
+      onOpenBirdId: noop,
+      onOpenSpeciesLookup: noop,
+      canIdentify: false,
+      canLookupSpecies: false,
+    },
+    helpProps: { onSwitchToBrowse: () => host.current.setHome(true), onSwitchToCull: noop },
+    settingsProps: {},
+    pageView: null,
+    renderPage: () => null,
+    toolbarModes: null,
+    toolbarPhoto: null,
+    toolbarStatus: null,
+    renderHome: () => null,
+    dialogs: { photo: null, species: null, exports: null, video: null, intro: null, top: null },
+  }),
+  CullingFilters: Nothing,
+  CullingMoreFilters: Nothing,
+  CullingSortSelect: Nothing,
+  BirdCropButton: Nothing,
+  RunCullingButton: Nothing,
+  BirdCropOption: Nothing,
+  useBirdCrops: () => NO_CROPS,
+  CullingFolderBadges: Nothing,
+  CullingFolderMenu: Nothing,
+  useCullingHelp: () => ({ features: [], moreFeatures: [], viewKeys: [], toolKeys: [], track: null }),
+  BirdTools: Nothing,
+  CullingMonitor: Nothing,
+  LabTools: Nothing,
+  CullingInfo: Nothing,
+  FillFromRecordButton: Nothing,
+  KeywordSuggestions: Nothing,
+  useCullingMetadata: () => NO_METADATA,
+  CullingPhotoMenu: Nothing,
+  BirdCropSetting: Nothing,
+  CullingAboutSections: Nothing,
+  cullingAcknowledgments: [],
+  CullingAppSettings: Nothing,
+  cullingSettingsPages: [],
+  StartupModeSetting: Nothing,
+  engineConfig: () => undefined,
+} satisfies typeof import("./index");
+
+export const {
+  useCulling,
+  CullingFilters,
+  CullingMoreFilters,
+  CullingSortSelect,
+  BirdCropButton,
+  RunCullingButton,
+  BirdCropOption,
+  useBirdCrops,
+  CullingFolderBadges,
+  CullingFolderMenu,
+  useCullingHelp,
+  BirdTools,
+  CullingMonitor,
+  LabTools,
+  CullingInfo,
+  FillFromRecordButton,
+  KeywordSuggestions,
+  useCullingMetadata,
+  CullingPhotoMenu,
+  BirdCropSetting,
+  CullingAboutSections,
+  cullingAcknowledgments,
+  CullingAppSettings,
+  cullingSettingsPages,
+  StartupModeSetting,
+  engineConfig,
+} = empty;

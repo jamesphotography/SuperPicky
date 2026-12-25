@@ -1,11 +1,13 @@
 import { openThirdPartyNotices } from "./api";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import clsx from "clsx";
 import { getVersion } from "@tauri-apps/api/app";
 import { NO_TAPS, UNLOCK_TAPS, nextUnlockTap } from "./advancedFeatures";
 import { getSettings, updateSettings } from "./settings";
 import { Code2, ExternalLink, Globe, Heart, RefreshCw, Scale, Users } from "lucide-react";
 import { cullingAcknowledgments, CullingAboutSections } from "@culling";
+import { HAS_CULLING, WEBSITE_URL } from "./edition";
 import { openExternalUrl } from "./api";
 import appIcon from "./assets/app-icon.png";
 import { Button, ICON } from "./ui";
@@ -56,7 +58,7 @@ const CONTRIBUTORS: readonly Contributor[] = [
   { name: "lincleejun", handle: "@lincleejun", url: "https://github.com/lincleejun" },
 ];
 
-const WEBSITE_URL = "https://superpicky.app";
+const SUPERPICKY_URL = "https://superpicky.app";
 const REPO_URL = "https://github.com/jamesphotography/SuperPicky";
 const SPONSORS_URL = "https://superpicky.app/sponsors.html";
 
@@ -76,7 +78,8 @@ export function AboutSettingsPage({ onCheckUpdates }: { onCheckUpdates?: () => v
 
   /** 连点版本号解锁隐藏功能 / Repeated taps on the version unlock the hidden features. */
   const tapVersion = () => {
-    if (getSettings().advancedUnlocked) return;
+    // 隐藏功能都属于选鸟部分 / The hidden features all belong to the culling part.
+    if (!HAS_CULLING || getSettings().advancedUnlocked) return;
     taps.current = nextUnlockTap(taps.current, Date.now());
     if (taps.current.count < UNLOCK_TAPS) return;
     taps.current = NO_TAPS;
@@ -131,15 +134,23 @@ export function AboutSettingsPage({ onCheckUpdates }: { onCheckUpdates?: () => v
 
       {/* Quick external links */}
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="secondary" icon={Globe} onClick={() => void openExternalUrl(WEBSITE_URL)}>
-          {t("about.linkWebsite")}
-        </Button>
+        {WEBSITE_URL !== null && (
+          <Button size="sm" variant="secondary" icon={Globe} onClick={() => void openExternalUrl(WEBSITE_URL as string)}>
+            {t("about.linkWebsite")}
+          </Button>
+        )}
         <Button size="sm" variant="secondary" icon={Code2} onClick={() => void openExternalUrl(REPO_URL)}>
           {t("about.linkGitHub")}
         </Button>
-        <Button size="sm" variant="secondary" icon={Heart} onClick={() => void openExternalUrl(SPONSORS_URL)}>
-          {t("about.linkSponsors")}
-        </Button>
+        {HAS_CULLING ? (
+          <Button size="sm" variant="secondary" icon={Heart} onClick={() => void openExternalUrl(SPONSORS_URL)}>
+            {t("about.linkSponsors")}
+          </Button>
+        ) : (
+          <Button size="sm" variant="secondary" icon={ExternalLink} onClick={() => void openExternalUrl(SUPERPICKY_URL)}>
+            {t("about.siblingApp")}
+          </Button>
+        )}
         <Button size="sm" variant="secondary" icon={Scale} onClick={() => void openThirdPartyNotices().catch(() => {})}>
           {t("about.thirdParty")}
         </Button>
@@ -240,7 +251,7 @@ export function AboutSettingsPage({ onCheckUpdates }: { onCheckUpdates?: () => v
               <ExternalLink size={ICON.xs} className="shrink-0 text-text-tertiary" />
             </button>
           ))}
-          <div className="border-t border-border-color/60 px-2 pt-2 text-2xs text-text-tertiary">
+          <div className={clsx("px-2 text-2xs text-text-tertiary", cullingAcknowledgments.length > 0 && "border-t border-border-color/60 pt-2")}>
             {t("about.techStack")}
           </div>
         </div>

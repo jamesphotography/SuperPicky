@@ -494,6 +494,7 @@ fn to_mark(m: &Marks) -> Mark {
 }
 
 /// The flag a photo carries on disk, as SuperPicky takes it: 1 pick, -1 reject, 0 none.
+#[cfg(feature = "culling")]
 pub fn flag_on_disk(path: &Path) -> i8 {
     let mark = read_marks(path, crate::scanner::existing_sidecar(path).as_deref()).map(|m| to_mark(&m));
     match mark.and_then(|m| m.flag).as_deref() {

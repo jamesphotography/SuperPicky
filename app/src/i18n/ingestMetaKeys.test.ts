@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildResources } from "./resources";
 
-const { en, "zh-CN": zhCN, "zh-TW": zhTW } = buildResources("superpicky");
+const { en, "zh-CN": zhCN, "zh-TW": zhTW } = buildResources();
 
 type Dict = { [k: string]: string | Dict };
 

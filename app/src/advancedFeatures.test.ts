@@ -14,7 +14,7 @@ import { buildResources } from "./i18n/resources";
 import { NO_AE_FILTER } from "./culling/filter";
 import { getSettings, loadSettings } from "./settings";
 
-const { en, "zh-CN": zhCN, "zh-TW": zhTW } = buildResources("superpicky");
+const { en, "zh-CN": zhCN, "zh-TW": zhTW } = buildResources();
 
 const LOCALES = [
   ["en", en],

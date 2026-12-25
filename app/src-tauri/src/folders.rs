@@ -51,6 +51,7 @@ pub struct FolderNode {
     /// unknown and `has_children` is just a guess.
     pub counted: bool,
     /// True when `.superpicky/report.db` exists directly inside this folder.
+    /// Always false in the viewer edition, like `aesthetics_status` is always `None`.
     pub has_superpicky: bool,
     /// `"done"` / `"partial"` when `.birdsville/aesthetics.db` exists directly inside this folder.
     pub aesthetics_status: Option<String>,
@@ -221,15 +222,19 @@ fn node(path: &Path, kind: Option<Kind>, show_hidden: bool) -> FolderNode {
     let mut seen = 0u32;
     let mut count_capped = false;
     let mut has_superpicky = false;
+    #[cfg(feature = "culling")]
     let mut aesthetics_status = None;
+    #[cfg(not(feature = "culling"))]
+    let aesthetics_status = None;
     if let Ok(rd) = std::fs::read_dir(path) {
         for e in rd.flatten() {
             let fname = e.file_name();
             let fname = fname.to_string_lossy();
             if fname == ".superpicky" {
-                has_superpicky = e.path().join("report.db").is_file();
+                has_superpicky = cfg!(feature = "culling") && e.path().join("report.db").is_file();
                 continue;
             }
+            #[cfg(feature = "culling")]
             if fname == ".birdsville" {
                 let db = e.path().join("aesthetics.db");
                 if db.is_file() {
@@ -402,5 +407,18 @@ mod tests {
         assert!(mac::is_disk_image_plist(dmg_plist));
         assert!(!mac::is_disk_image_plist(usb_plist));
         assert!(!mac::is_disk_image_plist("<dict></dict>"));
+    }
+
+    /// 看图版不检查选片结果 / The viewer edition does not look for culling results.
+    #[cfg(not(feature = "culling"))]
+    #[test]
+    fn folder_node_ignores_superpicky() {
+        let tmp = crate::testutil::TempDir::new("node-superpicky");
+        std::fs::create_dir_all(tmp.path().join(".superpicky")).unwrap();
+        std::fs::write(tmp.path().join(".superpicky/report.db"), b"").unwrap();
+        std::fs::write(tmp.path().join("A.NEF"), b"x").unwrap();
+        let n = node(tmp.path(), None, false);
+        assert!(!n.has_superpicky);
+        assert_eq!((n.image_count, n.has_children), (1, false));
     }
 }

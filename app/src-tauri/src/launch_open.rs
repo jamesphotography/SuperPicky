@@ -32,7 +32,7 @@ pub struct OpenRequest {
     pub path: String,
     /// The folder (or an ancestor) holds SuperPicky results. SuperPicky sorts photos
     /// into star/species subfolders, so the front end then includes subfolders unless
-    /// the user saved another choice for this folder.
+    /// the user saved another choice for this folder. The viewer edition never checks.
     pub superpicky: bool,
 }
 
@@ -41,7 +41,7 @@ impl OpenRequest {
     pub fn for_dir(dir: &Path) -> Self {
         Self {
             path: dir.to_string_lossy().into_owned(),
-            superpicky: crate::superpicky::find_db(dir).is_some(),
+            superpicky: cfg!(feature = "culling") && crate::cull_folder::find_db(dir).is_some(),
         }
     }
 }
@@ -210,6 +210,7 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    #[cfg(feature = "culling")]
     #[test]
     fn superpicky_flag_follows_report_db() {
         let d = tmp();

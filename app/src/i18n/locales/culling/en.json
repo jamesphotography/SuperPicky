@@ -842,6 +842,40 @@
   "settingsWindow": {
     "superpicky": "Culling",
     "labs": "Labs",
-    "engineHealth": "Culling engine"
+    "engineHealth": "Culling engine",
+    "aboutTagline": "Fast RAW browsing and bird photo culling"
+  },
+  "keys": {
+    "birdCrop": "Crop to bird"
+  },
+  "menu": {
+    "birdCrop": "Crop Grid to Birds (Z)",
+    "tools": "Tools",
+    "openWorkbench": "Smart Culling Workbench",
+    "openStats": "Bird Statistics",
+    "birdid": "Identify Bird…",
+    "speciesLookup": "Bird Name Lookup…",
+    "panoStitch": "Panorama Stitch…",
+    "helpOnboarding": "Welcome Guide…",
+    "helpWebsite": "Visit Website (superpicky.app)"
+  },
+  "batchRename": {
+    "preset": {
+      "birdArchive": "Bird Archive (Date_Species_Seq)",
+      "speciesOriginal": "Species + Original Name"
+    },
+    "tokenTip": {
+      "species": "Species name (identification / XMP Title)",
+      "speciesEn": "English species name"
+    },
+    "cullUnfinished": "This folder has an unfinished cull. Resume and finish it, or reset it, before renaming.",
+    "recordsFailed": "The photos were renamed, but their culling results did not all follow: {{detail}}"
+  },
+  "tips": {
+    "speciesLock": "Tip: Clicking Confirm in BirdID locks the species across the burst group even after a normal Reset."
+  },
+  "burstStack": {
+    "engineMixed": "{{culled}} culled photos keep the burst groups found during culling; the settings below only affect the other {{others}}.",
+    "engineAll": "Bursts in this folder were grouped during culling. To change them, adjust the burst settings in Settings → Culling and cull again."
   }
 }

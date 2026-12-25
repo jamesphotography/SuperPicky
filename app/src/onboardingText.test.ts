@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { STEPS, tourStepText } from "./OnboardingDialog";
 import { buildResources } from "./i18n/resources";
 
-const { en, "zh-CN": zhCN, "zh-TW": zhTW } = buildResources("superpicky");
+const { en, "zh-CN": zhCN, "zh-TW": zhTW } = buildResources();
 
 // 5.0 RC1：引导最后一页标题直接显示「默认模式：{{mode}}」。
 // RC1 showed a literal "{{mode}}" in the title of the last tour step.

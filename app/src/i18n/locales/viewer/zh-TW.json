@@ -1,0 +1,62 @@
+{
+  "app": {
+    "name": "RawViewer",
+    "brandTitle": "RawViewer"
+  },
+  "empty": {
+    "title": "開啟一個資料夾開始看圖"
+  },
+  "error": {
+    "exiftoolUnavailable": "ExifTool 無法啟動，請重新安裝 RawViewer"
+  },
+  "info": {
+    "addTagPlaceholder": "輸入標籤（Enter）…"
+  },
+  "fileops": {
+    "moveNotice": "移動後，Lightroom / DxO 中指向原路徑的記錄會顯示找不到檔案。"
+  },
+  "exifEditor": {
+    "tabGeneral": "通用",
+    "titlePlaceholder": "輸入照片標題…",
+    "clearGpsHint": "將移除 XMP 中的經緯度、海拔及國家/省/市/地點欄位，保護位置隱私。RAW 原檔不會被修改。",
+    "exiftoolMissingDesc": "完整 EXIF / MakerNotes 由 RawViewer 內建的 ExifTool 讀取，但它沒能啟動，可能被安全軟體攔截。請重新安裝 RawViewer 後再試。"
+  },
+  "batchRename": {
+    "managedBySuperpicky": "這些照片用 SuperPicky 選過片，請到 SuperPicky 裡改名，否則選片結果會對不上。"
+  },
+  "quickExport": {
+    "metaStripGps": "清除 GPS（隱藏位置）",
+    "wmTextLabel": "浮水印範本（支援多行與下方 EXIF 變數，點選插入）"
+  },
+  "metaFilter": {
+    "searchPlaceholder": "搜尋檔名、標題、關鍵字、機身或鏡頭…",
+    "dim": {
+      "species": "標題"
+    }
+  },
+  "applePhotos": {
+    "albumPlaceholder": "例如：2026-12-21 旅行精選",
+    "folderHint": "相簿將歸入「RawViewer Imports」資料夾下，不存在時自動建立。",
+    "optMetadata": "寫入標題、說明與星級/精選關鍵字",
+    "permBody": "macOS 拒絕了 RawViewer 控制「照片」應用程式的權限（錯誤 -1743）。請在「系統設定 → 隱私權與安全性 → 自動化」中勾選 RawViewer 下的「照片」，然後重試。"
+  },
+  "help": {
+    "trackBrowseTitle": "三步上手",
+    "trackBrowseSub": "風景、人像、運動、空拍都適用",
+    "proTip1": "右側資訊欄裡的說明、相機、鏡頭、參數均支援雙擊直接複製到剪貼簿。",
+    "proTip2": "想要更簡潔的首頁，可在「設定 → 一般」關閉首頁小貼士。",
+    "featBrowseDesc": "秒開 RAW / HEIF / 影片，支援懸停 12 格速覽與極速縮圖快取。",
+    "featBrowseDescNoSkim": "秒開 RAW / HEIF / 影片資料夾，搭配極速縮圖快取。",
+    "scGroupCulling": "評級與旗標"
+  },
+  "tips": {
+    "fastBrowser": "小貼士：點左側任意目錄，馬上就能瀏覽裡面的 RAW",
+    "doubleClickCopy": "小貼士：右側資訊欄的相機、鏡頭、曝光參數，雙擊即可複製到剪貼簿"
+  },
+  "about": {
+    "tagline": "本機極速 RAW 看圖軟體",
+    "communityThanks": "特別感謝所有在 GitHub 回報 Issue、提供測試樣片、翻譯建議與贊助支持本專案的攝影師與社群成員。",
+    "creditsTitle": "技術與致謝",
+    "techStack": "核心技術棧：Rust + Tauri + React · ExifTool · FFmpeg"
+  }
+}

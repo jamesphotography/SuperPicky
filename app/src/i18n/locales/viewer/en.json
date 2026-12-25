@@ -1,0 +1,62 @@
+{
+  "app": {
+    "name": "RawViewer",
+    "brandTitle": "RawViewer"
+  },
+  "empty": {
+    "title": "Open a folder to start viewing"
+  },
+  "error": {
+    "exiftoolUnavailable": "ExifTool could not start. Please reinstall RawViewer."
+  },
+  "info": {
+    "addTagPlaceholder": "Add tag (Enter)…"
+  },
+  "fileops": {
+    "moveNotice": "After moving, Lightroom / DxO will show these files as missing."
+  },
+  "exifEditor": {
+    "tabGeneral": "General",
+    "titlePlaceholder": "Enter photo title…",
+    "clearGpsHint": "Removes latitude, longitude, altitude, and country/state/city/location tags from XMP to protect your privacy. RAW originals are never modified.",
+    "exiftoolMissingDesc": "The full EXIF / MakerNotes view uses the ExifTool that comes with RawViewer, but it could not start. Security software may be blocking it. Please reinstall RawViewer and try again."
+  },
+  "batchRename": {
+    "managedBySuperpicky": "SuperPicky has culled these photos. Rename them in SuperPicky so its results stay matched."
+  },
+  "quickExport": {
+    "metaStripGps": "Strip GPS (hide location)",
+    "wmTextLabel": "Watermark template (multi-line & EXIF tokens below)"
+  },
+  "metaFilter": {
+    "searchPlaceholder": "Search filename, title, keywords, camera, or lens…",
+    "dim": {
+      "species": "Title"
+    }
+  },
+  "applePhotos": {
+    "albumPlaceholder": "e.g. 2026-12-21 Trip Picks",
+    "folderHint": "Created inside the \"RawViewer Imports\" folder in Photos.",
+    "optMetadata": "Write title, description & rating/pick keywords",
+    "permBody": "macOS denied RawViewer permission to control Photos (error -1743). Enable Photos under System Settings → Privacy & Security → Automation → RawViewer, then retry."
+  },
+  "help": {
+    "trackBrowseTitle": "Get started",
+    "trackBrowseSub": "Fast RAW viewing for any kind of photography",
+    "proTip1": "Double-click captions, camera, lens, or exposure values in the right Info panel to copy.",
+    "proTip2": "Prefer a cleaner home page? Turn off Home Tips in Settings → General.",
+    "featBrowseDesc": "Open RAW, HEIF, and video folders instantly, with 12-frame hover video skim.",
+    "featBrowseDescNoSkim": "Open RAW, HEIF, and video folders instantly.",
+    "scGroupCulling": "Rating & Flags"
+  },
+  "tips": {
+    "fastBrowser": "Tip: Click any folder on the left to browse its RAW files instantly.",
+    "doubleClickCopy": "Tip: Double-click the camera, lens, or exposure in the right panel to copy."
+  },
+  "about": {
+    "tagline": "Ultra-fast local RAW viewer",
+    "communityThanks": "Special thanks to everyone who reported issues, shared sample photos, helped with translations, or sponsored the project.",
+    "creditsTitle": "Technology & credits",
+    "techStack": "Built with Rust + Tauri + React · ExifTool · FFmpeg"
+  }
+}

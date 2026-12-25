@@ -1,6 +1,5 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
-import { EDITION } from "../edition";
 import { buildResources } from "./resources";
 import { IS_MAC } from "../platform";
 import { platformKeys } from "../platformText";
@@ -41,7 +40,7 @@ i18n.on("languageChanged", (lng) => {
   document.documentElement.lang = lng;
 });
 
-const texts = platformKeys(buildResources(EDITION), IS_MAC);
+const texts = platformKeys(buildResources(), IS_MAC);
 
 void i18n.use(initReactI18next).init({
   resources: {

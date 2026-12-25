@@ -1,0 +1,143 @@
+/**
+ * 看图版专用检查，用 `pnpm test:viewer` 运行；普通的 `pnpm test` 不跑它。
+ * Checks for the viewer edition, run by `pnpm test:viewer`; the ordinary `pnpm test` skips them.
+ */
+import { describe, expect, it } from "vitest";
+import * as culling from "@culling";
+import tauriConf from "../src-tauri/tauri.viewer.conf.json";
+import { tipKeys, videoCopyKeys } from "./advancedFeatures";
+import { BUILTIN_RENAME_PRESETS, DEFAULT_RENAME_OPTIONS, RENAME_TOKENS } from "./batchRename";
+import type { CullingHost, CullingState } from "./culling/types";
+import { APP_NAME, EDITION, HAS_CULLING, HAS_UPDATES, WEBSITE_URL } from "./edition";
+import { WATERMARK_TOKENS } from "./export/watermarks";
+import { buildResources } from "./i18n/resources";
+import { ALL_FILTER_DIMENSIONS } from "./metadataFilter";
+
+const LANGS = ["en", "zh-CN", "zh-TW"] as const;
+const BIRD_WORDS = /鸟|鳥|物种|物種|SuperPicky|Birdsville|eBird|YOLO|\bbirds?\b|species/i;
+/** 只有这两处要说出 SuperPicky：介绍它，以及请用户去那里改名 / The only two texts that name SuperPicky. */
+const MAY_NAME_SUPERPICKY = ["about.siblingApp", "batchRename.managedBySuperpicky"];
+
+function leaves(node: object, prefix = ""): [string, string][] {
+  return Object.entries(node).flatMap(([k, v]) =>
+    typeof v === "string" ? [[`${prefix}${k}`, v] as [string, string]] : leaves(v as object, `${prefix}${k}.`),
+  );
+}
+
+describe("viewer edition", () => {
+  it("is built without culling", () => {
+    expect(EDITION).toBe("viewer");
+    expect(HAS_CULLING).toBe(false);
+    expect(HAS_UPDATES).toBe(false);
+    expect(WEBSITE_URL).toBeNull();
+    expect(APP_NAME).toBe(tauriConf.productName);
+    expect(tauriConf.app.windows[0].title).toBe(APP_NAME);
+  });
+
+  it("the empty culling part changes nothing", () => {
+    const homes: boolean[] = [];
+    const host = { current: { setHome: (on: boolean) => homes.push(on) } as unknown as CullingHost };
+    const c = culling.useCulling({} as CullingState, host);
+    expect(c.records).toBeNull();
+    expect(c.matches(0)).toBe(true);
+    expect(c.compare).toBeNull();
+    expect(c.filterActive).toBe(false);
+    expect(c.filterReady(1)).toBe(true);
+    expect(c.groupBursts([0], [], () => ({}) as never, null, 5)).toEqual([]);
+    expect(c.renderHome(null)).toBeNull();
+    expect(c.renderPage(false)).toBeNull();
+    expect([c.toolbarModes, c.toolbarPhoto, c.toolbarStatus, c.banner]).toEqual([null, null, null, null]);
+    expect(Object.values(c.dialogs)).toEqual([null, null, null, null, null, null]);
+    expect([c.marksLocked, c.keysBlocked, c.dialogOpen, c.statsOpen]).toEqual([false, false, false, false]);
+    expect(c.onMenu("birdid")).toBe(false);
+    c.helpProps.onSwitchToBrowse();
+    expect(homes).toEqual([true]);
+    expect(culling.cullingSettingsPages).toEqual([]);
+    expect(culling.engineConfig()).toBeUndefined();
+  });
+
+  it.each(LANGS)("no text in %s mentions birds", (lang) => {
+    const found = leaves(buildResources()[lang]).filter(([, text]) => BIRD_WORDS.test(text));
+    expect(found.filter(([key]) => !MAY_NAME_SUPERPICKY.includes(key))).toEqual([]);
+  });
+
+  it("the three languages have the same keys", () => {
+    const keys = LANGS.map((l) => [...new Set(leaves(buildResources()[l]).map(([k]) => k.replace(/_(one|other)$/, "")))].sort());
+    expect(keys[1]).toEqual(keys[0]);
+    expect(keys[2]).toEqual(keys[0]);
+  });
+
+  it("offers no species in file names, watermarks and tips", () => {
+    const tokens = [...RENAME_TOKENS, ...WATERMARK_TOKENS, DEFAULT_RENAME_OPTIONS.template, ...BUILTIN_RENAME_PRESETS.map((p) => p.template)];
+    expect(tokens.filter((t) => /species/i.test(t))).toEqual([]);
+    expect(tipKeys({ panorama: false, videoSkim: true })).not.toContain("tips.speciesLock");
+  });
+});
+
+const sources = import.meta.glob("./**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+
+/** 从入口出发，看图版会打包进去的源文件 / Source files the viewer bundles, walked from the entry. */
+function reached(): Set<string> {
+  const seen = new Set<string>();
+  const todo = ["./main.tsx"];
+  while (todo.length > 0) {
+    const file = todo.pop()!;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const m of sources[file].matchAll(/^(?:import|export)\b(?!\s+type\b)(?:[^;"]*?\bfrom\s+)?\s*"([^"]+)"|(?<!typeof )\bimport\("([^"]+)"\)/gm)) {
+      const spec = m[1] ?? m[2];
+      const base = spec === "@culling" ? "./culling/stub" : spec.startsWith(".") ? new URL(spec, `file:///${file.slice(2)}`).pathname.replace(/^\//, "./") : null;
+      const hit = base && [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`].find((f) => f in sources);
+      if (hit) todo.push(hit);
+    }
+  }
+  return seen;
+}
+
+describe("viewer bundle", () => {
+  const files = reached();
+
+  it("reaches the app but none of the culling code", () => {
+    expect(files.size).toBeGreaterThan(80);
+    expect([...files].filter((f) => f.startsWith("./culling/")).sort()).toEqual(["./culling/filter.ts", "./culling/stub.ts"]);
+    expect([...files].filter((f) => /SuperPicky(Dialog|Workbench)|BirdId|\/stats\/|Aesthetics|Panorama|Onboarding|Lightroom/.test(f))).toEqual([]);
+  });
+
+  it("has every text the screens use", () => {
+    /** 只在有选片结果时才显示 / Shown only with culling results. */
+    const cullingOnly = /^(sp|aesthetics|spRun|birdid)\./;
+    const used = new Set<string>();
+    for (const f of files) for (const m of sources[f].matchAll(/\bt\(\s*["']([\w.]+)["']/g)) used.add(m[1]);
+    const dynamic = [
+      ...tipKeys({ panorama: false, videoSkim: true }),
+      ...tipKeys({ panorama: false, videoSkim: false }),
+      videoCopyKeys(true).featBrowseDesc,
+      videoCopyKeys(false).featBrowseDesc,
+      ...BUILTIN_RENAME_PRESETS.map((p) => p.labelKey!),
+      ...RENAME_TOKENS.map((tok) => `batchRename.tokenTip.${tok.replace(/[{}:0-9-]/g, "")}`),
+      ...ALL_FILTER_DIMENSIONS.map((d) => `metaFilter.dim.${d}`),
+    ];
+    for (const lang of LANGS) {
+      const have = new Set(leaves(buildResources()[lang]).map(([k]) => k));
+      const missing = [...used, ...dynamic].filter((k) => !have.has(k) && !have.has(`${k}_other`) && !cullingOnly.test(k));
+      expect(missing, lang).toEqual(HIDDEN_IN_VIEWER.filter((k) => missing.includes(k)));
+    }
+  });
+});
+
+/** 代码里有、但看图版走不到的文案 / Texts in shared code on paths the viewer never takes. */
+const HIDDEN_IN_VIEWER = [
+  "menu.birdCrop",
+  "menu.tools",
+  "menu.openWorkbench",
+  "menu.openStats",
+  "menu.birdid",
+  "menu.speciesLookup",
+  "menu.panoStitch",
+  "menu.helpOnboarding",
+  "menu.helpWebsite",
+  "batchRename.recordsFailed",
+  "batchRename.cullUnfinished",
+  "burstStack.engineMixed",
+  "burstStack.engineAll",
+];

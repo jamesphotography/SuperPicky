@@ -482,6 +482,7 @@ fn host_label(url: &str) -> String {
 /// streaming SHA-256 verification and cancellation support.
 pub fn download_package<F>(
     pkg: &UpdatePackageInfo,
+    app_version: &str,
     cancel: &AtomicBool,
     on_progress: F,
 ) -> Result<PathBuf, String>
@@ -502,7 +503,7 @@ where
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(DOWNLOAD_CONNECT_TIMEOUT_SECS))
         .timeout(Duration::from_secs(DOWNLOAD_READ_TIMEOUT_SECS * 20))
-        .user_agent(format!("{}/{}", brand::NAME, env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("{}/{}", brand::NAME, app_version))
         .build()
         .map_err(|e| e.to_string())?;
 

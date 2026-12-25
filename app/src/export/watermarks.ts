@@ -1,3 +1,4 @@
+import { HAS_CULLING } from "../edition";
 import { useSyncExternalStore } from "react";
 import type {
   ExportConflictMode,
@@ -61,7 +62,7 @@ export interface WatermarkContext {
   name?: string | null;
 }
 
-export const WATERMARK_TOKENS = [
+const ALL_WATERMARK_TOKENS = [
   "{year}",
   "{date}",
   "{camera}",
@@ -74,7 +75,10 @@ export const WATERMARK_TOKENS = [
   "{species}",
   "{speciesEn}",
   "{name}",
-] as const;
+];
+
+/** 看图版没有鸟种变量 / The viewer has no species tokens. */
+export const WATERMARK_TOKENS = ALL_WATERMARK_TOKENS.filter((t) => HAS_CULLING || !t.startsWith("{species"));
 
 const PER_PHOTO_TOKEN_RE =
   /\{(date|camera|lens|focal|exposure|shutter|aperture|iso|species|speciesEn|name)\}/i;
@@ -95,7 +99,7 @@ export const DEFAULT_EXPORT_PREFS: QuickExportPrefs = {
   useCustomDir: false,
   customDir: "",
   watermarkEnabled: false,
-  watermarkId: "james-signature",
+  watermarkId: HAS_CULLING ? "james-signature" : "default-copyright",
 };
 
 const VALID_POSITIONS = new Set<WatermarkPosition>([
@@ -143,7 +147,7 @@ export function defaultWatermarkPreset(
   return {
     id,
     name,
-    text: "© {year} SuperPicky",
+    text: HAS_CULLING ? "© {year} SuperPicky" : "© {year}",
     position: "bottomRight",
     font: "sans",
     customFont: "",
@@ -161,7 +165,8 @@ export function defaultWatermarkPreset(
 }
 
 export function defaultWatermarkPresets(): WatermarkPreset[] {
-  return [jamesWatermarkPreset(), defaultWatermarkPreset()];
+  // 签名水印是作者自用的，看图版不带 / The signature is the author's own; the viewer leaves it out.
+  return HAS_CULLING ? [jamesWatermarkPreset(), defaultWatermarkPreset()] : [defaultWatermarkPreset()];
 }
 
 function clamp(n: number, min: number, max: number, fallback: number): number {

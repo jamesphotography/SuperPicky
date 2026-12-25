@@ -799,6 +799,7 @@ pub async fn list_system_fonts() -> Vec<String> {
 
 /// 每张照片的保头裁剪（与网格显示的相同），顺序同 `indices`；没有鸟框的为 `null`。
 /// The grid's bird crop for each photo, in the order of `indices`; `None` where there is none.
+#[cfg(feature = "culling")]
 #[tauri::command]
 pub async fn quick_export_bird_crops(
     generation: u64,

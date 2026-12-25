@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import tauriConf from "../src-tauri/tauri.conf.json";
 import { buildResources } from "./i18n/resources";
 
-const { en, "zh-CN": zhCN, "zh-TW": zhTW } = buildResources("superpicky");
+const { en, "zh-CN": zhCN, "zh-TW": zhTW } = buildResources();
 
 function collectStringValues(obj: unknown, prefix = ""): [string, string][] {
   if (typeof obj === "string") return [[prefix, obj]];
@@ -38,6 +38,7 @@ describe("SuperPicky branding", () => {
     "spSpecies.unsupported",
     "engineSettings.unsupported",
     "doctor.unsupported",
+    "about.siblingApp",
     "applePhotos.folderHint",
     "applePhotos.permBody",
     "lightroom.desc",

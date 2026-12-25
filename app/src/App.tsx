@@ -1,4 +1,4 @@
-import { errorText } from "./errorText";
+import { errorText, renameErrorText } from "./errorText";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { listenSafe } from "./tauriListen";
@@ -144,7 +144,7 @@ import {
 } from "@culling";
 import { SettingRow } from "./SettingRow";
 import { entryPath } from "./entryPath";
-import { APP_NAME } from "./edition";
+import { APP_NAME, HAS_CULLING, HAS_UPDATES, WEBSITE_URL } from "./edition";
 
 export default function App() {
   const [folder, setFolder] = useState<Opened | null>(null);
@@ -1282,14 +1282,7 @@ export default function App() {
       toggleClipping: t("menu.toggleClipping"),
       slideshow: t("menu.slideshow"),
       secondScreen: t("menu.secondScreen"),
-      birdCrop: t("menu.birdCrop"),
       burstStack: t("menu.burstStack"),
-      tools: t("menu.tools"),
-      openWorkbench: t("menu.openWorkbench"),
-      openStats: t("menu.openStats"),
-      birdid: t("menu.birdid"),
-      speciesLookup: t("menu.speciesLookup"),
-      panoStitch: t("menu.panoStitch"),
       moveTo: t("fileops.moveToMenu"),
       copyTo: t("fileops.copyTo"),
       moveToTrash: `${t("fileops.moveToTrash")} (${IS_MAC ? "⌘⌫" : "Delete"})`,
@@ -1307,14 +1300,23 @@ export default function App() {
       closeWindow: t("menu.closeWindow"),
       help: t("menu.help"),
       helpGuide: t("menu.helpGuide"),
-      helpOnboarding: t("menu.helpOnboarding"),
-      helpWebsite: t("menu.helpWebsite"),
       about: t("menu.about", { app: APP_NAME }),
       services: t("menu.services"),
       hide: t("menu.hide", { app: APP_NAME }),
       hideOthers: t("menu.hideOthers"),
       showAll: t("menu.showAll"),
       quit: t("menu.quit", { app: APP_NAME }),
+      ...(HAS_CULLING && {
+        birdCrop: t("menu.birdCrop"),
+        tools: t("menu.tools"),
+        openWorkbench: t("menu.openWorkbench"),
+        openStats: t("menu.openStats"),
+        birdid: t("menu.birdid"),
+        speciesLookup: t("menu.speciesLookup"),
+        panoStitch: t("menu.panoStitch"),
+        helpOnboarding: t("menu.helpOnboarding"),
+        helpWebsite: t("menu.helpWebsite"),
+      }),
     }).catch(() => {});
   }, [i18n.language, t]);
 
@@ -1531,7 +1533,7 @@ export default function App() {
       setHelpOpen(true);
     },
     helpWebsite: () => {
-      void openExternalUrl("https://superpicky.app");
+      if (WEBSITE_URL !== null) void openExternalUrl(WEBSITE_URL);
     },
     aboutApp: () => {
       setSettingsPage("about");
@@ -3124,7 +3126,7 @@ export default function App() {
                 })
                 .catch((e) => {
                   setRenameUndoBanner(null);
-                  const detail = e === "cullUnfinished" ? t("batchRename.cullUnfinished") : errorText(e);
+                  const detail = renameErrorText(e);
                   setError(i18n.t("error.renameUndoFailed", { detail }));
                 });
             }}
@@ -3204,7 +3206,7 @@ export default function App() {
         <HelpDialog
           onClose={() => setHelpOpen(false)}
           {...culling.helpProps}
-          onCheckUpdates={() => setUpdateDialogOpen(true)}
+          onCheckUpdates={HAS_UPDATES ? () => setUpdateDialogOpen(true) : undefined}
           onOpenIngest={() => setIngestSources([])}
           onOpenSettings={() => setSettingsPage("general")}
         />
@@ -3215,7 +3217,7 @@ export default function App() {
           page={settingsPage}
           onPage={setSettingsPage}
           onClose={() => setSettingsPage(null)}
-          onCheckUpdates={() => setUpdateDialogOpen(true)}
+          onCheckUpdates={HAS_UPDATES ? () => setUpdateDialogOpen(true) : undefined}
           {...culling.settingsProps}
           general={
             <>
@@ -3291,11 +3293,13 @@ export default function App() {
                   onChange={(v) => updateSettings({ slideshowSeconds: Number(v) })}
                 />
               </SettingRow>
-              <Switch
-                checked={settings.showSplash}
-                onChange={(showSplash) => updateSettings({ showSplash })}
-                label={t("settings.showSplash")}
-              />
+              {HAS_CULLING && (
+                <Switch
+                  checked={settings.showSplash}
+                  onChange={(showSplash) => updateSettings({ showSplash })}
+                  label={t("settings.showSplash")}
+                />
+              )}
               <Switch
                 checked={settings.showHomeTips}
                 onChange={(showHomeTips) => updateSettings({ showHomeTips })}

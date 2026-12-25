@@ -13,7 +13,7 @@
     "isolatedModules": true,
     "noEmit": true,
     "jsx": "react-jsx",
-    "paths": { "@culling": ["./src/culling/index.ts"] },
+    "paths": { "@culling": ["./src/culling/index.ts"], "@edition-texts": ["./src/i18n/editionTexts.ts"] },
 
     /* Linting */
     "strict": true,

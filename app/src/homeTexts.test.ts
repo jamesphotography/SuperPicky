@@ -6,7 +6,7 @@ import { labExports } from "./advancedFeatures";
 import { MAX_COMPARE } from "./compareMath";
 import { buildResources } from "./i18n/resources";
 
-const { en, "zh-CN": zhCN, "zh-TW": zhTW } = buildResources("superpicky");
+const { en, "zh-CN": zhCN, "zh-TW": zhTW } = buildResources();
 
 const LOCALES = [
   ["en", en, engineEn],

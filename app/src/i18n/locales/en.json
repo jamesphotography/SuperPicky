@@ -316,7 +316,6 @@
     "wheel": "Wheel",
     "twoFinger": "Two-finger swipe",
     "zoomFree": "Zoom",
-    "birdCrop": "Crop to bird",
     "slideshow": "Slideshow",
     "secondScreen": "Dual monitors: show photo on the other monitor"
   },
@@ -352,7 +351,6 @@
   "menu": {
     "slideshow": "Slideshow (S)",
     "secondScreen": "Show on Other Display (D)",
-    "birdCrop": "Crop Grid to Birds (Z)",
     "burstStack": "Burst Stacking (⌥S)",
     "file": "File",
     "openFolder": "Open Folder…",
@@ -381,12 +379,6 @@
     "toggleFocusPoint": "Focus Point Overlay (A)",
     "toggleInfoOverlay": "Info Overlay (I)",
     "toggleClipping": "Highlight/Shadow Clipping",
-    "tools": "Tools",
-    "openWorkbench": "Smart Culling Workbench",
-    "openStats": "Bird Statistics",
-    "birdid": "Identify Bird…",
-    "speciesLookup": "Bird Name Lookup…",
-    "panoStitch": "Panorama Stitch…",
     "edit": "Edit",
     "undo": "Undo",
     "redo": "Redo",
@@ -406,9 +398,7 @@
     "showAll": "Show All",
     "quit": "Quit {{app}}",
     "help": "Help",
-    "helpGuide": "Guide & Shortcuts",
-    "helpOnboarding": "Welcome Guide…",
-    "helpWebsite": "Visit Website (superpicky.app)"
+    "helpGuide": "Guide & Shortcuts"
   },
   "update": {
     "title": "Check for Updates",
@@ -783,18 +773,14 @@
     "menuItem": "Batch Rename…",
     "customTemplate": "Custom template",
     "preset": {
-      "birdArchive": "Bird Archive (Date_Species_Seq)",
       "dateOriginal": "Date + Original Name",
       "datetimeCamera": "DateTime + Camera + Seq",
-      "speciesOriginal": "Species + Original Name",
       "seqOnly": "Sequence Only"
     },
     "insertToken": "Insert token",
     "tokenTip": {
       "date": "Capture date YYYYMMDD",
       "time": "Capture time HHMMSS",
-      "species": "Species name (identification / XMP Title)",
-      "speciesEn": "English species name",
       "seq": "Sequence number (:0001 = 4-digit zero-padded)",
       "name": "Original filename stem",
       "camera": "Camera model",
@@ -832,8 +818,6 @@
     "summaryConflicts": "{{count}} conflict(s) will be skipped",
     "applyBtn": "Rename {{count}}",
     "applying": "Renaming…",
-    "cullUnfinished": "This folder has an unfinished cull. Resume and finish it, or reset it, before renaming.",
-    "recordsFailed": "The photos were renamed, but their culling results did not all follow: {{detail}}",
     "doneBanner": "Renamed {{entries}} item(s) ({{files}} file(s) including companions)",
     "undoBtn": "Undo Rename",
     "undoneToast": "Restored all renamed files",
@@ -961,9 +945,7 @@
     "menuSelectAll": "Select all in burst stack ({{count}} frames)",
     "menuCompare": "Focus-compare this burst ({{count}} frames)",
     "menuKeepCover": "Keep cover, reject other {{count}} frames",
-    "rejectedOthers": "Rejected {{count}} other frames in burst stack",
-    "engineMixed": "{{culled}} culled photos keep the burst groups found during culling; the settings below only affect the other {{others}}.",
-    "engineAll": "Bursts in this folder were grouped during culling. To change them, adjust the burst settings in Settings → Culling and cull again."
+    "rejectedOthers": "Rejected {{count}} other frames in burst stack"
   },
   "histogram": {
     "lumaShort": "L",
@@ -1007,8 +989,7 @@
   "settingsWindow": {
     "general": "General",
     "apps": "Apps",
-    "about": "About",
-    "aboutTagline": "Fast RAW browsing and bird photo culling"
+    "about": "About"
   },
   "applePhotos": {
     "menuItem": "Import to Apple Photos…",
@@ -1106,7 +1087,6 @@
     "compare": "Tip: Select 2–6 photos in Grid and press C to compare sharpness side by side with synced zoom.",
     "doubleClickCopy": "Tip: Double-click species name, camera, lens, or exposure in the right panel to copy.",
     "videoSkim": "Tip: Hover and scrub across any video thumbnail for smooth 12-frame previews.",
-    "speciesLock": "Tip: Clicking Confirm in BirdID locks the species across the burst group even after a normal Reset.",
     "panoStitch": "Tip: Select overlapping landscape or aerial shots in Grid and press ⌘⇧P to stitch a panorama.",
     "afPoint": "Tip: Press A in Loupe or Compare to show the camera AF focus point, or J for highlight/shadow clipping.",
     "helpShortcut": "Tip: Press ? or ⌘/ anytime to open the full Feature Map and Shortcuts cheat sheet.",
@@ -1129,7 +1109,8 @@
     "creditsTitle": "Open-Source Models, Data & Credits",
     "techStack": "Built with Rust + Tauri + React · ONNX Runtime · ExifTool · FFmpeg",
     "roleModelTraining": "Model Training",
-    "roleCommunityQa": "QA & Feedback"
+    "roleCommunityQa": "QA & Feedback",
+    "siblingApp": "Photograph birds? Try SuperPicky"
   },
   "folderWatch": {
     "added_one": "{{count}} new photo found, folder refreshed",

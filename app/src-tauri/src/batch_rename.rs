@@ -10,12 +10,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, State};
+#[cfg(feature = "culling")]
+use tauri::Manager;
 
 use crate::fileops::collect_bundle;
 use crate::marks::Store;
-use crate::superpicky_run::{has_resume_checkpoint, resolve_config, SuperPickyConfig};
-use crate::superpicky_writeback::{group_by_batch, rename_photos, WritebackOutcome, WritebackState};
+use records::Records;
 
 /// `(old, new)` for every renamed file.
 type PathPairs = Vec<(PathBuf, PathBuf)>;
@@ -258,46 +259,109 @@ pub fn apply_rename_pairs(pairs: &[(PathBuf, PathBuf)]) -> Result<PathPairs, Str
     Ok(done)
 }
 
-/// Error for a folder whose cull was stopped half-way (translated by the front end).
-const ERR_CULL_UNFINISHED: &str = "cullUnfinished";
-
-/// 选片停在一半的批次不能改名：断点按旧文件名记着剩下的照片，改名后续跑会找不到。
-/// A batch stopped half-way must not be renamed: its checkpoint lists the remaining photos
-/// by their old names, and resuming would not find them.
-fn refuse_unfinished_cull(sources: &[PathBuf]) -> Result<(), String> {
-    let (groups, _) = group_by_batch(sources);
-    if groups.iter().any(|(root, _)| has_resume_checkpoint(root)) {
-        return Err(ERR_CULL_UNFINISHED.into());
-    }
-    Ok(())
-}
-
-/// Why the culling results did not (all) follow a rename; `None` when they did.
-fn records_error(out: &WritebackOutcome) -> Option<String> {
-    if out.status == "ok" {
-        return None;
-    }
-    let failed: Vec<String> = out
-        .items
-        .iter()
-        .filter(|i| !i.ok)
-        .take(3)
-        .map(|i| format!("{}: {}", i.file, i.error.as_deref().unwrap_or("?")))
-        .collect();
-    Some(if failed.is_empty() { out.detail.clone().unwrap_or_else(|| out.status.clone()) } else { failed.join("; ") })
-}
-
 /// Renames on disk under the XMP write lock, then moves the culling results along. The
 /// files are not renamed back when only the second step fails: the caller tells the user.
 fn rename_with_records(
     store: &Store,
-    state: &WritebackState,
-    cfg: &SuperPickyConfig,
+    records: &Records,
     pairs: &[(PathBuf, PathBuf)],
 ) -> Result<(PathPairs, Option<String>), String> {
+    let sources: Vec<PathBuf> = pairs.iter().map(|(s, _)| s.clone()).collect();
+    records::check(&sources)?;
     let done = store.rename_files(|| apply_rename_pairs(pairs))?;
-    let error = records_error(&rename_photos(state, cfg, &done));
+    let error = records.follow(&done);
     Ok((done, error))
+}
+
+/// 选鸟版：选片结果跟着改名 / SuperPicky: the culling results follow a rename.
+#[cfg(feature = "culling")]
+mod records {
+    use super::*;
+    use crate::superpicky_run::{has_resume_checkpoint, resolve_config, SuperPickyConfig};
+    use crate::superpicky_writeback::{group_by_batch, rename_photos, WritebackOutcome, WritebackState};
+
+    /// The front end's engine settings.
+    pub type Config = SuperPickyConfig;
+
+    /// Error for a folder whose cull was stopped half-way (translated by the front end).
+    pub const ERR_CULL_UNFINISHED: &str = "cullUnfinished";
+
+    pub struct Records {
+        pub state: Arc<WritebackState>,
+        pub cfg: SuperPickyConfig,
+    }
+
+    impl Records {
+        pub fn new(app: &AppHandle, config: Option<Config>) -> Self {
+            Self { state: Arc::clone(&app.state::<Arc<WritebackState>>()), cfg: resolve_config(config) }
+        }
+
+        /// Tells the engine the new names; returns why the results did not (all) follow.
+        pub fn follow(&self, done: &[(PathBuf, PathBuf)]) -> Option<String> {
+            error_of(&rename_photos(&self.state, &self.cfg, done))
+        }
+    }
+
+    /// 选片停在一半的批次不能改名：断点按旧文件名记着剩下的照片，改名后续跑会找不到。
+    /// A batch stopped half-way must not be renamed: its checkpoint lists the remaining photos
+    /// by their old names, and resuming would not find them.
+    pub fn check(sources: &[PathBuf]) -> Result<(), String> {
+        let (groups, _) = group_by_batch(sources);
+        if groups.iter().any(|(root, _)| has_resume_checkpoint(root)) {
+            return Err(ERR_CULL_UNFINISHED.into());
+        }
+        Ok(())
+    }
+
+    /// Why the culling results did not (all) follow a rename; `None` when they did.
+    fn error_of(out: &WritebackOutcome) -> Option<String> {
+        if out.status == "ok" {
+            return None;
+        }
+        let failed: Vec<String> = out
+            .items
+            .iter()
+            .filter(|i| !i.ok)
+            .take(3)
+            .map(|i| format!("{}: {}", i.file, i.error.as_deref().unwrap_or("?")))
+            .collect();
+        Some(if failed.is_empty() { out.detail.clone().unwrap_or_else(|| out.status.clone()) } else { failed.join("; ") })
+    }
+}
+
+/// 看图版：没有引擎去更新选片记录 / The viewer edition: there is no engine to update the results.
+#[cfg(not(feature = "culling"))]
+mod records {
+    use super::*;
+
+    /// Engine settings sent by the shared front end; not used here.
+    pub type Config = serde::de::IgnoredAny;
+
+    /// Error for photos in a folder SuperPicky has culled (translated by the front end).
+    pub const ERR_MANAGED_BY_SUPERPICKY: &str = "managedBySuperpicky";
+
+    pub struct Records;
+
+    impl Records {
+        pub fn new(_app: &AppHandle, _config: Option<Config>) -> Self {
+            Self
+        }
+
+        pub fn follow(&self, _done: &[(PathBuf, PathBuf)]) -> Option<String> {
+            None
+        }
+    }
+
+    /// 选片记录按文件名保存，这里改了名就对不上，所以整批拒绝。
+    /// The culling results are stored by file name and would no longer match, so the whole
+    /// batch is refused.
+    pub fn check(sources: &[PathBuf]) -> Result<(), String> {
+        let dirs: HashSet<&Path> = sources.iter().filter_map(|p| p.parent()).collect();
+        if dirs.into_iter().any(|d| crate::cull_folder::find_db(d).is_some()) {
+            return Err(ERR_MANAGED_BY_SUPERPICKY.into());
+        }
+        Ok(())
+    }
 }
 
 /// Reads EXIF + XMP title tokens and companion files for all selected indices.
@@ -449,13 +513,12 @@ pub async fn rename_read_tokens(
 pub async fn rename_apply(
     generation: u64,
     items: Vec<RenameApplyItem>,
-    config: Option<SuperPickyConfig>,
+    config: Option<records::Config>,
+    app: AppHandle,
     store: State<'_, Arc<Store>>,
-    writeback: State<'_, Arc<WritebackState>>,
 ) -> Result<RenameReport, String> {
     let store = Arc::clone(&store);
-    let writeback = Arc::clone(&writeback);
-    let cfg = resolve_config(config);
+    let records = Records::new(&app, config);
     tauri::async_runtime::spawn_blocking(move || {
         let raw_indices: Vec<u32> = items.iter().map(|it| it.index).collect();
         let snap = store.entries_snapshot(generation, &raw_indices)?;
@@ -558,9 +621,9 @@ pub async fn rename_apply(
         }
 
         if !all_pairs.is_empty() {
-            let sources: Vec<PathBuf> = all_pairs.iter().map(|(s, _)| s.clone()).collect();
-            refuse_unfinished_cull(&sources)?;
-            match rename_with_records(&store, &writeback, &cfg, &all_pairs) {
+            // 先查再改：不能改名的文件夹直接报错 / Checked first: a folder that must not be renamed is an error.
+            records::check(&all_pairs.iter().map(|(s, _)| s.clone()).collect::<Vec<_>>())?;
+            match rename_with_records(&store, &records, &all_pairs) {
                 Ok((done, records_error)) => {
                     report.renamed_files = done.len();
                     report.records_error = records_error;
@@ -588,21 +651,18 @@ pub async fn rename_apply(
 #[tauri::command]
 pub async fn rename_undo(
     pairs: Vec<(String, String)>,
-    config: Option<SuperPickyConfig>,
+    config: Option<records::Config>,
+    app: AppHandle,
     store: State<'_, Arc<Store>>,
-    writeback: State<'_, Arc<WritebackState>>,
 ) -> Result<Option<String>, String> {
     let store = Arc::clone(&store);
-    let writeback = Arc::clone(&writeback);
-    let cfg = resolve_config(config);
+    let records = Records::new(&app, config);
     tauri::async_runtime::spawn_blocking(move || {
         let rev: Vec<(PathBuf, PathBuf)> = pairs
             .into_iter()
             .map(|(old_p, new_p)| (PathBuf::from(new_p), PathBuf::from(old_p)))
             .collect();
-        let sources: Vec<PathBuf> = rev.iter().map(|(s, _)| s.clone()).collect();
-        refuse_unfinished_cull(&sources)?;
-        rename_with_records(&store, &writeback, &cfg, &rev).map(|(_, error)| error)
+        rename_with_records(&store, &records, &rev).map(|(_, error)| error)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -661,6 +721,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(feature = "culling")]
     #[test]
     fn a_folder_with_an_unfinished_cull_is_refused() {
         let dir = std::env::temp_dir().join(format!("bv-rename-unfinished-{}", std::process::id()));
@@ -670,19 +731,19 @@ mod tests {
         let photo = dir.join("3star").join("A.NEF");
         fs::write(&photo, b"x").unwrap();
         fs::write(dir.join(".superpicky/report.db"), b"").unwrap();
-        assert!(refuse_unfinished_cull(std::slice::from_ref(&photo)).is_ok());
+        assert!(records::check(std::slice::from_ref(&photo)).is_ok());
         fs::write(
             dir.join(".superpicky/resume_state.json"),
             r#"{"version":1,"status":"running","pending_prefixes":["A"]}"#,
         )
         .unwrap();
-        assert_eq!(refuse_unfinished_cull(&[photo]), Err(ERR_CULL_UNFINISHED.to_string()));
+        assert_eq!(records::check(&[photo]), Err(records::ERR_CULL_UNFINISHED.to_string()));
         let _ = fs::remove_dir_all(&dir);
     }
 
     /// The engine gets every renamed file of the batch; what it cannot do is reported, and
     /// the files keep their new names.
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "culling"))]
     #[test]
     fn culling_results_are_told_about_the_new_names() {
         let dir = crate::superpicky_run::tests::tmp("rename-records");
@@ -701,10 +762,11 @@ mod tests {
             )
         };
         let ok = script(r#"echo '{"event":"done","status":"ok"}'"#);
-        let cfg = SuperPickyConfig { program: ok.to_string_lossy().into_owned(), prefix_args: vec![], lang: None };
-        let (store, state) = (Store::default(), WritebackState::new());
+        let cfg = records::Config { program: ok.to_string_lossy().into_owned(), prefix_args: vec![], lang: None };
+        let store = Store::default();
+        let records = Records { state: Arc::new(crate::superpicky_writeback::WritebackState::new()), cfg };
         let pair = (batch.join("A.NEF"), batch.join("山雀.NEF"));
-        let (done, error) = rename_with_records(&store, &state, &cfg, std::slice::from_ref(&pair)).unwrap();
+        let (done, error) = rename_with_records(&store, &records, std::slice::from_ref(&pair)).unwrap();
         assert_eq!((done, error), (vec![pair.clone()], None));
         assert_eq!(
             fs::read_to_string(dir.join("args")).unwrap().trim(),
@@ -715,7 +777,7 @@ mod tests {
 
         script(r#"echo '{"event":"result","file":"山雀","ok":false,"error":"name_taken"}'; echo '{"event":"done","status":"partial"}'"#);
         let back = (pair.1.clone(), pair.0.clone());
-        let (_, error) = rename_with_records(&store, &state, &cfg, &[back]).unwrap();
+        let (_, error) = rename_with_records(&store, &records, &[back]).unwrap();
         assert_eq!(error.as_deref(), Some("山雀: name_taken"));
         assert!(pair.0.exists());
         let _ = fs::remove_dir_all(&dir);
@@ -817,5 +879,45 @@ mod tests {
         assert_eq!(left2.len(), 4, "no leftover temp files in chained rollback");
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 看图版：SuperPicky 选过片的照片一个字节都不动。
+    /// The viewer edition leaves photos culled by SuperPicky exactly as they are.
+    #[cfg(not(feature = "culling"))]
+    #[test]
+    fn rename_refuses_superpicky_folder() {
+        let tmp = crate::testutil::TempDir::new("rename-managed");
+        let root = tmp.path().join("批次");
+        let sub = root.join("3star");
+        fs::create_dir_all(root.join(".superpicky")).unwrap();
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(root.join(".superpicky/report.db"), b"").unwrap();
+        for dir in [&root, &sub] {
+            let files = [dir.join("A.NEF"), dir.join("A.xmp")];
+            for f in &files {
+                fs::write(f, f.to_string_lossy().as_bytes()).unwrap();
+            }
+            let state = |f: &PathBuf| (fs::read(f).unwrap(), fs::metadata(f).unwrap().modified().unwrap());
+            let before: Vec<_> = files.iter().map(state).collect();
+            let pairs = [(files[0].clone(), dir.join("B.NEF")), (files[1].clone(), dir.join("B.xmp"))];
+            assert_eq!(
+                rename_with_records(&Store::default(), &Records, &pairs).unwrap_err(),
+                records::ERR_MANAGED_BY_SUPERPICKY
+            );
+            assert_eq!(files.iter().map(state).collect::<Vec<_>>(), before);
+            assert!(!dir.join("B.NEF").exists() && !dir.join("B.xmp").exists());
+        }
+    }
+
+    #[cfg(not(feature = "culling"))]
+    #[test]
+    fn rename_works_in_ordinary_folder() {
+        let tmp = crate::testutil::TempDir::new("rename-plain");
+        let pair = (tmp.path().join("A.NEF"), tmp.path().join("雪山.NEF"));
+        fs::write(&pair.0, b"raw").unwrap();
+        let (done, error) = rename_with_records(&Store::default(), &Records, std::slice::from_ref(&pair)).unwrap();
+        assert_eq!((done, error), (vec![pair.clone()], None));
+        assert_eq!(fs::read(&pair.1).unwrap(), b"raw");
+        assert!(!pair.0.exists());
     }
 }

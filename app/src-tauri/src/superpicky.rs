@@ -11,9 +11,8 @@ use std::path::{Component, Path, PathBuf};
 use rusqlite::{Connection, Row};
 use serde::Serialize;
 
+pub use crate::cull_folder::find_db;
 use crate::stats::bbox::{BirdBox, Head, parse_bbox, parse_head};
-
-const MAX_ANCESTOR_HOPS: usize = 5;
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -81,22 +80,6 @@ pub struct SuperPickyFolder {
     pub records: Vec<Option<SuperPickyRecord>>,
     /// `report.db` files that exist but could not be read (corrupt, locked, other schema).
     pub unreadable: Vec<String>,
-}
-
-/// Walks up from `dir` (at most `MAX_ANCESTOR_HOPS` levels) looking for `.superpicky/report.db`.
-pub fn find_db(dir: &Path) -> Option<PathBuf> {
-    let mut cur = dir;
-    for _ in 0..=MAX_ANCESTOR_HOPS {
-        let candidate = cur.join(".superpicky").join("report.db");
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-        match cur.parent() {
-            Some(p) if p != cur => cur = p,
-            _ => break,
-        }
-    }
-    None
 }
 
 fn stem_key(rel: &str) -> String {

@@ -1,4 +1,5 @@
 import type { Entry, FilterMetaItem, SuperPickyRecord } from "./api";
+import { HAS_CULLING } from "./edition";
 
 export type FilterDimension =
   | "camera"
@@ -27,7 +28,7 @@ export const DEFAULT_FILTER_COLUMNS: [FilterDimension, FilterDimension, FilterDi
   "camera",
   "lens",
   "focal",
-  "species",
+  HAS_CULLING ? "species" : "aperture",
 ];
 
 export const DEFAULT_DISTANCE_STOPS: number[] = [5, 10, 20, 50];

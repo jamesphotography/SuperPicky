@@ -1,0 +1,41 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "RawViewer",
+  "version": "1.0.0",
+  "identifier": "com.jamesphotography.viewer-dev",
+  "mainBinaryName": "rawviewer",
+  "build": {
+    "beforeBuildCommand": "pnpm build:viewer",
+    "frontendDist": "../dist-viewer"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "RawViewer",
+        "width": 1400,
+        "height": 900,
+        "maximized": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "minWidth": 900,
+        "minHeight": 600,
+        "dragDropEnabled": false,
+        "trafficLightPosition": {
+          "x": 20,
+          "y": 26
+        }
+      }
+    ]
+  },
+  "bundle": {
+    "resources": {
+      "resources/species_ref.sqlite": null,
+      "resources/sounds/done.wav": null,
+      "../../SuperBirdIDPlugin.lrplugin/": null,
+      "resources/geo_ref.sqlite": "resources/geo_ref.sqlite"
+    },
+    "macOS": {
+      "infoPlist": "Info.viewer.plist"
+    }
+  }
+}

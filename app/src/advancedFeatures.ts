@@ -1,4 +1,5 @@
 import { NO_AE_FILTER, type AestheticsFilter } from "./culling/filter";
+import { HAS_CULLING } from "./edition";
 import type { Settings } from "./settings";
 
 /**
@@ -73,7 +74,7 @@ const TIP_KEYS = [
 /** 首页轮换的小贴士，去掉当前用不了的 / Home tips, without those for unavailable features. */
 export function tipKeys(o: { panorama: boolean; videoSkim: boolean }): string[] {
   return TIP_KEYS.filter(
-    (k) => (o.panorama || k !== "tips.panoStitch") && (o.videoSkim || k !== "tips.videoSkim"),
+    (k) => (o.panorama || k !== "tips.panoStitch") && (o.videoSkim || k !== "tips.videoSkim") && (HAS_CULLING || k !== "tips.speciesLock"),
   );
 }
 

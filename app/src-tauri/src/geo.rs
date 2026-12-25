@@ -458,6 +458,7 @@ impl GeoState {
     }
 
     /// The boundaries, shared with the bird statistics so they are held in memory once.
+    #[cfg(feature = "culling")]
     pub fn geo(&self) -> Arc<Geo> {
         Arc::clone(&self.loaded().geo)
     }
@@ -724,6 +725,28 @@ mod tests {
             .unwrap();
         }
         path
+    }
+
+    /// 看图版的地理库查出的结果与鸟种库一致，且不含鸟种 / The viewer's database answers like
+    /// the full one and holds no species.
+    #[test]
+    fn viewer_reference_gives_the_same_places() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources");
+        let (full, viewer) = (GeoState::open(&dir.join("species_ref.sqlite")), GeoState::open(&dir.join("geo_ref.sqlite")));
+        for (lat, lon) in [(-27.47, 153.02), (31.23, 121.47), (25.03, 121.56), (45.42, -75.7), (64.15, -21.94), (0.0, -140.0)] {
+            let (a, b) = (full.place(lat, lon), viewer.place(lat, lon));
+            assert_eq!((&a.country, &a.state, &a.country_code), (&b.country, &b.state, &b.country_code), "{lat},{lon}");
+        }
+        assert_eq!(viewer.place(-27.47, 153.02).country_code.as_deref(), Some("AU"));
+        let conn = Connection::open_with_flags(dir.join("geo_ref.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(tables, ["boundary", "meta", "region"]);
     }
 
     #[test]

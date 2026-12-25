@@ -10,8 +10,11 @@
 //! current one and its prefetch neighbours); a queued job for anything else
 //! is answered with 503 and dropped.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
+#[cfg(feature = "culling")]
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "culling")]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -76,10 +79,13 @@ pub struct Previews {
     cache: Mutex<Cache>,
     /// Whitelisted ad-hoc image paths (e.g. BirdID panel dropped/pasted/screenshot files),
     /// keyed by an opaque token so `preview://` never accepts arbitrary paths from the URL.
+    #[cfg(feature = "culling")]
     adhoc: Mutex<(HashMap<u64, PathBuf>, VecDeque<u64>)>,
+    #[cfg(feature = "culling")]
     adhoc_seq: AtomicU64,
 }
 
+#[cfg(feature = "culling")]
 const MAX_ADHOC_TOKENS: usize = 32;
 
 impl Previews {
@@ -93,7 +99,9 @@ impl Previews {
             raw_ready: Condvar::new(),
             pending: Mutex::new(HashMap::new()),
             cache: Mutex::new(Cache { lru: LruCache::unbounded(), bytes: 0 }),
+            #[cfg(feature = "culling")]
             adhoc: Mutex::new((HashMap::new(), VecDeque::new())),
+            #[cfg(feature = "culling")]
             adhoc_seq: AtomicU64::new(1),
         });
         for i in 0..WORKERS {
@@ -145,6 +153,7 @@ impl Previews {
     }
 
     /// Registers an ad-hoc file path (for the BirdID panel) and returns an opaque token.
+    #[cfg(feature = "culling")]
     pub fn register_adhoc(&self, path: PathBuf) -> u64 {
         let id = self.adhoc_seq.fetch_add(1, Ordering::Relaxed);
         let mut guard = self.adhoc.lock().unwrap();
@@ -162,6 +171,7 @@ impl Previews {
     pub fn handle(&self, req: Request<Vec<u8>>, responder: UriSchemeResponder) {
         self.thumbs.note_activity();
         let req_path = req.uri().path();
+        #[cfg(feature = "culling")]
         if let Some((id, size)) = parse_adhoc_key(req_path) {
             let path = self.adhoc.lock().unwrap().0.get(&id).cloned();
             let Some(path) = path else {
@@ -467,6 +477,7 @@ fn extract_embedded(raw: &bv_preview::RawFile, size: u32, orientation: u16) -> O
 }
 
 /// `/adhoc-<id>-<size>` → (id, size) for whitelisted BirdID panel files.
+#[cfg(feature = "culling")]
 fn parse_adhoc_key(path: &str) -> Option<(u64, u32)> {
     let rest = path.trim_start_matches('/').strip_prefix("adhoc-")?;
     let mut it = rest.splitn(2, '-');
@@ -475,6 +486,7 @@ fn parse_adhoc_key(path: &str) -> Option<(u64, u32)> {
     (s <= MAX_SIZE).then_some((id, s))
 }
 
+#[cfg(feature = "culling")]
 fn direct_image_mime(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
@@ -486,6 +498,7 @@ fn direct_image_mime(path: &Path) -> Option<&'static str> {
 }
 
 /// Renders one whitelisted ad-hoc image (PNG/WebP/GIF directly, JPEG/RAW via embedded preview or RAW decode).
+#[cfg(feature = "culling")]
 fn serve_adhoc(path: &Path, size: u32) -> Response<Vec<u8>> {
     if let Some(mime) = direct_image_mime(path) {
         return match std::fs::read(path) {

@@ -190,6 +190,7 @@ impl DiskCache {
 
     /// Stores `jpeg` under `key` (temp file + rename), then evicts if over the cap.
     /// False when it could not be written; nothing else happens then.
+    #[cfg(any(test, feature = "culling"))]
     pub fn put(&self, key: &str, jpeg: &[u8]) -> bool {
         self.put_grouped(key, None, jpeg)
     }

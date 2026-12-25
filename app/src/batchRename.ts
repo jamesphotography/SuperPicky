@@ -1,4 +1,5 @@
 import type { ExtCase, RenameTokenItem, SuperPickyRecord } from "./api";
+import { HAS_CULLING } from "./edition";
 
 export type ConflictMode = "autoSuffix" | "skip";
 
@@ -16,7 +17,7 @@ export interface RenameOptions {
 }
 
 export const DEFAULT_RENAME_OPTIONS: RenameOptions = {
-  template: "{date}_{species}_{seq:0001}",
+  template: HAS_CULLING ? "{date}_{species}_{seq:0001}" : "{date}_{name}",
   seqStart: 1,
   seqStep: 1,
   seqPad: 4,
@@ -35,7 +36,7 @@ export interface RenamePreset {
   template: string;
 }
 
-export const BUILTIN_RENAME_PRESETS: RenamePreset[] = [
+const ALL_RENAME_PRESETS: RenamePreset[] = [
   { id: "birdArchive", labelKey: "batchRename.preset.birdArchive", template: "{date}_{species}_{seq:0001}" },
   { id: "dateOriginal", labelKey: "batchRename.preset.dateOriginal", template: "{date}_{name}" },
   { id: "datetimeCamera", labelKey: "batchRename.preset.datetimeCamera", template: "{date}_{time}_{camera}_{seq:001}" },
@@ -43,7 +44,10 @@ export const BUILTIN_RENAME_PRESETS: RenamePreset[] = [
   { id: "seqOnly", labelKey: "batchRename.preset.seqOnly", template: "{seq:0001}" },
 ];
 
-export const RENAME_TOKENS = [
+/** 看图版没有鸟种，去掉用到它的预设 / The viewer has no species, so presets using it are left out. */
+export const BUILTIN_RENAME_PRESETS = ALL_RENAME_PRESETS.filter((p) => HAS_CULLING || !p.template.includes("{species"));
+
+const ALL_RENAME_TOKENS = [
   "{date}",
   "{date-}",
   "{time}",
@@ -58,7 +62,9 @@ export const RENAME_TOKENS = [
   "{aperture}",
   "{shutter}",
   "{rating}",
-] as const;
+];
+
+export const RENAME_TOKENS = ALL_RENAME_TOKENS.filter((t) => HAS_CULLING || !t.startsWith("{species"));
 
 export interface RenameRowInput {
   token: RenameTokenItem;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildResources, SHARED_TEXTS, CULLING_TEXTS } from "./resources";
+import { EDITION_TEXTS as CULLING_TEXTS } from "@edition-texts";
+import { buildResources, SHARED_TEXTS } from "./resources";
 
 /** 所有叶子键的完整路径 / Full path of every leaf key. */
 function keys(node: object, prefix = ""): string[] {
@@ -15,7 +16,7 @@ const LANGS = ["en", "zh-CN", "zh-TW"] as const;
 
 describe("texts split into shared and culling files", () => {
   it.each(LANGS)("%s: SuperPicky gets both files, groups merged key by key", (lang) => {
-    const all = keys(buildResources("superpicky")[lang]).sort();
+    const all = keys(buildResources()[lang]).sort();
     expect(all).toEqual([...keys(SHARED_TEXTS[lang]), ...keys(CULLING_TEXTS[lang])].sort());
   });
 
@@ -32,10 +33,5 @@ describe("texts split into shared and culling files", () => {
       const shared = new Set(keys(SHARED_TEXTS[lang]));
       expect(keys(CULLING_TEXTS[lang]).filter((k) => shared.has(k))).toEqual([]);
     }
-  });
-
-  it("the viewer gets the shared texts only", () => {
-    expect(buildResources("viewer").en).toEqual(SHARED_TEXTS.en);
-    expect(buildResources("viewer").en).not.toHaveProperty("spRun.gridBtn");
   });
 });

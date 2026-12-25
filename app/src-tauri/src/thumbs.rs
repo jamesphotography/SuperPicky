@@ -28,6 +28,7 @@ use tauri::http::{Request, Response, StatusCode, header};
 use tauri::UriSchemeResponder;
 
 use crate::diskcache::DiskCache;
+#[cfg(feature = "culling")]
 use crate::superpicky::BirdHint;
 
 pub const LONG_EDGE: u32 = 800;
@@ -36,6 +37,7 @@ const CACHE_BYTES: usize = 512 << 20;
 pub const DISK_CAP: u64 = 5 << 30;
 const DISK_WORKERS: usize = 2;
 /// SuperPicky's debug images are well under 1 MB; anything bigger is not one.
+#[cfg(feature = "culling")]
 const MAX_DEBUG_BYTES: u64 = 20 << 20;
 /// Video frames come from AVFoundation/ffmpeg: slow, so on their own threads.
 const VIDEO_WORKERS: usize = 2;
@@ -51,6 +53,7 @@ const NO_PREVIEW_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="
 pub enum Kind {
     Thumb,
     Strip,
+    #[cfg(feature = "culling")]
     Bird(u64),
 }
 
@@ -119,6 +122,7 @@ pub struct Thumbs {
     folder: RwLock<Option<Arc<Folder>>>,
     marks: Arc<crate::marks::Store>,
     /// Bird positions of a generation's items, from SuperPicky's results.
+    #[cfg(feature = "culling")]
     birds: Mutex<(u64, Vec<Option<BirdHint>>)>,
     /// (generation, first, last) inclusive; requests outside it are cancelled.
     wanted: Mutex<(u64, u32, u32)>,
@@ -144,6 +148,7 @@ impl Thumbs {
             next_gen: AtomicU64::new(1),
             folder: RwLock::new(None),
             marks,
+            #[cfg(feature = "culling")]
             birds: Mutex::new((0, Vec::new())),
             wanted: Mutex::new((0, 0, u32::MAX)),
             viewport: Mutex::new((0, 0, u32::MAX)),
@@ -165,7 +170,10 @@ impl Thumbs {
     }
 
     pub fn invalidate(&self, generation: u64, idx: u32) {
+        #[cfg(feature = "culling")]
         let bird = self.bird(generation, idx).map(|b| Kind::Bird(b.token()));
+        #[cfg(not(feature = "culling"))]
+        let bird = None;
         let mut c = self.cache.lock().unwrap();
         for kind in std::iter::once(Kind::Thumb).chain(bird) {
             if let Some(old) = c.lru.pop(&(generation, idx, kind)) {
@@ -175,12 +183,14 @@ impl Thumbs {
     }
 
     /// Bird positions for the open folder, aligned with its items; ignored for an older one.
+    #[cfg(feature = "culling")]
     pub fn set_birds(&self, generation: u64, birds: Vec<Option<BirdHint>>) {
         if self.is_current(generation) {
             *self.birds.lock().unwrap() = (generation, birds);
         }
     }
 
+    #[cfg(feature = "culling")]
     fn bird(&self, generation: u64, idx: u32) -> Option<BirdHint> {
         let b = self.birds.lock().unwrap();
         if b.0 == generation { b.1.get(idx as usize).cloned().flatten() } else { None }
@@ -188,6 +198,7 @@ impl Thumbs {
 
     /// The crop the grid shows for this photo, `[x, y, w, h]` of the shown frame.
     /// `None`: no bird position, or it does not fit this file.
+    #[cfg(feature = "culling")]
     pub fn bird_crop(&self, generation: u64, idx: u32, path: &Path) -> Option<[f64; 4]> {
         let (bird, head) = locate_bird(&self.bird(generation, idx)?)?;
         let view = crate::stats::thumbs::read_view(path, self.orientation(generation, idx))?;
@@ -305,6 +316,7 @@ impl Thumbs {
         Some(match kind {
             Kind::Thumb => k,
             Kind::Strip => k + "\0strip",
+            #[cfg(feature = "culling")]
             Kind::Bird(token) => format!("{k}\0bird\0{token:016x}"),
         })
     }
@@ -583,9 +595,13 @@ impl Thumbs {
         }
         let t = Instant::now();
         // A bird crop that falls back to the whole frame is not kept on disk: the reason may pass.
+        #[cfg(feature = "culling")]
         let mut keep = true;
+        #[cfg(not(feature = "culling"))]
+        let keep = true;
         let item = match kind {
             Kind::Thumb => make_item(&path, ori_override),
+            #[cfg(feature = "culling")]
             Kind::Bird(token) => {
                 // The results were re-read since: the grid asks again with the new address.
                 let Some(bird) = self.bird(generation, idx).filter(|b| b.token() == token) else {
@@ -718,6 +734,7 @@ pub(crate) fn make_sized(path: &Path, long_edge: u32, orientation_override: Opti
 }
 
 /// Where the bird (and its head) is, reading the old red-box picture when that is all there is.
+#[cfg(feature = "culling")]
 fn locate_bird(hint: &BirdHint) -> Option<(crate::stats::bbox::BirdBox, Option<crate::stats::bbox::Head>)> {
     match hint {
         BirdHint::Box { bird, head } => Some((*bird, *head)),
@@ -733,6 +750,7 @@ fn locate_bird(hint: &BirdHint) -> Option<(crate::stats::bbox::BirdBox, Option<c
 /// 网格与快速导出共用的保头裁剪矩形（归一化，按显示方向）。
 /// The head-keeping crop, normalized to the shown frame: the one rule behind the grid and
 /// Quick Export. `None`: the box was found on a picture of another shape (it would land elsewhere).
+#[cfg(feature = "culling")]
 fn bird_rect(
     bird: &crate::stats::bbox::BirdBox,
     head: Option<crate::stats::bbox::Head>,
@@ -751,6 +769,7 @@ fn bird_rect(
 }
 
 /// The photo cropped around its bird, head kept (`bbox::head_frame`). `None`: no usable box.
+#[cfg(feature = "culling")]
 fn make_bird(path: &Path, orientation_override: Option<u16>, hint: &BirdHint) -> Option<Vec<u8>> {
     let (bird, head) = locate_bird(hint)?;
     crate::stats::thumbs::crop_preview(path, LONG_EDGE, QUALITY, orientation_override, |v| bird_rect(&bird, head, v))
@@ -803,6 +822,7 @@ fn parse_key(path: &str) -> Option<Key> {
     let kind = match parts.next() {
         None => Kind::Thumb,
         Some("strip") => Kind::Strip,
+        #[cfg(feature = "culling")]
         Some("bird") => Kind::Bird(u64::from_str_radix(parts.next()?, 16).ok()?),
         Some(_) => return None,
     };
@@ -1059,6 +1079,7 @@ mod tests {
 
     /// The crop is a real JPEG of the photo's shape, differs from the
     /// whole frame, is cached on disk apart from it, and follows a rotation.
+    #[cfg(feature = "culling")]
     #[test]
     fn bird_crop_is_served_and_cached() {
         use crate::stats::bbox::{BirdBox, Head};
@@ -1112,6 +1133,7 @@ mod tests {
     }
 
     /// No usable box: the whole frame, and nothing kept on disk under the crop's key.
+    #[cfg(feature = "culling")]
     #[test]
     fn bird_crop_falls_back_to_whole_frame() {
         use crate::stats::bbox::BirdBox;
@@ -1133,7 +1155,10 @@ mod tests {
 
     #[test]
     fn keys() {
+        #[cfg(feature = "culling")]
         assert_eq!(parse_key("/3-17-bird-00000000000000ff"), Some((3, 17, Kind::Bird(255))));
+        #[cfg(not(feature = "culling"))]
+        assert_eq!(parse_key("/3-17-bird-00000000000000ff"), None);
         assert_eq!(parse_key("/3-17-bird"), None);
         assert_eq!(parse_key("/3-17-bird-xyz"), None);
         assert_eq!(parse_key("/3-17-bird-1-2"), None);

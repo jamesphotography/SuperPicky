@@ -51,3 +51,12 @@ export function errorText(e: unknown): string {
   const text = i18n.t(key);
   return raw.includes("(os error ") || /exists:/.test(raw) ? `${text} (${raw})` : text;
 }
+
+/**
+ * 批量改名或撤销失败时的说明，包括整个文件夹不能改名的两种情况。
+ * Why a batch rename or its undo failed, including the two cases where a folder must not be renamed.
+ */
+export function renameErrorText(e: unknown): string {
+  if (e === "cullUnfinished" || e === "managedBySuperpicky") return i18n.t(`batchRename.${e}`);
+  return errorText(e);
+}

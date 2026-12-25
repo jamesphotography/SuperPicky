@@ -1,4 +1,4 @@
-import { errorText } from "./errorText";
+import { errorText, renameErrorText } from "./errorText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, ArrowRight, Check, FileText, Replace } from "lucide-react";
@@ -191,7 +191,7 @@ export function BatchRenameDialog({
       onRenamed(report);
       onClose();
     } catch (e) {
-      setApplyError(e === "cullUnfinished" ? t("batchRename.cullUnfinished") : errorText(e));
+      setApplyError(renameErrorText(e));
       setApplying(false);
     }
   };
@@ -232,7 +232,7 @@ export function BatchRenameDialog({
               type="text"
               value={opts.template}
               onChange={(e) => setOpts((o) => ({ ...o, template: e.target.value }))}
-              placeholder="{date}_{species}_{seq:0001}"
+              placeholder={DEFAULT_RENAME_OPTIONS.template}
               className={clsx(FIELD_CLS, "flex-1 min-w-60 font-mono")}
             />
             <button

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildResources } from "./i18n/resources";
 import { ERROR_KEYS, errorKey } from "./errorText";
 
-const { en, "zh-CN": zhCN, "zh-TW": zhTW } = buildResources("superpicky");
+const { en, "zh-CN": zhCN, "zh-TW": zhTW } = buildResources();
 
 describe("errorKey", () => {
   it.each([

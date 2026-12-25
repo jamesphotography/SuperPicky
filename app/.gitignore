@@ -1,6 +1,7 @@
 /target
 node_modules/
 dist/
+dist-viewer/
 .DS_Store
 
 # RAW sample files (downloaded from raw.pixls.us, CC0) — large, not committed

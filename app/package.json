@@ -7,9 +7,11 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:viewer": "tsc && vite build --mode viewer",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:viewer": "vitest run --mode viewer"
   },
   "dependencies": {
     "@fontsource/poppins": "^5.3.1",

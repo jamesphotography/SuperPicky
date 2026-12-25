@@ -16,6 +16,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useCullingHelp } from "@culling";
+import { WEBSITE_URL } from "./edition";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { videoCopyKeys } from "./advancedFeatures";
 import { IS_MAC } from "./platform";
@@ -26,8 +27,9 @@ export type HelpTab = "quickstart" | "features" | "shortcuts";
 export interface HelpDialogProps {
   initialTab?: HelpTab;
   onClose: () => void;
-  onOpenOnboarding: () => void;
-  onCheckUpdates: () => void;
+  /** 没有的功能不传，对应按钮就不显示 / Left out when the edition lacks it; its button is then hidden. */
+  onOpenOnboarding?: () => void;
+  onCheckUpdates?: () => void;
   onSwitchToBrowse: () => void;
   onSwitchToCull: () => void;
   onOpenBirdId?: () => void;
@@ -50,8 +52,6 @@ export interface HelpShortcut {
   keys: string[];
   label: string;
 }
-
-const WEBSITE_URL = "https://superpicky.app";
 
 /**
  * 使用指南与快捷键弹窗（3 个标签页）：
@@ -220,7 +220,7 @@ export function HelpDialog({
         <div className="min-h-0 flex-1 overflow-y-auto pr-1">
           {tab === "quickstart" && (
             <div className="flex flex-col gap-4">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className={clsx("grid grid-cols-1 gap-3", culling.track !== null && "sm:grid-cols-2")}>
                 {/* Track A: Fast Photo Browser */}
                 <div className="flex flex-col gap-3 rounded-lg border border-accent/35 bg-accent/5 p-4">
                   <div className="flex items-center gap-2">
@@ -249,7 +249,7 @@ export function HelpDialog({
                 <ul className="m-0 flex list-disc flex-col gap-1 pl-4">
                   <li>{t("help.proTip1")}</li>
                   <li>{t("help.proTip2")}</li>
-                  <li>{t("help.proTip3")}</li>
+                  {onCheckUpdates && <li>{t("help.proTip3")}</li>}
                 </ul>
               </div>
             </div>
@@ -322,36 +322,42 @@ export function HelpDialog({
         {/* Footer quick links */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-color pt-3">
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={Sparkles}
-              onClick={() => {
-                onClose();
-                onOpenOnboarding();
-              }}
-            >
-              {t("help.reopenOnboarding")}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={RefreshCw}
-              onClick={() => {
-                onClose();
-                onCheckUpdates();
-              }}
-            >
-              {t("update.checkBtn")}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={ExternalLink}
-              onClick={() => void openExternalUrl(WEBSITE_URL)}
-            >
-              {t("help.website")}
-            </Button>
+            {onOpenOnboarding && (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={Sparkles}
+                onClick={() => {
+                  onClose();
+                  onOpenOnboarding();
+                }}
+              >
+                {t("help.reopenOnboarding")}
+              </Button>
+            )}
+            {onCheckUpdates && (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={RefreshCw}
+                onClick={() => {
+                  onClose();
+                  onCheckUpdates();
+                }}
+              >
+                {t("update.checkBtn")}
+              </Button>
+            )}
+            {WEBSITE_URL !== null && (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={ExternalLink}
+                onClick={() => void openExternalUrl(WEBSITE_URL as string)}
+              >
+                {t("help.website")}
+              </Button>
+            )}
           </div>
           <Button
             size="sm"

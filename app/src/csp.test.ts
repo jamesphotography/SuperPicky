@@ -21,9 +21,9 @@ const directives = new Map(
 describe("content security policy", () => {
   it("allows images from every custom protocol the shell registers", () => {
     const schemes = [
-      ...read("../src-tauri/src/lib.rs").matchAll(/uri_scheme_protocol\(\s*"([a-z]+)"/g),
+      ...["lib", "culling"].map((f) => read(`../src-tauri/src/${f}.rs`)).join("\n").matchAll(/uri_scheme_protocol\(\s*"([a-z]+)"/g),
     ].map((m) => m[1]);
-    expect(schemes).toContain("thumb");
+    expect(schemes).toEqual(expect.arrayContaining(["thumb", "preview", "ingestthumb", "birdthumb", "pano"]));
     // Windows serves custom protocols as http://<scheme>.localhost.
     const missing = schemes
       .flatMap((s) => [`${s}:`, `http://${s}.localhost`])
