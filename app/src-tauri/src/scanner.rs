@@ -353,6 +353,59 @@ pub fn list_paths(raw_paths: &[String]) -> (Listing, usize) {
     (Listing { entries, paths, xmp }, missing)
 }
 
+/// 照片已不在原处 / The photo is no longer there.
+pub const ERR_FILE_MISSING: &str = "fileMissing";
+/// 不是能显示的格式 / Not a format this app can show.
+pub const ERR_FILE_UNSUPPORTED: &str = "fileUnsupported";
+
+/// 只列一张照片所在的那一项，不读整个文件夹：几千张的网络文件夹也能马上显示双击的照片。
+/// 有同名 RAW 时以 RAW 为准，和 [`list`] 的配对规则一致。
+///
+/// Lists just the item one photo belongs to, without reading its folder, so a double-clicked
+/// photo shows at once even in a huge network folder. Pairs files by the same rules as
+/// [`list`]: with a RAW of the same name, the RAW is the primary file.
+///
+/// Errors: [`ERR_FILE_MISSING`], [`ERR_FILE_UNSUPPORTED`].
+pub fn list_one(path: &Path) -> Result<Listing, &'static str> {
+    let meta = std::fs::metadata(path).map_err(|_| ERR_FILE_MISSING)?;
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if !meta.is_file() || !(is_image_ext(&ext) || is_video_ext(&ext)) {
+        return Err(ERR_FILE_UNSUPPORTED);
+    }
+    let mut files = vec![(ext.clone(), real_name(path))];
+    if is_image_ext(&ext) && !is_finished_path(path) {
+        for cand in EXTENSIONS.iter().filter(|e| !FINISHED.contains(e)) {
+            for spelling in [cand.to_string(), cand.to_ascii_uppercase()] {
+                let other = path.with_extension(spelling);
+                if other.is_file() {
+                    let found = (cand.to_string(), real_name(&other));
+                    // Both spellings find the same file on most Mac and Windows drives.
+                    if !files.contains(&found) {
+                        files.push(found);
+                    }
+                }
+            }
+        }
+        files.sort_by(|a, b| rank(&a.0).cmp(&rank(&b.0)).then_with(|| a.cmp(b)));
+    }
+    let primary = path.with_file_name(&files[0].1);
+    let (mut listing, _) = list_paths(&[primary.to_string_lossy().into_owned()]);
+    let entry = listing.entries.first_mut().ok_or(ERR_FILE_UNSUPPORTED)?;
+    entry.rel = files[0].1.clone();
+    entry.sidecars = files.into_iter().skip(1).map(|(ext, _)| ext).collect();
+    Ok(listing)
+}
+
+/// 磁盘上真正的文件名（大小写以磁盘为准）/ The file's name as spelled on disk.
+fn real_name(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    std::fs::canonicalize(path)
+        .ok()
+        .and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()))
+        .filter(|real| real.eq_ignore_ascii_case(&name))
+        .unwrap_or(name)
+}
+
 /// `dir/name.ext` → `dir/name` (the directory stays part of the key).
 fn stem(rel: &str) -> &str {
     match rel.rfind('.') {
@@ -433,6 +486,43 @@ mod tests {
                 ("sub/A.NEF", vec![], false),
             ]
         );
+    }
+
+    /// 双击一张：立刻列出它所在的那一项，结果要和列整个文件夹时一致。
+    /// One double-clicked file lists as the same item the whole folder would show.
+    #[test]
+    fn one_file_lists_like_its_folder() {
+        let dir = std::env::temp_dir().join(format!("bv-scan-one-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("folder.nef")).unwrap();
+        for f in ["A.NEF", "A.JPG", "A.xmp", "A.NEF.dop", "A.tif", "C.orf", "C.ori", "D.CR3", "D.HIF", "鸟 # 1%.nef", "E.jpg", "notes.txt", "noext"] {
+            fs::write(dir.join(f), b"x").unwrap();
+        }
+        let all = list(&dir, false, false).unwrap();
+        let one = |n: &str| list_one(&dir.join(n));
+        for (clicked, shown) in [
+            ("A.NEF", "A.NEF"),
+            ("A.JPG", "A.NEF"),
+            ("A.tif", "A.tif"),
+            ("C.orf", "C.orf"),
+            ("C.ori", "C.orf"),
+            ("D.HIF", "D.CR3"),
+            ("D.CR3", "D.CR3"),
+            ("鸟 # 1%.nef", "鸟 # 1%.nef"),
+            ("E.jpg", "E.jpg"),
+        ] {
+            let got = one(clicked).unwrap();
+            assert_eq!(got.entries.len(), 1, "{clicked}");
+            let i = all.entries.iter().position(|e| e.rel == shown).unwrap();
+            assert_eq!(format!("{:?}", got.entries[0]), format!("{:?}", all.entries[i]), "{clicked}");
+            assert_eq!((&got.paths[0], &got.xmp[0]), (&all.paths[i], &all.xmp[i]), "{clicked}");
+        }
+        assert_eq!(one("gone.NEF").err(), Some(ERR_FILE_MISSING));
+        assert_eq!(one("gone.txt").err(), Some(ERR_FILE_MISSING));
+        for bad in ["notes.txt", "noext", "folder.nef"] {
+            assert_eq!(one(bad).err(), Some(ERR_FILE_UNSUPPORTED), "{bad}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -125,6 +125,38 @@ async fn open_folder(
     Ok(Opened { generation, root: path, kind, entries: listing.entries, list_ms: t.elapsed().as_secs_f64() * 1000.0 })
 }
 
+/// 双击的照片先单独打开、立刻显示；文件夹随后由 `open_folder` 列出，监控也由它启动。
+/// 错误码见 [`scanner::list_one`]。
+///
+/// Opens one double-clicked photo by itself so it shows at once; `open_folder` lists (and
+/// starts watching) its folder afterwards. Error codes: see [`scanner::list_one`].
+#[tauri::command]
+async fn open_photo(
+    path: String,
+    disk_cache: bool,
+    thumbs: State<'_, Arc<Thumbs>>,
+    store: State<'_, Arc<marks::Store>>,
+    watch: State<'_, Arc<watch::FolderWatch>>,
+) -> Result<Opened, String> {
+    let t = Instant::now();
+    let file = PathBuf::from(path);
+    let root = file.parent().unwrap_or(&file).to_path_buf();
+    let listing = tauri::async_runtime::spawn_blocking(move || scanner::list_one(&file))
+        .await
+        .map_err(|e| e.to_string())??;
+    let stamps = listing.entries.iter().map(|e| (e.size, e.mtime)).collect();
+    let generation = thumbs.set_folder(listing.paths.clone(), stamps, disk_cache);
+    store.set_folder(generation, listing.paths, listing.xmp);
+    watch.stop(generation);
+    Ok(Opened {
+        generation,
+        kind: folders::standard_kind(&root),
+        root: root.to_string_lossy().into_owned(),
+        entries: listing.entries,
+        list_ms: t.elapsed().as_secs_f64() * 1000.0,
+    })
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct OpenedCollection {
@@ -572,12 +604,21 @@ fn initial_folder() -> Option<Initial> {
     Some(Initial { path, recursive, bench, loupe, compare, pano, ui_size, theme, panels })
 }
 
-/// Folder another program (SuperPicky) or the system asked to open before the front
-/// end was ready; marks the front end ready, so later requests arrive as
-/// `open-folder-request` events. The front end must listen before calling this.
+/// Folder or photos another program or the system asked to open before the front end was
+/// ready; marks the front end ready, so later requests arrive as `open-folder-request` and
+/// `open-files-added` events. The front end must listen to both before calling this.
 #[tauri::command]
 fn launch_request(state: tauri::State<'_, Arc<launch_open::LaunchState>>) -> Option<launch_open::OpenRequest> {
-    state.take_for_startup()
+    let req = state.take_for_startup();
+    log_open("start-up", &req);
+    req
+}
+
+/// `BV_BENCH=1` 时把收到的打开请求写到终端 / With `BV_BENCH=1`, prints open requests to the terminal.
+fn log_open(when: &str, request: &impl std::fmt::Debug) {
+    if std::env::var_os("BV_BENCH").is_some_and(|v| v == "1") {
+        eprintln!("[bv] open request ({when}): {request:?}");
+    }
 }
 
 /// Brings the main window forward (another launch of Birdsville, or a folder request).
@@ -590,15 +631,20 @@ fn focus_main_window(app: &tauri::AppHandle) {
     }
 }
 
-/// Records a folder request: sent to the front end now if it is ready (and the window
-/// brought forward), otherwise kept until the front end asks at start-up.
-fn handle_open_request(app: &tauri::AppHandle, launch: &launch_open::LaunchState, dir: &std::path::Path) {
+/// Records a request: sent to the front end now if it is ready (and the window brought
+/// forward), otherwise kept until the front end asks at start-up.
+fn handle_open_request(app: &tauri::AppHandle, launch: &launch_open::LaunchState, req: launch_open::OpenRequest) {
+    use launch_open::{EVENT, FILES_ADDED_EVENT, Outgoing};
     use tauri::Emitter;
-    if let Some(req) = launch.offer(launch_open::OpenRequest::for_dir(dir)) {
-        focus_main_window(app);
-        if let Err(e) = app.emit(launch_open::EVENT, req) {
-            eprintln!("open-folder-request: {e}");
-        }
+    let Some(out) = launch.offer(req, Instant::now()) else { return };
+    log_open("running", &out);
+    focus_main_window(app);
+    let (event, sent) = match out {
+        Outgoing::Open(req) => (EVENT, app.emit(EVENT, req)),
+        Outgoing::Added(added) => (FILES_ADDED_EVENT, app.emit(FILES_ADDED_EVENT, added)),
+    };
+    if let Err(e) = sent {
+        eprintln!("{event}: {e}");
     }
 }
 
@@ -1694,8 +1740,9 @@ pub fn run() {
         // Must be the first plugin: a second launch (e.g. SuperPicky opening a folder while
         // Birdsville is running) hands its arguments to this instance and exits.
         .plugin(tauri_plugin_single_instance::init(move |app, args, cwd| {
-            match launch_open::folder_from_args(args.into_iter().map(std::ffi::OsString::from), std::path::Path::new(&cwd)) {
-                Some(dir) => handle_open_request(app, &launch_instance, &dir),
+            let paths = launch_open::paths_from_args(args.into_iter().map(std::ffi::OsString::from));
+            match launch_open::requests_from_paths(&paths, std::path::Path::new(&cwd)) {
+                Some(req) => handle_open_request(app, &launch_instance, req),
                 None => focus_main_window(app),
             }
         }))
@@ -2089,6 +2136,7 @@ pub fn run() {
             ingest_thumbs_protocol.handle(request, responder);
         })
         .invoke_handler(tauri::generate_handler![
+            open_photo,
             open_folder,
             second_screen::set_second_screen,
             open_collection,
@@ -2351,12 +2399,13 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(move |_app, event| {
-            // macOS: `open -a Birdsville DIR` or a folder dropped on the Dock icon.
+            // macOS: a double-clicked photo, `open -a`, or a drop on the Dock icon.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = &event
-                && let Some(dir) = urls.iter().find_map(launch_open::folder_from_url)
+                && let Some(req) =
+                    launch_open::requests_from_paths(&launch_open::paths_from_urls(urls), std::path::Path::new("/"))
             {
-                handle_open_request(_app, &launch_events, &dir);
+                handle_open_request(_app, &launch_events, req);
             }
             if matches!(event, tauri::RunEvent::Exit) {
                 thumbs_exit.flush_disk();

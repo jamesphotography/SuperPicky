@@ -94,6 +94,12 @@ export interface FolderChange {
 export const openFolder = (path: string, recursive: boolean, showHidden: boolean, diskCache: boolean) =>
   invoke<Opened>("open_folder", { path, recursive, showHidden, diskCache });
 
+/**
+ * Opens one photo by itself, without reading its folder; `root` is that folder.
+ * Rejects with "fileMissing" or "fileUnsupported".
+ */
+export const openPhoto = (path: string, diskCache: boolean) => invoke<Opened>("open_photo", { path, diskCache });
+
 export interface OpenedCollection {
   opened: Opened;
   missing: number;
@@ -139,7 +145,18 @@ export interface OpenRequest {
   path: string;
   /** The folder holds SuperPicky results (photos sorted into subfolders). */
   superpicky: boolean;
+  /** Photos to show, first one first (full paths inside `path`); empty = just open the folder. */
+  files: string[];
 }
+
+/** Later photos of the batch in the last {@link OpenRequest}, to add to the selection. */
+export interface FilesAdded {
+  path: string;
+  files: string[];
+}
+
+/** Event carrying {@link FilesAdded}. */
+export const OPEN_FILES_ADDED = "open-files-added";
 
 /** Event carrying an {@link OpenRequest} while the app is running. */
 export const OPEN_FOLDER_REQUEST = "open-folder-request";

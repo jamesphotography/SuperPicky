@@ -1,30 +1,36 @@
-//! Folders that another program (SuperPicky) or the system asks Birdsville to open.
+//! 系统或别的程序（SuperPicky 4.x、Lightroom、访达、资源管理器）要求打开的文件夹和照片。
+//! Folders and photos that the system or another program asks this app to open.
 //!
-//! Two ways a folder arrives:
-//! - **Launch arguments**: `birdsville /photos/2026-12-03` (Windows, Linux, or the macOS
-//!   binary started directly / via `open -a Birdsville --args DIR`).
-//! - **macOS "open" event** (`RunEvent::Opened`): `open -a Birdsville DIR`, or a folder
-//!   dropped on the Dock icon. If Birdsville is already running, macOS sends the event to
-//!   that instance instead of starting a second one.
-//! - **Second launch** (single-instance plugin, all platforms): starting the binary again
-//!   while Birdsville runs (Windows: SuperPicky runs `Birdsville.exe DIR`) hands that
-//!   launch's arguments and working folder to the running instance, then the new process
-//!   exits. A launch without a folder only brings the window forward.
+//! Three ways a request arrives:
+//! - **Launch arguments**: `superpicky /photos/2026-12-03` or `superpicky A.NEF B.NEF`.
+//! - **macOS "open" event** (`RunEvent::Opened`): a double-click, `open -a`, or a drop on the
+//!   Dock icon. One event carries every file.
+//! - **Second launch** (single-instance plugin, all platforms): starting the program again
+//!   hands that launch's arguments and working folder to the running instance, then the new
+//!   process exits. Windows starts the program once per file, so several selected photos
+//!   arrive as several requests; [`LaunchState::offer`] joins them into one batch.
+//!   A launch without a path only brings the window forward.
 //!
 //! The front end may not be listening yet when a request arrives (the open event comes
 //! before the web view has loaded). [`LaunchState`] keeps the request until the front end
 //! asks for it at start-up ([`LaunchState::take_for_startup`]); after that every request
-//! is sent at once as the [`EVENT`] event. One mutex covers both, so no request is lost
-//! or delivered twice.
+//! is sent at once as an event. One mutex covers both, so no request is lost or delivered
+//! twice.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-/// Event name the front end listens to for folders requested while it is running.
+/// Event for a folder or photos to open while the app is running; carries an [`OpenRequest`].
 pub const EVENT: &str = "open-folder-request";
+/// Event for more photos of the batch opened just before; carries a [`FilesAdded`].
+pub const FILES_ADDED_EVENT: &str = "open-files-added";
+
+/// 相隔不超过这么久的同文件夹照片算同一次双击 / Photos this close together, in one folder, are one double-click.
+const BATCH_GAP: Duration = Duration::from_millis(500);
 
 /// A folder to open, as sent to the front end.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -34,30 +40,44 @@ pub struct OpenRequest {
     /// into star/species subfolders, so the front end then includes subfolders unless
     /// the user saved another choice for this folder. The viewer edition never checks.
     pub superpicky: bool,
+    /// 要直接显示的照片（完整路径，都在 `path` 里），第一张先显示；空 = 只打开文件夹。
+    /// Photos to show (full paths, all inside `path`), the first one first; empty = just the
+    /// folder. A photo may no longer exist: the front end then says so.
+    pub files: Vec<String>,
+}
+
+/// 同一批里后到的照片，只追加选中 / Later photos of the same batch, to be added to the selection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FilesAdded {
+    pub path: String,
+    pub files: Vec<String>,
+}
+
+/// What to send to the front end now.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outgoing {
+    Open(OpenRequest),
+    Added(FilesAdded),
 }
 
 impl OpenRequest {
-    /// Builds a request for `dir`, which must be an existing directory.
-    pub fn for_dir(dir: &Path) -> Self {
+    /// Builds a request for the folder `dir`.
+    fn for_dir(dir: &Path) -> Self {
         Self {
             path: dir.to_string_lossy().into_owned(),
             superpicky: cfg!(feature = "culling") && crate::cull_folder::find_db(dir).is_some(),
+            files: Vec::new(),
         }
     }
 }
 
-/// Turns a path given by the system or the command line into the folder to open:
-/// a directory as is, a file as its parent directory. Relative paths are resolved
-/// against `cwd`. Returns `None` for anything that does not exist.
-pub fn folder_for(path: &Path, cwd: &Path) -> Option<PathBuf> {
-    let abs = if path.is_absolute() { path.to_path_buf() } else { cwd.join(path) };
-    let meta = std::fs::metadata(&abs).ok()?;
-    let dir = if meta.is_dir() { abs } else { abs.parent()?.to_path_buf() };
-    // Canonical form: no `..`, symlinks resolved, same string the folder tree uses.
-    let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+/// Canonical form: no `..`, symlinks resolved, same string the folder tree uses.
+/// A folder that does not exist is returned unchanged.
+fn canonical_dir(dir: &Path) -> PathBuf {
+    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     #[cfg(windows)]
     let dir = strip_verbatim(dir);
-    Some(dir)
+    dir
 }
 
 /// `canonicalize` on Windows returns `\\?\C:\...`; the rest of the app uses `C:\...`.
@@ -73,26 +93,58 @@ fn strip_verbatim(p: PathBuf) -> PathBuf {
     }
 }
 
-/// First launch argument (after the program name) that names an existing file or
-/// folder. Flags (`-x`, `--x`) and the old macOS `-psn_…` process argument are skipped.
-pub fn folder_from_args<I>(args: I, cwd: &Path) -> Option<PathBuf>
+/// 把系统给的路径变成一个请求：有文件夹就打开第一个文件夹；否则保留与第一张同文件夹的照片，
+/// 顺序不变、不重复。相对路径按 `cwd` 解析。不存在的照片（有扩展名）照样保留，由前端提示；
+/// 不存在的文件夹跳过。
+///
+/// Turns paths from the system or the command line into one request: the first folder if
+/// there is one, otherwise the photos in the same folder as the first photo, in order and
+/// without repeats. Relative paths are resolved against `cwd`. A missing photo (a path with
+/// an extension) is kept so the front end can say so; a missing folder is skipped.
+pub fn requests_from_paths(paths: &[PathBuf], cwd: &Path) -> Option<OpenRequest> {
+    let mut chosen: Option<(PathBuf, Vec<String>)> = None;
+    for path in paths {
+        let abs = cwd.join(path); // an absolute `path` replaces `cwd`
+        let meta = std::fs::metadata(&abs).ok();
+        if meta.as_ref().is_some_and(|m| m.is_dir()) {
+            return Some(OpenRequest::for_dir(&canonical_dir(&abs)));
+        }
+        if meta.is_none() && abs.extension().is_none() {
+            continue;
+        }
+        let (Some(dir), Some(name)) = (abs.parent(), abs.file_name()) else { continue };
+        let dir = canonical_dir(dir);
+        let file = dir.join(name).to_string_lossy().into_owned();
+        match &mut chosen {
+            None => chosen = Some((dir, vec![file])),
+            Some((first, files)) if *first == dir && !files.contains(&file) => files.push(file),
+            Some(_) => {}
+        }
+    }
+    let (dir, files) = chosen?;
+    Some(OpenRequest { files, ..OpenRequest::for_dir(&dir) })
+}
+
+/// Paths among launch arguments: everything after the program name except flags (`-x`,
+/// `--x`) and the old macOS `-psn_…` process argument.
+pub fn paths_from_args<I>(args: I) -> Vec<PathBuf>
 where
     I: IntoIterator<Item = OsString>,
 {
-    args.into_iter()
-        .skip(1)
-        .filter(|a| !a.to_string_lossy().starts_with('-'))
-        .find_map(|a| folder_for(Path::new(&a), cwd))
+    args.into_iter().skip(1).filter(|a| !a.to_string_lossy().starts_with('-')).map(PathBuf::from).collect()
 }
 
-/// Folder from a URL in a macOS open event; only `file://` URLs are accepted.
+/// Paths from the URLs of a macOS open event; only `file://` URLs are accepted.
 #[cfg(target_os = "macos")]
-pub fn folder_from_url(url: &tauri::Url) -> Option<PathBuf> {
-    if url.scheme() != "file" {
-        return None;
-    }
-    let path = url.to_file_path().ok()?;
-    folder_for(&path, Path::new("/"))
+pub fn paths_from_urls(urls: &[tauri::Url]) -> Vec<PathBuf> {
+    urls.iter().filter(|u| u.scheme() == "file").filter_map(|u| u.to_file_path().ok()).collect()
+}
+
+/// Photos of the latest double-click, to recognise the ones that follow.
+struct Batch {
+    path: String,
+    files: Vec<String>,
+    last: Instant,
 }
 
 #[derive(Default)]
@@ -101,6 +153,7 @@ struct Inner {
     pending: Option<OpenRequest>,
     /// The front end has asked for its start-up folder; later requests go out as events.
     ready: bool,
+    batch: Option<Batch>,
 }
 
 /// Holds requests until the front end is ready (see the module docs).
@@ -108,14 +161,14 @@ struct Inner {
 pub struct LaunchState(Mutex<Inner>);
 
 impl LaunchState {
-    /// State seeded with the folder from the launch arguments, if any.
+    /// State seeded with the folder or photos from the launch arguments, if any.
     pub fn from_args<I>(args: I, cwd: &Path) -> Self
     where
         I: IntoIterator<Item = OsString>,
     {
         let state = Self::default();
-        if let Some(dir) = folder_from_args(args, cwd) {
-            state.lock().pending = Some(OpenRequest::for_dir(&dir));
+        if let Some(req) = requests_from_paths(&paths_from_args(args), cwd) {
+            state.offer(req, Instant::now());
         }
         state
     }
@@ -125,16 +178,38 @@ impl LaunchState {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Records a request. Returns it if the front end is ready and it should be
-    /// sent as an event now; returns `None` if it was kept for start-up.
-    pub fn offer(&self, req: OpenRequest) -> Option<OpenRequest> {
-        let mut inner = self.lock();
-        if inner.ready {
-            Some(req)
-        } else {
-            inner.pending = Some(req);
-            None
+    /// 记下 `now` 时收到的请求，返回现在要发给前端的内容；前端没准备好时先存着，返回 `None`。
+    /// 第一张立刻发出，不等后面的；同一文件夹紧接着到的只补发新的几张。启动期间不看间隔，
+    /// 因为启动慢时同一批的后几张会晚到。
+    ///
+    /// Records a request received at `now`. Returns what to send to the front end now, or
+    /// `None` when it is kept for start-up or holds nothing new. The first photo goes out at
+    /// once; those that follow closely from the same folder go out as additions. While the
+    /// app is starting the gap is ignored, since the rest of a batch can then arrive late.
+    pub fn offer(&self, req: OpenRequest, now: Instant) -> Option<Outgoing> {
+        let mut guard = self.lock();
+        let inner = &mut *guard;
+        if !req.files.is_empty()
+            && let Some(batch) = &mut inner.batch
+            && batch.path == req.path
+            && (!inner.ready || now.saturating_duration_since(batch.last) <= BATCH_GAP)
+        {
+            batch.last = now;
+            let fresh: Vec<String> = req.files.into_iter().filter(|f| !batch.files.contains(f)).collect();
+            batch.files.extend_from_slice(&fresh);
+            if let Some(pending) = &mut inner.pending {
+                pending.files.extend(fresh);
+                return None;
+            }
+            return (!fresh.is_empty()).then_some(Outgoing::Added(FilesAdded { path: req.path, files: fresh }));
         }
+        inner.batch =
+            (!req.files.is_empty()).then(|| Batch { path: req.path.clone(), files: req.files.clone(), last: now });
+        if inner.ready {
+            return Some(Outgoing::Open(req));
+        }
+        inner.pending = Some(req);
+        None
     }
 
     /// Called once by the front end at start-up: marks it ready and hands over the
@@ -171,43 +246,137 @@ mod tests {
         list.iter().map(OsString::from).collect()
     }
 
+    /// 在 `d` 里建几个空文件，返回完整路径 / Creates empty files in `d`; returns their full paths.
+    fn touch(d: &Path, names: &[&str]) -> Vec<PathBuf> {
+        names
+            .iter()
+            .map(|n| {
+                std::fs::write(d.join(n), b"x").unwrap();
+                d.join(n)
+            })
+            .collect()
+    }
+
+    fn strings(paths: &[PathBuf]) -> Vec<String> {
+        paths.iter().map(|p| p.to_string_lossy().into_owned()).collect()
+    }
+
+    /// 测试用请求，不碰磁盘 / A request made up for the tests; nothing on disk.
+    fn req(path: &str, files: &[&str]) -> OpenRequest {
+        OpenRequest { path: path.into(), superpicky: false, files: files.iter().map(|f| f.to_string()).collect() }
+    }
+
+    fn added(path: &str, files: &[&str]) -> Option<Outgoing> {
+        Some(Outgoing::Added(FilesAdded { path: path.into(), files: files.iter().map(|f| f.to_string()).collect() }))
+    }
+
+    fn from_args(list: &[&str], cwd: &Path) -> Option<OpenRequest> {
+        requests_from_paths(&paths_from_args(args(list)), cwd)
+    }
+
     #[test]
     fn directory_argument_is_opened() {
         let d = tmp();
-        let got = folder_from_args(args(&["birdsville", d.to_str().unwrap()]), Path::new("/"));
-        assert_eq!(got, Some(d.clone()));
+        let got = from_args(&["birdsville", d.to_str().unwrap()], Path::new("/")).unwrap();
+        assert_eq!(got.path, d.to_string_lossy());
+        assert!(got.files.is_empty(), "a folder request names no photo");
         std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
-    fn file_argument_opens_its_folder() {
-        let d = tmp();
-        let f = d.join("a.NEF");
-        std::fs::write(&f, b"x").unwrap();
-        assert_eq!(folder_from_args(args(&["bv", f.to_str().unwrap()]), Path::new("/")), Some(d.clone()));
-        std::fs::remove_dir_all(d).unwrap();
-    }
-
-    #[test]
-    fn relative_argument_uses_cwd() {
+    fn a_folder_wins_over_photos() {
         let d = tmp();
         std::fs::create_dir(d.join("sub")).unwrap();
-        assert_eq!(folder_from_args(args(&["bv", "sub"]), &d), Some(d.join("sub")));
+        let mut paths = touch(&d, &["A.NEF"]);
+        paths.push(d.join("sub"));
+        let got = requests_from_paths(&paths, Path::new("/")).unwrap();
+        assert_eq!((got.path, got.files.len()), (d.join("sub").to_string_lossy().into_owned(), 0));
         std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
-    fn flags_missing_paths_and_program_name_are_skipped() {
+    fn one_photo_and_several_in_the_same_folder() {
         let d = tmp();
-        let got = folder_from_args(
-            args(&[d.to_str().unwrap(), "-psn_0_12345", "--flag", "/no/such/dir", d.to_str().unwrap()]),
-            Path::new("/"),
-        );
-        // The first item is the program name even if it is a folder.
-        assert_eq!(got, Some(d.clone()));
-        assert_eq!(folder_from_args(args(&["bv", "/no/such/dir"]), Path::new("/")), None);
-        assert_eq!(folder_from_args(args(&["bv"]), Path::new("/")), None);
+        let files = touch(&d, &["C 3.NEF", "鸟 1.NEF", "B.JPG"]);
+        let one = requests_from_paths(&files[..1], Path::new("/")).unwrap();
+        assert_eq!((one.path.as_str(), one.files), (&*d.to_string_lossy(), strings(&files[..1])));
+        let three = requests_from_paths(&files, Path::new("/")).unwrap();
+        assert_eq!(three.files, strings(&files), "in the order given");
+        // 同一张给两次只算一张 / The same photo twice counts once.
+        let twice = requests_from_paths(&[files[0].clone(), files[0].clone()], Path::new("/")).unwrap();
+        assert_eq!(twice.files.len(), 1);
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn photos_elsewhere_are_left_out() {
+        let d = tmp();
+        std::fs::create_dir(d.join("other")).unwrap();
+        let files = touch(&d, &["A.NEF", "other/X.NEF", "B.NEF"]);
+        let got = requests_from_paths(&files, Path::new("/")).unwrap();
+        assert_eq!(got.path, d.to_string_lossy());
+        assert_eq!(got.files, strings(&[files[0].clone(), files[2].clone()]));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn relative_photo_uses_cwd() {
+        let d = tmp();
+        std::fs::create_dir(d.join("sub")).unwrap();
+        let files = touch(&d, &["sub/A.NEF"]);
+        let got = from_args(&["bv", "sub/../sub/A.NEF"], &d).unwrap();
+        assert_eq!((got.path, got.files), (d.join("sub").to_string_lossy().into_owned(), strings(&files)));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// 找不到的照片也要送到前端去提示 / A missing photo still reaches the front end, which says so.
+    #[test]
+    fn a_missing_photo_is_reported_not_dropped() {
+        let d = tmp();
+        let gone = d.join("gone.NEF");
+        let got = requests_from_paths(std::slice::from_ref(&gone), Path::new("/")).unwrap();
+        assert_eq!((got.path, got.files), (d.to_string_lossy().into_owned(), strings(&[gone])));
+        // 文件夹也没了 / Its folder is gone too.
+        let lost = d.join("no/such/A.NEF");
+        let got = requests_from_paths(std::slice::from_ref(&lost), Path::new("/")).unwrap();
+        assert_eq!((got.path, got.files), (d.join("no/such").to_string_lossy().into_owned(), strings(&[lost])));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn photos_arriving_one_by_one_make_one_batch() {
+        let s = LaunchState::default();
+        s.take_for_startup();
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        assert_eq!(s.offer(req("/p", &["/p/2"]), t), Some(Outgoing::Open(req("/p", &["/p/2"]))), "the first goes out at once");
+        assert_eq!(s.offer(req("/p", &["/p/1"]), ms(200)), added("/p", &["/p/1"]));
+        assert_eq!(s.offer(req("/p", &["/p/1", "/p/3"]), ms(600)), added("/p", &["/p/3"]), "only what is new");
+        assert_eq!(s.offer(req("/p", &["/p/3"]), ms(700)), None, "nothing new");
+        // 隔久了就是新的一次双击 / After a pause it is a new double-click.
+        assert_eq!(s.offer(req("/p", &["/p/1"]), ms(1300)), Some(Outgoing::Open(req("/p", &["/p/1"]))));
+        // 换了文件夹，后到的为准 / Another folder: the later one counts.
+        assert_eq!(s.offer(req("/q", &["/q/1"]), ms(1400)), Some(Outgoing::Open(req("/q", &["/q/1"]))));
+        // 文件夹请求不并入 / A folder request is never merged.
+        assert_eq!(s.offer(req("/q", &[]), ms(1450)), Some(Outgoing::Open(req("/q", &[]))));
+        assert_eq!(s.offer(req("/q", &["/q/2"]), ms(1500)), Some(Outgoing::Open(req("/q", &["/q/2"]))));
+    }
+
+    #[test]
+    fn photos_arriving_before_the_window_is_ready_are_joined() {
+        let s = LaunchState::default();
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        assert_eq!(s.offer(req("/p", &["/p/1"]), t), None);
+        // 启动慢时后几张可能晚到 / While starting up the rest can arrive late.
+        assert_eq!(s.offer(req("/p", &["/p/2"]), ms(1200)), None);
+        assert_eq!(s.take_for_startup(), Some(req("/p", &["/p/1", "/p/2"])));
+        assert_eq!(s.offer(req("/p", &["/p/3"]), ms(1300)), added("/p", &["/p/3"]));
+
+        let s = LaunchState::default();
+        s.offer(req("/p", &["/p/1"]), t);
+        s.offer(req("/q", &["/q/1"]), ms(10));
+        assert_eq!(s.take_for_startup(), Some(req("/q", &["/q/1"])), "another folder replaces it");
     }
 
     #[cfg(feature = "culling")]
@@ -225,33 +394,51 @@ mod tests {
     }
 
     #[test]
+    fn relative_folder_uses_cwd() {
+        let d = tmp();
+        std::fs::create_dir(d.join("sub")).unwrap();
+        assert_eq!(from_args(&["bv", "sub"], &d).unwrap().path, d.join("sub").to_string_lossy());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn flags_missing_folders_and_program_name_are_skipped() {
+        let d = tmp();
+        let dir = d.to_str().unwrap();
+        // The first item is the program name even if it is a folder.
+        let got = from_args(&[dir, "-psn_0_12345", "--flag", "/no/such/dir", dir], Path::new("/"));
+        assert_eq!(got.map(|r| r.path), Some(dir.to_string()));
+        assert_eq!(from_args(&["bv", "/no/such/dir"], Path::new("/")), None);
+        assert_eq!(from_args(&["bv"], Path::new("/")), None);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
     fn request_before_ready_is_kept_once_then_events_flow() {
         let s = LaunchState::default();
-        let a = OpenRequest { path: "/a".into(), superpicky: false };
-        let b = OpenRequest { path: "/b".into(), superpicky: true };
-        assert_eq!(s.offer(a), None);
-        assert_eq!(s.offer(b.clone()), None, "latest request wins before start-up");
-        assert_eq!(s.take_for_startup(), Some(b));
+        let t = Instant::now();
+        assert_eq!(s.offer(req("/a", &[]), t), None);
+        assert_eq!(s.offer(req("/b", &[]), t), None, "latest request wins before start-up");
+        assert_eq!(s.take_for_startup(), Some(req("/b", &[])));
         assert_eq!(s.take_for_startup(), None, "handed over only once");
-        let c = OpenRequest { path: "/c".into(), superpicky: false };
-        assert_eq!(s.offer(c.clone()), Some(c), "after start-up requests are sent at once");
+        assert_eq!(s.offer(req("/c", &[]), t), Some(Outgoing::Open(req("/c", &[]))), "after start-up requests are sent at once");
     }
 
     #[test]
     fn launch_args_seed_the_startup_request() {
         let d = tmp();
-        let s = LaunchState::from_args(args(&["bv", d.to_str().unwrap()]), Path::new("/"));
-        assert_eq!(s.take_for_startup().map(|r| r.path), Some(d.to_string_lossy().into_owned()));
+        let files = touch(&d, &["A.NEF"]);
+        let s = LaunchState::from_args(args(&["bv", files[0].to_str().unwrap()]), Path::new("/"));
+        let got = s.take_for_startup().unwrap();
+        assert_eq!((got.path, got.files), (d.to_string_lossy().into_owned(), strings(&files)));
         std::fs::remove_dir_all(d).unwrap();
     }
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn only_file_urls_are_accepted() {
-        let d = tmp();
-        let url = tauri::Url::from_file_path(&d).unwrap();
-        assert_eq!(folder_from_url(&url), Some(d.clone()));
-        assert_eq!(folder_from_url(&tauri::Url::parse("https://example.com/x").unwrap()), None);
-        std::fs::remove_dir_all(d).unwrap();
+    fn every_file_url_is_taken_and_decoded() {
+        let urls = ["file:///p/%E9%B8%9F%20%23%201%25.NEF", "https://example.com/x.NEF", "file:///p/B.NEF"]
+            .map(|u| tauri::Url::parse(u).unwrap());
+        assert_eq!(paths_from_urls(&urls), [PathBuf::from("/p/鸟 # 1%.NEF"), PathBuf::from("/p/B.NEF")]);
     }
 }
