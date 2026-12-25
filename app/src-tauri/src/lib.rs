@@ -16,6 +16,7 @@ mod exiftool;
 mod fileops;
 mod filter_index;
 mod focus;
+mod folder_drop;
 mod folders;
 mod ingest;
 mod ingest_meta;
@@ -2058,6 +2059,13 @@ async fn birdid_save_dropped_file(
     .map_err(|e| e.to_string())?
 }
 
+/// Folders of the drop the page just received (macOS; Windows answers with an event,
+/// see `folder_drop`). Not async: AppKit's pasteboard is read on the main thread.
+#[tauri::command]
+fn dropped_folders() -> Vec<String> {
+    folder_drop::last_dropped()
+}
+
 /// Registers an existing image/RAW file for `preview://localhost/adhoc-<token>-<size>` display.
 #[tauri::command]
 fn birdid_preview_token(path: String, previews: State<'_, Arc<Previews>>) -> Result<u64, String> {
@@ -2552,6 +2560,10 @@ pub fn run() {
             app.manage(captures);
             app.manage(drives::Drives::new(app.handle().clone(), thumbs_for_drives));
             camera_device::init();
+            #[cfg(target_os = "windows")]
+            if let Some(win) = app.get_webview_window("main") {
+                folder_drop::attach(&win);
+            }
             {
                 use tauri::path::BaseDirectory;
                 let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("superpicky"));
@@ -3042,6 +3054,7 @@ pub fn run() {
             birdid_screenshot,
             birdid_cleanup_paste,
             birdid_save_dropped_file,
+            dropped_folders,
             birdid_preview_token,
             superpicky_species_search,
             superpicky_species_info,

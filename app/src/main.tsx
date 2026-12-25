@@ -6,6 +6,9 @@ import { isSecondScreen } from "./secondScreen";
 import "./styles.css";
 import "./i18n";
 import "./settings";
+import { blockStrayFileDrops } from "./folderDrop";
+
+blockStrayFileDrops();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>

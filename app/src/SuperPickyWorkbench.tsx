@@ -1,4 +1,5 @@
 import { errorText } from "./errorText";
+import { useFolderDrop } from "./folderDrop";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { open as pickDirDialog } from "@tauri-apps/plugin-dialog";
@@ -372,6 +373,17 @@ export function SuperPickyWorkbench({
     addDirs(dirs);
   };
 
+  const folderDrop = useFolderDrop(
+    running,
+    (dirs) => {
+      if (dirs.length > 0) addDirs(dirs);
+      else setActionError(t("workbench.dropNotFolder"));
+    },
+    (e) => setActionError(errorText(e)),
+  );
+  /** Nothing to cull yet: the console makes room for the big drop box. */
+  const showDropBox = entries.length === 0 && !running;
+
   const handlePathSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (pathInput.trim()) addDirs([pathInput.trim()]);
@@ -574,7 +586,7 @@ export function SuperPickyWorkbench({
         : t("workbench.workerReady");
 
   return (
-    <div className="flex h-full flex-col overflow-hidden px-6 py-4">
+    <div className="flex h-full flex-col overflow-hidden px-6 py-4" {...folderDrop.handlers}>
       <div
         data-tour="workbench-main"
         className="mx-auto flex h-full w-full max-w-3xl min-h-0 flex-col gap-3"
@@ -599,7 +611,10 @@ export function SuperPickyWorkbench({
               disabled={running}
               onChange={(e) => setPathInput(e.target.value)}
               placeholder={t("workbench.dirPlaceholder")}
-              className="h-9 flex-1 rounded-md border border-border-color bg-card-active px-3 text-sm text-text-primary placeholder:text-text-tertiary focus:border-accent focus:outline-none disabled:opacity-50"
+              className={clsx(
+                "h-9 flex-1 rounded-md border bg-card-active px-3 text-sm text-text-primary placeholder:text-text-tertiary focus:border-accent focus:outline-none disabled:opacity-50",
+                folderDrop.over ? "border-accent ring-1 ring-accent" : "border-border-color",
+              )}
             />
             <Button
               variant="secondary"
@@ -847,7 +862,7 @@ export function SuperPickyWorkbench({
           <div className="flex shrink-0 items-center justify-between text-2xs">
             <span className="font-semibold tracking-wider text-text-tertiary">CONSOLE</span>
             <div className="flex items-center gap-3 text-text-tertiary">
-              {lines.length > 0 && (
+              {lines.length > 0 && !showDropBox && (
                 <button
                   type="button"
                   onClick={handleCopyLog}
@@ -883,29 +898,50 @@ export function SuperPickyWorkbench({
               </span>
             </div>
           </div>
-          <div className="min-h-0 flex-1 cursor-text select-text overflow-y-auto rounded-lg border border-border-color bg-bg-primary p-3 font-mono text-xs leading-relaxed text-text-secondary">
-            {lines.length > 0 ? (
-              lines.map((line, idx) => (
-                <div
-                  key={idx}
-                  className={clsx(
-                    line.level === "success" && "text-pick",
-                    line.level === "warning" && "text-warning",
-                    line.level === "error" && "text-danger",
-                  )}
-                >
-                  {line.message}
-                </div>
-              ))
-            ) : (
-              <>
-                <div>{t("workbench.consoleWelcome")}</div>
-                <div className="text-text-tertiary">{t("workbench.formatBanner")}</div>
-                <div className="text-text-tertiary">{t("workbench.consoleReadyTip")}</div>
-              </>
-            )}
-            <div ref={logEndRef} />
-          </div>
+          {showDropBox ? (
+            <button
+              type="button"
+              onClick={() => void handleBrowse()}
+              className={clsx(
+                "flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-hidden rounded-lg border-2 border-dashed p-4 text-center transition-colors",
+                folderDrop.over
+                  ? "border-accent bg-accent/10"
+                  : "border-border-color bg-bg-primary hover:border-accent/60",
+              )}
+            >
+              <FolderPlus
+                size={ICON.hero}
+                strokeWidth={1.5}
+                className={folderDrop.over ? "text-accent" : "text-text-tertiary"}
+              />
+              <span className="text-md font-semibold text-text-primary">{t("workbench.dropTitle")}</span>
+              <span className="text-xs text-text-tertiary">{t("workbench.dropHint")}</span>
+            </button>
+          ) : (
+            <div className="min-h-0 flex-1 cursor-text select-text overflow-y-auto rounded-lg border border-border-color bg-bg-primary p-3 font-mono text-xs leading-relaxed text-text-secondary">
+              {lines.length > 0 ? (
+                lines.map((line, idx) => (
+                  <div
+                    key={idx}
+                    className={clsx(
+                      line.level === "success" && "text-pick",
+                      line.level === "warning" && "text-warning",
+                      line.level === "error" && "text-danger",
+                    )}
+                  >
+                    {line.message}
+                  </div>
+                ))
+              ) : (
+                <>
+                  <div>{t("workbench.consoleWelcome")}</div>
+                  <div className="text-text-tertiary">{t("workbench.formatBanner")}</div>
+                  <div className="text-text-tertiary">{t("workbench.consoleReadyTip")}</div>
+                </>
+              )}
+              <div ref={logEndRef} />
+            </div>
+          )}
         </section>
 
         {/* 4. Pinned Progress bar: blank while idle, but keeps its room so the console does not jump */}

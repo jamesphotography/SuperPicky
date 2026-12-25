@@ -4782,6 +4782,7 @@ dependencies = [
  "lru",
  "notify",
  "objc2",
+ "objc2-app-kit",
  "objc2-av-foundation",
  "objc2-core-foundation",
  "objc2-core-graphics",
@@ -4803,6 +4804,7 @@ dependencies = [
  "trash",
  "turbojpeg",
  "walkdir",
+ "webview2-com",
  "windows",
  "xxhash-rust",
 ]
