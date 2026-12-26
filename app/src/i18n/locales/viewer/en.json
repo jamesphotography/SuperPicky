@@ -61,6 +61,6 @@
     "lightweightHint": "Your settings are kept. On a Mac, quit the app first, then drag the new version into Applications and choose Replace.",
     "downloadUpdatePkg": "Download Update",
     "downloadReady": "The update is downloaded and verified. Click below to open it:",
-    "manualFallbackHint": "If the download keeps failing, click Open Website and download SuperPicky Photo there. Your settings will be kept."
+    "manualFallbackHint": "What was downloaded is kept, and Retry Download continues from there. If it keeps failing, click Open Website and download SuperPicky Photo there. Your settings will be kept."
   }
 }

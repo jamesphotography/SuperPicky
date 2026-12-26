@@ -10,6 +10,7 @@
 - **Fixed**: when sorting photos into folders, DxO PhotoLab `.dop` files were left behind and `.JPG` could be renamed to `.jpg`. The `.dop` files now move with their photos and file names stay as they were
 - **Clearer when stars are not written**: if Star rating or metadata writing is turned off in Settings, the culling page and the log now say that Lightroom and Bridge will not show the stars
 - **Sorting inside a burst**: with burst stacking on, an expanded burst now follows the chosen sort, such as sharpness or aesthetics, instead of always being in shooting order
+- **More reliable in-app updates**: an interrupted update download now continues where it stopped, and a server that stalls or is very slow is replaced by another one
 - **Colour labels in your language**: labels you add by hand now use the app's language, like the ones added by culling, so Lightroom in the same language can show their colours
 - **Fixed**: a successful reset could report photos as "not found"
 
@@ -27,6 +28,7 @@
 - **修复整理文件夹时漏掉 DxO 修图文件**：DxO PhotoLab 的 `.dop` 现在跟着照片一起搬，`.JPG` 也不会再被改成 `.jpg`
 - **星级没有写进照片时会提醒**：设置里关掉了「星级评分」或选了「不写入」时，选片页和日志会说明 Lightroom、Bridge 里看不到星级
 - **连拍组内也能排序**：打开连拍叠堆后，展开的一组现在跟随所选的排序（锐度、美学等），不再固定按拍摄顺序
+- **应用内更新更容易下完**：下载更新包中途断开后会接着下，不用从头来；线路卡住或太慢时会自动换一条
 - **手动打的色标跟随界面语言**：和选片自动打的一致，界面语言相同的 Lightroom 能正确显示颜色
 - **修复重置成功却提示「文件未找到」**
 

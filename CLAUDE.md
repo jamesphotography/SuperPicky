@@ -235,7 +235,7 @@ SuperPicky 5.0 采用「**模型外置到用户数据目录 + 两种安装包（
      "latest": {
        "tag": "v5.0.1",
        "notes": "本次更新说明…",
-       "proxies": ["https://dl.superpicky.app"],
+       "proxies": ["https://dl.superpicky.app", "https://gh-proxy.com"],
        "update_packages": {
          "macos_arm64": {
            "filename": "SuperPicky-5.0.1-update-arm64.pkg",
@@ -250,5 +250,5 @@ SuperPicky 5.0 采用「**模型外置到用户数据目录 + 两种安装包（
    }
    ```
    - `models` 是新版要用的模型及 SHA-256。客户端逐个核对本机模型，全部一致才给轻量包；缺模型、模型换过、或清单缺校验值时，引导用户去官网下载完整包。**这一段不能省**，省了就没人能用轻量包。
-   - 客户端「检查更新」自动按「GitHub 直连 → `proxies` / `https://dl.superpicky.app` Cloudflare 反代」顺序下载并校验 SHA-256；全部失败时自动引导用户前往官网手动下载轻量更新包。
+   - 客户端「检查更新」自动按「GitHub 直连 → `proxies` 依次（`https://dl.superpicky.app` Cloudflare 反代总在其中）」顺序下载并校验 SHA-256；断开、卡住或太慢会换下一条并接着已下载的部分继续（5.0.3 起）；全部失败时自动引导用户前往官网手动下载轻量更新包。
    - Cloudflare 下载反代脚本位于 `infra/cf-dl-proxy/worker.js`（仅白名单转发 `jamesphotography/SuperPicky` Release 下载）。

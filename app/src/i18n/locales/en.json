@@ -429,7 +429,7 @@
     "downloadReady": "Update package downloaded and verified. Click below to open the installer:",
     "openInstaller": "Open Installer",
     "downloadFailed": "Online download failed: {{detail}}",
-    "manualFallbackHint": "If direct download and proxy both fail, click Open Website to manually download the model-free lightweight update package. Your local models and settings will be kept.",
+    "manualFallbackHint": "What was downloaded is kept, and Retry Download continues from there. If it keeps failing, click Open Website and get the update package from the download section. Your models and settings are kept.",
     "openSite": "Open Website",
     "recheck": "Check Again",
     "failed": "Update check failed: {{detail}}"

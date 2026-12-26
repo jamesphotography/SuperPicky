@@ -244,7 +244,7 @@ CUDA 包超出 GitHub 2 GiB 上限；该误判已澄清（见第 3 节），网�
 node scripts/build-dl-map.mjs
 node scripts/build-dl-map.mjs --apply
 
-#    首页 site/index.html 的 SHA-256 列表也换成新版（抄 Release 的 SHA256SUMS.txt）
+#    首页 site/index.html 的 SHA-256 列表和「已经装了 5.0」一行的更新包链接也换成新版（抄 Release 的 SHA256SUMS.txt）
 #    备用线路 dl.superpicky.app 的 -cfproxy 条目由脚本按大陆加速条目自动生成
 
 # 3. 跑测试（此时 tests/dl-map.test.mjs 的版本号绊线会红，这是对的）

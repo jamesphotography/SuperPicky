@@ -419,7 +419,7 @@
     "downloadReady": "轻量更新包已下载并校验通过，点击打开即可覆盖安装：",
     "openInstaller": "打开安装包",
     "downloadFailed": "在线下载失败：{{detail}}",
-    "manualFallbackHint": "如果当前网络无法直连或代理超时，请点击「打开官网」手动下载不含模型的轻量更新包覆盖安装，原有模型与设置均会保留。",
+    "manualFallbackHint": "已下载的部分会保留，点「重试下载」会接着下。如果一直失败，请点「打开官网」，在下载区手动下载更新包覆盖安装，原有模型和设置都会保留。",
     "openSite": "打开官网",
     "recheck": "重新检查",
     "failed": "检查更新失败：{{detail}}"

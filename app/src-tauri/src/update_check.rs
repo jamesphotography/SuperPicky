@@ -4,9 +4,7 @@
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
-#[cfg(feature = "culling")]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -19,7 +17,21 @@ const GITHUB_RELEASE_PREFIX: &str =
     "https://github.com/jamesphotography/SuperPicky/releases/download/";
 const HTTP_TIMEOUT_SECS: u64 = 8;
 const DOWNLOAD_CONNECT_TIMEOUT_SECS: u64 = 12;
-const DOWNLOAD_READ_TIMEOUT_SECS: u64 = 30;
+
+/// 下载时怎样算卡住、怎样算太慢。
+/// When a download counts as stalled, and when as too slow.
+#[derive(Clone, Copy)]
+struct Pace {
+    /// 这么久没有收到任何数据就换线路 / No data for this long: move to the next source.
+    stall: Duration,
+    /// 每隔 `window` 检查一次，期间不足 `min_bytes` 就算太慢 / Less than `min_bytes` per `window` is too slow.
+    window: Duration,
+    min_bytes: u64,
+}
+
+/// 30 秒没有数据算卡住；20 秒内不足 1 MB（约 50 KB/s，120 MB 要 40 分钟以上）算太慢。
+/// 30 s without data is a stall; under 1 MB in 20 s (about 50 KB/s) is too slow.
+const PACE: Pace = Pace { stall: Duration::from_secs(30), window: Duration::from_secs(20), min_bytes: 1 << 20 };
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -273,7 +285,6 @@ fn user_models_dir() -> Option<PathBuf> {
     Some(base.join("SuperPicky").join("models"))
 }
 
-#[cfg(feature = "culling")]
 fn file_sha256(path: &Path) -> std::io::Result<String> {
     let mut f = File::open(path)?;
     let mut h = Sha256::new();
@@ -497,10 +508,11 @@ fn host_label(url: &str) -> String {
         .to_string()
 }
 
-/// 逐源尝试下载轻量更新包（直连 GitHub → Cloudflare 反代等），流式计算 SHA-256 校验，
-/// 支持中途取消。返回下载完成后的本地安装包路径。
-/// Download a lightweight update package trying each candidate URL in order, with
-/// streaming SHA-256 verification and cancellation support.
+/// 下载轻量更新包并核对 SHA-256，返回安装包路径。依次试各条线路：断开、卡住或太慢就换下一条，
+/// 接着已下载的部分继续；取消或失败后再次下载也会接着下。
+/// Download the light update package and verify its SHA-256. Sources are tried in order: when one
+/// breaks, stalls or crawls, the next one continues from what is already on disk, and so does a
+/// later attempt after a failure or a cancel.
 pub fn download_package<F>(
     pkg: &UpdatePackageInfo,
     app_version: &str,
@@ -510,132 +522,184 @@ pub fn download_package<F>(
 where
     F: Fn(UpdateDownloadProgress),
 {
+    let dir = std::env::temp_dir().join(format!("{}-updates", brand::NAME));
+    download_into(pkg, app_version, &dir, PACE, cancel, on_progress)
+}
+
+const CANCELLED: &str = "cancelled";
+
+fn download_into<F>(
+    pkg: &UpdatePackageInfo,
+    app_version: &str,
+    dir: &Path,
+    pace: Pace,
+    cancel: &AtomicBool,
+    on_progress: F,
+) -> Result<PathBuf, String>
+where
+    F: Fn(UpdateDownloadProgress),
+{
     let filename = sanitize_filename(&pkg.filename)
         .ok_or_else(|| "invalid update package filename".to_string())?;
-    if pkg.candidate_urls.is_empty() {
+    let urls: Vec<&String> = pkg
+        .candidate_urls
+        .iter()
+        .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+        .collect();
+    if urls.is_empty() {
         return Err("no download URLs available".to_string());
     }
 
-    let dir = std::env::temp_dir().join(format!("{}-updates", brand::NAME));
-    fs::create_dir_all(&dir).map_err(|e| format!("failed to create update temp dir: {e}"))?;
+    fs::create_dir_all(dir).map_err(|e| format!("failed to create update temp dir: {e}"))?;
     let dest = dir.join(&filename);
     let part = dir.join(format!("{filename}.part"));
+    if pkg.sha256.is_none() {
+        // 没有校验值就无法确认前后两段属于同一个文件 / Without a checksum two halves cannot be trusted to match.
+        let _ = fs::remove_file(&part);
+    }
 
+    // 这里的 timeout 是每次读取的等待上限，不是整个下载的时限 / `timeout` limits each read, not the whole download.
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(DOWNLOAD_CONNECT_TIMEOUT_SECS))
-        .timeout(Duration::from_secs(DOWNLOAD_READ_TIMEOUT_SECS * 20))
+        .timeout(pace.stall)
         .user_agent(format!("{}/{}", brand::NAME, app_version))
         .build()
         .map_err(|e| e.to_string())?;
 
-    let mut errors: Vec<String> = Vec::new();
-    for url in &pkg.candidate_urls {
-        if cancel.load(Ordering::Acquire) {
-            let _ = fs::remove_file(&part);
-            return Err("cancelled".to_string());
-        }
-        if !(url.starts_with("https://") || url.starts_with("http://")) {
-            continue;
-        }
-        let source = host_label(url);
-        on_progress(UpdateDownloadProgress {
-            downloaded: 0,
-            total: pkg.size,
-            source: source.clone(),
-            phase: "downloading".to_string(),
-        });
-
-        let mut resp = match client.get(url).send().and_then(|r| r.error_for_status()) {
-            Ok(r) => r,
-            Err(e) => {
+    let mut first_round = true;
+    loop {
+        let before = file_len(&part);
+        let mut errors: Vec<String> = Vec::new();
+        for (i, url) in urls.iter().enumerate() {
+            let source = host_label(url);
+            let report = |downloaded: u64, total: Option<u64>, phase: &str| {
+                on_progress(UpdateDownloadProgress {
+                    downloaded,
+                    total,
+                    source: source.clone(),
+                    phase: phase.to_string(),
+                });
+            };
+            // 只在第一轮、后面还有别的线路时嫌慢 / Only be picky in the first round with sources left to try.
+            let min_speed = (first_round && i + 1 < urls.len()).then_some(pace);
+            if let Err(e) = fetch(&client, url, &part, pkg.size, min_speed, cancel, |n, total| {
+                report(n, total, "downloading");
+            }) {
+                if e == CANCELLED {
+                    return Err(e);
+                }
                 errors.push(format!("{source}: {e}"));
                 continue;
             }
-        };
 
-        let total = resp.content_length().or(pkg.size);
-        let mut out = match File::create(&part) {
-            Ok(f) => f,
-            Err(e) => return Err(format!("failed to create temp file: {e}")),
-        };
-        let mut hasher = Sha256::new();
-        let mut buf = [0u8; 64 * 1024];
-        let mut downloaded: u64 = 0;
-        let mut last_emit = Instant::now();
-        let mut stream_err: Option<String> = None;
-
-        loop {
-            if cancel.load(Ordering::Acquire) {
-                drop(out);
-                let _ = fs::remove_file(&part);
-                return Err("cancelled".to_string());
-            }
-            match resp.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    if let Err(e) = out.write_all(&buf[..n]) {
-                        stream_err = Some(format!("disk write failed: {e}"));
-                        break;
-                    }
-                    hasher.update(&buf[..n]);
-                    downloaded += n as u64;
-                    if last_emit.elapsed() >= Duration::from_millis(80) {
-                        on_progress(UpdateDownloadProgress {
-                            downloaded,
-                            total,
-                            source: source.clone(),
-                            phase: "downloading".to_string(),
-                        });
-                        last_emit = Instant::now();
-                    }
-                }
-                Err(e) => {
-                    stream_err = Some(format!("{source}: {e}"));
-                    break;
+            let downloaded = file_len(&part);
+            if let Some(expected) = &pkg.sha256 {
+                report(downloaded, pkg.size, "verifying");
+                let actual = file_sha256(&part).map_err(|e| format!("failed to read the download: {e}"))?;
+                if actual != *expected {
+                    let _ = fs::remove_file(&part);
+                    errors.push(format!("{source}: SHA-256 mismatch"));
+                    continue;
                 }
             }
-        }
-        drop(out);
 
-        if let Some(err) = stream_err {
-            let _ = fs::remove_file(&part);
-            errors.push(err);
-            continue;
-        }
-
-        if let Some(expected) = &pkg.sha256 {
-            on_progress(UpdateDownloadProgress {
-                downloaded,
-                total,
-                source: source.clone(),
-                phase: "verifying".to_string(),
-            });
-            let actual = hasher.finalize_hex();
-            if actual != *expected {
-                let _ = fs::remove_file(&part);
-                errors.push(format!("{source}: SHA-256 mismatch"));
-                continue;
+            if dest.exists() {
+                let _ = fs::remove_file(&dest);
             }
+            fs::rename(&part, &dest).map_err(|e| format!("failed to finalize download: {e}"))?;
+            report(downloaded, Some(downloaded), "done");
+            return Ok(dest);
         }
 
-        if dest.exists() {
-            let _ = fs::remove_file(&dest);
+        // 有进展就再来一轮；上次留下的部分不对、刚被丢掉时，也从头再试一次。
+        // Go round again while there is progress, or once from scratch after dropping a bad leftover.
+        let after = file_len(&part);
+        if after <= before && !(before > 0 && after == 0) {
+            return Err(errors.join(" | "));
         }
-        fs::rename(&part, &dest).map_err(|e| format!("failed to finalize download: {e}"))?;
-        on_progress(UpdateDownloadProgress {
-            downloaded,
-            total: total.or(Some(downloaded)),
-            source,
-            phase: "done".to_string(),
-        });
-        return Ok(dest);
+        first_round = false;
+    }
+}
+
+fn file_len(path: &Path) -> u64 {
+    fs::metadata(path).map_or(0, |m| m.len())
+}
+
+/// 从一条线路把 `part` 补完整，已有的部分用 Range 接着下；出错时保留已下载的部分。
+/// `min_speed` 不为空时，速度太低也算出错，好让调用方换线路。
+/// Complete `part` from one source, continuing with a Range request. What was downloaded stays on
+/// disk on error. With `min_speed`, crawling counts as an error so the caller can switch.
+fn fetch(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    part: &Path,
+    size: Option<u64>,
+    min_speed: Option<Pace>,
+    cancel: &AtomicBool,
+    on_bytes: impl Fn(u64, Option<u64>),
+) -> Result<(), String> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(CANCELLED.to_string());
+    }
+    let have = file_len(part);
+    on_bytes(have, size);
+    if have > 0 && size.is_some_and(|s| have >= s) {
+        return Ok(()); // 已经下完，交给校验 / Complete already; the checksum decides.
     }
 
-    Err(if errors.is_empty() {
-        "download failed".to_string()
-    } else {
-        errors.join(" | ")
-    })
+    let request = |from: u64| {
+        let req = client.get(url);
+        let req = if from > 0 { req.header("Range", format!("bytes={from}-")) } else { req };
+        req.send().map_err(|e| e.to_string())
+    };
+    let mut resp = request(have)?;
+    if have > 0 && resp.status().as_u16() == 416 {
+        resp = request(0)?;
+    }
+    let mut resp = resp.error_for_status().map_err(|e| e.to_string())?;
+
+    let resumed = resp.status().as_u16() == 206;
+    if resumed {
+        let range = resp.headers().get("Content-Range").and_then(|v| v.to_str().ok()).unwrap_or("");
+        if !range.starts_with(&format!("bytes {have}-")) {
+            return Err(format!("unexpected range: {range}"));
+        }
+    }
+    let mut downloaded = if resumed { have } else { 0 };
+    let total = size.or_else(|| resp.content_length().map(|n| n + downloaded));
+    let mut out = if resumed { File::options().append(true).open(part) } else { File::create(part) }
+        .map_err(|e| format!("failed to create temp file: {e}"))?;
+
+    let mut buf = [0u8; 64 * 1024];
+    let mut last_emit = Instant::now();
+    let mut window = (Instant::now(), downloaded);
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return Err(CANCELLED.to_string());
+        }
+        let n = resp.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        out.write_all(&buf[..n]).map_err(|e| format!("disk write failed: {e}"))?;
+        downloaded += n as u64;
+        if last_emit.elapsed() >= Duration::from_millis(80) {
+            on_bytes(downloaded, total);
+            last_emit = Instant::now();
+        }
+        if let Some(pace) = min_speed
+            && window.0.elapsed() >= pace.window
+        {
+            if downloaded - window.1 < pace.min_bytes {
+                return Err("too slow".to_string());
+            }
+            window = (Instant::now(), downloaded);
+        }
+    }
+    match size {
+        Some(s) if downloaded < s => Err(format!("connection closed at {downloaded} of {s} bytes")),
+        _ => Ok(()),
+    }
 }
 
 /// 在系统默认浏览器中打开安全的 HTTP(S) 链接。
@@ -920,6 +984,207 @@ mod tests {
             h_empty.finalize_hex(),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
+    }
+
+    type RequestLog = std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>;
+
+    const BODY_LEN: usize = 200_000;
+
+    fn body() -> Vec<u8> {
+        (0..BODY_LEN).map(|i| (i * 7 % 251) as u8).collect()
+    }
+
+    /// 本地下载服务器：路径决定行为，返回地址和收到的（路径, Range）记录。
+    /// `/ok` 正常；`/cut` 每次给 60000 字节就断开；`/hang` 给 60000 字节后不动；`/slow` 每 20 ms 给
+    /// 100 字节；`/whole` 不支持续传；`/down` 返回 503。
+    /// A local download server: the path picks the behaviour. Returns its address and a log of
+    /// (path, Range) per request.
+    fn server() -> (String, RequestLog) {
+        use std::io::{BufRead, BufReader};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = log.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let (Ok(mut conn), seen) = (conn, seen.clone()) else { break };
+                std::thread::spawn(move || {
+                    let mut lines = BufReader::new(conn.try_clone().unwrap()).lines().map_while(Result::ok);
+                    let path = lines.next().unwrap_or_default().split(' ').nth(1).unwrap_or("").to_string();
+                    let range = lines
+                        .take_while(|l| !l.is_empty())
+                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("range: ").map(str::to_string))
+                        .unwrap_or_default();
+                    seen.lock().unwrap().push((path.clone(), range.clone()));
+                    if path == "/down" {
+                        let _ = conn.write_all(b"HTTP/1.1 503 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        return;
+                    }
+                    let from = range
+                        .strip_prefix("bytes=")
+                        .and_then(|r| r.trim_end_matches('-').parse::<usize>().ok())
+                        .filter(|_| path != "/whole");
+                    let status = match from {
+                        Some(n) if n >= BODY_LEN => {
+                            let _ = conn.write_all(b"HTTP/1.1 416 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                            return;
+                        }
+                        Some(n) => format!("206 Partial\r\nContent-Range: bytes {n}-{}/{BODY_LEN}", BODY_LEN - 1),
+                        None => "200 OK".to_string(),
+                    };
+                    let rest = &body()[from.unwrap_or(0)..];
+                    let _ = write!(conn, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", rest.len());
+                    match path.as_str() {
+                        "/cut" => drop(conn.write_all(&rest[..rest.len().min(60_000)])),
+                        "/hang" => {
+                            let _ = conn.write_all(&rest[..rest.len().min(60_000)]);
+                            std::thread::sleep(Duration::from_secs(20));
+                        }
+                        "/slow" => {
+                            for chunk in rest.chunks(100) {
+                                if conn.write_all(chunk).is_err() {
+                                    break;
+                                }
+                                std::thread::sleep(Duration::from_millis(20));
+                            }
+                        }
+                        _ => drop(conn.write_all(rest)),
+                    }
+                });
+            }
+        });
+        (addr, log)
+    }
+
+    /// 从给定路径依次下载；测试用的判定时间很短 / Download from these paths in order, with short limits.
+    struct Download {
+        dir: PathBuf,
+        base: String,
+        log: RequestLog,
+    }
+
+    impl Download {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("sp-update-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            let (base, log) = server();
+            Self { dir, base, log }
+        }
+
+        fn run(&self, paths: &[&str], cancel: &AtomicBool, on: impl Fn(UpdateDownloadProgress)) -> Result<Vec<u8>, String> {
+            let mut h = Sha256::new();
+            h.update(&body());
+            let pkg = UpdatePackageInfo {
+                filename: "u.pkg".into(),
+                url: String::new(),
+                sha256: Some(h.finalize_hex()),
+                size: Some(BODY_LEN as u64),
+                candidate_urls: paths.iter().map(|p| format!("{}{p}", self.base)).collect(),
+            };
+            let pace = Pace { stall: Duration::from_millis(400), window: Duration::from_millis(300), min_bytes: 20_000 };
+            download_into(&pkg, "0", &self.dir, pace, cancel, on).map(|p| fs::read(p).unwrap())
+        }
+
+        fn get(&self, paths: &[&str]) -> Result<Vec<u8>, String> {
+            self.run(paths, &AtomicBool::new(false), |_| {})
+        }
+
+        fn requests(&self) -> Vec<(String, String)> {
+            self.log.lock().unwrap().clone()
+        }
+    }
+
+    impl Drop for Download {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn asked(path: &str, range: &str) -> (String, String) {
+        (path.to_string(), range.to_string())
+    }
+
+    #[test]
+    fn a_broken_download_continues_on_the_next_source() {
+        let d = Download::new("cut");
+        assert!(d.get(&["/cut", "/ok"]).unwrap() == body());
+        assert_eq!(d.requests(), [asked("/cut", ""), asked("/ok", "bytes=60000-")]);
+    }
+
+    #[test]
+    fn a_stalled_source_is_left_quickly() {
+        let d = Download::new("hang");
+        let t = Instant::now();
+        assert!(d.get(&["/hang", "/ok"]).unwrap() == body());
+        assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+        assert_eq!(d.requests()[1], asked("/ok", "bytes=60000-"));
+    }
+
+    #[test]
+    fn a_very_slow_source_gives_way_to_the_next_one() {
+        let d = Download::new("slow");
+        let t = Instant::now();
+        assert!(d.get(&["/slow", "/ok"]).unwrap() == body());
+        assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+    }
+
+    /// 没有别的线路可换时，慢也要继续下 / With nowhere else to go, slow is better than failing.
+    #[test]
+    fn the_last_source_may_be_slow() {
+        let d = Download::new("last");
+        let cancel = AtomicBool::new(false);
+        let t = Instant::now();
+        let out = d.run(&["/down", "/slow"], &cancel, |_| {
+            if t.elapsed() > Duration::from_millis(1500) {
+                cancel.store(true, Ordering::Release);
+            }
+        });
+        assert_eq!(out.unwrap_err(), "cancelled");
+        assert_eq!(d.requests().len(), 2, "{:?}", d.requests());
+    }
+
+    /// 每次都断，但每次都有进展，就接着试 / Every connection drops, yet each one gets further.
+    #[test]
+    fn it_keeps_going_while_there_is_progress() {
+        let d = Download::new("rounds");
+        assert!(d.get(&["/cut"]).unwrap() == body());
+        let ranges: Vec<_> = d.requests().into_iter().map(|r| r.1).collect();
+        assert_eq!(ranges, ["", "bytes=60000-", "bytes=120000-", "bytes=180000-"]);
+        let down = Download::new("down");
+        assert!(down.get(&["/down"]).unwrap_err().contains("503"));
+        assert_eq!(down.requests().len(), 1);
+    }
+
+    #[test]
+    fn a_source_without_resume_starts_over() {
+        let d = Download::new("whole");
+        assert!(d.get(&["/cut", "/whole"]).unwrap() == body());
+    }
+
+    #[test]
+    fn cancelling_keeps_what_was_downloaded() {
+        let d = Download::new("cancel");
+        let cancel = AtomicBool::new(false);
+        let out = d.run(&["/slow"], &cancel, |p| {
+            if p.downloaded > 0 {
+                cancel.store(true, Ordering::Release);
+            }
+        });
+        assert_eq!(out.unwrap_err(), "cancelled");
+        assert!(d.get(&["/ok"]).unwrap() == body());
+        assert!(d.requests()[1].1.starts_with("bytes="), "{:?}", d.requests());
+    }
+
+    /// 上次留下的部分对不上（同名文件被重新上传过）：丢掉重下，不能永远失败。
+    /// A leftover from a re-uploaded file: drop it and start over instead of failing for ever.
+    #[test]
+    fn a_leftover_that_does_not_match_is_dropped() {
+        for len in [50_000, BODY_LEN, BODY_LEN + 9] {
+            let d = Download::new(&format!("stale{len}"));
+            fs::create_dir_all(&d.dir).unwrap();
+            fs::write(d.dir.join("u.pkg.part"), vec![1u8; len]).unwrap();
+            assert!(d.get(&["/ok"]).unwrap() == body(), "{len}");
+        }
     }
 
     #[test]

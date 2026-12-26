@@ -60,6 +60,6 @@
     "lightweightHint": "更新会保留全部设置。Mac 上请先退出本软件，再把新版拖进「应用程序」并选择「替换」。",
     "downloadUpdatePkg": "下载更新",
     "downloadReady": "更新已下载并校验通过，点击下方按钮打开：",
-    "manualFallbackHint": "如果一直下载失败，请点击「打开官网」下载 SuperPicky 摄影版，覆盖安装后设置会保留。"
+    "manualFallbackHint": "已下载的部分会保留，点「重试下载」会接着下。如果一直失败，请点击「打开官网」下载 SuperPicky 摄影版，覆盖安装后设置会保留。"
   }
 }
