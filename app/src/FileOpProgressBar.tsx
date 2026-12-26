@@ -1,10 +1,12 @@
 import { useTranslation } from "react-i18next";
-import { useDeleteProgress } from "./deleteProgress";
+import { useFileOpProgress } from "./fileOpProgress";
 
-/** Shown while many photos are being deleted: how far it is and the file it is at. */
-export function DeleteProgressBar() {
+const LABEL = { delete: "fileops.deleting", move: "fileops.moving", copy: "fileops.copying" } as const;
+
+/** Shown while many photos are deleted, moved or copied: how far it is and the file it is at. */
+export function FileOpProgressBar() {
   const { t } = useTranslation();
-  const p = useDeleteProgress();
+  const p = useFileOpProgress();
   if (!p) return null;
   return (
     <div
@@ -12,7 +14,7 @@ export function DeleteProgressBar() {
       className="flex shrink-0 items-center gap-3 rounded-md bg-bg-secondary px-3 py-1.5 text-xs text-text-primary"
     >
       <span className="shrink-0 tabular-nums">
-        {p.finishing ? t("fileops.deleteFinishing") : t("fileops.deleting", { done: p.done, total: p.total })}
+        {p.finishing ? t("fileops.opFinishing") : t(LABEL[p.kind], { done: p.done, total: p.total })}
       </span>
       <div className="h-1.5 min-w-24 flex-1 overflow-hidden rounded-full bg-bg-tertiary">
         <div

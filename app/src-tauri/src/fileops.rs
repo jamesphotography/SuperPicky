@@ -272,7 +272,11 @@ fn label_of(p: &Path) -> String {
         .unwrap_or_else(|| p.to_string_lossy().into_owned())
 }
 
-pub fn copy_bundles(bundles: &[Bundle], dest_dir: &Path, policy: ConflictPolicy) -> OpReport {
+/// 每处理一项之前调用：已处理数、总数、这一项的文件名。
+/// Called before each item is handled: how many are done, the total, and this item's file name.
+pub type ProgressFn<'a> = &'a mut dyn FnMut(usize, usize, &str);
+
+pub fn copy_bundles(bundles: &[Bundle], dest_dir: &Path, policy: ConflictPolicy, on_progress: ProgressFn) -> OpReport {
     let mut report = OpReport::default();
     if let Err(e) = fs::create_dir_all(dest_dir) {
         for b in bundles {
@@ -280,8 +284,9 @@ pub fn copy_bundles(bundles: &[Bundle], dest_dir: &Path, policy: ConflictPolicy)
         }
         return report;
     }
-    for b in bundles {
+    for (i, b) in bundles.iter().enumerate() {
         let lbl = label_of(&b.primary);
+        on_progress(i, bundles.len(), &lbl);
         let Some(pairs) = plan_bundle_targets(b, dest_dir, policy) else {
             report.skipped.push(lbl);
             continue;
@@ -294,7 +299,7 @@ pub fn copy_bundles(bundles: &[Bundle], dest_dir: &Path, policy: ConflictPolicy)
     report
 }
 
-pub fn move_bundles(bundles: &[Bundle], dest_dir: &Path, policy: ConflictPolicy) -> OpReport {
+pub fn move_bundles(bundles: &[Bundle], dest_dir: &Path, policy: ConflictPolicy, on_progress: ProgressFn) -> OpReport {
     let mut report = OpReport::default();
     if let Err(e) = fs::create_dir_all(dest_dir) {
         for b in bundles {
@@ -302,8 +307,9 @@ pub fn move_bundles(bundles: &[Bundle], dest_dir: &Path, policy: ConflictPolicy)
         }
         return report;
     }
-    for b in bundles {
+    for (i, b) in bundles.iter().enumerate() {
         let lbl = label_of(&b.primary);
+        on_progress(i, bundles.len(), &lbl);
         if b.primary.parent() == Some(dest_dir) {
             report.skipped.push(lbl);
             continue;
@@ -338,10 +344,6 @@ pub struct TrashReport {
     /// Bundles whose OS trash failed — never auto-deleted.
     pub need_permanent: Vec<PartialTrashFailure>,
 }
-
-/// 每删一项之前调用：已处理数、总数、这一项的文件名。
-/// Called before each item goes: how many are done, the total, and this item's file name.
-pub type DeleteProgressFn<'a> = &'a mut dyn FnMut(usize, usize, &str);
 
 fn validate_folder_name(name: &str) -> io::Result<&str> {
     let trimmed = name.trim();
@@ -412,7 +414,7 @@ fn os_trash_paths(paths: &[PathBuf]) -> Result<(), String> {
     ctx.delete_all(paths).map_err(|e| e.to_string())
 }
 
-fn trash_bundles_with<F>(bundles: &[Bundle], on_progress: DeleteProgressFn, mut trash_fn: F) -> TrashReport
+fn trash_bundles_with<F>(bundles: &[Bundle], on_progress: ProgressFn, mut trash_fn: F) -> TrashReport
 where
     F: FnMut(&[PathBuf]) -> Result<(), String>,
 {
@@ -450,11 +452,11 @@ where
     report
 }
 
-pub fn trash_bundles(bundles: &[Bundle], on_progress: DeleteProgressFn) -> TrashReport {
+pub fn trash_bundles(bundles: &[Bundle], on_progress: ProgressFn) -> TrashReport {
     trash_bundles_with(bundles, on_progress, os_trash_paths)
 }
 
-pub fn delete_paths_permanently(paths: &[PathBuf], on_progress: DeleteProgressFn) -> OpReport {
+pub fn delete_paths_permanently(paths: &[PathBuf], on_progress: ProgressFn) -> OpReport {
     let mut report = OpReport::default();
     for (i, p) in paths.iter().enumerate() {
         let lbl = label_of(p);
@@ -1708,7 +1710,7 @@ mod tests {
         fs::write(dst.join("DSC_1.NEF"), b"existing").unwrap();
 
         let b = collect_bundle(&nef, &["jpg".into()]);
-        let rep = copy_bundles(&[b], &dst, ConflictPolicy::Rename);
+        let rep = copy_bundles(&[b], &dst, ConflictPolicy::Rename, &mut |_, _, _| {});
         assert_eq!(rep.succeeded, vec!["DSC_1.NEF"]);
         assert!(rep.failed.is_empty());
 
@@ -1742,7 +1744,7 @@ mod tests {
         fs::write(&dop, b"dop").unwrap();
 
         let b = collect_bundle(&nef, &[]);
-        let rep = move_bundles(&[b], &dst, ConflictPolicy::Rename);
+        let rep = move_bundles(&[b], &dst, ConflictPolicy::Rename, &mut |_, _, _| {});
         assert_eq!(rep.succeeded, vec!["A.NEF"]);
         assert!(rep.failed.is_empty());
         assert!(!nef.exists() && !xmp.exists() && !dop.exists());
@@ -1929,7 +1931,7 @@ mod tests {
         fs::write(dst.join("A.NEF"), b"old").unwrap();
 
         let b = collect_bundle(&nef, &[]);
-        let rep = copy_bundles(&[b], &dst, ConflictPolicy::Skip);
+        let rep = copy_bundles(&[b], &dst, ConflictPolicy::Skip, &mut |_, _, _| {});
         assert_eq!(rep.skipped, vec!["A.NEF"]);
         assert!(rep.succeeded.is_empty());
         assert_eq!(fs::read(dst.join("A.NEF")).unwrap(), b"old");
@@ -1980,7 +1982,7 @@ mod tests {
     }
 
     #[test]
-    fn deleting_names_each_photo_before_it_goes() {
+    fn every_operation_names_each_photo_before_handling_it() {
         let dir = tmp("delete-progress");
         let photos: Vec<PathBuf> = ["鸟1.NEF", "鸟2.NEF", "鸟3.NEF"].iter().map(|n| dir.join(n)).collect();
         for p in &photos {
@@ -1989,6 +1991,14 @@ mod tests {
         let expected = vec![(0, 3, "鸟1.NEF".to_string()), (1, 3, "鸟2.NEF".into()), (2, 3, "鸟3.NEF".into())];
 
         let bundles: Vec<Bundle> = photos.iter().map(|p| collect_bundle(p, &[])).collect();
+        type Op = fn(&[Bundle], &Path, ConflictPolicy, ProgressFn) -> OpReport;
+        // Both moves skip every photo (name taken, already there): skipped ones count too.
+        for (op, dest) in [(copy_bundles as Op, "copied"), (move_bundles, "copied"), (move_bundles, "")] {
+            let mut seen = Vec::new();
+            op(&bundles, &dir.join(dest), ConflictPolicy::Skip, &mut |i, n, name| seen.push((i, n, name.to_string())));
+            assert_eq!(seen, expected, "{dest}");
+        }
+
         let mut seen = Vec::new();
         // A photo that cannot go to the trash still counts.
         trash_bundles_with(&bundles, &mut |i, n, name| seen.push((i, n, name.to_string())), |_| Err("no trash".into()));
