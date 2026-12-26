@@ -1,3 +1,29 @@
+# SuperPicky 5.0.4
+
+**What's new since 5.0.3:**
+
+- **New: "Bird" zoom in the single view** (Shift+Z): fills the view with the bird and remembers your choice. Dark birds are brightened on screen while you look; hold L to see the original brightness, or turn it off in Settings so birds are brightened only while L is held. Photos are never changed
+- **Rarity is back**: the photo info and the bird name lookup show the level, colour and score again, as in 4.6.4
+- **Your own rarity index is back**: import it in Settings → Culling to see it next to the rarity
+- **Progress for batch work**: deleting, moving and copying many photos now shows a progress bar and the current file name
+- **Fixed on Windows**: changing the stars of hundreds of photos at once could fail with "the file name or extension is too long"
+- **Fixed on Windows**: dragging a folder into the app could fail with a WebView2 no-response error
+
+---
+
+# SuperPicky 5.0.4（中文）
+
+**相比 5.0.3：**
+
+- **单张视图新增「适合鸟」**（Shift+Z）：让鸟占满画面，并记住你的选择。暗处的鸟看的时候自动调亮，按住 L 看原亮度；也可以在设置里改为只在按住 L 时调亮。只影响显示，不改照片
+- **罕见度回来了**：照片信息和鸟名查询重新显示等级、颜色和分数，和 4.6.4 一样
+- **自定义罕见指数回来了**：在「设置 → 选片」导入后，显示在罕见度旁边
+- **批量操作显示进度**：删除、移动和复制很多照片时，现在有进度条和正在处理的文件名
+- **修复 Windows 上一次改几百张星级会失败**，提示「文件名或扩展名太长」
+- **修复 Windows 上拖入文件夹报 WebView2 无应答**
+
+---
+
 # SuperPicky 5.0.3
 
 **What's new since 5.0.2:**

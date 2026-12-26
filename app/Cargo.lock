@@ -488,7 +488,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "bv-preview"
-version = "5.0.3"
+version = "5.0.4"
 dependencies = [
  "clap",
  "fast_image_resize",
@@ -506,7 +506,7 @@ dependencies = [
 
 [[package]]
 name = "bv-xmp"
-version = "5.0.3"
+version = "5.0.4"
 dependencies = [
  "quick-xml 0.42.0",
  "serde",
@@ -4772,7 +4772,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "superpicky"
-version = "5.0.3"
+version = "5.0.4"
 dependencies = [
  "base64 0.23.1",
  "block2",
