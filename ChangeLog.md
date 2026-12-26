@@ -12,6 +12,7 @@
 - **Sorting inside a burst**: with burst stacking on, an expanded burst now follows the chosen sort, such as sharpness or aesthetics, instead of always being in shooting order
 - **More reliable in-app updates**: an interrupted update download now continues where it stopped, and a server that stalls or is very slow is replaced by another one
 - **Colour labels in your language**: labels you add by hand now use the app's language, like the ones added by culling, so Lightroom in the same language can show their colours
+- **Fixed**: after culling several folders was stopped or failed part-way, the folder being culled still showed its old stars and photos
 - **Fixed**: a successful reset could report photos as "not found"
 
 ---
@@ -30,6 +31,7 @@
 - **连拍组内也能排序**：打开连拍叠堆后，展开的一组现在跟随所选的排序（锐度、美学等），不再固定按拍摄顺序
 - **应用内更新更容易下完**：下载更新包中途断开后会接着下，不用从头来；线路卡住或太慢时会自动换一条
 - **手动打的色标跟随界面语言**：和选片自动打的一致，界面语言相同的 Lightroom 能正确显示颜色
+- **修复多文件夹选片中途停止后不刷新**：停止或失败的那个文件夹，现在会马上显示最新的星级和照片
 - **修复重置成功却提示「文件未找到」**
 
 ---

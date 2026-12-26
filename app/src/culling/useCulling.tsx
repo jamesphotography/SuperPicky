@@ -58,7 +58,7 @@ import { SplashScreen } from "../SplashScreen";
 import { VideoAnalysisDialog } from "../VideoAnalysisDialog";
 import { SpeciesEditDialog } from "../SpeciesEditDialog";
 import { createRatingWriteback, type SpeciesName, type WritebackOutcome, type WritebackReport } from "../spWriteback";
-import { runQueue, type SpQueueItem, type SpSharedOptions } from "../spQueue";
+import { folderWasTouched, runQueue, type SpQueueItem, type SpSharedOptions } from "../spQueue";
 import { appendLog } from "../spRunLog";
 import { applySuperPickyEvent, type SuperPickyRunState } from "../SuperPickyDialog";
 import { SuperPickyWorkbench, type HomeViewMode } from "../SuperPickyWorkbench";
@@ -782,9 +782,9 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
         start: (dir, opts) => superpickyStart(dir, opts, getSuperPickyConfig()),
         isCancelled: () => spQueueCancelRef.current,
         onItem: (i, item) => {
-          // 项结束且完成：先刷新目录树与当前视图（副作用放在状态更新之外，保持 updater 纯）。
-          // The entry finished as done: refresh the tree and the current view first (side effects stay outside the updater so it stays pure).
-          if (item.result === "done") {
+          // 引擎跑过这一项：先刷新目录树与当前视图（副作用放在状态更新之外，保持 updater 纯）。
+          // The engine ran on this entry: refresh the tree and the current view first (side effects stay outside the updater so it stays pure).
+          if (folderWasTouched(item.result)) {
             refreshAfterRun(item.dir, shared.organize);
           }
           setSpRun((prev) => {

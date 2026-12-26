@@ -372,6 +372,15 @@ export interface SpQueueItem {
   error?: string;
 }
 
+/**
+ * 引擎动过这个文件夹没有：停止或失败前也可能已经打了一部分星级、搬了一部分照片，都要刷新。
+ * Whether the engine ran on the folder: before stopping or failing it may already have rated or
+ * moved photos, so the views must reload then too.
+ */
+export function folderWasTouched(result: SpFolderResult | undefined): boolean {
+  return result === "done" || result === "stopped" || result === "failed";
+}
+
 /** runQueue 的依赖注入：启动引擎、查询取消、逐项回调。Dependency injection for runQueue: start the engine, query cancellation, per-item callback. */
 export interface SpQueueDeps {
   /** 启动一次引擎选片（一次只调用一个）。Start one engine run (only one at a time). */

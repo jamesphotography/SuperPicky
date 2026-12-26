@@ -7,6 +7,7 @@ import {
   type SpStartEntry,
   folderKey,
   folderState,
+  folderWasTouched,
   foldersOverlap,
   mergeFolders,
   overallProgress,
@@ -512,5 +513,14 @@ describe("sharedOptionsFrom", () => {
     expect(["flat", "rating-first", "species-first", "x", null].map(toFolderLayout)).toEqual([
       "flat", "rating-first", "species-first", "species-first", "species-first",
     ]);
+  });
+});
+
+describe("folderWasTouched", () => {
+  // 停止或失败前可能已经打了一部分星级、搬了一部分照片，目录和照片都要刷新。
+  // A stopped or failed run may already have rated or moved photos, so the views must reload.
+  it("is true for every folder the engine ran on", () => {
+    expect((["done", "stopped", "failed"] as const).map(folderWasTouched)).toEqual([true, true, true]);
+    expect((["skipped", "not_started", undefined] as const).map(folderWasTouched)).toEqual([false, false, false]);
   });
 });
