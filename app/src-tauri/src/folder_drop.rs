@@ -19,6 +19,16 @@ fn folders_only(paths: Vec<PathBuf>) -> Vec<String> {
     paths.into_iter().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).collect()
 }
 
+/// 页面拖放消息里的编号；页面的其他消息返回 None。
+///
+/// The id of a drop message; None for the page's other messages. The message has to be a
+/// string: wry's own handler, registered before ours, fails on anything else, and WebView2
+/// then calls no later handler.
+#[cfg(any(target_os = "windows", test))]
+fn drop_id(message: &str) -> Option<u32> {
+    message.strip_prefix("folderDrop:")?.parse().ok()
+}
+
 /// Folders of the drop that just happened (macOS). Runs on the main thread, as AppKit wants.
 #[cfg(target_os = "macos")]
 pub fn last_dropped() -> Vec<String> {
@@ -52,7 +62,7 @@ fn file_paths(pb: &objc2_app_kit::NSPasteboard) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Listens for the drops the page posts as `{ folderDrop: id }` plus the dropped files.
+/// Listens for the drops the page posts as `"folderDrop:<id>"` plus the dropped files.
 #[cfg(target_os = "windows")]
 pub fn attach(window: &tauri::WebviewWindow) {
     let target = window.clone();
@@ -78,12 +88,6 @@ mod win {
     use webview2_com::{take_pwstr, WebMessageReceivedEventHandler};
     use windows::core::{Interface, PWSTR};
 
-    #[derive(serde::Deserialize)]
-    struct Message {
-        #[serde(rename = "folderDrop")]
-        id: u32,
-    }
-
     #[derive(Clone, serde::Serialize)]
     struct Dropped {
         id: u32,
@@ -94,7 +98,7 @@ mod win {
         let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };
             // Every IPC message of the page passes here too: ignore all but ours.
-            let Some(id) = drop_id(&args) else { return Ok(()) };
+            let Some(id) = message(&args).and_then(|m| super::drop_id(&m)) else { return Ok(()) };
             let folders = super::folders_only(file_paths(&args).unwrap_or_else(|e| {
                 eprintln!("folder drop: reading paths: {e}");
                 Vec::new()
@@ -109,14 +113,14 @@ mod win {
         unsafe { controller.CoreWebView2()?.add_WebMessageReceived(&handler, &mut token) }
     }
 
-    fn drop_id(args: &ICoreWebView2WebMessageReceivedEventArgs) -> Option<u32> {
-        let mut json = PWSTR::null();
-        // SAFETY: WebView2 fills `json` with a string that `take_pwstr` frees.
-        let json = unsafe {
-            args.WebMessageAsJson(&mut json).ok()?;
-            take_pwstr(json)
-        };
-        serde_json::from_str::<Message>(&json).ok().map(|m| m.id)
+    /// The message as posted, when it is a string.
+    fn message(args: &ICoreWebView2WebMessageReceivedEventArgs) -> Option<String> {
+        let mut text = PWSTR::null();
+        // SAFETY: WebView2 fills `text` with a string that `take_pwstr` frees.
+        unsafe {
+            args.TryGetWebMessageAsString(&mut text).ok()?;
+            Some(take_pwstr(text))
+        }
     }
 
     fn file_paths(args: &ICoreWebView2WebMessageReceivedEventArgs) -> windows::core::Result<Vec<PathBuf>> {
@@ -136,6 +140,16 @@ mod win {
             }
         }
         Ok(paths)
+    }
+}
+
+#[cfg(test)]
+mod message_tests {
+    #[test]
+    fn takes_only_drop_messages() {
+        assert_eq!(super::drop_id("folderDrop:7"), Some(7));
+        assert_eq!(super::drop_id(r#"{"cmd":"x"}"#), None);
+        assert_eq!(super::drop_id("folderDrop:"), None);
     }
 }
 

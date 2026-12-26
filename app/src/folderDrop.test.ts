@@ -50,7 +50,10 @@ describe("dropped folders", () => {
     const second = drop.read(files);
     // The drop's files are only readable during the event: posted before any await.
     expect(post).toHaveBeenCalledTimes(2);
-    const [a, b] = post.mock.calls.map(([m]) => (m as { folderDrop: number }).folderDrop);
+    // Strings only: wry's own handler fails on any other message, and WebView2 then
+    // never calls ours (the drop times out).
+    for (const [message] of post.mock.calls) expect(message).toMatch(/^folderDrop:\d+$/);
+    const [a, b] = post.mock.calls.map(([m]) => Number((m as string).split(":")[1]));
     expect(a).not.toBe(b);
     expect(post.mock.calls[0][1]).toBe(files);
     emit({ id: b, folders: ["D:\\b"] });

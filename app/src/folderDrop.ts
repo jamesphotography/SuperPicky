@@ -71,7 +71,9 @@ export function createFolderDrop(webview2: WebView2 | undefined) {
         waiting.delete(id);
         resolve(folders);
       });
-      webview2.postMessageWithAdditionalObjects({ folderDrop: id }, files);
+      // 必须发字符串：wry 自己的处理器遇到对象会返回错误，WebView2 就不再调用我们的。
+      // A string only: wry's own handler fails on an object, and WebView2 then skips ours.
+      webview2.postMessageWithAdditionalObjects(`folderDrop:${id}`, files);
     });
   return { read, dispose };
 }
