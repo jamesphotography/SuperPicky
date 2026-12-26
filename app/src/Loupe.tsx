@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ExternalLink, Flag as FlagIcon, X } from "lucide-react";
 import clsx from "clsx";
@@ -7,10 +7,13 @@ import { FocusOverlay } from "./FocusOverlay";
 import { ClippingOverlay } from "./ClippingOverlay";
 import { prefetchFocus, useFocusPoint } from "./focus";
 import type { Mark } from "./marks";
-import type { InfoOverlayMode } from "./settings";
+import { updateSettings, useSettings, type InfoOverlayMode, type LoupeFit } from "./settings";
 import { anchorCenter, applyZoom, classifyWheel, wheelFactor } from "./wheelZoom";
 import { shortcutKey } from "./shortcutKey";
 import { ICON } from "./ui";
+import { FitBirdButton, useBirdFrames, useBirdLift, type BirdRectOf, type BirdTokenOf } from "@culling";
+import { birdFitScale, rectCenter } from "./birdFit";
+import type { Rect } from "./birdLift";
 
 /**
  * Single-image view (Lightroom's Loupe, E), and the pieces the compare view
@@ -65,6 +68,8 @@ const RETRY_MS = 150;
 const DRAG_THRESHOLD = 3;
 /** Holding the button this long shows the magnifier instead of zooming on release. */
 const LENS_HOLD_MS = 220;
+/** 「适合鸟」停留这么久才读原尺寸，快速翻页时不为路过的照片解码 / Fitted to the bird, the full size waits this long, so flipping fast decodes none of the photos passed. */
+const BIRD_FULL_MS = 150;
 /** Magnifier diameter, CSS px. */
 const LENS_SIZE = 360;
 const ANIM_MS = 160;
@@ -122,7 +127,7 @@ export function warm(urls: string[]): HTMLImageElement[] {
  * and the toggle animation; Z / Space toggle. One instance drives every pane
  * of a view, which is what keeps compare panes in sync.
  */
-export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void, smartCenter?: () => Center | null) {
+export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void, smartCenter?: () => Center | null, onShiftZ?: () => void) {
   const [center, setCenter] = useState<Center>({ x: 0.5, y: 0.5 });
   const [animate, setAnimate] = useState(false);
   const smartRef = useRef(smartCenter);
@@ -134,6 +139,8 @@ export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void, smartCenter?: () 
     ratioRef.current = r;
     setEffectiveRatio((prev) => (Math.abs(prev - r) < 0.005 ? prev : r));
   }, []);
+
+  const ratio = useCallback(() => ratioRef.current, []);
 
   const changeZoom = useCallback(
     (z: Zoom, c?: Center, opts?: { animate?: boolean }) => {
@@ -177,6 +184,11 @@ export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void, smartCenter?: () 
         return;
       }
       if (e.altKey) return;
+      if (key === "z" && e.shiftKey && onShiftZ) {
+        e.preventDefault();
+        if (!e.repeat) onShiftZ();
+        return;
+      }
       if (key === "z" || key === " ") {
         e.preventDefault();
         if (zoom === "fit") {
@@ -188,8 +200,8 @@ export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void, smartCenter?: () 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [zoom, changeZoom]);
-  return { zoom, center, setCenter, animate, changeZoom, effectiveRatio, reportRatio };
+  }, [zoom, changeZoom, onShiftZ]);
+  return { zoom, center, setCenter, animate, changeZoom, effectiveRatio, reportRatio, ratio };
 }
 
 export type ZoomState = ReturnType<typeof useZoom>;
@@ -225,10 +237,16 @@ interface ViewerProps {
   clipHighlights?: boolean;
   /** Shadow (blue) clipping overlay (J). */
   clipShadows?: boolean;
+  /** 某个画面只在显示上的调亮倍数（`generation-idx-version`）/ View-only brightness factor of a frame. */
+  brightnessOf?: (frameKey: string) => number;
+  /** 「适合鸟」时每个画面要对准的矩形；不给就是适合窗口 / The rectangle "fit" shows in each frame; without it, the whole picture. */
+  birdRectOf?: BirdRectOf;
+  /** 缩小到了整张画面 / Zoomed out to the whole picture. */
+  onFitWindow?: () => void;
 }
 
 /** One zoomable image filling its box. */
-export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, children, className, samePhoto, onContext, focus, onHoverImage, reportRatio = true, onViewport, topRight, topLeft, wrapLabel = false, clipHighlights = false, clipShadows = false }: ViewerProps) {
+export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, children, className, samePhoto, onContext, focus, onHoverImage, reportRatio = true, onViewport, topRight, topLeft, wrapLabel = false, clipHighlights = false, clipShadows = false, brightnessOf, birdRectOf, onFitWindow }: ViewerProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const dpr = window.devicePixelRatio || 1;
@@ -270,7 +288,9 @@ export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, child
     setHeld(leaving);
     setCur({ key, generation, idx });
   }
-  const covering = held !== null && held.key !== key && shownKey !== key;
+  /** 还不知道鸟在哪：先不露出来，免得整张闪一下再跳到鸟 / Hidden until its bird is found, so it never shows whole and then jumps. */
+  const finding = z.zoom === "fit" && birdRectOf?.(key, idx) === undefined && birdRectOf !== undefined;
+  const covering = held !== null && held.key !== key && (shownKey !== key || finding);
   if (held !== null && !covering) setHeld(null);
   // The frame underneath is this very photo, zoomed in: a screen-sized picture would blur it for a moment.
   const waitFull =
@@ -323,7 +343,7 @@ export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, child
           // Keyed siblings in one list, so the outgoing frame keeps its loaded
           // images when it moves from "current" to "held".
           return (
-            <div key={f.key} className={clsx("absolute inset-0", live && covering && "opacity-0")}>
+            <div key={f.key} className={clsx("absolute inset-0", live && (covering || finding) && "opacity-0")}>
               <Frame
                 generation={f.generation}
                 idx={f.idx}
@@ -341,6 +361,9 @@ export function Viewer({ generation, idx, z, onScreenLoaded, onFullLoaded, child
                 focus={live ? focus : null}
                 clipHighlights={live && clipHighlights}
                 clipShadows={live && clipShadows}
+                brightness={brightnessOf?.(f.key)}
+                birdRect={birdRectOf?.(f.key, f.idx)}
+                onFitWindow={live ? onFitWindow : undefined}
                 onHoverImage={live ? onHoverImage : undefined}
                 onRatio={live && reportRatio ? z.reportRatio : undefined}
                 onViewport={live && reportRatio ? onViewport : undefined}
@@ -372,7 +395,13 @@ export function MarkBadges({ mark }: { mark: Mark }) {
 }
 
 /** Quick Fit / 50% / 1:1 zoom switcher + live % badge for the viewer overlay. */
-export function ZoomControls({ z, smartCenter }: { z: ZoomState; smartCenter?: () => Center | null }) {
+export function ZoomControls({ z, smartCenter, fit = "window", onFit }: {
+  z: ZoomState;
+  smartCenter?: () => Center | null;
+  fit?: LoupeFit;
+  /** 给了才有「适合鸟」/ Offers "fit bird" when given. */
+  onFit?: (fit: LoupeFit) => void;
+}) {
   const { t } = useTranslation();
   const pick = (target: Zoom) => {
     if (target === "fit") {
@@ -397,9 +426,25 @@ export function ZoomControls({ z, smartCenter }: { z: ZoomState; smartCenter?: (
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
-      <button type="button" className={btnCls(isFit)} onClick={() => pick("fit")}>
+      <button
+        type="button"
+        className={btnCls(isFit && fit === "window")}
+        onClick={() => {
+          onFit?.("window");
+          pick("fit");
+        }}
+      >
         {t("loupe.fit")}
       </button>
+      {onFit && (
+        <FitBirdButton
+          className={btnCls(isFit && fit === "bird")}
+          onClick={() => {
+            onFit("bird");
+            pick("fit");
+          }}
+        />
+      )}
       <button type="button" className={btnCls(is50)} onClick={() => pick(0.5)}>
         50%
       </button>
@@ -447,7 +492,15 @@ interface Props {
   infoOverlay?: InfoOverlayMode;
   /** Optional SuperPicky record for the current photo (shown in info HUD when present). */
   sp?: SuperPickyRecord | null;
+  /** 记录里的鸟框标识；文件夹没选过鸟时不给 / The record's bird box token; not given for folders without culling results. */
+  birdTokenOf?: BirdTokenOf;
+  /** 幻灯片总是整张、原亮度 / Slideshows show the whole picture as it is. */
+  slideshow?: boolean;
+  /** 有对话框时 L 键不起作用 / The L key does nothing under a dialog. */
+  dialogOpen?: boolean;
 }
+
+const NO_TOKEN: BirdTokenOf = () => null;
 
 const hudInfoCache = new Map<string, FileInfo>();
 const HUD_CACHE_MAX = 64;
@@ -675,27 +728,55 @@ function LoupeInfoHud({
   );
 }
 
-export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, samePhoto, onContext, showFocusPoint, clipHighlights = false, clipShadows = false, rotVersion = 0, onOpenVideo, panRef, zoomRef, onViewport, floatingNav, infoOverlay = "off", sp = null }: Props) {
+export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, samePhoto, onContext, showFocusPoint, clipHighlights = false, clipShadows = false, rotVersion = 0, onOpenVideo, panRef, zoomRef, onViewport, floatingNav, infoOverlay = "off", sp = null, birdTokenOf, slideshow = false, dialogOpen = false }: Props) {
   const { t } = useTranslation();
   const idx = pos >= 0 ? items[pos] : null;
   const isVideo = idx !== null && !!entries[idx]?.isVideo;
   const focus = useFocusPoint(generation, isVideo ? null : idx, showFocusPoint && !isVideo, rotVersion);
+  const { loupeFit, birdLiftAuto } = useSettings();
+  const near = [items[pos + 1], items[pos - 1], items[pos + 2]].filter((i): i is number => i !== undefined && !entries[i]?.isVideo);
+  const photo = isVideo ? null : idx;
+  const fitsBird = !!birdTokenOf && !slideshow && loupeFit === "bird";
+  const tokenOf = birdTokenOf ?? NO_TOKEN;
+  const birdRectOf = useBirdFrames(generation, photo === null ? [] : [photo, ...near], tokenOf, fitsBird);
+  const birdRect = photo !== null && fitsBird && zoom === "fit" ? birdRectOf(`${generation}-${photo}-${imageVersion(generation, photo)}`, photo) : null;
+  const birdRectRef = useRef(birdRect);
+  birdRectRef.current = birdRect;
+  const lift = useBirdLift(generation, photo, near, tokenOf, {
+    enabled: !slideshow && !dialogOpen,
+    auto: fitsBird && zoom === "fit" && birdLiftAuto,
+  });
+  const setFit = useCallback((fit: LoupeFit) => updateSettings({ loupeFit: fit }), []);
+  const fitWindow = useCallback(() => setFit("window"), [setFit]);
+  const shiftZ = useRef(() => {});
+  const onShiftZ = useCallback(() => shiftZ.current(), []);
   const hoverRef = useRef<Center | null>(null);
   const focusRef = useRef<FocusInfo | null>(null);
   focusRef.current = focus;
-  const z = useZoom(zoom, onZoom, () => {
+  const smartCenter = () => {
     const f = focusRef.current;
     if (f) return { x: f.x, y: f.y };
-    return hoverRef.current ?? { x: 0.5, y: 0.5 };
-  });
+    return hoverRef.current ?? (birdRectRef.current ? rectCenter(birdRectRef.current) : { x: 0.5, y: 0.5 });
+  };
+  const z = useZoom(zoom, onZoom, smartCenter, birdTokenOf ? onShiftZ : undefined);
+  shiftZ.current = () => {
+    setFit(zoom === "fit" && loupeFit === "bird" ? "window" : "bird");
+    z.changeZoom("fit");
+  };
   useEffect(() => {
-    if (panRef) panRef.current = z.setCenter;
+    if (panRef) {
+      panRef.current = (c) => {
+        // Fitted to the bird: moving away from it is ordinary zoom at the same size.
+        if (birdRectRef.current) z.changeZoom(z.ratio(), c, { animate: false });
+        else z.setCenter(c);
+      };
+    }
     if (zoomRef) zoomRef.current = (nz, c) => z.changeZoom(nz, c);
     return () => {
       if (panRef) panRef.current = null;
       if (zoomRef) zoomRef.current = null;
     };
-  }, [panRef, zoomRef, z.setCenter, z.changeZoom]);
+  }, [panRef, zoomRef, z.setCenter, z.changeZoom, z.ratio]);
 
   // Tell the preview pool what we want (the filmstrip keeps the thumbnail
   // pool's range, neighbours included), then warm the neighbours.
@@ -733,13 +814,13 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
 
   const onFullLoaded = useCallback(
     (shown: number) => {
-      if (shown !== idx || zoom === "fit") return;
+      if (shown !== idx || (zoom === "fit" && !fitsBird)) return;
       // Only warm the next photo's full-res layer (in the current navigation direction)
       // AFTER the current photo's full-res is displayed.
       const next = items[pos + dirRef.current];
       prefetchedFull.current = next !== undefined && !entries[next]?.isVideo ? warm([previewUrl(generation, next, 0)]) : [];
     },
-    [generation, entries, items, pos, idx, zoom],
+    [generation, entries, items, pos, idx, zoom, fitsBird],
   );
 
   if (idx === null) {
@@ -796,6 +877,9 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
       focus={showFocusPoint ? focus : null}
       clipHighlights={clipHighlights}
       clipShadows={clipShadows}
+      brightnessOf={lift.factorOf}
+      birdRectOf={fitsBird ? birdRectOf : undefined}
+      onFitWindow={fitWindow}
       onHoverImage={(c) => {
         hoverRef.current = c;
       }}
@@ -823,13 +907,12 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
       <span className="shrink-0 whitespace-nowrap text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>
       <ZoomControls
         z={z}
-        smartCenter={() => {
-          const f = focusRef.current;
-          if (f) return { x: f.x, y: f.y };
-          return hoverRef.current ?? { x: 0.5, y: 0.5 };
-        }}
+        smartCenter={smartCenter}
+        fit={fitsBird ? "bird" : "window"}
+        onFit={birdTokenOf ? setFit : undefined}
       />
       <MarkBadges mark={mark} />
+      {lift.note && <span className="font-medium text-star">{lift.note}</span>}
     </Viewer>
   );
 }
@@ -852,14 +935,27 @@ interface FrameProps {
   focus?: FocusInfo | null;
   clipHighlights?: boolean;
   clipShadows?: boolean;
+  brightness?: number;
+  birdRect?: Rect | null;
+  onFitWindow?: () => void;
   onHoverImage?: (c: Center | null) => void;
   onRatio?: (r: number) => void;
   onViewport?: (vp: ViewportRect) => void;
 }
 
 /** One image; remounted per entry so load state never leaks between frames. */
-function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCenter, onZoom, onScreenLoaded, onFullLoaded, onPaintable, focus, clipHighlights = false, clipShadows = false, onHoverImage, onRatio, onViewport }: FrameProps) {
+function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCenter, onZoom, onScreenLoaded, onFullLoaded, onPaintable, focus, clipHighlights = false, clipShadows = false, brightness = 1, birdRect = null, onFitWindow, onHoverImage, onRatio, onViewport }: FrameProps) {
   const { t } = useTranslation();
+  /** 「适合」对准鸟时用的矩形 / The rectangle in view when "fit" means the bird. */
+  const fitted = zoom === "fit" ? birdRect : null;
+  /** Bigger than the whole picture, so the full-size layer is worth loading. */
+  const close = zoom !== "fit" || !!fitted;
+  const [rested, setRested] = useState(false);
+  useEffect(() => {
+    const id = window.setTimeout(() => setRested(true), BIRD_FULL_MS);
+    return () => window.clearTimeout(id);
+  }, []);
+  const wantFull = zoom !== "fit" || (!!fitted && rested);
   /** Full-resolution size (upright), from the file header. */
   const [full, setFull] = useState<{ w: number; h: number } | null>(null);
   /** Upright size of whatever layer loaded first, until `full` is known. */
@@ -874,13 +970,13 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
   useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), []);
 
   useEffect(() => {
-    if (zoom === "fit" || fullOk) {
+    if (!close || fullOk) {
       setShowHdHint(false);
       return;
     }
     const id = window.setTimeout(() => setShowHdHint(true), 250);
     return () => window.clearTimeout(id);
-  }, [zoom, fullOk]);
+  }, [close, fullOk]);
 
   useEffect(() => {
     let live = true;
@@ -969,7 +1065,7 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
     if (!dims) return null;
     const fitScale = Math.min(box.w / dims.w, box.h / dims.h);
     const smartFullScale = Math.max(oneToOneScale, fitScale * 2);
-    const s = zoom === "fit" ? fitScale : zoom === "full" ? smartFullScale : Math.max(fitScale, zoom * oneToOneScale);
+    const s = fitted ? birdFitScale(fitted, dims, box, oneToOneScale) : zoom === "fit" ? fitScale : zoom === "full" ? smartFullScale : Math.max(fitScale, zoom * oneToOneScale);
     return s / oneToOneScale;
   })();
   useEffect(() => {
@@ -980,7 +1076,7 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
     if (!dims || box.w <= 0 || box.h <= 0) return null;
     const fs = Math.min(box.w / dims.w, box.h / dims.h);
     const sfs = Math.max(oneToOneScale, fs * 2);
-    const sc = zoom === "fit" ? fs : zoom === "full" ? sfs : Math.max(fs, zoom * oneToOneScale);
+    const sc = fitted ? birdFitScale(fitted, dims, box, oneToOneScale) : zoom === "fit" ? fs : zoom === "full" ? sfs : Math.max(fs, zoom * oneToOneScale);
     const canP = dims.w * sc > box.w + 1 || dims.h * sc > box.h + 1;
     if (!canP) return FULL_VIEWPORT;
     const vw = Math.min(1, box.w / (dims.w * sc));
@@ -989,8 +1085,9 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
       const half = view / (2 * sz * sc);
       return half >= 0.5 ? 0.5 : Math.min(1 - half, Math.max(half, c));
     };
-    const cx0 = cax(center.x, box.w, dims.w);
-    const cy0 = cax(center.y, box.h, dims.h);
+    const at = fitted ? rectCenter(fitted) : center;
+    const cx0 = cax(at.x, box.w, dims.w);
+    const cy0 = cax(at.y, box.h, dims.h);
     return {
       x: Math.max(0, Math.min(1 - vw, cx0 - vw / 2)),
       y: Math.max(0, Math.min(1 - vh, cy0 - vh / 2)),
@@ -1027,15 +1124,16 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
   // Never shrink when pressing Z on small images / small drone DNG embedded previews.
   const smartFullScale = Math.max(oneToOneScale, fitScale * 2);
   // A ratio carried over from another image never draws this one below fit.
-  const s = zoom === "fit" ? fitScale : zoom === "full" ? smartFullScale : Math.max(fitScale, zoom * oneToOneScale);
+  const s = fitted ? birdFitScale(fitted, dims, box, oneToOneScale) : zoom === "fit" ? fitScale : zoom === "full" ? smartFullScale : Math.max(fitScale, zoom * oneToOneScale);
   const zoomed = zoom !== "fit";
   const canPan = W * s > box.w + 1 || H * s > box.h + 1;
   const clampAxis = (c: number, view: number, size: number) => {
     const half = view / (2 * size * s);
     return half >= 0.5 ? 0.5 : Math.min(1 - half, Math.max(half, c));
   };
-  const cx = zoomed ? clampAxis(center.x, box.w, W) : 0.5;
-  const cy = zoomed ? clampAxis(center.y, box.h, H) : 0.5;
+  const at = fitted ? rectCenter(fitted) : center;
+  const cx = close ? clampAxis(at.x, box.w, W) : 0.5;
+  const cy = close ? clampAxis(at.y, box.h, H) : 0.5;
   const left = box.w / 2 - cx * W * s;
   const top = box.h / 2 - cy * H * s;
 
@@ -1049,7 +1147,8 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
     const next = applyZoom(cur.ratio, factor, fitRatio);
     if (next === "fit") {
       live.current = { ratio: fitRatio, c: { x: 0.5, y: 0.5 } };
-      if (zoomed) onZoom("fit", undefined, { animate: false });
+      if (birdRect) onFitWindow?.(); // all the way out: the whole picture, not back to the bird
+      if (close) onZoom("fit", undefined, { animate: false });
       return;
     }
     // Keep the image point under the pointer where it is.
@@ -1076,7 +1175,7 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
     );
     if (kind === "trackpad") {
       lastTrackpad.current = now;
-      if (!zoomed || !canPan) return;
+      if (!close || !canPan) return;
       e.preventDefault();
       const cur = current();
       const sc = cur.ratio * oneToOneScale;
@@ -1085,7 +1184,8 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
         y: clampAxisAt(cur.c.y + e.deltaY / (H * sc), box.h, H, sc),
       };
       live.current = { ratio: cur.ratio, c };
-      onCenter(c);
+      if (fitted) onZoom(cur.ratio, c, { animate: false });
+      else onCenter(c);
       return;
     }
     e.preventDefault();
@@ -1126,9 +1226,13 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
     if (!canPan) return;
     if (!d.moved) {
       d.moved = true;
+      window.clearTimeout(lensTimer.current);
       setDragging(true);
     }
-    onCenter({ x: clampAxis(d.c.x - dx / (W * s), box.w, W), y: clampAxis(d.c.y - dy / (H * s), box.h, H) });
+    const c = { x: clampAxis(d.c.x - dx / (W * s), box.w, W), y: clampAxis(d.c.y - dy / (H * s), box.h, H) };
+    // Dragged off the bird: ordinary zoom at the same size.
+    if (fitted) onZoom(s / oneToOneScale, c, { animate: false });
+    else onCenter(c);
   };
   const onPointerUp = (e: React.PointerEvent) => {
     const d = drag.current;
@@ -1152,6 +1256,17 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
   };
 
   const layer = "absolute inset-0 h-full w-full [image-orientation:none]";
+  /** 图片和覆盖层用同一个位置，缩放拖动时才对得上 / Shared by the picture and its overlays so they move as one. */
+  const placed: CSSProperties = {
+    width: W,
+    height: H,
+    marginLeft: -W / 2,
+    marginTop: -H / 2,
+    transform: `translate3d(${(0.5 - cx) * W * s}px, ${(0.5 - cy) * H * s}px, 0) scale(${s})`,
+    willChange: "transform",
+    transition: animate ? `transform ${ANIM_MS}ms cubic-bezier(0.2, 0, 0, 1)` : undefined,
+  };
+  const filter = brightness > 1 ? `brightness(${brightness.toFixed(3)})` : undefined;
   return (
     <div
       ref={root}
@@ -1166,110 +1281,110 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
       }}
       onPointerLeave={() => onHoverImage?.(null)}
     >
-      <div
-        className="absolute top-1/2 left-1/2 origin-center"
-        style={{
-          width: W,
-          height: H,
-          marginLeft: -W / 2,
-          marginTop: -H / 2,
-          transform: `translate3d(${(0.5 - cx) * W * s}px, ${(0.5 - cy) * H * s}px, 0) scale(${s})`,
-          willChange: "transform",
-          transition: animate ? `transform ${ANIM_MS}ms cubic-bezier(0.2, 0, 0, 1)` : undefined,
-        }}
-      >
-        <img
-          src={thumbUrl(generation, idx, 0)}
-          alt=""
-          draggable={false}
-          className={layer}
-          onLoad={(e) => {
-            const img = e.currentTarget;
-            noteNatural(img);
-            void decoded(img).then(() => onPaintable?.("thumb"));
-          }}
-        />
-        {settledScreenUrl && settledScreenUrl !== previewUrl(generation, idx, size, attempt.screen) && (
+      {/* 滤镜加在视口大小的外层，不加在原图大小的那层，否则每帧要处理几千万像素。
+          The filter sits on a box the size of the view, not on the full-size picture inside it. */}
+      <div className="absolute inset-0 overflow-hidden" style={{ filter }}>
+        <div className="absolute top-1/2 left-1/2 origin-center" style={placed}>
           <img
-            src={settledScreenUrl}
+            src={thumbUrl(generation, idx, 0)}
             alt=""
             draggable={false}
             className={layer}
+            onLoad={(e) => {
+              const img = e.currentTarget;
+              noteNatural(img);
+              void decoded(img).then(() => onPaintable?.("thumb"));
+            }}
           />
-        )}
-        <img
-          key={previewUrl(generation, idx, size, attempt.screen)}
-          src={previewUrl(generation, idx, size, attempt.screen)}
-          alt=""
-          draggable={false}
-          decoding="async"
-          className={clsx(
-            layer,
-            (!screenOk || (settledScreenUrl !== null && settledScreenUrl !== previewUrl(generation, idx, size, attempt.screen))) &&
-              "opacity-0",
+          {settledScreenUrl && settledScreenUrl !== previewUrl(generation, idx, size, attempt.screen) && (
+            <img
+              src={settledScreenUrl}
+              alt=""
+              draggable={false}
+              className={layer}
+            />
           )}
-          onLoad={(e) => {
-            const img = e.currentTarget;
-            const url = previewUrl(generation, idx, size, attempt.screen);
-            noteNatural(img);
-            // Reveal only once decoded, so the layer never paints empty for a frame.
-            void decoded(img).then(() => {
-              setScreenOk(true);
-              setSettledScreenUrl(url);
-              onPaintable?.("screen");
-              onScreenLoaded(idx);
-            });
-          }}
-          onError={() => retry("screen")}
-        />
-        {zoomed && (
           <img
-            src={previewUrl(generation, idx, 0, attempt.full)}
+            key={previewUrl(generation, idx, size, attempt.screen)}
+            src={previewUrl(generation, idx, size, attempt.screen)}
             alt=""
             draggable={false}
             decoding="async"
-            className={clsx(layer, !fullOk && "opacity-0")}
+            className={clsx(
+              layer,
+              (!screenOk || (settledScreenUrl !== null && settledScreenUrl !== previewUrl(generation, idx, size, attempt.screen))) &&
+                "opacity-0",
+            )}
             onLoad={(e) => {
               const img = e.currentTarget;
-              if (img.naturalWidth > 0 && (!full || full.w !== img.naturalWidth)) {
-                setFull({ w: img.naturalWidth, h: img.naturalHeight });
-              }
-              // Decode the 8K full-size JPEG off the paint path before revealing.
+              const url = previewUrl(generation, idx, size, attempt.screen);
+              noteNatural(img);
+              // Reveal only once decoded, so the layer never paints empty for a frame.
               void decoded(img).then(() => {
-                setFullOk(true);
-                onPaintable?.("full");
-                onFullLoaded?.(idx);
+                setScreenOk(true);
+                setSettledScreenUrl(url);
+                onPaintable?.("screen");
+                onScreenLoaded(idx);
               });
             }}
-            onError={() => retry("full")}
+            onError={() => retry("screen")}
           />
-        )}
-        {(clipHighlights || clipShadows) && (
-          <ClippingOverlay
-            src={screenOk ? previewUrl(generation, idx, size, attempt.screen) : thumbUrl(generation, idx, 0)}
-            highlights={clipHighlights}
-            shadows={clipShadows}
-          />
-        )}
-        {focus && <FocusOverlay info={focus} width={W} height={H} />}
+          {wantFull && (
+            <img
+              src={previewUrl(generation, idx, 0, attempt.full)}
+              alt=""
+              draggable={false}
+              decoding="async"
+              className={clsx(layer, !fullOk && "opacity-0")}
+              onLoad={(e) => {
+                const img = e.currentTarget;
+                if (img.naturalWidth > 0 && (!full || full.w !== img.naturalWidth)) {
+                  setFull({ w: img.naturalWidth, h: img.naturalHeight });
+                }
+                // Decode the 8K full-size JPEG off the paint path before revealing.
+                void decoded(img).then(() => {
+                  setFullOk(true);
+                  onPaintable?.("full");
+                  onFullLoaded?.(idx);
+                });
+              }}
+              onError={() => retry("full")}
+            />
+          )}
+        </div>
       </div>
+      {/* 覆盖层在滤镜之外，警告色和对焦框不变色 / Overlays stay outside the filter and keep their colours. */}
+      {(clipHighlights || clipShadows || focus) && (
+        <div className="pointer-events-none absolute top-1/2 left-1/2 origin-center" style={placed}>
+          {(clipHighlights || clipShadows) && (
+            <ClippingOverlay
+              src={screenOk ? previewUrl(generation, idx, size, attempt.screen) : thumbUrl(generation, idx, 0)}
+              highlights={clipHighlights}
+              shadows={clipShadows}
+            />
+          )}
+          {focus && <FocusOverlay info={focus} width={W} height={H} />}
+        </div>
+      )}
       {lens && (
         <div
           className="pointer-events-none absolute z-10 overflow-hidden rounded-full bg-bg-primary shadow-lg ring-2 ring-white/70"
           style={{ width: LENS_SIZE, height: LENS_SIZE, left: lens.x - LENS_SIZE / 2, top: lens.y - LENS_SIZE / 2 }}
         >
-          <div
-            className="absolute"
-            style={{
-              width: W * smartFullScale,
-              height: H * smartFullScale,
-              left: LENS_SIZE / 2 - ((lens.x - left) / s) * smartFullScale,
-              top: LENS_SIZE / 2 - ((lens.y - top) / s) * smartFullScale,
-            }}
-          >
-            {/* The screen preview shows at once; the full-size picture covers it when loaded. */}
-            <img src={previewUrl(generation, idx, size, attempt.screen)} alt="" draggable={false} className={layer} />
-            <img src={previewUrl(generation, idx, 0, attempt.full)} alt="" draggable={false} decoding="async" className={layer} />
+          <div className="absolute inset-0 overflow-hidden rounded-full" style={{ filter }}>
+            <div
+              className="absolute"
+              style={{
+                width: W * smartFullScale,
+                height: H * smartFullScale,
+                left: LENS_SIZE / 2 - ((lens.x - left) / s) * smartFullScale,
+                top: LENS_SIZE / 2 - ((lens.y - top) / s) * smartFullScale,
+              }}
+            >
+              {/* The screen preview shows at once; the full-size picture covers it when loaded. */}
+              <img src={previewUrl(generation, idx, size, attempt.screen)} alt="" draggable={false} className={layer} />
+              <img src={previewUrl(generation, idx, 0, attempt.full)} alt="" draggable={false} decoding="async" className={layer} />
+            </div>
           </div>
         </div>
       )}

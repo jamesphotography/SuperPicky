@@ -794,7 +794,9 @@
     "labBirdStatsOpen": "Open Stats",
     "gridBirdCrop": "Crop grid thumbnails to the bird",
     "gridBirdCropDesc": "In culled folders, grid thumbnails zoom in on the bird, always keeping its head and whole body. Display only: photos are not changed, and a double-click still opens the full frame. You can also switch it with the crop button in the grid toolbar or the Z key.",
-    "gridBirdCropSpeed": "Thumbnails take 4–8 times as long to generate, so fast scrolling may have to wait; ones already shown are cached."
+    "gridBirdCropSpeed": "Thumbnails take 4–8 times as long to generate, so fast scrolling may have to wait; ones already shown are cached.",
+    "birdLiftAuto": "Brighten dark birds when fitted to the bird",
+    "birdLiftAutoDesc": "With \"Bird\" chosen in the single view (Shift+Z), dark birds are brightened by themselves and holding L shows the original. When off, they are brightened only while L is held. Display only: photos are not changed."
   },
   "error": {
     "superpickyDbUnreadable": "Could not read the culling records (damaged, in use, or an unsupported version), so culling data is not shown: {{detail}}",
@@ -848,7 +850,9 @@
     "featPanoTitle": "Built-in Panorama Stitch (⌘⇧P)",
     "featPanoDesc": "Select overlapping landscape or aerial frames in Grid and press ⌘⇧P to stitch.",
     "scPano": "Panorama stitch",
-    "scBirdCrop": "Crop grid thumbnails to the bird (culled folders)"
+    "scBirdCrop": "Crop grid thumbnails to the bird (culled folders)",
+    "scBirdLift": "Hold: brighten a dark bird, or see the original when that is automatic (display only)",
+    "scFitBird": "Single view: fit bird / fit window"
   },
   "about": {
     "ackBirdTrace": "Bird species identification model · CC BY-NC 4.0",
@@ -863,7 +867,9 @@
     "aboutTagline": "Fast RAW browsing and bird photo culling"
   },
   "keys": {
-    "birdCrop": "Crop to bird"
+    "birdCrop": "Crop to bird",
+    "birdLift": "Hold to brighten bird",
+    "fitBird": "Fit bird"
   },
   "menu": {
     "birdCrop": "Crop Grid to Birds (Z)",
@@ -925,5 +931,13 @@
     "openSettings": "Open System Settings",
     "metaFailedNote": "Metadata could not be written for {{count}} photo(s). You can retry now.",
     "retryMetadata": "Retry metadata"
+  },
+  "birdLift": {
+    "on": "Viewing brighter ×{{factor}}",
+    "bright": "The bird is bright enough, nothing changed",
+    "noBird": "No bird position for this photo, nothing changed",
+    "failed": "The thumbnail could not be read, nothing changed",
+    "fitBird": "Bird",
+    "original": "Original brightness"
   }
 }

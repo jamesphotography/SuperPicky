@@ -75,7 +75,11 @@ export function useCullingHelp({
         : []),
     ],
     moreFeatures: panoOn ? [{ icon: Layers, title: t("help.featPanoTitle"), desc: t("help.featPanoDesc") }] : [],
-    viewKeys: [{ keys: ["Z"], label: t("help.scBirdCrop") }],
+    viewKeys: [
+      { keys: ["Z"], label: t("help.scBirdCrop") },
+      { keys: [`${shift}Z`], label: t("help.scFitBird") },
+      { keys: ["L"], label: t("help.scBirdLift") },
+    ],
     toolKeys: [
       { keys: [`${mod}${shift}I`], label: t("help.scBirdId") },
       { keys: [`${mod}${shift}F`], label: t("help.scLookup") },

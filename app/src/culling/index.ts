@@ -11,6 +11,9 @@ export { useCullingHelp } from "./HelpSections";
 export { BirdTools, CullingMonitor, LabTools } from "./HomeSections";
 export { CullingInfo, FillFromRecordButton, KeywordSuggestions } from "./InfoSections";
 export { useCullingMetadata } from "./MetadataSections";
+export { FitBirdButton } from "./FitBirdButton";
+export { useBirdFrames, type BirdRectOf, type BirdTokenOf } from "./useBirdFrames";
+export { useBirdLift } from "./useBirdLift";
 export { CullingPhotoMenu } from "./PhotoMenu";
 export {
   BirdCropSetting,

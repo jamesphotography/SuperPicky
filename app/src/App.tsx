@@ -2041,6 +2041,13 @@ export default function App() {
     };
   }, []);
 
+  const birdTokenOf = useCallback((i: number) => sp?.records[i]?.birdCrop ?? null, [sp]);
+  /** 单张视图的「适合」对准鸟 / "Fit" in the single view shows the bird. */
+  const loupeFitsBird = view === "loupe" && culling.hasBirdCrops && settings.loupeFit === "bird" && !slideshow;
+  const fitWindow = useCallback(() => {
+    if (loupeFitsBird) updateSettings({ loupeFit: "window" });
+  }, [loupeFitsBird]);
+
   const toggleSlideshow = useCallback(() => {
     if (slideshowRef.current) {
       exitFullscreen();
@@ -2970,6 +2977,8 @@ export default function App() {
                   zoom={zoom}
                   onPan={handleNavPan}
                   onZoom={handleNavZoom}
+                  fitsBird={loupeFitsBird}
+                  onFitWindow={fitWindow}
                   onClose={() => updateSettings({ showNavigator: false })}
                 />
               ) : null
@@ -3061,6 +3070,8 @@ export default function App() {
                         viewport={navViewport}
                         onPan={handleNavPan}
                         onZoom={handleNavZoom}
+                        fitsBird={loupeFitsBird}
+                        onFitWindow={fitWindow}
                         onClose={() => updateSettings({ showNavigator: false })}
                       />
                     ) : null
@@ -3104,6 +3115,9 @@ export default function App() {
                   clipShadows={settings.showClipping || clipHover === "shadows"}
                   infoOverlay={settings.infoOverlay}
                   sp={sp && selected !== null ? (sp.records[selected] ?? null) : null}
+                  birdTokenOf={culling.hasBirdCrops ? birdTokenOf : undefined}
+                  slideshow={slideshow}
+                  dialogOpen={appDialogOpen || settingsPage !== null}
                   rotVersion={rotVersion}
                   onOpenVideo={openVideoExternal}
                   panRef={navPanRef}
@@ -3123,6 +3137,8 @@ export default function App() {
                         viewport={navViewport}
                         onPan={handleNavPan}
                         onZoom={handleNavZoom}
+                        fitsBird={loupeFitsBird}
+                        onFitWindow={fitWindow}
                         onClose={() => updateSettings({ showNavigator: false })}
                       />
                     ) : null

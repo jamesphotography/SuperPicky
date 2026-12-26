@@ -1740,6 +1740,10 @@ export const quickExportStart = (req: QuickExportRequest) =>
 export const quickExportBirdCrops = (generation: number, indices: number[]) =>
   invoke<(CropSpecPayload | null)[]>("quick_export_bird_crops", { generation, indices });
 
+/** The bird's own box, `[x, y, w, h]` of the photo as shown, no room added (null: no bird position). */
+export const birdBox = (generation: number, idx: number) =>
+  invoke<[number, number, number, number] | null>("bird_box", { generation, idx });
+
 export const quickExportCancel = () => invoke<boolean>("quick_export_cancel");
 
 export const listSystemFonts = () => invoke<string[]>("list_system_fonts");

@@ -206,6 +206,16 @@ impl Thumbs {
         bird_rect(&bird, head, &view)
     }
 
+    /// 鸟本身的框（归一化，按显示方向），四周不留空，用来测光；其余同 `bird_crop`。
+    /// The bird's own box, `[x, y, w, h]` of the shown frame, without the room `bird_crop`
+    /// adds: for metering. `None` in the same cases.
+    #[cfg(feature = "culling")]
+    pub fn bird_box(&self, generation: u64, idx: u32, path: &Path) -> Option<[f64; 4]> {
+        let (bird, _) = locate_bird(&self.bird(generation, idx)?)?;
+        let view = crate::stats::thumbs::read_view(path, self.orientation(generation, idx))?;
+        shown_bird(&bird, &view)
+    }
+
     pub fn start_workers(self: &Arc<Self>) -> usize {
         let n = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(2).max(2);
         for i in 0..n {
@@ -748,25 +758,32 @@ fn locate_bird(hint: &BirdHint) -> Option<(crate::stats::bbox::BirdBox, Option<c
     }
 }
 
-/// 网格与快速导出共用的保头裁剪矩形（归一化，按显示方向）。
-/// The head-keeping crop, normalized to the shown frame: the one rule behind the grid and
-/// Quick Export. `None`: the box was found on a picture of another shape (it would land elsewhere).
+/// 鸟框换算到显示方向；检测图和照片形状不同时为 `None`（框会落到别处）。
+/// The bird's box in the shown frame. `None`: the box was found on a picture of another
+/// shape (it would land elsewhere).
 #[cfg(feature = "culling")]
-fn bird_rect(
-    bird: &crate::stats::bbox::BirdBox,
-    head: Option<crate::stats::bbox::Head>,
-    v: &crate::stats::thumbs::View,
-) -> Option<[f64; 4]> {
-    use crate::stats::bbox;
+fn shown_bird(bird: &crate::stats::bbox::BirdBox, v: &crate::stats::thumbs::View) -> Option<[f64; 4]> {
     if let Some((fw, fh)) = bird.frame {
         let shape = |w: u32, h: u32| f64::from(w.max(h)) / f64::from(w.min(h).max(1));
         if (shape(fw, fh) - shape(v.stored.0, v.stored.1)).abs() > 0.03 {
             return None;
         }
     }
-    let rect = bbox::to_shown(bird.rect, bird.frame, v.stored, v.file, v.shown);
+    Some(crate::stats::bbox::to_shown(bird.rect, bird.frame, v.stored, v.file, v.shown))
+}
+
+/// 网格与快速导出共用的保头裁剪矩形（归一化，按显示方向）。
+/// The head-keeping crop, normalized to the shown frame: the one rule behind the grid and
+/// Quick Export. `None` as for `shown_bird`.
+#[cfg(feature = "culling")]
+fn bird_rect(
+    bird: &crate::stats::bbox::BirdBox,
+    head: Option<crate::stats::bbox::Head>,
+    v: &crate::stats::thumbs::View,
+) -> Option<[f64; 4]> {
+    let rect = shown_bird(bird, v)?;
     let head = head.map(|h| h.to_shown(bird.frame, v.stored, v.file, v.shown));
-    Some(bbox::head_frame(rect, head, v.aspect))
+    Some(crate::stats::bbox::head_frame(rect, head, v.aspect))
 }
 
 /// The photo cropped around its bird, head kept (`bbox::head_frame`). `None`: no usable box.
@@ -1113,6 +1130,8 @@ mod tests {
 
         let path = nef.clone();
         let unturned = t.bird_crop(g, 0, &path).expect("crop rect");
+        let near = |a: [f64; 4], b: [f64; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
+        assert!(near(t.bird_box(g, 0, &path).expect("bird box"), [0.4, 0.4, 0.1, 0.1]), "no room added");
 
         // Turned by the user: the old crop is dropped and the new one is portrait.
         marks.set_folder(g, vec![nef], vec![None]);
@@ -1125,12 +1144,36 @@ mod tests {
         assert!(r.iter().all(|v| (0.0..=1.0).contains(v)) && r[0] + r[2] <= 1.0001 && r[1] + r[3] <= 1.0001);
         assert_ne!(r, unturned);
         assert_eq!(t.bird_crop(g + 1, 0, &path), None, "another folder");
+        let turned = t.bird_box(g, 0, &path).expect("bird box");
+        assert!(near(turned, [0.5, 0.4, 0.1, 0.1]), "turned clockwise: {turned:?}");
+        assert_eq!(t.bird_box(g + 1, 0, &path), None, "another folder");
 
         // Re-culled: a new address with a new picture.
         t.set_birds(g, vec![Some(hint(0.2))]);
         let fresh = t.run((g, 0, Kind::Bird(hint(0.2).token())));
         assert_eq!(fresh.status(), StatusCode::OK);
         assert_ne!(fresh.body(), crop.body());
+    }
+
+    /// Every EXIF turn, with the box found before or after it, lands on the same bird.
+    #[cfg(feature = "culling")]
+    #[test]
+    fn shown_bird_follows_orientation() {
+        use crate::stats::{bbox::BirdBox, thumbs::View};
+        let near = |a: Option<[f64; 4]>, b: [f64; 4]| {
+            let a = a.expect("box");
+            assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6), "{a:?} vs {b:?}");
+        };
+        let view = |o: u16| View { stored: (6000, 4000), file: o, shown: o, aspect: if o >= 5 { 2.0 / 3.0 } else { 1.5 } };
+        let bird = |rect, frame| BirdBox { rect, frame: Some(frame) };
+        let stored = [0.1, 0.2, 0.3, 0.1];
+        near(super::shown_bird(&bird(stored, (1024, 683)), &view(1)), stored);
+        // 6: 顺时针转 90° 显示；8: 逆时针 / 6 is shown turned clockwise, 8 counter-clockwise.
+        for (o, upright) in [(6, [0.7, 0.1, 0.1, 0.3]), (8, [0.2, 0.6, 0.1, 0.3])] {
+            near(super::shown_bird(&bird(stored, (1024, 683)), &view(o)), upright);
+            near(super::shown_bird(&bird(upright, (683, 1024)), &view(o)), upright);
+        }
+        assert_eq!(super::shown_bird(&bird(stored, (1000, 1000)), &view(1)), None, "another shape");
     }
 
     /// No usable box: the whole frame, and nothing kept on disk under the crop's key.
@@ -1150,6 +1193,7 @@ mod tests {
             t.set_birds(g, vec![Some(hint)]);
             assert_eq!(t.run(key).body(), &whole);
             assert_eq!(t.bird_crop(g, 0, &nef), None);
+            assert_eq!(t.bird_box(g, 0, &nef), None);
             assert!(t.disk_key(key, None).and_then(|k| t.disk_for(g)?.get(&k)).is_none());
         }
     }

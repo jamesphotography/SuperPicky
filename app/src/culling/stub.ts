@@ -11,6 +11,8 @@ const NO_BURSTS: Culling["groupBursts"] = () => [];
 /** 每次渲染都返回同一个对象，依赖它的 effect 才不会反复执行 / Stable objects, so effects depending on them do not re-run. */
 const NO_CROPS = { available: false, on: false, toggle: noop, crops: null, load: async () => null };
 const NO_METADATA = { syncOptions: null, section: null };
+const NO_FRAMES = () => null;
+const NO_LIFT = { factorOf: () => 1, note: null };
 const NO_FOLDER_PROPS: Culling["folderProps"] = {};
 
 const empty = {
@@ -78,6 +80,9 @@ const empty = {
   FillFromRecordButton: Nothing,
   KeywordSuggestions: Nothing,
   useCullingMetadata: () => NO_METADATA,
+  FitBirdButton: Nothing,
+  useBirdFrames: () => NO_FRAMES,
+  useBirdLift: () => NO_LIFT,
   CullingPhotoMenu: Nothing,
   BirdCropSetting: Nothing,
   CullingAboutSections: Nothing,
@@ -108,6 +113,9 @@ export const {
   FillFromRecordButton,
   KeywordSuggestions,
   useCullingMetadata,
+  FitBirdButton,
+  useBirdFrames,
+  useBirdLift,
   CullingPhotoMenu,
   BirdCropSetting,
   CullingAboutSections,

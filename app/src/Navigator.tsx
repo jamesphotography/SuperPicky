@@ -22,6 +22,10 @@ interface Props {
   rotVersion?: number;
   viewport: ViewportRect;
   zoom?: Zoom;
+  /** 「适合」现在对准的是鸟，不是整张 / "Fit" shows the bird right now, not the whole picture. */
+  fitsBird?: boolean;
+  /** 点了「适合窗口」/ "Fit" was clicked: the whole picture. */
+  onFitWindow?: () => void;
   onPan: (center: Center) => void;
   onZoom?: (z: Zoom, center?: Center) => void;
   onClose: () => void;
@@ -40,6 +44,8 @@ export function Navigator({
   rotVersion = 0,
   viewport,
   zoom,
+  fitsBird = false,
+  onFitWindow,
   onPan,
   onZoom,
   onClose,
@@ -170,7 +176,7 @@ export function Navigator({
     );
   }
 
-  const isFit = zoom === "fit";
+  const isFit = zoom === "fit" && !fitsBird;
   const is100 = zoom === 1 || zoom === "full";
   const is200 = zoom === 2;
   const zoomBtnCls = (active: boolean) =>
@@ -194,7 +200,10 @@ export function Navigator({
         <div className="flex items-center gap-0.5">
           {onZoom && (
             <>
-              <button type="button" className={zoomBtnCls(isFit)} onClick={() => onZoom("fit")}>
+              <button type="button" className={zoomBtnCls(isFit)} onClick={() => {
+                onFitWindow?.();
+                onZoom("fit");
+              }}>
                 {t("loupe.fit")}
               </button>
               <button type="button" className={zoomBtnCls(is100)} onClick={() => onZoom(1)}>

@@ -56,6 +56,8 @@ const ITEMS: Record<View, Item[]> = {
   loupe: [
     [["Z", "Space"], "zoom", "items"],
     [["A"], "focusPoint", "items"],
+    [["⇧Z"], "fitBird", "birdCrop"],
+    [["L"], "birdLift", "birdCrop"],
     [["I"], "infoOverlay", "items"],
     [["F"], "fullscreen", "items"],
     [["S"], "slideshow", "items"],

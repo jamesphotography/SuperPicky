@@ -7,6 +7,8 @@ export type StartupMode = "cull" | "browse";
 export type UiSize = "standard" | "large" | "xlarge";
 export const UI_SCALE: Record<UiSize, number> = { standard: 1, large: 1.125, xlarge: 1.25 };
 export type StagingMode = "auto" | "always" | "never";
+/** What "fit" means in the single view: the whole picture, or the bird. */
+export type LoupeFit = "window" | "bird";
 export type InfoOverlayMode = "off" | "compact" | "detail";
 
 export function cycleInfoOverlay(mode: InfoOverlayMode): InfoOverlayMode {
@@ -82,6 +84,11 @@ export interface Settings {
   labAesthetics: boolean;
   /** Grid thumbnails of culled photos cropped around the bird, head kept (default on). */
   gridBirdCrop: boolean;
+  /** 单张视图上次用的「适合」方式 / The kind of fit last used in the single view (culled folders). */
+  loupeFit: LoupeFit;
+  /** 适合鸟时自动调亮暗鸟，按住 L 看原亮度；关掉则只在按住 L 时调亮。
+   *  Fitted to the bird, a dark one is brightened and L shows the original; off: only while L is held. */
+  birdLiftAuto: boolean;
   /** Single view: go to the next photo after a star, flag or colour key. */
   autoAdvance: boolean;
   /** Reload the open folder when other programs add or delete photos. */
@@ -133,6 +140,8 @@ const DEFAULTS: Settings = {
   labPanorama: false,
   labAesthetics: false,
   gridBirdCrop: HAS_CULLING,
+  loupeFit: "window",
+  birdLiftAuto: true,
   autoAdvance: false,
   autoRefresh: true,
   slideshowSeconds: 4,

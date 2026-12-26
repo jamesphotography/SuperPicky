@@ -778,7 +778,9 @@
     "labBirdStatsOpen": "開啟統計",
     "gridBirdCrop": "網格按鳥裁切顯示",
     "gridBirdCropDesc": "在選過鳥的資料夾裡，網格縮圖自動裁到鳥的位置，保證鳥頭和整隻鳥完整。只影響網格顯示，不改照片；雙擊開啟仍是完整畫面。也可以用網格工具列的裁切按鈕或 Z 鍵切換。",
-    "gridBirdCropSpeed": "開啟後，產生縮圖的時間是原來的 4–8 倍，快速捲動時可能要等一下；看過的會快取。"
+    "gridBirdCropSpeed": "開啟後，產生縮圖的時間是原來的 4–8 倍，快速捲動時可能要等一下；看過的會快取。",
+    "birdLiftAuto": "「符合鳥」時自動調亮暗鳥",
+    "birdLiftAutoDesc": "單張檢視選「符合鳥」（Shift+Z）時，暗處的鳥自動調亮，按住 L 看原亮度。關掉後平時不調亮，只在按住 L 時調亮。只影響顯示，不改照片。"
   },
   "error": {
     "superpickyDbUnreadable": "無法讀取選片記錄（可能已損毀、正被使用或版本不支援），選片資料未顯示：{{detail}}",
@@ -832,7 +834,9 @@
     "featPanoTitle": "內建全景接片 (⌘⇧P)",
     "featPanoDesc": "在網格中選取多張連續風景/空拍照片，按 ⌘⇧P 直接預覽並拼接高解析度全景圖。",
     "scPano": "全景接片",
-    "scBirdCrop": "網格按鳥裁切顯示（選過鳥的資料夾）"
+    "scBirdCrop": "網格按鳥裁切顯示（選過鳥的資料夾）",
+    "scBirdLift": "按住：調亮暗處的鳥；自動調亮時看原亮度（只改顯示）",
+    "scFitBird": "單張檢視：符合鳥 / 符合視窗"
   },
   "about": {
     "ackBirdTrace": "鳥類物種辨識模型 · CC BY-NC 4.0",
@@ -847,7 +851,9 @@
     "aboutTagline": "快速瀏覽 RAW 與鳥類照片選片"
   },
   "keys": {
-    "birdCrop": "按鳥裁切"
+    "birdCrop": "按鳥裁切",
+    "birdLift": "按住看清暗鳥",
+    "fitBird": "符合鳥"
   },
   "menu": {
     "birdCrop": "網格按鳥裁切顯示 (Z)",
@@ -909,5 +915,13 @@
     "openSettings": "開啟系統設定",
     "metaFailedNote": "有 {{count}} 張照片的標題/關鍵字未能寫入，可立即重試。",
     "retryMetadata": "重試寫入中繼資料"
+  },
+  "birdLift": {
+    "on": "看片調亮 ×{{factor}}",
+    "bright": "鳥已經夠亮，沒有調亮",
+    "noBird": "這張沒有鳥的位置，沒有調亮",
+    "failed": "讀不到縮圖，沒有調亮",
+    "fitBird": "符合鳥",
+    "original": "原亮度"
   }
 }

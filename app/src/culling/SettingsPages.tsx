@@ -64,6 +64,12 @@ export function BirdCropSetting() {
       />
       <span className="pl-9 text-xs text-text-tertiary">{t("settings.gridBirdCropDesc")}</span>
       <span className="pl-9 text-xs text-text-tertiary">{t("settings.gridBirdCropSpeed")}</span>
+      <Switch
+        checked={settings.birdLiftAuto}
+        onChange={(birdLiftAuto) => updateSettings({ birdLiftAuto })}
+        label={t("settings.birdLiftAuto")}
+      />
+      <span className="pl-9 text-xs text-text-tertiary">{t("settings.birdLiftAutoDesc")}</span>
     </div>
   );
 }

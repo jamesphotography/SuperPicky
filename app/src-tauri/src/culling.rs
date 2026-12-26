@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicU64;
 
 use super::*;
+use crate::marks::Store;
 
 /// 选鸟部分的菜单项，前端按 id 处理 / Culling menu entries, handled by the front end by id.
 pub(crate) const MENU_ACTIONS: [&str; 7] = ["apple-photos", "bird-crop", "open-workbench", "open-stats", "birdid", "species-lookup", "pano-stitch"];
@@ -198,6 +199,24 @@ pub(crate) struct BirdIdState {
     active_seq: AtomicU64,
     /// Last temporary paste / screenshot file created in `birdid-paste/`, cleaned on next paste or close.
     last_temp: Mutex<Option<PathBuf>>,
+}
+
+/// 这张照片里鸟的框（归一化，按显示方向），看片调亮用它测光；没有鸟框时为 `null`。
+/// The bird's box in one photo as shown, for the view-only lift to meter; `None` without one.
+#[tauri::command]
+pub(crate) async fn bird_box(
+    generation: u64,
+    idx: u32,
+    thumbs: State<'_, Arc<Thumbs>>,
+    store: State<'_, Arc<Store>>,
+) -> Result<Option<[f64; 4]>, String> {
+    let (thumbs, store) = (Arc::clone(&thumbs), Arc::clone(&store));
+    tauri::async_runtime::spawn_blocking(move || {
+        let snap = store.entries_snapshot(generation, &[idx])?;
+        Ok(snap.first().and_then(|(_, path, _)| thumbs.bird_box(generation, idx, path)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

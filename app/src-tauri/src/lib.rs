@@ -2265,6 +2265,8 @@ pub fn run() {
             #[cfg(feature = "culling")]
             culling::load_superpicky,
             #[cfg(feature = "culling")]
+            culling::bird_box,
+            #[cfg(feature = "culling")]
             culling::load_aesthetics,
             #[cfg(feature = "culling")]
             culling::aesthetics_folder_status,
