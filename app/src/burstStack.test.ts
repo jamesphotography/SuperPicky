@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   superpickyBurstStacks,
   buildStackedTiles,
+  stackDisplayOrder,
   burstControlMode,
   burstGapThresholdMs,
   countBurstControlItems,
@@ -171,6 +172,20 @@ describe("buildStackedTiles and pickStackCompareIndices", () => {
     expect(expanded.map((t) => t.index)).toEqual([0, 1, 2, 3, 4]);
     expect(expanded[3].isCover).toBe(true);
     expect(expanded[1].expanded).toBe(true);
+  });
+
+  it("orders an expanded burst by the chosen sort, ties by capture order", () => {
+    const stack = { id: "a", members: [1, 2, 3, 4], coverIndex: 3, durationMs: 300, approxFps: 10 };
+    const sharp: Record<number, number> = { 1: 200, 2: 500, 3: 700, 4: 200 };
+    const bySharpness = (a: number, b: number) => sharp[b] - sharp[a];
+    const tiles = buildStackedTiles([3, 0, 2, 1, 4], [stack], new Set(["a"]), bySharpness);
+    expect(tiles.map((t) => t.index)).toEqual([3, 2, 1, 4, 0]);
+    expect(tiles.map((t) => t.stackPos)).toEqual([0, 1, 2, 3, 0]);
+    expect(tiles.filter((t) => t.isCover).map((t) => t.index)).toEqual([3]);
+    // Sorted by time or name there is no culling order: capture order stays.
+    expect(stackDisplayOrder(stack, null)).toEqual([1, 2, 3, 4]);
+    // Compare samples the burst over time, so the stack itself keeps capture order.
+    expect(stack.members).toEqual([1, 2, 3, 4]);
   });
 
   it("samples up to 6 frames for Compare with cover first", () => {

@@ -46,7 +46,7 @@ export interface StackedTile {
   stack: BurstStack | null;
   /** True when this tile is the cover frame of its stack. */
   isCover: boolean;
-  /** 0-based chronological position within the stack (0 for standalone). */
+  /** 0-based position within the stack as shown (0 for standalone). */
   stackPos: number;
   /** True when this tile is part of an expanded stack. */
   expanded: boolean;
@@ -249,16 +249,28 @@ export function superpickyBurstStacks(
   return stacks;
 }
 
+/** 按当前排序比较两张照片；按时间或文件名排时为 null / The chosen culling sort; null for time or name. */
+export type StackCompare = ((a: number, b: number) => number) | null;
+
+/**
+ * 展开后组内的显示顺序：跟随当前排序（锐度、美学等），相同时按拍摄顺序。
+ * The order an expanded stack is shown in: the chosen sort, ties in capture order.
+ */
+export function stackDisplayOrder(stack: BurstStack, compare: StackCompare): number[] {
+  return compare ? [...stack.members].sort(compare) : stack.members;
+}
+
 /**
  * Projects `visibleIndices` into grid tiles with collapsed/expanded burst stacks.
  * Each stack appears once at the slot of its first visible member; when collapsed it
  * renders `coverIndex`, and when expanded all `members` appear contiguously in
- * chronological order.
+ * `stackDisplayOrder`.
  */
 export function buildStackedTiles(
   visibleIndices: readonly number[],
   stacks: readonly BurstStack[],
   expandedStackIds: ReadonlySet<string>,
+  compare: StackCompare = null,
 ): StackedTile[] {
   if (stacks.length === 0) {
     return visibleIndices.map((index) => ({
@@ -286,7 +298,7 @@ export function buildStackedTiles(
     if (emitted.has(st.id)) continue;
     emitted.add(st.id);
     if (expandedStackIds.has(st.id)) {
-      st.members.forEach((m, pos) => {
+      stackDisplayOrder(st, compare).forEach((m, pos) => {
         out.push({
           index: m,
           stack: st,

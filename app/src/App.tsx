@@ -121,6 +121,7 @@ import {
   countBurstControlItems,
   detectBurstStacks,
   pickStackCompareIndices,
+  stackDisplayOrder,
   type BurstStack,
 } from "./burstStack";
 import { matchesMedia } from "./mediaFilter";
@@ -1168,9 +1169,9 @@ export default function App() {
   const stackedTiles = useMemo(
     () =>
       settings.burstStackEnabled && burstStacks.length > 0
-        ? buildStackedTiles(baseItems, burstStacks, expandedStacks)
+        ? buildStackedTiles(baseItems, burstStacks, expandedStacks, culling.compare)
         : null,
-    [settings.burstStackEnabled, burstStacks, baseItems, expandedStacks],
+    [settings.burstStackEnabled, burstStacks, baseItems, expandedStacks, culling.compare],
   );
 
   const items = useMemo(
@@ -1190,8 +1191,8 @@ export default function App() {
       next.add(st.id);
       return next;
     });
-    setSel({ active: st.coverIndex, anchor: st.members[0] ?? st.coverIndex, set: new Set(st.members) });
-  }, []);
+    setSel({ active: st.coverIndex, anchor: stackDisplayOrder(st, culling.compare)[0] ?? st.coverIndex, set: new Set(st.members) });
+  }, [culling.compare]);
 
   const toggleStack = useCallback(
     (stackId: string) => {
@@ -1206,13 +1207,13 @@ export default function App() {
         if (willExpand) {
           // Expanding a burst stack selects all its frames by default so the user
           // can immediately see the exact group span, press C to compare, or batch-mark.
-          setSel({ active: st.coverIndex, anchor: st.members[0] ?? st.coverIndex, set: new Set(st.members) });
+          setSel({ active: st.coverIndex, anchor: stackDisplayOrder(st, culling.compare)[0] ?? st.coverIndex, set: new Set(st.members) });
         } else {
           setSel(single(st.coverIndex));
         }
       }
     },
-    [burstStacks, expandedStacks],
+    [burstStacks, expandedStacks, culling.compare],
   );
 
   const expandAllStacks = useCallback(() => {
