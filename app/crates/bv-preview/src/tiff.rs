@@ -1,4 +1,4 @@
-//! TIFF-based RAW containers: NEF, ARW, ORF, DNG, PEF, …
+//! TIFF-based RAW containers: NEF, ARW, ORF, DNG, PEF, RW2, …
 //!
 //! Walks the IFD chain, SubIFDs, the Exif IFD and the Nikon / Olympus maker
 //! notes, collecting every byte range that *might* be a JPEG. The caller
@@ -32,6 +32,11 @@ const TAG_GPS_ALT_REF: u16 = 0x0005;
 const TAG_GPS_ALT: u16 = 0x0006;
 const TAG_GPS_STATUS: u16 = 0x0009;
 const TAG_MAKER_NOTE: u16 = 0x927C;
+/// 松下的预览图标签，只在 RW2 里是这个意思；新机型的第二张更大。
+/// Panasonic's previews, with this meaning in RW2 only; newer bodies add the larger second one.
+const TAG_PANASONIC_JPEG: u16 = 0x002E;
+const TAG_PANASONIC_JPEG2: u16 = 0x0127;
+const PANASONIC_MAGIC: u16 = 0x55;
 const TAG_NIKON_PREVIEW_IFD: u16 = 0x0011;
 const TAG_OLYMPUS_CAMERA_SETTINGS: u16 = 0x2020;
 const TAG_OLYMPUS_PREVIEW_START: u16 = 0x0101;
@@ -133,6 +138,8 @@ pub struct Walker<'a> {
     pub candidates: Vec<Candidate>,
     pub orientation: Option<u16>,
     pub meta: Meta,
+    /// The file is a Panasonic RW2.
+    panasonic: bool,
     visited: HashSet<u64>,
     main_index: u8,
     sub_index: u8,
@@ -145,7 +152,12 @@ pub fn sniff(head: &[u8]) -> bool {
         return false;
     }
     // 42 = TIFF, 0x4F52 / 0x5352 = Olympus ORF ("IIRO" / "IIRS"), 0x55 = Panasonic RW2.
-    matches!(e.u16(&head[2..]), 42 | 0x4F52 | 0x5352 | 0x55)
+    matches!(e.u16(&head[2..]), 42 | 0x4F52 | 0x5352 | PANASONIC_MAGIC)
+}
+
+/// Is this a Panasonic RW2? Its shooting data is in the EXIF of the embedded JPEG.
+pub fn is_panasonic(head: &[u8]) -> bool {
+    head.len() >= 4 && Endian::from_marker(head).is_some_and(|e| e.u16(&head[2..]) == PANASONIC_MAGIC)
 }
 
 impl<'a> Walker<'a> {
@@ -155,6 +167,7 @@ impl<'a> Walker<'a> {
             candidates: Vec::new(),
             orientation: None,
             meta: Meta::default(),
+            panasonic: false,
             visited: HashSet::new(),
             main_index: 0,
             sub_index: 0,
@@ -162,6 +175,7 @@ impl<'a> Walker<'a> {
     }
 
     pub fn run(&mut self) {
+        self.panasonic = is_panasonic(self.src.head());
         self.run_at(0);
     }
 
@@ -432,6 +446,9 @@ impl<'a> Walker<'a> {
                     }
                 }
                 (Kind::OlympusMaker, _) => {}
+                (Kind::Main, TAG_PANASONIC_JPEG | TAG_PANASONIC_JPEG2) if self.panasonic && e.count > 4 => {
+                    self.push(space.base + space.endian.u32(&e.raw) as u64, e.count as u64, origin);
+                }
                 (_, TAG_JPEG_OFFSET) => jpeg_off = self.first(space, e),
                 (_, TAG_JPEG_LENGTH) => jpeg_len = self.first(space, e),
                 (_, TAG_COMPRESSION) => compression = self.first(space, e),

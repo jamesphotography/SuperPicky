@@ -262,6 +262,18 @@ fn inspect(src: &Source) -> Result<PreviewInfo> {
     } else if tiff::sniff(head) {
         let mut w = tiff::Walker::new(src);
         w.run();
+        if tiff::is_panasonic(head)
+            && let Some(base) =
+                w.candidates.iter().find_map(|c| jpeg::embedded_exif_offset(src, c.offset, c.length))
+        {
+            // The JPEG's EXIF is the complete one; what the RW2 itself records goes on top.
+            let mut exif = tiff::Walker::new(src);
+            exif.run_at(base);
+            w = tiff::Walker::new(src);
+            w.orientation = exif.orientation;
+            w.meta = exif.meta;
+            w.run();
+        }
         orientation = w.orientation;
         meta = w.meta;
         (Format::Tiff, w.candidates)

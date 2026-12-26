@@ -97,6 +97,16 @@ pub fn exif_tiff_offset(head: &[u8]) -> Option<u64> {
     None
 }
 
+/// How much of an embedded JPEG is searched for its EXIF (APP1) segment.
+const EXIF_SCAN: u64 = 64 * 1024;
+
+/// Absolute offset of the TIFF header in the EXIF segment of a JPEG embedded at `off`.
+pub fn embedded_exif_offset(src: &Source, off: u64, len: u64) -> Option<u64> {
+    let len = len.min(EXIF_SCAN).min(src.len().saturating_sub(off));
+    let buf = src.read_vec(off, len).ok()?;
+    exif_tiff_offset(&buf).map(|rel| off + rel)
+}
+
 /// Will libjpeg buffer the whole image's DCT coefficients before output?
 ///
 /// Mirrors libjpeg's own rule (`jdinput.c`: `has_multiple_scans`): it does

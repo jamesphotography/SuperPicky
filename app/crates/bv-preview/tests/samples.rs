@@ -191,3 +191,10 @@ fn adobe_rgb_previews_are_tagged_and_srgb_ones_are_not() {
         }
     }
 }
+
+#[test]
+fn panasonic_rw2() {
+    check("panasonic-g9/P1000951.RW2", Format::Tiff, &[(1920, 1440)]);
+    // Newer bodies also embed a full-size preview.
+    check("panasonic-g9m2/P1000019.RW2", Format::Tiff, &[(5776, 4336), (1920, 1440)]);
+}
