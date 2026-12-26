@@ -126,3 +126,26 @@ def test_installer_templates_are_not_gitignored() -> None:
     files = [str(p) for d in dirs for p in d.rglob("*") if p.is_file() and p.name != ".DS_Store"]
     res = subprocess.run(["git", "-C", str(root), "check-ignore", *files], capture_output=True, text=True)
     assert files and res.stdout == ""
+
+
+def test_pkgbuild_asks_for_the_modern_compression(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """
+    安装包要用新压缩格式（实测 127 MB → 87 MB）；pkgbuild 只有同时给了 --min-os-version 才认。
+    The package must use the modern compression (127 MB to 87 MB as measured); pkgbuild only
+    accepts it together with --min-os-version.
+    """
+    mod = _load()
+    seen: List[List[str]] = []
+
+    def fake_run(cmd: List[str], *_: object, **__: object) -> subprocess.CompletedProcess:
+        seen.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0, "abc1234\n", "")
+
+    monkeypatch.setattr(mod, "run", fake_run)
+    monkeypatch.setattr(mod, "render_pkg_files", lambda *_: None)
+    monkeypatch.setattr(mod, "sign_pkg", lambda *_: None)
+    mod.build_pkg(tmp_path / "SuperPicky.app", tmp_path / "out", "1.0.0", "ID")
+
+    pkgbuild = next(cmd for cmd in seen if cmd[0] == "pkgbuild")
+    assert pkgbuild[pkgbuild.index("--compression") + 1] == "latest"
+    assert pkgbuild[pkgbuild.index("--min-os-version") + 1] == "12.0"

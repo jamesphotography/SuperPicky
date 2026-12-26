@@ -428,7 +428,13 @@ def build_pkg(app: Path, out_dir: Path, version: str, installer_identity: str, s
         root.mkdir(parents=True)
         run(["ditto", str(app), str(root / app.name)], "stage")
         component = work / "SuperPicky-component.pkg"
-        run(["pkgbuild", "--root", str(work / "root"), "--scripts", str(PACKAGING_DIR / "scripts"),
+        # 默认是旧格式（gzip）；新格式实测把更新包从 127 MB 压到 87 MB。它要求 macOS 12 以上，
+        # 安装器本就只允许 15 以上；pkgbuild 要同时给 --min-os-version 才认。
+        # The default is the legacy (gzip) format; the modern one cut the update package from 127 MB
+        # to 87 MB as measured. It needs macOS 12+ (the installer already requires 15), and pkgbuild
+        # only accepts it together with --min-os-version.
+        run(["pkgbuild", "--compression", "latest", "--min-os-version", "12.0",
+             "--root", str(work / "root"), "--scripts", str(PACKAGING_DIR / "scripts"),
              "--component-plist", str(PACKAGING_DIR / "component.plist"), "--identifier", BUNDLE_ID,
              "--version", version, "--install-location", "/", str(component)], "pkgbuild", timeout=1800)
         render_pkg_files(work, version, component.name)
