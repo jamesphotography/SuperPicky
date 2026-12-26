@@ -355,7 +355,7 @@ def release_notes(tag: str, repo: str, directory: Path, fallback: Path) -> str:
 def render_downloads(tag: str, repo: str, files: list[tuple[str, str, int]], has_updates: bool,
                      viewer: list[tuple[str, str, int]] | None = None) -> str:
     """
-    生成「Download / 下载」表格（GitHub 直链 + 大陆镜像）和 Full / Update 的区别。
+    生成「Download / 下载」表格（GitHub 直链 + 大陆加速）和 Full / Update 的区别。
 
     参数:
     tag (str): Release tag
@@ -367,7 +367,7 @@ def render_downloads(tag: str, repo: str, files: list[tuple[str, str, int]], has
     返回:
     str: Markdown，以换行结尾
 
-    Build the "Download" table (GitHub link + mainland China mirror) and explain Full / Update.
+    Build the "Download" table (GitHub link + faster link for China) and explain Full / Update.
 
     Return:
     str: Markdown, newline-terminated
@@ -379,15 +379,15 @@ def render_downloads(tag: str, repo: str, files: list[tuple[str, str, int]], has
         "",
         "**New install or coming from 4.x: get the Full version. / 新安装，或从 4.x 升级：请下载完整版（Full）。**",
         "",
-        "| | GitHub | Mirror / 大陆镜像 |",
+        "| | GitHub | Faster in China / 大陆加速 |",
         "|---|---|---|",
     ]
     for label, name, size in files:
         url = f"{base}/{name}"
-        lines.append(f"| {label} | [Full / 完整版 · {display_size(size)}]({url}) | [Mirror / 镜像]({MIRROR_PREFIX}{url}) |")
+        lines.append(f"| {label} | [Full / 完整版 · {display_size(size)}]({url}) | [Faster in China / 大陆加速]({MIRROR_PREFIX}{url}) |")
     for label, name, size in viewer or []:
         url = f"{base}/{name}"
-        lines.append(f"| {label} | [Photo / 摄影版 · {display_size(size)}]({url}) | [Mirror / 镜像]({MIRROR_PREFIX}{url}) |")
+        lines.append(f"| {label} | [Photo / 摄影版 · {display_size(size)}]({url}) | [Faster in China / 大陆加速]({MIRROR_PREFIX}{url}) |")
     lines += ["", "- **`Full` / 完整版**: includes the AI models. / 包含 AI 模型，可以直接使用。"]
     if has_updates:
         lines.append(

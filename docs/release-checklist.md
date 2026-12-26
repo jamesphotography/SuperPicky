@@ -23,7 +23,7 @@ user-visible defect.
    升级过 Rust 或前端依赖时，先重跑 `cd app && python3 scripts/build_third_party_notices.py` 更新第三方许可声明。
    After upgrading Rust or frontend packages, regenerate the third-party notices with that script.
 3. 推 tag `v5.0.0-rc1`：校验版本 → Mac（签名+公证）与 Windows 打包 → 建 **Release 草稿**
-   （RC 标 prerelease；附件：完整版 `_Full_Mac_arm64.pkg`、`_Full_Windows_x64_setup.exe`，更新版 `_Update_Mac_arm64.pkg`、`_Update_Windows_x64.exe`，`SHA256SUMS.txt`、`update_packages.json`；正文开头自动加下载表格，含 gh-proxy 大陆镜像）。
+   （RC 标 prerelease；附件：完整版 `_Full_Mac_arm64.pkg`、`_Full_Windows_x64_setup.exe`，更新版 `_Update_Mac_arm64.pkg`、`_Update_Windows_x64.exe`，`SHA256SUMS.txt`、`update_packages.json`；正文开头自动加下载表格，含 gh-proxy 大陆加速）。
    Push the tag: versions checked, both platforms built, a **draft** release created.
 4. 下载草稿附件核对（Mac：`stapler validate` + `spctl`；两边核 SHA-256），确认后在 GitHub 上点 Publish。
    Verify the draft's assets, then publish by hand.
@@ -213,7 +213,7 @@ git push origin v4.6.0-rc1
 `win_cuda` 自 2026-09-10 起也进 Release，`files` 里可以直接填它的文件名。
 
 **自 4.6.3 正式版（2026-10-06）起不再放网盘**：`drive` / `baidu` 留空 `{}`，
-所有平台只走 GitHub 直链 + 首页的「大陆镜像」（`gh-proxy.com` 前缀，由
+所有平台只走 GitHub 直链 + 首页的「大陆加速」（`gh-proxy.com` 前缀，由
 `build-dl-map.mjs` 按 `files` 自动生成，无需手填）。当初放网盘只是因为误以为
 CUDA 包超出 GitHub 2 GiB 上限；该误判已澄清（见第 3 节），网盘的理由随之消失。
 只有在体积卡口触发、CUDA 包回退到 artifact 时，才需要临时为 `win_cuda` 恢复网盘。
@@ -244,6 +244,9 @@ CUDA 包超出 GitHub 2 GiB 上限；该误判已澄清（见第 3 节），网�
 node scripts/build-dl-map.mjs
 node scripts/build-dl-map.mjs --apply
 
+#    首页 site/index.html 的 SHA-256 列表也换成新版（抄 Release 的 SHA256SUMS.txt）
+#    备用线路 dl.superpicky.app 的 -cfproxy 条目由脚本按大陆加速条目自动生成
+
 # 3. 跑测试（此时 tests/dl-map.test.mjs 的版本号绊线会红，这是对的）
 npx vitest run
 
@@ -254,7 +257,7 @@ npx vitest run
 **第 2 步是本节最容易漏、后果最安静的一步。** 首页的下载按钮是 JS 用
 `latest.tag` **现拼**出 `/dl/<platform>-<tag>-<channel>` 的，而映射表
 （`src/dl-map.json`）是**提前静态生成**的。只改 tag 不重跑脚本，首页就会拼出
-映射表里不存在的 id ——**四个平台的 GitHub 与大陆镜像下载按钮全部 404**，
+映射表里不存在的 id ——**四个平台的 GitHub 与大陆加速下载按钮全部 404**，
 而且线上没有任何东西会报警：JSON 合法、映射表自洽、页面照常渲染。
 
 关于第 1 步为什么要先填直链：脚本对 `drive` / `baidu` 的做法是「读当前值 →

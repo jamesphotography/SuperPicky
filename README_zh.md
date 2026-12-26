@@ -52,7 +52,7 @@
 
 ## 下载
 
-从 **[superpicky.app](https://superpicky.app/#download)** 或 **[GitHub Releases](https://github.com/jamesphotography/SuperPicky/releases/latest)** 下载最新正式版。国内下载慢可以用官网上的“大陆镜像”。
+从 **[superpicky.app](https://superpicky.app/#download)** 或 **[GitHub Releases](https://github.com/jamesphotography/SuperPicky/releases/latest)** 下载最新正式版。国内下载慢可以用官网上的“大陆加速”。
 
 | 你的电脑 | 选哪个安装包 |
 |---|---|

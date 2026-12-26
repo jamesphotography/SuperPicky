@@ -9,6 +9,10 @@
  * 2. Settings -> Domains & Routes -> Add Custom Domain: `dl.superpicky.app`
  * 3. 使用方式: `https://dl.superpicky.app/v5.0.0/SuperPicky-5.0.0-update.dmg`
  *    自动转发至 `https://github.com/jamesphotography/SuperPicky/releases/download/v5.0.0/SuperPicky-5.0.0-update.dmg`
+ *
+ * 更新线上代码（Worker 名 superpicky-dl-proxy，不改域名设置）/ Update the live Worker, domain settings untouched:
+ *   npx wrangler versions upload worker.js --name superpicky-dl-proxy --compatibility-date 2026-12-21
+ *   npx wrangler versions deploy <version-id>@100% --name superpicky-dl-proxy
  */
 
 const ALLOWED_REPO = "jamesphotography/SuperPicky";
@@ -22,22 +26,29 @@ export default {
 
     const url = new URL(request.url);
     const path = url.pathname.replace(/^\/+/, "");
-    if (!path || path.includes("..")) {
+    // 只接受 <版本>/<文件名> 两段 / only <tag>/<file>, two plain segments
+    if (!/^[\w.+-]+\/[\w.+-]+$/.test(path) || path.includes("..")) {
       return new Response("Not Found", { status: 404 });
+    }
+
+    // 转发续传请求，断了的下载才能接着下，不用从头来
+    // Pass range requests on, so an interrupted download resumes instead of restarting
+    const forwarded = new Headers({ "User-Agent": "SuperPicky-CF-Proxy/1.0" });
+    for (const name of ["Range", "If-Range"]) {
+      const value = request.headers.get(name);
+      if (value) forwarded.set(name, value);
     }
 
     const target = `${GITHUB_RELEASE_BASE}/${path}`;
     const upstream = await fetch(target, {
       method: request.method,
       redirect: "follow",
-      headers: {
-        "User-Agent": "SuperPicky-CF-Proxy/1.0",
-      },
+      headers: forwarded,
     });
 
     const headers = new Headers(upstream.headers);
     headers.set("Access-Control-Allow-Origin", "*");
-    headers.set("Cache-Control", "public, max-age=3600");
+    headers.set("Cache-Control", upstream.ok ? "public, max-age=3600" : "no-store");
     return new Response(upstream.body, {
       status: upstream.status,
       statusText: upstream.statusText,
