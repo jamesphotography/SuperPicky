@@ -14,7 +14,7 @@ key the writer uses (tools/exiftool_manager) and the UI group / text key
 """
 
 from dataclasses import dataclass
-from typing import Dict, FrozenSet, Iterable, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, Tuple
 
 
 @dataclass(frozen=True)
@@ -72,6 +72,24 @@ LEAN_PRESET: FrozenSet[str] = frozenset(
 )
 
 ALL_FIELDS: FrozenSet[str] = frozenset(FIELD_IDS)
+
+
+def metadata_output_state(cfg: Any) -> str:
+    """
+    按设置判断星级会不会写进照片。
+
+    参数:
+    cfg (Any): AdvancedConfig（用到 get_metadata_write_mode、metadata_field_enabled）
+
+    返回:
+    str: "written" 会写；"no_rating" 写别的但不写星级；"none" 什么都不写
+
+    Whether stars will be written into the photos with these settings: "written",
+    "no_rating" (other fields only) or "none" (nothing at all).
+    """
+    if str(cfg.get_metadata_write_mode()).strip().lower() == "none":
+        return "none"
+    return "written" if cfg.metadata_field_enabled("rating") else "no_rating"
 
 
 def filter_item(item: Dict, enabled: Iterable[str]) -> Dict:

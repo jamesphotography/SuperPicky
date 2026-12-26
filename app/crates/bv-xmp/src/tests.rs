@@ -134,10 +134,22 @@ fn ratings_are_clamped() {
 }
 
 #[test]
+fn labels_follow_the_language() {
+    assert_eq!(label_text("red", LabelLang::of_tag("zh-CN")), Some("红色"));
+    assert_eq!(label_text("red", LabelLang::of_tag("zh-TW")), Some("紅色"));
+    assert_eq!(label_text("red", LabelLang::of_tag("en")), Some("Red"));
+    assert_eq!(label_text("red", LabelLang::of_tag("fr")), Some("Red"));
+    assert_eq!(label_text("pink", LabelLang::Simplified), None);
+}
+
+#[test]
 fn labels_map_both_ways() {
     for (id, text) in LABELS {
         assert_eq!(label_id(text), Some(id));
-        assert_eq!(label_text(id), Some(text));
+        assert_eq!(label_text(id, LabelLang::English), Some(text));
+        for lang in [LabelLang::Simplified, LabelLang::Traditional] {
+            assert_eq!(label_id(label_text(id, lang).unwrap()), Some(id));
+        }
     }
     assert_eq!(label_id("紅色"), Some("red"));
     assert_eq!(label_id(" GREEN "), Some("green"));

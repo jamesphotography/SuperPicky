@@ -231,6 +231,8 @@ export interface StoredMark {
 export const loadMarks = (generation: number) => invoke<(StoredMark | null)[]>("load_marks", { generation });
 export const saveMark = (generation: number, index: number, mark: StoredMark) =>
   invoke<void>("save_mark", { generation, index, mark });
+/** 手动打的色标用哪种语言写 / The language new colour labels are written in. */
+export const setLabelLanguage = (lang: string) => invoke<void>("set_label_language", { lang });
 export const marksRefreshChanged = (generation: number) =>
   invoke<[number, StoredMark][]>("marks_refresh_changed", { generation });
 

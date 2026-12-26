@@ -14,15 +14,28 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
-use bv_xmp::{Marks, Update};
+use bv_xmp::{LabelLang, Marks, Update};
 use serde::{Deserialize, Serialize};
 
 /// A JPEG larger than this is not rewritten (real ones are < 100 MB).
 const MAX_JPEG: u64 = 512 << 20;
+
+/// 手动打的色标用哪种语言写，跟界面语言 / The language new labels are written in: the app's.
+static LABEL_LANG: RwLock<LabelLang> = RwLock::new(LabelLang::English);
+
+/// The front end calls this at start and when the language changes.
+#[tauri::command]
+pub fn set_label_language(lang: String) {
+    *LABEL_LANG.write().unwrap() = LabelLang::of_tag(&lang);
+}
+
+fn label_lang() -> LabelLang {
+    *LABEL_LANG.read().unwrap()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -539,10 +552,14 @@ pub fn step_orientation(ori: u16, delta_cw: i8) -> u16 {
     }
 }
 
-fn to_update(mark: &Mark, existing: &Marks, orientation: Option<u16>) -> Update {
-    let label = match mark.label.as_deref().and_then(bv_xmp::label_text) {
-        Some(t) => Some(t.to_string()),
-        None => existing.label.clone().filter(|l| bv_xmp::label_id(l).is_none()),
+/// The same colour keeps the text the file has, in whatever language: only a new colour is
+/// written in the app's.
+fn to_update(mark: &Mark, existing: &Marks, orientation: Option<u16>, lang: LabelLang) -> Update {
+    let in_file = existing.label.as_deref().and_then(bv_xmp::label_id);
+    let label = match mark.label.as_deref() {
+        Some(id) if in_file == Some(id) => existing.label.clone(),
+        Some(id) if bv_xmp::label_text(id, lang).is_some() => bv_xmp::label_text(id, lang).map(String::from),
+        _ => existing.label.clone().filter(|l| bv_xmp::label_id(l).is_none()),
     };
     let pick = match mark.flag.as_deref() {
         Some("pick") => 1,
@@ -571,7 +588,7 @@ fn save_sidecar_with_orientation(path: &Path, mark: &Mark, orientation: Option<u
         Err(e) => return Err(e),
     };
     let current = existing.as_deref().map(bv_xmp::read).unwrap_or_default();
-    let out = bv_xmp::merge(existing.as_deref(), &to_update(mark, &current, orientation)).map_err(other)?;
+    let out = bv_xmp::merge(existing.as_deref(), &to_update(mark, &current, orientation, label_lang())).map_err(other)?;
     replace(path, out.as_bytes())
 }
 
@@ -586,7 +603,7 @@ fn save_embedded_with_orientation(path: &Path, mark: &Mark, orientation: Option<
     let data = fs::read(path)?;
     let packet = bv_xmp::jpeg_xmp_packet(&mut std::io::Cursor::new(&data)).map_err(other)?;
     let current = packet.as_deref().map(bv_xmp::read).unwrap_or_default();
-    let merged = bv_xmp::merge(packet.as_deref(), &to_update(mark, &current, orientation)).map_err(other)?;
+    let merged = bv_xmp::merge(packet.as_deref(), &to_update(mark, &current, orientation, label_lang())).map_err(other)?;
     let out = bv_xmp::embed_in_jpeg(&data, &merged).map_err(other)?;
     replace(path, &out)
 }
@@ -743,10 +760,26 @@ mod tests {
     #[test]
     fn custom_labels_survive_unless_replaced() {
         let existing = Marks { label: Some("Second".into()), ..Default::default() };
-        assert_eq!(to_update(&mark(1, None, None), &existing, None).label.as_deref(), Some("Second"));
-        assert_eq!(to_update(&mark(1, None, Some("red")), &existing, None).label.as_deref(), Some("Red"));
+        let en = LabelLang::English;
+        assert_eq!(to_update(&mark(1, None, None), &existing, None, en).label.as_deref(), Some("Second"));
+        assert_eq!(to_update(&mark(1, None, Some("red")), &existing, None, en).label.as_deref(), Some("Red"));
         let chinese = Marks { label: Some("蓝色".into()), ..Default::default() };
-        assert_eq!(to_update(&mark(1, None, None), &chinese, None).label, None, "a known colour can be cleared");
+        assert_eq!(to_update(&mark(1, None, None), &chinese, None, en).label, None, "a known colour can be cleared");
+    }
+
+    /// 新打的色标跟界面语言；只改星级时，文件里同色的文字不改写成另一种语言。
+    /// A new label is in the app's language; changing only the star keeps the text the file has.
+    #[test]
+    fn labels_are_written_in_the_app_language() {
+        let text = |file: Option<&str>, label, lang| {
+            let existing = Marks { label: file.map(String::from), ..Default::default() };
+            to_update(&mark(1, None, Some(label)), &existing, None, lang).label.unwrap()
+        };
+        assert_eq!(text(None, "red", LabelLang::Simplified), "红色");
+        assert_eq!(text(None, "red", LabelLang::Traditional), "紅色");
+        assert_eq!(text(Some("绿色"), "red", LabelLang::English), "Red");
+        assert_eq!(text(Some("绿色"), "green", LabelLang::English), "绿色");
+        assert_eq!(text(Some("Green"), "green", LabelLang::Simplified), "Green");
     }
 
     #[test]

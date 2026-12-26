@@ -57,6 +57,22 @@ def _is_in_root(rel_path: str) -> bool:
     return os.path.dirname(os.path.normpath(rel_path)) in ("", ".")
 
 
+def _dop_files(*images: Optional[str]) -> list[tuple[str, str]]:
+    """
+    这些图片的 DxO 修图文件（A.NEF.dop），搬照片时跟着走。
+
+    参数:
+    images (Optional[str]): 图片路径，None 忽略
+
+    返回:
+    list[tuple[str, str]]: [("dop", 路径)]，只含存在的
+
+    The DxO edit files of these images, which move with the photo.
+    """
+    paths = [p + ".dop" for p in images if p]
+    return [("dop", p) for p in paths if os.path.exists(p)]
+
+
 def move_photo_on_metadata_change(
     dir_path: str,
     photo: dict,
@@ -152,6 +168,7 @@ def move_photo_on_metadata_change(
     xmp_abs = os.path.join(os.path.dirname(current_abs), raw_stem + ".xmp")
     if os.path.exists(xmp_abs):
         files_to_move.append(("xmp", xmp_abs))
+    files_to_move += _dop_files(current_abs, jpeg_abs)
 
     # 8. 执行移动
     new_abs_folder = os.path.join(dir_path, new_rel_folder)
@@ -796,6 +813,7 @@ def _change_bird_species_single(
         xmp_abs = os.path.join(os.path.dirname(current_abs), raw_stem + ".xmp")
         if os.path.exists(xmp_abs):
             files_to_move.append(("xmp", xmp_abs))
+        files_to_move += _dop_files(current_abs, jpeg_abs)
 
         new_abs_folder = os.path.join(dir_path, new_rel_folder)
         if not _inside(new_abs_folder, dir_path):

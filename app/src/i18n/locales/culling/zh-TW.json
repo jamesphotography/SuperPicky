@@ -399,6 +399,8 @@
     "optBurst": "連拍分組",
     "optBirdId": "自動辨識鳥種",
     "optLayout": "選片後",
+    "metadata_noRating": "設定裡沒有勾選「星級評分」，星級不會寫進照片，在 Lightroom、Bridge 裡看不到。可在「設定 → 進階 → 輸出與中繼資料」開啟",
+    "metadata_none": "中繼資料設定為「不寫入」，星級不會寫進照片，在 Lightroom、Bridge 裡看不到。可在「設定 → 進階 → 輸出與中繼資料」修改",
     "layoutNeedsBirdId": "沒有勾選「自動辨識鳥種」，照片不會按鳥種分開，會全部歸到「其他鳥類」。",
     "layout": {
       "species-first": "按鳥種分資料夾",

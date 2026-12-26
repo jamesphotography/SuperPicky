@@ -42,6 +42,8 @@ from advanced_config import get_advanced_config
 from core.rating_engine import RatingEngine, create_rating_engine_from_config
 from core.keypoint_detector import KeypointDetector, get_keypoint_detector
 from core.metadata_batch import merge_items_by_file
+from core.metadata_fields import metadata_output_state
+from core.photo_companions import FolderFiles, companion_files, is_dop, photo_stem
 from core.rating_caption import CaptionFacts, build_caption, outcome_from_reason_key
 from core.iso_sharpness import ISO_BASE, ISO_MIN_FACTOR, ISO_PENALTY_FACTOR, iso_sharpness_factor
 from core.ordered_decode import OrderedDecodeGate
@@ -116,8 +118,8 @@ def compute_organize_db_updates(files_to_move: List[Dict]) -> Dict[str, Dict[str
         if not filename:
             continue
         lower = filename.lower()
-        # XMP 侧车不参与任何路径字段 / sidecars own neither field
-        if lower.endswith('.xmp'):
+        # 边车和 .dop 不参与任何路径字段 / sidecars own neither field
+        if lower.endswith('.xmp') or is_dop(filename):
             continue
 
         prefix = os.path.splitext(filename)[0]
@@ -829,6 +831,24 @@ class PhotoProcessor:
             layout=self.i18n.t("advanced_settings.folder_layout_" + layout.replace("-", "_")),
         ))
 
+    def _log_metadata_output(self, state: str) -> None:
+        """
+        星级不会写进照片时，在日志开头提醒：SuperPicky 自己照样显示星级（来自数据库），
+        用户要到 Lightroom / Bridge 里筛不出来才发现。
+
+        参数:
+        state (str): metadata_output_state 的结果
+
+        Warn at the top of the log when stars will not reach the photos: SuperPicky
+        still shows them (from its database), so users only notice in Lightroom or Bridge.
+
+        Parameters:
+        state (str): result of metadata_output_state
+        """
+        key = {"none": "logs.metadata_not_written", "no_rating": "logs.metadata_no_rating"}.get(state)
+        if key:
+            self._log(self.i18n.t(key), "warning")
+
     def _organizes(self, requested: bool) -> bool:
         """
         这次选片是否真的搬文件：「组织方式」设为平铺时，调用方要求整理也不搬
@@ -884,6 +904,7 @@ class PhotoProcessor:
         metadata_write_mode = str(advanced_config.get_metadata_write_mode()).strip().lower()
         organize_files = self._organizes(organize_files)
         self._log_run_options(organize_files)
+        self._log_metadata_output(metadata_output_state(advanced_config))
 
         try:
             # 继续处理 = 整批重做：上一轮停止前处理过的照片也要重新进批（见 _scan_files）
@@ -1473,15 +1494,15 @@ class PhotoProcessor:
                             except Exception as db_e:
                                 self._log(self.i18n.t("logs.db_path_update_failed", error=db_e), "warning")
 
-                        # 移动 sidecar 文件
-                        file_base = os.path.splitext(f['path'])[0]
-                        for sidecar_ext in ['.xmp', '.jpg', '.JPG']:
-                            sidecar = file_base + sidecar_ext
-                            if os.path.exists(sidecar):
-                                try:
-                                    shutil.move(sidecar, os.path.join(burst_dir, os.path.basename(sidecar)))
-                                except:
-                                    pass
+                        # 边车、同名 JPG、.dop 跟着走 / the sidecar, JPG and .dop follow
+                        for companion in companion_files(f['path']):
+                            target_file = os.path.join(burst_dir, os.path.basename(companion))
+                            if os.path.exists(target_file):
+                                continue
+                            try:
+                                shutil.move(companion, target_file)
+                            except OSError as move_e:
+                                self._log(self.i18n.t("logs.move_failed_simple", error=move_e), "warning")
                 except Exception as e:
                     self._log(self.i18n.t("logs.move_failed_simple", error=e), "warning")
 
@@ -4833,7 +4854,9 @@ class PhotoProcessor:
                 self._log(self.i18n.t("logs.exif_writer_errors", count=len(metadata_writer_errors)), "warning")
         # 汇总一行进日志（带时间戳），便于从 superpicky.log 看出收尾写入花了多久
         # One summary line in superpicky.log showing how long the final writes took
-        if exif_guard.total:
+        # 「不写入」模式下写入器直接返回成功，什么都没写，不能报「写入完成」
+        # In "don't write" mode the writer returns success without writing anything
+        if exif_guard.total and metadata_output_state(get_advanced_config()) != "none":
             # 按张汇报；失败数是条目数，封顶到张数，免得出现「写了 86 张、失败 100 张」
             # Reported per photo; failures are item counts, capped at the photo count.
             self._log(self.i18n.t("logs.exif_write_summary", done=exif_guard.photos_done,
@@ -5671,6 +5694,7 @@ class PhotoProcessor:
         from core.folder_layout import compute_target_folder
         other_birds = self.i18n.t("logs.folder_other_birds")
         layout = self.config.folder_layout
+        disk = FolderFiles(self.dir_path)
 
         # 筛选需要移动的文件（包括所有星级，确保原目录为空）
         files_to_move = []
@@ -5705,39 +5729,22 @@ class PhotoProcessor:
                             'bird_species': self.file_bird_species.get(prefix, '')  # V4.0: 记录鸟种用于 manifest
                         })
 
-                    # 若存在 XMP 侧车文件，随 RAW 一并移动
-                    xmp_path = os.path.join(self.dir_path, prefix + '.xmp')
-                    if os.path.exists(xmp_path):
+                    # 边车、同名 JPEG 和 DxO 的 .dop 随 RAW 一并移动
+                    # The sidecar, same-name JPEG and DxO .dop files move with the RAW
+                    names = [disk.xmp(prefix), disk.dop(prefix + raw_ext)]
+                else:
+                    names = []  # V3.4: 纯 JPEG 文件 / JPEG only
+                jpeg = disk.jpeg(prefix)
+                if jpeg:
+                    names += [jpeg, disk.dop(jpeg)]
+                for name in names:
+                    if name:
                         files_to_move.append({
-                            'filename': prefix + '.xmp',
+                            'filename': name,
                             'rating': rating,
                             'folder': folder,
                             'bird_species': self.file_bird_species.get(prefix, '')
                         })
-                    
-                    # V4.0: 同时移动同名 JPEG（如果存在）
-                    for jpg_ext in ['.jpg', '.jpeg', '.JPG', '.JPEG']:
-                        jpg_path = os.path.join(self.dir_path, prefix + jpg_ext)
-                        if os.path.exists(jpg_path):
-                            files_to_move.append({
-                                'filename': prefix + jpg_ext,
-                                'rating': rating,
-                                'folder': folder,
-                                'bird_species': self.file_bird_species.get(prefix, '')
-                            })
-                            break  # 只找一个 JPEG
-                else:
-                    # V3.4: 纯 JPEG 文件
-                    for jpg_ext in ['.jpg', '.jpeg', '.JPG', '.JPEG']:
-                        jpg_path = os.path.join(self.dir_path, prefix + jpg_ext)
-                        if os.path.exists(jpg_path):
-                            files_to_move.append({
-                                'filename': prefix + jpg_ext,
-                                'rating': rating,
-                                'folder': folder,
-                                'bird_species': self.file_bird_species.get(prefix, '')
-                            })
-                            break  # 找到就跳出
         
         if not files_to_move:
             self._log(self.i18n.t("logs.no_files_to_move"))
@@ -5749,9 +5756,9 @@ class PhotoProcessor:
         # V4.3.0: Progress feedback for the file-organizing stage. The main bar is
         # already at 100% after AI analysis; moving thousands of files (especially on
         # a memory card) is slow, so keep reporting progress and warn against closing.
-        # 张数按照片算：同一张的 RAW、XMP、同名 JPG 只算一张（文件名主干相同且相邻）。
-        # Counted in photos: a photo's RAW, XMP and JPG share a stem, sit together and count once.
-        stems = [os.path.splitext(f['filename'])[0] for f in files_to_move]
+        # 张数按照片算：同一张的 RAW、XMP、同名 JPG、.dop 只算一张（主名相同且相邻）。
+        # Counted in photos: a photo's RAW, XMP, JPG and .dop share a stem, sit together and count once.
+        stems = [photo_stem(f['filename']) for f in files_to_move]
         total_to_move = len(set(stems))
         self._log("\n" + self.i18n.t("logs.organizing_start", count=total_to_move), "info")
 

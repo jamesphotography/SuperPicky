@@ -103,7 +103,7 @@ import { ExifEditorDialog } from "./ExifEditorDialog";
 import { BatchRenameDialog } from "./BatchRenameDialog";
 import { QuickExportDialog } from "./QuickExportDialog";
 import type { ApplePhotosScope } from "./ApplePhotosDialog";
-import { openExternalUrl } from "./api";
+import { openExternalUrl, setLabelLanguage } from "./api";
 import { UpdateCheckDialog } from "./UpdateCheckDialog";
 import { versionToAnnounce } from "./updateNotice";
 import { HelpDialog } from "./HelpDialog";
@@ -1599,6 +1599,11 @@ export default function App() {
       }),
     }).catch(() => {});
   }, [i18n.language, t]);
+
+  // Colour labels are written in the UI language, as Lightroom expects and culling does.
+  useEffect(() => {
+    void setLabelLanguage(i18n.language).catch(() => {});
+  }, [i18n.language]);
 
   // Keep macOS File menu items enabled only when photos are selected.
   const hasSelection = !!folder && targets(sel).length > 0;

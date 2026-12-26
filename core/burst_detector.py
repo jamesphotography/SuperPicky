@@ -17,6 +17,8 @@ import subprocess
 import json
 import sys  # V3.9: 用于检测 PyInstaller 打包环境
 
+from core.photo_companions import companion_files
+
 
 @dataclass
 class PhotoTimestamp:
@@ -821,15 +823,16 @@ class BurstDetector:
                             shutil.move(src_path, dest)
                             stats['photos_moved'] += 1
                             
-                            # 尝试同时移动对应的 sidecar 文件 (如 .xmp, .jpg)
-                            file_prefix = os.path.splitext(src_path)[0]
-                            for sidecar_ext in ['.xmp', '.jpg', '.JPG', '.ARW.xmp', '.nef.xmp']:
-                                sidecar_path = file_prefix + sidecar_ext
-                                if os.path.exists(sidecar_path):
-                                    try:
-                                        shutil.move(sidecar_path, os.path.join(burst_dir, os.path.basename(sidecar_path)))
-                                    except:
-                                        pass
+                            # 边车、同名 JPG、.dop 跟着走 / the sidecar, JPG and .dop follow
+                            for companion in companion_files(src_path):
+                                target_file = os.path.join(burst_dir, os.path.basename(companion))
+                                if os.path.exists(target_file):
+                                    continue
+                                try:
+                                    shutil.move(companion, target_file)
+                                except OSError as move_e:
+                                    if log_callback:
+                                        log_callback(f"    ❌ Move failed {os.path.basename(companion)}: {move_e}", "error")
                         else:
                             if log_callback:
                                 log_callback(f"    ⚠️ File not found: {filename}", "warning")

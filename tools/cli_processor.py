@@ -419,7 +419,10 @@ class CLIProcessor:
     
     def _print_summary(self, result: ProcessingResult):
         """打印完成摘要（使用共享格式化模块）"""
+        from advanced_config import get_advanced_config
+        from core.metadata_fields import metadata_output_state
         from core.stats_formatter import format_processing_summary, print_summary
         
-        lines = format_processing_summary(result.stats, include_time=True)
+        lines = format_processing_summary(result.stats, include_time=True,
+                                          metadata_state=metadata_output_state(get_advanced_config()))
         print_summary(lines, self._log)

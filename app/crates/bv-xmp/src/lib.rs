@@ -416,9 +416,42 @@ pub fn label_id(text: &str) -> Option<&'static str> {
     })
 }
 
+/// The language labels are written in. Lightroom shows a colour only when the text is the
+/// name in its own language, so labels follow the app's language as culling does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelLang {
+    English,
+    Simplified,
+    Traditional,
+}
+
+impl LabelLang {
+    /// From the app's language tag ("zh-CN", "zh-TW", "en"); anything else is English.
+    pub fn of_tag(tag: &str) -> Self {
+        match tag {
+            "zh-CN" => Self::Simplified,
+            "zh-TW" => Self::Traditional,
+            _ => Self::English,
+        }
+    }
+}
+
 /// Colour id → the text we write.
-pub fn label_text(id: &str) -> Option<&'static str> {
-    LABELS.iter().find(|(i, _)| *i == id).map(|(_, t)| *t)
+pub fn label_text(id: &str, lang: LabelLang) -> Option<&'static str> {
+    let (_, english) = LABELS.iter().find(|(i, _)| *i == id)?;
+    Some(match (lang, id) {
+        (LabelLang::English, _) => english,
+        (LabelLang::Simplified, "red") => "红色",
+        (LabelLang::Simplified, "yellow") => "黄色",
+        (LabelLang::Simplified, "green") => "绿色",
+        (LabelLang::Simplified, "blue") => "蓝色",
+        (LabelLang::Traditional, "red") => "紅色",
+        (LabelLang::Traditional, "yellow") => "黃色",
+        (LabelLang::Traditional, "green") => "綠色",
+        (LabelLang::Traditional, "blue") => "藍色",
+        (_, "purple") => "紫色",
+        _ => english,
+    })
 }
 
 #[cfg(test)]

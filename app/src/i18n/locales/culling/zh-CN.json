@@ -399,6 +399,8 @@
     "optBurst": "连拍分组",
     "optBirdId": "自动识鸟",
     "optLayout": "选片后",
+    "metadata_noRating": "设置里没有勾选「星级评分」，星级不会写进照片，在 Lightroom、Bridge 里看不到。可在「设置 → 高级 → 输出与元数据」打开",
+    "metadata_none": "元数据设置为「不写入」，星级不会写进照片，在 Lightroom、Bridge 里看不到。可在「设置 → 高级 → 输出与元数据」修改",
     "layoutNeedsBirdId": "没有勾选「自动识鸟」，照片不会按鸟种分开，会全部归到「其他鸟类」。",
     "layout": {
       "species-first": "按鸟种分文件夹",

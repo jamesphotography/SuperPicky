@@ -2213,6 +2213,7 @@ pub fn run() {
             file_info,
             load_marks,
             save_mark,
+            marks::set_label_language,
             marks_refresh_changed,
             set_preview_wanted,
             existing_dirs,

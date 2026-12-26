@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import shutil
-from typing import Any, Callable, Iterable, Optional, List, Dict, Tuple
+from typing import Any, Callable, Iterable, Optional, List, Dict, Set, Tuple
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from constants import ALL_RATING_FOLDER_NAMES, SIDECAR_RAW_EXTENSIONS
@@ -55,6 +55,14 @@ def merge_keyword_lists(existing: List[str], additions: List[str]) -> Optional[L
     return merged if len(merged) != len(existing) else None
 
 
+#: exiftool 处理多个文件后的统计行，如「    3 image files read」。它走 stderr，结果超过约 8 KB 时
+#: 会插到 JSON 中间。JSON 字符串里不会有裸换行，去掉它不会误伤内容。
+#: exiftool's summary lines ("    3 image files read") go to stderr and land inside the JSON
+#: once the output passes about 8 KB. A JSON string never holds a bare newline, so removing
+#: them cannot touch the content.
+_SUMMARY_LINE = re.compile(rb' {2,}\d+ (?:image |output )?(?:files|directories) [a-z ()]+\r?\n')
+
+
 def parse_exiftool_json(output: bytes) -> Optional[List[Dict[str, Any]]]:
     """
     从常驻进程的输出里取出 ``-json`` 结果；前后的警告行和 {ready} 忽略。
@@ -73,6 +81,7 @@ def parse_exiftool_json(output: bytes) -> Optional[List[Dict[str, Any]]]:
     ("[minor]"), so parse a real JSON array starting at "[{" instead of slicing
     from the first "[" to the last "]". Returns None when there is no JSON.
     """
+    output = _SUMMARY_LINE.sub(b'', output)
     decoder = json.JSONDecoder()
     for encoding in ('utf-8', 'gbk', 'gb2312', 'latin-1'):
         try:
@@ -732,7 +741,45 @@ RESET_ARG_FIELDS = {
     '-IPTC:Country-PrimaryLocationName=': 'focus',
     '-XMP-iptcCore:IntellectualGenre=': 'iucn',
     '-XMP-iptcExt:Event=': 'rarity',
+    '-XMP-iptcExt:AdditionalModelInformation=': 'beauty',
 }
+
+# 只由 SuperPicky 写的边车里会有的字段（exiftool -G1 的名字）。出现别的字段，就说明里面有
+# Lightroom 的修图参数、用户转过的方向等，重置时不能整个删掉。
+# The only fields in a sidecar SuperPicky alone wrote (names as in exiftool -G1). Anything
+# else means develop settings, a rotation and so on, so a reset must not delete the file.
+OWN_SIDECAR_TAGS = frozenset({
+    'SourceFile', 'XMP-x:XMPToolkit', 'XMP-rdf:About',
+    'XMP-xmp:Rating', 'XMP-xmp:Label', 'XMP-xmpDM:Pick', 'XMP-xmpDM:Good',
+    'XMP-photoshop:City', 'XMP-photoshop:State', 'XMP-photoshop:Country',
+    'XMP-dc:Title', 'XMP-dc:Description', 'XMP-dc:Subject',
+    'XMP-iptcCore:IntellectualGenre', 'XMP-iptcExt:Event', 'XMP-iptcExt:AdditionalModelInformation',
+})
+
+
+def is_own_sidecar(tags: Dict[str, Any]) -> bool:
+    """
+    边车里是不是只有 SuperPicky 写的内容。
+
+    真实地名、鸟种名以外的关键字算用户的内容。
+
+    参数:
+    tags (Dict[str, Any]): ``-G1 -XMP:all -json`` 读出的一条记录
+
+    返回:
+    bool: 只有 SuperPicky 的内容为 True
+
+    Whether a sidecar holds nothing but what SuperPicky writes. A real place name and
+    keywords other than the species name count as the user's.
+    """
+    if any(k not in OWN_SIDECAR_TAGS for k in tags):
+        return False
+    if group_is_real(groups_from_exiftool_json(tags)[0]):
+        return False
+    subject = tags.get('XMP-dc:Subject') or []
+    keywords = subject if isinstance(subject, list) else [subject]
+    title = str(tags.get('XMP-dc:Title') or '')
+    return all(str(k) == title for k in keywords)
 
 # 批量写入的空闲超时：两个文件结果之间最多等多少秒（慢不算卡，真卡才放弃）
 # Batch-write idle timeout: max seconds between two file results
@@ -1946,6 +1993,24 @@ class ExifToolManager:
         if not os.path.exists(xmp_path):
             return True
 
+        ok = self._clear_sidecar(xmp_path, preserve_species)
+        if ok:
+            self._notify_metadata_cache_invalidator([file_path])
+        return ok
+
+    def _clear_sidecar(self, xmp_path: str, preserve_species: bool = False) -> bool:
+        """
+        清掉一个边车里 SuperPicky 写的字段，别的内容不动。
+
+        参数:
+        xmp_path (str): 边车路径
+        preserve_species (bool): 保留用户确认过的鸟种标题
+
+        返回:
+        bool: 已清除或本来就没有为 True
+
+        Clear what SuperPicky wrote in one sidecar and leave the rest alone.
+        """
         # #153 只清开着的字段；preserve_species=True 时保留用户确认锁定的鸟种标题
         # #153 clear enabled fields only; keep XMP:Title when preserve_species=True
         raw_clear_args = [
@@ -1958,6 +2023,7 @@ class ExifToolManager:
             '-XMP:Description=',
             '-XMP-iptcCore:IntellectualGenre=',
             '-XMP-iptcExt:Event=',
+            '-XMP-iptcExt:AdditionalModelInformation=',
         ]
         if not preserve_species:
             raw_clear_args.append('-XMP:Title=')
@@ -1972,13 +2038,89 @@ class ExifToolManager:
             xmp_path
         ]
         try:
-            ok = self._send_to_process(args, timeout=30)
-            if ok:
-                self._notify_metadata_cache_invalidator([file_path])
-            return ok
+            return self._send_to_process(args, timeout=30)
         except Exception as e:
             print(f"❌ XMP sidecar reset error: {e}")
             return False
+
+    def _read_sidecars(self, xmp_paths: List[str], batch_size: int = 100) -> Dict[str, Dict[str, Any]]:
+        """
+        成批读取边车的全部 XMP 字段。读不了的（损坏、空文件）不在结果里。
+
+        参数:
+        xmp_paths (List[str]): 边车绝对路径
+        batch_size (int): 每次交给 exiftool 的文件数
+
+        返回:
+        Dict[str, Dict[str, Any]]: 路径 → 字段
+
+        Read every XMP field of the sidecars in batches; unreadable files are left out.
+        """
+        wanted = {os.path.normcase(os.path.normpath(p)): p for p in xmp_paths}
+        found: Dict[str, Dict[str, Any]] = {}
+
+        def read(paths: List[str]) -> List[Dict[str, Any]]:
+            args = ['-json', '-G1', '-XMP:all', '-Error', '-Warning', *paths]
+            try:
+                records = parse_exiftool_json(self._send_command(args, timeout=60))
+            except Exception as e:
+                print(f"⚠️ [ExifTool] sidecar read failed: {e}")
+                return []
+            if records is None and len(paths) > 1:
+                # 警告行也可能插进结果里：逐个再读，不让一个坏文件连累整批
+                # A warning line can land inside too: read one by one, so one bad file
+                # does not cost the whole batch
+                return [tags for path in paths for tags in read([path])]
+            return records or []
+
+        for start in range(0, len(xmp_paths), batch_size):
+            records = read(xmp_paths[start:start + batch_size])
+            for tags in records:
+                path = wanted.get(os.path.normcase(os.path.normpath(str(tags.get('SourceFile', '')))))
+                if path and len(tags) > 1 and not any(k.endswith((':Error', ':Warning')) for k in tags):
+                    found[path] = tags
+        return found
+
+    def reset_sidecars(self, xmp_paths: List[str], locked: Iterable[str] = ()) -> Dict[str, int]:
+        """
+        重置边车：只有 SuperPicky 内容的删掉；还有别的内容的（Lightroom 修图参数、用户填的
+        地点等）保留文件，只清 SuperPicky 写的字段。读不了的不动。
+
+        参数:
+        xmp_paths (List[str]): 边车路径
+        locked (Iterable[str]): 其中鸟种由用户确认过的，保留文件和鸟种标题
+
+        返回:
+        Dict[str, int]: deleted 删除数、kept 保留数、failed 失败数
+
+        Reset sidecars: delete the ones holding only SuperPicky's fields; keep files with
+        anything else (develop settings, a place the user typed in) and clear only our
+        fields there. Unreadable files are left alone. Locked ones keep the file and title.
+        """
+        stats = {'deleted': 0, 'kept': 0, 'failed': 0}
+        # 文件名带换行的不能交给常驻进程 / names with line breaks are unsafe for the resident process
+        paths = [os.path.abspath(p) for p in xmp_paths if not has_line_break(p)]
+        stats['failed'] = len(xmp_paths) - len(paths)
+        locked_paths = {os.path.abspath(p) for p in locked}
+        tags = self._read_sidecars(paths)
+        for path in paths:
+            if path not in tags:
+                print(f"⚠️ [ExifTool] unreadable sidecar left alone: {os.path.basename(path)}")
+                stats['failed'] += 1
+                continue
+            self._cleanup_sidecar_tmp(path)
+            if path not in locked_paths and is_own_sidecar(tags[path]):
+                try:
+                    os.remove(path)
+                    stats['deleted'] += 1
+                except OSError as e:
+                    print(f"❌ [ExifTool] sidecar delete failed: {os.path.basename(path)} - {e}")
+                    stats['failed'] += 1
+            elif self._clear_sidecar(path, preserve_species=path in locked_paths):
+                stats['kept'] += 1
+            else:
+                stats['failed'] += 1
+        return stats
 
     def _write_metadata_arw(self, item: Dict[str, Any]) -> bool:
         """ARW 写入策略（embedded / inplace / sidecar / auto）；ARW 格式强制走 sidecar（XMP）"""
@@ -3215,6 +3357,7 @@ class ExifToolManager:
         stats = {'restored': 0, 'failed': 0, 'not_found': 0}
         manifest_path = os.path.join(dir_path, ".superpicky_manifest.json")
         folders_to_check = set()
+        missing: Set[str] = set()  # 不在清单所记位置的文件 / files not where the manifest says
         
         # 第一步：从 manifest 恢复文件（如果存在）
         if os.path.exists(manifest_path):
@@ -3245,7 +3388,7 @@ class ExifToolManager:
                             folders_to_check.add(os.path.join(dir_path, parts[0]))
 
                         if not os.path.exists(src_path):
-                            stats['not_found'] += 1
+                            missing.add(filename)
                             continue
 
                         # 只恢复照片目录里的真实文件：符号链接、解析后在目录外的一律不动
@@ -3382,6 +3525,16 @@ class ExifToolManager:
                 except Exception as e:
                     log(t("logs.folder_delete_failed", error=e))
         
+        # 清单里的位置可能已过期（连拍、改星级后又搬过，或上一步已摊平）：文件夹里哪儿都
+        # 找不到的才算丢失，免得成功了还报「未找到」
+        # The manifest may be stale (moved again by bursts or a new star, or flattened by the
+        # step before): only a file that is nowhere in the folder is really missing
+        if missing:
+            for _root, dirs, names in os.walk(dir_path):
+                dirs[:] = [d for d in dirs if d != ".superpicky"]
+                missing.difference_update(names)
+            stats['not_found'] += len(missing)
+
         log(t("logs.restore_complete", count=stats['restored']))
         if stats['not_found'] > 0:
             log(t("logs.restore_not_found", count=stats['not_found']))

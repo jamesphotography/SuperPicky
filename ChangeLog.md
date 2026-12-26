@@ -6,6 +6,11 @@
 - **Fixed**: with burst stacking or a filter on, pressing X to reject a photo could jump back to the first photo in the folder. It now stays where you were
 - **Fixed**: when comparing the photos of a collapsed burst, a second mark could land on a different photo from the one you were looking at
 - **Easier to see**: the buttons that hide the side panels are now always visible and wider, and the filmstrip's scroll bar is lighter and thicker
+- **Fixed: resetting or re-culling a folder deleted its `.xmp` files, including Lightroom edits.** Files holding edits from other apps, or places and keywords you added, are now kept, and only what SuperPicky wrote is cleared. `.xmp` files in subfolders you made yourself are no longer touched
+- **Fixed**: when sorting photos into folders, DxO PhotoLab `.dop` files were left behind and `.JPG` could be renamed to `.jpg`. The `.dop` files now move with their photos and file names stay as they were
+- **Clearer when stars are not written**: if Star rating or metadata writing is turned off in Settings, the culling page and the log now say that Lightroom and Bridge will not show the stars
+- **Colour labels in your language**: labels you add by hand now use the app's language, like the ones added by culling, so Lightroom in the same language can show their colours
+- **Fixed**: a successful reset could report photos as "not found"
 
 ---
 
@@ -17,6 +22,11 @@
 - **修复按 X 排除照片后跳回第一张**：打开连拍堆叠或使用筛选时可能出现，现在会停在原来的位置
 - **修复对比时标记打错照片**：对比一组收起的连拍时，连续标记的第二下可能打到另一张照片上
 - **更容易看到的按钮和滑块**：两侧面板的折叠按钮现在一直可见，也更宽；底部胶片条的滑块颜色更浅、更粗
+- **修复重置或重新选片会删掉 `.xmp` 文件（包括 Lightroom 修图）**：里面有其他软件的修图，或你自己填的地点、关键字时，现在会保留文件，只清掉 SuperPicky 写的部分。你自己建的子文件夹里的 `.xmp` 也不再改动
+- **修复整理文件夹时漏掉 DxO 修图文件**：DxO PhotoLab 的 `.dop` 现在跟着照片一起搬，`.JPG` 也不会再被改成 `.jpg`
+- **星级没有写进照片时会提醒**：设置里关掉了「星级评分」或选了「不写入」时，选片页和日志会说明 Lightroom、Bridge 里看不到星级
+- **手动打的色标跟随界面语言**：和选片自动打的一致，界面语言相同的 Lightroom 能正确显示颜色
+- **修复重置成功却提示「文件未找到」**
 
 ---
 

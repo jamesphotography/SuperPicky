@@ -33,6 +33,7 @@ import {
 import { QuotaBar } from "./QuotaBar";
 import { createConfigReader, createConfigSaver, engineConfigJobs, onEngineConfigChanged } from "./engineConfigSaver";
 import { valuesOf } from "./engineSettings";
+import { metadataNoteKey, metadataOutputState } from "./metadataOutput";
 import { spPlatform } from "./platform";
 import { getSuperPickyConfig } from "./superpickyRunner";
 import {
@@ -81,6 +82,9 @@ interface QuickParams {
   aesthetics: number;
   /** Where photos go after culling; "flat" leaves them in place. */
   folderLayout: SpFolderLayout;
+  /** Metadata settings, only to warn when stars will not be written into the photos. */
+  metadataMode: string;
+  metadataRating: boolean;
 }
 
 /** Engine stages after the last photo is scored (tools/cli_processor.py `_STAGE_KEY_MAP`). */
@@ -101,6 +105,8 @@ const DEFAULT_PARAMS: QuickParams = {
   sharpness: 400,
   aesthetics: 5.0,
   folderLayout: "species-first",
+  metadataMode: "embedded",
+  metadataRating: true,
 };
 
 /** Takes engine setting values over into the quick parameters; other keys are ignored. */
@@ -120,6 +126,8 @@ function applyEngineValues(prev: QuickParams, vals: Record<string, unknown>): Qu
     sharpness: pick("rating_sharpness", Number, prev.sharpness),
     aesthetics: pick("rating_aesthetics", Number, prev.aesthetics),
     folderLayout: pick("folder_layout", toFolderLayout, prev.folderLayout),
+    metadataMode: pick("metadata_write_mode", String, prev.metadataMode),
+    metadataRating: pick("metadata_write_rating", Boolean, prev.metadataRating),
   };
 }
 
@@ -203,6 +211,9 @@ export function SuperPickyWorkbench({
   paramsRef.current = params;
   const logEndRef = useRef<HTMLDivElement>(null);
 
+  const metadataNote = metadataNoteKey(
+    metadataOutputState({ metadata_write_mode: params.metadataMode, metadata_write_rating: params.metadataRating }),
+  );
   const running = Boolean(runState?.running);
   const doneOutcome = !running ? runState?.outcome ?? null : null;
 
@@ -835,6 +846,13 @@ export function SuperPickyWorkbench({
             <p className="mx-0 mb-1.5 mt-0 flex items-center gap-1.5 text-xs text-warning">
               <AlertTriangle size={ICON.sm} className="shrink-0" />
               {t("workbench.layoutNeedsBirdId")}
+            </p>
+          )}
+
+          {params.loaded && metadataNote && (
+            <p className="mx-0 mb-1.5 mt-0 flex items-center gap-1.5 text-xs text-warning">
+              <AlertTriangle size={ICON.sm} className="shrink-0" />
+              {t(metadataNote)}
             </p>
           )}
 

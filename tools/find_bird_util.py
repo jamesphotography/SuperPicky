@@ -257,26 +257,28 @@ def reset(directory, log_callback=None, i18n=None, locked_stems=None):
         if deleted_tmp > 0:
             log(i18n.t("logs.tmp_jpeg_done", count=deleted_tmp))
 
-    # 2. 删除未锁定鸟种照片的 XMP 侧车文件（已锁定照片的 XMP 保留鸟种，在步骤 3 中仅清空评分/旗标）
+    # 2. 清理 XMP 边车：只有 SuperPicky 内容的删掉，里面有 Lightroom 修图等内容的保留。
+    #    只管这个文件夹，和下面第 3 步一致；用户自己建的子文件夹不动。
+    # 2. Sidecars: delete those holding only SuperPicky's fields, keep those with develop
+    #    settings and the like. This folder only, as in step 3; the user's subfolders stay.
     log("\n" + i18n.t("logs.delete_xmp"))
-    xmp_pattern = os.path.join(directory, "**/*.xmp")
-    xmp_files = glob.glob(xmp_pattern, recursive=True)
-    # 过滤掉隐藏文件以及人工确认锁定鸟种的侧车文件
-    xmp_files = [
-        f for f in xmp_files
-        if not os.path.basename(f).startswith('.')
-        and normalize_stem(f) not in locked_set
-    ]
+    xmp_files = sorted(
+        entry.path for entry in os.scandir(directory)
+        if entry.name.lower().endswith('.xmp') and not entry.name.startswith('.')
+        and entry.is_file(follow_symlinks=False)
+    )
     if xmp_files:
-        log(i18n.t("logs.xmp_found", count=len(xmp_files)))
-        deleted_xmp = 0
-        for xmp_file in xmp_files:
-            try:
-                os.remove(xmp_file)
-                deleted_xmp += 1
-            except Exception as e:
-                log(i18n.t("logs.delete_failed", filename=os.path.basename(xmp_file), error=e))
-        log(i18n.t("logs.xmp_deleted", count=deleted_xmp))
+        try:
+            done = get_exiftool_manager().reset_sidecars(
+                xmp_files, locked=[f for f in xmp_files if normalize_stem(f) in locked_set])
+        except Exception as e:
+            log(i18n.t("logs.exif_reset_failed", error=str(e)))
+            return False
+        log(i18n.t("logs.xmp_deleted", count=done['deleted']))
+        if done['kept']:
+            log(i18n.t("logs.xmp_kept", count=done['kept']))
+        if done['failed']:
+            log(i18n.t("logs.xmp_reset_failed", count=done['failed']))
     else:
         log(i18n.t("logs.xmp_not_found"))
 

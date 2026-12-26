@@ -415,6 +415,8 @@
     "optBurst": "Burst grouping",
     "optBirdId": "Auto bird ID",
     "optLayout": "After culling",
+    "metadata_noRating": "Star rating is turned off in Settings, so stars are not written to the photos and will not show in Lightroom or Bridge. Turn it on in Settings → Advanced → Output & metadata",
+    "metadata_none": "Metadata writing is turned off in Settings, so stars are not written to the photos and will not show in Lightroom or Bridge. Change it in Settings → Advanced → Output & metadata",
     "layoutNeedsBirdId": "Auto bird ID is off, so photos cannot be sorted by species: they will all go into “Other_Birds”.",
     "layout": {
       "species-first": "Sort by species",
