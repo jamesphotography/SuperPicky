@@ -95,6 +95,8 @@ import { EditorMenuList, SendContextMenu } from "./SendMenu";
 import { EditorsSettings } from "./EditorsSettings";
 import { SettingsWindow, type SettingsPage } from "./SettingsWindow";
 import { BatchesDialog } from "./Batches";
+import { DeleteProgressBar } from "./DeleteProgressBar";
+import { beginDelete, endDelete, finishDelete } from "./deleteProgress";
 import { MoveCopyDialog, PermanentDeletePhotosDialog, TrashPhotosConfirm } from "./FileOpsDialogs";
 import { replacePathPrefix } from "./favorites";
 import { invalidateFocus } from "./focus";
@@ -1475,6 +1477,7 @@ export default function App() {
       setFileOpNotice(null);
       const keepPos = Math.max(0, selectedPos);
       fileOpBusy.current = true;
+      beginDelete();
       try {
         await flushMarks();
         const spPaths = indices
@@ -1482,6 +1485,7 @@ export default function App() {
           .map((i) => entryPath(folder, i))
           .filter((p): p is string => p !== null);
         const rep = await photosTrash(folder.generation, bundleArgs(indices));
+        finishDelete();
         setTreeVersion((v) => v + 1);
         if (rep.trashed.length > 0) {
           setFileOpNotice(t("fileops.trashedNotice", { count: rep.trashed.length }));
@@ -1494,6 +1498,7 @@ export default function App() {
       } catch (e) {
         setSendError(errorText(e));
       } finally {
+        endDelete();
         // A refresh keeps marks paused until the selection is restored.
         if (!pendingRestore.current) fileOpBusy.current = false;
       }
@@ -1508,9 +1513,11 @@ export default function App() {
       setFileOpDialog(null);
       const keepPos = Math.max(0, selectedPos);
       fileOpBusy.current = true;
+      beginDelete();
       try {
         await flushMarks();
         const rep = await pathsDeletePermanently(paths);
+        finishDelete();
         if (rep.failed.length > 0) {
           setSendError(rep.failed.map(([f, e]) => `${f}: ${e}`).join("; "));
         } else if (rep.succeeded.length > 0) {
@@ -1524,6 +1531,7 @@ export default function App() {
       } catch (e) {
         setSendError(errorText(e));
       } finally {
+        endDelete();
         // A refresh keeps marks paused until the selection is restored.
         if (!pendingRestore.current) fileOpBusy.current = false;
       }
@@ -2840,6 +2848,8 @@ export default function App() {
           </Button>
         </div>
       )}
+
+      <DeleteProgressBar />
 
       {newVersion && settings.autoCheckUpdates && (
         <div className="flex shrink-0 items-center gap-2 rounded-md bg-bg-secondary px-3 py-1.5 text-xs text-text-primary">

@@ -462,6 +462,8 @@
     "permPartialNote_other": "Note: {{count}} files in this group were already moved to Trash; only remaining files are listed below.",
     "permFolderWarn": "Folder \"{{name}}\" could not be moved to Trash. Permanently deleting it will remove {{count}} files and cannot be undone.",
     "permVerifiedWarn": "Could not move to Trash. Permanently deleting will remove {{verified}} verified source file(s) already copied to the destination; {{skipped}} skipped file(s) will remain in the source folder.",
+    "deleting": "Deleting {{done}} / {{total}}",
+    "deleteFinishing": "Deleted. Refreshing the photo list…",
     "confirmPermDelete": "Delete Permanently",
     "newSubfolder": "New Subfolder…",
     "renameFolder": "Rename Folder…",

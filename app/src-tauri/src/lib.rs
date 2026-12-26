@@ -1642,26 +1642,47 @@ async fn photos_copy(
     .map_err(|e| e.to_string())?
 }
 
+#[derive(serde::Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct DeleteProgress {
+    done: usize,
+    total: usize,
+    current_file: String,
+}
+
+/// Tells the front end which photo is being deleted, at most ten times a second.
+fn emit_delete_progress(app: AppHandle) -> impl FnMut(usize, usize, &str) {
+    let mut last: Option<Instant> = None;
+    move |done, total, name| {
+        if last.is_some_and(|t| t.elapsed() < Duration::from_millis(100)) {
+            return;
+        }
+        last = Some(Instant::now());
+        let _ = app.emit("delete-progress", DeleteProgress { done, total, current_file: name.to_string() });
+    }
+}
+
 #[tauri::command]
 async fn photos_trash(
     generation: u64,
     items: Vec<(u32, Vec<String>)>,
     thumbs: State<'_, Arc<Thumbs>>,
+    app: AppHandle,
 ) -> Result<fileops::TrashReport, String> {
     let thumbs = Arc::clone(&thumbs);
     tauri::async_runtime::spawn_blocking(move || {
         let bundles = resolve_bundles(&thumbs, generation, &items)?;
-        Ok(fileops::trash_bundles(&bundles))
+        Ok(fileops::trash_bundles(&bundles, &mut emit_delete_progress(app)))
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn paths_delete_permanently(paths: Vec<String>) -> Result<fileops::OpReport, String> {
+async fn paths_delete_permanently(paths: Vec<String>, app: AppHandle) -> Result<fileops::OpReport, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let ps: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-        fileops::delete_paths_permanently(&ps)
+        fileops::delete_paths_permanently(&ps, &mut emit_delete_progress(app))
     })
     .await
     .map_err(|e| e.to_string())

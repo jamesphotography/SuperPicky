@@ -447,6 +447,8 @@
     "permPartialNote_other": "注意：这批中已有 {{count}} 个文件进入了废纸篓，下方仅列出仍留在原处的文件。",
     "permFolderWarn": "文件夹「{{name}}」无法移入废纸篓，永久删除将移除其中的 {{count}} 个文件且无法恢复。",
     "permVerifiedWarn": "无法移入废纸篓。永久删除将移除 {{verified}} 个已校验复制到目标的源文件；{{skipped}} 个被跳过的文件会保留在源文件夹。",
+    "deleting": "正在删除 {{done}} / {{total}}",
+    "deleteFinishing": "删除完成，正在刷新照片列表…",
     "confirmPermDelete": "永久删除（无法恢复）",
     "newSubfolder": "新建子文件夹…",
     "renameFolder": "重命名文件夹…",

@@ -339,6 +339,10 @@ pub struct TrashReport {
     pub need_permanent: Vec<PartialTrashFailure>,
 }
 
+/// 每删一项之前调用：已处理数、总数、这一项的文件名。
+/// Called before each item goes: how many are done, the total, and this item's file name.
+pub type DeleteProgressFn<'a> = &'a mut dyn FnMut(usize, usize, &str);
+
 fn validate_folder_name(name: &str) -> io::Result<&str> {
     let trimmed = name.trim();
     if trimmed.is_empty()
@@ -408,13 +412,14 @@ fn os_trash_paths(paths: &[PathBuf]) -> Result<(), String> {
     ctx.delete_all(paths).map_err(|e| e.to_string())
 }
 
-fn trash_bundles_with<F>(bundles: &[Bundle], mut trash_fn: F) -> TrashReport
+fn trash_bundles_with<F>(bundles: &[Bundle], on_progress: DeleteProgressFn, mut trash_fn: F) -> TrashReport
 where
     F: FnMut(&[PathBuf]) -> Result<(), String>,
 {
     let mut report = TrashReport::default();
-    for b in bundles {
+    for (i, b) in bundles.iter().enumerate() {
         let lbl = label_of(&b.primary);
+        on_progress(i, bundles.len(), &lbl);
         let all = b.all_paths();
         match trash_fn(&all) {
             Ok(()) => report.trashed.push(lbl),
@@ -445,14 +450,15 @@ where
     report
 }
 
-pub fn trash_bundles(bundles: &[Bundle]) -> TrashReport {
-    trash_bundles_with(bundles, os_trash_paths)
+pub fn trash_bundles(bundles: &[Bundle], on_progress: DeleteProgressFn) -> TrashReport {
+    trash_bundles_with(bundles, on_progress, os_trash_paths)
 }
 
-pub fn delete_paths_permanently(paths: &[PathBuf]) -> OpReport {
+pub fn delete_paths_permanently(paths: &[PathBuf], on_progress: DeleteProgressFn) -> OpReport {
     let mut report = OpReport::default();
-    for p in paths {
+    for (i, p) in paths.iter().enumerate() {
         let lbl = label_of(p);
+        on_progress(i, paths.len(), &lbl);
         if !p.exists() {
             report.skipped.push(lbl);
             continue;
@@ -1974,6 +1980,28 @@ mod tests {
     }
 
     #[test]
+    fn deleting_names_each_photo_before_it_goes() {
+        let dir = tmp("delete-progress");
+        let photos: Vec<PathBuf> = ["鸟1.NEF", "鸟2.NEF", "鸟3.NEF"].iter().map(|n| dir.join(n)).collect();
+        for p in &photos {
+            fs::write(p, b"raw").unwrap();
+        }
+        let expected = vec![(0, 3, "鸟1.NEF".to_string()), (1, 3, "鸟2.NEF".into()), (2, 3, "鸟3.NEF".into())];
+
+        let bundles: Vec<Bundle> = photos.iter().map(|p| collect_bundle(p, &[])).collect();
+        let mut seen = Vec::new();
+        // A photo that cannot go to the trash still counts.
+        trash_bundles_with(&bundles, &mut |i, n, name| seen.push((i, n, name.to_string())), |_| Err("no trash".into()));
+        assert_eq!(seen, expected);
+
+        let mut seen = Vec::new();
+        let rep = delete_paths_permanently(&photos, &mut |i, n, name| seen.push((i, n, name.to_string())));
+        assert_eq!(seen, expected);
+        assert_eq!(rep.succeeded.len(), 3);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn trash_failure_never_deletes_permanently() {
         let dir = tmp("trash-fail");
         let nef = dir.join("A.NEF");
@@ -1983,7 +2011,7 @@ mod tests {
         let b = collect_bundle(&nef, &[]);
 
         // Full failure: both files stay on disk, reported in need_permanent.
-        let rep = trash_bundles_with(std::slice::from_ref(&b), |_| Err("no trash on volume".into()));
+        let rep = trash_bundles_with(std::slice::from_ref(&b), &mut |_, _, _| {}, |_| Err("no trash on volume".into()));
         assert!(rep.trashed.is_empty());
         assert_eq!(rep.need_permanent.len(), 1);
         assert_eq!(rep.need_permanent[0].partial_trashed, 0);
@@ -1991,7 +2019,7 @@ mod tests {
         assert!(nef.is_file() && xmp.is_file());
 
         // Partial failure: simulate primary moved to trash, sidecar failed.
-        let rep2 = trash_bundles_with(std::slice::from_ref(&b), |paths| {
+        let rep2 = trash_bundles_with(std::slice::from_ref(&b), &mut |_, _, _| {}, |paths| {
             fs::remove_file(&paths[0]).unwrap();
             Err("partial failure".into())
         });
@@ -2001,7 +2029,7 @@ mod tests {
         assert!(xmp.is_file());
 
         // Explicit permanent delete removes the remaining file.
-        let del = delete_paths_permanently(std::slice::from_ref(&xmp));
+        let del = delete_paths_permanently(std::slice::from_ref(&xmp), &mut |_, _, _| {});
         assert_eq!(del.succeeded, vec!["A.xmp"]);
         assert!(!xmp.exists());
 

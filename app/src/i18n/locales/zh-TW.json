@@ -447,6 +447,8 @@
     "permPartialNote_other": "注意：這批中已有 {{count}} 個檔案進入垃圾桶，下方僅列出仍留在原處的檔案。",
     "permFolderWarn": "資料夾「{{name}}」無法移至垃圾桶，永久刪除將移除其中的 {{count}} 個檔案且無法復原。",
     "permVerifiedWarn": "無法移至垃圾桶。永久刪除將移除 {{verified}} 個已校驗複製到目標的來源檔案；{{skipped}} 個被跳過的檔案會保留在來源資料夾。",
+    "deleting": "正在刪除 {{done}} / {{total}}",
+    "deleteFinishing": "刪除完成，正在重新整理照片列表…",
     "confirmPermDelete": "永久刪除（無法復原）",
     "newSubfolder": "新增子資料夾…",
     "renameFolder": "重新命名資料夾…",
