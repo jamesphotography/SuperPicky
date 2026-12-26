@@ -45,7 +45,8 @@ def add_writeback_commands(subparsers: argparse._SubParsersAction) -> None:
     def _common(cmd: argparse.ArgumentParser, with_files: bool = True) -> None:
         cmd.add_argument('directory', help=t('cli.help_wb_directory'))
         if with_files:
-            cmd.add_argument('files', nargs='+', help=t('cli.help_wb_files'))
+            cmd.add_argument('files', nargs='*', help=t('cli.help_wb_files'))
+            cmd.add_argument('--files-from', help=t('cli.help_wb_files_from'))
         cmd.add_argument('--jsonl', action='store_true', help=t('cli.help_wb_jsonl'))
 
     def _species_target(cmd: argparse.ArgumentParser) -> None:
@@ -159,6 +160,40 @@ class _Output:
         return 1 if failed else 0
 
 
+def _photo_names(args: argparse.Namespace, o: _Output) -> Optional[List[str]]:
+    """
+    命令要处理的照片：命令行上的 files，加上 ``--files-from`` 指向的 JSON 文件
+    （``["路径", ...]``）。Windows 命令行上限约 3.2 万字符，几百张照片就放不下。
+
+    参数 / Parameters:
+        args (argparse.Namespace): files / files_from
+        o (_Output): 输出，出错时发致命错误 / Output, gets the fatal error.
+
+    返回 / Returns:
+        Optional[List[str]]: 照片名；清单读不出或一张都没有时为 None（错误已发出）
+            / Photo names, or None when the list is unreadable or empty (already reported).
+
+    The photos to work on: `files` plus the JSON list named by --files-from, since a few
+    hundred paths exceed the Windows command-line limit.
+    """
+    names = list(args.files or [])
+    source = getattr(args, "files_from", None)
+    if source:
+        try:
+            with open(source, 'r', encoding='utf-8') as f:
+                listed = json.load(f)
+            if not isinstance(listed, list) or not all(isinstance(n, str) for n in listed):
+                raise ValueError("expected a JSON list of paths")
+        except (OSError, ValueError) as e:
+            o.fatal(t('cli.wb_bad_files_from', error=e))
+            return None
+        names.extend(listed)
+    if not names:
+        o.fatal(t('cli.wb_no_files'))
+        return None
+    return names
+
+
 def _open_db(directory: str):
     """
     打开批次目录的 report.db；不存在时返回 None（绝不新建空库）。
@@ -224,11 +259,14 @@ def cmd_set_rating(args: argparse.Namespace, *, out: Optional[TextIO] = None) ->
     from core.photo_edits import find_photos, set_rating
 
     o = _Output(bool(args.jsonl), out)
+    names = _photo_names(args, o)
+    if names is None:
+        return 1
     db = _open_db(args.directory)
     if db is None:
         return o.fatal(t('cli.wb_no_report_db', directory=args.directory))
     try:
-        photos, missing = find_photos(db, args.directory, args.files)
+        photos, missing = find_photos(db, args.directory, names)
         o.start(args.directory, len(photos))
         for name in missing:
             o.warning(t('cli.wb_not_found', name=name), file=name)
@@ -356,11 +394,14 @@ def cmd_set_species(args: argparse.Namespace, *, out: Optional[TextIO] = None) -
     from core.photo_edits import find_photos
 
     o = _Output(bool(args.jsonl), out)
+    names = _photo_names(args, o)
+    if names is None:
+        return 1
     db = _open_db(args.directory)
     if db is None:
         return o.fatal(t('cli.wb_no_report_db', directory=args.directory))
     try:
-        photos, missing = find_photos(db, args.directory, args.files)
+        photos, missing = find_photos(db, args.directory, names)
         return _run_species_change(args, o, db, photos, missing)
     finally:
         db.close()
@@ -415,11 +456,14 @@ def cmd_mark_no_bird(args: argparse.Namespace, *, out: Optional[TextIO] = None) 
     from core.photo_edits import find_photos, mark_no_bird
 
     o = _Output(bool(args.jsonl), out)
+    names = _photo_names(args, o)
+    if names is None:
+        return 1
     db = _open_db(args.directory)
     if db is None:
         return o.fatal(t('cli.wb_no_report_db', directory=args.directory))
     try:
-        photos, missing = find_photos(db, args.directory, args.files)
+        photos, missing = find_photos(db, args.directory, names)
         o.start(args.directory, len(photos))
         for name in missing:
             o.warning(t('cli.wb_not_found', name=name), file=name)
@@ -468,11 +512,14 @@ def cmd_reidentify(args: argparse.Namespace, *, out: Optional[TextIO] = None) ->
     from core.photo_edits import find_photos
 
     o = _Output(bool(args.jsonl), out)
+    names = _photo_names(args, o)
+    if names is None:
+        return 1
     db = _open_db(args.directory)
     if db is None:
         return o.fatal(t('cli.wb_no_report_db', directory=args.directory))
     try:
-        photos, missing = find_photos(db, args.directory, args.files)
+        photos, missing = find_photos(db, args.directory, names)
     finally:
         db.close()
 
@@ -549,11 +596,14 @@ def cmd_forget_missing(args: argparse.Namespace, *, out: Optional[TextIO] = None
     from core.photo_edits import find_photos, forget_missing
 
     o = _Output(bool(args.jsonl), out)
+    names = _photo_names(args, o)
+    if names is None:
+        return 1
     db = _open_db(args.directory)
     if db is None:
         return o.fatal(t('cli.wb_no_report_db', directory=args.directory))
     try:
-        photos, _missing = find_photos(db, args.directory, args.files)
+        photos, _missing = find_photos(db, args.directory, names)
         o.start(args.directory, len(photos))
         forgotten = kept = failed = 0
         for r in forget_missing(db, photos):

@@ -38,6 +38,9 @@ class FakeWriter:
         self.species.append((path, title, old_title))
         return True
 
+    def clear_species_metadata(self, path, old_title=None, write_keywords=False):
+        return True
+
 
 @pytest.fixture
 def writer(monkeypatch):
@@ -423,3 +426,72 @@ def test_forget_missing_drops_only_records_whose_file_is_gone(tmp_path, writer):
     assert events[-1]["status"] == "ok"
     assert events[-1]["summary"] == {"total": 2, "forgotten": 1, "kept": 1, "failed": 0}
     assert writer.ratings == [] and writer.species == []
+
+
+# ---------------------------------------------------------------- --files-from
+
+@pytest.mark.parametrize("command, extra", [
+    ("set-rating", ["--rating", "4"]),
+    ("set-species", ["--cn", "金腰燕", "--en", "Red-rumped Swallow"]),
+    ("mark-no-bird", []),
+    ("reidentify", []),
+    ("forget-missing", []),
+])
+def test_files_from_names_the_photos(tmp_path, writer, monkeypatch, command, extra):
+    """
+    照片很多时命令行放不下（Windows 上限约 3.2 万字符，os error 206），改从 JSON 文件读；
+    五个按照片操作的命令都要认，中文路径不乱码。
+
+    Thousands of paths do not fit a Windows command line (os error 206), so they are read
+    from a JSON file; every per-photo command takes it, Chinese paths included.
+    """
+    import birdid.bird_identifier as bi
+    import superpicky_cli
+    import tools.cli_writeback as wb
+
+    monkeypatch.setattr(bi, "identify_bird", lambda path, **_: {"results": []})
+    root = tmp_path / "照片"
+    names = [f"图_{i}" for i in range(3)]
+    _make_batch(root, [(n, 3, "家燕", "Barn Swallow", None) for n in names])
+    listing = tmp_path / "清单.json"
+    listing.write_text(json.dumps([str(root / f"{n}.CR3") for n in names], ensure_ascii=False),
+                       encoding="utf-8")
+
+    args = superpicky_cli.build_parser().parse_args(
+        [command, str(root), "--files-from", str(listing), *extra, "--jsonl"])
+    buf = io.StringIO()
+    code = getattr(wb, "cmd_" + command.replace("-", "_"))(args, out=buf)
+
+    events = _events(buf)
+    assert code == 0, events
+    assert events[0]["total"] == 3
+    assert {e["file"] for e in events[1:-1]} == set(names)
+
+
+@pytest.mark.parametrize("content", [None, "not json", '{"a": 1}', "[1]", "[]"])
+def test_bad_or_empty_photo_list_is_fatal(tmp_path, writer, content):
+    """清单读不出、格式不对或一张都没有：报错，不动照片 / A bad or empty list changes nothing."""
+    from tools.cli_writeback import cmd_set_rating
+    _make_batch(tmp_path, [("IMG_1", 3, "家燕", "Barn Swallow", None)])
+    listing = tmp_path / "list.json"
+    if content is not None:
+        listing.write_text(content, encoding="utf-8")
+
+    buf = io.StringIO()
+    args = _args(directory=str(tmp_path), files_from=str(listing), rating=4)
+    assert cmd_set_rating(args, out=buf) == 1
+    events = _events(buf)
+    assert events[0]["event"] == "error" and events[0]["fatal"]
+    assert events[-1]["status"] == "failed"
+    assert _rows(tmp_path)["IMG_1"]["rating"] == 3
+
+
+def test_files_from_is_advertised_and_required():
+    """外壳按能力判断；锁文件也要求它 / Advertised by the engine, required by the lock file."""
+    import superpicky_cli
+    out = io.StringIO()
+    superpicky_cli.cmd_version(argparse.Namespace(json=True), out=out)
+    assert "files-from" in json.loads(out.getvalue())["capabilities"]
+    lock = json.loads((Path(__file__).resolve().parent.parent / "app" / "engine.lock.json")
+                      .read_text(encoding="utf-8"))
+    assert "files-from" in lock["required_capabilities"]

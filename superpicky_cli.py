@@ -166,7 +166,10 @@ def cmd_version(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
                              "species-search", "serve", "incremental", "rename-photos",
                              "recognize", "log", "telemetry", "mark-no-bird",
                              # set-rating 接受 --pick / set-rating takes --pick
-                             "set-rating-pick"],
+                             "set-rating-pick",
+                             # 按照片操作的写回命令接受 --files-from
+                             # Per-photo write-back commands take --files-from
+                             "files-from"],
         }
         target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         target.flush()

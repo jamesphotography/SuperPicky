@@ -29,8 +29,13 @@ use crate::superpicky_run::{SuperPickyConfig, probe};
 pub const CAP_SET_RATING: &str = "set-rating";
 /// `set-rating` takes `--pick`; without it the engine always writes "no flag".
 const CAP_SET_RATING_PICK: &str = "set-rating-pick";
-/// One batch of rating changes; generous because files may move on a slow drive.
-const WRITEBACK_TIMEOUT: Duration = Duration::from_secs(180);
+/// The per-photo commands take `--files-from`; without it the paths go on the command line.
+const CAP_FILES_FROM: &str = "files-from";
+
+/// How long one command may take; generous because files may move on a slow drive.
+fn writeback_timeout(photos: usize) -> Duration {
+    Duration::from_secs(180 + 2 * photos as u64)
+}
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -353,7 +358,7 @@ fn run_writeback(
     for (root, files) in groups {
         let mut args = build(&root, &files);
         args.push("--jsonl".into());
-        match run_cli(cfg, &args, WRITEBACK_TIMEOUT) {
+        match run_cli(cfg, &args, writeback_timeout(files.len())) {
             Ok((stdout, stderr)) => {
                 let (items, status, fatal) = parse_output(&stdout);
                 let ok_status = matches!(status.as_deref(), Some("ok"));
@@ -387,10 +392,65 @@ fn run_writeback(
     out
 }
 
-fn with_files(head: Vec<OsString>, files: &[PathBuf]) -> Vec<OsString> {
-    let mut args = head;
-    args.extend(files.iter().map(|f| f.clone().into_os_string()));
-    args
+/// 传给引擎的临时 JSON 清单，用完即删。几百个路径就放不进 Windows 命令行
+/// （上限 32767 字符，os error 206）。
+///
+/// A temporary JSON list for the engine, deleted on drop: a few hundred paths already
+/// exceed the Windows command line (32,767 characters, os error 206).
+struct TempList(PathBuf);
+
+impl TempList {
+    fn new(kind: &str, list: Vec<serde_json::Value>) -> Self {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("superpicky-{kind}-{}-{n}.json", std::process::id()));
+        // When this fails the engine reports that it cannot read the list.
+        let _ = std::fs::write(&path, serde_json::Value::Array(list).to_string());
+        Self(path)
+    }
+}
+
+impl Drop for TempList {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// `command root <files>`, and the list the files are in: keep it until the engine is done.
+fn file_args(
+    state: &WritebackState,
+    cfg: &SuperPickyConfig,
+    command: &str,
+    root: &Path,
+    files: &[PathBuf],
+) -> (Vec<OsString>, Option<TempList>) {
+    let mut args: Vec<OsString> = vec![command.into(), root.as_os_str().to_os_string()];
+    if require(state, cfg, CAP_FILES_FROM).is_err() {
+        args.extend(files.iter().map(|f| f.clone().into_os_string()));
+        return (args, None);
+    }
+    let list = TempList::new("files", files.iter().map(|f| f.to_string_lossy().into()).collect());
+    args.push("--files-from".into());
+    args.push(list.0.clone().into_os_string());
+    (args, Some(list))
+}
+
+/// [`run_writeback`] for a command named like its capability that takes the photos
+/// themselves, followed by `options`.
+fn run_on_files(
+    state: &WritebackState,
+    cfg: &SuperPickyConfig,
+    command: &str,
+    paths: &[PathBuf],
+    options: &[OsString],
+) -> WritebackOutcome {
+    let lists = std::cell::RefCell::new(Vec::new());
+    run_writeback(state, cfg, command, paths, |root, files| {
+        let (mut args, list) = file_args(state, cfg, command, root, files);
+        lists.borrow_mut().extend(list);
+        args.extend_from_slice(options);
+        args
+    })
 }
 
 fn species_args(prefix: &str, name: &SpeciesName) -> Vec<OsString> {
@@ -426,15 +486,11 @@ pub fn set_rating(
         }
         let sidecars: Vec<Option<PathBuf>> = paths.iter().map(|p| crate::scanner::existing_sidecar(p)).collect();
         let runs = by_flag.into_iter().map(|(flag, files)| {
-            run_writeback(state, cfg, CAP_SET_RATING, &files, |root, files| {
-                let mut args = with_files(vec!["set-rating".into(), root.as_os_str().to_os_string()], files);
-                args.push("--rating".into());
-                args.push(rating.to_string().into());
-                if with_pick {
-                    args.push(format!("--pick={flag}").into());
-                }
-                args
-            })
+            let mut options: Vec<OsString> = vec!["--rating".into(), rating.to_string().into()];
+            if with_pick {
+                options.push(format!("--pick={flag}").into());
+            }
+            run_on_files(state, cfg, CAP_SET_RATING, &files, &options)
         });
         out = runs.reduce(merge_outcomes).unwrap_or_else(|| WritebackOutcome { status: "ok".into(), ..Default::default() });
         Ok::<_, std::convert::Infallible>(moved_files(paths, &sidecars, &out.items))
@@ -485,12 +541,7 @@ pub fn forget_missing(
     cfg: &SuperPickyConfig,
     paths: &[PathBuf],
 ) -> WritebackOutcome {
-    run_writeback(state, cfg, CAP_FORGET_MISSING, paths, |root, files| {
-        with_files(
-            vec!["forget-missing".into(), root.as_os_str().to_os_string()],
-            files,
-        )
-    })
+    run_on_files(state, cfg, CAP_FORGET_MISSING, paths, &[])
 }
 
 /// The photos of `paths` that `dest` takes out of their batch. A move inside the batch
@@ -507,32 +558,24 @@ pub fn moved_out_of_batch(paths: &[PathBuf], dest: &Path) -> Vec<PathBuf> {
 }
 
 /// 照片改名之后，让选片结果跟着换到新文件名。`pairs` 是改掉的全部文件 (旧, 新)。
-/// 映射经临时 JSON 文件传给引擎：几千个路径放不进命令行（Windows 上限 32 KB）。
+/// 映射经临时 JSON 文件传给引擎，见 [`TempList`]。
 ///
 /// After photos were renamed: moves their culling results to the new names. `pairs` lists
-/// every renamed file `(old, new)`. The mapping goes through a temporary JSON file, as
-/// thousands of paths do not fit a command line (32 KB on Windows).
+/// every renamed file `(old, new)`. The mapping goes through a [`TempList`].
 pub fn rename_photos(state: &WritebackState, cfg: &SuperPickyConfig, pairs: &[(PathBuf, PathBuf)]) -> WritebackOutcome {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let new_of: HashMap<&PathBuf, &PathBuf> = pairs.iter().map(|(a, b)| (a, b)).collect();
     let old: Vec<PathBuf> = pairs.iter().map(|(a, _)| a.clone()).collect();
     let maps = std::cell::RefCell::new(Vec::new());
-    let out = run_writeback(state, cfg, CAP_RENAME_PHOTOS, &old, |root, files| {
-        let list: Vec<_> = files
+    run_writeback(state, cfg, CAP_RENAME_PHOTOS, &old, |root, files| {
+        let list = files
             .iter()
             .map(|f| serde_json::json!({ "from": f.to_string_lossy(), "to": new_of[f].to_string_lossy() }))
             .collect();
-        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let map = std::env::temp_dir().join(format!("superpicky-rename-{}-{n}.json", std::process::id()));
-        // When this fails the engine reports that it cannot read the list.
-        let _ = std::fs::write(&map, serde_json::Value::Array(list).to_string());
-        maps.borrow_mut().push(map.clone());
-        vec!["rename-photos".into(), root.as_os_str().to_os_string(), "--map".into(), map.into_os_string()]
-    });
-    for map in maps.into_inner() {
-        let _ = std::fs::remove_file(map);
-    }
-    out
+        let map = TempList::new("rename", list);
+        let args = vec!["rename-photos".into(), root.as_os_str().to_os_string(), "--map".into(), map.0.clone().into_os_string()];
+        maps.borrow_mut().push(map);
+        args
+    })
 }
 
 /// Changes the species of `paths` (a burst changes as a group, as in SuperPicky).
@@ -542,23 +585,15 @@ pub fn set_species(
     paths: &[PathBuf],
     species: &SpeciesName,
 ) -> WritebackOutcome {
-    run_writeback(state, cfg, CAP_SET_SPECIES, paths, |root, files| {
-        let mut args = with_files(
-            vec!["set-species".into(), root.as_os_str().to_os_string()],
-            files,
-        );
-        args.extend(species_args("", species));
-        args.push("--latin".into());
-        args.push(species.latin.clone().into());
-        args
-    })
+    let mut options = species_args("", species);
+    options.push("--latin".into());
+    options.push(species.latin.clone().into());
+    run_on_files(state, cfg, CAP_SET_SPECIES, paths, &options)
 }
 
 /// Marks `paths` as not a bird: species cleared, no-bird rating, moved (bursts are not affected).
 pub fn mark_no_bird(state: &WritebackState, cfg: &SuperPickyConfig, paths: &[PathBuf]) -> WritebackOutcome {
-    run_writeback(state, cfg, CAP_MARK_NO_BIRD, paths, |root, files| {
-        with_files(vec!["mark-no-bird".into(), root.as_os_str().to_os_string()], files)
-    })
+    run_on_files(state, cfg, CAP_MARK_NO_BIRD, paths, &[])
 }
 
 /// Retags every photo of `from` in the batch holding `any_file` as `to`.
@@ -681,14 +716,11 @@ pub fn reidentify(
     };
     let mut any_failed = false;
     for (root, files) in groups {
-        let mut args = with_files(
-            vec!["reidentify".into(), root.as_os_str().to_os_string()],
-            &files,
-        );
+        let (mut args, _list) = file_args(state, cfg, CAP_REIDENTIFY, &root, &files);
         args.push("--top".into());
         args.push(top.max(1).to_string().into());
         args.push("--jsonl".into());
-        match run_cli(cfg, &args, WRITEBACK_TIMEOUT) {
+        match run_cli(cfg, &args, writeback_timeout(files.len())) {
             Ok((stdout, stderr)) => {
                 let (mut photos, status, fatal) = parse_candidates(&stdout);
                 if !matches!(status.as_deref(), Some("ok")) {
@@ -1036,6 +1068,54 @@ mod tests {
                 "--jsonl"
             ]
         );
+    }
+
+    /// Windows refuses a command line over 32,767 characters (os error 206), which a few
+    /// hundred selected photos reach. They go through a file, removed once the engine is done.
+    #[cfg(unix)]
+    #[test]
+    fn many_photos_do_not_go_on_the_command_line() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tmp("many");
+        fs::create_dir_all(root.join(".superpicky")).unwrap();
+        fs::write(root.join(".superpicky/report.db"), b"").unwrap();
+        let (args_log, list_log) = (root.join("args.txt"), root.join("list.txt"));
+        let script = root.join("fake-sp.sh");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = version ]; then echo '{{\"version\":\"5\",\"api\":1,\"capabilities\":[\"set-rating\",\"set-species\",\"mark-no-bird\",\"forget-missing\",\"reidentify\",\"files-from\"]}}'; exit 0; fi\n\
+                 printf '%s\\n' \"$@\" > '{}'\n\
+                 [ \"$3\" = --files-from ] && cp \"$4\" '{}'\n\
+                 echo '{{\"event\":\"done\",\"status\":\"ok\"}}'\n",
+                args_log.display(),
+                list_log.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let state = WritebackState::new();
+        let cfg = SuperPickyConfig { program: script.to_string_lossy().into_owned(), prefix_args: vec![], lang: None };
+        let photos: Vec<PathBuf> = (0..2000).map(|i| root.join(format!("翠鸟_{i:05}.NEF"))).collect();
+        let to = SpeciesName { cn: "翠鸟".into(), ..Default::default() };
+        let store = crate::marks::Store::default();
+        let runs: [(&str, &dyn Fn() -> String); 5] = [
+            ("set-rating", &|| set_rating(&state, &cfg, &photos, 4, &store).status),
+            ("set-species", &|| set_species(&state, &cfg, &photos, &to).status),
+            ("mark-no-bird", &|| mark_no_bird(&state, &cfg, &photos).status),
+            ("forget-missing", &|| forget_missing(&state, &cfg, &photos).status),
+            ("reidentify", &|| reidentify(&state, &cfg, &photos, 5).status),
+        ];
+        for (command, run) in runs {
+            let _ = fs::remove_file(&list_log);
+            assert_eq!(run(), "ok", "{command}");
+            let args = fs::read_to_string(&args_log).unwrap();
+            assert!(args.starts_with(command) && args.len() < 2000, "{command}: {} bytes", args.len());
+            let sent: Vec<PathBuf> = serde_json::from_str(&fs::read_to_string(&list_log).unwrap()).unwrap();
+            assert_eq!(sent, photos, "{command}");
+            assert!(!Path::new(args.lines().nth(3).unwrap()).exists(), "{command}: the list is left behind");
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[cfg(unix)]

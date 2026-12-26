@@ -29,6 +29,7 @@
     "log",
     "telemetry",
     "mark-no-bird",
-    "set-rating-pick"
+    "set-rating-pick",
+    "files-from"
   ]
 }
