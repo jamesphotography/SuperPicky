@@ -130,6 +130,20 @@ pub struct SpeciesInfo {
     pub ebird_code: Option<String>,
 }
 
+/// 引擎存放设置、模型的用户目录，规则与 `config.py` 的 `get_app_config_dir` 一致。
+/// Where the engine keeps its settings and models; same rule as `get_app_config_dir` in `config.py`.
+pub(crate) fn user_dir() -> Option<std::path::PathBuf> {
+    let home = std::path::PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?);
+    let base = if cfg!(target_os = "macos") {
+        home.join("Library").join("Application Support")
+    } else if cfg!(windows) {
+        home.join("AppData").join("Local")
+    } else {
+        home.join(".config")
+    };
+    Some(base.join("SuperPicky"))
+}
+
 /// Picks the first `event` line of that name from JSON Lines output and returns its
 /// other fields. Otherwise reports the engine's fatal error message, or the stderr tail.
 pub fn pick_event(stdout: &str, stderr: &str, event: &str) -> Result<Map<String, Value>, String> {

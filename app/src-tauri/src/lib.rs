@@ -17,6 +17,8 @@ mod capture;
 #[cfg(feature = "culling")]
 mod culling;
 mod cull_folder;
+#[cfg(feature = "culling")]
+mod custom_rarity;
 mod diskcache;
 mod drives;
 mod editors;
@@ -2266,6 +2268,12 @@ pub fn run() {
             culling::load_superpicky,
             #[cfg(feature = "culling")]
             culling::bird_box,
+            #[cfg(feature = "culling")]
+            custom_rarity::custom_rarity_lookup,
+            #[cfg(feature = "culling")]
+            custom_rarity::custom_rarity_count,
+            #[cfg(feature = "culling")]
+            custom_rarity::custom_rarity_import,
             #[cfg(feature = "culling")]
             culling::load_aesthetics,
             #[cfg(feature = "culling")]

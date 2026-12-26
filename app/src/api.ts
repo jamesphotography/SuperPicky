@@ -1497,10 +1497,18 @@ export interface SpeciesRefInfo {
   familyZh: string | null;
   familyEn: string | null;
   genus: string | null;
+  gbifRarity: number | null;
 }
 
 export const searchSpeciesRef = (q: string) =>
   invoke<SpeciesRefInfo[]>("stats_search_species", { q });
+
+/** 用户导入的罕见指数（0–10）；没有时为 null / The user's own rarity index (0–10); null without one. */
+export const customRarityLookup = (cn: string | null, en: string | null) =>
+  invoke<number | null>("custom_rarity_lookup", { cn, en });
+export const customRarityCount = () => invoke<number>("custom_rarity_count");
+/** 失败时抛出原因码：notADatabase / missingTable / empty / copyFailed / Rejects with one of these codes. */
+export const customRarityImport = (path: string) => invoke<number>("custom_rarity_import", { path });
 
 export type KeywordsPatch =
   | { mode: "append"; items: string[] }

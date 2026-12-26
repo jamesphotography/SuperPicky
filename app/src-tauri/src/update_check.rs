@@ -274,15 +274,7 @@ fn user_models_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("SUPERPICKY_MODELS_DIR").filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(dir));
     }
-    let home = PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?);
-    let base = if cfg!(target_os = "macos") {
-        home.join("Library").join("Application Support")
-    } else if cfg!(windows) {
-        home.join("AppData").join("Local")
-    } else {
-        home.join(".config")
-    };
-    Some(base.join("SuperPicky").join("models"))
+    Some(crate::superpicky_engine::user_dir()?.join("models"))
 }
 
 fn file_sha256(path: &Path) -> std::io::Result<String> {

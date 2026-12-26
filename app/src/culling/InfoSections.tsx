@@ -15,6 +15,7 @@ import {
 } from "../api";
 import { buildSuperPickyPatch, DEFAULT_SP_SYNC_OPTIONS, speciesToKeywords, speciesToTitle } from "../exifEditor";
 import { ICON } from "../ui";
+import { RarityRow } from "./Rarity";
 
 /** 一条鸟种联想：选中后写入的标题和关键词 / A species suggestion: the title and keywords it adds. */
 export interface SpeciesSuggestion {
@@ -161,7 +162,6 @@ function SuperPickyCard({
   const metrics: [string, string][] = [];
   if (sharp !== null) metrics.push([t("sp.sharpness"), sharp.toFixed(1)]);
   if (aesthetic !== null) metrics.push([t("sp.aesthetic"), aesthetic.toFixed(2)]);
-  if (sp.rarity !== null) metrics.push([t("sp.rarity"), sp.rarity.toFixed(1)]);
   if (sp.aestheticIndex !== null) metrics.push([t("sp.beauty"), sp.aestheticIndex.toFixed(1)]);
   if (sp.burstId !== null) {
     metrics.push([t("sp.burst"), sp.burstPos !== null ? `#${sp.burstId} · ${sp.burstPos}` : `#${sp.burstId}`]);
@@ -293,7 +293,7 @@ function SuperPickyCard({
         )}
       </div>
 
-      {metrics.length > 0 && (
+      {(metrics.length > 0 || species || sp.rarity !== null) && (
         <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
           {metrics.map(([k, v]) => (
             <div key={k} className="flex items-baseline justify-between gap-1">
@@ -307,6 +307,7 @@ function SuperPickyCard({
               </dd>
             </div>
           ))}
+          <RarityRow score={sp.rarity} cn={sp.speciesCn} en={sp.speciesEn} onCopy={onCopy} />
         </dl>
       )}
 

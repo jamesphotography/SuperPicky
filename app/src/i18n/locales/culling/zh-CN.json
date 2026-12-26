@@ -28,7 +28,10 @@
     "sectionTitle": "选片结果",
     "focusLabel": "对焦状态",
     "birdLabel": "画面主体",
-    "sortRating": "按星级降序"
+    "sortRating": "按星级降序",
+    "rarityCustom": "自定义指数",
+    "rarityScoreHint": "全球罕见度 {{score}}（0–100，越大越罕见）",
+    "rarityCustomHint": "自定义指数 {{index}}（0–10，越大越罕见）"
   },
   "spRun": {
     "gridBtn": "选片",
@@ -780,7 +783,19 @@
     "gridBirdCropDesc": "在选过鸟的文件夹里，网格缩略图自动裁到鸟的位置，保证鸟头和整只鸟完整。只影响网格显示，不改照片；双击打开仍是完整画面。也可以用网格工具栏的裁剪按钮或 Z 键切换。",
     "gridBirdCropSpeed": "开启后，生成缩略图的时间是原来的 4–8 倍，快速滚动时可能要等一下；看过的会缓存。",
     "birdLiftAuto": "「适合鸟」时自动调亮暗鸟",
-    "birdLiftAutoDesc": "单张视图选「适合鸟」（Shift+Z）时，暗处的鸟自动调亮，按住 L 看原亮度。关掉后平时不调亮，只在按住 L 时调亮。只影响显示，不改照片。"
+    "birdLiftAutoDesc": "单张视图选「适合鸟」（Shift+Z）时，暗处的鸟自动调亮，按住 L 看原亮度。关掉后平时不调亮，只在按住 L 时调亮。只影响显示，不改照片。",
+    "customRarity": "自定义罕见指数（可选）",
+    "customRarityOn": "已启用 · {{count}} 种",
+    "customRarityOff": "未启用",
+    "customRarityImport": "导入数据文件…",
+    "customRarityDesc": "导入你自己的 0–10 罕见指数后，会显示在照片信息和鸟名查询的罕见度旁边，不影响评星和排序。",
+    "customRarityDone": "已导入 {{count}} 种，立即生效。",
+    "customRarityError": {
+      "notADatabase": "这个文件不是有效的数据库，请确认选择的是 .db 文件。",
+      "missingTable": "数据库结构不符，没有找到罕见指数数据。",
+      "empty": "数据库里没有任何鸟种数据。",
+      "copyFailed": "写入失败，请检查磁盘空间和文件夹权限。"
+    }
   },
   "error": {
     "superpickyDbUnreadable": "无法读取选片记录（可能已损坏、正被使用或版本不支持），选片数据未显示：{{detail}}",

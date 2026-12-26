@@ -16,6 +16,7 @@ import { SettingRow } from "../SettingRow";
 import { updateSettings, useSettings, type Settings } from "../settings";
 import { getSuperPickyConfig } from "../superpickyRunner";
 import { SegmentedControl, Switch } from "../ui";
+import { CustomRaritySetting } from "./Rarity";
 import type { CullingSettingsProps } from "./types";
 
 export type CullingSettingsPageId = "superpicky" | "labs";
@@ -26,7 +27,16 @@ export const cullingSettingsPages: {
   icon: LucideIcon;
   render: (props: CullingSettingsProps) => ReactNode;
 }[] = [
-  { id: "superpicky", icon: Bird, render: () => <EngineSettingsPage /> },
+  {
+    id: "superpicky",
+    icon: Bird,
+    render: () => (
+      <div className="flex flex-col gap-4">
+        <EngineSettingsPage />
+        <CustomRaritySetting />
+      </div>
+    ),
+  },
   { id: "labs", icon: FlaskConical, render: (props) => <LabsSettingsPage {...props} /> },
 ];
 

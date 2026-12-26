@@ -28,7 +28,10 @@
     "sectionTitle": "選片結果",
     "focusLabel": "對焦狀態",
     "birdLabel": "畫面主體",
-    "sortRating": "按星級降序"
+    "sortRating": "按星級降序",
+    "rarityCustom": "自訂指數",
+    "rarityScoreHint": "全球罕見度 {{score}}（0–100，越大越罕見）",
+    "rarityCustomHint": "自訂指數 {{index}}（0–10，越大越罕見）"
   },
   "spRun": {
     "gridBtn": "選片",
@@ -780,7 +783,19 @@
     "gridBirdCropDesc": "在選過鳥的資料夾裡，網格縮圖自動裁到鳥的位置，保證鳥頭和整隻鳥完整。只影響網格顯示，不改照片；雙擊開啟仍是完整畫面。也可以用網格工具列的裁切按鈕或 Z 鍵切換。",
     "gridBirdCropSpeed": "開啟後，產生縮圖的時間是原來的 4–8 倍，快速捲動時可能要等一下；看過的會快取。",
     "birdLiftAuto": "「符合鳥」時自動調亮暗鳥",
-    "birdLiftAutoDesc": "單張檢視選「符合鳥」（Shift+Z）時，暗處的鳥自動調亮，按住 L 看原亮度。關掉後平時不調亮，只在按住 L 時調亮。只影響顯示，不改照片。"
+    "birdLiftAutoDesc": "單張檢視選「符合鳥」（Shift+Z）時，暗處的鳥自動調亮，按住 L 看原亮度。關掉後平時不調亮，只在按住 L 時調亮。只影響顯示，不改照片。",
+    "customRarity": "自訂罕見指數（可選）",
+    "customRarityOn": "已啟用 · {{count}} 種",
+    "customRarityOff": "未啟用",
+    "customRarityImport": "匯入資料檔案…",
+    "customRarityDesc": "匯入你自己的 0–10 罕見指數後，會顯示在照片資訊和鳥名查詢的罕見度旁邊，不影響評星和排序。",
+    "customRarityDone": "已匯入 {{count}} 種，立即生效。",
+    "customRarityError": {
+      "notADatabase": "這個檔案不是有效的資料庫，請確認選擇的是 .db 檔案。",
+      "missingTable": "資料庫結構不符，沒有找到罕見指數資料。",
+      "empty": "資料庫裡沒有任何鳥種資料。",
+      "copyFailed": "寫入失敗，請檢查磁碟空間和資料夾權限。"
+    }
   },
   "error": {
     "superpickyDbUnreadable": "無法讀取選片記錄（可能已損毀、正被使用或版本不支援），選片資料未顯示：{{detail}}",

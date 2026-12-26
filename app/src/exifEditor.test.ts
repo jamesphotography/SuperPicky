@@ -59,7 +59,7 @@ describe("exifEditor pure helpers", () => {
       familySci: "Alcedinidae",
       familyZh: "翠鸟科",
       familyEn: "Kingfishers",
-      genus: "Alcedo",
+      genus: "Alcedo", gbifRarity: null,
     };
     expect(speciesToKeywords(sp, false)).toEqual(["普通翠鸟", "Common Kingfisher", "Alcedo atthis"]);
     expect(speciesToKeywords(sp, true)).toEqual(["普通翠鳥", "Common Kingfisher", "Alcedo atthis"]);

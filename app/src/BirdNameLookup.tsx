@@ -8,6 +8,7 @@ import {
   type SpeciesInfo,
   type SpeciesSearchItem,
 } from "./api";
+import { RarityTag } from "./culling/Rarity";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { getSuperPickyConfig } from "./superpickyRunner";
 import { ErrorBanner, ICON } from "./ui";
@@ -124,13 +125,6 @@ export function BirdNameLookup({ initialQuery = null, initialKey = null, onClose
         setCopiedField((cur) => (cur === field ? null : cur));
       }, 1400);
     });
-  };
-
-  const rarityLabel = (tier: string | null): string | null => {
-    if (!tier) return null;
-    const key = `birdid.rarity.${tier}`;
-    const tr = t(key);
-    return tr === key ? tier : tr;
   };
 
   const matchLabel = (kind: string): string => {
@@ -300,11 +294,7 @@ export function BirdNameLookup({ initialQuery = null, initialKey = null, onClose
                       {info.china_protection}
                     </span>
                   )}
-                  {rarityLabel(info.rarity_tier) && (
-                    <span className="rounded bg-bg-tertiary px-2 py-0.5 text-text-secondary">
-                      {t("speciesLookup.fieldRarity")}: {rarityLabel(info.rarity_tier)}
-                    </span>
-                  )}
+                  <RarityTag tier={info.rarity_tier} cn={info.cn_name} en={info.en_name} sci={info.scientific_name} />
                   {info.iucn && (
                     <span className="rounded bg-info/15 px-2 py-0.5 font-mono text-info">
                       IUCN {info.iucn}

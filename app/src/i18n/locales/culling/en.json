@@ -28,7 +28,10 @@
     "sectionTitle": "Culling",
     "focusLabel": "Focus",
     "birdLabel": "Subject",
-    "sortRating": "Stars ↓"
+    "sortRating": "Stars ↓",
+    "rarityCustom": "Custom index",
+    "rarityScoreHint": "Global rarity {{score}} (0–100, higher is rarer)",
+    "rarityCustomHint": "Custom index {{index}} (0–10, higher is rarer)"
   },
   "spRun": {
     "gridBtn": "Cull",
@@ -796,7 +799,19 @@
     "gridBirdCropDesc": "In culled folders, grid thumbnails zoom in on the bird, always keeping its head and whole body. Display only: photos are not changed, and a double-click still opens the full frame. You can also switch it with the crop button in the grid toolbar or the Z key.",
     "gridBirdCropSpeed": "Thumbnails take 4–8 times as long to generate, so fast scrolling may have to wait; ones already shown are cached.",
     "birdLiftAuto": "Brighten dark birds when fitted to the bird",
-    "birdLiftAutoDesc": "With \"Bird\" chosen in the single view (Shift+Z), dark birds are brightened by themselves and holding L shows the original. When off, they are brightened only while L is held. Display only: photos are not changed."
+    "birdLiftAutoDesc": "With \"Bird\" chosen in the single view (Shift+Z), dark birds are brightened by themselves and holding L shows the original. When off, they are brightened only while L is held. Display only: photos are not changed.",
+    "customRarity": "Custom rarity index (optional)",
+    "customRarityOn": "On · {{count}} species",
+    "customRarityOff": "Not in use",
+    "customRarityImport": "Import data file…",
+    "customRarityDesc": "Import your own 0–10 rarity index to see it next to the rarity in the photo info and the bird name lookup. It does not affect stars or sorting.",
+    "customRarityDone": "Imported {{count}} species. Now in use.",
+    "customRarityError": {
+      "notADatabase": "This file is not a valid database. Please choose the .db file.",
+      "missingTable": "No rarity index data was found in this database.",
+      "empty": "This database has no species in it.",
+      "copyFailed": "Could not write the file. Please check the disk space and folder permissions."
+    }
   },
   "error": {
     "superpickyDbUnreadable": "Could not read the culling records (damaged, in use, or an unsupported version), so culling data is not shown: {{detail}}",
