@@ -144,7 +144,7 @@ const IMPORT_ERRORS = ["notADatabase", "missingTable", "empty", "copyFailed"];
 
 /** 「选片」设置页里的导入入口 / The import on the culling settings page. */
 export function CustomRaritySetting() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [count, setCount] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -183,6 +183,8 @@ export function CustomRaritySetting() {
         )}
       </div>
       <p className="m-0 text-xs text-text-tertiary">{t("settings.customRarityDesc")}</p>
+      {/* 微信群只对简体中文用户有用 / The WeChat group is for Simplified Chinese users only. */}
+      {i18n.language === "zh-CN" && <p className="m-0 text-xs text-text-tertiary">有问题请到微信支持群交流</p>}
       <button
         type="button"
         disabled={busy}
