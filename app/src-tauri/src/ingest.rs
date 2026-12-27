@@ -5,6 +5,7 @@
 //!
 //! Pure filesystem logic with no Tauri dependency, unit-tested against temp dirs.
 
+use crate::import_ledger::{Entry, Ledger};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -26,6 +27,16 @@ const RAW_EXTS: &[&str] = &[
 ];
 const JPEG_EXTS: &[&str] = &["jpg", "jpeg"];
 const HEIF_EXTS: &[&str] = &["hif", "heif", "heic"];
+/// 认得出是照片或视频、但本软件不能导入的格式。它们不是「辅助文件」：卡上有，就不能说可以格式化。
+/// Photos and videos we recognise but cannot import. Not helper files: with any of these on the
+/// card, it is not safe to format.
+const UNSUPPORTED_EXTS: &[&str] = &[
+    // RAW
+    "3fr", "fff", "x3f", "iiq", "rwl", "srw", "crw", "mrw", "sr2", "srf", "erf", "mef", "mos", "dcr", "kdc", "k25",
+    "raw", // stills
+    "tif", "tiff", // video
+    "avi", "m2ts", "mxf", "mpg", "mpeg", "crm", "r3d", "braw", "3gp", "360",
+];
 const IGNORED_DIRS: &[&str] = &["misc", "avf_info", "system volume information"];
 
 #[derive(Serialize, Clone, Debug)]
@@ -150,6 +161,10 @@ pub struct ScanResult {
     pub ignored_count: usize,
     /// Up to 200 sample ignored file names/rel paths for the collapsible detail list.
     pub ignored_samples: Vec<String>,
+    /// Photos and videos that cannot be imported: unsupported format, or not readable.
+    pub unsupported_count: usize,
+    /// Up to 200 of their paths.
+    pub unsupported_samples: Vec<String>,
     pub files: Vec<ScannedFile>,
     /// Per shooting day (ascending) photo counts and GPS gaps; Raw and standalone JPEG/HEIF only.
     pub days: Vec<DaySummary>,
@@ -423,6 +438,22 @@ fn push_ignored(res: &mut ScanResult, label: String) {
     }
 }
 
+fn push_unsupported(res: &mut ScanResult, label: String) {
+    res.unsupported_count += 1;
+    if res.unsupported_samples.len() < MAX_IGNORED_SAMPLES {
+        res.unsupported_samples.push(label);
+    }
+}
+
+/// A file no category wants: a photo or video we cannot import, or a camera helper file.
+fn push_other(res: &mut ScanResult, ext: &str, label: String) {
+    if UNSUPPORTED_EXTS.contains(&ext) {
+        push_unsupported(res, label);
+    } else {
+        push_ignored(res, label);
+    }
+}
+
 fn file_size(path: &Path) -> u64 {
     fs::metadata(path).map_or(0, |m| m.len())
 }
@@ -543,7 +574,7 @@ pub fn scan_sources_result(
                 } else if crate::scanner::VIDEO_EXTENSIONS.contains(&ext.as_str()) {
                     CandidateKind::Video
                 } else {
-                    push_ignored(&mut res, rel);
+                    push_other(&mut res, &ext, rel);
                     continue;
                 };
 
@@ -572,6 +603,7 @@ pub fn scan_sources_result(
             continue;
         }
         if !src.is_dir() {
+            push_unsupported(&mut res, src_str.into_owned());
             continue;
         }
         let mut it = WalkDir::new(src)
@@ -579,7 +611,13 @@ pub fn scan_sources_result(
             .follow_links(false)
             .into_iter();
         while let Some(entry) = it.next() {
-            let Ok(entry) = entry else { continue };
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(e) => {
+                    push_unsupported(&mut res, e.to_string());
+                    continue;
+                }
+            };
             if entry.depth() == 0 {
                 continue;
             }
@@ -664,11 +702,14 @@ pub fn scan_sources_result(
             } else if crate::scanner::VIDEO_EXTENSIONS.contains(&ext.as_str()) {
                 CandidateKind::Video
             } else {
-                push_ignored(&mut res, rel);
+                push_other(&mut res, &ext, rel);
                 continue;
             };
 
-            let Ok(meta) = entry.metadata() else { continue };
+            let Ok(meta) = entry.metadata() else {
+                push_unsupported(&mut res, rel);
+                continue;
+            };
             let size = meta.len();
             let mt = mtime_ms(&meta);
             let (date, gps, gps_coord) = extract_exif(&path, &ext, mt);
@@ -831,7 +872,10 @@ pub fn scan_sources_result(
 
     // Any orphan `.ori` without an `.orf` is still a valid RAW file.
     for (_, ori_path) in oris {
-        let Ok(meta) = fs::metadata(&ori_path) else { continue };
+        let Ok(meta) = fs::metadata(&ori_path) else {
+            push_unsupported(&mut res, ori_path.to_string_lossy().into_owned());
+            continue;
+        };
         let size = meta.len();
         let mt = mtime_ms(&meta);
         let (date, gps, gps_coord) = extract_exif(&ori_path, "ori", mt);
@@ -899,6 +943,15 @@ pub struct IngestOptions {
     pub skip_existing: bool,
     pub verify_photos: bool,
     pub verify_videos: bool,
+    /// 只核对，不复制：把「已存在」的文件在卡上和目标里的内容各读一遍再比较。
+    /// Copies nothing: reads the files already at the destination, there and on the card, and
+    /// compares their contents.
+    #[serde(default)]
+    pub check_only: bool,
+    /// 之前导入后在本软件里删掉的，也重新导入。
+    /// Import again what was imported before and then deleted in this app.
+    #[serde(default)]
+    pub reimport_discarded: bool,
     /// Creator/copyright/keywords preset written into every imported photo.
     #[serde(default)]
     pub meta: Option<bv_xmp::meta::MetaUpdate>,
@@ -921,6 +974,8 @@ pub enum UnitKind {
 
 #[derive(Clone, Debug)]
 pub struct PlannedUnit {
+    /// What the ledger keeps once the unit is copied.
+    pub entry: Entry,
     pub is_video: bool,
     pub date: String,
     pub gps: GpsState,
@@ -929,10 +984,32 @@ pub struct PlannedUnit {
     pub files: Vec<(SourceRef, PathBuf, Option<PathBuf>)>,
 }
 
+/// 因「已存在」而跳过的一个文件 / One file skipped because it is already there.
+#[derive(Clone, Debug)]
+pub struct SkippedFile {
+    pub src: SourceRef,
+    pub size: u64,
+    pub primary: PathBuf,
+    pub backup: Option<PathBuf>,
+    /// The copy was changed since (its size differs, e.g. metadata written into it): contents
+    /// that do not match are no error, they just prove nothing.
+    pub modified: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct IngestPlan {
     pub units: Vec<PlannedUnit>,
     pub skipped_existing: usize,
+    /// The files counted in `skipped_existing`, with where their copies should be.
+    pub skipped: Vec<SkippedFile>,
+    /// Imported before, then deleted in this app: not imported again.
+    pub discarded: usize,
+    /// Photos and videos of a switched-off category (paired JPEGs are counted apart).
+    pub excluded: usize,
+    /// From the scan: photos and videos that cannot be imported at all.
+    pub unsupported: usize,
+    /// JPEGs left on the card because their RAW is imported instead.
+    pub excluded_paired: usize,
     /// Files matching enabled categories that the user manually unchecked.
     pub unselected: usize,
     pub total_bytes: u64,
@@ -969,6 +1046,79 @@ fn is_same_file(src: &SourceRef, src_size: u64, src_mtime_ms: u64, dst: &Path) -
     } else {
         false
     }
+}
+
+/// 整理后的照片离日期文件夹最多这么深（鸟种 / 星级 / 连拍组 / 文件）。
+/// How deep culling puts a photo below its day folder (species / stars / burst / file).
+const ORGANIZED_DEPTH: usize = 4;
+
+/// 日期文件夹及其子文件夹里的文件，按小写文件名索引；每个文件夹只列一次。
+/// The files in a day folder and below, by lower-case name; every folder is listed once.
+#[derive(Default)]
+struct DayFiles(HashMap<PathBuf, HashMap<String, Vec<PathBuf>>>);
+
+impl DayFiles {
+    fn of(&mut self, day: &Path) -> &HashMap<String, Vec<PathBuf>> {
+        self.0.entry(day.to_path_buf()).or_insert_with(|| {
+            let mut out: HashMap<String, Vec<PathBuf>> = HashMap::new();
+            let walk = walkdir::WalkDir::new(day).max_depth(ORGANIZED_DEPTH).sort_by_file_name();
+            // `.superpicky` holds previews of the same names, not photos.
+            let visible = |e: &walkdir::DirEntry| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.');
+            for e in walk.into_iter().filter_entry(visible).flatten() {
+                if e.file_type().is_file() {
+                    out.entry(e.file_name().to_string_lossy().to_lowercase()).or_default().push(e.into_path());
+                }
+            }
+            out
+        })
+    }
+
+    fn named(&mut self, day: &Path, name: &str) -> &[PathBuf] {
+        self.of(day).get(&name.to_lowercase()).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// 卡上的文件以前导入过没有 / What became of a card file that was imported before.
+enum Before {
+    /// 还在，现在的位置 / Still there, at this place.
+    At(PathBuf),
+    /// 用户在本软件里删掉了 / Deleted by the user in this app.
+    Discarded,
+}
+
+/// 目标位置没有时再找一遍：先看日期文件夹里有没有被整理走的同一个文件，再问台账。
+/// 台账说导入过、但哪里都找不到的，当作没导入过。
+///
+/// Looks further when the destination itself has no such file: first for the same file moved
+/// within its day folder, then in the ledger. What the ledger knows but nobody can find counts
+/// as not imported.
+fn imported_before(
+    f: &ScannedFile,
+    src: &SourceRef,
+    day: &Path,
+    dest_root: &Path,
+    files: &mut DayFiles,
+    ledger: Option<&Ledger>,
+) -> Option<Before> {
+    let same = |p: &&PathBuf| is_same_file(src, f.size, f.mtime_ms, p);
+    if let Some(p) = files.named(day, &f.file_name).iter().find(same) {
+        return Some(Before::At(p.clone()));
+    }
+    // Sorting videos by species renames them, but leaves the file as it is.
+    if f.category == FileCategory::Video {
+        let ext = Path::new(&f.file_name).extension().unwrap_or_default();
+        let hit = files.of(day).values().flatten().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext))).find(same);
+        if let Some(p) = hit {
+            return Some(Before::At(p.clone()));
+        }
+    }
+    let known = ledger?.find(dest_root, &f.file_name, f.size, f.mtime_ms);
+    for k in &known {
+        if let Some(p) = files.named(&k.day_dir, &k.stored).first() {
+            return Some(Before::At(p.clone()));
+        }
+    }
+    known.iter().any(|k| k.discarded).then_some(Before::Discarded)
 }
 
 fn suffixed_name(primary_name: &str, file_name: &str, suffix: Option<u32>) -> String {
@@ -1027,10 +1177,11 @@ fn suffixed_name(primary_name: &str, file_name: &str, suffix: Option<u32>) -> St
 ///
 /// Paired RAW + JPEG shots sharing `(date, stem)` are planned as a single
 /// collision group so both receive the same `-k` suffix when either collides.
-pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
-    let mut plan = IngestPlan::default();
+pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions, ledger: Option<&Ledger>) -> IngestPlan {
+    let mut plan = IngestPlan { unsupported: scan.unsupported_count, ..Default::default() };
     let mut reserved_primary: HashMap<PathBuf, (u64, u64)> = HashMap::new();
     let mut reserved_all: HashSet<PathBuf> = HashSet::new();
+    let mut day_files = DayFiles::default();
     let allow: Option<HashSet<&str>> = opts
         .selected_paths
         .as_ref()
@@ -1050,6 +1201,11 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
             FileCategory::MetaSidecar | FileCategory::Ignored => false,
         };
         if !include {
+            match f.category {
+                FileCategory::Raw | FileCategory::StandaloneJpeg | FileCategory::Video => plan.excluded += 1,
+                FileCategory::PairedJpeg => plan.excluded_paired += 1,
+                FileCategory::MetaSidecar | FileCategory::Ignored => {}
+            }
             continue;
         }
         if let Some(ref set) = allow
@@ -1091,6 +1247,7 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
             f: &'a ScannedFile,
             is_video: bool,
             primary_dir: PathBuf,
+            day_dir: PathBuf,
             backup_dir: Option<PathBuf>,
             src_list: Vec<(SourceRef, String, u64)>,
             sidecar_kind: bool,
@@ -1100,6 +1257,7 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
         for f in group {
             let is_video = f.category == FileCategory::Video;
             let primary_dir = target_dir_for(&opts.dest_root, &f.date, opts.date_layout, is_video);
+            let day_dir = target_dir_for(&opts.dest_root, &f.date, opts.date_layout, false);
             let backup_dir = opts
                 .backup_root
                 .as_ref()
@@ -1112,19 +1270,52 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
                 None => SourceRef::Local(f.path.clone()),
             };
 
-            // Dedupe against existing destination file or identical file from another card (backup slot).
-            if opts.skip_existing {
-                if is_same_file(&primary_src, f.size, f.mtime_ms, &base_dst) {
-                    plan.skipped_existing += 1;
+            // Dedupe against the existing destination file, an identical file from another card
+            // (backup slot), or a copy that was moved, changed or deleted since.
+            let before = if !opts.skip_existing {
+                None
+            } else if is_same_file(&primary_src, f.size, f.mtime_ms, &base_dst)
+                || reserved_primary.get(&base_dst).is_some_and(|&(prev_size, prev_mtime)| {
+                    prev_size == f.size && prev_mtime.abs_diff(f.mtime_ms) <= 2_000
+                })
+            {
+                Some(Before::At(base_dst))
+            } else {
+                imported_before(f, &primary_src, &day_dir, &opts.dest_root, &mut day_files, ledger)
+            };
+            match before {
+                Some(Before::Discarded) if !opts.reimport_discarded => {
+                    plan.discarded += 1;
                     continue;
                 }
-                if let Some(&(prev_size, prev_mtime)) = reserved_primary.get(&base_dst)
-                    && prev_size == f.size
-                    && prev_mtime.abs_diff(f.mtime_ms) <= 2_000
-                {
+                Some(Before::At(copy)) => {
                     plan.skipped_existing += 1;
+                    let copy_dir = copy.parent().unwrap_or(&primary_dir).to_path_buf();
+                    // The high-resolution `.ori` beside an ORF is a photo of its own: check it too.
+                    for ori in f.companions.iter().filter(|c| ext_is(c, "ori")) {
+                        let name = ori.file_name().unwrap_or_default();
+                        plan.skipped.push(SkippedFile {
+                            src: SourceRef::Local(ori.clone()),
+                            size: file_size(ori),
+                            primary: copy_dir.join(name),
+                            backup: backup_dir.as_ref().map(|b| b.join(name)),
+                            modified: false,
+                        });
+                    }
+                    plan.skipped.push(SkippedFile {
+                        src: primary_src,
+                        size: f.size,
+                        // Stored as `-2` it has that name in the backup as well.
+                        backup: backup_dir.map(|b| {
+                            let stored = copy.file_name().map(|n| b.join(n)).filter(|p| p.is_file());
+                            stored.unwrap_or_else(|| b.join(&f.file_name))
+                        }),
+                        modified: fs::metadata(&copy).is_ok_and(|m| m.len() != f.size),
+                        primary: copy,
+                    });
                     continue;
                 }
+                _ => {}
             }
 
             // Gather all source files in this unit: primary + companions + optional video_meta.
@@ -1165,6 +1356,7 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
                 f,
                 is_video,
                 primary_dir,
+                day_dir,
                 backup_dir,
                 src_list,
                 sidecar_kind,
@@ -1177,8 +1369,14 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
 
         // Choose None (original name) or smallest k >= 2 such that NO file across the entire
         // group (RAW + PairedJpeg + companions) collides.
-        let collides = |suffix: Option<u32>, reserved: &HashSet<PathBuf>| -> bool {
+        let mut collides = |suffix: Option<u32>, reserved: &HashSet<PathBuf>| -> bool {
             members.iter().any(|m| {
+                // Another photo of that name was moved into a subfolder. Culling results are kept
+                // by name, so taking it again would leave this photo without any.
+                let stored = suffixed_name(&m.f.file_name, &m.f.file_name, suffix);
+                if opts.skip_existing && !m.is_video && !day_files.named(&m.day_dir, &stored).is_empty() {
+                    return true;
+                }
                 if m.sidecar_kind {
                     let target = suffixed_name(&m.f.file_name, &m.f.file_name, suffix);
                     let xmp_name = Path::new(&target).with_extension("xmp");
@@ -1252,6 +1450,14 @@ pub fn plan_ingest(scan: &ScanResult, opts: &IngestOptions) -> IngestPlan {
                 UnitKind::Raw
             };
             plan.units.push(PlannedUnit {
+                entry: Entry {
+                    dest_root: opts.dest_root.clone(),
+                    day_dir: m.day_dir,
+                    name: m.f.file_name.clone(),
+                    size: m.f.size,
+                    mtime_ms: m.f.mtime_ms,
+                    stored: suffixed_name(&m.f.file_name, &m.f.file_name, chosen),
+                },
                 is_video: m.is_video,
                 date: m.f.date.clone(),
                 gps: m.f.gps,
@@ -1285,6 +1491,19 @@ pub struct IngestReport {
     /// Files copied without a read-back check (e.g. videos with "verify videos" off).
     /// Any of these keeps `verified_safe_to_format` false.
     pub unverified_files: usize,
+    /// Skipped files whose contents were not compared; keeps `verified_safe_to_format` false.
+    pub skipped_unverified: usize,
+    /// Imported before and then deleted by the user in this app. Their choice, so the card may
+    /// still be formatted, but say so.
+    pub discarded: usize,
+    /// Photos and videos of a switched-off category, still only on the card; same effect.
+    pub excluded: usize,
+    /// Files the user unchecked one by one; same effect.
+    pub unselected: usize,
+    /// Photos and videos of an unsupported format, or not readable; same effect.
+    pub unsupported: usize,
+    /// Paired JPEGs not imported. Their RAW is, so the card may be formatted, but say so.
+    pub excluded_paired: usize,
     pub failed: Vec<(String, String)>,
     pub cancelled: bool,
     pub verified_safe_to_format: bool,
@@ -1571,8 +1790,8 @@ fn copy_source_dual_write(
     res
 }
 
-/// Reads back `path` and verifies its streaming `xxh3` 64-bit digest equals `expected_hash`.
-pub fn verify_file_xxh3(path: &Path, expected_hash: u64, cancel: &AtomicBool) -> io::Result<()> {
+/// Streaming `xxh3` of a local file, read past the OS cache where possible.
+fn hash_file(path: &Path, cancel: &AtomicBool, on_chunk: &mut dyn FnMut(u64)) -> io::Result<u64> {
     let mut reader = crate::uncached::open_uncached(path)?;
     let mut buf = vec![0u8; COPY_BUF_LEN];
     let mut hasher = xxhash_rust::xxh3::Xxh3::new();
@@ -1582,16 +1801,61 @@ pub fn verify_file_xxh3(path: &Path, expected_hash: u64, cancel: &AtomicBool) ->
         }
         let n = reader.read(&mut buf)?;
         if n == 0 {
-            break;
+            return Ok(hasher.digest());
         }
         hasher.update(&buf[..n]);
+        on_chunk(n as u64);
     }
-    let got = hasher.digest();
+}
+
+/// Reads back `path` and verifies its streaming `xxh3` 64-bit digest equals `expected_hash`.
+pub fn verify_file_xxh3(path: &Path, expected_hash: u64, cancel: &AtomicBool) -> io::Result<()> {
+    let got = hash_file(path, cancel, &mut |_| {})?;
     if got != expected_hash {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("xxh3 mismatch: expected {expected_hash:#018x}, got {got:#018x}"),
         ));
+    }
+    Ok(())
+}
+
+/// 核对一个跳过的文件：读卡上的内容，与主目标、备份逐一比较；只读，不改也不删。
+/// JPEG 导入时会写入署名等元数据，所以比较时不计 XMP。
+///
+/// Compares a skipped file on the card with its copies. Read-only: a bad copy was there before
+/// this import and is only reported. JPEGs are equal apart from the XMP embedded on import.
+fn verify_skipped_file(f: &SkippedFile, cancel: &AtomicBool, on_chunk: &mut dyn FnMut(u64)) -> io::Result<()> {
+    let hash = match &f.src {
+        SourceRef::Local(p) => hash_file(p, cancel, on_chunk)?,
+        SourceRef::Remote(rf) => {
+            let mut hasher = xxhash_rust::xxh3::Xxh3::new();
+            let mut read = 0u64;
+            crate::camera_device::read_file_stream(&rf.device_id, &rf.file_id, rf.size, cancel, &mut |chunk| {
+                hasher.update(chunk);
+                read += chunk.len() as u64;
+                on_chunk(chunk.len() as u64);
+                Ok(())
+            })?;
+            if read != rf.size {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    format!("short read: expected {} bytes, got {read}", rf.size),
+                ));
+            }
+            hasher.digest()
+        }
+    };
+    for dst in std::iter::once(&f.primary).chain(&f.backup) {
+        let res = verify_file_xxh3(dst, hash, cancel);
+        if let Err(e) = res {
+            let same_jpeg = e.kind() == io::ErrorKind::InvalidData
+                && (ext_is(dst, "jpg") || ext_is(dst, "jpeg"))
+                && matches!(&f.src, SourceRef::Local(src) if jpeg_same_ignoring_xmp(src, dst));
+            if !same_jpeg {
+                return Err(io::Error::new(e.kind(), format!("{}: {e}", dst.display())));
+            }
+        }
     }
     Ok(())
 }
@@ -1649,15 +1913,26 @@ fn write_unit_meta(unit: &PlannedUnit, opts: &IngestOptions, report: &mut Ingest
 pub fn run_ingest(
     plan: &IngestPlan,
     opts: &IngestOptions,
+    ledger: Option<&Ledger>,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(IngestProgress),
 ) -> IngestReport {
-    let files_total: usize = plan.units.iter().map(|u| u.files.len()).sum();
-    let bytes_total = plan.total_bytes;
+    let to_copy: usize = plan.units.iter().map(|u| u.files.len()).sum();
+    let (units, files_total, bytes_total) = if opts.check_only {
+        (&[][..], plan.skipped.len(), plan.skipped.iter().map(|f| f.size).sum())
+    } else {
+        (&plan.units[..], to_copy, plan.total_bytes)
+    };
     let started = Instant::now();
 
     let mut report = IngestReport {
         skipped_existing: plan.skipped_existing,
+        skipped_unverified: plan.skipped.len(),
+        discarded: plan.discarded,
+        excluded: plan.excluded,
+        unselected: plan.unselected,
+        unsupported: plan.unsupported,
+        excluded_paired: plan.excluded_paired,
         dest_root: opts.dest_root.to_string_lossy().into_owned(),
         ..Default::default()
     };
@@ -1675,7 +1950,7 @@ pub fn run_ingest(
         }
     };
 
-    'units: for unit in &plan.units {
+    'units: for unit in units {
         if cancel.load(Ordering::Relaxed) {
             report.cancelled = true;
             break;
@@ -1779,12 +2054,58 @@ pub fn run_ingest(
         if unit_ok {
             report.imported += 1;
             write_unit_meta(unit, opts, &mut report);
+            if let Some(l) = ledger {
+                l.record(&unit.entry);
+            }
+        }
+    }
+
+    if opts.check_only {
+        // Not found under their own name at the destination: nothing to compare them with.
+        report.unverified_files = to_copy;
+        for f in &plan.skipped {
+            if report.cancelled || cancel.load(Ordering::Relaxed) {
+                report.cancelled = true;
+                break;
+            }
+            let current_file = f.src.file_name();
+            let res = verify_skipped_file(f, cancel, &mut |delta| {
+                bytes_done = bytes_done.saturating_add(delta);
+                progress(IngestProgress {
+                    files_done,
+                    files_total,
+                    bytes_done,
+                    bytes_total,
+                    current_file: current_file.clone(),
+                    phase: "verifying".to_string(),
+                    mbps: calc_mbps(bytes_done),
+                });
+            });
+            match res {
+                Ok(()) => {
+                    report.verified_files += 1;
+                    report.skipped_unverified -= 1;
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => report.cancelled = true,
+                // This camera cannot be read in parts: the file stays unchecked.
+                Err(e) if e.kind() == io::ErrorKind::Unsupported => {}
+                // Metadata was written into the copy: it cannot match, which is no error.
+                Err(e) if f.modified && e.kind() == io::ErrorKind::InvalidData => {}
+                Err(e) => {
+                    report.failed.push((current_file, e.to_string()));
+                    report.skipped_unverified -= 1;
+                }
+            }
+            files_done += 1;
         }
     }
 
     report.verified_safe_to_format = !report.cancelled
         && report.failed.is_empty()
         && plan.unselected == 0
+        && plan.excluded == 0
+        && plan.unsupported == 0
+        && report.skipped_unverified == 0
         && all_required_verified
         // Every copied file was read back: one verified file must not vouch for others.
         && report.unverified_files == 0;
@@ -2098,11 +2419,13 @@ mod tests {
             skip_existing: true,
             verify_photos: true,
             verify_videos: false,
+            check_only: false,
+            reimport_discarded: false,
             meta: None,
             places: HashMap::new(),
             selected_paths: None,
         };
-        let plan = plan_ingest(&scan, &opts);
+        let plan = plan_ingest(&scan, &opts, None);
         fs::remove_dir_all(&dir).unwrap();
 
         assert_eq!(plan.skipped_existing, 1, "DSC_0001.NEF skipped");
@@ -2149,14 +2472,16 @@ mod tests {
             skip_existing: true,
             verify_photos: true,
             verify_videos: false,
+            check_only: false,
+            reimport_discarded: false,
             meta: None,
             places: HashMap::new(),
             selected_paths: None,
         };
-        let plan = plan_ingest(&scan, &opts);
+        let plan = plan_ingest(&scan, &opts, None);
         let cancel = AtomicBool::new(false);
         let mut phases = Vec::new();
-        let report = run_ingest(&plan, &opts, &cancel, &mut |p| phases.push(p.phase));
+        let report = run_ingest(&plan, &opts, None, &cancel, &mut |p| phases.push(p.phase));
 
         assert_eq!(report.imported, 1);
         assert_eq!(report.verified_files, 1);
@@ -2221,12 +2546,14 @@ mod tests {
             skip_existing: true,
             verify_photos: true,
             verify_videos: false,
+            check_only: false,
+            reimport_discarded: false,
             meta: None,
             places: HashMap::new(),
             selected_paths: None,
         };
-        let plan = plan_ingest(&scan, &opts);
-        let r = run_ingest(&plan, &opts, &AtomicBool::new(false), &mut |_| {});
+        let plan = plan_ingest(&scan, &opts, None);
+        let r = run_ingest(&plan, &opts, None, &AtomicBool::new(false), &mut |_| {});
         assert_eq!(r.imported, 2);
         assert_eq!(r.verified_files, 1);
         assert_eq!(r.unverified_files, 1);
@@ -2259,6 +2586,8 @@ mod tests {
             skip_existing: true,
             verify_photos: true,
             verify_videos,
+            check_only: false,
+            reimport_discarded: false,
             meta: None,
             places: HashMap::new(),
             selected_paths: None,
@@ -2266,8 +2595,8 @@ mod tests {
 
         // 1. verify_videos = false -> video not verified
         let opts1 = mk_opts(dest1.clone(), false);
-        let plan1 = plan_ingest(&scan, &opts1);
-        let r1 = run_ingest(&plan1, &opts1, &AtomicBool::new(false), &mut |_| {});
+        let plan1 = plan_ingest(&scan, &opts1, None);
+        let r1 = run_ingest(&plan1, &opts1, None, &AtomicBool::new(false), &mut |_| {});
         assert_eq!(r1.imported, 1);
         assert_eq!(r1.verified_files, 0);
         assert_eq!(r1.unverified_files, 1);
@@ -2275,8 +2604,8 @@ mod tests {
 
         // 2. verify_videos = true -> video verified
         let opts2 = mk_opts(dest2.clone(), true);
-        let plan2 = plan_ingest(&scan, &opts2);
-        let r2 = run_ingest(&plan2, &opts2, &AtomicBool::new(false), &mut |_| {});
+        let plan2 = plan_ingest(&scan, &opts2, None);
+        let r2 = run_ingest(&plan2, &opts2, None, &AtomicBool::new(false), &mut |_| {});
         assert_eq!(r2.imported, 1);
         assert_eq!(r2.verified_files, 1);
         assert_eq!(r2.unverified_files, 0);
@@ -2284,9 +2613,9 @@ mod tests {
 
         // 3. cancelled before start -> no .bv-tmp-* left behind, verified_safe_to_format == false
         let opts3 = mk_opts(dest3.clone(), true);
-        let plan3 = plan_ingest(&scan, &opts3);
+        let plan3 = plan_ingest(&scan, &opts3, None);
         let cancel = AtomicBool::new(true);
-        let r3 = run_ingest(&plan3, &opts3, &cancel, &mut |_| {});
+        let r3 = run_ingest(&plan3, &opts3, None, &cancel, &mut |_| {});
         assert!(r3.cancelled);
         assert!(!r3.verified_safe_to_format);
         let has_tmp = WalkDir::new(&dest3)
@@ -2339,6 +2668,8 @@ mod tests {
             skip_existing: true,
             verify_photos: true,
             verify_videos: false,
+            check_only: false,
+            reimport_discarded: false,
             meta: None,
             places: HashMap::new(),
             selected_paths: None,
@@ -2354,8 +2685,8 @@ mod tests {
         assert_eq!(scan1.ignored_count, 3, "LRF + THM + ._*");
 
         // 2. First ingest with dual backup
-        let plan1 = plan_ingest(&scan1, &opts);
-        let r1 = run_ingest(&plan1, &opts, &AtomicBool::new(false), &mut |_| {});
+        let plan1 = plan_ingest(&scan1, &opts, None);
+        let r1 = run_ingest(&plan1, &opts, None, &AtomicBool::new(false), &mut |_| {});
         assert_eq!(r1.imported, 5, "3 NEF + 1 standalone JPG + 1 MP4");
         assert_eq!(r1.skipped_existing, 0);
         assert!(r1.failed.is_empty());
@@ -2379,17 +2710,24 @@ mod tests {
 
         // 3. Re-ingest immediately -> dedupe skips all 5
         let scan2 = scan_sources(&srcs, Some(&dest_main), opts.date_layout);
-        let plan2 = plan_ingest(&scan2, &opts);
-        let r2 = run_ingest(&plan2, &opts, &AtomicBool::new(false), &mut |_| {});
+        let plan2 = plan_ingest(&scan2, &opts, None);
+        let r2 = run_ingest(&plan2, &opts, None, &AtomicBool::new(false), &mut |_| {});
         assert_eq!(r2.imported, 0);
         assert_eq!(r2.skipped_existing, 5);
-        assert!(r2.verified_safe_to_format);
+        assert!(!r2.verified_safe_to_format, "skipped by name, size and time only");
+        assert_eq!((r2.skipped_unverified, r2.excluded_paired), (5, 2));
+
+        // 3b. The same again, comparing contents in both folders -> safe
+        let check = IngestOptions { check_only: true, ..opts.clone() };
+        let r2b = run_ingest(&plan2, &check, None, &AtomicBool::new(false), &mut |_| {});
+        assert_eq!((r2b.verified_files, r2b.skipped_unverified), (5, 0));
+        assert!(r2b.verified_safe_to_format, "{:?}", r2b.failed);
 
         // 4. Modify size of DSC_0003.NEF on card1 -> collision gets -2, never overwrites
         fs::write(card1.join("DSC_0003.NEF"), b"nef-3-counter-reset-new-shot").unwrap();
         let scan3 = scan_sources(&srcs, Some(&dest_main), opts.date_layout);
-        let plan3 = plan_ingest(&scan3, &opts);
-        let r3 = run_ingest(&plan3, &opts, &AtomicBool::new(false), &mut |_| {});
+        let plan3 = plan_ingest(&scan3, &opts, None);
+        let r3 = run_ingest(&plan3, &opts, None, &AtomicBool::new(false), &mut |_| {});
         assert_eq!(r3.imported, 1);
         assert_eq!(r3.skipped_existing, 4);
         let photo_dir = dest_main.join(year).join(date);
@@ -2463,6 +2801,8 @@ mod tests {
             skip_existing: true,
             verify_photos: true,
             verify_videos: false,
+            check_only: false,
+            reimport_discarded: false,
             meta: Some(meta_preset()),
             places: HashMap::new(),
             selected_paths: None,
@@ -2476,8 +2816,186 @@ mod tests {
                 opts.places.insert(f.date.clone(), place());
             }
         }
-        let plan = plan_ingest(&scan, opts);
-        run_ingest(&plan, opts, &AtomicBool::new(false), &mut |_| {})
+        let plan = plan_ingest(&scan, opts, None);
+        run_ingest(&plan, opts, None, &AtomicBool::new(false), &mut |_| {})
+    }
+
+    /// 一张卡、一个目标、一份台账 / A card, a destination and a ledger.
+    struct Shoot {
+        dir: crate::testutil::TempDir,
+        ledger: Ledger,
+        opts: IngestOptions,
+    }
+
+    impl Shoot {
+        fn new(tag: &str) -> Self {
+            let dir = crate::testutil::TempDir::new(tag);
+            let ledger = Ledger::open(&dir.path().join("workflow.sqlite")).unwrap();
+            let mut opts = meta_opts(&dir.path().join("dest"), None, false);
+            opts.date_layout = DateLayout::Day;
+            opts.meta = None;
+            Self { dir, ledger, opts }
+        }
+        fn shoot(&self, card: &str, name: &str, bytes: &[u8]) {
+            let d = self.dir.path().join(card).join("DCIM/100TEST");
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join(name), bytes).unwrap();
+            // One day for all, away from midnight.
+            let t = UNIX_EPOCH + std::time::Duration::from_secs(1_749_988_800);
+            File::options().write(true).open(d.join(name)).unwrap().set_modified(t).unwrap();
+        }
+        fn import(&self, cards: &[&str]) -> IngestReport {
+            let cards: Vec<PathBuf> = cards.iter().map(|c| self.dir.path().join(c)).collect();
+            let scan = scan_sources(&cards, Some(&self.opts.dest_root), self.opts.date_layout);
+            let plan = plan_ingest(&scan, &self.opts, Some(&self.ledger));
+            run_ingest(&plan, &self.opts, Some(&self.ledger), &AtomicBool::new(false), &mut |_| {})
+        }
+        fn check(&mut self, cards: &[&str]) -> IngestReport {
+            self.opts.check_only = true;
+            let r = self.import(cards);
+            self.opts.check_only = false;
+            r
+        }
+        /// Every file below the destination by name.
+        fn find(&self, name: &str) -> PathBuf {
+            let hits: Vec<PathBuf> = walkdir::WalkDir::new(&self.opts.dest_root)
+                .into_iter()
+                .flatten()
+                .filter(|e| e.file_name() == name)
+                .map(|e| e.into_path())
+                .collect();
+            assert_eq!(hits.len(), 1, "{name}: {hits:?}");
+            hits.into_iter().next().unwrap()
+        }
+        /// Moves a photo the way culling does: into a species / star folder.
+        fn organize(&self, name: &str) -> PathBuf {
+            let from = self.find(name);
+            let to = from.parent().unwrap().join("Robin/3star").join(name);
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::rename(from, &to).unwrap();
+            to
+        }
+        fn files(&self) -> usize {
+            walkdir::WalkDir::new(&self.opts.dest_root).into_iter().flatten().filter(|e| e.file_type().is_file()).count()
+        }
+    }
+
+    #[test]
+    fn organized_photos_are_not_imported_again() {
+        let mut s = Shoot::new("again-moved");
+        s.shoot("card", "A.NEF", b"photo a");
+        s.shoot("card", "B.NEF", b"photo b");
+        assert_eq!(s.import(&["card"]).imported, 2);
+        s.organize("A.NEF");
+        s.organize("B.NEF");
+        s.shoot("card", "C.NEF", b"new since");
+        let r = s.import(&["card"]);
+        assert_eq!((r.imported, r.skipped_existing, s.files()), (1, 2, 3));
+        let r = s.check(&["card"]);
+        assert!(r.verified_safe_to_format, "compared with the photo where it is now: {:?}", r.failed);
+    }
+
+    #[test]
+    fn photos_imported_before_there_was_a_ledger_are_found_too() {
+        let mut s = Shoot::new("again-old");
+        s.shoot("card", "A.NEF", b"photo a");
+        s.import(&["card"]);
+        s.organize("A.NEF");
+        s.ledger = Ledger::open(&s.dir.path().join("new.sqlite")).unwrap();
+        let r = s.import(&["card"]);
+        assert_eq!((r.imported, r.skipped_existing), (0, 1));
+    }
+
+    #[test]
+    fn photos_with_metadata_written_into_them_are_not_imported_again() {
+        let mut s = Shoot::new("again-meta");
+        s.shoot("card", "A.NEF", b"photo a");
+        s.import(&["card"]);
+        fs::write(s.organize("A.NEF"), b"photo a plus metadata").unwrap(); // new size and time
+        let r = s.import(&["card"]);
+        assert_eq!((r.imported, r.skipped_existing, s.files()), (0, 1, 1));
+        let r = s.check(&["card"]);
+        assert!(r.failed.is_empty(), "{:?}", r.failed);
+        assert_eq!(r.skipped_unverified, 1);
+        assert!(!r.verified_safe_to_format);
+    }
+
+    #[test]
+    fn deleted_photos_stay_deleted_unless_asked_for() {
+        let mut s = Shoot::new("again-deleted");
+        s.shoot("card", "A.NEF", b"photo a");
+        s.shoot("card", "B.NEF", b"photo b");
+        s.import(&["card"]);
+        let a = s.organize("A.NEF");
+        fs::remove_file(&a).unwrap();
+        s.ledger.discard_gone(&[a]);
+        let r = s.import(&["card"]);
+        assert_eq!((r.imported, r.skipped_existing, r.discarded), (0, 1, 1));
+        assert!(s.check(&["card"]).verified_safe_to_format, "deleting it was the user's choice");
+        s.opts.reimport_discarded = true;
+        let r = s.import(&["card"]);
+        assert_eq!((r.imported, r.discarded, s.files()), (1, 0, 2));
+    }
+
+    #[test]
+    fn a_photo_put_back_from_the_trash_counts_as_there() {
+        let s = Shoot::new("again-restored");
+        s.shoot("card", "A.NEF", b"photo a");
+        s.import(&["card"]);
+        let a = s.organize("A.NEF");
+        s.ledger.discard(&[a]);
+        let r = s.import(&["card"]);
+        assert_eq!((r.imported, r.skipped_existing, r.discarded), (0, 1, 0));
+    }
+
+    #[test]
+    fn photos_that_vanished_otherwise_are_imported_again() {
+        let s = Shoot::new("again-vanished");
+        s.shoot("card", "A.NEF", b"photo a");
+        s.import(&["card"]);
+        fs::remove_file(s.organize("A.NEF")).unwrap();
+        assert_eq!(s.import(&["card"]).imported, 1);
+    }
+
+    #[test]
+    fn two_cameras_with_the_same_file_name() {
+        let mut s = Shoot::new("again-two");
+        s.opts.backup_root = Some(s.dir.path().join("backup"));
+        s.shoot("one", "A.NEF", b"first camera");
+        s.shoot("two", "A.NEF", b"the second camera");
+        assert_eq!(s.import(&["one", "two"]).imported, 2);
+        s.organize("A.NEF");
+        s.organize("A-2.NEF");
+        let r = s.import(&["one", "two"]);
+        assert_eq!((r.imported, r.skipped_existing, s.files()), (0, 2, 2));
+        let r = s.check(&["one", "two"]);
+        assert!(r.verified_safe_to_format, "each compared with its own backup: {:?}", r.failed);
+        // A third one must not reuse the name: the culling results are kept by name.
+        s.shoot("three", "A.NEF", b"and yet another camera");
+        assert_eq!(s.import(&["three"]).imported, 1);
+        s.find("A-3.NEF");
+    }
+
+    #[test]
+    fn organized_videos_are_recognised_under_their_new_name() {
+        let mut s = Shoot::new("again-video");
+        s.shoot("card", "C0001.MP4", b"a video");
+        s.import(&["card"]);
+        let v = s.organize("C0001.MP4");
+        fs::rename(&v, v.with_file_name("Robin_20250615_C0001.MP4")).unwrap();
+        let r = s.import(&["card"]);
+        assert_eq!((r.imported, r.skipped_existing), (0, 1));
+        assert!(s.check(&["card"]).verified_safe_to_format);
+    }
+
+    #[test]
+    fn everything_is_copied_when_skipping_is_off() {
+        let mut s = Shoot::new("again-off");
+        s.shoot("card", "A.NEF", b"photo a");
+        s.import(&["card"]);
+        s.organize("A.NEF");
+        s.opts.skip_existing = false;
+        assert_eq!(s.import(&["card"]).imported, 1);
     }
 
     fn no_tmp(dir: &Path) -> bool {
@@ -2776,12 +3294,12 @@ mod tests {
             .into_owned();
         let mut opts = meta_opts(&dest, None, false);
         opts.selected_paths = Some(vec![picked_a]);
-        let plan = plan_ingest(&scan, &opts);
+        let plan = plan_ingest(&scan, &opts, None);
         assert_eq!(plan.units.len(), 1);
         assert_eq!(plan.unselected, 1);
 
         let cancel = AtomicBool::new(false);
-        let rep = run_ingest(&plan, &opts, &cancel, &mut |_| {});
+        let rep = run_ingest(&plan, &opts, None, &cancel, &mut |_| {});
         assert_eq!(rep.imported, 1);
         assert!(dest.join("A.NEF").is_file());
         assert!(!dest.join("B.NEF").exists());
@@ -2791,6 +3309,168 @@ mod tests {
         );
 
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 没勾选的类别还留在卡上，不能说「可以格式化」。
+    /// A category that was switched off is still only on the card: never "safe to format".
+    #[test]
+    fn switched_off_category_is_not_safe_to_format() {
+        let dir = tmp("safe-category-off");
+        let card = card_with(&dir, "A.NEF", b"raw-a");
+        fs::write(card.join("DCIM/100TEST/B.MOV"), b"video-b").unwrap();
+        let mut opts = meta_opts(&dir.join("d"), None, false);
+        opts.include_video = false;
+        let r = run_meta(&card, &mut opts, false);
+        assert_eq!((r.imported, r.verified_files), (1, 1));
+        assert!(!r.verified_safe_to_format, "B.MOV was never copied");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 只比对过文件名、大小、时间的「已存在」文件，内容可能不同。
+    /// "Already there" by name, size and time only: the content may still differ.
+    #[test]
+    fn skipped_file_with_other_content_is_not_safe_to_format() {
+        let dir = tmp("safe-skip-content");
+        let card = card_with(&dir, "A.NEF", b"good-bytes");
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, false);
+        assert_eq!(run_meta(&card, &mut opts, false).imported, 1);
+        overwrite_keeping_mtime(&d.join("A.NEF"), b"rot!-bytes");
+        let r = run_meta(&card, &mut opts, false);
+        assert_eq!(r.skipped_existing, 1);
+        assert!(!r.verified_safe_to_format, "the copy differs from the card");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 主目标已有、备份盘没有：跳过后不能说「可以格式化」。
+    /// Present in the main folder but missing from the backup: not safe.
+    #[test]
+    fn skipped_file_missing_from_backup_is_not_safe_to_format() {
+        let dir = tmp("safe-skip-backup");
+        let card = card_with(&dir, "A.NEF", b"raw-a");
+        let (d, b) = (dir.join("d"), dir.join("b"));
+        assert_eq!(run_meta(&card, &mut meta_opts(&d, None, false), false).imported, 1);
+        let r = run_meta(&card, &mut meta_opts(&d, Some(&b), false), false);
+        assert_eq!(r.skipped_existing, 1);
+        assert!(!b.join("A.NEF").exists());
+        assert!(!r.verified_safe_to_format, "the backup has no copy");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn checking_skipped_files_reports_the_bad_copy_and_keeps_it() {
+        let dir = tmp("check-skip-bad");
+        let card = card_with(&dir, "A.NEF", b"good-bytes");
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, false);
+        run_meta(&card, &mut opts, false);
+        overwrite_keeping_mtime(&d.join("A.NEF"), b"rot!-bytes");
+        opts.check_only = true;
+        let r = run_meta(&card, &mut opts, false);
+        assert_eq!(r.failed.len(), 1);
+        assert!(!r.verified_safe_to_format);
+        // It was there before this import: never delete it.
+        assert_eq!(fs::read(d.join("A.NEF")).unwrap(), b"rot!-bytes");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn checking_skipped_files_finds_a_missing_backup() {
+        let dir = tmp("check-skip-backup");
+        let card = card_with(&dir, "A.NEF", b"raw-a");
+        let (d, b) = (dir.join("d"), dir.join("b"));
+        run_meta(&card, &mut meta_opts(&d, None, false), false);
+        let mut opts = meta_opts(&d, Some(&b), false);
+        opts.check_only = true;
+        let r = run_meta(&card, &mut opts, false);
+        assert_eq!(r.failed.len(), 1);
+        assert!(!r.verified_safe_to_format);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn checking_never_copies_anything() {
+        let dir = tmp("check-no-copy");
+        let card = card_with(&dir, "A.NEF", b"raw-a");
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, false);
+        opts.check_only = true;
+        let r = run_meta(&card, &mut opts, false);
+        assert!(!d.join("A.NEF").exists());
+        assert_eq!((r.imported, r.unverified_files), (0, 1));
+        assert!(!r.verified_safe_to_format);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn checking_skipped_files_includes_the_ori_companion() {
+        let dir = tmp("check-skip-ori");
+        let card = card_with(&dir, "P.ORF", b"orf");
+        fs::write(card.join("DCIM/100TEST/P.ORI"), b"ori").unwrap();
+        let d = dir.join("d");
+        let mut opts = meta_opts(&d, None, false);
+        run_meta(&card, &mut opts, false);
+        opts.check_only = true;
+        assert!(run_meta(&card, &mut opts, false).verified_safe_to_format);
+        fs::remove_file(d.join("P.ORI")).unwrap();
+        assert!(!run_meta(&card, &mut opts, false).verified_safe_to_format);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 导入时写进 JPEG 的署名不算内容不同 / Metadata embedded on import is not a difference.
+    #[test]
+    fn checking_skipped_jpeg_ignores_embedded_metadata() {
+        let jpg = samples_dir().join("xmp-test/_Z9W2376.jpg");
+        if !jpg.exists() {
+            return;
+        }
+        let dir = tmp("check-skip-jpeg");
+        let card = card_with(&dir, "J.JPG", &fs::read(&jpg).unwrap());
+        let mut opts = meta_opts(&dir.join("d"), None, false);
+        assert_eq!(run_meta(&card, &mut opts, false).meta_written, 1);
+        opts.check_only = true;
+        let r = run_meta(&card, &mut opts, false);
+        assert_eq!(r.skipped_existing, 1);
+        assert!(r.verified_safe_to_format, "{:?}", r.failed);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 导不进来的 RAW 仍只在卡上 / A RAW we cannot import is still only on the card.
+    #[test]
+    fn unsupported_raw_is_not_safe_to_format() {
+        let dir = tmp("safe-unsupported");
+        let card = card_with(&dir, "A.NEF", b"raw-a");
+        fs::write(card.join("DCIM/100TEST/B.3FR"), b"hasselblad").unwrap();
+        let r = run_meta(&card, &mut meta_opts(&dir.join("d"), None, false), false);
+        assert_eq!(r.verified_files, 1);
+        assert!(!r.verified_safe_to_format, "B.3FR was never copied");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 导入开始前卡被拔掉：什么都没读到，不等于安全 / A card pulled out early is not a safe card.
+    #[test]
+    fn missing_card_is_not_safe_to_format() {
+        let dir = tmp("safe-no-card");
+        let r = run_meta(&dir.join("gone"), &mut meta_opts(&dir.join("d"), None, false), false);
+        assert!(!r.verified_safe_to_format);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 相机的辅助文件不影响结论 / Camera helper files do not matter.
+    #[test]
+    fn helper_files_stay_safe_to_format() {
+        let dir = tmp("safe-helpers");
+        let card = card_with(&dir, "A.NEF", b"raw-a");
+        fs::write(card.join("DCIM/100TEST/A.THM"), b"thm").unwrap();
+        fs::write(card.join("DCIM/100TEST/INDEX.BDM"), b"bdm").unwrap();
+        assert!(run_meta(&card, &mut meta_opts(&dir.join("d"), None, false), false).verified_safe_to_format);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn overwrite_keeping_mtime(p: &Path, bytes: &[u8]) {
+        let mt = fs::metadata(p).unwrap().modified().unwrap();
+        fs::write(p, bytes).unwrap();
+        File::options().write(true).open(p).unwrap().set_modified(mt).unwrap();
     }
 
     #[test]
@@ -2808,7 +3488,7 @@ mod tests {
         let scan1 = scan_sources(std::slice::from_ref(&dir1.join("card")), None, DateLayout::Flat);
         let mut opts1 = meta_opts(&dest1, None, false);
         opts1.include_paired_jpeg = true;
-        let plan1 = plan_ingest(&scan1, &opts1);
+        let plan1 = plan_ingest(&scan1, &opts1, None);
         let names1: Vec<String> = plan1
             .units
             .iter()
@@ -2831,7 +3511,7 @@ mod tests {
         let scan2 = scan_sources(std::slice::from_ref(&dir2.join("card")), None, DateLayout::Flat);
         let mut opts2 = meta_opts(&dest2, None, false);
         opts2.include_paired_jpeg = true;
-        let plan2 = plan_ingest(&scan2, &opts2);
+        let plan2 = plan_ingest(&scan2, &opts2, None);
         let names2: Vec<String> = plan2
             .units
             .iter()

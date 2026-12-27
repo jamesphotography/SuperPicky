@@ -14,6 +14,7 @@ mod camera_mac;
 mod camera_win;
 mod brand;
 mod capture;
+mod card_erase;
 #[cfg(feature = "culling")]
 mod culling;
 mod cull_folder;
@@ -30,6 +31,7 @@ mod focus;
 mod folder_drop;
 mod folders;
 mod geo;
+mod import_ledger;
 mod ingest;
 mod ingest_meta;
 mod ingest_thumbs;
@@ -72,9 +74,9 @@ mod window_state;
 mod video_mac;
 mod video_ffmpeg;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -1247,6 +1249,15 @@ struct MenuLabels {
 struct IngestState {
     busy: AtomicBool,
     cancel: AtomicBool,
+    /// Cards read by the last finished import: the only ones that may be emptied.
+    imported: Mutex<HashMap<String, ImportedCard>>,
+}
+
+#[derive(Clone)]
+struct ImportedCard {
+    snapshot: card_erase::Snapshot,
+    /// Where the photos went.
+    dests: Vec<PathBuf>,
 }
 
 struct IngestGuard(Arc<IngestState>);
@@ -1480,10 +1491,17 @@ async fn folder_rename(path: String, new_name: String) -> Result<String, String>
 }
 
 #[tauri::command]
-async fn folder_trash(path: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || fileops::trash_folder(std::path::Path::new(&path)))
-        .await
-        .map_err(|e| e.to_string())?
+async fn folder_trash(path: String, ledger: State<'_, Arc<import_ledger::Ledger>>) -> Result<(), String> {
+    let ledger = Arc::clone(&ledger);
+    tauri::async_runtime::spawn_blocking(move || {
+        let folder = std::path::Path::new(&path);
+        let files = fileops::files_below(folder);
+        fileops::trash_folder(folder)?;
+        ledger.discard(&files);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1494,11 +1512,17 @@ async fn folder_file_count(path: String) -> Result<usize, String> {
 }
 
 #[tauri::command]
-async fn folder_delete_permanently(path: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || fileops::delete_folder_permanently(std::path::Path::new(&path)))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
+async fn folder_delete_permanently(path: String, ledger: State<'_, Arc<import_ledger::Ledger>>) -> Result<(), String> {
+    let ledger = Arc::clone(&ledger);
+    tauri::async_runtime::spawn_blocking(move || {
+        let folder = std::path::Path::new(&path);
+        let files = fileops::files_below(folder);
+        fileops::delete_folder_permanently(folder).map_err(|e| e.to_string())?;
+        ledger.discard(&files);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1671,22 +1695,34 @@ async fn photos_trash(
     generation: u64,
     items: Vec<(u32, Vec<String>)>,
     thumbs: State<'_, Arc<Thumbs>>,
+    ledger: State<'_, Arc<import_ledger::Ledger>>,
     app: AppHandle,
 ) -> Result<fileops::TrashReport, String> {
     let thumbs = Arc::clone(&thumbs);
+    let ledger = Arc::clone(&ledger);
     tauri::async_runtime::spawn_blocking(move || {
         let bundles = resolve_bundles(&thumbs, generation, &items)?;
-        Ok(fileops::trash_bundles(&bundles, &mut emit_file_op_progress(app)))
+        let report = fileops::trash_bundles(&bundles, &mut emit_file_op_progress(app));
+        let files: Vec<PathBuf> = bundles.iter().flat_map(fileops::Bundle::all_paths).collect();
+        ledger.discard_gone(&files);
+        Ok(report)
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn paths_delete_permanently(paths: Vec<String>, app: AppHandle) -> Result<fileops::OpReport, String> {
+async fn paths_delete_permanently(
+    paths: Vec<String>,
+    ledger: State<'_, Arc<import_ledger::Ledger>>,
+    app: AppHandle,
+) -> Result<fileops::OpReport, String> {
+    let ledger = Arc::clone(&ledger);
     tauri::async_runtime::spawn_blocking(move || {
         let ps: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-        fileops::delete_paths_permanently(&ps, &mut emit_file_op_progress(app))
+        let report = fileops::delete_paths_permanently(&ps, &mut emit_file_op_progress(app));
+        ledger.discard_gone(&ps);
+        report
     })
     .await
     .map_err(|e| e.to_string())
@@ -1733,8 +1769,10 @@ async fn ingest_start(
     sources: Vec<String>,
     options: ingest::IngestOptions,
     state: State<'_, Arc<IngestState>>,
+    ledger: State<'_, Arc<import_ledger::Ledger>>,
     app: AppHandle,
 ) -> Result<ingest::IngestReport, String> {
+    let ledger = Arc::clone(&ledger);
     if state.busy.swap(true, Ordering::AcqRel) {
         return Err("busy".to_string());
     }
@@ -1743,14 +1781,30 @@ async fn ingest_start(
 
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = IngestGuard(Arc::clone(&state));
+        state.imported.lock().unwrap().clear();
+        let dests: Vec<PathBuf> = std::iter::once(&options.dest_root).chain(&options.backup_root).cloned().collect();
+        // Before the scan, so that a photo added meanwhile counts as a change. The layout comes
+        // first: a hard drive is not worth walking.
+        let imported: HashMap<String, ImportedCard> = sources
+            .iter()
+            .filter(|s| !camera_device::is_device_source(s))
+            .filter_map(|s| {
+                let root = std::path::Path::new(s);
+                card_erase::check_layout(root).ok()?;
+                let snapshot = card_erase::snapshot(root).ok()?;
+                Some((s.clone(), ImportedCard { snapshot, dests: dests.clone() }))
+            })
+            .collect();
         let srcs: Vec<PathBuf> = sources.into_iter().map(PathBuf::from).collect();
         let scan = ingest::scan_sources_result(&srcs, Some(&options.dest_root), options.date_layout, false)?;
-        let plan = ingest::plan_ingest(&scan, &options);
-        ingest::check_space(&plan, &options)?;
+        let plan = ingest::plan_ingest(&scan, &options, Some(&ledger));
+        if !options.check_only {
+            ingest::check_space(&plan, &options)?;
+        }
 
         let mut last_emit = Instant::now() - Duration::from_secs(1);
         let mut last_phase = String::new();
-        let report = ingest::run_ingest(&plan, &options, &state.cancel, &mut |prog| {
+        let report = ingest::run_ingest(&plan, &options, Some(&ledger), &state.cancel, &mut |prog| {
             let now = Instant::now();
             if prog.phase != last_phase
                 || now.duration_since(last_emit) >= Duration::from_millis(100)
@@ -1761,6 +1815,9 @@ async fn ingest_start(
                 let _ = app.emit("ingest-progress", &prog);
             }
         });
+        if !report.cancelled {
+            *state.imported.lock().unwrap() = imported;
+        }
         Ok(report)
     })
     .await
@@ -1777,6 +1834,92 @@ async fn ingest_eject(path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || ingest::eject_card(std::path::Path::new(&path)))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EraseCard {
+    path: String,
+    name: String,
+    total_bytes: u64,
+    files: usize,
+    bytes: u64,
+}
+
+/// The cards behind `paths`, each checked: one of the mounted `cards`, read by the last import and
+/// unchanged since. One refusal refuses them all.
+fn erasable_cards(
+    cards: &[ingest::CardInfo],
+    state: &IngestState,
+    paths: &[String],
+) -> Result<Vec<(EraseCard, ImportedCard)>, String> {
+    paths
+        .iter()
+        .map(|p| {
+            let card = cards.iter().find(|c| c.path == *p).ok_or("notCard")?;
+            let imported = state.imported.lock().unwrap().get(p).cloned();
+            let Some(imported) = imported else {
+                // Says which other folders are on it, if that is why it was not recorded.
+                card_erase::check_layout(std::path::Path::new(p))?;
+                return Err("changed".to_string());
+            };
+            card_erase::check(std::path::Path::new(p), &imported.snapshot, &imported.dests)?;
+            let info = EraseCard {
+                path: p.clone(),
+                name: card.name.clone(),
+                total_bytes: card.total_bytes,
+                files: imported.snapshot.files,
+                bytes: imported.snapshot.bytes,
+            };
+            Ok((info, imported))
+        })
+        .collect()
+}
+
+/// 清空前的检查：返回每张卡的名称、容量和文件数，给确认框显示。
+/// Checks before emptying; the names and numbers go into the confirmation.
+#[tauri::command]
+async fn ingest_erase_check(paths: Vec<String>, state: State<'_, Arc<IngestState>>) -> Result<Vec<EraseCard>, String> {
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(erasable_cards(&ingest::detect_cards(), &state, &paths)?.into_iter().map(|(c, _)| c).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 清空存储卡，不可恢复；界面必须先让用户确认。
+/// Empties the cards for good. The UI must have asked the user first.
+#[tauri::command]
+async fn ingest_erase(
+    paths: Vec<String>,
+    state: State<'_, Arc<IngestState>>,
+    ingest_thumbs: State<'_, Arc<ingest_thumbs::IngestThumbs>>,
+) -> Result<card_erase::EraseReport, String> {
+    if state.busy.swap(true, Ordering::AcqRel) {
+        return Err("busy".to_string());
+    }
+    let state = Arc::clone(&state);
+    ingest_thumbs.clear();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = IngestGuard(Arc::clone(&state));
+        let cards = erasable_cards(&ingest::detect_cards(), &state, &paths)?;
+        let mut total = card_erase::EraseReport::default();
+        for (card, imported) in cards {
+            state.imported.lock().unwrap().remove(&card.path);
+            match card_erase::erase(std::path::Path::new(&card.path), &imported.snapshot, &imported.dests) {
+                Ok(r) => {
+                    total.deleted += r.deleted;
+                    total.failed.extend(r.failed);
+                }
+                // An earlier card is already empty: report this one instead of losing that.
+                Err(e) => total.failed.push((card.name, e)),
+            }
+        }
+        Ok(total)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1847,6 +1990,14 @@ pub fn run() {
                 })
                 .expect("in-memory capture-time store");
             app.manage(captures);
+            let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join(brand::TEMP_PREFIX));
+            let ledger = import_ledger::Ledger::open(&data_dir.join("workflow.sqlite"))
+                .or_else(|e| {
+                    eprintln!("import ledger not kept: {e}");
+                    import_ledger::Ledger::open(std::path::Path::new(":memory:"))
+                })
+                .expect("in-memory import ledger");
+            app.manage(Arc::new(ledger));
             app.manage(drives::Drives::new(app.handle().clone(), thumbs_for_drives));
             camera_device::init();
             #[cfg(all(target_os = "windows", feature = "culling"))]
@@ -2311,6 +2462,8 @@ pub fn run() {
             ingest_start,
             ingest_cancel,
             ingest_eject,
+            ingest_erase_check,
+            ingest_erase,
             ingest_close_sessions,
             #[cfg(feature = "culling")]
             culling::superpicky_probe,
@@ -2507,4 +2660,53 @@ pub fn run() {
                 focus_exit.shutdown_on_exit();
             }
         });
+}
+
+#[cfg(test)]
+mod erase_tests {
+    use super::*;
+
+    /// 默认用临时文件夹；`BV_TEST_CARD=/Volumes/X` 时改用那个卷，并把它清空（只用磁盘映像）。
+    /// A temp folder, or with `BV_TEST_CARD` that volume, which is EMPTIED: use a disk image.
+    #[test]
+    fn only_a_mounted_card_that_was_imported_can_be_emptied() {
+        let volume = std::env::var("BV_TEST_CARD").ok();
+        let root = volume.as_ref().map_or_else(
+            || std::env::temp_dir().join(format!("bv-erase-cmd-{}", std::process::id())),
+            PathBuf::from,
+        );
+        std::fs::create_dir_all(root.join("DCIM/100TEST")).unwrap();
+        std::fs::write(root.join("DCIM/100TEST/A.NEF"), b"raw").unwrap();
+        let path = root.to_string_lossy().into_owned();
+        let mounted = [ingest::CardInfo {
+            name: "CARD".into(),
+            path: path.clone(),
+            total_bytes: 1,
+            free_bytes: 0,
+            markers: vec!["DCIM".into()],
+        }];
+        let state = IngestState::default();
+        let paths = [path.clone()];
+        let refused = |cards: &[ingest::CardInfo]| erasable_cards(cards, &state, &paths).err();
+
+        assert_eq!(refused(&[]).as_deref(), Some("notCard"), "not mounted");
+        assert_eq!(refused(&mounted).as_deref(), Some("changed"), "never imported");
+        let card = ImportedCard {
+            snapshot: card_erase::snapshot(&root).unwrap(),
+            dests: vec![PathBuf::from(env!("CARGO_MANIFEST_DIR"))],
+        };
+        state.imported.lock().unwrap().insert(path, card);
+        std::fs::write(root.join("DCIM/NEW.NEF"), b"new").unwrap();
+        assert_eq!(refused(&mounted).as_deref(), Some("changed"), "a photo was added");
+        std::fs::remove_file(root.join("DCIM/NEW.NEF")).unwrap();
+
+        let (info, card) = erasable_cards(&mounted, &state, &paths).unwrap().remove(0);
+        let r = card_erase::erase(&root, &card.snapshot, &card.dests).unwrap();
+        assert_eq!((r.deleted, r.failed.len()), (info.files, 0), "{:?}", r.failed);
+        assert_eq!(card_erase::snapshot(&root).unwrap().files, 0);
+        assert!(!ingest::is_camera_card(&root).is_empty(), "can still be ejected");
+        if volume.is_none() {
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+    }
 }

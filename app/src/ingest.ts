@@ -126,20 +126,64 @@ export function useCards(): { cards: CardInfo[]; refresh: () => void } {
   return { cards, refresh };
 }
 
-export type IngestOutcome = "safe" | "cancelled" | "failed" | "unverified" | "completed";
+export type IngestOutcome = "safe" | "cancelled" | "failed" | "unsupported" | "excluded" | "unverified" | "skippedUnverified" | "completed";
 
 /**
  * 导入结论：只有后端确认全部校验通过才算「可以格式化」，其余按严重程度给出原因。
  * Import outcome: "safe" only when the backend verified everything; otherwise the most important reason.
  */
 export function ingestOutcome(
-  r: Pick<IngestReport, "verifiedSafeToFormat" | "cancelled" | "failed" | "unverifiedFiles">,
+  r: Pick<
+    IngestReport,
+    | "verifiedSafeToFormat"
+    | "cancelled"
+    | "failed"
+    | "unsupported"
+    | "excluded"
+    | "unverifiedFiles"
+    | "skippedUnverified"
+  >,
 ): IngestOutcome {
   if (r.verifiedSafeToFormat) return "safe";
   if (r.cancelled) return "cancelled";
   if (r.failed.length > 0) return "failed";
+  if (r.unsupported > 0) return "unsupported";
+  if (r.excluded > 0) return "excluded";
   if (r.unverifiedFiles > 0) return "unverified";
+  if (r.skippedUnverified > 0) return "skippedUnverified";
   return "completed";
+}
+
+export type EraseLoss = "failed" | "unsupported" | "excluded" | "unselected" | "paired" | "discarded" | "unverified" | "skipped";
+
+/**
+ * 清空存储卡前要提醒的文件：没有副本，或副本没有核对过。
+ * What emptying the card may lose: files without a copy, or whose copy was not checked.
+ */
+export function eraseLosses(
+  r: Pick<
+    IngestReport,
+    | "failed"
+    | "unsupported"
+    | "excluded"
+    | "unselected"
+    | "excludedPaired"
+    | "discarded"
+    | "unverifiedFiles"
+    | "skippedUnverified"
+  >,
+): { kind: EraseLoss; count: number }[] {
+  const all: { kind: EraseLoss; count: number }[] = [
+    { kind: "failed", count: r.failed.length },
+    { kind: "unsupported", count: r.unsupported },
+    { kind: "excluded", count: r.excluded },
+    { kind: "unselected", count: r.unselected },
+    { kind: "paired", count: r.excludedPaired },
+    { kind: "discarded", count: r.discarded },
+    { kind: "unverified", count: r.unverifiedFiles },
+    { kind: "skipped", count: r.skippedUnverified },
+  ];
+  return all.filter((l) => l.count > 0);
 }
 
 export function formatBytes(bytes: number): string {

@@ -473,6 +473,11 @@ pub fn delete_paths_permanently(paths: &[PathBuf], on_progress: ProgressFn) -> O
     report
 }
 
+/// Every file in `folder` and below.
+pub fn files_below(folder: &Path) -> Vec<PathBuf> {
+    WalkDir::new(folder).into_iter().flatten().filter(|e| e.file_type().is_file()).map(|e| e.into_path()).collect()
+}
+
 pub fn trash_folder(folder: &Path) -> Result<(), String> {
     guard_deletable_folder(folder).map_err(|e| e.to_string())?;
     os_trash_paths(&[folder.to_path_buf()])

@@ -30,6 +30,7 @@ import {
   type IngestReport,
   type ScanResult,
 } from "./api";
+import { EraseCardDialog } from "./EraseCardDialog";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { formatBytes, ingestOutcome, updateIngestPrefs, useIngestPrefs, useIngestProgress } from "./ingest";
 import { IngestPreviewGrid } from "./IngestPreviewGrid";
@@ -43,7 +44,7 @@ import {
   togglePath,
   type VisibleFile,
 } from "./ingestSelection";
-import { Button, ErrorBanner, ICON, SegmentedControl } from "./ui";
+import { Button, ErrorBanner, ICON, } from "./ui";
 import { DayPlaces } from "./metadata/DayPlacePicker";
 import { initialDayPlaces, needsPlace, resolveDayPlace, type DayPlaceChoice } from "./metadata/dayPlaces";
 import { PresetManager } from "./metadata/PresetManager";
@@ -92,6 +93,9 @@ export function IngestDialog({
   const [report, setReport] = useState<IngestReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ejectMsg, setEjectMsg] = useState<string | null>(null);
+  const [eraseOpen, setEraseOpen] = useState(false);
+  /** The card was emptied after this import: how many files went. */
+  const [erased, setErased] = useState<number | null>(null);
   const [dayChoices, setDayChoices] = useState<Record<string, DayPlaceChoice>>({});
   const [managePresets, setManagePresets] = useState(false);
   const [placeDialogOpen, setPlaceDialogOpen] = useState(false);
@@ -101,7 +105,7 @@ export function IngestDialog({
   const lastClickedRef = useRef<{ displayIdx: number; checked: boolean } | null>(null);
   const presets = useMetaPresets();
   const activePreset = presets.find((p) => p.id === prefs.metaPresetId) ?? null;
-  const subOpen = managePresets || placeDialogOpen || lightboxOpen;
+  const subOpen = managePresets || placeDialogOpen || lightboxOpen || eraseOpen;
 
   const sources = useMemo(
     () => Array.from(new Set([...selectedCards, ...extraDirs])),
@@ -205,7 +209,11 @@ export function IngestDialog({
     return errorText(raw);
   };
 
-  const start = async () => {
+  /**
+   * `checkOnly`: copy nothing, compare what is already at the destination with the card.
+   * `reimportDiscarded`: also bring back what was imported before and then deleted here.
+   */
+  const start = async ({ checkOnly = false, reimportDiscarded = false } = {}) => {
     if (sources.length === 0 || !prefs.destRoot) return;
     if (prefs.backupEnabled && !prefs.backupRoot) {
       setError(t("ingest.errNeedBackup"));
@@ -215,6 +223,7 @@ export function IngestDialog({
     setReport(null);
     setError(null);
     setEjectMsg(null);
+    setErased(null);
     clearProgress();
     try {
       const places: Record<string, PlaceUpdate> = {};
@@ -246,9 +255,11 @@ export function IngestDialog({
         includePairedJpeg: prefs.includePairedJpeg,
         includeVideo,
         includeVideoMeta: prefs.includeVideoMeta,
-        skipExisting: prefs.skipExisting,
+        skipExisting: checkOnly || prefs.skipExisting,
         verifyPhotos: true,
         verifyVideos: prefs.verifyVideos,
+        checkOnly,
+        reimportDiscarded,
         meta: activePreset ? toMetaUpdate(activePreset) : null,
         places,
         selectedPaths: selection.selectedPaths,
@@ -260,6 +271,9 @@ export function IngestDialog({
       setRunning(false);
     }
   };
+
+  /** Mounted cards only: a camera on a cable (no size) cannot be emptied from here. */
+  const erasable = cards.filter((c) => c.totalBytes > 0 && selectedCards.includes(c.path)).map((c) => c.path);
 
   const ejectSelectedCards = async () => {
     const targets = selectedCards.filter((p) => cardPaths.has(p));
@@ -356,6 +370,26 @@ export function IngestDialog({
       ? Math.min(100, Math.round((progress.bytesDone / progress.bytesTotal) * 100))
       : 0;
 
+  /** Only the kinds of files that are on the card. */
+  const categories = scan
+    ? [
+        { title: t("ingest.catRaw"), checked: includeRaw, onChange: setIncludeRaw, ...scan.raw },
+        {
+          title: t("ingest.catStandaloneJpeg"),
+          checked: includeStandaloneJpeg,
+          onChange: setIncludeStandaloneJpeg,
+          ...scan.standaloneJpeg,
+        },
+        {
+          title: t("ingest.catVideo"),
+          note: t("ingest.catVideoFolder"),
+          checked: includeVideo,
+          onChange: setIncludeVideo,
+          ...scan.video,
+        },
+      ].filter((c) => c.count > 0)
+    : [];
+
   return (
     <DialogShell
       title={t("ingest.title")}
@@ -385,7 +419,7 @@ export function IngestDialog({
           </div>
 
           {/* Right pane: sources, categories, destination, metadata & progress */}
-          <div className="flex w-[24rem] shrink-0 flex-col gap-3.5 overflow-y-auto pr-1">
+          <div className="flex w-[clamp(24rem,40%,28rem)] shrink-0 flex-col gap-3.5 overflow-y-auto pr-1">
         {/* 1. Sources */}
         <section className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
@@ -466,6 +500,7 @@ export function IngestDialog({
         </section>
 
         {/* 2. Classification Summary */}
+        {(scan || scanning) && (
         <section className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold tracking-wide text-text-tertiary">
@@ -478,33 +513,13 @@ export function IngestDialog({
 
           {scan && (
             <>
-              <div className="grid grid-cols-3 gap-2">
-                <CatCard
-                  checked={includeRaw}
-                  disabled={running}
-                  onChange={setIncludeRaw}
-                  title={t("ingest.catRaw")}
-                  count={scan.raw.count}
-                  bytes={scan.raw.bytes}
-                />
-                <CatCard
-                  checked={includeStandaloneJpeg}
-                  disabled={running}
-                  onChange={setIncludeStandaloneJpeg}
-                  title={t("ingest.catStandaloneJpeg")}
-                  count={scan.standaloneJpeg.count}
-                  bytes={scan.standaloneJpeg.bytes}
-                />
-                <CatCard
-                  checked={includeVideo}
-                  disabled={running}
-                  onChange={setIncludeVideo}
-                  title={t("ingest.catVideo")}
-                  badge="→ Video/"
-                  count={scan.video.count}
-                  bytes={scan.video.bytes}
-                />
-              </div>
+              {categories.length > 0 && (
+                <div className="flex flex-col divide-y divide-border-color rounded-md border border-border-color bg-bg-secondary">
+                  {categories.map((c) => (
+                    <CategoryRow key={c.title} disabled={running} {...c} />
+                  ))}
+                </div>
+              )}
 
               {scan.pairedJpeg.count > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
@@ -543,6 +558,19 @@ export function IngestDialog({
                 </label>
               )}
 
+              {scan.unsupportedCount > 0 && (
+                <div className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+                  <div>{t("ingest.unsupportedNotice", { count: scan.unsupportedCount })}</div>
+                  <div className="mt-1 max-h-28 overflow-y-auto font-mono">
+                    {scan.unsupportedSamples.map((s, idx) => (
+                      <div key={`${s}-${idx}`} className="truncate" title={s}>
+                        {s}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {scan.ignoredCount > 0 && (
                 <div className="rounded-md bg-bg-secondary/70 px-3 py-1.5 text-xs text-text-tertiary">
                   <button
@@ -567,12 +595,13 @@ export function IngestDialog({
             </>
           )}
         </section>
+        )}
 
         {/* 3. Destination & Options */}
         <section className="flex flex-col gap-2.5 border-t border-border-color pt-3">
           <div className="flex items-center gap-2">
             <span className="w-24 shrink-0 text-xs text-text-secondary">{t("ingest.destRoot")}</span>
-            <div className="min-w-0 flex-1 truncate rounded-md border border-border-color bg-bg-primary px-2.5 py-1.5 text-xs text-text-primary">
+            <div title={prefs.destRoot} className="min-w-0 flex-1 truncate rounded-md border border-border-color bg-bg-primary px-2.5 py-1.5 text-xs text-text-primary">
               {prefs.destRoot || <span className="text-text-tertiary">{t("ingest.pickPlaceholder")}</span>}
             </div>
             <Button size="sm" onClick={() => void pickDest("primary")} disabled={running}>
@@ -582,15 +611,16 @@ export function IngestDialog({
 
           <div className="flex items-center gap-2">
             <span className="w-24 shrink-0 text-xs text-text-secondary">{t("ingest.dateLayout")}</span>
-            <SegmentedControl
-              options={[
-                { id: "yearDay" as DateLayout, label: "YYYY/YYYY-MM-DD" },
-                { id: "day" as DateLayout, label: "YYYY-MM-DD" },
-                { id: "flat" as DateLayout, label: t("ingest.layoutFlat") },
-              ]}
+            <select
+              className={inputCls}
               value={prefs.dateLayout}
-              onChange={(dateLayout) => !running && updateIngestPrefs({ dateLayout })}
-            />
+              disabled={running}
+              onChange={(e) => updateIngestPrefs({ dateLayout: e.target.value as DateLayout })}
+            >
+              <option value="yearDay">YYYY / YYYY-MM-DD</option>
+              <option value="day">YYYY-MM-DD</option>
+              <option value="flat">{t("ingest.layoutFlat")}</option>
+            </select>
           </div>
 
           <div className="flex flex-col gap-1.5">
@@ -604,9 +634,9 @@ export function IngestDialog({
               <span>{t("ingest.dualBackup")}</span>
             </label>
             {prefs.backupEnabled && (
-              <div className="flex items-center gap-2 pl-5">
-                <span className="w-20 shrink-0 text-xs text-text-secondary">{t("ingest.backupRoot")}</span>
-                <div className="min-w-0 flex-1 truncate rounded-md border border-border-color bg-bg-primary px-2.5 py-1.5 text-xs text-text-primary">
+              <div className="flex items-center gap-2">
+                <span className="w-24 shrink-0 text-xs text-text-secondary">{t("ingest.backupRoot")}</span>
+                <div title={prefs.backupRoot} className="min-w-0 flex-1 truncate rounded-md border border-border-color bg-bg-primary px-2.5 py-1.5 text-xs text-text-primary">
                   {prefs.backupRoot || <span className="text-text-tertiary">{t("ingest.pickPlaceholder")}</span>}
                 </div>
                 <Button size="sm" onClick={() => void pickDest("backup")} disabled={running}>
@@ -617,7 +647,10 @@ export function IngestDialog({
           </div>
 
           <div className="flex flex-col gap-1.5 pt-1 text-xs">
-            <label className="flex cursor-pointer items-center gap-2 text-text-secondary">
+            <label
+              className="flex cursor-pointer items-center gap-2 text-text-primary"
+              title={t("ingest.skipExistingHint")}
+            >
               <input
                 type="checkbox"
                 checked={prefs.skipExisting}
@@ -626,15 +659,20 @@ export function IngestDialog({
               />
               <span>{t("ingest.skipExisting")}</span>
             </label>
-            <label className="flex cursor-pointer items-center gap-2 text-text-secondary">
-              <input
-                type="checkbox"
-                checked={prefs.verifyVideos}
-                disabled={running}
-                onChange={(e) => updateIngestPrefs({ verifyVideos: e.target.checked })}
-              />
-              <span>{t("ingest.verifyVideos")}</span>
-            </label>
+            {(scan?.video.count ?? 0) > 0 && (
+              <label
+                className="flex cursor-pointer items-center gap-2 text-text-primary"
+                title={t("ingest.verifyVideosHint")}
+              >
+                <input
+                  type="checkbox"
+                  checked={prefs.verifyVideos}
+                  disabled={running}
+                  onChange={(e) => updateIngestPrefs({ verifyVideos: e.target.checked })}
+                />
+                <span>{t("ingest.verifyVideos")}</span>
+              </label>
+            )}
           </div>
         </section>
 
@@ -646,7 +684,7 @@ export function IngestDialog({
           <div className="flex items-center gap-2">
             <span className="w-24 shrink-0 text-xs text-text-secondary">{t("ingest.meta.preset")}</span>
             <select
-              className={`${inputCls} !w-auto min-w-48`}
+              className={inputCls}
               value={activePreset?.id ?? ""}
               disabled={running}
               onChange={(e) => {
@@ -772,10 +810,25 @@ export function IngestDialog({
             </Button>
           ) : report ? (
             <>
-              <IngestOutcomeNote report={report} ejectMsg={ejectMsg} />
-              {report.failed.length > 0 && (
+              <IngestOutcomeNote
+                report={report}
+                ejectMsg={ejectMsg}
+                erased={erased}
+                onReimport={report.cancelled ? null : () => void start({ reimportDiscarded: true })}
+              />
+              {erased === null && report.failed.length > 0 && (
                 <Button variant="secondary" onClick={() => void start()}>
                   {t("ingest.retry")}
+                </Button>
+              )}
+              {erased === null && ["unverified", "skippedUnverified"].includes(ingestOutcome(report)) && (
+                <Button variant="secondary" title={t("ingest.checkContentsHint")} onClick={() => void start({ checkOnly: true })}>
+                  {t("ingest.checkContents")}
+                </Button>
+              )}
+              {erased === null && !report.cancelled && erasable.length > 0 && (
+                <Button variant="secondary" onClick={() => setEraseOpen(true)}>
+                  {t("ingest.erase.open")}
                 </Button>
               )}
               {selectedCards.some((p) => cardPaths.has(p)) && (
@@ -814,6 +867,27 @@ export function IngestDialog({
           )}
         </div>
       </div>
+      {eraseOpen && report && (
+        <EraseCardDialog
+          paths={erasable}
+          report={report}
+          onClose={() => setEraseOpen(false)}
+          onDone={(r) => {
+            setEraseOpen(false);
+            setErased(r.deleted);
+            if (r.failed.length > 0) {
+              setError(
+                t("ingest.erase.someLeft", {
+                  count: r.failed.length,
+                  detail: r.failed.slice(0, 5).map(([name, reason]) => `${name}: ${reason}`).join("; "),
+                }),
+              );
+            }
+            onRefreshCards();
+            rescan();
+          }}
+        />
+      )}
       {managePresets && <PresetManager onClose={() => setManagePresets(false)} />}
     </DialogShell>
   );
@@ -823,16 +897,43 @@ export function IngestDialog({
  * 导入结论（能不能格式化存储卡），固定显示在底部按钮左边，不随右栏滚动。
  * Import outcome (is the card safe to format), pinned beside the footer buttons so it never scrolls away.
  */
-function IngestOutcomeNote({ report, ejectMsg }: { report: IngestReport; ejectMsg: string | null }) {
+function IngestOutcomeNote({
+  report,
+  ejectMsg,
+  erased,
+  onReimport,
+}: {
+  report: IngestReport;
+  ejectMsg: string | null;
+  erased: number | null;
+  /** Null after a cancelled import: finish that one first. */
+  onReimport: (() => void) | null;
+}) {
   const { t } = useTranslation();
-  const outcome = ingestOutcome(report);
+  const outcome = erased === null ? ingestOutcome(report) : "erased";
   const { Icon, tone, text } = {
+    erased: { Icon: CheckCircle2, tone: "text-text-primary", text: t("ingest.erase.done", { count: erased ?? 0 }) },
     safe: { Icon: ShieldCheck, tone: "text-success", text: t("ingest.safeToFormat") },
     cancelled: { Icon: AlertTriangle, tone: "text-warning", text: t("ingest.cancelled") },
     failed: {
       Icon: AlertTriangle,
       tone: "text-reject",
       text: t("ingest.completedWithErrors", { count: report.failed.length }),
+    },
+    unsupported: {
+      Icon: AlertTriangle,
+      tone: "text-warning",
+      text: t("ingest.unsupportedNotSafe", { count: report.unsupported }),
+    },
+    excluded: {
+      Icon: AlertTriangle,
+      tone: "text-warning",
+      text: t("ingest.excludedNotSafe", { count: report.excluded }),
+    },
+    skippedUnverified: {
+      Icon: AlertTriangle,
+      tone: "text-warning",
+      text: t("ingest.skippedNotSafe", { count: report.skippedUnverified }),
     },
     unverified: {
       Icon: AlertTriangle,
@@ -847,17 +948,31 @@ function IngestOutcomeNote({ report, ejectMsg }: { report: IngestReport; ejectMs
         <Icon size={ICON.md} className="shrink-0" />
         <span>{text}</span>
       </div>
+      {outcome === "safe" && report.excludedPaired > 0 && (
+        <div className="mt-1 text-warning">{t("ingest.pairedLeftOnCard", { count: report.excludedPaired })}</div>
+      )}
+      {erased === null && report.discarded > 0 && (
+        <div className="mt-1 text-text-secondary">
+          {t("ingest.discardedNote", { count: report.discarded })}
+          {onReimport && (
+            <button type="button" onClick={onReimport} className="ml-2 text-accent hover:underline">
+              {t("ingest.reimport")}
+            </button>
+          )}
+        </div>
+      )}
       {ejectMsg && <div className="mt-1 break-words text-text-secondary">{ejectMsg}</div>}
     </div>
   );
 }
 
-function CatCard({
+/** One kind of file on the card, on a single line. */
+function CategoryRow({
   checked,
   disabled,
   onChange,
   title,
-  badge,
+  note,
   count,
   bytes,
 }: {
@@ -865,40 +980,22 @@ function CatCard({
   disabled: boolean;
   onChange: (v: boolean) => void;
   title: string;
-  badge?: string;
+  note?: string;
   count: number;
   bytes: number;
 }) {
   return (
     <label
       className={clsx(
-        "flex cursor-pointer flex-col gap-1 rounded-md border p-2.5 transition-colors",
-        checked && count > 0
-          ? "border-select/70 bg-select/10 text-text-primary"
-          : "border-border-color bg-bg-secondary text-text-secondary",
-        count === 0 && "opacity-60",
+        "flex cursor-pointer items-center gap-2 whitespace-nowrap px-3 py-2 text-xs",
+        checked ? "text-text-primary" : "text-text-tertiary",
       )}
     >
-      <div className="flex items-center justify-between gap-1">
-        <div className="flex items-center gap-1.5 text-xs font-medium">
-          <input
-            type="checkbox"
-            checked={checked}
-            disabled={disabled}
-            onChange={(e) => onChange(e.target.checked)}
-          />
-          <span>{title}</span>
-        </div>
-        {badge && (
-          <span className="rounded bg-bg-tertiary px-1.5 py-0.5 text-2xs text-text-tertiary">
-            {badge}
-          </span>
-        )}
-      </div>
-      <div className="flex items-baseline justify-between pl-5 text-xs tabular-nums">
-        <span className="font-semibold text-text-primary">{count}</span>
-        <span className="text-text-tertiary">{formatBytes(bytes)}</span>
-      </div>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <span className="font-medium">{title}</span>
+      {note && <span className="text-text-tertiary">{note}</span>}
+      <span className="ml-auto font-semibold tabular-nums">{count}</span>
+      <span className="w-16 text-right tabular-nums text-text-tertiary">{formatBytes(bytes)}</span>
     </label>
   );
 }

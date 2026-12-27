@@ -81,7 +81,7 @@ export function DayPlaces({ days, choices, disabled, onChoose, onSubOpen }: Prop
               {d.unknownGps > 0 && `，${t("ingest.meta.unknownN", { count: d.unknownGps })}`}
             </span>
             <select
-              className={`${inputCls} !w-56 shrink-0`}
+              className={`${inputCls} !w-44 shrink-0`}
               value={valueOf(choice)}
               disabled={disabled}
               onChange={(e) => change(d, e.target.value)}

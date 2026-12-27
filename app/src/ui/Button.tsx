@@ -4,7 +4,7 @@ import clsx from "clsx";
 import type { ButtonHTMLAttributes, ComponentType } from "react";
 import { ICON } from "./Icon";
 
-type Variant = "primary" | "secondary" | "ghost";
+type Variant = "primary" | "secondary" | "ghost" | "danger";
 type Size = "sm" | "md";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -17,6 +17,7 @@ const VARIANTS: Record<Variant, string> = {
   primary: "bg-accent text-button-text hover:opacity-90",
   secondary: "bg-card-active text-text-primary hover:bg-border-color",
   ghost: "bg-transparent text-text-secondary hover:bg-card-active hover:text-text-primary",
+  danger: "bg-danger text-button-text hover:opacity-90",
 };
 
 const SIZES: Record<Size, string> = {

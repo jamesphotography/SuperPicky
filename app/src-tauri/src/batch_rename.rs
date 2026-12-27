@@ -10,9 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
-#[cfg(feature = "culling")]
-use tauri::Manager;
+use tauri::{AppHandle, Manager, State};
 
 use crate::fileops::collect_bundle;
 use crate::marks::Store;
@@ -519,6 +517,8 @@ pub async fn rename_apply(
 ) -> Result<RenameReport, String> {
     let store = Arc::clone(&store);
     let records = Records::new(&app, config);
+    // 改名后再插同一张卡，仍要认得出这些照片 / The same card must still be recognised afterwards.
+    let ledger = Arc::clone(&app.state::<Arc<crate::import_ledger::Ledger>>());
     tauri::async_runtime::spawn_blocking(move || {
         let raw_indices: Vec<u32> = items.iter().map(|it| it.index).collect();
         let snap = store.entries_snapshot(generation, &raw_indices)?;
@@ -625,6 +625,7 @@ pub async fn rename_apply(
             records::check(&all_pairs.iter().map(|(s, _)| s.clone()).collect::<Vec<_>>())?;
             match rename_with_records(&store, &records, &all_pairs) {
                 Ok((done, records_error)) => {
+                    ledger.renamed(&done);
                     report.renamed_files = done.len();
                     report.records_error = records_error;
                     report.undo_pairs = done
@@ -657,12 +658,17 @@ pub async fn rename_undo(
 ) -> Result<Option<String>, String> {
     let store = Arc::clone(&store);
     let records = Records::new(&app, config);
+    // 改名后再插同一张卡，仍要认得出这些照片 / The same card must still be recognised afterwards.
+    let ledger = Arc::clone(&app.state::<Arc<crate::import_ledger::Ledger>>());
     tauri::async_runtime::spawn_blocking(move || {
         let rev: Vec<(PathBuf, PathBuf)> = pairs
             .into_iter()
             .map(|(old_p, new_p)| (PathBuf::from(new_p), PathBuf::from(old_p)))
             .collect();
-        rename_with_records(&store, &records, &rev).map(|(_, error)| error)
+        rename_with_records(&store, &records, &rev).map(|(done, error)| {
+            ledger.renamed(&done);
+            error
+        })
     })
     .await
     .map_err(|e| e.to_string())?

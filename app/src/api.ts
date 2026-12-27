@@ -655,6 +655,9 @@ export interface ScanResult {
   videoMeta: CategorySummary;
   ignoredCount: number;
   ignoredSamples: string[];
+  /** Photos and videos that cannot be imported: unsupported format, or not readable. */
+  unsupportedCount: number;
+  unsupportedSamples: string[];
   files: ScannedFile[];
   days: DaySummary[];
 }
@@ -711,6 +714,10 @@ export interface IngestOptions {
   skipExisting: boolean;
   verifyPhotos: boolean;
   verifyVideos: boolean;
+  /** Copies nothing: compares the files already at the destination with the card. */
+  checkOnly: boolean;
+  /** Import again what was imported before and then deleted in this app. */
+  reimportDiscarded: boolean;
   meta?: MetaUpdate | null;
   /** Keyed by YYYY-MM-DD; applied only to photos without GPS. */
   places?: Record<string, PlaceUpdate>;
@@ -731,9 +738,21 @@ export interface IngestProgress {
 export interface IngestReport {
   imported: number;
   skippedExisting: number;
+  /** Imported before, then deleted by the user in this app; not imported again. */
+  discarded: number;
   verifiedFiles: number;
   /** Copied without read-back (e.g. videos with verify off); keeps verifiedSafeToFormat false. */
   unverifiedFiles: number;
+  /** Skipped as "already there" without comparing contents; keeps verifiedSafeToFormat false. */
+  skippedUnverified: number;
+  /** Photos and videos of switched-off categories, still only on the card; same effect. */
+  excluded: number;
+  /** Files the user unchecked one by one; same effect. */
+  unselected: number;
+  /** Photos and videos that cannot be imported; same effect. */
+  unsupported: number;
+  /** Paired JPEGs left on the card; their RAW was imported, so this is only a note. */
+  excludedPaired: number;
   failed: [string, string][];
   cancelled: boolean;
   verifiedSafeToFormat: boolean;
@@ -760,6 +779,25 @@ export const ingestStart = (sources: string[], options: IngestOptions) =>
   invoke<IngestReport>("ingest_start", { sources, options });
 export const ingestCancel = () => invoke<void>("ingest_cancel");
 export const ingestEject = (path: string) => invoke<void>("ingest_eject", { path });
+
+/** One card about to be emptied, for the confirmation. */
+export interface EraseCard {
+  path: string;
+  name: string;
+  totalBytes: number;
+  files: number;
+  bytes: number;
+}
+
+export interface EraseReport {
+  deleted: number;
+  failed: [string, string][];
+}
+
+/** Rejects with `notCard`, `foreign:<names>`, `destOnCard` or `changed` when a card must not be emptied. */
+export const ingestEraseCheck = (paths: string[]) => invoke<EraseCard[]>("ingest_erase_check", { paths });
+/** Deletes everything on the cards for good; ask the user first. */
+export const ingestErase = (paths: string[]) => invoke<EraseReport>("ingest_erase", { paths });
 export const ingestCloseSessions = () => invoke<void>("ingest_close_sessions");
 
 export interface SuperPickyConfig {
