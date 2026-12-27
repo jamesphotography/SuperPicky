@@ -910,7 +910,12 @@ def _change_bird_species_burst(
     burst_folder_abs = os.path.dirname(current_abs)
     burst_folder_name = os.path.basename(burst_folder_abs)
     if not burst_folder_name.startswith("burst_"):
-        return False
+        # 「留在原处」或关掉连拍子目录时组内照片不在 burst_ 目录里：逐张按单张规则改
+        # Flat layout or burst subfolders off: no burst_ folder, retag frame by frame.
+        return _change_bird_species_burst_frames(
+            dir_path, photo, new_bird_cn, new_bird_en, layout, report_db, failures,
+            changed_files, species_extras,
+        )
 
     rating_folder_abs = os.path.dirname(burst_folder_abs)
     try:
@@ -1009,6 +1014,62 @@ def _change_bird_species_burst(
             _apply_species_to_photo(photo, new_bird_cn, new_bird_en, species_extras)
 
     return True
+
+
+def _change_bird_species_burst_frames(
+    dir_path: str,
+    photo: dict,
+    new_bird_cn: str,
+    new_bird_en: str,
+    layout: str,
+    report_db,
+    failures: Optional[list] = None,
+    changed_files: Optional[list] = None,
+    species_extras: Optional[dict] = None,
+) -> bool:
+    """
+    连拍组不在 burst_xxx 目录里时（「留在原处」或关掉连拍子目录）逐张改鸟名：
+    每张按单张规则改库、搬目录（flat 只改库），组内照片仍一起改。
+
+    参数 / Parameters:
+        dir_path (str): 批次根目录 / Batch root.
+        photo (dict): 被选中的照片（组的 leader，绝对路径）/ The selected frame.
+        new_bird_cn / new_bird_en (str): 新鸟名 / New species names.
+        layout (str): 目录布局 / Folder layout.
+        report_db: ReportDB 或合并库 / ReportDB or merged DB.
+        failures (Optional[list]): 失败记录 / Failure records.
+        changed_files (Optional[list]): 收集改动后的路径 / Collects changed paths.
+        species_extras (Optional[dict]): 鸟种级属性 / Species-level attributes.
+
+    返回 / Returns:
+        bool: 被选中的照片是否改成 / Whether the selected frame was retagged.
+
+    Retag a burst frame by frame when its photos are not in a burst_xxx folder;
+    each frame follows the single-photo rule, the group still changes together.
+    """
+    is_merged = hasattr(report_db, "root_dir")
+    leader = photo.get("filename")
+    leader_ok = None
+    for row in _burst_members(report_db, photo.get("burst_id"), dir_path):
+        filename = row["filename"]
+        key = (row.get("source_dir", ""), filename) if is_merged else filename
+        if filename == leader:
+            member = photo
+        else:
+            cur = row.get("current_path") or row.get("original_path") or ""
+            member = dict(row, current_path=cur if os.path.isabs(cur) else os.path.join(dir_path, cur))
+        ok = _change_bird_species_single(
+            dir_path, member, new_bird_cn, new_bird_en, layout, report_db, key,
+            failures, changed_files, species_extras,
+        )
+        if filename == leader:
+            leader_ok = ok
+    if leader_ok is None:
+        leader_ok = _change_bird_species_single(
+            dir_path, photo, new_bird_cn, new_bird_en, layout, report_db, leader,
+            failures, changed_files, species_extras,
+        )
+    return leader_ok
 
 
 def _update_manifest(dir_path: str, basename: str, new_folder: str) -> None:
