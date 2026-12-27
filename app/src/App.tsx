@@ -28,7 +28,9 @@ import {
   type OpenRequest,
   openDefault,
   openCollection,
+  reviewFinish,
   reviewOpen,
+  reviewRemove,
   openFolder,
   captureTimes,
   fillCaptureTimes,
@@ -92,6 +94,8 @@ import {
   batchName, commonDir, firstUnseen, folderRoots, insideFolder, isIn, markSeen, reviewDirs, reviewIdOfRoot, reviewOpened, reviewRoot, seenKeys,
 } from "./review";
 import { ReviewCard, ReviewProgress } from "./ReviewCard";
+import { ReviewFinishDialog } from "./ReviewFinishDialog";
+import { nextGroups } from "./reviewFinish";
 import { captureReadNow, thumbDiskCacheFor, useThumbDiskCache, within } from "./drives";
 import { ThumbCacheSettings } from "./ThumbCacheSettings";
 import { refreshFolderCache } from "./folderCache";
@@ -406,6 +410,8 @@ export default function App() {
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const [exifDialog, setExifDialog] = useState<{ generation: number; indices: number[] } | null>(null);
   const [renameDialog, setRenameDialog] = useState<{ generation: number; indices: number[] } | null>(null);
+  /** 正在完成复核的批次 / The batch whose review is being finished. */
+  const [finishing, setFinishing] = useState<number | null>(null);
   const [exportDialog, setExportDialog] = useState<{ generation: number; indices: number[] } | null>(null);
   const [applePhotosDialog, setApplePhotosDialog] = useState<{ scope: ApplePhotosScope } | null>(null);
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
@@ -1968,6 +1974,53 @@ export default function App() {
     [folder, sel, t],
   );
 
+  /** 从卡片完成复核时先打开这一批：查看、发送、导出都要用到它 / The batch must be open: viewing, sending and exporting work on it. */
+  const startFinish = async (id: number) => {
+    if (folderRef.current?.review?.id !== id || home) {
+      if (!(await load(reviewRoot(id), true))) return;
+    }
+    const cur = folderRef.current;
+    if (cur?.review?.id !== id || refuseIfLocked(cur.review.dirs)) return;
+    // 先写完刚改的标记：改星可能搬动照片，对话框要按搬完的位置来 / Pending stars may still move photos: let them finish first.
+    await flushMarks();
+    await cullingRef.current.flushWriteback();
+    setSendError(null);
+    setFinishing(id);
+  };
+
+  const runFinish = async (rejected: string[], noBird: string[]) => {
+    if (!folder?.review) throw new Error("reviewGone");
+    const locked = photosLockedMessage(folder.review.dirs);
+    if (locked !== null) throw new Error(locked);
+    fileOpBusy.current = true;
+    beginFileOp("delete");
+    try {
+      // 刚改的旗标和星级先写进文件 / Flags and stars just set must be in the files first.
+      await flushMarks();
+      await cullingRef.current.flushWriteback();
+      const report = await reviewFinish(folder.review.id, getSettings().showHidden, rejected, noBird);
+      finishFileOp();
+      setTreeVersion((v) => v + 1);
+      if (report.recorded.length > 0) await cullingRef.current.onPhotosRemoved(report.recorded);
+      await load(folder.root, true, { refresh: true, keepPos: Math.max(0, selectedPos) });
+      return report;
+    } finally {
+      endFileOp();
+      // A refresh keeps marks paused until the selection is restored.
+      if (!pendingRestore.current) fileOpBusy.current = false;
+    }
+  };
+
+  const viewFromFinish = (what: "unseen" | "noBird") => {
+    if (!folder) return;
+    setFinishing(null);
+    setMetaFilter(EMPTY_META_FILTER);
+    cullingRef.current.reviewCull?.showNoBird(what === "noBird");
+    pendingRestore.current = { gen: folder.generation, pos: 0, toUnseen: what === "unseen" };
+    changeFilter(what === "unseen" ? { ...NO_FILTER, unseen: true } : { ...NO_FILTER, flag: "reject" });
+    setView("grid");
+  };
+
   /** Next non-video entry from `from` in direction `dir` within the view, skipping `skip`. */
   const step = useCallback(
     (from: number, dir: 1 | -1, skip: number) => {
@@ -2048,6 +2101,7 @@ export default function App() {
     exifDialog !== null ||
     renameDialog !== null ||
     exportDialog !== null ||
+    finishing !== null ||
     applePhotosDialog !== null ||
     culling.dialogOpen ||
     batchesOpen;
@@ -2568,6 +2622,7 @@ export default function App() {
   const reviewCard = (
     <ReviewCard
       onOpen={(id) => void load(reviewRoot(id), true)}
+      onFinish={(id) => void startFinish(id)}
       cull={culling.reviewCull}
     />
   );
@@ -2657,7 +2712,7 @@ export default function App() {
           />
         )}
         <div data-tauri-drag-region className="ml-auto flex shrink-0 items-center gap-1.5 group-data-[fit~=3]/bar:gap-0.5">
-          {folder?.review && !home && !statsOpen && <ReviewProgress folder={folder} />}
+          {folder?.review && !home && !statsOpen && <ReviewProgress folder={folder} onFinish={() => void startFinish(folder.review!.id)} />}
           {culling.toolbarStatus}
           {batches.length > 0 && (
             <button
@@ -3554,6 +3609,35 @@ export default function App() {
               );
             }
           }}
+        />
+      )}
+      {finishing !== null && folder?.review?.id === finishing && (
+        <ReviewFinishDialog
+          key={finishing}
+          review={folder.review}
+          showHidden={settings.showHidden}
+          cull={culling.reviewCull}
+          next={
+            marksReadyGen === folder.generation
+              ? nextGroups(folder, (i) => getMark(i).flag, (i) => sp?.records[i]?.picked ?? false, collections.quick)
+              : null
+          }
+          editors={settings.editors ?? []}
+          sendError={sendError}
+          sending={
+            sendProgress && t("send.copying", { done: formatBytes(sendProgress.done), total: formatBytes(sendProgress.total) })
+          }
+          onCancelSend={() => void sendCancel()}
+          onRun={runFinish}
+          onView={viewFromFinish}
+          onSend={(editor, indices) => void handleSend(editor, indices)}
+          onExport={(indices) => setExportDialog({ generation: folder.generation, indices })}
+          covered={exportDialog !== null}
+          onDone={() => {
+            setFinishing(null);
+            void reviewRemove(finishing).then(goHome).catch((e) => setError(errorText(e)));
+          }}
+          onClose={() => setFinishing(null)}
         />
       )}
       {exportDialog && folder && exportDialog.generation === folder.generation && (

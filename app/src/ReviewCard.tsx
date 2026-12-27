@@ -18,15 +18,22 @@ export interface ReviewCull {
   /** 正在选这些文件夹里的某一个 / One of these folders is being culled. */
   isBusy(dirs: readonly string[]): boolean;
   run(dirs: string[]): void;
+  /** 「完成复核」里用的文案 / Texts for "Finish review". */
+  noBirdLabel: string;
+  rescued(count: number): string;
+  enginePicks(count: number): string;
+  /** 筛选条件里只留「没有鸟」，或全部清掉 / Sets the culling filter to "no bird" only, or clears it. */
+  showNoBird(only: boolean): void;
 }
 
 interface CardProps {
   onOpen: (id: number) => void;
+  onFinish: (id: number) => void;
   /** 没有选鸟功能时不传 / Left out without culling. */
   cull?: ReviewCull;
 }
 
-export function ReviewCard({ onOpen, cull }: CardProps) {
+export function ReviewCard({ onOpen, onFinish, cull }: CardProps) {
   const { t } = useTranslation();
   const batches = useReviews();
   const { showHidden } = useSettings();
@@ -54,6 +61,7 @@ export function ReviewCard({ onOpen, cull }: CardProps) {
             batch={b}
             cull={cull}
             onOpen={() => onOpen(b.id)}
+            onFinish={() => onFinish(b.id)}
             onRemoved={() => void refreshReviews(showHidden)}
           />
         ))}
@@ -66,10 +74,11 @@ interface RowProps {
   batch: ReviewBatch;
   cull?: ReviewCull;
   onOpen: () => void;
+  onFinish: () => void;
   onRemoved: () => void;
 }
 
-function BatchRow({ batch: b, cull, onOpen, onRemoved }: RowProps) {
+function BatchRow({ batch: b, cull, onOpen, onFinish, onRemoved }: RowProps) {
   const { t } = useTranslation();
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -133,6 +142,7 @@ function BatchRow({ batch: b, cull, onOpen, onRemoved }: RowProps) {
             <Button size="sm" variant={toCull ? undefined : "primary"} onClick={onOpen}>
               {t(b.seen === 0 ? "review.start" : b.seen >= b.total ? "review.open" : "review.continue")}
             </Button>
+            <Button size="sm" onClick={onFinish}>{t("review.finish.action")}</Button>
           </>
         )
       )}
@@ -141,15 +151,20 @@ function BatchRow({ batch: b, cull, onOpen, onRemoved }: RowProps) {
   );
 }
 
-export function ReviewProgress({ folder }: { folder: Opened }) {
+export function ReviewProgress({ folder, onFinish }: { folder: Opened; onFinish: () => void }) {
   const { t } = useTranslation();
   const version = useSeenVersion();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- version invalidates countSeen
   const n = useMemo(() => countSeen(folder), [folder, version]);
+  // 收尾之后还能回到这些照片，但不能再收尾一次 / A finished batch can still be on screen, but not be finished again.
+  const listed = useReviews().some((b) => b.id === folder.review?.id);
   return (
-    <span className="tabular flex h-8 items-center gap-1.5 px-2 text-xs whitespace-nowrap text-text-secondary" title={t("review.progressHint")}>
-      <Eye size={ICON.sm} />
-      {t("review.progress", { seen: n.seen, total: n.total })}
-    </span>
+    <>
+      <span className="tabular flex h-8 items-center gap-1.5 px-2 text-xs whitespace-nowrap text-text-secondary" title={t("review.progressHint")}>
+        <Eye size={ICON.sm} />
+        {t("review.progress", { seen: n.seen, total: n.total })}
+      </span>
+      {listed && <Button size="sm" onClick={onFinish}>{t("review.finish.action")}</Button>}
+    </>
   );
 }

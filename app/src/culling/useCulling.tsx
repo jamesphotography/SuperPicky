@@ -39,6 +39,7 @@ import {
   type SuperPickyFolder,
   type SuperPickyRunOptions,
   type SuperPickyWorkerStatus,
+  reviewAddCulled,
 } from "../api";
 import { startAutoCull, type AutoCullItem } from "../autoCull";
 import { superpickyBurstStacks } from "../burstStack";
@@ -709,6 +710,23 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     [],
   );
 
+  /** 选完的文件夹进「待复核」；图库的上级不加，并说明原因 / Culled folders go on the review list; a folder of the whole library does not, and the user is told. */
+  const listForReview = useCallback(
+    async (dirs: string[]) => {
+      if (dirs.length === 0) return;
+      try {
+        const leftOut = await reviewAddCulled(dirs);
+        if (leftOut.length > 0) {
+          const name = leftOut[0].split(/[\\/]/).filter(Boolean).pop() ?? leftOut[0];
+          host.current.notify(t("review.leftOut", { name }));
+        }
+      } catch (e) {
+        console.warn("review:", e);
+      }
+    },
+    [t],
+  );
+
   const handleStartSuperPicky = useCallback(
     async (dir: string, options: SuperPickyRunOptions) => {
       await flushMarks();
@@ -752,7 +770,10 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
             : prev,
         );
         refreshAfterRun(dir, options.organize);
-        if (outcome.status === "ok") void announceCompletion();
+        if (outcome.status === "ok") {
+          void listForReview([dir]);
+          void announceCompletion();
+        }
       } catch (e) {
         setSpRun((prev) =>
           prev
@@ -766,7 +787,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
         );
       }
     },
-    [refreshAfterRun, t],
+    [refreshAfterRun, listForReview, t],
   );
 
   /**
@@ -854,9 +875,10 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
             }
           : prev,
       );
+      void listForReview(result.filter((it) => it.result === "done").map((it) => it.dir));
       if (queueDeservesSound(result, spQueueCancelRef.current)) void announceCompletion();
     },
-    [refreshAfterRun],
+    [refreshAfterRun, listForReview],
   );
 
   const cullImported = useCallback(
@@ -1085,6 +1107,13 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
         void cullImported(dirs, false).then((r) => {
           if (r.kind === "nothing") host.current.notify(t("autoCull.nothing"));
         }),
+      noBirdLabel: t("review.noBird"),
+      rescued: (count) => t("review.rescued", { count }),
+      enginePicks: (count) => t("review.enginePicks", { count }),
+      showNoBird: (only) => {
+        setSpFilter(only ? { ...NO_SP_FILTER, bird: "nobird" } : NO_SP_FILTER);
+        setAeFilter(NO_AE_FILTER);
+      },
     },
     dialogOpen: keysBlocked || (aeDialogDir !== null && !aeRun?.minimized),
     keysBlocked,

@@ -978,7 +978,13 @@
     }
   },
   "review": {
+    "leftOut": "“{{name}}” contains other culled folders, so it was not added to the review list. Cull the folder you want to review directly.",
     "cull": "Cull",
-    "busy": "Culling…"
+    "busy": "Culling…",
+    "noBird": "No bird found by culling",
+    "rescued_one": "{{count}} photo had no bird according to culling, but you rated it or named its species: it stays.",
+    "rescued_other": "{{count}} photos had no bird according to culling, but you rated them or named their species: they stay.",
+    "enginePicks_one": "({{count}} chosen by culling)",
+    "enginePicks_other": "({{count}} chosen by culling)"
   }
 }

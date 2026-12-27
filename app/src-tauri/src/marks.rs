@@ -525,11 +525,15 @@ fn to_mark(m: &Marks) -> Mark {
     }
 }
 
+/// 照片在磁盘上的标记，不经界面缓存 / A photo's marks as they are on disk, not as the app remembers them.
+pub fn mark_on_disk(path: &Path) -> Option<Mark> {
+    read_marks(path, crate::scanner::existing_sidecar(path).as_deref()).map(|m| to_mark(&m))
+}
+
 /// The flag a photo carries on disk, as SuperPicky takes it: 1 pick, -1 reject, 0 none.
 #[cfg(feature = "culling")]
 pub fn flag_on_disk(path: &Path) -> i8 {
-    let mark = read_marks(path, crate::scanner::existing_sidecar(path).as_deref()).map(|m| to_mark(&m));
-    match mark.and_then(|m| m.flag).as_deref() {
+    match mark_on_disk(path).and_then(|m| m.flag).as_deref() {
         Some("pick") => 1,
         Some("reject") => -1,
         _ => 0,

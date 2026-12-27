@@ -414,7 +414,7 @@ fn os_trash_paths(paths: &[PathBuf]) -> Result<(), String> {
     ctx.delete_all(paths).map_err(|e| e.to_string())
 }
 
-fn trash_bundles_with<F>(bundles: &[Bundle], on_progress: ProgressFn, mut trash_fn: F) -> TrashReport
+pub(crate) fn trash_bundles_with<F>(bundles: &[Bundle], on_progress: ProgressFn, mut trash_fn: F) -> TrashReport
 where
     F: FnMut(&[PathBuf]) -> Result<(), String>,
 {

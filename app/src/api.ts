@@ -126,7 +126,37 @@ export const reviewOpen = (id: number, showHidden: boolean, diskCache: boolean) 
   invoke<Opened>("review_open", { id, showHidden, diskCache });
 export const reviewBatches = (showHidden: boolean) => invoke<ReviewBatch[]>("review_batches", { showHidden });
 export const reviewSeen = (paths: string[]) => invoke<void>("review_seen", { paths });
+/** 刚选过片的文件夹加入「待复核」，返回没加的 / Lists folders just culled for review; returns those left out. */
+export const reviewAddCulled = (dirs: string[]) => invoke<string[]>("review_add_culled", { dirs });
 export const reviewRemove = (id: number) => invoke<void>("review_remove", { id });
+
+/** 可以清理的一组照片 / Photos that may be cleaned up together. */
+export interface ReviewGroup {
+  paths: string[];
+  /** 连同配对的文件 / Paired files included. */
+  bytes: number;
+}
+export interface ReviewFinishCheck {
+  total: number;
+  unseen: number;
+  rejected: ReviewGroup;
+  noBird: ReviewGroup;
+  /** 引擎判定没有鸟，但用户打过星级或补过鸟种，一律留下 / Rated or named by the user after all: always kept. */
+  rescued: number;
+  /** 选片记录读不出来、整个不清理的文件夹 / Folders left alone because their records cannot be read. */
+  unreadable: { dir: string; photos: number }[];
+}
+export interface ReviewFinishReport {
+  trashed: number;
+  /** 已移走、要清掉选片记录的照片 / Photos gone whose culling records should be dropped. */
+  recorded: string[];
+  failed: PartialTrashFailure[];
+  changed: number;
+}
+export const reviewFinishCheck = (id: number, showHidden: boolean) =>
+  invoke<ReviewFinishCheck>("review_finish_check", { id, showHidden });
+export const reviewFinish = (id: number, showHidden: boolean, rejected: string[], noBird: string[]) =>
+  invoke<ReviewFinishReport>("review_finish", { id, showHidden, rejected, noBird });
 /** 收藏里不见了的照片被选片搬到了哪里 (旧, 新) / Where culling moved photos that are gone, `(old, new)`. */
 export const relocateMoved = (paths: string[]) => invoke<[string, string][]>("relocate_moved", { paths });
 

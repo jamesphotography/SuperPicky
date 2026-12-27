@@ -17,10 +17,12 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 }
 
 /** Escape closes the topmost sub-dialog (capture phase, so the parent dialog never sees it). */
-export function useEscape(onClose: () => void) {
+/** `active` 为 false 时不接管 Esc / Leaves Escape alone while `active` is false. */
+export function useEscape(onClose: () => void, active = true) {
   const ref = useRef(onClose);
   ref.current = onClose;
   useEffect(() => {
+    if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
@@ -30,7 +32,7 @@ export function useEscape(onClose: () => void) {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
+  }, [active]);
 }
 
 /**

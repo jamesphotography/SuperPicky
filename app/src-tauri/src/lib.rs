@@ -69,6 +69,7 @@ mod update_check;
 mod video;
 mod watch;
 mod review;
+mod review_finish;
 mod second_screen;
 mod window_state;
 #[cfg(target_os = "macos")]
@@ -295,10 +296,66 @@ async fn review_seen(paths: Vec<String>, ledger: State<'_, Arc<import_ledger::Le
     .map_err(|e| e.to_string())
 }
 
+/// 刚选过片的文件夹加入「待复核」；返回没加的（里面还有别的选过片的文件夹）。
+/// Puts folders just culled on the review list; returns those left out, which hold other culled folders.
+#[cfg(feature = "culling")]
+#[tauri::command]
+async fn review_add_culled(
+    app: AppHandle,
+    dirs: Vec<PathBuf>,
+    ledger: State<'_, Arc<import_ledger::Ledger>>,
+) -> Result<Vec<PathBuf>, String> {
+    let ledger = Arc::clone(&ledger);
+    let left_out = tauri::async_runtime::spawn_blocking(move || ledger.add_culled(&dirs)).await.map_err(|e| e.to_string())?;
+    let _ = app.emit("review-changed", ());
+    Ok(left_out)
+}
+
 /// 从「待复核」移除一批，照片不动 / Takes a batch off the review list; its photos stay.
 #[tauri::command]
 fn review_remove(id: i64, ledger: State<'_, Arc<import_ledger::Ledger>>) {
     ledger.close_review(id);
+}
+
+fn review_folders(ledger: &import_ledger::Ledger, id: i64) -> Result<Vec<PathBuf>, String> {
+    Ok(ledger.reviews().into_iter().find(|r| r.id == id).ok_or("reviewGone")?.dirs)
+}
+
+/// 完成复核前：哪些照片可以清理 / Before finishing a review: which photos may be cleaned up.
+#[tauri::command]
+async fn review_finish_check(
+    id: i64,
+    show_hidden: bool,
+    ledger: State<'_, Arc<import_ledger::Ledger>>,
+) -> Result<review_finish::FinishCheck, String> {
+    let ledger = Arc::clone(&ledger);
+    tauri::async_runtime::spawn_blocking(move || {
+        review_finish::check(&ledger, &review_folders(&ledger, id)?, show_hidden).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 把用户同意清理的照片移入废纸篓 / Moves the photos the user agreed to into the trash.
+#[tauri::command]
+async fn review_finish(
+    id: i64,
+    show_hidden: bool,
+    rejected: Vec<String>,
+    no_bird: Vec<String>,
+    ledger: State<'_, Arc<import_ledger::Ledger>>,
+    app: AppHandle,
+) -> Result<review_finish::FinishReport, String> {
+    let ledger = Arc::clone(&ledger);
+    tauri::async_runtime::spawn_blocking(move || {
+        let chosen = review_finish::Chosen { rejected, no_bird };
+        review_finish::finish(&ledger, &review_folders(&ledger, id)?, show_hidden, &chosen, |bundles| {
+            fileops::trash_bundles(bundles, &mut emit_file_op_progress(app))
+        })
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Ratings, flags and labels from each entry's XMP (sidecar or embedded).
@@ -2475,6 +2532,10 @@ pub fn run() {
             review_batches,
             review_seen,
             review_remove,
+            #[cfg(feature = "culling")]
+            review_add_culled,
+            review_finish_check,
+            review_finish,
             set_visible,
             thumb_stats,
             set_thumb_disk_cache,

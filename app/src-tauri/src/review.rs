@@ -6,7 +6,7 @@
 //! listed afresh when opened, as ratings and species changes move photos around. Which photos
 //! were seen is kept by day folder and file name, so it survives those moves.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, params};
@@ -49,18 +49,51 @@ fn seen_name(name: &str) -> String {
 /// `path` 所在的批次文件夹（最贴近的一层）和文件名 / The nearest batch folder above `path`, and its name.
 fn place(db: &Connection, path: &Path) -> rusqlite::Result<Option<(String, String)>> {
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return Ok(None) };
+    Ok(owner(db, parent)?.map(|key| (key, seen_name(&name.to_string_lossy()))))
+}
+
+/// `dir` 本身或最贴近的上级批次文件夹，收尾了的也算 / `dir` or the nearest batch folder above it,
+/// finished batches included.
+fn owner(db: &Connection, dir: &Path) -> rusqlite::Result<Option<String>> {
     let mut known = db.prepare_cached("SELECT 1 FROM review_dir WHERE key = ?1")?;
-    for dir in normal(parent).ancestors() {
+    for dir in normal(dir).ancestors() {
         let key = text(dir);
         if known.exists([&key])? {
-            return Ok(Some((key, seen_name(&name.to_string_lossy()))));
+            return Ok(Some(key));
         }
     }
     Ok(None)
 }
 
+/// 列着 `dir` 或它上级的未收尾批次 / The open batch that lists `dir` or a folder above it.
+fn open_batch(db: &Connection, dir: &Path) -> rusqlite::Result<Option<i64>> {
+    let mut q = db.prepare_cached(
+        "SELECT max(d.review_id) FROM review_dir d JOIN review r ON r.id = d.review_id
+         WHERE d.key = ?1 AND r.closed = 0",
+    )?;
+    for dir in normal(dir).ancestors() {
+        if let Some(id) = q.query_row([text(dir)], |r| r.get::<_, Option<i64>>(0))? {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
+/// `dir` 里面还有别的选过片的文件夹：多半是图库的上级 / Other culled folders lie in `dir`: most
+/// likely it is a folder of the whole library.
+#[cfg(feature = "culling")]
+fn holds_culled_folders(dir: &Path) -> bool {
+    walkdir::WalkDir::new(dir)
+        .min_depth(1)
+        .into_iter()
+        .filter_entry(|e| e.file_type().is_dir() && !e.file_name().to_string_lossy().starts_with('.'))
+        .flatten()
+        .any(|e| crate::cull_folder::has_results(e.path()))
+}
+
 pub(crate) fn unsee(db: &Connection, day_dir: &Path, name: &str) -> rusqlite::Result<usize> {
-    db.execute("DELETE FROM seen WHERE key = ?1 AND name = ?2", params![text(&normal(day_dir)), seen_name(name)])
+    let Some((key, name)) = place(db, &day_dir.join(name))? else { return Ok(0) };
+    db.execute("DELETE FROM seen WHERE key = ?1 AND name = ?2", params![key, name])
 }
 
 /// 改名的照片仍算看过；先全部取出再写，互换名字也不会串。
@@ -96,16 +129,9 @@ impl Ledger {
             let mut fresh = Vec::new();
             let mut batch: Option<i64> = None;
             for dir in dirs {
-                let key = text(&normal(dir));
-                let open: Option<i64> = tx.query_row(
-                    "SELECT max(d.review_id) FROM review_dir d JOIN review r ON r.id = d.review_id
-                     WHERE d.key = ?1 AND r.closed = 0",
-                    [&key],
-                    |r| r.get(0),
-                )?;
-                match open {
+                match open_batch(&tx, dir)? {
                     Some(id) => batch = batch.max(Some(id)),
-                    None => fresh.push((key, dir)),
+                    None => fresh.push((text(&normal(dir)), dir)),
                 }
             }
             if !fresh.is_empty() {
@@ -125,6 +151,27 @@ impl Ledger {
             }
             tx.commit()
         })());
+    }
+
+    /// 刚选过片的文件夹进入「待复核」，一起选的是一批。里面还有别的选过片的文件夹时不加
+    /// （那是图库的上级，会把整个图库列进来），返回这些没加的。
+    ///
+    /// Folders just culled go on the review list, one batch for those culled together. A folder
+    /// that holds other culled ones is left out, as it would list the whole library; those are
+    /// returned.
+    #[cfg(feature = "culling")]
+    pub fn add_culled(&self, dirs: &[PathBuf]) -> Vec<PathBuf> {
+        let listed = |dir: &Path| {
+            let db = self.db.lock().unwrap();
+            logged("review", open_batch(&db, dir)).flatten().is_some()
+        };
+        let (left_out, add): (Vec<PathBuf>, Vec<PathBuf>) = dirs
+            .iter()
+            .filter(|d| crate::cull_folder::has_results(d) && !listed(d))
+            .cloned()
+            .partition(|d| holds_culled_folders(d));
+        self.add_to_review(&add);
+        left_out
     }
 
     /// 还没收尾的批次，新的在前 / The open batches, newest first.
@@ -176,6 +223,25 @@ impl Ledger {
         )
         .unwrap_or_default()
     }
+
+    /// 每张看过没有，和 [`Ledger::see`] 用同一个文件夹对照 / Whether each was seen, looked up
+    /// under the same folder [`Ledger::see`] keeps it under.
+    fn seen_flags(&self, paths: &[PathBuf]) -> Vec<bool> {
+        let mut names: HashMap<&Path, HashSet<String>> = HashMap::new();
+        paths
+            .iter()
+            .map(|path| {
+                let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return false };
+                names
+                    .entry(parent)
+                    .or_insert_with(|| {
+                        let key = logged("seen", owner(&self.db.lock().unwrap(), parent)).flatten();
+                        key.map(|k| self.seen_in(Path::new(&k))).unwrap_or_default()
+                    })
+                    .contains(&seen_name(&name.to_string_lossy()))
+            })
+            .collect()
+    }
 }
 
 /// 分清「硬盘没接上」和「文件夹没了」/ Tells an unplugged drive from a folder that is gone.
@@ -195,10 +261,6 @@ fn slashes(path: &str) -> String {
     if cfg!(windows) { path.replace('\\', "/") } else { path.to_string() }
 }
 
-fn file_name(rel: &str) -> &str {
-    rel.rsplit('/').next().unwrap_or(rel)
-}
-
 /// 一批里的照片和它们看过没有 / The photos of a batch, and which were seen.
 pub struct BatchListing {
     pub listing: Listing,
@@ -212,14 +274,10 @@ pub struct BatchListing {
 /// Folders that cannot be listed are left out; it is an error only when none can.
 pub fn list_batch(ledger: &Ledger, dirs: &[PathBuf], show_hidden: bool) -> std::io::Result<BatchListing> {
     let mut all = Listing { entries: Vec::new(), paths: Vec::new(), xmp: Vec::new() };
-    let mut seen = Vec::new();
     let mut listed: HashSet<PathBuf> = HashSet::new();
     let mut problem = None;
     let mut any = false;
-    // 里层的先列：它的照片按它自己的已看记录算 / Inner folders first: what was seen is kept by the nearest one.
-    let mut order: Vec<&PathBuf> = dirs.iter().collect();
-    order.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
-    for dir in order {
+    for dir in dirs {
         let part = match scanner::list(dir, true, show_hidden) {
             Ok(part) => part,
             Err(e) => {
@@ -228,14 +286,12 @@ pub fn list_batch(ledger: &Ledger, dirs: &[PathBuf], show_hidden: bool) -> std::
             }
         };
         any = true;
-        let names = ledger.seen_in(dir);
         let base = slashes(&text(dir));
         let base = base.trim_end_matches('/');
         for ((mut entry, path), xmp) in part.entries.into_iter().zip(part.paths).zip(part.xmp) {
             if !listed.insert(path.clone()) {
                 continue;
             }
-            seen.push(names.contains(&seen_name(file_name(&entry.rel))));
             entry.rel = format!("{base}/{}", entry.rel);
             all.entries.push(entry);
             all.paths.push(path);
@@ -244,7 +300,10 @@ pub fn list_batch(ledger: &Ledger, dirs: &[PathBuf], show_hidden: bool) -> std::
     }
     match problem {
         Some(e) if !any => Err(e),
-        _ => Ok(sorted(all, seen)),
+        _ => {
+            let seen = ledger.seen_flags(&all.paths);
+            Ok(sorted(all, seen))
+        }
     }
 }
 
@@ -303,6 +362,10 @@ mod tests {
     use super::*;
     use crate::import_ledger::Entry;
     use crate::testutil::TempDir;
+
+    fn file_name(rel: &str) -> &str {
+        rel.rsplit('/').next().unwrap_or(rel)
+    }
 
     struct Setup {
         dir: TempDir,
@@ -399,6 +462,58 @@ mod tests {
             stored: "A.NEF".into(),
         });
         assert_eq!(s.list(&[day]), [("A.NEF".into(), false)]);
+    }
+
+    #[cfg(feature = "culling")]
+    fn culled(dir: &Path) {
+        std::fs::create_dir_all(dir.join(".superpicky")).unwrap();
+        std::fs::write(dir.join(".superpicky").join("report.db"), b"").unwrap();
+    }
+
+    #[cfg(feature = "culling")]
+    #[test]
+    fn culled_folders_form_a_batch_once() {
+        let s = Setup::new("review-culled");
+        let (a, b, empty) = (s.day("a"), s.day("b"), s.day("not culled"));
+        culled(&a);
+        culled(&b);
+        assert!(s.ledger.add_culled(&[a.clone(), b.clone(), empty]).is_empty());
+        assert_eq!(s.ledger.reviews().into_iter().map(|r| r.dirs).collect::<Vec<_>>(), [vec![a.clone(), b]]);
+        // Culled again, or a folder inside one that is listed already.
+        let inner = s.day("a").join("Robin");
+        culled(&inner);
+        assert!(s.ledger.add_culled(&[inner]).is_empty());
+        assert_eq!(s.ledger.reviews().len(), 1);
+        assert_eq!(s.ledger.reviews()[0].dirs.len(), 2);
+        s.ledger.close_review(s.ledger.reviews()[0].id);
+        std::fs::remove_dir_all(a.join("Robin")).unwrap();
+        s.ledger.add_culled(std::slice::from_ref(&a));
+        assert_eq!(s.ledger.reviews()[0].dirs, [a], "finished, then culled again");
+    }
+
+    #[cfg(feature = "culling")]
+    #[test]
+    fn a_folder_above_other_culled_ones_is_left_out() {
+        let s = Setup::new("review-library");
+        let day = s.day("2026").join("2026-12-27");
+        culled(&day);
+        let library = s.day("2026");
+        culled(&library);
+        assert_eq!(s.ledger.add_culled(std::slice::from_ref(&library)), [library]);
+        assert!(s.ledger.reviews().is_empty());
+    }
+
+    #[test]
+    fn photos_of_an_earlier_batch_further_in_can_be_seen() {
+        let s = Setup::new("review-inner");
+        let day = s.day("trip").join("2026-12-27");
+        let a = s.photo(&day, "A.NEF");
+        s.ledger.add_to_review(std::slice::from_ref(&day));
+        s.ledger.close_review(s.ledger.reviews()[0].id);
+        let trip = s.day("trip");
+        s.ledger.add_to_review(std::slice::from_ref(&trip));
+        s.ledger.see(&[a]);
+        assert_eq!(s.list(&[trip]), [("A.NEF".into(), true)]);
     }
 
     #[test]

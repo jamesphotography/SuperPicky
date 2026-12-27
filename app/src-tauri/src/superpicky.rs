@@ -334,10 +334,92 @@ pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<SuperPickyFolder>
     Some(SuperPickyFolder { db_path: db_label, matched, records, unreadable })
 }
 
+/// 清理照片前用的选片结论，读得比界面严格 / The verdict on a photo, read more strictly than for display.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Judgement {
+    /// 没有选片记录 / No culling record.
+    None,
+    /// 这个选片文件夹的记录读不出来或正在写入 / The records of this culled folder cannot be read, or are being written.
+    Unreadable(PathBuf),
+    Bird { rating: i64 },
+    NoBird { rating: i64 },
+}
+
+fn strict_table(db: &Path) -> Option<HashMap<String, Judgement>> {
+    // Never the immutable fallback: it leaves out what is still in the WAL.
+    let snap = crate::stats::scan::open_snapshot(db, std::time::SystemTime::now()).ok()?;
+    let mut stmt = snap.conn.prepare("SELECT filename, has_bird, rating FROM photos").ok()?;
+    let rows = stmt.query_map([], |r| {
+        let rating = r.get::<_, Option<i64>>(2)?.unwrap_or(0);
+        let bird = r.get::<_, Option<i64>>(1)?.unwrap_or(0) != 0;
+        let judged = if bird { Judgement::Bird { rating } } else { Judgement::NoBird { rating } };
+        Ok((stem_key(&r.get::<_, String>(0)?), judged))
+    });
+    rows.ok()?.collect::<Result<_, _>>().ok()
+}
+
+/// 每张照片的选片结论。只要有一行读不出，整个文件夹都算读不出：漏掉的记录会让引擎排除的
+/// 照片看起来像是用户排除的。
+///
+/// The verdict on each photo. One bad row makes the whole folder unreadable: with a record missing,
+/// a photo rejected by the engine would look like one the user rejected.
+pub fn judgements(paths: &[PathBuf]) -> Vec<Judgement> {
+    let mut dbs: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
+    let mut tables: HashMap<PathBuf, Option<HashMap<String, Judgement>>> = HashMap::new();
+    paths
+        .iter()
+        .map(|path| {
+            let Some(dir) = path.parent() else { return Judgement::None };
+            let Some(db) = dbs.entry(dir.to_path_buf()).or_insert_with(|| find_db(dir)).clone() else {
+                return Judgement::None;
+            };
+            let Some(table) = tables.entry(db.clone()).or_insert_with(|| strict_table(&db)) else {
+                let root = db.parent().and_then(Path::parent).unwrap_or(dir);
+                return Judgement::Unreadable(root.to_path_buf());
+            };
+            if crate::scanner::is_finished_path(path) {
+                return Judgement::None;
+            }
+            table.get(&stem_key(&path.to_string_lossy())).cloned().unwrap_or(Judgement::None)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn judgements_are_strict() {
+        let dir = crate::testutil::TempDir::new("sp-judge");
+        let culled = |name: &str, sql: &str| {
+            let day = dir.path().join(name);
+            fs::create_dir_all(day.join(".superpicky")).unwrap();
+            let conn = Connection::open(day.join(".superpicky").join("report.db")).unwrap();
+            conn.execute_batch(sql).unwrap();
+            day
+        };
+        let table = "CREATE TABLE photos (filename TEXT, has_bird INTEGER, rating INTEGER);";
+        let good = culled("good", &format!("{table} INSERT INTO photos VALUES ('A',1,2),('B',0,-1),('C',NULL,NULL);"));
+        let sub = good.join("Robin");
+        let paths = [sub.join("A.NEF"), good.join("b.nef"), good.join("C.NEF"), good.join("D.NEF"), good.join("A.tif")];
+        use Judgement::*;
+        assert_eq!(judgements(&paths), [Bird { rating: 2 }, NoBird { rating: -1 }, NoBird { rating: 0 }, None, None]);
+        assert_eq!(judgements(&[dir.path().join("A.NEF")]), [None]);
+
+        // One row that cannot be read, a missing column, a file that is no database.
+        let odd = culled("odd", &format!("{table} INSERT INTO photos VALUES ('A',1,2),('B','yes',0);"));
+        let old = culled("old", "CREATE TABLE photos (filename TEXT, rating INTEGER);");
+        let junk = culled("junk", table);
+        fs::write(junk.join(".superpicky").join("report.db"), b"not a database").unwrap();
+        // Still being written: some records are in the WAL only.
+        let live = culled("live", table);
+        fs::write(live.join(".superpicky").join("report.db-wal"), b"fresh").unwrap();
+        for bad in [odd, old, junk, live] {
+            assert_eq!(judgements(&[bad.join("A.NEF")]), [Unreadable(bad)]);
+        }
+    }
 
     /// A report.db that exists but cannot be read is reported, not silently treated as "no data".
     #[test]

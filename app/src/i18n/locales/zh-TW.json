@@ -1141,6 +1141,32 @@
     "progress": "已看 {{seen}} / {{total}}",
     "progressHint": "單張或對比時停留半秒，或打過星級、旗標、色標，就算看過",
     "unseen": "未看",
-    "unseenOnly": "只看還沒看過的"
+    "unseenOnly": "只看還沒看過的",
+    "finish": {
+      "action": "完成複核…",
+      "title": "完成複核",
+      "unseen_other": "還有 {{count}} 張沒看",
+      "goSee": "去看",
+      "toTrash": "移到垃圾桶",
+      "rejected": "你排除的",
+      "view": "檢視",
+      "unreadable_other": "「{{dir}}」的選片記錄讀不出來或正在寫入，其中 {{count}} 張排除的照片不清理。",
+      "stay_other": "其餘 {{count}} 張留在原位",
+      "cancel": "取消",
+      "trash_other": "移到垃圾桶 {{count}} 張",
+      "running": "正在移到垃圾桶…",
+      "skip": "不清理，繼續",
+      "skipDone": "不清理，直接完成",
+      "trashed_other": "已將 {{count}} 張移到垃圾桶，清空垃圾桶後才會釋放空間",
+      "changed_other": "{{count}} 張的標記剛剛變了，沒有移動",
+      "failed_other": "{{count}} 張無法移到垃圾桶，仍在原處",
+      "reading": "正在讀取…",
+      "kept_other": "留用 {{count}} 張",
+      "quick_other": "快速收藏 {{count}} 張",
+      "send": "傳送到編輯器",
+      "export": "快速匯出",
+      "doneHint": "點「完成」後，這一批不再列出，留下的照片和資料夾不變。",
+      "done": "完成"
+    }
   }
 }

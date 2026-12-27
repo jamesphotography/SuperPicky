@@ -1141,6 +1141,32 @@
     "progress": "已看 {{seen}} / {{total}}",
     "progressHint": "单张或对比时停留半秒，或打过星级、旗标、色标，就算看过",
     "unseen": "未看",
-    "unseenOnly": "只看还没看过的"
+    "unseenOnly": "只看还没看过的",
+    "finish": {
+      "action": "完成复核…",
+      "title": "完成复核",
+      "unseen_other": "还有 {{count}} 张没看",
+      "goSee": "去看",
+      "toTrash": "移入废纸篓",
+      "rejected": "你排除的",
+      "view": "查看",
+      "unreadable_other": "「{{dir}}」的选片记录读不出来或正在写入，其中 {{count}} 张排除的照片不清理。",
+      "stay_other": "其余 {{count}} 张留在原位",
+      "cancel": "取消",
+      "trash_other": "移入废纸篓 {{count}} 张",
+      "running": "正在移入废纸篓…",
+      "skip": "不清理，继续",
+      "skipDone": "不清理，直接完成",
+      "trashed_other": "已移入废纸篓 {{count}} 张，释放空间需清倒废纸篓",
+      "changed_other": "{{count}} 张的标记刚刚变了，没有移动",
+      "failed_other": "{{count}} 张没能移入废纸篓，仍在原处",
+      "reading": "正在读取…",
+      "kept_other": "留用 {{count}} 张",
+      "quick_other": "快速收藏 {{count}} 张",
+      "send": "发送到编辑器",
+      "export": "快速导出",
+      "doneHint": "点「完成」后，这一批不再列在「待复核」里，留下的照片和文件夹不变。",
+      "done": "完成"
+    }
   }
 }
