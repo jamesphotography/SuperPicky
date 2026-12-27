@@ -415,7 +415,7 @@ key = hash(绝对路径 + 文件大小 + 修改时间)
 
 ### 11.3 发布渠道
 
-- **暂不上 Mac App Store**（Python sidecar 在沙盒中签名、授权、审核都很麻烦）。
+- **暂不上 Mac App Store**：2026-12-25 实测引擎能在沙盒里选片，主要障碍是 AGPL、YOLO 和 BirdTrace 的授权，见 [调研结论](../../docs/specs/2026-12-25-mac-app-store-feasibility.md)。
 - macOS：Developer ID 签名 + 苹果公证（Tauri 打包时自动完成）。
 - Windows：代码签名（避免 SmartScreen 拦截），早期可暂不签。
 - Linux：AppImage / deb。
