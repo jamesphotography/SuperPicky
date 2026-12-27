@@ -60,6 +60,7 @@ import {
   type RenameReport,
 } from "./api";
 import { autoScroll, FrameSummary } from "./perf";
+import { PhotoWait } from "./photoWait";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
 import { exitFocus, inFocus, initialLayout, isNarrow, savedSides, setNarrow, showSides, toggleFocus, togglePane, toggleSides } from "./panelLayout";
 import { cycleInfoOverlay, getSettings, overrideSettingsForSession, uiScale, updateSettings, useSettings, useUiScale, type Theme, type UiSize } from "./settings";
@@ -350,14 +351,10 @@ export default function App() {
   /** Bench: resolves when the loupe shows a given entry. */
   const shownWaiter = useRef<{ idx: number; resolve: () => void } | null>(null);
   /** Opening a photo: resolves when that photo is on screen. */
-  const photoWaiter = useRef<{ generation: number; idx: number; resolve: () => void } | null>(null);
+  const photoWait = useRef(new PhotoWait()).current;
   const onLoupeShown = useCallback((idx: number, generation: number) => {
     if (slideshowRef.current) setSlideShown(idx);
-    const p = photoWaiter.current;
-    if (p && p.idx === idx && p.generation === generation) {
-      photoWaiter.current = null;
-      p.resolve();
-    }
+    photoWait.shown(generation, idx);
     const w = shownWaiter.current;
     if (w && w.idx === idx) {
       shownWaiter.current = null;
@@ -584,7 +581,10 @@ export default function App() {
             setSelected(kept ?? (opened.entries.length > 0 ? 0 : null));
           }
           if (photos?.shown && kept !== null) {
-            setSamePhoto({ from: { generation: photos.shown.generation, idx: 0 }, to: { generation: opened.generation, idx: kept } });
+            const from = { generation: photos.shown.generation, idx: 0 };
+            const to = { generation: opened.generation, idx: kept };
+            setSamePhoto({ from, to });
+            photoWait.follow(from, to);
           }
           // A photo opens its folder without subfolders; how the folder itself opens stays as it was.
           if (!opened.review) addRecent(opened.root, photos ? (recentRecursive(opened.root) ?? resolveRecursiveFor(opened.root)) : rec, opened.kind);
@@ -871,20 +871,6 @@ export default function App() {
     setView((v) => viewAfterOpen(v, { sameFolder: false, refresh: false, photo: true }));
   };
 
-  /** Resolves once the photo is on screen; gives up after a while (a damaged file never shows). */
-  const photoShown = (generation: number, idx: number) =>
-    new Promise<boolean>((resolve) => {
-      const id = window.setTimeout(() => resolve(false), 2000);
-      photoWaiter.current = {
-        generation,
-        idx,
-        resolve: () => {
-          window.clearTimeout(id);
-          resolve(true);
-        },
-      };
-    });
-
   /**
    * 双击的照片：先单独显示第一张，再在后台列出它所在的文件夹并接上。
    * Double-clicked photos: shows the first one by itself, then lists its folder in the
@@ -895,10 +881,8 @@ export default function App() {
     const batch: FilesAdded = { path: req.path, files: [...req.files] };
     openBatch.current = batch;
     pendingSelectPath.current = null;
-    const reportShown = async (generation: number, idx: number, how: string) => {
-      const ok = await photoShown(generation, idx);
-      void report(ok ? `photo shown (${how}): ${(performance.now() - start).toFixed(0)} ms` : `photo not shown after 2 s (${how})`);
-    };
+    const reportShown = (generation: number, idx: number, how: string) =>
+      photoWait.report(generation, idx, how, (text) => void report(text), start);
 
     // Its folder is already open and shows it: just go there.
     const picked =
