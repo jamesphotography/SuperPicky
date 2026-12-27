@@ -68,6 +68,7 @@ mod uncached;
 mod update_check;
 mod video;
 mod watch;
+mod review;
 mod second_screen;
 mod window_state;
 #[cfg(target_os = "macos")]
@@ -96,6 +97,17 @@ struct Opened {
     kind: Option<folders::Kind>,
     entries: Vec<scanner::Entry>,
     list_ms: f64,
+    /// 打开的是一批待复核的照片 / Set when this is a batch to review.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    review: Option<ReviewView>,
+}
+
+#[derive(Serialize)]
+struct ReviewView {
+    id: i64,
+    dirs: Vec<String>,
+    /// 与 `entries` 对应 / One per entry.
+    seen: Vec<bool>,
 }
 
 /// Lists a folder and returns immediately; thumbnails come later via `thumb://`.
@@ -132,7 +144,7 @@ async fn open_folder(
             let _ = app.emit_to("main", "folder-changed", change);
         });
     });
-    Ok(Opened { generation, root: path, kind, entries: listing.entries, list_ms: t.elapsed().as_secs_f64() * 1000.0 })
+    Ok(Opened { generation, root: path, kind, entries: listing.entries, list_ms: t.elapsed().as_secs_f64() * 1000.0, review: None })
 }
 
 /// 双击的照片先单独打开、立刻显示；文件夹随后由 `open_folder` 列出，监控也由它启动。
@@ -167,6 +179,7 @@ async fn open_photo(
         root: root.to_string_lossy().into_owned(),
         entries: listing.entries,
         list_ms: t.elapsed().as_secs_f64() * 1000.0,
+        review: None,
     })
 }
 
@@ -204,9 +217,88 @@ async fn open_collection(
             kind: None,
             entries: listing.entries,
             list_ms: t.elapsed().as_secs_f64() * 1000.0,
+            review: None,
         },
         missing,
     })
+}
+
+/// 以一个列表打开一批待复核的照片，跨日期文件夹；条目的 `rel` 是完整路径，和收藏夹一样。
+/// 不监控这些文件夹的变化。
+///
+/// Opens a batch to review as one listing across its day folders; every `rel` is a full path, as in
+/// a collection. The folders are not watched for changes.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn review_open(
+    id: i64,
+    show_hidden: bool,
+    disk_cache: bool,
+    ledger: State<'_, Arc<import_ledger::Ledger>>,
+    thumbs: State<'_, Arc<Thumbs>>,
+    store: State<'_, Arc<marks::Store>>,
+    watch: State<'_, Arc<watch::FolderWatch>>,
+    turns: State<'_, launch_open::OpenTurns>,
+) -> Result<Opened, String> {
+    let t = Instant::now();
+    let turn = turns.start();
+    let ledger = Arc::clone(&ledger);
+    let (batch, dirs) = tauri::async_runtime::spawn_blocking(move || {
+        let review = ledger.reviews().into_iter().find(|r| r.id == id).ok_or("reviewGone")?;
+        let batch = review::list_batch(&ledger, &review.dirs, show_hidden).map_err(|e| e.to_string())?;
+        Ok::<_, String>((batch, review.dirs))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    turns.check(turn)?;
+    let listing = batch.listing;
+    let stamps = listing.entries.iter().map(|e| (e.size, e.mtime)).collect();
+    let generation = thumbs.set_folder(listing.paths.clone(), stamps, disk_cache);
+    store.set_folder(generation, listing.paths, listing.xmp);
+    watch.stop(generation);
+    Ok(Opened {
+        generation,
+        root: format!("batch://{id}"),
+        kind: None,
+        entries: listing.entries,
+        list_ms: t.elapsed().as_secs_f64() * 1000.0,
+        review: Some(ReviewView {
+            id,
+            dirs: dirs.iter().map(|d| d.to_string_lossy().into_owned()).collect(),
+            seen: batch.seen,
+        }),
+    })
+}
+
+/// 待复核的批次和进度 / The batches waiting for review, with their progress.
+#[tauri::command]
+async fn review_batches(
+    show_hidden: bool,
+    ledger: State<'_, Arc<import_ledger::Ledger>>,
+) -> Result<Vec<review::BatchInfo>, String> {
+    let ledger = Arc::clone(&ledger);
+    tauri::async_runtime::spawn_blocking(move || {
+        ledger.reviews().iter().map(|r| review::batch_info(&ledger, r, show_hidden)).collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// 这些照片看过了 / These photos were seen.
+#[tauri::command]
+async fn review_seen(paths: Vec<String>, ledger: State<'_, Arc<import_ledger::Ledger>>) -> Result<(), String> {
+    let ledger = Arc::clone(&ledger);
+    tauri::async_runtime::spawn_blocking(move || {
+        ledger.see(&paths.into_iter().map(PathBuf::from).collect::<Vec<_>>());
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// 从「待复核」移除一批，照片不动 / Takes a batch off the review list; its photos stay.
+#[tauri::command]
+fn review_remove(id: i64, ledger: State<'_, Arc<import_ledger::Ledger>>) {
+    ledger.close_review(id);
 }
 
 /// Ratings, flags and labels from each entry's XMP (sidecar or embedded).
@@ -1815,6 +1907,14 @@ async fn ingest_start(
                 let _ = app.emit("ingest-progress", &prog);
             }
         });
+        // 「不建子目录」时目标就是整个图库，不能都算待复核。
+        // Without day folders the destination may be the whole library: not something to review.
+        let days: Vec<PathBuf> =
+            report.photo_dirs.iter().map(PathBuf::from).filter(|d| *d != options.dest_root).collect();
+        if !days.is_empty() {
+            ledger.add_to_review(&days);
+            let _ = app.emit("review-changed", ());
+        }
         if !report.cancelled {
             *state.imported.lock().unwrap() = imported;
         }
@@ -2371,6 +2471,10 @@ pub fn run() {
             open_folder,
             second_screen::set_second_screen,
             open_collection,
+            review_open,
+            review_batches,
+            review_seen,
+            review_remove,
             set_visible,
             thumb_stats,
             set_thumb_disk_cache,
@@ -2417,6 +2521,8 @@ pub fn run() {
             rotate_entries,
             #[cfg(feature = "culling")]
             culling::load_superpicky,
+            #[cfg(feature = "culling")]
+            culling::relocate_moved,
             #[cfg(feature = "culling")]
             culling::bird_box,
             #[cfg(feature = "culling")]

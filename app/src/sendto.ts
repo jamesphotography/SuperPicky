@@ -10,6 +10,7 @@ import {
   type Entry,
   type SendProgress,
 } from "./api";
+import { fullPathOfEntry } from "./collections";
 import { driveRootOf, isSlow, STAGING_MBPS } from "./drives";
 import { getSettings, updateSettings, type Settings } from "./settings";
 
@@ -121,12 +122,6 @@ export function useBatches(): { batches: BatchInfo[]; refresh: () => void } {
   return { batches, refresh: () => void refreshBatches() };
 }
 
-function joinPath(root: string, rel: string): string {
-  const sep = root.includes("\\") ? "\\" : "/";
-  const base = root.endsWith("/") || root.endsWith("\\") ? root.slice(0, -1) : root;
-  return `${base}${sep}${rel}`;
-}
-
 /** Filters out videos so "Send to Editor" only sends still photos. */
 export function filterSendableIndices(
   indices: readonly number[],
@@ -149,7 +144,7 @@ export async function sendTo(
   const sendable = filterSendableIndices(indices, entries);
   if (sendable.length === 0) return null;
   ensureProgressListener();
-  const paths = sendable.map((i) => entries[i]).filter(Boolean).map((e) => joinPath(root, e.rel));
+  const paths = sendable.map((i) => entries[i]).filter(Boolean).map((e) => fullPathOfEntry(root, e.rel));
   const staged = needsStaging(paths, getSettings().stagingMode);
   const workspace = staged ? await resolveStagingDir() : "";
   const label = staged ? batchLabel(new Date(), root) : "";

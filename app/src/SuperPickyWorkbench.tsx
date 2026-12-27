@@ -92,6 +92,8 @@ interface Props {
   onExport: (kind: ExportKind, dir: string) => void;
   workerStatus?: SuperPickyWorkerStatus | null;
   tipsBar?: React.ReactNode;
+  /** 待复核的批次，放在最上方 / Batches to review, at the top. */
+  review?: React.ReactNode;
 }
 
 function baseName(path: string): string {
@@ -126,6 +128,7 @@ export function SuperPickyWorkbench({
   onExport,
   workerStatus,
   tipsBar,
+  review,
 }: Props) {
   const { t, i18n } = useTranslation();
   const [probe, setProbe] = useState<SuperPickyProbeStatus | null>(null);
@@ -582,6 +585,8 @@ export function SuperPickyWorkbench({
             }
           />
         )}
+
+        {review}
 
         {/* 1. Directory Bar + Multi-folder Queue */}
         <section className="flex shrink-0 flex-col gap-2">

@@ -12,6 +12,7 @@ import type { InfoPanelProps } from "../panels/InfoPanel";
 import type { FolderPanelProps } from "../panels/FolderPanel";
 import type { GridPanelProps } from "../panels/GridPanel";
 import type { KeptSelection, Selection } from "../selection";
+import type { ReviewCull } from "../ReviewCard";
 import type { Settings } from "../settings";
 import type { SettingsPage, SettingsWindowProps } from "../SettingsWindow";
 
@@ -148,6 +149,8 @@ export interface Culling {
    */
   cullImported(dirs: string[], flat: boolean): Promise<AutoCullResult>;
   openWorkbench(): void;
+  /** 给待复核的一批选鸟；没有选鸟功能时为 undefined / Culls a batch to review; undefined without culling. */
+  reviewCull?: ReviewCull;
   /** 立刻送出还在排队的星级改动 / Sends star changes still waiting to be written back. */
   flushWriteback(): Promise<void>;
   /** 照片删除或移走后清掉它们的选片记录 / Drops the records of photos deleted or moved away. */
@@ -195,7 +198,7 @@ export interface Culling {
   /** 工具栏右侧的选片进度 / Culling progress in the toolbar. */
   toolbarStatus: ReactNode;
   /** 选鸟首页；null = 显示普通首页 / The culling home page, or null for the ordinary one. */
-  renderHome(tipsBar: ReactNode): ReactNode | null;
+  renderHome(tipsBar: ReactNode, review: ReactNode): ReactNode | null;
   /** 分成几处插入，保持对话框之间的上下层顺序 / Inserted in several places to keep the stacking order. */
   dialogs: Record<"photo" | "species" | "exports" | "video" | "intro" | "top", ReactNode>;
 }

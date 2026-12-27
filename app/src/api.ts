@@ -68,6 +68,20 @@ export interface Opened {
   kind: FolderKind | null;
   entries: Entry[];
   listMs: number;
+  /** 打开的是一批待复核的照片，`rel` 都是完整路径 / Set for a batch to review; every `rel` is a full path. */
+  review?: { id: number; dirs: string[]; seen: boolean[] };
+}
+
+/** 一批待复核的照片 / A batch of photos to review. */
+export interface ReviewBatch {
+  id: number;
+  dirs: string[];
+  /** 与 `dirs` 对应 / One per entry of `dirs`. */
+  states: ("ok" | "offline" | "missing")[];
+  /** 照片数，不含视频 / Photos, videos left out. */
+  total: number;
+  seen: number;
+  culled: boolean;
 }
 
 export interface ThumbStats {
@@ -107,6 +121,14 @@ export interface OpenedCollection {
 
 export const openCollection = (id: string, paths: string[], diskCache: boolean) =>
   invoke<OpenedCollection>("open_collection", { id, paths, diskCache });
+
+export const reviewOpen = (id: number, showHidden: boolean, diskCache: boolean) =>
+  invoke<Opened>("review_open", { id, showHidden, diskCache });
+export const reviewBatches = (showHidden: boolean) => invoke<ReviewBatch[]>("review_batches", { showHidden });
+export const reviewSeen = (paths: string[]) => invoke<void>("review_seen", { paths });
+export const reviewRemove = (id: number) => invoke<void>("review_remove", { id });
+/** 收藏里不见了的照片被选片搬到了哪里 (旧, 新) / Where culling moved photos that are gone, `(old, new)`. */
+export const relocateMoved = (paths: string[]) => invoke<[string, string][]>("relocate_moved", { paths });
 
 export const setThumbDiskCache = (generation: number, enabled: boolean) =>
   invoke<void>("set_thumb_disk_cache", { generation, enabled });

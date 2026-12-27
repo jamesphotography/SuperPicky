@@ -10,6 +10,7 @@ import {
   getCollectionPaths,
   getCollections,
   isCollectionRoot,
+  movePhotosInCollections,
   QUICK_COLLECTION_ID,
   removeFromNamedCollection,
   renameNamedCollection,
@@ -80,5 +81,35 @@ describe("collections store", () => {
     expect(collectionIdOfRoot("collection://col-1")).toBe("col-1");
     expect(fullPathOfEntry("collection://quick", "/Volumes/SSD/a.NEF")).toBe("/Volumes/SSD/a.NEF");
     expect(fullPathOfEntry("/Volumes/SSD/birds", "sub/a.NEF")).toBe("/Volumes/SSD/birds/sub/a.NEF");
+  });
+});
+
+describe("photos that were moved", () => {
+  beforeEach(() => {
+    installMemoryStorage();
+    _resetCollectionsForTest();
+  });
+
+  it("follows them in every collection, keeping the order", () => {
+    toggleQuickCollection(["/d/A.NEF", "/d/B.NEF", "/d/C.NEF"]);
+    const col = createNamedCollection("Best", ["/d/B.NEF"]);
+    movePhotosInCollections([["/d/B.NEF", "/d/Robin/B.NEF"], ["/d/X.NEF", "/d/Y.NEF"]]);
+    expect(getCollections().quick).toEqual(["/d/A.NEF", "/d/Robin/B.NEF", "/d/C.NEF"]);
+    expect(getCollectionPaths(col.id)).toEqual(["/d/Robin/B.NEF"]);
+  });
+
+  it("handles swapped names, Windows paths and a target already listed", () => {
+    toggleQuickCollection(["C:/d/A.NEF", "C:/d/B.NEF"]);
+    movePhotosInCollections([["C:\\d\\A.NEF", "C:\\d\\B.NEF"], ["C:\\d\\B.NEF", "C:\\d\\A.NEF"]]);
+    expect(getCollections().quick).toEqual(["C:/d/B.NEF", "C:/d/A.NEF"]);
+    movePhotosInCollections([["C:/d/B.NEF", "C:/d/A.NEF"]]);
+    expect(getCollections().quick).toEqual(["C:/d/A.NEF"]);
+  });
+
+  it("changes nothing when no photo is listed", () => {
+    toggleQuickCollection(["/d/A.NEF"]);
+    const before = getCollections();
+    movePhotosInCollections([["/d/Z.NEF", "/d/Q.NEF"]]);
+    expect(getCollections()).toBe(before);
   });
 });

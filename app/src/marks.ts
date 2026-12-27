@@ -38,6 +38,8 @@ let queue: Promise<unknown> = Promise.resolve();
 let onError: (message: string) => void = () => {};
 /** Told about every rating change (e.g. to write it back to SuperPicky). */
 let onRating: ((gen: number, idx: number, rating: number) => void) | null = null;
+/** 用户改了任何标记 / Told about every mark the user sets. */
+let onMark: ((gen: number, idx: number) => void) | null = null;
 /**
  * Items whose flag a changed rating clears: SuperPicky photos, where a manual
  * rating voids the pick (SuperPicky clears it in the XMP and report.db alike).
@@ -91,6 +93,7 @@ export function updateMark(idx: number, patch: Partial<Mark>) {
   if (gen < 0) return;
   queue = queue.then(() => saveMark(gen, idx, next)).catch((e) => onError(errorText(e)));
   if ("rating" in patch) onRating?.(gen, idx, next.rating);
+  onMark?.(gen, idx);
 }
 
 /** Lightroom-style toggles: pressing the current value again clears it. */
@@ -159,6 +162,11 @@ export async function refreshChangedMarks(gen: number): Promise<number> {
 /** Who is told about rating changes, after the XMP write is queued; null to stop. */
 export function setRatingChangeHandler(fn: ((gen: number, idx: number, rating: number) => void) | null) {
   onRating = fn;
+}
+
+/** 用户每次改标记都通知；null 停止 / Who is told about each mark the user sets; null to stop. */
+export function setMarkChangeHandler(fn: ((gen: number, idx: number) => void) | null) {
+  onMark = fn;
 }
 
 /** Which items lose their flag when their rating changes; null for none. */

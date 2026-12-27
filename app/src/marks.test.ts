@@ -19,7 +19,7 @@ vi.mock("./api", () => ({
   }),
 }));
 
-import { flushMarks, getMark, openMarks, refreshChangedMarks, resetMarks, setRatingChangeHandler, setRatingClearsFlag, setSuperPickyRatings, toggleLabel, updateMark } from "./marks";
+import { flushMarks, getMark, openMarks, refreshChangedMarks, resetMarks, setMarkChangeHandler, setRatingChangeHandler, setRatingClearsFlag, setSuperPickyRatings, toggleLabel, updateMark } from "./marks";
 
 test("flushMarks waits for queued XMP writes before move runs", async () => {
   events.length = 0;
@@ -150,4 +150,19 @@ test("a star set while the folder is still being read stays on that photo", asyn
   await openMarks(101);
   expect(getMark(2).rating).toBe(3);
   expect(getMark(0).rating).toBe(0);
+});
+
+test("tells about every mark the user sets, not about loaded ones", async () => {
+  const told: [number, number][] = [];
+  setMarkChangeHandler((gen, idx) => told.push([gen, idx]));
+  loadResponse = [{ rating: 3, flag: null, label: null }];
+  await openMarks(90);
+  updateMark(1, { flag: "reject" });
+  updateMark(2, { rating: 4 });
+  toggleLabel(0, "red");
+  setMarkChangeHandler(null);
+  updateMark(3, { rating: 1 });
+  await flushMarks();
+  loadResponse = [];
+  expect(told).toEqual([[90, 1], [90, 2], [90, 0]]);
 });

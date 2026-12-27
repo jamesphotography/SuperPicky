@@ -28,6 +28,7 @@ import {
   type OpenRequest,
   openDefault,
   openCollection,
+  reviewOpen,
   openFolder,
   captureTimes,
   fillCaptureTimes,
@@ -60,7 +61,7 @@ import { autoScroll, FrameSummary } from "./perf";
 import { LANGUAGES, setLanguage, type Language } from "./i18n";
 import { exitFocus, inFocus, initialLayout, isNarrow, savedSides, setNarrow, showSides, toggleFocus, togglePane, toggleSides } from "./panelLayout";
 import { cycleInfoOverlay, getSettings, overrideSettingsForSession, uiScale, updateSettings, useSettings, useUiScale, type Theme, type UiSize } from "./settings";
-import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, resetMarks, setMarksErrorHandler, toggleLabel, updateMark, useMarksVersion } from "./marks";
+import { flushMarks, getMark, LABELS, openMarks, refreshChangedMarks, resetMarks, setMarkChangeHandler, setMarksErrorHandler, toggleLabel, updateMark, useMarksVersion } from "./marks";
 import { Button, ErrorBanner, IconButton, Popover, SegmentedControl, Switch, ICON } from "./ui";
 import { attachToolbarFit } from "./ui/toolbarFit";
 import { Workspace } from "./Workspace";
@@ -87,6 +88,10 @@ import { IngestDialog } from "./IngestDialog";
 import { all, contextPick, EMPTY, extendTo, keepSelection, onlyActive, prune, range, restoreKept, restorePos, setActive, single, targets, toggle, type KeptSelection, type Selection } from "./selection";
 import type { PickMods } from "./Grid";
 import { RecentList, Welcome } from "./Welcome";
+import {
+  batchName, commonDir, firstUnseen, folderRoots, insideFolder, isIn, markSeen, reviewDirs, reviewIdOfRoot, reviewOpened, reviewRoot, seenKeys,
+} from "./review";
+import { ReviewCard, ReviewProgress } from "./ReviewCard";
 import { captureReadNow, thumbDiskCacheFor, useThumbDiskCache, within } from "./drives";
 import { ThumbCacheSettings } from "./ThumbCacheSettings";
 import { refreshFolderCache } from "./folderCache";
@@ -134,6 +139,7 @@ import {
   addToQuickCollection,
   collectionIdOfRoot,
   fullPathOfEntry,
+  movePhotosInCollections,
   getCollectionName,
   getCollectionPaths,
   isCollectionRoot,
@@ -160,7 +166,7 @@ import { OpenFolderMenu, RatingButtons, SortSelect } from "./ViewerToolbar";
 export default function App() {
   const [folder, setFolder] = useState<Opened | null>(null);
   // The open folder's drive speed can arrive after opening: switch its disk cache to match.
-  const folderDiskCache = useThumbDiskCache(folder?.root ?? null);
+  const folderDiskCache = useThumbDiskCache(folder ? folderRoots(folder)[0] : null);
   useEffect(() => {
     if (folder) void setThumbDiskCache(folder.generation, folderDiskCache);
   }, [folder, folderDiskCache]);
@@ -187,6 +193,19 @@ export default function App() {
   const selected = sel.active;
   const setSelected = useCallback((idx: number | null) => setSel(idx === null ? EMPTY : single(idx)), []);
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
+  /**
+   * 打开「未看」筛选那一刻已看的照片。用快照：正在看的照片不能当场从列表里消失。
+   * What had been seen when the "not seen" filter was switched on. A snapshot, so that the
+   * photo being looked at does not drop out of the list.
+   */
+  const [hideSeen, setHideSeen] = useState<ReadonlySet<string>>(new Set());
+  const changeFilter = useCallback(
+    (next: Filter) => {
+      if (next.unseen && !filter.unseen) setHideSeen(seenKeys());
+      setFilter(next);
+    },
+    [filter.unseen],
+  );
   const [sortOrder, setSortOrderState] = useState<SortOrder>(() => loadSortOrder());
   /** EXIF capture times of the open folder (by generation). */
   const [captures, setCaptures] = useState<{ gen: number; taken: (string | null)[] } | null>(null);
@@ -434,6 +453,10 @@ export default function App() {
     if (activeCollectionId === QUICK_COLLECTION_ID) return t("collections.quick");
     return getCollectionName(activeCollectionId) ?? t("collections.title");
   }, [activeCollectionId, collections, t]);
+  /** 虚拟视图（收藏夹、待复核）的名字 / Name of a virtual view: a collection or a batch to review. */
+  const virtualTitle = folder?.review ? `${t("review.title")} · ${batchName(folder.review.dirs)}` : activeCollectionTitle;
+  /** 对话框和外部程序要用的真实文件夹 / A real folder, for dialogs and other programs. */
+  const diskRoot = folder?.review ? commonDir(folder.review.dirs) : (folder?.root ?? "");
   const [metaFilter, setMetaFilter] = useState<MetadataFilterState>(EMPTY_META_FILTER);
   const [metaIndex, setMetaIndex] = useState<{ gen: number; items: FilterMetaItem[] } | null>(null);
   const [metaIndexLoading, setMetaIndexLoading] = useState(false);
@@ -473,7 +496,7 @@ export default function App() {
   const photoOnlyGen = useRef<number | null>(null);
   /** The photo on screen under its old and its new listing: the old picture stays until the new one is as sharp. */
   const [samePhoto, setSamePhoto] = useState<SamePhoto | null>(null);
-  const pendingRestore = useRef<{ gen: number; pos: number; kept?: KeptSelection } | null>(null);
+  const pendingRestore = useRef<{ gen: number; pos: number; kept?: KeptSelection; toUnseen?: boolean } | null>(null);
   const [marksReadyGen, setMarksReadyGen] = useState(0);
 
   // First-screen bookkeeping lives in refs: thumbnails load hundreds of times a second.
@@ -509,7 +532,12 @@ export default function App() {
         refreshFolderCache();
         // Nothing open yet (launch, BV_LOUPE): keep the view that was asked for.
         const sameFolder = !folderRef.current || folderRef.current.root === path;
-        const opened = await openFolder(path, rec, getSettings().showHidden, thumbDiskCacheFor(path));
+        const reviewId = reviewIdOfRoot(path);
+        const diskPath = reviewId === null ? path : (reviewDirs(reviewId)[0] ?? "");
+        const opened =
+          reviewId === null
+            ? await openFolder(path, rec, getSettings().showHidden, thumbDiskCacheFor(path))
+            : await reviewOpen(reviewId, getSettings().showHidden, thumbDiskCacheFor(diskPath));
         if (seq !== openSeq.current) return false;
         if (photos?.shown) {
           // Stars set while the folder was being read must be in the files before the marks are read again.
@@ -539,7 +567,11 @@ export default function App() {
           // Opening another folder abandons a pending restore: never leave marks paused.
           fileOpBusy.current = false;
           const picked = photos && selectionForFiles(opened.entries, opened.root, photos.batch.files);
-          if (picked) {
+          if (opened.review) {
+            // 接着上次：选片结果和筛选读完后，停在第一张没看的 / Go on at the first photo not seen, once the filters are ready.
+            pendingRestore.current = { gen: opened.generation, pos: 0, toUnseen: true };
+            setSel(EMPTY);
+          } else if (picked) {
             setSel(kept === null ? picked : { active: kept, anchor: kept, set: new Set([kept, ...picked.set]) });
             setOpenedFiles({ gen: opened.generation, set: picked.set });
           } else {
@@ -549,8 +581,9 @@ export default function App() {
             setSamePhoto({ from: { generation: photos.shown.generation, idx: 0 }, to: { generation: opened.generation, idx: kept } });
           }
           // A photo opens its folder without subfolders; how the folder itself opens stays as it was.
-          addRecent(opened.root, photos ? (recentRecursive(opened.root) ?? resolveRecursiveFor(opened.root)) : rec, opened.kind);
+          if (!opened.review) addRecent(opened.root, photos ? (recentRecursive(opened.root) ?? resolveRecursiveFor(opened.root)) : rec, opened.kind);
         }
+        reviewOpened(opened);
         setFolder(opened);
         folderRef.current = opened;
         if (!opts?.refresh) {
@@ -576,7 +609,7 @@ export default function App() {
           if (folderRef.current?.generation !== gen) return;
           // Known-fast drives: read capture times now. Slow or not-yet-known drives: cached ones only (no
           // re-sort while browsing); the rest are read in the background for next time.
-          const slowDrive = !captureReadNow(path);
+          const slowDrive = !captureReadNow(diskPath);
           if (!slowDrive) capturesFullGenRef.current = gen;
           void captureTimes(gen, !slowDrive)
             .then((taken) => {
@@ -667,6 +700,7 @@ export default function App() {
         photoOnlyGen.current = null;
         folderRef.current = opened;
         resetMarks(gen);
+        reviewOpened(opened);
         setFolder(opened);
         setCaptures(null);
         cullingRef.current.onCollectionOpened(gen, !!opts?.refresh);
@@ -913,6 +947,7 @@ export default function App() {
     setOpenedFiles(null);
     showSinglePhoto();
     setSel(single(0));
+    reviewOpened(shown);
     setFolder(shown);
     resetMarks(gen);
     cullingRef.current.onCollectionOpened(gen, false);
@@ -1058,6 +1093,7 @@ export default function App() {
         return false;
       }
       if (!matchesMedia(e, filter.media)) return false;
+      if (filter.unseen && (e.isVideo || isIn(hideSeen, folder, i))) return false;
       if (filter.minRating > 0 || filter.flag !== "all" || filter.labels.length > 0) {
         const m = getMark(i);
         if (m.rating < filter.minRating) return false;
@@ -1076,7 +1112,7 @@ export default function App() {
     }
     return filtered;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- marksVersion invalidates getMark
-  }, [folder, filter, sortOrder, timeKeys, sp, culling.filterActive, culling.matches, culling.compare, metaFilter, metaIndex, marksVersion, i18n.language]);
+  }, [folder, filter, hideSeen, sortOrder, timeKeys, sp, culling.filterActive, culling.matches, culling.compare, metaFilter, metaIndex, marksVersion, i18n.language]);
 
   // Reset expanded stack IDs when switching folders.
   const folderGen = folder?.generation ?? -1;
@@ -1316,6 +1352,11 @@ export default function App() {
     // A SuperPicky or Aesthetics filter shapes `items` too: wait for its results.
     if (!cullingRef.current.filterReady(req.gen)) return;
     pendingRestore.current = null;
+    if (req.toUnseen) {
+      const next = firstUnseen(folder, items);
+      setSel(next === null ? EMPTY : single(next));
+      return;
+    }
     setSel(req.kept ? restoreKept(req.kept, folder.entries, items, req.pos) : restorePos(items, req.pos));
     fileOpBusy.current = false;
   }, [folder, items, marksReadyGen, culling.filterReady]);
@@ -1325,9 +1366,7 @@ export default function App() {
     const path = pendingSelectPath.current;
     if (!path || !folder || pendingRestore.current) return;
     const norm = (v: string) => v.replace(/\\/g, "/");
-    const root = norm(folder.root).replace(/\/$/, "");
-    const rel = norm(path).startsWith(root + "/") ? norm(path).slice(root.length + 1) : null;
-    const idx = rel === null ? -1 : folder.entries.findIndex((e) => norm(e.rel) === rel);
+    const idx = folder.entries.findIndex((_, i) => norm(entryPath(folder, i) ?? "") === norm(path));
     if (idx < 0) return;
     pendingSelectPath.current = null;
     if (items.includes(idx)) setSel(single(idx));
@@ -1380,10 +1419,8 @@ export default function App() {
     folder ? indices.map((i) => entryPath(folder, i)).filter((p): p is string => p !== null) : [];
   const openVideoExternal = useCallback(
     (idx: number) => {
-      if (!folder || !folder.entries[idx]) return;
-      const sep = folder.root.includes("\\") ? "\\" : "/";
-      const base = folder.root.endsWith("/") || folder.root.endsWith("\\") ? folder.root.slice(0, -1) : folder.root;
-      const fullPath = `${base}${sep}${folder.entries[idx].rel}`;
+      const fullPath = folder && entryPath(folder, idx);
+      if (!fullPath) return;
       void openDefault(fullPath).catch((e) => setError(i18n.t("error.openExternalFailed", { detail: errorText(e) })));
     },
     [folder],
@@ -1457,7 +1494,7 @@ export default function App() {
           );
         }
         setTreeVersion((v) => v + 1);
-        const destInside = dest === folder.root || (recursive && within(dest, folder.root));
+        const destInside = insideFolder(dest, folder, recursive);
         if ((mode === "move" || destInside) && rep.succeeded.length > 0) {
           await load(folder.root, recursive, { refresh: true, keepPos });
         }
@@ -1912,7 +1949,7 @@ export default function App() {
       setSendError(null);
       setSendBanner(null);
       try {
-        const batchPath = await sendTo(editor, folder.generation, idxs, folder.root, folder.entries);
+        const batchPath = await sendTo(editor, folder.generation, idxs, diskRoot, folder.entries);
         if (batchPath) {
           setSendBanner({ batchPath, editor: editor.name });
         }
@@ -2022,6 +2059,22 @@ export default function App() {
   // in compare or in full screen, and find the selected photos again by file.
   const folderChange = useRef<FolderChange | null>(null);
   const lastInput = useRef(0);
+  // 当前照片停留半秒，或打过任何标记，就算看过；只在网格里滚过不算。
+  // Seen = the current photo for half a second, or marked in any way. Scrolling past in the grid is not enough.
+  const looking = folder && !home && !statsOpen && view !== "grid" ? selected : null;
+  useEffect(() => {
+    if (!folder || looking === null) return;
+    const id = window.setTimeout(() => markSeen(folder, looking), 500);
+    return () => window.clearTimeout(id);
+  }, [folder, looking]);
+  useEffect(() => {
+    setMarkChangeHandler((gen, idx) => {
+      const cur = folderRef.current;
+      if (cur?.generation === gen) markSeen(cur, idx);
+    });
+    return () => setMarkChangeHandler(null);
+  }, []);
+
   const autoRefresh = useRef<() => void>(() => {});
   autoRefresh.current = () => {
     const change = folderChange.current;
@@ -2512,6 +2565,12 @@ export default function App() {
   const sendableCount = folder ? filterSendableIndices(targets(sel), folder.entries).length : 0;
 
   /** 这个版本的顶栏有没有这一项 / Whether this edition's top bar has the item. */
+  const reviewCard = (
+    <ReviewCard
+      onOpen={(id) => void load(reviewRoot(id), true)}
+      cull={culling.reviewCull}
+    />
+  );
   const inBar = (item: ToolbarItem) => TOOLBAR.includes(item);
   const goHome = () => {
     if (fullscreenRef.current) exitFullscreen();
@@ -2523,6 +2582,7 @@ export default function App() {
   const reloadFolder = () => {
     if (!folder) return;
     if (activeCollectionId) void openCollectionById(activeCollectionId, { refresh: true, keepPos: Math.max(0, selectedPos) });
+    else if (folder.review) void load(folder.root, true, { refresh: true, keepPos: Math.max(0, selectedPos) });
     else void load(folder.root, recursive);
   };
   /** 顶栏打星的对象，和按数字键一样 / What the top bar's stars rate, same as the number keys. */
@@ -2597,6 +2657,7 @@ export default function App() {
           />
         )}
         <div data-tauri-drag-region className="ml-auto flex shrink-0 items-center gap-1.5 group-data-[fit~=3]/bar:gap-0.5">
+          {folder?.review && !home && !statsOpen && <ReviewProgress folder={folder} />}
           {culling.toolbarStatus}
           {batches.length > 0 && (
             <button
@@ -2971,18 +3032,18 @@ export default function App() {
               const updated = replacePathPrefix(folder.root, oldPath, newPath);
               if (updated) {
                 void load(updated, recursive, { refresh: true, keepPos: Math.max(0, selectedPos) });
-              } else if (recursive && within(oldPath, folder.root)) {
+              } else if (insideFolder(oldPath, folder, recursive)) {
                 void load(folder.root, recursive, { refresh: true, keepPos: Math.max(0, selectedPos) });
               }
             }}
             onFolderDeleted={(deletedPath) => {
               if (!folder) return;
-              if (within(folder.root, deletedPath)) {
+              if (folderRoots(folder).every((r) => within(r, deletedPath))) {
                 setFolder(null);
                 setSel(EMPTY);
                 setCmp(null);
                 setView("grid");
-              } else if (recursive && within(deletedPath, folder.root)) {
+              } else if (insideFolder(deletedPath, folder, recursive) || folderRoots(folder).some((r) => within(r, deletedPath))) {
                 void load(folder.root, recursive, { refresh: true, keepPos: Math.max(0, selectedPos) });
               }
             }}
@@ -3190,7 +3251,7 @@ export default function App() {
               items={items}
               counts={counts}
               filter={filter}
-              onFilter={setFilter}
+              onFilter={changeFilter}
               sortOrder={sortOrder}
               onSortOrder={setSortOrder}
               recursive={recursive}
@@ -3221,7 +3282,7 @@ export default function App() {
                   (b) =>
                     !b.broken &&
                     b.sourceRoot &&
-                    (b.sourceRoot === folder.root || (recursive && within(b.sourceRoot, folder.root))),
+                    (b.sourceRoot === diskRoot || insideFolder(b.sourceRoot, folder, recursive)),
                 ).length
               }
               onOpenBatches={() => setBatchesOpen(true)}
@@ -3248,7 +3309,7 @@ export default function App() {
               }}
               stackTiles={stackedTiles}
               onToggleStack={toggleStack}
-              collectionTitle={activeCollectionTitle}
+              collectionTitle={virtualTitle}
               inQuickCollection={inQuickCollection}
               metaFilterSlot={
                 metaFilterOpen ? (
@@ -3269,7 +3330,7 @@ export default function App() {
               }
             />
           ) : (
-            culling.renderHome(tipsBar) ?? <Welcome
+            culling.renderHome(tipsBar, reviewCard) ?? <Welcome
               recent={recent}
               onOpen={openRecent}
               onPick={pick}
@@ -3278,6 +3339,7 @@ export default function App() {
                 cards,
                 onIngest: (sources: string[]) => void openIngest(sources),
                 onSettings: () => setSettingsPage("general"),
+                review: reviewCard,
               })}
             />
           )
@@ -3466,6 +3528,7 @@ export default function App() {
           onClose={() => setRenameDialog(null)}
           onRenamed={(report: RenameReport) => {
             if (report.renamedEntries > 0) {
+              movePhotosInCollections(report.undoPairs);
               if (activeCollectionId) {
                 void openCollectionById(activeCollectionId, { refresh: true, keepPos: Math.max(0, selectedPos) });
               } else {
@@ -3496,7 +3559,7 @@ export default function App() {
       {exportDialog && folder && exportDialog.generation === folder.generation && (
         <QuickExportDialog
           generation={exportDialog.generation}
-          folderRoot={folder.root}
+          folderRoot={diskRoot}
           indices={exportDialog.indices}
           entries={folder.entries}
           spRecords={sp?.records ?? null}
@@ -3512,7 +3575,7 @@ export default function App() {
           }));
         return (
           <ApplePhotosDialog
-            rootDir={folder.root}
+            rootDir={folder.review ? batchName(folder.review.dirs) : folder.root}
             selectedPhotos={toInputs(targets(sel))}
             filteredPhotos={toInputs(items)}
             defaultScope={applePhotosDialog.scope}
@@ -3538,6 +3601,7 @@ export default function App() {
               void renameUndo(pairs, engineConfig())
                 .then((recordsError) => {
                   setRenameUndoBanner(null);
+                  movePhotosInCollections(pairs.map(([old, now]) => [now, old]));
                   if (recordsError !== null) {
                     setSendError(t("batchRename.recordsFailed", { detail: recordsError }));
                   }
@@ -3572,7 +3636,7 @@ export default function App() {
         <MoveCopyDialog
           mode="move"
           count={fileOpDialog.indices.length}
-          currentRoot={folder.root}
+          currentRoot={diskRoot}
           onConfirm={(dest, policy) => void runMoveOrCopy("move", fileOpDialog.indices, dest, policy)}
           onClose={() => setFileOpDialog(null)}
         />
@@ -3581,7 +3645,7 @@ export default function App() {
         <MoveCopyDialog
           mode="copy"
           count={fileOpDialog.indices.length}
-          currentRoot={folder.root}
+          currentRoot={diskRoot}
           onConfirm={(dest, policy) => void runMoveOrCopy("copy", fileOpDialog.indices, dest, policy)}
           onClose={() => setFileOpDialog(null)}
         />
@@ -3623,7 +3687,7 @@ export default function App() {
           batches={batches}
           onClose={() => setBatchesOpen(false)}
           onWrittenBack={(srcRoot) => {
-            if (folder && (folder.root === srcRoot || (recursive && within(srcRoot, folder.root)))) {
+            if (folder && (srcRoot === diskRoot || insideFolder(srcRoot, folder, recursive))) {
               void load(folder.root, recursive);
             }
           }}

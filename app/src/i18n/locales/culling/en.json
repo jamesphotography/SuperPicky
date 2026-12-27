@@ -976,5 +976,9 @@
       "standards": "Culling did not start: the older photos were rated by another standard. Choose what to do in the workbench.",
       "folder": "Culling did not start: the engine does not accept this folder. See the workbench."
     }
+  },
+  "review": {
+    "cull": "Cull",
+    "busy": "Culling…"
   }
 }

@@ -1148,5 +1148,29 @@
   },
   "spRun": {
     "cancelling": "Cancelling…"
+  },
+  "review": {
+    "title": "To review",
+    "photos_one": "{{count}} photo",
+    "photos_other": "{{count}} photos",
+    "seen_one": "{{count}} seen",
+    "seen_other": "{{count}} seen",
+    "allSeen": "all seen",
+    "empty": "No photos left",
+    "start": "Start review",
+    "continue": "Continue",
+    "open": "Open",
+    "offline": "Drive not connected",
+    "partOffline": "Some folders are on a drive that is not connected",
+    "missing": "Folder not found; it may have been renamed or deleted",
+    "partMissing": "Some folders were not found",
+    "removeHint": "Remove from this list",
+    "removeAsk": "Stop listing “{{name}}”? Photos and folders stay as they are.",
+    "remove": "Remove",
+    "keep": "Keep",
+    "progress": "{{seen}} / {{total}} seen",
+    "progressHint": "A photo counts as seen after half a second in single or compare view, or once you rate, flag or label it",
+    "unseen": "Not seen",
+    "unseenOnly": "Only photos not seen yet"
   }
 }

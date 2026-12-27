@@ -14,6 +14,7 @@ describe("errorKey", () => {
     ["The culling engine is already running", "error.cullRunning"],
     ["outside_folder", "error.outsideFolder"],
     ["file_missing", "error.fileMissing"],
+    ["reviewGone", "error.fileMissing"],
     ["target_exists", "error.nameExists"],
     ["stale", "error.folderChanged"],
     ["folder changed", "error.folderChanged"],

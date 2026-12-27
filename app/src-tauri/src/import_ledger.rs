@@ -40,12 +40,13 @@ pub struct Known {
 }
 
 pub struct Ledger {
-    db: Mutex<Connection>,
+    /// 「待复核」也存在这个库里（`review.rs`）/ `review.rs` keeps its tables in here too.
+    pub(crate) db: Mutex<Connection>,
 }
 
 /// 同一个文件夹只有一种写法：已存在的部分取真实路径，其余原样接上。
 /// One spelling per folder: the existing part resolved, the rest appended.
-fn normal(path: &Path) -> PathBuf {
+pub(crate) fn normal(path: &Path) -> PathBuf {
     for dir in path.ancestors() {
         if let Ok(real) = dir.canonicalize() {
             return match path.strip_prefix(dir) {
@@ -57,11 +58,11 @@ fn normal(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-fn text(path: &Path) -> String {
+pub(crate) fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn logged<T>(what: &str, res: rusqlite::Result<T>) -> Option<T> {
+pub(crate) fn logged<T>(what: &str, res: rusqlite::Result<T>) -> Option<T> {
     res.map_err(|e| eprintln!("import ledger: {what}: {e}")).ok()
 }
 
@@ -89,6 +90,7 @@ impl Ledger {
              CREATE INDEX IF NOT EXISTS imported_name ON imported(name, size);
              CREATE INDEX IF NOT EXISTS imported_stored ON imported(stored);",
         )?;
+        conn.execute_batch(crate::review::SCHEMA)?;
         Ok(Self { db: Mutex::new(conn) })
     }
 
@@ -109,6 +111,8 @@ impl Ledger {
                 ],
             ),
         );
+        // 位置相同但照片是新的 / The place is the same, the photo is new.
+        logged("unsee", crate::review::unsee(&db, &e.day_dir, &e.stored));
     }
 
     /// 卡上这个文件以前导入到哪里 / Where this file from a card was imported to before.
@@ -162,6 +166,7 @@ impl Ledger {
             }
             tx.commit()
         })());
+        logged("rename seen", crate::review::rename_seen(&mut db, pairs));
     }
 
     /// 对 `paths` 各自对应的记录执行 `sql`（?1 是行号，其余由 `extra` 给出）。

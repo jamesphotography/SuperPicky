@@ -219,6 +219,19 @@ pub(crate) async fn bird_box(
     .map_err(|e| e.to_string())?
 }
 
+/// 收藏里的照片被选片搬到哪里去了，返回 (旧, 新)；见 [`crate::cull_folder::relocate`]。
+/// Where culling moved photos of a collection, as (old, new).
+#[tauri::command]
+pub(crate) async fn relocate_moved(paths: Vec<String>) -> Result<Vec<(String, String)>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+        let text = |p: std::path::PathBuf| p.to_string_lossy().into_owned();
+        crate::cull_folder::relocate(&paths).into_iter().map(|(a, b)| (text(a), text(b))).collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub(crate) async fn load_superpicky(
     generation: u64,

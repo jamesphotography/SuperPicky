@@ -64,7 +64,7 @@ describe("viewer edition", () => {
     expect(c.filterActive).toBe(false);
     expect(c.filterReady(1)).toBe(true);
     expect(c.groupBursts([0], [], () => ({}) as never, null, 5)).toEqual([]);
-    expect(c.renderHome(null)).toBeNull();
+    expect(c.renderHome(null, null)).toBeNull();
     expect(c.renderPage(false)).toBeNull();
     expect([c.toolbarModes, c.toolbarPhoto, c.toolbarStatus, c.banner]).toEqual([null, null, null, null]);
     expect(Object.values(c.dialogs)).toEqual([null, null, null, null, null, null]);

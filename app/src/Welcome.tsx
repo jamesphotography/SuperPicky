@@ -121,9 +121,11 @@ interface Props {
   /** 打开导卡窗口，空列表表示稍后再选来源 / Opens the import window; an empty list means no source chosen yet. */
   onIngest?: (sources: string[]) => void;
   onSettings?: () => void;
+  /** 待复核的批次 / Batches to review. */
+  review?: React.ReactNode;
 }
 
-export function Welcome({ recent, onOpen, onPick, tipsBar, cards = [], onIngest, onSettings }: Props) {
+export function Welcome({ recent, onOpen, onPick, tipsBar, cards = [], onIngest, onSettings, review }: Props) {
   const { t } = useTranslation();
   const ago = useAgo();
   const available = useAvailable(recent.slice(0, 1));
@@ -151,6 +153,8 @@ export function Welcome({ recent, onOpen, onPick, tipsBar, cards = [], onIngest,
           )}
         </div>
       </div>
+
+      {review && <div className="mt-10 w-full max-w-lg empty:hidden">{review}</div>}
 
       {onIngest && cards.length > 0 && (
         <section className="mt-10 flex w-full max-w-lg flex-col gap-2">

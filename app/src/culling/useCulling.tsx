@@ -19,7 +19,7 @@ import {
   superpickyForgetMissing,
   superpickyMarkNoBird,
   superpickyConfigGet,
-  superpickyMergeSpecies,
+  relocateMoved,
   superpickyPlan,
   superpickyProbe,
   superpickyReidentify,
@@ -44,7 +44,8 @@ import { startAutoCull, type AutoCullItem } from "../autoCull";
 import { superpickyBurstStacks } from "../burstStack";
 import { BirdIdPanel } from "../BirdIdPanel";
 import { BirdNameLookup } from "../BirdNameLookup";
-import { collectionIdOfRoot, fullPathOfEntry } from "../collections";
+import { allCollectionPaths, collectionIdOfRoot, fullPathOfEntry, movePhotosInCollections } from "../collections";
+import { folderRoots } from "../review";
 import { announceCompletion, queueDeservesSound } from "../completionSound";
 import { engineConfigJobs } from "../engineConfigSaver";
 import { valuesOf } from "../engineSettings";
@@ -87,12 +88,28 @@ import {
   type CullingView,
   type SpFilter,
 } from "./filter";
+import { mergeWholeSpecies } from "./mergeSpecies";
 import type { Culling, CullingHostRef, CullingState, FolderOpenedOptions } from "./types";
 
 /**
  * 选鸟部分的全部状态和界面，由主界面调用一次。
  * All state and UI of the culling part; the app calls it once.
  */
+/** 打开的文件夹（或批次里的某一天）在任务的文件夹里 / The open folder, or a day of the open batch, is part of the run. */
+const runTouches = (cur: Opened | null, dir: string) =>
+  cur !== null && folderRoots(cur).some((r) => isPathUnderRunningSuperPicky(r, dir));
+
+/** 选鸟搬动照片后，收藏跟着换路径 / Collections follow photos that culling moved. */
+async function followMovedPhotos(): Promise<void> {
+  const paths = allCollectionPaths();
+  if (paths.length === 0) return;
+  try {
+    movePhotosInCollections(await relocateMoved(paths));
+  } catch (e) {
+    console.warn("collections:", e);
+  }
+}
+
 export function useCulling({ folder, view, selected, sel, home, recursive }: CullingState, host: CullingHostRef): Culling {
   const { t, i18n } = useTranslation();
   const settings = useSettings();
@@ -108,7 +125,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
   /** 多目录队列的取消标志：点取消后置 true，runQueue 据此停止后续文件夹。Cancellation flag for the multi-folder queue: set on cancel so runQueue stops the remaining folders. */
   const spQueueCancelRef = useRef(false);
   const [aeDialogDir, setAeDialogDir] = useState<string | null>(null);
-  const marksLocked = isPathUnderRunningSuperPicky(folder?.root ?? null, spRun?.running ? spRun.dir : null);
+  const marksLocked = spRun?.running === true && runTouches(folder, spRun.dir);
   const notifyMarksLocked = useCallback(() => {
     host.current.notify(t("spRun.marksLocked"));
   }, [t]);
@@ -303,7 +320,10 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
         if ((applyDefaults ?? !refresh) && res) {
           const defaults = defaultSpViewState(res);
           setSpFilter(defaults.spFilter);
-          if (defaults.minRating > 0) host.current.setMinRating(defaults.minRating);
+          // 一批里可能有还没选的一天，按星级筛会把那天整个藏起来。
+          // One day of a batch may not be culled yet: a star filter would hide all of it.
+          const partly = !!opened.review && res.records.some((r, i) => !r && !opened.entries[i].isVideo);
+          if (defaults.minRating > 0 && !partly) host.current.setMinRating(defaults.minRating);
         }
         if (res?.unreadable.length) dbProblem("error.superpickyDbUnreadable", res.unreadable.join(", "));
       })
@@ -403,6 +423,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
   /** After SuperPicky changed results: re-list if files moved, else re-read report.db only. */
   const refreshAfterWriteback = useRef<(moved: boolean) => Promise<void>>(async () => {});
   refreshAfterWriteback.current = async (moved) => {
+    if (moved) await followMovedPhotos();
     const cur = host.current.folder();
     if (!cur) return;
     if (moved) {
@@ -450,7 +471,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       const refPath = entryPath(cur, dlg.ref);
       const refRec = spRef.current?.records[dlg.ref];
       // "Whole species" changes the folder's other photos too, so check the folder itself.
-      assertPhotosFree(whole && refPath ? [...paths, cur.root] : paths);
+      assertPhotosFree(whole && refPath ? [...paths, ...folderRoots(cur)] : paths);
       // Pending star changes and XMP writes first: SuperPicky may move these files.
       await ratingWriteback.flush();
       await flushMarks();
@@ -458,13 +479,8 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       const out = await host.current.whileBusy<WritebackOutcome>(() =>
         species === "noBird"
           ? superpickyMarkNoBird(paths, cfg)
-          : whole && refPath && refRec
-            ? superpickyMergeSpecies(
-                refPath,
-                { cn: refRec.speciesCn ?? "", en: refRec.speciesEn ?? "", latin: "" },
-                species,
-                cfg,
-              )
+          : whole && refRec && spRef.current
+            ? mergeWholeSpecies(cur, spRef.current, dlg.ref, species, cfg)
             : superpickySetSpecies(paths, species, cfg),
       );
       if (out.status === "unsupported") throw new Error(t("spSpecies.unsupported"));
@@ -529,11 +545,13 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       if (payload.event === "item_done") {
         const cur = host.current.folder();
         const runDir = aeRunRef.current?.dir;
-        if (cur && runDir && isPathUnderRunningSuperPicky(cur.root, runDir)) {
+        if (cur && runDir && runTouches(cur, runDir)) {
           const normRun = runDir.replace(/\\/g, "/").replace(/\/+$/, "");
           const normRoot = cur.root.replace(/\\/g, "/").replace(/\/+$/, "");
           const absItem = `${normRun}/${payload.rel.replace(/\\/g, "/")}`;
-          const targetRel = absItem.startsWith(`${normRoot}/`) ? absItem.slice(normRoot.length + 1) : payload.rel;
+          const targetRel = cur.review
+            ? absItem
+            : absItem.startsWith(`${normRoot}/`) ? absItem.slice(normRoot.length + 1) : payload.rel;
           const idx = cur.entries.findIndex((e) => e.rel === targetRel);
           if (idx >= 0) {
             setAesthetics((prev) => {
@@ -607,7 +625,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
         );
         host.current.treeChanged();
         const cur = host.current.folder();
-        if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
+        if (cur && runTouches(cur, dir)) {
           const gen = cur.generation;
           void loadAesthetics(cur.root, cur.entries.map((e) => e.rel))
             .then((res) => {
@@ -655,7 +673,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     void setSpeciesLookupMenuEnabled(canLookupSpecies).catch(() => {});
   }, [canLookupSpecies]);
 
-  const openSuperPickyFor = useCallback((dir: string) => {
+  const openSuperPickyFor = useCallback((...dirs: string[]) => {
     host.current.exitFullscreen();
     setStatsOpen(false);
     host.current.exitFocus();
@@ -665,7 +683,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       setSpRun(null);
       // "Cull this folder" means this one: do not start folders listed earlier along with it.
       spDirsRef.current = [];
-      setSpSeed([dir]);
+      setSpSeed(dirs);
     }
   }, []);
 
@@ -675,12 +693,13 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
    */
   const refreshAfterRun = useCallback(
     (dir: string, organized: boolean) => {
+      void followMovedPhotos();
       host.current.treeChanged();
       // Auto-refresh if the user is currently viewing this folder (or a subfolder of it).
       const cur = host.current.folder();
-      if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
+      if (cur && runTouches(cur, dir)) {
         const nextRec = organized ? true : host.current.recursive();
-        if (organized && !host.current.recursive()) {
+        if (organized && !cur.review && !host.current.recursive()) {
           host.current.setRecursive(true);
           setSavedRecursive(cur.root, true);
         }
@@ -910,6 +929,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
         launchError: null,
       });
       await superpickyReset(dir, getSuperPickyConfig(), clearSpeciesLocks);
+      await followMovedPhotos();
       host.current.treeChanged();
       setSpRun((prev) =>
         prev
@@ -923,7 +943,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
           : prev,
       );
       const cur = host.current.folder();
-      if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
+      if (cur && runTouches(cur, dir)) {
         // 星级已清空，看结果时自动加的星级筛选也要清掉，否则照片页会一张都不显示。
         // The stars are gone: drop the star filter the results view set, or no photo would show.
         host.current.load(cur.root, host.current.recursive(), { refresh: true, keepHome: true, applySpDefaults: true });
@@ -945,9 +965,9 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       // The run stays: its log and result are still there when the user comes back.
       host.current.setHome(false);
       const cur = host.current.folder();
-      if (cur && isPathUnderRunningSuperPicky(cur.root, dir)) {
+      if (cur && runTouches(cur, dir)) {
         const nextRec = organized ? true : host.current.recursive();
-        if (organized && !host.current.recursive()) {
+        if (organized && !cur.review && !host.current.recursive()) {
           host.current.setRecursive(true);
           setSavedRecursive(cur.root, true);
         }
@@ -970,7 +990,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
   const onCullHome = (home || !folder) && homeMode === "cull";
   /** 任务正用着打开的文件夹 / The run is working on the open folder. */
   const busyHere = (run: { running: boolean; dir: string } | null) =>
-    Boolean(folder && run?.running && isPathUnderRunningSuperPicky(folder.root, run.dir));
+    Boolean(folder && run?.running && runTouches(folder, run.dir));
   const percent = (run: { done: number; total: number } | null) =>
     run && run.total > 0 ? Math.min(100, Math.round((run.done / run.total) * 100)) : undefined;
   const closeStats = () => setStatsOpen(false);
@@ -1056,6 +1076,16 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     cullRunning: Boolean(spRun?.running),
     cullImported,
     openWorkbench,
+    reviewCull: {
+      label: t("review.cull"),
+      busyLabel: t("review.busy"),
+      running: Boolean(spRun?.running),
+      isBusy: (dirs) => spRun?.running === true && dirs.some((d) => isPathUnderRunningSuperPicky(d, spRun.dir)),
+      run: (dirs) =>
+        void cullImported(dirs, false).then((r) => {
+          if (r.kind === "nothing") host.current.notify(t("autoCull.nothing"));
+        }),
+    },
     dialogOpen: keysBlocked || (aeDialogDir !== null && !aeRun?.minimized),
     keysBlocked,
     onGoHome: () => {
@@ -1067,18 +1097,18 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       spFilter,
       onSpFilter: setSpFilter,
       spSpecies,
-      onRunSuperPicky: () => folder && openSuperPickyFor(folder.root),
+      onRunSuperPicky: () => folder && (folder.review ? openSuperPickyFor(...folder.review.dirs) : openSuperPickyFor(folder.root)),
       spRunning: busyHere(spRun),
       spProgressPct: percent(spRun),
       aesthetics,
       aeFilter,
       onAeFilter: setAeFilter,
-      onRunAesthetics: aeOn ? () => folder && openAestheticsFor(folder.root) : undefined,
+      onRunAesthetics: aeOn && !folder?.review ? () => folder && openAestheticsFor(folder.root) : undefined,
       aeRunning: busyHere(aeRun),
       aeProgressPct: percent(aeRun),
     },
     folderProps: {
-      onRunSuperPicky: openSuperPickyFor,
+      onRunSuperPicky: (dir) => openSuperPickyFor(dir),
       spRunningDir: spRun?.running ? spRun.dir : null,
       canExportReport,
       canExportEbird,
@@ -1198,7 +1228,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
               </span>
             </button>
           ),
-    renderHome: (tipsBar) =>
+    renderHome: (tipsBar, review) =>
       homeMode === "cull" ? (
             <SuperPickyWorkbench
               seedDirs={spSeed}
@@ -1217,6 +1247,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
               onExport={openSpExport}
               workerStatus={workerStatus}
               tipsBar={tipsBar}
+              review={review}
             />
       ) : null,
     dialogs: {

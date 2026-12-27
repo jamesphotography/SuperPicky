@@ -21,6 +21,14 @@ export function isCollectionRoot(root: string | null | undefined): boolean {
   return Boolean(root && root.startsWith(COLLECTION_ROOT_PREFIX));
 }
 
+/** 一批待复核的照片，见 `review.ts` / A batch of photos to review, see `review.ts`. */
+export const REVIEW_ROOT_PREFIX = "batch://";
+
+/** 不是真实文件夹，条目的 `rel` 是完整路径 / Not a real folder: every `rel` in it is a full path. */
+export function isVirtualRoot(root: string | null | undefined): boolean {
+  return isCollectionRoot(root) || Boolean(root?.startsWith(REVIEW_ROOT_PREFIX));
+}
+
 export function collectionIdOfRoot(root: string | null | undefined): string | null {
   return root && root.startsWith(COLLECTION_ROOT_PREFIX)
     ? root.slice(COLLECTION_ROOT_PREFIX.length)
@@ -34,7 +42,7 @@ export function normalizePhotoPath(p: string): string {
 /** Resolves an entry's full disk path for both normal folders and virtual collections. */
 export function fullPathOfEntry(root: string, rel: string): string {
   const normRel = normalizePhotoPath(rel);
-  if (isCollectionRoot(root) || normRel.startsWith("/") || /^[A-Za-z]:\//.test(normRel)) {
+  if (isVirtualRoot(root) || normRel.startsWith("/") || /^[A-Za-z]:\//.test(normRel)) {
     return normRel;
   }
   const sep = root.includes("\\") ? "\\" : "/";
@@ -234,6 +242,25 @@ export function removeFromNamedCollection(id: string, rawPaths: readonly string[
     ),
   });
   return removed;
+}
+
+/** 照片改名或被搬动后，收藏跟着换路径，`pairs` 是 (旧, 新) / Collections follow renamed and moved photos, `(old, new)`. */
+export function movePhotosInCollections(pairs: readonly (readonly [string, string])[]): void {
+  const to = new Map(pairs.map(([a, b]) => [normalizePhotoPath(a), normalizePhotoPath(b)]));
+  const moved = (paths: string[]) =>
+    paths.some((p) => to.has(p)) ? [...new Set(paths.map((p) => to.get(p) ?? p))] : paths;
+  const quick = moved(state.quick);
+  const named = state.named.map((c) => {
+    const paths = moved(c.paths);
+    return paths === c.paths ? c : { ...c, paths };
+  });
+  if (quick === state.quick && named.every((c, i) => c === state.named[i])) return;
+  commit({ quick, named });
+}
+
+/** 收藏里的全部照片 / Every photo in any collection. */
+export function allCollectionPaths(): string[] {
+  return [...new Set([...state.quick, ...state.named.flatMap((c) => c.paths)])];
 }
 
 export function getCollectionPaths(id: string): string[] {

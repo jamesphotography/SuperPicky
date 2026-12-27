@@ -1120,5 +1120,27 @@
   },
   "spRun": {
     "cancelling": "正在取消…"
+  },
+  "review": {
+    "title": "待複核",
+    "photos_other": "{{count}} 張",
+    "seen_other": "已看 {{count}}",
+    "allSeen": "已看完",
+    "empty": "沒有照片了",
+    "start": "開始複核",
+    "continue": "繼續複核",
+    "open": "開啟",
+    "offline": "磁碟未連接",
+    "partOffline": "部分資料夾的磁碟未連接",
+    "missing": "找不到資料夾，可能已改名或刪除",
+    "partMissing": "部分資料夾找不到",
+    "removeHint": "從清單移除",
+    "removeAsk": "不再列出「{{name}}」？照片和資料夾都不動。",
+    "remove": "移除",
+    "keep": "保留",
+    "progress": "已看 {{seen}} / {{total}}",
+    "progressHint": "單張或對比時停留半秒，或打過星級、旗標、色標，就算看過",
+    "unseen": "未看",
+    "unseenOnly": "只看還沒看過的"
   }
 }

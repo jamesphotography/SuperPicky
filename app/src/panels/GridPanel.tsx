@@ -40,12 +40,14 @@ export interface Filter {
   flag: FlagFilter;
   labels: Label[];
   media: MediaFilter;
+  /** 只看还没看过的，用在待复核的批次里 / Only photos not seen yet, in a batch to review. */
+  unseen: boolean;
 }
 
-export const NO_FILTER: Filter = { minRating: 0, flag: "all", labels: [], media: "all" };
+export const NO_FILTER: Filter = { minRating: 0, flag: "all", labels: [], media: "all", unseen: false };
 
 export function isFiltering(f: Filter) {
-  return f.minRating > 0 || f.flag !== "all" || f.labels.length > 0 || f.media !== "all";
+  return f.minRating > 0 || f.flag !== "all" || f.labels.length > 0 || f.media !== "all" || f.unseen;
 }
 
 export interface Counts {
@@ -275,6 +277,20 @@ export function GridPanel(p: GridPanelProps) {
             {flagBtn("unflagged", <Minus size={ICON.sm} />, t("filter.unflaggedShort"), t("filter.unflagged"))}
             {flagBtn("reject", <X size={ICON.sm} />, t("info.reject"), t("filter.rejects"))}
           </div>
+          {folder.review && (
+            <button
+              type="button"
+              title={t("review.unseenOnly")}
+              aria-pressed={filter.unseen}
+              onClick={() => onFilter({ ...filter, unseen: !filter.unseen })}
+              className={clsx(
+                "h-6 rounded-md px-2 transition-colors",
+                filter.unseen ? "bg-card-active text-text-primary" : "bg-bg-primary text-text-secondary hover:text-text-primary",
+              )}
+            >
+              {t("review.unseen")}
+            </button>
+          )}
           <Popover
             align="right"
             className="w-64 space-y-3"

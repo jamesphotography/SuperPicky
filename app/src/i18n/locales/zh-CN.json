@@ -1120,5 +1120,27 @@
   },
   "spRun": {
     "cancelling": "正在取消…"
+  },
+  "review": {
+    "title": "待复核",
+    "photos_other": "{{count}} 张",
+    "seen_other": "已看 {{count}}",
+    "allSeen": "已看完",
+    "empty": "没有照片了",
+    "start": "开始复核",
+    "continue": "继续复核",
+    "open": "打开",
+    "offline": "磁盘未连接",
+    "partOffline": "部分文件夹的磁盘未连接",
+    "missing": "找不到文件夹，可能已改名或删除",
+    "partMissing": "部分文件夹找不到",
+    "removeHint": "从列表移除",
+    "removeAsk": "不再列出「{{name}}」？照片和文件夹都不动。",
+    "remove": "移除",
+    "keep": "保留",
+    "progress": "已看 {{seen}} / {{total}}",
+    "progressHint": "单张或对比时停留半秒，或打过星级、旗标、色标，就算看过",
+    "unseen": "未看",
+    "unseenOnly": "只看还没看过的"
   }
 }
