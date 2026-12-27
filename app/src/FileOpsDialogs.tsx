@@ -236,12 +236,13 @@ export const DIALOG_WIDTH = {
   confirm: "max-w-xl",
   /** 全部功能型对话框统一尺寸，与「从存储卡导入」一致 / Unified full-size workspace dialogs. */
   panel: "w-[72rem] max-w-[92vw]",
-  // Legacy aliases kept mapped to the unified scale so every functional dialog matches IngestDialog.
-  sm: "max-w-xl",
-  md: "w-[72rem] max-w-[92vw]",
-  lg: "w-[72rem] max-w-[92vw]",
-  xl: "w-[72rem] max-w-[92vw]",
-  xxl: "w-[72rem] max-w-[92vw]",
+  // 表单类弹窗按上面的梯度封顶，屏幕再宽也不跟着拉宽；工作区类弹窗用 panel。
+  // Form dialogs are capped by the scale above however wide the screen; workspace dialogs use panel.
+  sm: "max-w-lg",
+  md: "max-w-xl",
+  lg: "max-w-2xl",
+  xl: "max-w-4xl",
+  xxl: "max-w-5xl",
 } as const;
 
 export function DialogShell({
