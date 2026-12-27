@@ -276,15 +276,15 @@ export function SpeciesEditDialog({ count, current, onSearch, onReidentify, onAp
             )}
           </ul>
         )}
-        <label className={clsx("flex items-center gap-2", !currentLabel && "opacity-50")}>
-          <input
-            type="checkbox"
-            checked={whole}
-            disabled={!currentLabel || busy}
-            onChange={(e) => setWhole(e.target.checked)}
-          />
-          <span>{t("spSpecies.wholeSpecies", { name: currentLabel || "—" })}</span>
-        </label>
+        {/* 整种合并要有来源鸟种；没认出鸟种时改为说明怎么多选批量改。 / A whole-species merge needs a source species; without one, explain multi-select instead. */}
+        {currentLabel ? (
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={whole} disabled={busy} onChange={(e) => setWhole(e.target.checked)} />
+            <span>{t("spSpecies.wholeSpecies", { name: currentLabel })}</span>
+          </label>
+        ) : (
+          count === 1 && <p className="m-0 text-text-secondary">{t("spSpecies.multiSelectHint")}</p>
+        )}
         <p className="m-0 text-xs text-text-tertiary">{t("spSpecies.note")}</p>
         {askNoBird && <p className="m-0 text-xs text-warning">{t("spSpecies.noBirdNote")}</p>}
         {error && <ErrorBanner copyText={error}>{error}</ErrorBanner>}

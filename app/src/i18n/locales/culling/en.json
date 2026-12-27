@@ -142,6 +142,7 @@
     "candidates": "Re-identified candidates (current photo)",
     "reidNone": "No candidate species",
     "wholeSpecies": "Change every “{{name}}” photo in this batch (merge species)",
+    "multiSelectHint": "To name several unidentified photos at once: close this window, press G for the grid, select them, then change the species.",
     "note": "Photos move to the new species folder and the report and metadata are updated; a burst changes as a group.",
     "pick": "Pick a species",
     "apply": "Change to “{{name}}”",
