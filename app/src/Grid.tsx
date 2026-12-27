@@ -22,6 +22,8 @@ export function onPickDown(e: React.MouseEvent, fn: (mods: PickMods) => void) {
 }
 
 const OVERSCAN_ROWS = 3;
+/** The grid unmounts while the loupe is open; this brings it back where it was. */
+let lastScroll = { generation: -1, top: 0 };
 /** Short backoff for 503-cancelled thumbnails so scroll-stop fills quickly. */
 const RETRY_DELAYS = [35, 90, 180];
 const retryFlushListeners = new Set<() => void>();
@@ -108,6 +110,9 @@ export function Grid(props: GridProps) {
     count: rowCount,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => cell,
+    // virtual-core scrolls to this when it first gets the scroll element, after
+    // any offset set earlier, so the loupe round trip must restore through it.
+    initialOffset: () => (lastScroll.generation === generation ? lastScroll.top : 0),
     paddingStart: 4,
     paddingEnd: 4,
     overscan: OVERSCAN_ROWS,
@@ -119,9 +124,13 @@ export function Grid(props: GridProps) {
 
   // New folder: reset BOTH DOM scrollTop and virtualizer's cached scrollOffset,
   // and force a measure pass so rows paint immediately without waiting for a scroll event.
-  useLayoutEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
-    v.scrollToOffset(0);
+  // Same folder (back from the loupe): restore the offset it was left at.
+  // useEffect for the same reason as the ResizeObserver above: on mount the
+  // parent's scroll ref is still null during this component's layout effects.
+  useEffect(() => {
+    const top = lastScroll.generation === generation ? lastScroll.top : 0;
+    if (scrollRef.current) scrollRef.current.scrollTop = top;
+    v.scrollToOffset(top);
     v.measure();
   }, [generation, scrollRef, v]);
   const reportedGen = useRef(-1);
@@ -137,6 +146,7 @@ export function Grid(props: GridProps) {
     if (!el) return;
     let timer: number | undefined;
     const onScroll = () => {
+      lastScroll = { generation, top: el.scrollTop };
       window.clearTimeout(timer);
       timer = window.setTimeout(flushFailedThumbs, 45);
     };
@@ -145,12 +155,13 @@ export function Grid(props: GridProps) {
       el.removeEventListener("scroll", onScroll);
       window.clearTimeout(timer);
     };
-  }, [scrollRef]);
+  }, [scrollRef, generation]);
 
-  // Keep the selection on screen when it moves by keyboard.
+  // Keep the selection on screen when it moves by keyboard. Until the width is
+  // measured `cols` is 1, which would scroll to the wrong row.
   useEffect(() => {
-    if (selectedPos >= 0) v.scrollToIndex(Math.floor(selectedPos / cols), { align: "auto" });
-  }, [selectedPos, cols, v]);
+    if (width > 0 && selectedPos >= 0) v.scrollToIndex(Math.floor(selectedPos / cols), { align: "auto" });
+  }, [selectedPos, cols, width, v]);
 
   const rows = v.getVirtualItems();
   const firstRow = rows.length ? rows[0].index : 0;
