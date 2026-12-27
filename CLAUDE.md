@@ -235,7 +235,7 @@ SuperPicky 5.0 采用「**模型外置到用户数据目录 + 两种安装包（
      "latest": {
        "tag": "v5.0.1",
        "notes": "本次更新说明…",
-       "proxies": ["https://dl.superpicky.app", "https://gh-proxy.com"],
+       "proxies": ["https://gh-proxy.com", "https://dl.superpicky.app"],
        "update_packages": {
          "macos_arm64": {
            "filename": "SuperPicky-5.0.1-update-arm64.pkg",
