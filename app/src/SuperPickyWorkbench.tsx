@@ -773,7 +773,7 @@ export function SuperPickyWorkbench({
                     onChange={(e) => {
                       const v = toFolderLayout(e.target.value);
                       setParams((p) => ({ ...p, folderLayout: v }));
-                      saver.save([["folder_layout", JSON.stringify(v)]]);
+                      saver.save([["folder_layout", v]]);
                     }}
                     className="rounded-md border border-border-color bg-surface px-1.5 py-0.5 text-xs text-text-primary"
                   >
