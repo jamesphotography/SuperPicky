@@ -12,6 +12,7 @@
 - **Smaller Mac update** (about 87 MB instead of 127 MB)
 - **New splash photo**: "Blue Sea Blossoms", Australia
 - **Fixed**: choosing where photos go after culling (such as leaving them in place) on the culling page failed with "Invalid value", and later changes there were not saved either
+- **Fixed on Windows**: culling results on a NAS or network share could not be read, so Statistics showed "databases could not be read" and stars were missing in folders opened by their network path
 
 ---
 
@@ -29,6 +30,7 @@
 - **Mac 更新包更小**：约 127 MB 减到 87 MB
 - **启动画面换新**：澳大利亚的《碧海繁花》
 - **修复选片台「选片后」选「留在原处」等选项时报「值不合法」**，之后改的其他参数也存不进去
+- **修复 Windows 上读不了 NAS（网络共享）里的选片结果**：统计页提示「数据库无法读取」，用网络路径打开的文件夹不显示星级
 
 ---
 

@@ -215,6 +215,11 @@ pub fn sqlite_uri(path: &Path, query: &str) -> String {
     if stripped.as_bytes().get(1) == Some(&b':') {
         out.push('/');
     }
+    // 网络路径（//nas/share/…）前要写一个空主机名，否则 SQLite 把 nas 当主机名而拒绝打开。
+    // Network paths need an empty authority: SQLite refuses `file://nas/…` ("invalid uri authority").
+    if stripped.starts_with("//") {
+        out.push_str("//");
+    }
     for c in stripped.chars() {
         match c {
             '?' => out.push_str("%3F"),
@@ -772,11 +777,45 @@ mod tests {
         );
         assert_eq!(
             sqlite_uri(Path::new(r"\\?\UNC\nas\share\a.db"), "mode=ro"),
-            "file://nas/share/a.db?mode=ro"
+            "file:////nas/share/a.db?mode=ro"
+        );
+        assert_eq!(
+            sqlite_uri(Path::new(r"\\nas\share\a.db"), "mode=ro"),
+            "file:////nas/share/a.db?mode=ro"
         );
         assert_eq!(
             sqlite_uri(Path::new("/tmp/a%20b.db"), "mode=ro"),
             "file:/tmp/a%2520b.db?mode=ro"
         );
+    }
+
+    /// 回归：NAS 上的 report.db 全部「无法读取」。`file://nas/…` 里的 `nas` 会被 SQLite 当成主机名而拒绝。
+    ///
+    /// Regression: every report.db on a NAS was "unreadable", because SQLite takes the server in
+    /// `file://nas/…` for a URI authority and refuses it.
+    #[test]
+    fn network_style_paths_open() {
+        let t = TempDir::new("uri-net");
+        let db = t.path().join("a#1.db");
+        Connection::open(&db).unwrap().execute_batch("CREATE TABLE t(x)").unwrap();
+        // The same file, reached through a path that starts with two separators.
+        #[cfg(not(windows))]
+        let net = vec![format!("/{}", db.display())];
+        // This PC's own administrative share, plain and as `canonicalize` returns it.
+        #[cfg(windows)]
+        let net: Vec<String> = {
+            let real = db.canonicalize().unwrap().to_string_lossy().replace(r"\\?\", "").replacen(':', "$", 1);
+            if !Path::new(&format!(r"\\localhost\{real}")).exists() {
+                assert!(std::env::var_os("CI").is_none(), "no administrative share on CI");
+                eprintln!("skipped: no administrative share");
+                return;
+            }
+            vec![format!(r"\\localhost\{real}"), format!(r"\\?\UNC\localhost\{real}")]
+        };
+        for path in net {
+            let conn = crate::stats::scan::open_immutable(Path::new(&path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+            let n: i64 = conn.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).unwrap_or_else(|e| panic!("{path}: {e}"));
+            assert_eq!(n, 0);
+        }
     }
 }
