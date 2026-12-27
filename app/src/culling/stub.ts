@@ -12,6 +12,7 @@ const NO_BURSTS: Culling["groupBursts"] = () => [];
 const NO_CROPS = { available: false, on: false, toggle: noop, crops: null, load: async () => null };
 const NO_METADATA = { syncOptions: null, section: null };
 const NO_FRAMES = () => null;
+const NO_AUTO_CULL = { option: null, note: null, onStart: noop, onImported: noop };
 const NO_LIFT = { factorOf: () => 1, note: null };
 const NO_FOLDER_PROPS: Culling["folderProps"] = {};
 
@@ -26,6 +27,9 @@ const empty = {
     hasBirdCrops: false,
     marksLocked: false,
     notifyMarksLocked: noop,
+    cullRunning: false,
+    cullImported: async () => ({ kind: "nothing" }),
+    openWorkbench: noop,
     flushWriteback: async () => {},
     onPhotosRemoved: async () => {},
     onFolderOpened: noop,
@@ -82,6 +86,7 @@ const empty = {
   useCullingMetadata: () => NO_METADATA,
   FitBirdButton: Nothing,
   useBirdFrames: () => NO_FRAMES,
+  useAutoCull: () => NO_AUTO_CULL,
   useBirdLift: () => NO_LIFT,
   CullingPhotoMenu: Nothing,
   BirdCropSetting: Nothing,
@@ -115,6 +120,7 @@ export const {
   useCullingMetadata,
   FitBirdButton,
   useBirdFrames,
+  useAutoCull,
   useBirdLift,
   CullingPhotoMenu,
   BirdCropSetting,

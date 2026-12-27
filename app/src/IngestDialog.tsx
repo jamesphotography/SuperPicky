@@ -30,40 +30,58 @@ import {
   type IngestReport,
   type ScanResult,
 } from "./api";
+import { useAutoCull, type Culling } from "@culling";
 import { EraseCardDialog } from "./EraseCardDialog";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
-import { formatBytes, ingestOutcome, updateIngestPrefs, useIngestPrefs, useIngestProgress } from "./ingest";
+import { formatBytes, ingestOutcome, sameCardFiles, updateIngestPrefs, useIngestPrefs, useIngestProgress, type ParkedImport } from "./ingest";
 import { IngestPreviewGrid } from "./IngestPreviewGrid";
 import {
   activeDaysForSelection,
   buildDateGroups,
+  choicesAfterScan,
   selectOnlyLatestDate,
   setGroupChecked,
   setRangeChecked,
   summarizeSelection,
   togglePath,
+  type IngestChoices,
   type VisibleFile,
 } from "./ingestSelection";
 import { Button, ErrorBanner, ICON, } from "./ui";
 import { DayPlaces } from "./metadata/DayPlacePicker";
-import { initialDayPlaces, needsPlace, resolveDayPlace, type DayPlaceChoice } from "./metadata/dayPlaces";
+import { needsPlace, resolveDayPlace, type DayPlaceChoice } from "./metadata/dayPlaces";
 import { PresetManager } from "./metadata/PresetManager";
 import { getPlaces, toMetaUpdate, toPlaceUpdate, useMetaPresets } from "./metadata/presets";
 import { inputCls } from "./metadata/shared";
 
 interface Props {
+  culling: Pick<Culling, "cullImported" | "cullRunning" | "openWorkbench">;
   initialSources: string[];
   cards: CardInfo[];
   onRefreshCards: () => void;
   onOpenFolder: (dest: string) => void;
+  /**
+   * 收起：结果还在，再打开导入就能回来 / Put aside: the result stays, opening the import window brings it back.
+   */
+  hidden: boolean;
+  /** 回来时：重新核对是不是同一张卡，或（卡已拔掉）直接显示 / On return: check the card, or keep (card gone). */
+  returnMode: "check" | "keep";
+  onPark: (parked: ParkedImport) => void;
+  /** 放下这次结果，重新开始 / Drop this result and start over. */
+  onRestart: () => void;
   onClose: () => void;
 }
 
 export function IngestDialog({
+  culling,
   initialSources,
   cards,
   onRefreshCards,
   onOpenFolder,
+  hidden,
+  returnMode,
+  onPark,
+  onRestart,
   onClose,
 }: Props) {
   const { t } = useTranslation();
@@ -103,6 +121,11 @@ export function IngestDialog({
   const [showMetaFailed, setShowMetaFailed] = useState(false);
   const [excludedPaths, setExcludedPaths] = useState<Set<string>>(() => new Set());
   const lastClickedRef = useRef<{ displayIdx: number; checked: boolean } | null>(null);
+  /** 供扫描结束时读取的当前选择 / The current choices, for a scan that ends later. */
+  const choices = useRef<IngestChoices>({ excluded: excludedPaths, places: dayChoices });
+  choices.current = { excluded: excludedPaths, places: dayChoices };
+  /** 当前勾选对应的文件清单 / The files the current ticks are about. */
+  const scannedFiles = useRef<ScanResult["files"] | null>(null);
   const presets = useMetaPresets();
   const activePreset = presets.find((p) => p.id === prefs.metaPresetId) ?? null;
   const subOpen = managePresets || placeDialogOpen || lightboxOpen || eraseOpen;
@@ -112,9 +135,30 @@ export function IngestDialog({
     [selectedCards, extraDirs],
   );
 
+  const park = () => onPark({ sources, cards: Array.from(new Set([...cardPaths, ...selectedCards])) });
+  const autoCull = useAutoCull(culling, park);
+
+  /**
+   * 收起后要重新核对卡，核对完之前不显示「可以格式化」之类的结论。
+   * Set while the window is put aside and until the card has been checked again: no verdict about the card meanwhile.
+   */
+  const [recheck, setRecheck] = useState(false);
+
   const scanSeq = useRef(0);
+  /**
+   * 结果对应的文件清单，等下一次扫描核对；放在 ref 里，中途换了扫描也不会漏核对。
+   * The files the shown result is about, compared by whichever scan finishes: other files on the card drop the result.
+   */
+  const toCheck = useRef<ScanResult["files"] | null>(null);
   const rescan = useCallback(() => {
+    const checked = (same: boolean) => {
+      if (!same) setReport(null);
+      toCheck.current = null;
+      setRecheck(false);
+    };
     if (sources.length === 0) {
+      scannedFiles.current = null;
+      if (toCheck.current) checked(false);
       setScan(null);
       setScanning(false);
       return;
@@ -125,17 +169,21 @@ export function IngestDialog({
     void ingestScan(sources, prefs.destRoot || null, prefs.dateLayout)
       .then((res) => {
         if (scanSeq.current === seq) {
+          if (toCheck.current) checked(sameCardFiles(toCheck.current, res.files));
           setScan(res);
-          // Places are empty by default on every scan (never carried over from another card).
-          setDayChoices(initialDayPlaces(res.days));
-          // Fresh scan defaults to all selected.
-          setExcludedPaths(new Set());
-          lastClickedRef.current = null;
+          const next = choicesAfterScan(scannedFiles.current, res, choices.current);
+          if (next !== choices.current) {
+            setDayChoices(next.places);
+            setExcludedPaths(next.excluded);
+            lastClickedRef.current = null;
+          }
+          scannedFiles.current = res.files;
           setScanning(false);
         }
       })
       .catch((e) => {
         if (scanSeq.current === seq) {
+          if (toCheck.current) checked(false);
           setError(errorText(e));
           setScanning(false);
         }
@@ -146,6 +194,27 @@ export function IngestDialog({
     if (!running) rescan();
   }, [rescan, running]);
 
+  const wasHidden = useRef(false);
+  useEffect(() => {
+    if (hidden) {
+      wasHidden.current = true;
+      setRecheck(true);
+      return;
+    }
+    if (!wasHidden.current) return;
+    wasHidden.current = false;
+    if (returnMode === "keep") {
+      // The card is gone: another one put in later must not look like the one this result is about.
+      setSelectedCards([]);
+      setRecheck(false);
+    } else {
+      toCheck.current = scan?.files ?? [];
+      rescan();
+    }
+    // Only when the window comes back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hidden]);
+
   useEffect(() => {
     return () => {
       void ingestCloseSessions().catch(() => {});
@@ -153,6 +222,7 @@ export function IngestDialog({
   }, []);
 
   useEffect(() => {
+    if (hidden) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !running && !subOpen) {
         e.stopPropagation();
@@ -161,7 +231,7 @@ export function IngestDialog({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [running, subOpen, onClose]);
+  }, [hidden, running, subOpen, onClose]);
 
   const toggleCard = (path: string) => {
     setReport(null);
@@ -219,11 +289,13 @@ export function IngestDialog({
       setError(t("ingest.errNeedBackup"));
       return;
     }
+    const { dateLayout } = prefs;
     setRunning(true);
     setReport(null);
     setError(null);
     setEjectMsg(null);
     setErased(null);
+    autoCull.onStart();
     clearProgress();
     try {
       const places: Record<string, PlaceUpdate> = {};
@@ -249,7 +321,7 @@ export function IngestDialog({
       const rep = await ingestStart(sources, {
         destRoot: prefs.destRoot,
         backupRoot: prefs.backupEnabled && prefs.backupRoot ? prefs.backupRoot : null,
-        dateLayout: prefs.dateLayout,
+        dateLayout,
         includeRaw,
         includeStandaloneJpeg,
         includePairedJpeg: prefs.includePairedJpeg,
@@ -265,6 +337,7 @@ export function IngestDialog({
         selectedPaths: selection.selectedPaths,
       });
       setReport(rep);
+      if (!checkOnly) autoCull.onImported(rep, dateLayout === "flat");
     } catch (e) {
       setError(formatErr(String(e)));
     } finally {
@@ -391,6 +464,7 @@ export function IngestDialog({
     : [];
 
   return (
+    <div className={hidden ? "hidden" : "contents"}>
     <DialogShell
       title={t("ingest.title")}
       onClose={() => !running && onClose()}
@@ -409,6 +483,7 @@ export function IngestDialog({
               selectedCount={selection.selectedCount}
               selectedBytes={selection.selectedBytes}
               disabled={running}
+              hidden={hidden}
               onToggleFile={handleToggleFile}
               onToggleGroup={handleToggleGroup}
               onSelectAll={handleSelectAll}
@@ -743,12 +818,19 @@ export function IngestDialog({
 
         {report && (
           <div className="flex flex-col gap-2 rounded-md border border-border-color bg-bg-secondary p-3 text-xs">
-            <div className="text-text-secondary">
-              {t("ingest.reportCounts", {
-                imported: report.imported,
-                skipped: report.skippedExisting,
-                verified: report.verifiedFiles,
-              })}
+            <div className="flex items-start justify-between gap-3 text-text-secondary">
+              <span>
+                {t("ingest.reportCounts", {
+                  imported: report.imported,
+                  skipped: report.skippedExisting,
+                  verified: report.verifiedFiles,
+                })}
+              </span>
+              {!running && (
+                <button type="button" onClick={onRestart} className="shrink-0 text-accent hover:underline">
+                  {t("ingest.newImport")}
+                </button>
+              )}
             </div>
 
             {(report.metaWritten > 0 || report.gpsWritten > 0) && (
@@ -802,6 +884,8 @@ export function IngestDialog({
           </div>
         </div>
 
+        {report && !running && autoCull.note}
+
         {/* Footer actions */}
         <div className="flex items-center justify-end gap-2 border-t border-border-color pt-3">
           {running ? (
@@ -810,23 +894,33 @@ export function IngestDialog({
             </Button>
           ) : report ? (
             <>
-              <IngestOutcomeNote
-                report={report}
-                ejectMsg={ejectMsg}
-                erased={erased}
-                onReimport={report.cancelled ? null : () => void start({ reimportDiscarded: true })}
-              />
-              {erased === null && report.failed.length > 0 && (
+              {recheck ? (
+                <span role="status" className="mr-auto text-xs text-text-secondary">{t("ingest.recheckingCard")}</span>
+              ) : (
+                <IngestOutcomeNote
+                  report={report}
+                  ejectMsg={ejectMsg}
+                  erased={erased}
+                  onReimport={report.cancelled ? null : () => void start({ reimportDiscarded: true })}
+                />
+              )}
+              {!recheck && erased === null && report.failed.length > 0 && (
                 <Button variant="secondary" onClick={() => void start()}>
                   {t("ingest.retry")}
                 </Button>
               )}
-              {erased === null && ["unverified", "skippedUnverified"].includes(ingestOutcome(report)) && (
-                <Button variant="secondary" title={t("ingest.checkContentsHint")} onClick={() => void start({ checkOnly: true })}>
+              {!recheck && erased === null && ["unverified", "skippedUnverified"].includes(ingestOutcome(report)) && (
+                <Button
+                  variant="secondary"
+                  // Culling rewrites and moves the copies meanwhile: comparing them would report false failures.
+                  disabled={culling.cullRunning}
+                  title={t(culling.cullRunning ? "ingest.checkContentsBusy" : "ingest.checkContentsHint")}
+                  onClick={() => void start({ checkOnly: true })}
+                >
                   {t("ingest.checkContents")}
                 </Button>
               )}
-              {erased === null && !report.cancelled && erasable.length > 0 && (
+              {!recheck && erased === null && !report.cancelled && erasable.length > 0 && (
                 <Button variant="secondary" onClick={() => setEraseOpen(true)}>
                   {t("ingest.erase.open")}
                 </Button>
@@ -841,7 +935,7 @@ export function IngestDialog({
                 icon={FolderOpen}
                 onClick={() => {
                   onOpenFolder(report.destRoot);
-                  onClose();
+                  park();
                 }}
               >
                 {t("ingest.openDest")}
@@ -860,6 +954,7 @@ export function IngestDialog({
                   {t("ingest.meta.unsetDays", { count: unsetDays })}
                 </span>
               )}
+              {autoCull.option}
               <Button variant="primary" icon={Download} disabled={!canStart} onClick={() => void start()}>
                 {t("ingest.start", { count: totalSelectedCount })}
               </Button>
@@ -890,6 +985,7 @@ export function IngestDialog({
       )}
       {managePresets && <PresetManager onClose={() => setManagePresets(false)} />}
     </DialogShell>
+    </div>
   );
 }
 

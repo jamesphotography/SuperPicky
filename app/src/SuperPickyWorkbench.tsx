@@ -35,6 +35,7 @@ import { createConfigReader, createConfigSaver, engineConfigJobs, onEngineConfig
 import { valuesOf } from "./engineSettings";
 import { metadataNoteKey, metadataOutputState } from "./metadataOutput";
 import { spPlatform } from "./platform";
+import { applyEngineValues, DEFAULT_PARAMS, type QuickParams } from "./quickParams";
 import { getSuperPickyConfig } from "./superpickyRunner";
 import {
   planStart,
@@ -42,7 +43,6 @@ import {
   runOptionsFor,
   sharedOptionsFrom,
   toFolderLayout,
-  type SpFolderLayout,
   mergeFolders,
   overallProgress,
   type SpQueueItem,
@@ -67,74 +67,15 @@ interface QueueEntry {
   mode: "incremental" | "rerun";
 }
 
-interface QuickParams {
-  loaded: boolean;
-  skillLevel: string;
-  ratingAlgorithm: "v2" | "v1";
-  flightCheck: boolean;
-  burstCheck: boolean;
-  birdidAuto: boolean;
-  quota3: number;
-  quota2: number;
-  /** Aesthetics share of the V2 ranking, %. */
-  aesShare: number;
-  sharpness: number;
-  aesthetics: number;
-  /** Where photos go after culling; "flat" leaves them in place. */
-  folderLayout: SpFolderLayout;
-  /** Metadata settings, only to warn when stars will not be written into the photos. */
-  metadataMode: string;
-  metadataRating: boolean;
-}
-
 /** Engine stages after the last photo is scored (tools/cli_processor.py `_STAGE_KEY_MAP`). */
 const FINISHING_STAGES = new Set(["identify", "score", "write", "organize", "cleanup"]);
 /** Engine stage before the first photo is scored: reading capture times, extracting previews. */
 const PREPARE_STAGE = "prepare";
 
-const DEFAULT_PARAMS: QuickParams = {
-  loaded: false,
-  skillLevel: "intermediate",
-  ratingAlgorithm: "v2",
-  flightCheck: true,
-  burstCheck: true,
-  birdidAuto: true,
-  quota3: 15,
-  quota2: 25,
-  aesShare: 35,
-  sharpness: 400,
-  aesthetics: 5.0,
-  folderLayout: "species-first",
-  metadataMode: "embedded",
-  metadataRating: true,
-};
-
-/** Takes engine setting values over into the quick parameters; other keys are ignored. */
-function applyEngineValues(prev: QuickParams, vals: Record<string, unknown>): QuickParams {
-  const pick = <T,>(key: string, convert: (v: unknown) => T, old: T): T =>
-    vals[key] !== undefined && vals[key] !== null ? convert(vals[key]) : old;
-  return {
-    ...prev,
-    skillLevel: pick("skill_level", String, prev.skillLevel),
-    ratingAlgorithm: pick("rating_algorithm", (v) => (v === "v1" ? "v1" : "v2"), prev.ratingAlgorithm),
-    flightCheck: pick("flight_check", Boolean, prev.flightCheck),
-    burstCheck: pick("burst_check", Boolean, prev.burstCheck),
-    birdidAuto: pick("birdid_auto_identify", Boolean, prev.birdidAuto),
-    quota3: pick("rating_quota3", Number, prev.quota3),
-    quota2: pick("rating_quota2", Number, prev.quota2),
-    aesShare: pick("v2_aesthetics_weight", Number, prev.aesShare),
-    sharpness: pick("rating_sharpness", Number, prev.sharpness),
-    aesthetics: pick("rating_aesthetics", Number, prev.aesthetics),
-    folderLayout: pick("folder_layout", toFolderLayout, prev.folderLayout),
-    metadataMode: pick("metadata_write_mode", String, prev.metadataMode),
-    metadataRating: pick("metadata_write_rating", Boolean, prev.metadataRating),
-  };
-}
-
 interface Props {
-  /** Folder injected by the toolbar / folder-tree "Cull" action, added to the list once. */
-  seedDir: string | null;
-  /** Called when `seedDir` was added; the owner clears it so it never comes back by itself. */
+  /** Folders injected by the toolbar, the folder tree or an import, added to the list once. */
+  seedDirs: string[] | null;
+  /** Called when `seedDirs` were added; the owner clears it so they never come back by themselves. */
   onSeedUsed: () => void;
   /** Folders listed when the page was last left. */
   initialDirs: string[];
@@ -169,7 +110,7 @@ function baseName(path: string): string {
  * in the top bar (App.tsx), which leaves the height to the console.
  */
 export function SuperPickyWorkbench({
-  seedDir,
+  seedDirs,
   onSeedUsed,
   initialDirs,
   onDirsChange,
@@ -343,10 +284,10 @@ export function SuperPickyWorkbench({
   // Folder handed over by the toolbar / folder tree: taken once. A folder the user removed
   // must not return when `addDirs` changes (bird-ID switch, language) or the page remounts.
   useEffect(() => {
-    if (!seedDir) return;
-    addDirs([seedDir]);
+    if (!seedDirs) return;
+    addDirs(seedDirs);
     onSeedUsed();
-  }, [seedDir, onSeedUsed, addDirs]);
+  }, [seedDirs, onSeedUsed, addDirs]);
 
   // Folders kept from the last visit need a fresh plan, once.
   const restoredRef = useRef(false);

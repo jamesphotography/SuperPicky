@@ -18,7 +18,10 @@ import {
   superpickyCancel,
   superpickyForgetMissing,
   superpickyMarkNoBird,
+  superpickyConfigGet,
   superpickyMergeSpecies,
+  superpickyPlan,
+  superpickyProbe,
   superpickyReidentify,
   superpickySetRating,
   superpickyReset,
@@ -37,11 +40,14 @@ import {
   type SuperPickyRunOptions,
   type SuperPickyWorkerStatus,
 } from "../api";
+import { startAutoCull, type AutoCullItem } from "../autoCull";
 import { superpickyBurstStacks } from "../burstStack";
 import { BirdIdPanel } from "../BirdIdPanel";
 import { BirdNameLookup } from "../BirdNameLookup";
 import { collectionIdOfRoot, fullPathOfEntry } from "../collections";
 import { announceCompletion, queueDeservesSound } from "../completionSound";
+import { engineConfigJobs } from "../engineConfigSaver";
+import { valuesOf } from "../engineSettings";
 import { errorText } from "../errorText";
 import { entryPath } from "../entryPath";
 import { EbirdExportDialog, ReportExportDialog } from "../ExportDialogs";
@@ -58,7 +64,8 @@ import { SplashScreen } from "../SplashScreen";
 import { VideoAnalysisDialog } from "../VideoAnalysisDialog";
 import { SpeciesEditDialog } from "../SpeciesEditDialog";
 import { createRatingWriteback, type SpeciesName, type WritebackOutcome, type WritebackReport } from "../spWriteback";
-import { folderWasTouched, runQueue, type SpQueueItem, type SpSharedOptions } from "../spQueue";
+import { folderWasTouched, runOptionsFor, runQueue, sharedOptionsFrom, type SpQueueItem, type SpSharedOptions } from "../spQueue";
+import { applyEngineValues, DEFAULT_PARAMS } from "../quickParams";
 import { appendLog } from "../spRunLog";
 import { applySuperPickyEvent, type SuperPickyRunState } from "../SuperPickyDialog";
 import { SuperPickyWorkbench, type HomeViewMode } from "../SuperPickyWorkbench";
@@ -110,7 +117,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
 
   // ---- 选鸟首页和统计页 / Culling home and statistics page ----
   const [homeMode, setHomeMode] = useState<HomeViewMode>(() => settings.startupMode);
-  const [spSeed, setSpSeed] = useState<string | null>(null);
+  const [spSeed, setSpSeed] = useState<string[] | null>(null);
   const clearSpSeed = useCallback(() => setSpSeed(null), []);
   /** Folders listed on the culling page; kept here so leaving the page does not lose them. */
   const spDirsRef = useRef<string[]>([]);
@@ -658,7 +665,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       setSpRun(null);
       // "Cull this folder" means this one: do not start folders listed earlier along with it.
       spDirsRef.current = [];
-      setSpSeed(dir);
+      setSpSeed([dir]);
     }
   }, []);
 
@@ -833,6 +840,49 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     [refreshAfterRun],
   );
 
+  const cullImported = useCallback(
+    async (dirs: string[], flat: boolean) => {
+      const cfg = getSuperPickyConfig();
+      const listInWorkbench = () => {
+        if (!spRunRef.current?.running) spDirsRef.current = [];
+        setSpSeed(dirs);
+      };
+      const result = await startAutoCull(dirs, flat, {
+        isBusy: () => Boolean(spRunRef.current?.running || aeRunRef.current?.running),
+        engineReady: async () => (await superpickyProbe(cfg)).status === "ready",
+        readParams: async () => {
+          const got = await engineConfigJobs(() => superpickyConfigGet(cfg));
+          const params = applyEngineValues(DEFAULT_PARAMS, got ? valuesOf(got) : {});
+          return {
+            shared: sharedOptionsFrom(params),
+            aesShare: params.ratingAlgorithm === "v2" ? params.aesShare : null,
+          };
+        },
+        plan: (dir, shared) => superpickyPlan(dir, { ...shared, resume: false }, cfg),
+        start: (items: AutoCullItem[], shared) => {
+          listInWorkbench();
+          // 与选片台一致：一个文件夹时能直接看结果 / Like the workbench: a single folder offers its results.
+          const only = items.length === 1 ? runOptionsFor(items[0].action, shared) : null;
+          if (only) void handleStartSuperPicky(items[0].dir, only);
+          else void handleStartSuperPickyQueue(items, shared);
+        },
+        openWorkbench: () => {
+          listInWorkbench();
+          if (!spRunRef.current?.running) setSpRun(null);
+          host.current.exitFullscreen();
+          host.current.exitFocus();
+          setStatsOpen(false);
+          setHomeMode("cull");
+          host.current.setHome(true);
+        },
+      });
+      // 导入窗口可能已经关了 / The import window may be closed by now.
+      if (result.kind === "workbench") host.current.notify(t(`autoCull.reason.${result.reason}`));
+      return result;
+    },
+    [handleStartSuperPicky, handleStartSuperPickyQueue, t],
+  );
+
   const handleResetSuperPicky = useCallback(
     async (dir: string, clearSpeciesLocks = false) => {
       await flushMarks();
@@ -1003,6 +1053,9 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       <ErrorBanner className="shrink-0" message={dbNotice} onDismiss={() => setDbNotice(null)} />
     ),
     statsOpen,
+    cullRunning: Boolean(spRun?.running),
+    cullImported,
+    openWorkbench,
     dialogOpen: keysBlocked || (aeDialogDir !== null && !aeRun?.minimized),
     keysBlocked,
     onGoHome: () => {
@@ -1148,7 +1201,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     renderHome: (tipsBar) =>
       homeMode === "cull" ? (
             <SuperPickyWorkbench
-              seedDir={spSeed}
+              seedDirs={spSeed}
               onSeedUsed={clearSpSeed}
               initialDirs={spDirsRef.current}
               onDirsChange={rememberSpDirs}

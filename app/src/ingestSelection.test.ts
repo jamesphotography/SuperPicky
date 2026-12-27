@@ -8,7 +8,9 @@ import {
   setRangeChecked,
   summarizeSelection,
   togglePath,
+  choicesAfterScan,
 } from "./ingestSelection";
+import { initialDayPlaces } from "./metadata/dayPlaces";
 
 function mkFile(
   path: string,
@@ -103,5 +105,23 @@ describe("ingestSelection", () => {
     // Re-check older group -> back to all selected -> selectedPaths becomes undefined.
     const allBack = setGroupChecked(latest, groups[1].items, true);
     expect(summarizeSelection(ordered, allBack).selectedPaths).toBeUndefined();
+  });
+});
+
+describe("choicesAfterScan", () => {
+  const f = (path: string, size = 1) => ({ path, size, mtimeMs: 1 });
+  const day = { date: "2026-10-27", photos: 2, missingGps: 2, unknownGps: 0, suggested: null };
+  const chosen = { excluded: new Set(["b"]), places: { "2026-10-27": { kind: "suggested" as const, lat: 1, lon: 2 } } };
+
+  it("keeps the ticks and places when the card still has the same files, so a retry covers only what was chosen", () => {
+    expect(choicesAfterScan([f("a"), f("b")], { files: [f("a"), f("b")], days: [day] }, chosen)).toBe(chosen);
+  });
+
+  it("starts afresh for other files, or the first scan", () => {
+    for (const before of [null, [f("a")], [f("a"), f("b", 2)]]) {
+      const next = choicesAfterScan(before, { files: [f("a"), f("b")], days: [day] }, chosen);
+      expect(next.excluded.size).toBe(0);
+      expect(next.places).toEqual(initialDayPlaces([day]));
+    }
   });
 });

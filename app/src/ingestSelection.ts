@@ -8,7 +8,30 @@
  * - when `excluded` has no overlap with visible files, `selectedPaths` is
  *   `undefined` so the backend keeps `plan.unselected == 0` (safe to format).
  */
-import type { DaySummary, ScannedFile } from "./api";
+import type { DaySummary, ScannedFile, ScanResult } from "./api";
+import { sameCardFiles } from "./ingest";
+import { initialDayPlaces, type DayPlaceChoice } from "./metadata/dayPlaces";
+
+/** 预览里的勾选，和各天的地点 / The ticks in the preview, and the place of each day. */
+export interface IngestChoices {
+  excluded: Set<string>;
+  places: Record<string, DayPlaceChoice>;
+}
+
+/**
+ * 重新扫描后的勾选和地点：还是同一批文件就原样保留，「重试」「核对内容」才只涉及原先勾选的照片；
+ * 换了文件则全选、地点清空，不沿用到别的卡上。
+ * Ticks and places after a scan: kept while the files are the same, so a retry or a content check covers only what
+ * was chosen; otherwise everything is ticked and places are empty (never carried over to another card).
+ */
+export function choicesAfterScan(
+  before: Pick<ScannedFile, "path" | "size" | "mtimeMs">[] | null,
+  scan: { files: Pick<ScannedFile, "path" | "size" | "mtimeMs">[]; days: ScanResult["days"] },
+  current: IngestChoices,
+): IngestChoices {
+  if (before && sameCardFiles(before, scan.files)) return current;
+  return { excluded: new Set(), places: initialDayPlaces(scan.days) };
+}
 
 export interface CategoryFilter {
   includeRaw: boolean;

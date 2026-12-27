@@ -82,7 +82,7 @@ import { buildCompareIndices, removeCompareSlot, type CompareState } from "./com
 import { ShortcutBar } from "./ShortcutBar";
 import { addRecent, recentRecursive, useRecent, type Recent } from "./recent";
 import { getSavedRecursive, resolveRecursiveFor, setSavedRecursive } from "./recursivePrefs";
-import { useCards } from "./ingest";
+import { returnToImport, useCards, type ParkedImport } from "./ingest";
 import { IngestDialog } from "./IngestDialog";
 import { all, contextPick, EMPTY, extendTo, keepSelection, onlyActive, prune, range, restoreKept, restorePos, setActive, single, targets, toggle, type KeptSelection, type Selection } from "./selection";
 import type { PickMods } from "./Grid";
@@ -1631,10 +1631,36 @@ export default function App() {
 
   // Handle macOS File menu actions (Open Folder ⌘O, Import, Move, Copy, Trash).
   const { cards, refresh: refreshCards } = useCards();
-  const [ingestSources, setIngestSources] = useState<string[] | null>(null);
+  /**
+   * 导入窗口。`parked` 表示已收起但结果还在；`id` 变了就是一次新的导入。
+   * The import window. `parked`: put aside with its result kept; a new `id` is a new import.
+   */
+  const [ingest, setIngest] = useState<{
+    id: number;
+    sources: string[];
+    parked: ParkedImport | null;
+    returnMode: "check" | "keep";
+  } | null>(null);
+  const ingestOpen = ingest !== null && ingest.parked === null;
+  const newIngest = (sources: string[]) =>
+    setIngest((s) => ({ id: (s?.id ?? 0) + 1, sources, parked: null, returnMode: "check" }));
+  const openIngest = async (sources: string[]) => {
+    if (ingestOpen) return;
+    if (!ingest) return newIngest(sources);
+    // 卡的列表只在窗口获得焦点时更新，拔卡、换卡后可能是旧的，所以先重新检测。
+    // The card list is updated on window focus only: detect again, a card may have been pulled or swapped since.
+    const mounted = ((await refreshCards()) ?? cards).map((c) => c.path);
+    setIngest((s) => {
+      if (s && !s.parked) return s; // opened meanwhile by a second click
+      const mode = returnToImport(s?.parked ?? null, mounted, sources);
+      return s && mode !== "new"
+        ? { ...s, parked: null, returnMode: mode }
+        : { id: (s?.id ?? 0) + 1, sources, parked: null, returnMode: "check" };
+    });
+  };
   const menuHandlersRef = useRef({
     open: () => void pick(),
-    ingest: () => setIngestSources([]),
+    ingest: () => void openIngest([]),
     quickExport: () => {},
     applePhotos: () => {},
     settings: () => {},
@@ -1683,7 +1709,7 @@ export default function App() {
   }, [folder, sel, t]);
   menuHandlersRef.current = {
     open: () => void pick(),
-    ingest: () => setIngestSources([]),
+    ingest: () => void openIngest([]),
     quickExport: () => {
       if (!home && exportDialog === null) openQuickExport();
     },
@@ -1980,7 +2006,7 @@ export default function App() {
 
   /** Any app-level dialog is showing (minimized runs only show a badge). */
   const appDialogOpen =
-    ingestSources !== null ||
+    ingestOpen ||
     fileOpDialog !== null ||
     exifDialog !== null ||
     renameDialog !== null ||
@@ -2168,7 +2194,7 @@ export default function App() {
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (settingsPage !== null || ingestSources !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || applePhotosDialog !== null || culling.keysBlocked) return;
+      if (settingsPage !== null || ingestOpen || exifDialog !== null || renameDialog !== null || exportDialog !== null || applePhotosDialog !== null || culling.keysBlocked) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       const key = shortcutKey(e);
@@ -2466,7 +2492,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestSources, exifDialog, renameDialog, exportDialog, applePhotosDialog, culling.keysBlocked, appDialogOpen, openQuickExport, marksLocked, notifyMarksLocked, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestOpen, exifDialog, renameDialog, exportDialog, applePhotosDialog, culling.keysBlocked, appDialogOpen, openQuickExport, marksLocked, notifyMarksLocked, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {
@@ -2805,9 +2831,9 @@ export default function App() {
           )}
           {inBar("ingest") && <IconButton
             icon={Download}
-            label={t("ingest.toolbarBtn")}
-            active={ingestSources !== null}
-            onClick={() => setIngestSources([])}
+            label={t(ingest?.parked ? "ingest.backToResult" : "ingest.toolbarBtn")}
+            active={ingestOpen}
+            onClick={() => void openIngest([])}
           />}
           {inBar("settings") && <IconButton
             icon={Settings2}
@@ -2933,7 +2959,7 @@ export default function App() {
             current={folder?.root ?? null}
             treeVersion={treeVersion}
             cards={cards}
-            onIngestCard={(p) => setIngestSources([p])}
+            onIngestCard={(p) => void openIngest([p])}
             onEjectCard={(p) => {
               void ingestEject(p)
                 .then(refreshCards)
@@ -3250,7 +3276,7 @@ export default function App() {
               tipsBar={tipsBar}
               {...(!HAS_CULLING && {
                 cards,
-                onIngest: (sources: string[]) => setIngestSources(sources),
+                onIngest: (sources: string[]) => void openIngest(sources),
                 onSettings: () => setSettingsPage("general"),
               })}
             />
@@ -3262,7 +3288,7 @@ export default function App() {
               {...culling.homePanelProps}
               recent={recent}
               onOpenRecent={openRecent}
-              onOpenIngest={() => setIngestSources([])}
+              onOpenIngest={() => void openIngest([])}
             />
           ) : (
             <InfoPanel
@@ -3574,16 +3600,22 @@ export default function App() {
           onClose={() => setFileOpDialog(null)}
         />
       )}
-      {ingestSources !== null && (
+      {ingest !== null && (
         <IngestDialog
-          initialSources={ingestSources}
+          key={ingest.id}
+          culling={culling}
+          initialSources={ingest.sources}
           cards={cards}
           onRefreshCards={refreshCards}
           onOpenFolder={(dest) => {
             setTreeVersion((v) => v + 1);
             void load(dest, true);
           }}
-          onClose={() => setIngestSources(null)}
+          hidden={ingest.parked !== null}
+          returnMode={ingest.returnMode}
+          onPark={(parked) => setIngest((s) => s && { ...s, parked })}
+          onRestart={() => newIngest([])}
+          onClose={() => setIngest(null)}
         />
       )}
       {batchesOpen && (
@@ -3605,7 +3637,7 @@ export default function App() {
           onClose={() => setHelpOpen(false)}
           {...culling.helpProps}
           onCheckUpdates={openUpdateDialog}
-          onOpenIngest={() => setIngestSources([])}
+          onOpenIngest={() => void openIngest([])}
           onOpenSettings={() => setSettingsPage("general")}
         />
       )}

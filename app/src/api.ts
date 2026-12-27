@@ -757,6 +757,8 @@ export interface IngestReport {
   cancelled: boolean;
   verifiedSafeToFormat: boolean;
   destRoot: string;
+  /** Day folders that got a photo in this run, without `Video`. */
+  photoDirs: string[];
   metaWritten: number;
   metaFailed: [string, string][];
   gpsWritten: number;

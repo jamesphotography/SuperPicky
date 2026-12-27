@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { eraseLosses, getIngestPrefs, ingestOutcome, resetIngestPrefs, updateIngestPrefs } from "./ingest";
+import { eraseLosses, getIngestPrefs, ingestOutcome, resetIngestPrefs, returnToImport, sameCardFiles, updateIngestPrefs } from "./ingest";
 
 describe("ingest prefs", () => {
   beforeEach(() => {
@@ -93,5 +93,49 @@ describe("eraseLosses", () => {
       ["unverified", 6],
       ["skipped", 7],
     ]);
+  });
+});
+
+describe("going back to an import result", () => {
+  const parked = { sources: ["A", "/photos"], cards: ["A", "B"] };
+
+  it("checks the card again while it is still mounted", () => {
+    expect(returnToImport(parked, ["A", "B"], [])).toBe("check");
+    expect(returnToImport(parked, ["A"], ["A"])).toBe("check");
+    expect(returnToImport({ sources: ["/photos"], cards: [] }, [], [])).toBe("check");
+  });
+
+  it("just shows the result once the card is gone", () => {
+    expect(returnToImport(parked, ["B"], [])).toBe("keep");
+    expect(returnToImport({ sources: [], cards: ["A"] }, [], [])).toBe("keep");
+  });
+
+  it("starts a new import for another card", () => {
+    expect(returnToImport(parked, ["A", "C"], [])).toBe("new");
+    expect(returnToImport(parked, ["A", "B"], ["B"])).toBe("new");
+  });
+
+  it("starts a new import when only some of the cards are left", () => {
+    expect(returnToImport({ sources: ["A", "B"], cards: ["A", "B"] }, ["A"], [])).toBe("new");
+  });
+
+  it("starts a new import when nothing was put aside", () => {
+    expect(returnToImport(null, ["A"], [])).toBe("new");
+  });
+});
+
+describe("sameCardFiles", () => {
+  const f = (path: string, size: number, mtimeMs = 1) => ({ path, size, mtimeMs });
+
+  it("ignores the order", () => {
+    expect(sameCardFiles([f("a", 1), f("b", 2)], [f("b", 2), f("a", 1)])).toBe(true);
+  });
+
+  it("notices another card with the same file names, new photos and deleted ones", () => {
+    expect(sameCardFiles([f("a", 1)], [f("a", 2)])).toBe(false);
+    // Uncompressed RAW files are all the same size.
+    expect(sameCardFiles([f("a", 1, 5)], [f("a", 1, 6)])).toBe(false);
+    expect(sameCardFiles([f("a", 1)], [f("a", 1), f("b", 2)])).toBe(false);
+    expect(sameCardFiles([f("a", 1), f("b", 2)], [f("a", 1)])).toBe(false);
   });
 });

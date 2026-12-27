@@ -956,5 +956,25 @@
     "failed": "The thumbnail could not be read, nothing changed",
     "fitBird": "Bird",
     "original": "Original brightness"
+  },
+  "autoCull": {
+    "option": "Cull after importing",
+    "optionHint": "Culls the newly imported photos with the current workbench settings. In folders culled before, only new photos are culled; existing results stay.",
+    "planning": "Preparing to cull…",
+    "started_one": "Culling {{count}} photo in the background. You can eject the card now.",
+    "started_other": "Culling {{count}} photos in the background. You can eject the card now.",
+    "nothing": "These photos are already culled.",
+    "noPhotos": "No new photos to cull.",
+    "ask": "The import did not finish completely, so culling did not start.",
+    "cullAnyway": "Cull anyway",
+    "showProgress": "Show progress",
+    "showWorkbench": "Open workbench",
+    "reason": {
+      "flat": "Culling did not start: without date folders the destination may hold older photos. The folder is listed in the workbench.",
+      "busy": "Culling did not start: another job is still running. The folders are listed in the workbench.",
+      "engine": "Culling did not start: the engine is not ready. The folders are listed in the workbench.",
+      "standards": "Culling did not start: the older photos were rated by another standard. Choose what to do in the workbench.",
+      "folder": "Culling did not start: the engine does not accept this folder. See the workbench."
+    }
   }
 }

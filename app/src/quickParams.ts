@@ -1,0 +1,61 @@
+/** 选片台的参数，从引擎设置读出 / The workbench's quick parameters, read from the engine's settings. */
+import { toFolderLayout, type SpFolderLayout } from "./spQueue";
+
+export interface QuickParams {
+  loaded: boolean;
+  skillLevel: string;
+  ratingAlgorithm: "v2" | "v1";
+  flightCheck: boolean;
+  burstCheck: boolean;
+  birdidAuto: boolean;
+  quota3: number;
+  quota2: number;
+  /** Aesthetics share of the V2 ranking, %. */
+  aesShare: number;
+  sharpness: number;
+  aesthetics: number;
+  /** Where photos go after culling; "flat" leaves them in place. */
+  folderLayout: SpFolderLayout;
+  /** Metadata settings, only to warn when stars will not be written into the photos. */
+  metadataMode: string;
+  metadataRating: boolean;
+}
+
+export const DEFAULT_PARAMS: QuickParams = {
+  loaded: false,
+  skillLevel: "intermediate",
+  ratingAlgorithm: "v2",
+  flightCheck: true,
+  burstCheck: true,
+  birdidAuto: true,
+  quota3: 15,
+  quota2: 25,
+  aesShare: 35,
+  sharpness: 400,
+  aesthetics: 5.0,
+  folderLayout: "species-first",
+  metadataMode: "embedded",
+  metadataRating: true,
+};
+
+/** Takes engine setting values over into the quick parameters; other keys are ignored. */
+export function applyEngineValues(prev: QuickParams, vals: Record<string, unknown>): QuickParams {
+  const pick = <T,>(key: string, convert: (v: unknown) => T, old: T): T =>
+    vals[key] !== undefined && vals[key] !== null ? convert(vals[key]) : old;
+  return {
+    ...prev,
+    skillLevel: pick("skill_level", String, prev.skillLevel),
+    ratingAlgorithm: pick("rating_algorithm", (v) => (v === "v1" ? "v1" : "v2"), prev.ratingAlgorithm),
+    flightCheck: pick("flight_check", Boolean, prev.flightCheck),
+    burstCheck: pick("burst_check", Boolean, prev.burstCheck),
+    birdidAuto: pick("birdid_auto_identify", Boolean, prev.birdidAuto),
+    quota3: pick("rating_quota3", Number, prev.quota3),
+    quota2: pick("rating_quota2", Number, prev.quota2),
+    aesShare: pick("v2_aesthetics_weight", Number, prev.aesShare),
+    sharpness: pick("rating_sharpness", Number, prev.sharpness),
+    aesthetics: pick("rating_aesthetics", Number, prev.aesthetics),
+    folderLayout: pick("folder_layout", toFolderLayout, prev.folderLayout),
+    metadataMode: pick("metadata_write_mode", String, prev.metadataMode),
+    metadataRating: pick("metadata_write_rating", Boolean, prev.metadataRating),
+  };
+}

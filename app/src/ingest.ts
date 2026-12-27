@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { ingestCards, type CardInfo, type DateLayout, type IngestProgress, type IngestReport } from "./api";
+import { ingestCards, type CardInfo, type DateLayout, type IngestProgress, type IngestReport, type ScannedFile } from "./api";
 
 export interface IngestPrefs {
   destRoot: string;
@@ -12,6 +12,8 @@ export interface IngestPrefs {
   skipExisting: boolean;
   verifyVideos: boolean;
   metaPresetId: string | null;
+  /** 导入后自动选鸟（摄影版不用）/ Cull after importing; unused in the viewer edition. */
+  autoCull: boolean;
 }
 
 const KEY = "bv.ingest";
@@ -26,6 +28,7 @@ const DEFAULTS: IngestPrefs = {
   skipExisting: true,
   verifyVideos: false,
   metaPresetId: null,
+  autoCull: false,
 };
 
 function isDateLayout(v: unknown): v is DateLayout {
@@ -49,6 +52,7 @@ function load(): IngestPrefs {
       skipExisting: typeof raw.skipExisting === "boolean" ? raw.skipExisting : DEFAULTS.skipExisting,
       verifyVideos: typeof raw.verifyVideos === "boolean" ? raw.verifyVideos : DEFAULTS.verifyVideos,
       metaPresetId: typeof raw.metaPresetId === "string" ? raw.metaPresetId : null,
+      autoCull: typeof raw.autoCull === "boolean" ? raw.autoCull : DEFAULTS.autoCull,
     };
   } catch {
     return { ...DEFAULTS };
@@ -108,17 +112,21 @@ export function useIngestProgress(): [IngestProgress | null, () => void] {
   return [prog, clear];
 }
 
-export function useCards(): { cards: CardInfo[]; refresh: () => void } {
+/** `refresh` 返回刚检测到的卡，失败时为 null / `refresh` resolves to the cards just found, null on failure. */
+export function useCards(): { cards: CardInfo[]; refresh: () => Promise<CardInfo[] | null> } {
   const [cards, setCards] = useState<CardInfo[]>([]);
   const refresh = useCallback(() => {
-    void ingestCards()
-      .then((list) => setCards(list))
-      .catch(() => {});
+    return ingestCards()
+      .then((list) => {
+        setCards(list);
+        return list;
+      })
+      .catch(() => null);
   }, []);
 
   useEffect(() => {
-    refresh();
-    const onFocus = () => refresh();
+    void refresh();
+    const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [refresh]);
@@ -184,6 +192,45 @@ export function eraseLosses(
     { kind: "skipped", count: r.skippedUnverified },
   ];
   return all.filter((l) => l.count > 0);
+}
+
+/** 收起的导入结果：来源，以及当时插着的卡 / An import result put aside: its sources, and the cards mounted then. */
+export interface ParkedImport {
+  sources: string[];
+  cards: string[];
+}
+
+/**
+ * 再次打开导入时怎么办：`check` 回到结果并重新核对是不是同一张卡；`keep` 卡已拔掉，直接显示；`new` 新的导入。
+ * Opening the import window again: go back to the result and `check` it is the same card, `keep` it as is
+ * (the card is gone), or start a `new` import. `requested` is empty when no particular card was clicked.
+ */
+export function returnToImport(
+  parked: ParkedImport | null,
+  mounted: string[],
+  requested: string[],
+): "check" | "keep" | "new" {
+  if (!parked) return "new";
+  if (requested.some((p) => !parked.sources.includes(p))) return "new";
+  if (mounted.some((p) => !parked.cards.includes(p))) return "new";
+  const used = parked.sources.filter((p) => parked.cards.includes(p));
+  const left = used.filter((p) => mounted.includes(p));
+  if (left.length < used.length) return left.length === 0 ? "keep" : "new";
+  return parked.sources.length === 0 ? "keep" : "check";
+}
+
+/**
+ * 两次扫描是不是同一批文件。相机卡常常同名，所以不能只看卡名和路径。
+ * Whether two scans found the same files. Cards often share a name, so the path alone proves nothing.
+ */
+export function sameCardFiles(
+  a: Pick<ScannedFile, "path" | "size" | "mtimeMs">[],
+  b: Pick<ScannedFile, "path" | "size" | "mtimeMs">[],
+): boolean {
+  if (a.length !== b.length) return false;
+  const key = (f: Pick<ScannedFile, "path" | "size" | "mtimeMs">) => `${f.size}:${f.mtimeMs}:${f.path}`;
+  const known = new Set(a.map(key));
+  return b.every((f) => known.has(key(f)));
 }
 
 export function formatBytes(bytes: number): string {

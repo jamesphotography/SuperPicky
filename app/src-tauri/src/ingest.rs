@@ -1508,6 +1508,8 @@ pub struct IngestReport {
     pub cancelled: bool,
     pub verified_safe_to_format: bool,
     pub dest_root: String,
+    /// 本次真正写入过照片的日期文件夹，不含 `Video` / Day folders that got a photo in this run.
+    pub photo_dirs: Vec<String>,
     /// Photos whose primary-root metadata write succeeded.
     pub meta_written: usize,
     pub meta_failed: Vec<(String, String)>,
@@ -1940,6 +1942,7 @@ pub fn run_ingest(
     let mut files_done = 0usize;
     let mut bytes_done = 0u64;
     let mut all_required_verified = true;
+    let mut photo_dirs = std::collections::BTreeSet::new();
 
     let calc_mbps = |done: u64| -> f64 {
         let secs = started.elapsed().as_secs_f64();
@@ -1958,6 +1961,7 @@ pub fn run_ingest(
         let should_verify =
             (!unit.is_video && opts.verify_photos) || (unit.is_video && opts.verify_videos);
         let mut unit_ok = true;
+        let mut got_file = false;
 
         for (src, primary_dst, backup_dst) in &unit.files {
             if cancel.load(Ordering::Relaxed) {
@@ -2047,8 +2051,12 @@ pub fn run_ingest(
             } else {
                 report.unverified_files += 1;
             }
+            got_file = true;
 
             files_done += 1;
+        }
+        if got_file && !unit.is_video {
+            photo_dirs.insert(&unit.entry.day_dir);
         }
 
         if unit_ok {
@@ -2059,6 +2067,8 @@ pub fn run_ingest(
             }
         }
     }
+
+    report.photo_dirs = photo_dirs.into_iter().map(|d| d.to_string_lossy().into_owned()).collect();
 
     if opts.check_only {
         // Not found under their own name at the destination: nothing to compare them with.
@@ -2893,6 +2903,30 @@ mod tests {
         assert_eq!((r.imported, r.skipped_existing, s.files()), (1, 2, 3));
         let r = s.check(&["card"]);
         assert!(r.verified_safe_to_format, "compared with the photo where it is now: {:?}", r.failed);
+    }
+
+    /// 导入后自动选鸟只处理这些文件夹 / The folders culled automatically after an import.
+    #[test]
+    fn report_lists_the_day_folders_that_got_new_photos() {
+        let s = Shoot::new("photo-dirs");
+        let two_days_later = UNIX_EPOCH + std::time::Duration::from_secs(1_749_988_800 + 2 * 86_400);
+        s.shoot("card", "A.NEF", b"photo a");
+        s.shoot("card", "B.NEF", b"photo b");
+        File::options()
+            .write(true)
+            .open(s.dir.path().join("card/DCIM/100TEST/B.NEF"))
+            .unwrap()
+            .set_modified(two_days_later)
+            .unwrap();
+        s.shoot("card", "C.MP4", b"video");
+        let day = |name: &str| s.find(name).parent().unwrap().to_string_lossy().into_owned();
+
+        let first = s.import(&["card"]);
+        assert_eq!(first.photo_dirs, [day("A.NEF"), day("B.NEF")], "two days, no Video folder");
+        assert!(s.import(&["card"]).photo_dirs.is_empty(), "nothing new");
+        s.shoot("card", "D.NEF", b"photo d");
+        s.shoot("card", "E.MP4", b"video e");
+        assert_eq!(s.import(&["card"]).photo_dirs, [day("D.NEF")]);
     }
 
     #[test]

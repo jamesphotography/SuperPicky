@@ -13,6 +13,7 @@ export { CullingInfo, FillFromRecordButton, KeywordSuggestions } from "./InfoSec
 export { useCullingMetadata } from "./MetadataSections";
 export { FitBirdButton } from "./FitBirdButton";
 export { useBirdFrames, type BirdRectOf, type BirdTokenOf } from "./useBirdFrames";
+export { useAutoCull } from "./AutoCull";
 export { useBirdLift } from "./useBirdLift";
 export { CullingPhotoMenu } from "./PhotoMenu";
 export {

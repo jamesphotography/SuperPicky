@@ -4,6 +4,7 @@
  */
 import type { ReactNode, RefObject } from "react";
 import type { Opened, SuperPickyFolder } from "../api";
+import type { AutoCullResult } from "../autoCull";
 import type { BurstEntry, BurstMark, BurstStack } from "../burstStack";
 import type { HelpDialogProps } from "../HelpDialog";
 import type { HomeRightPanelProps } from "../HomeRightPanel";
@@ -139,6 +140,14 @@ export interface Culling {
   /** 正在选这个文件夹，暂时不能改标记 / This folder is being culled: marks are read-only for now. */
   marksLocked: boolean;
   notifyMarksLocked(): void;
+  /** 有选鸟正在跑：照片会被改写和搬动 / A cull is running: photos get rewritten and moved. */
+  cullRunning: boolean;
+  /**
+   * 给刚导入的文件夹选鸟，绝不清掉已有结果；不该自己开始时打开选片台并填好文件夹。
+   * Culls just-imported folders, never clearing results; opens the workbench when it should not start by itself.
+   */
+  cullImported(dirs: string[], flat: boolean): Promise<AutoCullResult>;
+  openWorkbench(): void;
   /** 立刻送出还在排队的星级改动 / Sends star changes still waiting to be written back. */
   flushWriteback(): Promise<void>;
   /** 照片删除或移走后清掉它们的选片记录 / Drops the records of photos deleted or moved away. */

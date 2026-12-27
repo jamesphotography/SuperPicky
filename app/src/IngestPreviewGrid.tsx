@@ -26,6 +26,8 @@ interface Props {
   selectedCount: number;
   selectedBytes: number;
   disabled: boolean;
+  /** The import window is put aside: leave the keys to the app. */
+  hidden: boolean;
   onToggleFile: (displayIdx: number, shift: boolean) => void;
   onToggleGroup: (items: VisibleFile[], checked: boolean) => void;
   onSelectAll: () => void;
@@ -43,6 +45,7 @@ export function IngestPreviewGrid({
   selectedCount,
   selectedBytes,
   disabled,
+  hidden,
   onToggleFile,
   onToggleGroup,
   onSelectAll,
@@ -81,6 +84,7 @@ export function IngestPreviewGrid({
 
   // Space opens lightbox for the focused item (or first visible item).
   useEffect(() => {
+    if (hidden) return;
     const onKey = (e: KeyboardEvent) => {
       if (lightboxIdx !== null || ordered.length === 0) return;
       if (e.key !== " ") return;
@@ -92,7 +96,7 @@ export function IngestPreviewGrid({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [lightboxIdx, focusedIdx, ordered.length]);
+  }, [hidden, lightboxIdx, focusedIdx, ordered.length]);
 
   const cols = Math.max(2, Math.floor((width + GAP_PX) / (MIN_CELL_PX + GAP_PX)));
   const cellWidth = width > 0 ? Math.floor((width - GAP_PX * (cols - 1)) / cols) : MIN_CELL_PX;
