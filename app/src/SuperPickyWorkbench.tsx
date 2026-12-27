@@ -35,7 +35,7 @@ import { createConfigReader, createConfigSaver, engineConfigJobs, onEngineConfig
 import { valuesOf } from "./engineSettings";
 import { metadataNoteKey, metadataOutputState } from "./metadataOutput";
 import { spPlatform } from "./platform";
-import { applyEngineValues, DEFAULT_PARAMS, type QuickParams } from "./quickParams";
+import { applyEngineValues, DEFAULT_PARAMS, type QuickParams, quickPair } from "./quickParams";
 import { getSuperPickyConfig } from "./superpickyRunner";
 import {
   planStart,
@@ -731,7 +731,7 @@ export function SuperPickyWorkbench({
                     onChange={(e) => {
                       const v = e.target.checked;
                       setParams((p) => ({ ...p, flightCheck: v }));
-                      saver.save([["flight_check", JSON.stringify(v)]]);
+                      saver.save([quickPair("flight_check", v)]);
                     }}
                     className="h-3.5 w-3.5 accent-accent"
                   />
@@ -745,7 +745,7 @@ export function SuperPickyWorkbench({
                     onChange={(e) => {
                       const v = e.target.checked;
                       setParams((p) => ({ ...p, burstCheck: v }));
-                      saver.save([["burst_check", JSON.stringify(v)]]);
+                      saver.save([quickPair("burst_check", v)]);
                     }}
                     className="h-3.5 w-3.5 accent-accent"
                   />
@@ -759,7 +759,7 @@ export function SuperPickyWorkbench({
                     onChange={(e) => {
                       const v = e.target.checked;
                       setParams((p) => ({ ...p, birdidAuto: v }));
-                      saver.save([["birdid_auto_identify", JSON.stringify(v)]]);
+                      saver.save([quickPair("birdid_auto_identify", v)]);
                     }}
                     className="h-3.5 w-3.5 accent-accent"
                   />
@@ -773,7 +773,7 @@ export function SuperPickyWorkbench({
                     onChange={(e) => {
                       const v = toFolderLayout(e.target.value);
                       setParams((p) => ({ ...p, folderLayout: v }));
-                      saver.save([["folder_layout", JSON.stringify(v)]]);
+                      saver.save([quickPair("folder_layout", v)]);
                     }}
                     className="rounded-md border border-border-color bg-surface px-1.5 py-0.5 text-xs text-text-primary"
                   >

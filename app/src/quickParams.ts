@@ -59,3 +59,13 @@ export function applyEngineValues(prev: QuickParams, vals: Record<string, unknow
     metadataRating: pick("metadata_write_rating", Boolean, prev.metadataRating),
   };
 }
+
+/**
+ * 选片台一项设置存盘时的 `key=value`。引擎的选项值（如 `flat`）要原样发，套 JSON 会多出引号而被拒绝。
+ *
+ * The `key=value` pair that stores one quick setting. The engine takes choices such as `flat` as they
+ * are; JSON would add quotes and the engine would refuse the value.
+ */
+export function quickPair(key: string, value: string | boolean): [string, string] {
+  return [key, String(value)];
+}

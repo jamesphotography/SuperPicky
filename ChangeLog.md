@@ -1,4 +1,4 @@
-# SuperPicky 5.1.0
+# SuperPicky 5.0.5
 
 **What's new since 5.0.4:**
 
@@ -10,11 +10,12 @@
 - **Empty the card** after an import, once you confirm. This cannot be undone
 - **Your own completion sound**: choose a WAV, MP3, M4A or FLAC file in Settings → Culling, with preview. At most 10 seconds are played
 - **Smaller Mac update** (about 87 MB instead of 127 MB)
-- **One splash photo per release**: 5.1 opens with "Blue Sea Blossoms", Australia
+- **New splash photo**: "Blue Sea Blossoms", Australia
+- **Fixed**: choosing where photos go after culling (such as leaving them in place) on the culling page failed with "Invalid value", and later changes there were not saved either
 
 ---
 
-# SuperPicky 5.1.0（中文）
+# SuperPicky 5.0.5（中文）
 
 **相比 5.0.4：**
 
@@ -26,7 +27,8 @@
 - **导入后可清空存储卡**：需要你确认，清空后无法恢复
 - **提示音可以换成自己的**：在设置 → 选片里选 WAV、MP3、M4A 或 FLAC 文件，可以试听，最多播放 10 秒
 - **Mac 更新包更小**：约 127 MB 减到 87 MB
-- **启动画面每个版本换一张**：5.1 是澳大利亚的《碧海繁花》
+- **启动画面换新**：澳大利亚的《碧海繁花》
+- **修复选片台「选片后」选「留在原处」等选项时报「值不合法」**，之后改的其他参数也存不进去
 
 ---
 

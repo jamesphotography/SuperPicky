@@ -10,7 +10,7 @@ import photo from "./assets/splash/blue-sea-blossoms.webp";
  * in `assets/splash/README.md`. Only the photo imported here is bundled.
  */
 export const SPLASH_PHOTO = {
-  release: "5.1",
+  release: "5.0",
   src: photo,
   title: { "zh-CN": "《碧海繁花》", "zh-TW": "《碧海繁花》", en: "Blue Sea Blossoms" },
   place: { "zh-CN": "澳大利亚", "zh-TW": "澳洲", en: "Australia" },
