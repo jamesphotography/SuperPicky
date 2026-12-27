@@ -852,7 +852,12 @@ export function SuperPickyWorkbench({
           {params.loaded && metadataNote && (
             <p className="mx-0 mb-1.5 mt-0 flex items-center gap-1.5 text-xs text-warning">
               <AlertTriangle size={ICON.sm} className="shrink-0" />
-              {t(metadataNote)}
+              <span className="min-w-0 truncate" title={t(metadataNote)}>
+                {t(metadataNote)}
+              </span>
+              <button type="button" onClick={onOpenSettings} className="shrink-0 text-accent hover:underline">
+                {t("workbench.metadata_fix")}
+              </button>
             </p>
           )}
 
