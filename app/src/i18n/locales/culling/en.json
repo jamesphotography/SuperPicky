@@ -745,15 +745,7 @@
   "splash": {
     "tagline": "Ultra-Fast Photo Browser · Smart Bird Culling",
     "author": "By James Yu",
-    "dismissHint": "Click anywhere or press Esc to skip",
-    "catAerial": "Aerial",
-    "catAstro": "Astro",
-    "catAurora": "Aurora",
-    "catLandscape": "Landscape",
-    "photoSaltLake": "When the Salt Lake Loses Direction",
-    "photoStars": "Close Enough to Touch the Stars",
-    "photoAurora": "Aurora over Vestrahorn",
-    "photoSenja": "Light of Senja"
+    "dismissHint": "Click anywhere or press Esc to skip"
   },
   "export": {
     "reportTitle": "Export report",

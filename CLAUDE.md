@@ -222,7 +222,7 @@ All summary reports must meet the following specifications:
 
 SuperPicky 5.0 采用「**模型外置到用户数据目录 + 两种安装包（完整包 / 轻量更新包）**」的发布模式：
 
-1. **版本号同步**：发版前统一更新 `app/src-tauri/tauri.conf.json`、`app/src-tauri/Cargo.toml`、`app/package.json` 中的版本号（如 `5.0.0`），并确保 `app/engine.lock.json` 与引擎 `version --json` 能力列表一致。
+1. **版本号同步**：发版前统一更新 `app/src-tauri/tauri.conf.json`、`app/src-tauri/Cargo.toml`、`app/package.json` 中的版本号（如 `5.0.0`），并确保 `app/engine.lock.json` 与引擎 `version --json` 能力列表一致。升到新的大小版本（5.1 → 5.2）时换一张启动画面：改 `app/src/splashPhoto.ts`，不换前端测试会失败；补丁版不换。
 2. **两种安装包都由 CI 打**（推 `v5.*` tag；测试打包推 `app-v*` tag，同样会打轻量包）：
    - 摄影版（SuperPicky Photo，Mac 是 `.dmg`，Windows 是 NSIS）由 `build-viewer.yml` 同时打；仓库变量 `VIEWER_PUBLIC` 为 `true` 才进 Release 草稿，失败不影响完整版。
    - Mac 是带引导页面的 `.pkg`（模板 `app/packaging/mac/`，用 Developer ID Installer 证书签），装完由 `postinstall` 以当前用户身份跑一次体检，把模型放进用户目录；Windows 是 NSIS 安装器。

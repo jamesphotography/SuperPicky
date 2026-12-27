@@ -729,15 +729,7 @@
   "splash": {
     "tagline": "極速看圖 · 智慧選鳥",
     "author": "By 詹姆斯于震",
-    "dismissHint": "點擊任意處或按 Esc 略過",
-    "catAerial": "空拍",
-    "catAstro": "星空",
-    "catAurora": "極光",
-    "catLandscape": "風景",
-    "photoSaltLake": "《當鹽湖也失去方向》",
-    "photoStars": "《伸手可摘星》",
-    "photoAurora": "《北極光海閃耀蝙蝠山》",
-    "photoSenja": "《塞尼亞之光》"
+    "dismissHint": "點擊任意處或按 Esc 略過"
   },
   "export": {
     "reportTitle": "匯出報告",
