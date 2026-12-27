@@ -3,6 +3,13 @@ import { valuesOf } from "./engineSettings";
 import { getSuperPickyConfig } from "./superpickyRunner";
 import type { SpQueueItem } from "./spQueue";
 
+const SOUND_ERRORS = ["unsupported", "unreadable", "tooLarge", "notAudio", "saveFailed"];
+
+/** The text key for an error code from choosing a sound file; null for any other error. */
+export function soundErrorKey(code: string): string | null {
+  return SOUND_ERRORS.includes(code) ? `engineSettings.sound.error.${code}` : null;
+}
+
 /** A queue ends with a sound when at least one folder finished and the user did not stop it. */
 export function queueDeservesSound(items: Pick<SpQueueItem, "result">[], cancelled: boolean): boolean {
   return !cancelled && items.some((i) => i.result === "done");

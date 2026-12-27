@@ -754,6 +754,15 @@ pub(crate) async fn superpicky_telemetry(
         .map_err(|e| e.to_string())?
 }
 
+/// Where the user's own completion sound is kept.
+fn completion_sound_store(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    use tauri::Manager;
+    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    Ok(data.join("completion-sound"))
+}
+
+/// Plays the user's completion sound, or the built-in one without it (also the preview
+/// button in the settings).
 #[tauri::command]
 pub(crate) fn play_completion_sound(app: tauri::AppHandle) -> Result<(), String> {
     use tauri::Manager;
@@ -761,7 +770,36 @@ pub(crate) fn play_completion_sound(app: tauri::AppHandle) -> Result<(), String>
         .path()
         .resolve("resources/sounds/done.wav", tauri::path::BaseDirectory::Resource)
         .map_err(|e| e.to_string())?;
-    sound::play(&wav).map_err(|e| e.to_string())
+    let custom = completion_sound_store(&app).ok().and_then(|store| sound::custom_sound(&store));
+    sound::play(custom.as_deref(), &wav).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub(crate) fn completion_sound_stop() {
+    sound::stop();
+}
+
+/// The file name of the user's own sound; `None` while the built-in one is in use.
+#[tauri::command]
+pub(crate) fn completion_sound_info(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let custom = sound::custom_sound(&completion_sound_store(&app)?);
+    Ok(custom.and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())))
+}
+
+/// Uses a copy of `path` as the completion sound; see `sound::import` for the error codes.
+#[tauri::command]
+pub(crate) async fn completion_sound_choose(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    let store = completion_sound_store(&app)?;
+    sound::stop();
+    tauri::async_runtime::spawn_blocking(move || sound::import(&store, std::path::Path::new(&path)).map_err(str::to_string))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) fn completion_sound_reset(app: tauri::AppHandle) -> Result<(), String> {
+    sound::stop();
+    sound::reset(&completion_sound_store(&app)?).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

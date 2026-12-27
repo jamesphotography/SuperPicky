@@ -485,6 +485,23 @@
     "unsupported": "The built-in culling engine does not match this version and cannot run a health check. Please reinstall SuperPicky."
   },
   "engineSettings": {
+    "sound": {
+      "current": "Current sound: {{name}}",
+      "default": "Default sound",
+      "choose": "Choose an audio file…",
+      "preview": "Preview",
+      "stop": "Stop",
+      "reset": "Restore default sound",
+      "hint": "WAV, MP3, M4A or FLAC, up to 20 MB; at most 10 seconds are played. A copy of the file is kept; if it cannot be played, the default sound is used.",
+      "filter": "Audio files",
+      "error": {
+        "unsupported": "Only WAV, MP3, M4A and FLAC files are supported.",
+        "unreadable": "This file cannot be read.",
+        "tooLarge": "The file is larger than 20 MB. Choose a smaller one.",
+        "notAudio": "This file is not playable audio.",
+        "saveFailed": "The sound could not be saved. Check free disk space and try again."
+      }
+    },
     "intro": "These settings apply to every culling run.",
     "loading": "Loading culling settings…",
     "loadFailed": "Could not load culling settings.",

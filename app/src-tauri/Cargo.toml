@@ -49,6 +49,11 @@ objc2-core-media = { version = "0.3", default-features = false, features = ["std
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = "0.39" # same version as wry: shares its WebView2 types
 windows = { version = "0.62", features = [
+  # 自定义提示音（sound.rs）/ The user's own completion sound
+  "Foundation",
+  "Media_Core",
+  "Media_Playback",
+  "Storage_Streams",
   "Win32_Devices_PortableDevices",
   "Win32_Foundation",
   "Win32_System_Com",

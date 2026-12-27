@@ -1300,6 +1300,11 @@ export const superpickyPreviousLog = (dir: string, config?: SuperPickyConfig | n
 export const superpickyTelemetry = (action: "status" | "on" | "off" | "ping", config?: SuperPickyConfig | null) =>
   invoke<boolean | null>("superpicky_telemetry", { action, config: config ?? null });
 export const playCompletionSound = () => invoke<void>("play_completion_sound");
+export const completionSoundStop = () => invoke<void>("completion_sound_stop");
+/** The file name of the user's own completion sound; null while the built-in one is used. */
+export const completionSoundInfo = () => invoke<string | null>("completion_sound_info");
+export const completionSoundChoose = (path: string) => invoke<string>("completion_sound_choose", { path });
+export const completionSoundReset = () => invoke<void>("completion_sound_reset");
 
 export const superpickyProbe = (config?: SuperPickyConfig | null) =>
   invoke<SuperPickyProbeStatus>("superpicky_probe", { config: config ?? null });

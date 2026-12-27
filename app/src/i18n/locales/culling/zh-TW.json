@@ -469,6 +469,23 @@
     "unsupported": "內建選片引擎版本不符，不支援健檢。請重新安裝 SuperPicky。"
   },
   "engineSettings": {
+    "sound": {
+      "current": "目前提示音：{{name}}",
+      "default": "預設提示音",
+      "choose": "選擇音訊檔案…",
+      "preview": "試聽",
+      "stop": "停止",
+      "reset": "恢復預設提示音",
+      "hint": "支援 WAV、MP3、M4A、FLAC，不超過 20 MB，最多播放 10 秒。檔案會複製一份儲存；無法播放時改放預設提示音。",
+      "filter": "音訊檔案",
+      "error": {
+        "unsupported": "只支援 WAV、MP3、M4A、FLAC 檔案。",
+        "unreadable": "讀不到這個檔案。",
+        "tooLarge": "檔案超過 20 MB，請選小一點的。",
+        "notAudio": "這個檔案不是能播放的音訊。",
+        "saveFailed": "儲存提示音失敗，請檢查磁碟空間後重試。"
+      }
+    },
     "intro": "這些設定對之後每次選片都生效。",
     "loading": "正在讀取選片設定…",
     "loadFailed": "讀不到選片設定。",

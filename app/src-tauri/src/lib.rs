@@ -2703,6 +2703,14 @@ pub fn run() {
             #[cfg(feature = "culling")]
             culling::play_completion_sound,
             #[cfg(feature = "culling")]
+            culling::completion_sound_stop,
+            #[cfg(feature = "culling")]
+            culling::completion_sound_info,
+            #[cfg(feature = "culling")]
+            culling::completion_sound_choose,
+            #[cfg(feature = "culling")]
+            culling::completion_sound_reset,
+            #[cfg(feature = "culling")]
             culling::superpicky_set_rating,
             #[cfg(feature = "culling")]
             culling::superpicky_set_species,
@@ -2824,6 +2832,9 @@ pub fn run() {
                 thumbs_exit.flush_disk();
                 #[cfg(feature = "culling")]
                 culling_exit.stop_all();
+                // afplay is a process of its own and would play on. / afplay 是独立进程，不停会继续播。
+                #[cfg(feature = "culling")]
+                sound::stop();
                 focus_exit.shutdown_on_exit();
             }
         });

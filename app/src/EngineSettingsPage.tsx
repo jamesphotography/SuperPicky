@@ -1,5 +1,5 @@
 import { errorText } from "./errorText";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, Loader2, RotateCcw } from "lucide-react";
 import {
@@ -14,6 +14,7 @@ import {
   type EngineSettingSection,
   type EngineSettingsChange,
 } from "./api";
+import { CompletionSoundPicker } from "./CompletionSoundPicker";
 import { conditionHolds, encodeValue, pageSections, SHOWN_PAGES, snapToStep, valuesOf } from "./engineSettings";
 import { engineConfigJobs, notifyEngineConfigChanged } from "./engineConfigSaver";
 import { getSuperPickyConfig } from "./superpickyRunner";
@@ -176,12 +177,11 @@ export function EngineSettingsPage() {
                 </button>
                 {isOpen(s) &&
                   s.fields.map((f) => (
-                    <EngineField
-                      key={f.key}
-                      field={f}
-                      enabled={conditionHolds(f.enabled_when, values)}
-                      onEdit={edit}
-                    />
+                    <Fragment key={f.key}>
+                      <EngineField field={f} enabled={conditionHolds(f.enabled_when, values)} onEdit={edit} />
+                      {/* 自定义音频由外壳管理，跟在引擎的开关下面 / The shell's own file choice, under the engine's switch */}
+                      {f.key === "completion_sound_enabled" && <CompletionSoundPicker />}
+                    </Fragment>
                   ))}
               </section>
             ))}
