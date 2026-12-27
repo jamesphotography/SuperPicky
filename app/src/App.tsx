@@ -2285,7 +2285,7 @@ export default function App() {
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (settingsPage !== null || ingestOpen || exifDialog !== null || renameDialog !== null || exportDialog !== null || applePhotosDialog !== null || culling.keysBlocked) return;
+      if (settingsPage !== null || ingestOpen || fileOpDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || applePhotosDialog !== null || culling.keysBlocked) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       const key = shortcutKey(e);
@@ -2583,7 +2583,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestOpen, exifDialog, renameDialog, exportDialog, applePhotosDialog, culling.keysBlocked, appDialogOpen, openQuickExport, marksLocked, notifyMarksLocked, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestOpen, fileOpDialog, exifDialog, renameDialog, exportDialog, applePhotosDialog, culling.keysBlocked, appDialogOpen, openQuickExport, marksLocked, notifyMarksLocked, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {

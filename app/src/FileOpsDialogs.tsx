@@ -165,7 +165,7 @@ export function TrashPhotosConfirm({
           <Button variant="ghost" onClick={onClose}>
             {t("batches.cancel")}
           </Button>
-          <Button variant="primary" icon={Trash2} onClick={onConfirm}>
+          <Button variant="primary" icon={Trash2} onClick={onConfirm} autoFocus>
             {t("fileops.moveToTrash")}
           </Button>
         </div>
