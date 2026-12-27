@@ -42,6 +42,13 @@ test("a missing file is not cached: it may be uploaded a minute later", async (t
   assert.equal(res.headers.get("cache-control"), "no-store");
 });
 
+test("robots.txt turns crawlers away without asking GitHub", async (t) => {
+  const { seen, res } = await run(t, "https://dl.superpicky.app/robots.txt");
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), "User-agent: *\nDisallow: /\n");
+  assert.equal(seen.length, 0);
+});
+
 test("anything but <tag>/<file> never reaches GitHub", async (t) => {
   for (const path of ["", "v5.0.2", "v5.0.2/a/b", "v5.0.2/%2e%2e%2fx", "a%2Fb/c"]) {
     const { seen, res } = await run(t, `https://dl.superpicky.app/${path}`);
