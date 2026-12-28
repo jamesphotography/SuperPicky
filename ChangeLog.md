@@ -1,3 +1,35 @@
+# SuperPicky 5.0.6
+
+**What's new since 5.0.5:**
+
+- **CPU-only option**: if an old graphics card or an unstable driver crashes during culling, turn on Settings → Advanced → Performance → "Use CPU only, not the graphics card". It is slower
+- **Automatic protection on Windows**: if SuperPicky quits unexpectedly while using the graphics card, the next run switches to the CPU and tells you. You can turn this off again in Settings
+- **Mark several photos in single-photo view**: select more than one there, and flags, stars and color labels apply to all of them
+- **Fixed**: folders with only JPGs had no burst groups. Cull the folder again to get them
+- **Fixed**: with photos left in place, changing the species of a burst skipped the selected photo
+- **Fixed**: returning to the grid from a photo moved it to the bottom row; the grid now stays where it was
+- **Fixed**: Space zoomed the photo behind an open dialog. Space or Enter now confirms moving to the Trash, and Esc cancels
+- **Narrower dialogs**: Settings, Change species and similar windows no longer stretch across large screens
+- **Mac**: SuperPicky and SuperPicky Photo now state that they need macOS 15 or later
+
+---
+
+# SuperPicky 5.0.6（中文）
+
+**相比 5.0.5：**
+
+- **可以只用 CPU**：显卡老旧或驱动不稳、选鸟时崩溃，可在设置 → 高级 → 性能打开「只用 CPU，不用显卡」，速度会变慢
+- **Windows 自动保护**：用显卡时程序异常退出，下次会自动改用 CPU 并提示你，可以在设置里关掉
+- **单图里可以一次标多张**：在单图模式选中多张后，旗标、星级和色标会标到全部选中的照片
+- **修复只拍 JPG 的文件夹分不出连拍组**，重新选一次片就能分组
+- **修复照片「留在原处」时给连拍组改鸟种**，被选中的那张没有改到
+- **修复从大图回到网格时照片跳到最后一行**，现在停在原来的位置
+- **修复弹窗打开时按空格会放大后面的照片**；移到废纸篓的确认框可以按空格或回车确认，按 Esc 取消
+- **弹窗不再过宽**：设置、改鸟种等窗口在大屏上不会拉得很长
+- **Mac**：完整版和摄影版都会标明需要 macOS 15 或更新的系统
+
+---
+
 # SuperPicky 5.0.5
 
 **What's new since 5.0.4:**

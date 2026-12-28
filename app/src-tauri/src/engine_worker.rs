@@ -1088,7 +1088,8 @@ done
             }
         });
 
-        assert_eq!(ready_rx.recv_timeout(Duration::from_secs(5)), Ok(true));
+        // 忙碌的 CI 机器上 Python 启动可能超过 5 秒 / Python can take over 5 s to start on a busy CI runner.
+        assert_eq!(ready_rx.recv_timeout(Duration::from_secs(30)), Ok(true));
         // Give stdout thread a moment to see EOF and enter the wait loop.
         std::thread::sleep(Duration::from_millis(80));
 
