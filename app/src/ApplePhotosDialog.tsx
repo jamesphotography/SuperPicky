@@ -134,7 +134,7 @@ export function ApplePhotosDialog({
     <DialogShell
       title={t("applePhotos.title")}
       onClose={running ? () => {} : onClose}
-      widthClass={DIALOG_WIDTH.lg}
+      widthClass={DIALOG_WIDTH.form}
     >
       <div className="flex flex-col gap-3">
         {!running && !result && (

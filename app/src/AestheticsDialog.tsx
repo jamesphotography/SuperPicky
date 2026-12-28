@@ -160,7 +160,7 @@ export function AestheticsDialog({
     <DialogShell
       title={title}
       onClose={isRunning ? onMinimize : onClose}
-      widthClass={DIALOG_WIDTH.lg}
+      widthClass={DIALOG_WIDTH.form}
     >
       <div className="flex flex-col gap-3">
         <div className="rounded bg-bg-primary/60 px-2.5 py-2 text-xs">

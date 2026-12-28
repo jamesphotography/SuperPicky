@@ -60,7 +60,7 @@ export function SettingsWindow({
   }, [onClose]);
 
   return (
-    <DialogShell title={t("toolbar.settings")} onClose={onClose} widthClass={DIALOG_WIDTH.xl}>
+    <DialogShell title={t("toolbar.settings")} onClose={onClose} widthClass={DIALOG_WIDTH.form}>
       <div className="flex h-[min(80vh,48rem)] min-h-0 gap-4">
         <nav className="flex w-40 shrink-0 flex-col gap-0.5" aria-label={t("toolbar.settings")}>
           {PAGES.map(({ id: p, icon: Icon }) => {

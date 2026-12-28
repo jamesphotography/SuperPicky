@@ -281,7 +281,7 @@ export function ExifEditorDialog({
         onClose={() => {
           if (!applying) onClose();
         }}
-        widthClass={DIALOG_WIDTH.xl}
+        widthClass={DIALOG_WIDTH.form}
         expandable
       >
         <div className="flex min-h-0 flex-1 flex-col gap-5 text-sm text-text-primary">

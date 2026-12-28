@@ -162,7 +162,7 @@ export function SpeciesEditDialog({ count, current, onSearch, onReidentify, onAp
   );
 
   return (
-    <DialogShell title={t("spSpecies.title", { count })} onClose={busy ? () => {} : onClose} widthClass={DIALOG_WIDTH.lg}>
+    <DialogShell title={t("spSpecies.title", { count })} onClose={busy ? () => {} : onClose} widthClass={DIALOG_WIDTH.form}>
       <div className="flex flex-col gap-3 text-sm">
         <p className="m-0 text-text-secondary">
           {t("spSpecies.current")}: <span className="font-semibold text-text-primary">{currentLabel || "—"}</span>

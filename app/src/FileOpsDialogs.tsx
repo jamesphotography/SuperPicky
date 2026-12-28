@@ -64,7 +64,7 @@ export function MoveCopyDialog({
     <DialogShell
       title={mode === "move" ? t("fileops.moveTitle", { count }) : t("fileops.copyTitle", { count })}
       onClose={onClose}
-      widthClass={DIALOG_WIDTH.md}
+      widthClass={DIALOG_WIDTH.form}
     >
       <div className="flex flex-col gap-3 text-sm">
         <div className="flex items-center gap-2">
@@ -172,7 +172,7 @@ export function TrashPhotosConfirm({
   }, [onClose]);
 
   return (
-    <DialogShell title={t("fileops.trashTitle")} onClose={onClose} widthClass={DIALOG_WIDTH.sm}>
+    <DialogShell title={t("fileops.trashTitle")} onClose={onClose} widthClass={DIALOG_WIDTH.confirm}>
       <div className="flex flex-col gap-3 text-sm">
         <p className="m-0 text-text-secondary">{t("fileops.trashBody", { count })}</p>
         <div className="flex justify-end gap-2 pt-1">
@@ -202,7 +202,7 @@ export function PermanentDeletePhotosDialog({
   const partialCount = failures.reduce((acc, f) => acc + f.partialTrashed, 0);
 
   return (
-    <DialogShell title={t("fileops.permTitle")} onClose={onClose} widthClass={DIALOG_WIDTH.md}>
+    <DialogShell title={t("fileops.permTitle")} onClose={onClose} widthClass={DIALOG_WIDTH.form}>
       <div className="flex flex-col gap-3 text-sm">
         <ErrorBanner
           copyText={failures.map((f) => `${f.label}: ${f.error}`).join("\n")}
@@ -236,27 +236,20 @@ export function PermanentDeletePhotosDialog({
 }
 
 /**
- * 通用弹窗宽度梯度（约比旧版放大 25%，视觉更舒展一致）：
- * - sm: 确认/轻提示弹窗 (512px)
- * - md: 导出/文件操作弹窗 (576px)
- * - lg: Apple Photos / 改鸟种 / 美学打分 (672px)
- * - xl: 设置中心 / EXIF 编辑 / 批量重命名 / 接片 (896px)
- * - xxl: 识鸟面板 / 鸟名查询 / 快速导出 (1024px)
+ * 弹窗宽度只有三种，按内容类型选用，不再逐个弹窗另设：
+ * - confirm: 确认 / 轻提示 (576px)
+ * - form: 表单类，如设置、改鸟种、EXIF、识鸟、鸟名查询 (896px)
+ * - panel: 工作窗口，如导入、快速导出、批量重命名、接片 (1152px)
+ * 单位是 rem，随系统缩放和「界面大小」一起放大；窗口较窄时自动收窄。
  *
- * Shared dialog width presets (+~25% roomier across the app).
+ * Only three dialog widths, chosen by kind of content: prompts, forms and
+ * workspaces. In rem, so they follow the system scale and the UI size setting,
+ * and shrink with a narrow window.
  */
 export const DIALOG_WIDTH = {
-  /** 极简确认弹窗（仅 2~3 行提示 + 取消/确定） / Compact confirmation prompts. */
   confirm: "max-w-xl",
-  /** 全部功能型对话框统一尺寸，与「从存储卡导入」一致 / Unified full-size workspace dialogs. */
+  form: "max-w-4xl",
   panel: "w-[72rem] max-w-[92vw]",
-  // 表单类弹窗按上面的梯度封顶，屏幕再宽也不跟着拉宽；工作区类弹窗用 panel。
-  // Form dialogs are capped by the scale above however wide the screen; workspace dialogs use panel.
-  sm: "max-w-lg",
-  md: "max-w-xl",
-  lg: "max-w-2xl",
-  xl: "max-w-4xl",
-  xxl: "max-w-5xl",
 } as const;
 
 export function DialogShell({

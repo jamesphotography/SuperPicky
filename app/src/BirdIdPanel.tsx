@@ -425,7 +425,7 @@ export function BirdIdPanel({
   };
 
   return (
-    <DialogShell title={t("birdid.title")} onClose={onClose} widthClass={DIALOG_WIDTH.xxl} expandable>
+    <DialogShell title={t("birdid.title")} onClose={onClose} widthClass={DIALOG_WIDTH.form} expandable>
       <div className="flex h-[min(80vh,48rem)] flex-col gap-3">
         {/* 工具栏：图片来源按钮 / Image source actions */}
         <div className="flex flex-wrap items-center justify-between gap-2">

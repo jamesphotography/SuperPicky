@@ -144,7 +144,7 @@ export function BirdNameLookup({ initialQuery = null, initialKey = null, onClose
       : item.en_name || item.scientific_name;
 
   return (
-    <DialogShell title={t("speciesLookup.title")} onClose={onClose} widthClass={DIALOG_WIDTH.xxl} expandable>
+    <DialogShell title={t("speciesLookup.title")} onClose={onClose} widthClass={DIALOG_WIDTH.form} expandable>
       <div className="flex h-[min(80vh,48rem)] flex-col gap-3">
         {/* 顶部搜索框 / Top search bar */}
         <div className="relative flex items-center">
