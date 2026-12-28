@@ -157,6 +157,20 @@ export function TrashPhotosConfirm({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+
+  // Esc 取消并关闭，且不再传给后面的大图（那边 Esc 是回到网格）
+  // Esc cancels and closes, without reaching the loupe behind (where Esc goes back to the grid).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+
   return (
     <DialogShell title={t("fileops.trashTitle")} onClose={onClose} widthClass={DIALOG_WIDTH.sm}>
       <div className="flex flex-col gap-3 text-sm">
