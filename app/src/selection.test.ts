@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import { buildStackedTiles, detectBurstStacks } from "./burstStack";
-import { all, contextPick, EMPTY, extendTo, isMulti, onlyActive, pickModsOf, prune, range, keepSelection, restoreKept, restorePos, setActive, single, targets, toggle } from "./selection";
+import { all, contextPick, EMPTY, extendTo, isMulti, markTargets, onlyActive, pickedInLoupe, pickModsOf, prune, range, keepSelection, restoreKept, restorePos, setActive, single, targets, toggle } from "./selection";
 
 const items = [10, 11, 12, 13, 14];
 
@@ -148,5 +148,37 @@ describe("keepSelection / restoreKept", () => {
 
   it("falls back to the position when the current photo is gone", () => {
     expect(restoreKept(kept, [before[0], before[2]], [0, 1], 1)).toEqual(single(1));
+  });
+});
+
+describe("markTargets (#189)", () => {
+  const picked = pickedInLoupe(extendTo(single(11), 3, items));
+
+  it("marks every photo of a multi-selection made in the single view", () => {
+    expect(markTargets(picked, "loupe")).toEqual([11, 12, 13]);
+    expect(markTargets(pickedInLoupe(toggle(single(10), 13, items)), "loupe")).toEqual([10, 13]);
+  });
+
+  it("marks only the current photo when the selection came from the grid", () => {
+    expect(markTargets(all(single(12), items), "loupe")).toEqual([12]);
+  });
+
+  it("marks the whole selection in the grid, one photo in compare", () => {
+    expect(markTargets(all(single(12), items), "grid")).toEqual(items);
+    expect(markTargets(picked, "compare")).toEqual([13]);
+    expect(markTargets(EMPTY, "loupe")).toEqual([]);
+  });
+
+  it("is over after a plain move, or a new selection in the grid", () => {
+    expect(markTargets(single(12), "loupe")).toEqual([12]);
+    expect(markTargets(range(picked, 14, items), "loupe")).toEqual([14]);
+    expect(markTargets(onlyActive(picked), "loupe")).toEqual([13]);
+  });
+
+  it("survives a filter change and a folder refresh", () => {
+    expect(markTargets(prune(picked, [10, 12, 13]), "loupe")).toEqual([12, 13]);
+    const entries = items.map((i) => ({ rel: `${i}.nef` }));
+    const s = pickedInLoupe(extendTo(single(1), 3, [0, 1, 2, 3, 4]));
+    expect(markTargets(restoreKept(keepSelection(s, entries), entries, [0, 1, 2, 3, 4], 0), "loupe")).toEqual([1, 2, 3]);
   });
 });

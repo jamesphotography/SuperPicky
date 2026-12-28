@@ -336,7 +336,7 @@ spec `docs/superpowers/specs/2026-12-11-ui-type-scale-design.md`，plan `docs/su
 ### 多选（2026-12-07，已提交，用户试用过）
 - 设计 `docs/superpowers/specs/2026-12-07-multi-select-design.md`，计划 `docs/superpowers/plans/2026-12-07-multi-select.md`，执行记录 `.superpowers/sdd/2026-12-07-multi-select/progress.md`（gitignore）。
 - `src/selection.ts` 纯函数 + vitest（`pnpm test`，14 个测试）。`App.tsx` 用 `sel: Selection`，`selected = sel.active`。
-- 规则同 Lightroom：⌘ / Shift 单击、⌘A、⌘D、Shift+方向键；网格里打标记作用于整个选择，单张 / 对比只改当前张；正好 2 张时 C 对比这两张；Mac 上 Ctrl 单击当右键。
+- 规则同 Lightroom：⌘ / Shift 单击、⌘A、⌘D、Shift+方向键；网格里打标记作用于整个选择；单张里主动多选（Shift+方向键、⌘A、胶片条点选）后也作用于全部并提示张数（#189，2026-12-28），从网格带进来的多选只改当前张；对比只改当前张；正好 2 张时 C 对比这两张；Mac 上 Ctrl 单击当右键。
 - 多选时（≥2 张）选中的照片左上角有蓝底白勾（`--color-select: #2f6fed`；主题强调色是白色，所以不能用 accent），其他选中照片是细框，当前张是粗框。只选一张不显示勾。
 - 实测：2026 全库递归（3914 项）两种速度滚动 60 fps、0 掉帧。⌘A 后滚动和各种点击要用户手动试（osascript 无按键权限）。
 - 暂缓的小问题：打开文件夹后直接 Shift 单击从第 1 张开始选；对比视图里 ⌘A 会触发网页全选；快捷键栏缺 Shift+方向键和单张视图的 ⌘A/⌘D。

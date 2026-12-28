@@ -88,7 +88,7 @@ import { addRecent, recentRecursive, useRecent, type Recent } from "./recent";
 import { getSavedRecursive, resolveRecursiveFor, setSavedRecursive } from "./recursivePrefs";
 import { returnToImport, useCards, type ParkedImport } from "./ingest";
 import { IngestDialog } from "./IngestDialog";
-import { all, contextPick, EMPTY, extendTo, keepSelection, onlyActive, prune, range, restoreKept, restorePos, setActive, single, targets, toggle, type KeptSelection, type Selection } from "./selection";
+import { all, contextPick, EMPTY, extendTo, keepSelection, markTargets, onlyActive, pickedInLoupe, prune, range, restoreKept, restorePos, setActive, single, targets, toggle, type KeptSelection, type Selection } from "./selection";
 import type { PickMods } from "./Grid";
 import { RecentList, Welcome } from "./Welcome";
 import {
@@ -1378,9 +1378,23 @@ export default function App() {
 
   /** Grid and filmstrip clicks: ⌘ toggles, Shift selects a range. */
   const onPick = useCallback(
-    (idx: number, m: PickMods) => setSel((s) => (m.meta ? toggle(s, idx, items) : m.shift ? range(s, idx, items) : single(idx))),
-    [items],
+    (idx: number, m: PickMods) =>
+      setSel((s) => {
+        if (!m.meta && !m.shift) return single(idx);
+        const next = m.meta ? toggle(s, idx, items) : range(s, idx, items);
+        return view === "loupe" ? pickedInLoupe(next) : { ...next, inLoupe: false };
+      }),
+    [items, view],
   );
+  /** 旗标、星级、色标作用的照片（不含视频）/ What a flag, star or colour applies to, videos left out. */
+  const toMark = useMemo(
+    () => (folder ? markTargets(sel, view).filter((i) => !folder.entries[i]?.isVideo) : []),
+    [folder, sel, view],
+  );
+  /** 单图里一次标了多张时说明张数：画面上只看得到一张 / Only one photo is in view, so say how many were marked. */
+  const announceMarks = useCallback(() => {
+    if (view === "loupe" && toMark.length > 1) setFileOpNotice(t("marks.markedCount", { count: toMark.length }));
+  }, [view, toMark, t]);
   /** Right click: inside the selection keep it, outside select just that photo, then open menu. */
   const onContext = useCallback((idx: number, x: number, y: number) => {
     setSel((s) => contextPick(s, idx));
@@ -1793,10 +1807,8 @@ export default function App() {
         notifyMarksLocked();
         return;
       }
-      const idxs = view === "grid" ? targets(sel) : selected !== null ? [selected] : [];
-      for (const i of idxs) {
-        if (!folder.entries[i]?.isVideo) updateMark(i, { flag: "pick" });
-      }
+      for (const i of toMark) updateMark(i, { flag: "pick" });
+      announceMarks();
     },
     markReject: () => {
       if (!folder || home) return;
@@ -1804,10 +1816,8 @@ export default function App() {
         notifyMarksLocked();
         return;
       }
-      const idxs = view === "grid" ? targets(sel) : selected !== null ? [selected] : [];
-      for (const i of idxs) {
-        if (!folder.entries[i]?.isVideo) updateMark(i, { flag: "reject" });
-      }
+      for (const i of toMark) updateMark(i, { flag: "reject" });
+      announceMarks();
     },
     markUnflag: () => {
       if (!folder || home) return;
@@ -1815,10 +1825,8 @@ export default function App() {
         notifyMarksLocked();
         return;
       }
-      const idxs = view === "grid" ? targets(sel) : selected !== null ? [selected] : [];
-      for (const i of idxs) {
-        if (!folder.entries[i]?.isVideo) updateMark(i, { flag: null });
-      }
+      for (const i of toMark) updateMark(i, { flag: null });
+      announceMarks();
     },
     toggleQuick: () => {
       if (!folder || home) return;
@@ -2381,7 +2389,7 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && folder && view !== "compare") {
         if (key === "a" && items.length > 0) {
           e.preventDefault();
-          setSel((s) => all(s, items));
+          setSel((s) => (view === "loupe" ? pickedInLoupe(all(s, items)) : all(s, items)));
           return;
         }
         if (key === "d") {
@@ -2539,8 +2547,9 @@ export default function App() {
         e.preventDefault();
         const p = Math.max(0, Math.min(items.length - 1, to));
         // Shift extends the selection from its anchor; a plain move collapses it.
-        if (e.shiftKey && view !== "compare") setSel((s) => extendTo(s, p, items));
-        else setSelected(items[p]);
+        if (e.shiftKey && view !== "compare") {
+          setSel((s) => (view === "loupe" ? pickedInLoupe(extendTo(s, p, items)) : extendTo(s, p, items)));
+        } else setSelected(items[p]);
       };
       switch (e.key) {
         case "ArrowLeft": return move(pos - 1);
@@ -2558,9 +2567,7 @@ export default function App() {
         notifyMarksLocked();
         return;
       }
-      // Grid: marks apply to the whole selection (excluding videos). Single / compare:
-      // only the current photo, as in Lightroom, so a batch is never changed unseen.
-      const to = (view === "grid" ? targets(sel) : [selected]).filter((i) => !folder.entries[i]?.isVideo);
+      const to = toMark; // see markTargets for what each view marks
       if (to.length === 0) return;
       if (k >= "0" && k <= "5") to.forEach((i) => updateMark(i, { rating: Number(k) }));
       else if (k >= "6" && k <= "9") {
@@ -2575,15 +2582,17 @@ export default function App() {
       } else if (k === "p") to.forEach((i) => updateMark(i, { flag: "pick" }));
       else if (k === "x") to.forEach((i) => updateMark(i, { flag: "reject" }));
       else if (k === "u") to.forEach((i) => updateMark(i, { flag: null }));
-      // Held down, a key marks one photo, not the rest of the folder.
-      if (isMarkKey && view === "loupe" && !e.repeat && getSettings().autoAdvance) {
+      if (isMarkKey) announceMarks();
+      // Held down, a key marks one photo, not the rest of the folder. After marking several, stay:
+      // moving on would drop the selection before the result can be checked or undone.
+      if (isMarkKey && view === "loupe" && to.length === 1 && !e.repeat && getSettings().autoAdvance) {
         const next = step(selected, 1, -1);
         if (next !== undefined) setSelected(next);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestOpen, fileOpDialog, exifDialog, renameDialog, exportDialog, applePhotosDialog, culling.keysBlocked, appDialogOpen, openQuickExport, marksLocked, notifyMarksLocked, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
+  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestOpen, fileOpDialog, exifDialog, renameDialog, exportDialog, applePhotosDialog, culling.keysBlocked, appDialogOpen, openQuickExport, marksLocked, notifyMarksLocked, toMark, announceMarks, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {
@@ -2625,8 +2634,7 @@ export default function App() {
     else void load(folder.root, recursive);
   };
   /** 顶栏打星的对象，和按数字键一样 / What the top bar's stars rate, same as the number keys. */
-  const rateable =
-    folder && selected !== null ? (view === "grid" ? targets(sel) : [selected]).filter((i) => !folder.entries[i]?.isVideo) : [];
+  const rateable = selected !== null ? toMark : [];
 
   const tipsBar = settings.showHomeTips ? (
     <HomeTipsBar onOpenHelp={() => setHelpOpen(true)} onDismiss={() => updateSettings({ showHomeTips: false })} />
@@ -2717,7 +2725,9 @@ export default function App() {
               rating={selected !== null ? getMark(selected).rating : 0}
               disabled={rateable.length === 0 || marksLocked}
               onRate={(rating) => {
-                if (!fileOpBusy.current) rateable.forEach((i) => updateMark(i, { rating }));
+                if (fileOpBusy.current) return;
+                rateable.forEach((i) => updateMark(i, { rating }));
+                announceMarks();
               }}
             />
           )}

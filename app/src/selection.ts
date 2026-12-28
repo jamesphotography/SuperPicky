@@ -9,6 +9,12 @@ export interface Selection {
   active: number | null;
   anchor: number | null;
   set: ReadonlySet<number>;
+  /**
+   * 这组多选是在单图模式里选的（见 `markTargets`）。单击、普通移动或在网格里重选后就没有了。
+   * The multi-selection was made in the single view (see `markTargets`); gone after a click, a
+   * plain move or a new selection in the grid.
+   */
+  inLoupe?: boolean;
 }
 
 export const EMPTY: Selection = Object.freeze({ active: null, anchor: null, set: new Set<number>() });
@@ -98,7 +104,7 @@ export function prune(
   if (activeGone && s.active !== null) return items.length ? single(standIn(s.active, items, visible, prev, coverOf)) : EMPTY;
   const set = new Set([...s.set].filter((i) => visible.has(i)));
   const anchor = s.anchor !== null && visible.has(s.anchor) ? s.anchor : s.active;
-  return { active: s.active, anchor, set };
+  return { ...s, anchor, set };
 }
 
 /**
@@ -149,6 +155,24 @@ export function targets(s: Selection): number[] {
   return [...s.set].sort((a, b) => a - b);
 }
 
+/** Remembers that the user selected these photos in the single view. */
+export function pickedInLoupe(s: Selection): Selection {
+  return { ...s, inLoupe: true };
+}
+
+/**
+ * 旗标、星级、色标作用的照片，升序。网格：全部选中的。单图：在单图里主动多选的也全部标（#189）；
+ * 从网格带进来的多选只标当前这张，免得改了没在看的照片。对比：只标当前这张。
+ *
+ * The photos a flag, star or colour applies to, ascending. Grid: the whole selection. Single view:
+ * a multi-selection made there too (#189), but one brought in from the grid marks only the current
+ * photo, so a batch is never changed unseen. Compare: only the current photo.
+ */
+export function markTargets(s: Selection, view: "grid" | "loupe" | "compare"): number[] {
+  if (view === "grid" || (view === "loupe" && s.inLoupe)) return targets(s);
+  return s.active === null ? [] : [s.active];
+}
+
 export function isMulti(s: Selection): boolean {
   return s.set.size > 1;
 }
@@ -157,6 +181,7 @@ export function isMulti(s: Selection): boolean {
 export interface KeptSelection {
   active: string | null;
   selected: ReadonlySet<string>;
+  inLoupe?: boolean;
 }
 
 export function keepSelection(s: Selection, entries: readonly { rel: string }[]): KeptSelection {
@@ -164,6 +189,7 @@ export function keepSelection(s: Selection, entries: readonly { rel: string }[])
   return {
     active: s.active === null ? null : (rel(s.active) ?? null),
     selected: new Set([...s.set].map(rel).filter((r): r is string => r !== undefined)),
+    inLoupe: s.inLoupe,
   };
 }
 
@@ -176,7 +202,7 @@ export function restoreKept(
 ): Selection {
   const set = new Set(items.filter((i) => kept.selected.has(entries[i].rel)));
   const active = [...set].find((i) => entries[i].rel === kept.active);
-  return active === undefined ? restorePos(items, pos) : { active, anchor: active, set };
+  return active === undefined ? restorePos(items, pos) : { active, anchor: active, set, inLoupe: kept.inLoupe };
 }
 
 /** Restores selection to `pos` within the (possibly filtered) `items` list after a refresh. */

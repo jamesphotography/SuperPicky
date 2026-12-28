@@ -182,6 +182,7 @@
     "selectedCount_other": "{{count}} selected"
   },
   "marks": {
+    "markedCount": "Marked {{count}} photos",
     "reloaded_one": "Reloaded 1 mark from disk",
     "reloaded_other": "Reloaded {{count}} marks from disk"
   },
