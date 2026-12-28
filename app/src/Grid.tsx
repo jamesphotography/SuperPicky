@@ -158,10 +158,13 @@ export function Grid(props: GridProps) {
   }, [scrollRef, generation]);
 
   // Keep the selection on screen when it moves by keyboard. Until the width is
-  // measured `cols` is 1, which would scroll to the wrong row.
+  // measured `cols` is 1, which would scroll to the wrong row. Depend on
+  // "measured", not on the width: dragging the window or a side panel must not
+  // pull the grid back to the selection.
+  const measured = width > 0;
   useEffect(() => {
-    if (width > 0 && selectedPos >= 0) v.scrollToIndex(Math.floor(selectedPos / cols), { align: "auto" });
-  }, [selectedPos, cols, width, v]);
+    if (measured && selectedPos >= 0) v.scrollToIndex(Math.floor(selectedPos / cols), { align: "auto" });
+  }, [selectedPos, cols, measured, v]);
 
   const rows = v.getVirtualItems();
   const firstRow = rows.length ? rows[0].index : 0;
