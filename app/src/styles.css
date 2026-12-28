@@ -458,6 +458,48 @@
 .film-card.rejected img.loaded {
   opacity: 0.35;
 }
+.film-card.dimmed {
+  opacity: 0.4;
+}
+.film-cell:hover .film-card.dimmed {
+  opacity: 0.8;
+}
+
+/* 连拍堆叠：张数，展开时顶上一条线连成一组 / Burst stacks: the count, and a line along the top joining an expanded group */
+.film-stack {
+  position: absolute;
+  top: 0.3125rem;
+  left: 0.3125rem;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgb(0 0 0 / 0.65);
+  color: rgb(255 255 255 / 0.9);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.film-stack.beside-tick {
+  left: 1.25rem;
+}
+.film-stack:enabled:hover {
+  background: white;
+  color: black;
+}
+.film-stack-line {
+  position: absolute;
+  top: 1px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--color-text-secondary);
+  pointer-events: none;
+}
+.film-stack-line.first {
+  left: 4px;
+}
+.film-stack-line.last {
+  right: 4px;
+}
 
 .film-marks {
   position: absolute;

@@ -73,6 +73,18 @@ export function burstGapThresholdMs(fps: number): number {
 }
 
 /**
+ * 两张之间拍了几张（含后一张）：按相机的 4–5 位文件号算，算不出时为 1。
+ * Frames shot from `a` to `b`, by the camera's 4–5 digit file number; 1 when the names do not tell.
+ */
+function framesBetween(a: string, b: string): number {
+  const split = (rel: string) => /^(|.*\D)(\d{4,5})\.[^.]+$/.exec(rel.slice(Math.max(rel.lastIndexOf("/"), rel.lastIndexOf("\\")) + 1));
+  const from = split(a);
+  const to = split(b);
+  if (!from || !to || from[1] !== to[1]) return 1;
+  return Math.max(1, Number(to[2]) - Number(from[2]));
+}
+
+/**
  * Picks the cover frame for a burst stack:
  * 1. When SuperPicky sharpness is present on any frame in the stack: highest sharpness wins.
  * 2. Otherwise: highest Birdsville rating > Picked (+1) > Unflagged (0) > Rejected (-1).
@@ -184,7 +196,8 @@ export function detectBurstStacks(
 
   for (let i = 1; i < dated.length; i++) {
     const gap = dated[i].ms - dated[i - 1].ms;
-    if (gap > maxGapMs) {
+    // 中间的照片被删掉或筛掉时，剩下的仍是同一组 / Frames deleted or filtered out must not split the burst.
+    if (gap > maxGapMs * framesBetween(dated[i - 1].rel, dated[i].rel)) {
       flush(i);
       runStart = i;
     }

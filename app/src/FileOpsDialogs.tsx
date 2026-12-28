@@ -149,14 +149,23 @@ export function MoveCopyDialog({
 
 export function TrashPhotosConfirm({
   count,
+  stacks = 0,
+  wholeCount = count,
   onConfirm,
+  onConfirmWhole,
   onClose,
 }: {
   count: number;
+  /** 其中有几张是收起的连拍封面，大于 0 时要选删封面还是整组 / How many are covers of collapsed bursts; above 0 it asks which to delete. */
+  stacks?: number;
+  /** 连同整组一共几张 / How many photos with the whole bursts. */
+  wholeCount?: number;
   onConfirm: () => void;
+  onConfirmWhole?: () => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const oneStack = stacks === 1 && count === 1;
 
   // Esc 取消并关闭，且不再传给后面的大图（那边 Esc 是回到网格）
   // Esc cancels and closes, without reaching the loupe behind (where Esc goes back to the grid).
@@ -174,13 +183,28 @@ export function TrashPhotosConfirm({
   return (
     <DialogShell title={t("fileops.trashTitle")} onClose={onClose} widthClass={DIALOG_WIDTH.confirm}>
       <div className="flex flex-col gap-3 text-sm">
-        <p className="m-0 text-text-secondary">{t("fileops.trashBody", { count })}</p>
-        <div className="flex justify-end gap-2 pt-1">
+        <p className="m-0 text-text-secondary">
+          {stacks === 0
+            ? t("fileops.trashBody", { count })
+            : oneStack
+              ? t("fileops.trashStackBody", { total: wholeCount })
+              : t("fileops.trashStacksBody", { total: count, stacks })}
+        </p>
+        <div className="flex flex-wrap justify-end gap-2 pt-1">
           <Button variant="ghost" onClick={onClose}>
             {t("batches.cancel")}
           </Button>
+          {stacks > 0 && (
+            <Button variant="secondary" onClick={onConfirmWhole}>
+              {oneStack ? t("fileops.trashWholeStack", { total: wholeCount }) : t("fileops.trashWholeStacks", { total: wholeCount })}
+            </Button>
+          )}
           <Button variant="primary" icon={Trash2} onClick={onConfirm} autoFocus>
-            {t("fileops.moveToTrash")}
+            {stacks === 0
+              ? t("fileops.moveToTrash")
+              : oneStack
+                ? t("fileops.trashCoverOnly")
+                : t("fileops.trashSelectedOnly", { total: count })}
           </Button>
         </div>
       </div>
