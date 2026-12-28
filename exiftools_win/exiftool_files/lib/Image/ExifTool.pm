@@ -29,7 +29,7 @@ use vars qw($VERSION $RELEASE @ISA @EXPORT_OK %EXPORT_TAGS $AUTOLOAD @fileTypes
             %jpegMarker %specialTags %fileTypeLookup $testLen $exeDir
             %static_vars $advFmtSelf $configFile @configFiles $noConfig);
 
-$VERSION = '13.66';
+$VERSION = '13.68';
 $RELEASE = '';
 @ISA = qw(Exporter);
 %EXPORT_TAGS = (
@@ -211,9 +211,10 @@ my @writeTypes = qw(JPEG TIFF GIF CRW MRW ORF RAF RAW PNG MIE PSD XMP PPM EPS
 my %writeTypes; # lookup for writable file types (hash filled if required)
 
 # file extensions that we can't write for various base types
-# (See here for 3FR reason: https://exiftool.org/forum/index.php?msg=17570)
+# (See here for 3FR reason: https://exiftool.org/forum/index.php?msg=17570, and
+#  here for why it was allowed again: https://github.com/exiftool/exiftool/issues/476)
 %noWriteFile = (
-    TIFF => [ qw(3FR DCR K25 KDC SRF) ],
+    TIFF => [ qw(DCR K25 KDC SRF) ],
     XMP  => [ qw(SVG INX NXD) ],
     JP2  => [ qw(J2C JPC) ],
     MOV  => [ qw(INSV) ],
@@ -1199,6 +1200,7 @@ my @availableOptions = (
     [ 'Sort',             'Input','order to sort found tags (Input, File, Tag, Descr, Group#)' ],
     [ 'Sort2',            'File', 'secondary sort order for tags in a group (File, Tag, Descr)' ],
     [ 'StrictDate',       undef,  'flag to return undef for invalid date conversions' ],
+    [ 'StrictXMP',        1,  'flag to avoid editing XMP in non-standard locations' ],
     [ 'Struct',           undef,  'return structures as hash references' ],
     [ 'StructFormat',     undef,  'format for structure serialization when reading/writing' ],
     [ 'SystemTags',       undef,  'extract additional File System tags' ],
@@ -3593,7 +3595,7 @@ sub GetValue($$;$)
         for (;;) {
             if (defined $conv) {
                 # get values of required tags if this is a Composite tag
-                if (ref $val eq 'HASH' and not @val) {
+                if (ref $val eq 'HASH' and not @val and $$tagInfo{IsComposite}) {
                     # disable escape of source values so we don't double escape them
                     my $oldEscape = $$self{ESCAPE_PROC};
                     delete $$self{ESCAPE_PROC};
@@ -3601,7 +3603,7 @@ sub GetValue($$;$)
                     my $oldFilter = $$self{OPTIONS}{Filter};
                     delete $$self{OPTIONS}{Filter};
                     foreach (keys %$val) {
-                        next unless defined $$val{$_};
+                        next unless defined $$val{$_} and not ref $$val{$_};
                         $raw[$_] = $$rawValue{$$val{$_}};
                         ($val[$_], $prt[$_]) = $self->GetValue($$val{$_}, 'Both');
                         next if defined $val[$_] or not $$tagInfo{Require}{$_};
@@ -4568,13 +4570,14 @@ sub DoneExtract($)
     if (%{$$opts{UserParam}}) {
         my $doMsg = $$opts{Verbose};
         my $table = GetTagTable('Image::ExifTool::UserParam');
-        foreach (sort keys %{$$opts{UserParam}}) {
-            next unless /#$/;
-            if ($doMsg) {
-                $self->VPrint(0, "UserParam tags:\n");
-                undef $doMsg;
-            }
-            $self->HandleTag($table, $_, $$opts{UserParam}{$_});
+        my $param;
+        foreach $param (sort keys %{$$opts{UserParam}}) {
+            next unless $param =~ /#$/;
+            $doMsg and $self->VPrint(0, "UserParam tags:\n"), undef $doMsg;
+            # normalize case of user param to match existing tag
+            my $lc = lc $$table{$param}{Name};
+            lc eq $lc and $$table{$param}{Name} = $_, last foreach keys %{$$self{VALUE}};
+            $self->HandleTag($table, $param, $$opts{UserParam}{$param});
         }
     }
     if ($$opts{Composite} and (not $$opts{FastScan} or $$opts{FastScan} < 5)) {
@@ -4940,7 +4943,7 @@ sub Exists($$;$)
     } elsif ($writing) {
         # (named pipes already exist, but we pretend that they don't
         #  so we will be able to write them, so test for pipe with -p)
-        return(-e $file and not -p $file);
+        return((-e $file or -l $file) and not -p $file);
     } else {
         return(-e $file);
     }
