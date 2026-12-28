@@ -1822,6 +1822,7 @@ export interface QuickExportRequest {
   watermark: WatermarkStampPayload | null;
   perItemWatermarks?: Record<number, WatermarkStampPayload>;
   perItemCrops?: Record<number, CropSpecPayload>;
+  focusBox?: boolean;
 }
 
 export interface QuickExportProgress {
@@ -1836,6 +1837,8 @@ export interface QuickExportReport {
   cancelled: boolean;
   outputDir: string;
   failed: [string, string][];
+  /** 勾了对焦框但没有对焦数据的张数 / exported without a box: no focus data */
+  noFocus: number;
 }
 
 export const quickExportStart = (req: QuickExportRequest) =>

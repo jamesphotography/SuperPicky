@@ -46,6 +46,8 @@ export interface QuickExportPrefs {
   customDir: string;
   watermarkEnabled: boolean;
   watermarkId: string;
+  /** 把相机对焦框画进照片 / burn the camera focus boxes into the photo */
+  focusBox: boolean;
 }
 
 export interface WatermarkContext {
@@ -100,6 +102,7 @@ export const DEFAULT_EXPORT_PREFS: QuickExportPrefs = {
   customDir: "",
   watermarkEnabled: false,
   watermarkId: HAS_CULLING ? "james-signature" : "default-copyright",
+  focusBox: false,
 };
 
 const VALID_POSITIONS = new Set<WatermarkPosition>([

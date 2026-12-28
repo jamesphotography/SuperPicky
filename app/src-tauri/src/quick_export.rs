@@ -13,6 +13,8 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
+use crate::focus::{FocusBox, FocusStore};
+use crate::focus_draw::{draw_focus, map_box};
 use crate::marks::Store;
 use crate::thumbs::Thumbs;
 
@@ -108,6 +110,9 @@ pub struct QuickExportRequest {
     /// Optional per-photo non-destructive crop & straighten specs keyed by entry index.
     #[serde(default)]
     pub per_item_crops: HashMap<u32, CropSpec>,
+    /// 把相机对焦框画进照片 / Burn the camera's focus boxes into the photo.
+    #[serde(default)]
+    pub focus_box: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -126,6 +131,9 @@ pub struct QuickExportReport {
     pub cancelled: bool,
     pub output_dir: String,
     pub failed: Vec<(String, String)>,
+    /// 勾了对焦框但相机没记录对焦数据、照常导出的张数
+    /// Photos exported without a box because the camera recorded no focus data.
+    pub no_focus: usize,
 }
 
 struct DecodedStamp {
@@ -496,7 +504,7 @@ fn inject_app1_after_soi(jpeg: &[u8], payload: &[u8]) -> Option<Vec<u8>> {
 /// Exact inscribed scale `k` (0 < k <= 1) of the largest concentric rectangle with the
 /// same aspect ratio as `(w, h)` fitting inside the photo rotated by `angle_deg`.
 /// Mirrors `inscribedScale` in `src/export/cropMath.ts`.
-fn inscribed_scale(w: f64, h: f64, angle_deg: f64) -> f64 {
+pub(crate) fn inscribed_scale(w: f64, h: f64, angle_deg: f64) -> f64 {
     let a = angle_deg.abs().to_radians();
     if a < 1e-6 || w <= 0.0 || h <= 0.0 {
         return 1.0;
@@ -599,6 +607,7 @@ fn export_one(
     params: &ExportParams<'_>,
     override_stamp: Option<&DecodedStamp>,
     crop: Option<CropSpec>,
+    focus_boxes: &[FocusBox],
 ) -> Result<bool, String> {
     let stem = src_path
         .file_stem()
@@ -624,6 +633,21 @@ fn export_one(
         bv_preview::thumb::decode_preview_oriented(&src_jpeg, params.max_long_edge, orientation)
             .map_err(|e| format!("decode/resize failed: {e}"))?
     };
+
+    // 对焦框在水印之下；框是整张照片的坐标，先换算到裁剪后的画面
+    // Boxes go under the watermark; they are whole-photo coordinates, mapped into the crop first
+    if !focus_boxes.is_empty() {
+        let c = crop.filter(|c| !c.is_identity());
+        // 拉直的内接矩形只取决于原图宽高比；竖拍时预览的宽高要对调
+        // The inscribed rectangle depends only on the aspect ratio; portrait swaps the preview's sides
+        let (sw, sh) = if (5..=8).contains(&orientation) {
+            (largest.height, largest.width)
+        } else {
+            (largest.width, largest.height)
+        };
+        let mapped: Vec<FocusBox> = focus_boxes.iter().map(|b| map_box(b, sw, sh, c)).collect();
+        draw_focus(&mut rgb, w, h, &mapped);
+    }
 
     if let Some(st) = override_stamp.or(params.stamp) {
         apply_watermark(&mut rgb, w, h, st);
@@ -828,10 +852,12 @@ pub async fn quick_export_start(
     app: AppHandle,
     thumbs: State<'_, Arc<Thumbs>>,
     store: State<'_, Arc<Store>>,
+    focus: State<'_, Arc<FocusStore>>,
 ) -> Result<QuickExportReport, String> {
     EXPORT_CANCEL.store(false, Ordering::SeqCst);
     let thumbs = Arc::clone(&thumbs);
     let store = Arc::clone(&store);
+    let focus = Arc::clone(&focus);
 
     tauri::async_runtime::spawn_blocking(move || {
         let snap = store.entries_snapshot(req.generation, &req.indices)?;
@@ -900,8 +926,18 @@ pub async fn quick_export_start(
             let xmp_ori = thumbs.orientation(req.generation, idx as u32);
             let item_stamp = per_item_stamps.get(&(idx as u32));
             let item_crop = req.per_item_crops.get(&(idx as u32)).copied();
-            match export_one(&path, known_xmp.as_deref(), xmp_ori, &params, item_stamp, item_crop) {
-                Ok(true) => report.exported += 1,
+            let boxes = if req.focus_box {
+                focus.detect(&path, xmp_ori).map(|i| i.boxes).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            match export_one(&path, known_xmp.as_deref(), xmp_ori, &params, item_stamp, item_crop, &boxes) {
+                Ok(true) => {
+                    report.exported += 1;
+                    if req.focus_box && boxes.is_empty() {
+                        report.no_focus += 1;
+                    }
+                }
                 Ok(false) => report.skipped += 1,
                 Err(msg) => report.failed.push((file_name, msg)),
             }
@@ -992,7 +1028,7 @@ mod tests {
                 conflict_mode: ExportConflictMode::Overwrite,
                 stamp: None,
             };
-            assert!(export_one(&src, None, None, &params, None, None).unwrap());
+            assert!(export_one(&src, None, None, &params, None, None, &[]).unwrap());
             let done = bv_preview::RawFile::open(&out.join(src.with_extension("jpg").file_name().unwrap())).unwrap();
             assert!(!done.info().is_adobe_rgb(), "{name}");
             let jpeg = done.read(done.info().largest().unwrap()).unwrap();
@@ -1002,6 +1038,45 @@ mod tests {
             }
         }
         if std::env::var_os("BV_KEEP_EXPORT").is_none() {
+            let _ = fs::remove_dir_all(&out);
+        }
+    }
+
+    /// 真实样张：框画进了导出的照片。`BV_KEEP_EXPORT=1` 保留结果供目视核对。
+    /// Real sample: the box ends up in the exported photo; keep it with `BV_KEEP_EXPORT=1`.
+    #[test]
+    fn focus_box_is_burned_into_a_real_export() {
+        let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples");
+        let focus = FocusStore::new();
+        let out = std::env::temp_dir().join(format!("bv-export-focus-{}", std::process::id()));
+        fs::create_dir_all(&out).unwrap();
+        let src = samples.join("xmp-test/dxo/_Z9W1451.NEF");
+        let Some(info) = src.is_file().then(|| focus.detect(&src, None)).flatten() else {
+            eprintln!("skipped: no sample or focus data");
+            return;
+        };
+        let crop = Some(CropSpec { x: 0.1, y: 0.1, w: 0.8, h: 0.8, angle_deg: 5.0 });
+        for (name, crop) in [("whole", None), ("cropped", crop)] {
+            let dirs = [out.join(format!("{name}-plain")), out.join(format!("{name}-box"))];
+            let mut files = Vec::new();
+            for (dir, boxes) in dirs.iter().zip([&[][..], &info.boxes[..]]) {
+                fs::create_dir_all(dir).unwrap();
+                let params = ExportParams {
+                    out_dir: dir,
+                    max_long_edge: 1600,
+                    quality: 95,
+                    metadata_mode: MetadataMode::StripAll,
+                    conflict_mode: ExportConflictMode::Overwrite,
+                    stamp: None,
+                };
+                assert!(export_one(&src, None, None, &params, None, crop, boxes).unwrap());
+                files.push(fs::read(dir.join("_Z9W1451.jpg")).unwrap());
+            }
+            assert_ne!(files[0], files[1], "{name}");
+        }
+        if std::env::var_os("BV_KEEP_EXPORT").is_some() {
+            eprintln!("kept: {}", out.display());
+        } else {
             let _ = fs::remove_dir_all(&out);
         }
     }

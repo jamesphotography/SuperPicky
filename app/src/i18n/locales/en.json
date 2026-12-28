@@ -931,6 +931,8 @@
     "doneSummary": "Exported {{exported}} photo(s) ({{skipped}} skipped)",
     "doneCancelled": "Cancelled ({{count}} exported)",
     "doneFailed": "{{count}} failed",
+    "focusBox": "Show the camera focus box",
+    "doneNoFocus": "{{count}} exported without a box (no focus data)",
     "cropToggle": "Crop & Straighten",
     "cropReset": "Reset",
     "ratioOriginal": "Original",

@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Crop,
+  Focus,
   FolderOpen,
   ImageDown,
   Pencil,
@@ -75,6 +76,9 @@ import { CropOverlay } from "./export/CropOverlay";
 import { isCollectionRoot } from "./collections";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { useEscape } from "./metadata/shared";
+import { useFocusPoint } from "./focus";
+import { previewLine, straightenFocus } from "./export/focusPreview";
+import { ExportFocusOverlay } from "./export/ExportFocusOverlay";
 import { Button, ICON } from "./ui";
 
 const FIELD_CLS =
@@ -286,6 +290,11 @@ export function QuickExportDialog({
     return () => ro.disconnect();
   }, [sampleIdx]);
 
+  // 预览里的对焦框与看图界面同一套数据，画法同导出结果 / the viewer's data, drawn like the export
+  const previewFocus = useFocusPoint(generation, sampleIdx, prefs.focusBox);
+
+  const focusLong = Math.max(previewBox.w * currentCrop.w, previewBox.h * currentCrop.h);
+
   const sampleContext = useMemo<WatermarkContext>(() => {
     if (sampleIdx === null) return {};
     const entry = entries[sampleIdx];
@@ -442,6 +451,7 @@ export function QuickExportDialog({
         watermark: sharedStamp,
         perItemWatermarks,
         perItemCrops: Object.keys(perItemCrops).length > 0 ? perItemCrops : undefined,
+        focusBox: prefs.focusBox,
       });
       setReport(res);
     } catch (e) {
@@ -671,6 +681,19 @@ export function QuickExportDialog({
                     {effectiveOutDir}
                   </div>
                 </div>
+              </div>
+
+              {/* Camera focus box */}
+              <div className="border-b border-border-color pb-4">
+                <label className="flex items-center gap-2 font-semibold text-text-primary cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={prefs.focusBox}
+                    onChange={(e) => setPrefs((p) => ({ ...p, focusBox: e.target.checked }))}
+                  />
+                  <Focus size={ICON.sm} className="text-text-secondary" />
+                  <span>{t("quickExport.focusBox")}</span>
+                </label>
               </div>
 
               {/* Text Watermark (Create / Edit / Delete + LR-style Typography & EXIF Tokens) */}
@@ -1142,6 +1165,18 @@ export function QuickExportDialog({
                         className="max-h-full max-w-full object-contain select-none"
                         draggable={false}
                       />
+                      {prefs.focusBox && previewFocus && (
+                        // 在裁剪框和水印下面 / sits under the crop frame and watermark
+                        <div className="pointer-events-none absolute inset-0">
+                          <ExportFocusOverlay
+                            info={straightenFocus(previewFocus, currentCrop.angleDeg, rotScale, previewBox.w, previewBox.h)}
+                            width={previewBox.w}
+                            height={previewBox.h}
+                            line={previewLine(Math.max(exportPx.w, exportPx.h), focusLong)}
+                            long={focusLong}
+                          />
+                        </div>
+                      )}
                       {cropOpen || currentCropped ? (
                         <CropOverlay
                           crop={currentCrop}
@@ -1348,6 +1383,9 @@ export function QuickExportDialog({
                         {t("quickExport.revealOutput")}
                       </button>
                     </div>
+                    {report.noFocus > 0 && (
+                      <div className="text-warning">{t("quickExport.doneNoFocus", { count: report.noFocus })}</div>
+                    )}
                     {report.failed.length > 0 && (
                       <div className="text-reject">
                         {t("quickExport.doneFailed", { count: report.failed.length })}

@@ -904,6 +904,8 @@
     "doneSummary": "匯出完成：成功 {{exported}} 張（略過 {{skipped}} 張）",
     "doneCancelled": "已取消，已匯出 {{count}} 張",
     "doneFailed": "{{count}} 張匯出失敗",
+    "focusBox": "疊加對焦框",
+    "doneNoFocus": "其中 {{count}} 張沒有對焦資料，未畫框",
     "cropToggle": "裁切與拉直",
     "cropReset": "重設",
     "ratioOriginal": "原圖",

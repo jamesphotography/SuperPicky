@@ -27,6 +27,7 @@ mod exiftool;
 mod fileops;
 mod filter_index;
 mod focus;
+mod focus_draw;
 #[cfg(feature = "culling")]
 mod folder_drop;
 mod folders;
