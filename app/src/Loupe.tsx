@@ -125,9 +125,10 @@ export function warm(urls: string[]): HTMLImageElement[] {
 /**
  * Zoom level (owned by the app, so it survives view switches), the centre
  * and the toggle animation; Z / Space toggle. One instance drives every pane
- * of a view, which is what keeps compare panes in sync.
+ * of a view, which is what keeps compare panes in sync. With `keys` false
+ * (a dialog is open) the shortcuts are left to the dialog.
  */
-export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void, smartCenter?: () => Center | null, onShiftZ?: () => void) {
+export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void, smartCenter?: () => Center | null, onShiftZ?: () => void, keys = true) {
   const [center, setCenter] = useState<Center>({ x: 0.5, y: 0.5 });
   const [animate, setAnimate] = useState(false);
   const smartRef = useRef(smartCenter);
@@ -154,6 +155,7 @@ export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void, smartCenter?: () 
     [onZoom],
   );
   useEffect(() => {
+    if (!keys) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
       const key = shortcutKey(e);
@@ -200,7 +202,7 @@ export function useZoom(zoom: Zoom, onZoom: (z: Zoom) => void, smartCenter?: () 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [zoom, changeZoom, onShiftZ]);
+  }, [zoom, changeZoom, onShiftZ, keys]);
   return { zoom, center, setCenter, animate, changeZoom, effectiveRatio, reportRatio, ratio };
 }
 
@@ -758,7 +760,7 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
     if (f) return { x: f.x, y: f.y };
     return hoverRef.current ?? (birdRectRef.current ? rectCenter(birdRectRef.current) : { x: 0.5, y: 0.5 });
   };
-  const z = useZoom(zoom, onZoom, smartCenter, birdTokenOf ? onShiftZ : undefined);
+  const z = useZoom(zoom, onZoom, smartCenter, birdTokenOf ? onShiftZ : undefined, !dialogOpen);
   shiftZ.current = () => {
     setFit(zoom === "fit" && loupeFit === "bird" ? "window" : "bird");
     z.changeZoom("fit");
