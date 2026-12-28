@@ -426,7 +426,7 @@ def _location_set(cfg: Any, value: Dict[str, Optional[str]]) -> None:
 def _build_sections() -> Tuple[Section, ...]:
     """
     组装全部小节。顺序与设置中心一致：常用（选片 / 识鸟 / 整理）→ 高级（评星 /
-    识鸟 / 输出与元数据 / 存储）→ 实验室（视频）。
+    识鸟 / 输出与元数据 / 存储 / 性能）→ 实验室（视频）。
 
     返回:
     Tuple[Section, ...]: 全部小节
@@ -549,6 +549,10 @@ def _build_sections() -> Tuple[Section, ...]:
         Section("storage", "advanced", "settings.sec_storage", (
             _real("keep_temp_files", "bool", "advanced_settings.keep_preview",
                   help_key="advanced_settings.keep_preview_hint"),
+        ), collapsed=True),
+        Section("performance", "advanced", "settings.sec_performance", (
+            _real("cpu_only", "bool", "settings.cpu_only_label",
+                  help_key="settings.cpu_only_hint"),
         ), collapsed=True),
         # ── 实验室 / Labs ────────────────────────────────────────────────
         # 视频绑既有字段 video_auto_process_in_main（CLAUDE.md 实验室约定）

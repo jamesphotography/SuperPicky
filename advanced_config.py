@@ -114,6 +114,10 @@ class AdvancedConfig:
         
         # 临时文件管理 V4.1
         "keep_temp_files": True,        # 保留临时预览图片（统一控制 tmp JPG + debug crops）
+        # 只用 CPU，不用显卡（老显卡 / 驱动不稳时打开）。上次用显卡时异常退出会自动打开，
+        # 见 core/gpu_guard.py。
+        # CPU only, for old or unstable GPUs; core/gpu_guard.py turns it on after a crash.
+        "cpu_only": False,
         "completion_sound_enabled": True,  # 处理完成提示音 / Completion sound after processing
 
         # 鸟种英文名显示格式 V4.x (AviList mapping)
@@ -1030,6 +1034,15 @@ class AdvancedConfig:
     def set_keep_temp_files(self, value: bool) -> None:
         """设置保留临时预览图片（统一控制 tmp JPG + debug crops）。"""
         self.config["keep_temp_files"] = bool(value)
+
+    @property
+    def cpu_only(self) -> bool:
+        """是否只用 CPU、不用显卡加速。/ Whether to run models on the CPU only."""
+        return bool(self.config.get("cpu_only", False))
+
+    def set_cpu_only(self, value: bool) -> None:
+        """设置是否只用 CPU（不自动存盘）。/ Set CPU-only mode (does not save)."""
+        self.config["cpu_only"] = bool(value)
 
     @property
     def completion_sound_enabled(self) -> bool:

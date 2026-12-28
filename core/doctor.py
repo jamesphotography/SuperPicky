@@ -86,7 +86,8 @@ def _file_info(path: str) -> Dict[str, Any]:
 
 def _runtime_info() -> Dict[str, Any]:
     """onnxruntime 版本、可用后端和会选的加速后端（不建会话）/ ORT version and providers."""
-    from core.onnx_runtime import onnx_enabled
+    from core.gpu_guard import cpu_only
+    from core.onnx_runtime import DML_DISABLE_ENV, _env_flag, onnx_enabled
 
     if not onnx_enabled():
         return {"ok": False, "onnxruntime": None, "providers": [], "selected": None}
@@ -94,9 +95,11 @@ def _runtime_info() -> Dict[str, Any]:
 
     available = list(ort.get_available_providers())
     selected = "CPUExecutionProvider"
-    if sys.platform == "darwin" and "CoreMLExecutionProvider" in available:
+    if cpu_only():
+        pass  # 用户打开了「只用 CPU」/ the "CPU only" setting is on
+    elif sys.platform == "darwin" and "CoreMLExecutionProvider" in available:
         selected = "CoreMLExecutionProvider"
-    elif "DmlExecutionProvider" in available:
+    elif "DmlExecutionProvider" in available and not _env_flag(DML_DISABLE_ENV):
         selected = "DmlExecutionProvider"
     elif "CUDAExecutionProvider" in available:
         selected = "CUDAExecutionProvider"

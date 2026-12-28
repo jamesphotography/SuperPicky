@@ -233,6 +233,7 @@ def cmd_process(
     from tools.cli_settings import resolve_processing_settings, apply_config_overrides
     from tools.jsonl_events import JsonlEmitter, ensure_cli_stdio, start_stdin_cancel_listener
     from advanced_config import get_advanced_config
+    from core import gpu_guard
 
     jsonl_mode = bool(getattr(args, "jsonl", False))
     saved_stdout = sys.stdout
@@ -286,10 +287,26 @@ def cmd_process(
             jsonl_emitter=emitter,
         )
 
+        # 上次用显卡时异常退出：打开「只用 CPU」并告诉用户（core/gpu_guard.py）
+        # The last GPU run ended abnormally: switch to CPU only and tell the user.
+        gpu_guard.begin_job()
+        gpu_guard.check_previous_crash()
+        if gpu_guard.take_notice():
+            msg = t("cli.gpu_crash_cpu_only")
+            print(msg, file=sys.stderr)
+            if emitter is not None:
+                emitter.emit_warning(msg)
+
+        def _request_stop() -> None:
+            # 取消后停不下来会被外壳强制结束，不能算显卡崩溃
+            # A run that does not stop in time is killed by the shell; not a GPU crash.
+            gpu_guard.stand_down()
+            processor.request_stop()
+
         if external_cancel_hook is not None:
-            external_cancel_hook(processor.request_stop)
+            external_cancel_hook(_request_stop)
         elif jsonl_mode:
-            stdin_stop = start_stdin_cancel_listener(processor.request_stop)
+            stdin_stop = start_stdin_cancel_listener(_request_stop)
 
         # 处理期间防休眠（core/keep_awake.py）；失败只记一行日志，不影响处理
         # Keep the machine awake while processing; a failure only logs one line.
@@ -346,6 +363,7 @@ def cmd_process(
             )
         return 0
     finally:
+        gpu_guard.begin_job()  # 任务已停下，恢复保护 / the job has stopped, resume the guard
         if keep_awake is not None:
             keep_awake.stop()
         if stdin_stop is not None:

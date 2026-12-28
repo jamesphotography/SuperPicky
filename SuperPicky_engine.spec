@@ -98,6 +98,7 @@ a = Analysis(
         # 推理后端 / inference backend
         'onnxruntime',
         'core.onnx_runtime',
+        'core.gpu_guard',
         'core.yolo_onnx',
         'topiq_paths',
         'PIL', 'cv2', 'numpy', 'imageio', 'rawpy', 'imagehash', 'pywt',

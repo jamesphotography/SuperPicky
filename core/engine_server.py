@@ -477,6 +477,10 @@ class EngineServer:
         Deterministic cleanup before exit: cancel active work and shut down
         any resident ExifTool subprocess.
         """
+        # 外壳在关软件时可能强制结束没停下来的引擎，不能算显卡崩溃
+        # The shell may kill an engine that does not stop in time; not a GPU crash.
+        from core import gpu_guard
+        gpu_guard.stand_down(final=True)
         self._handle_cancel(None)
         th: Optional[threading.Thread] = None
         with self._active_lock:

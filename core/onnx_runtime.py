@@ -41,6 +41,8 @@ from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
+from core import gpu_guard
+
 # 强制旧 PyTorch 路径的环境变量 / Env var forcing the legacy PyTorch path.
 BACKEND_ENV = "SUPERPICKY_BACKEND"
 # CoreML 计算单元覆盖（仅评测用）/ CoreML compute-unit override (evaluation only).
@@ -152,6 +154,8 @@ def inference_backend_label() -> Optional[str]:
     except ImportError:
         return None
     available = set(ort.get_available_providers())
+    if gpu_guard.cpu_only():
+        return "ONNX Runtime (CPU)"
     if sys.platform == "darwin" and "CoreMLExecutionProvider" in available:
         return "ONNX Runtime (CoreML)"
     if "DmlExecutionProvider" in available:
@@ -293,6 +297,11 @@ def accelerated_providers(model_path: str, cache_tag: Optional[str] = None) -> L
     import onnxruntime as ort  # noqa: PLC0415
 
     available = set(ort.get_available_providers())
+    if "DmlExecutionProvider" in available:
+        # 上次用显卡时异常退出就先打开「只用 CPU」 / Turn CPU only on after a GPU crash.
+        gpu_guard.check_previous_crash()
+    if gpu_guard.cpu_only():
+        return []
     if sys.platform == "darwin" and "CoreMLExecutionProvider" in available \
             and "CoreMLExecutionProvider" not in _FAILED_PROVIDERS:
         opts: Dict[str, str] = {
@@ -484,8 +493,11 @@ def backend_report() -> Tuple[Optional[str], List[str]]:
     summary = " · ".join(f"{base} {'/'.join(providers[base])}" for base in order)
     # 调试开关开着时写进汇总，免得对照测试时分不清是哪种设置跑的 / Note active debug switches.
     switches = [name for name in (DML_NO_FUSION_ENV, DML_DISABLE_ENV) if _env_flag(name)]
-    if switches:
-        summary += f" [{', '.join(f'{n}=1' for n in switches)}]"
+    notes = [f"{n}=1" for n in switches]
+    if gpu_guard.cpu_only():
+        notes.append("cpu_only")
+    if notes:
+        summary += f" [{', '.join(notes)}]"
     return summary, fallbacks
 
 
@@ -577,11 +589,14 @@ class SerializedSession:
                 and self.provider in _FAILED_PROVIDERS:
             # 别的模型已让这个后端出错：不再碰显卡，直接换 CPU / Another model broke it: go to CPU first.
             self._swap_to_cpu("disabled after an earlier error in another model")
+        elif self.provider != "CPUExecutionProvider" and self._source is not None and gpu_guard.cpu_only():
+            # 常驻引擎里早先建好的显卡会话：用户打开「只用 CPU」后也要换 / Resident GPU sessions follow the setting.
+            self._swap_to_cpu("CPU only is on")
         lock = self._run_lock
         try:
             if lock is None:
                 return self._session.run(output_names, input_feed, run_options)
-            with lock:
+            with lock, gpu_guard.gpu_work():
                 return self._session.run(output_names, input_feed, run_options)
         except Exception as exc:  # noqa: BLE001
             if self.provider == "CPUExecutionProvider" or self._source is None:
@@ -705,7 +720,9 @@ def create_session(model_path: str, component: str, warmup_input: Optional[np.nd
         requested_name = accel[0] if isinstance(accel[0], str) else accel[0][0]
         # DirectML 建会话和预热也要与其他模型的推理串行（懒加载的 Keypoint 常在别的模型推理时建会话）
         # DirectML session creation and warm-up must also be serialized with other models' runs.
-        create_lock = _DML_RUN_LOCK if requested_name == "DmlExecutionProvider" else contextlib.nullcontext()
+        is_dml = requested_name == "DmlExecutionProvider"
+        create_lock = _DML_RUN_LOCK if is_dml else contextlib.nullcontext()
+        crash_mark = gpu_guard.gpu_work() if is_dml else contextlib.nullcontext()
         # CoreML 开了编译缓存时按模型字节建会话：ORT 按模型路径给缓存再分子目录，路径一变
         # （app 换位置、macOS App Translocation 每次启动的随机路径）就整份重编、缓存无限增长。
         # 按字节建会话时子目录只取决于模型内容。退回 CPU 时仍用 source（路径）。
@@ -718,7 +735,7 @@ def create_session(model_path: str, component: str, warmup_input: Optional[np.nd
             with open(source, "rb") as fh:
                 accel_source = fh.read()
         try:
-            with create_lock:
+            with create_lock, crash_mark:
                 sess = ort.InferenceSession(accel_source, sess_options=_session_options(providers),
                                             providers=providers)
                 if warmup_input is not None:
