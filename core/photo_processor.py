@@ -198,6 +198,25 @@ def build_path_update_data(yolo_item: Dict[str, Any], dir_path: str) -> Dict[str
     return data
 
 
+def burst_candidates(raw_dict: Dict[str, str], jpg_dict: Dict[str, str]) -> Dict[str, str]:
+    """
+    连拍检测的照片表：RAW（含按 RAW 处理的 HEIF）加上没有同名 RAW 的 JPG。
+    只拍 JPG 的机身/设置也能分出连拍组；RAW+JPG 同名的一对只算一张（取 RAW）。
+
+    参数:
+    raw_dict (Dict[str, str]): {前缀: RAW 扩展名}
+    jpg_dict (Dict[str, str]): {前缀: JPG 扩展名}（含与 RAW 同名的 JPG）
+
+    返回:
+    Dict[str, str]: {前缀: 扩展名}
+
+    Photos for burst detection: RAW (incl. HEIF processed as RAW) plus JPGs
+    without a same-name RAW, so JPG-only shooting gets burst groups too; a
+    RAW+JPG pair counts once, as its RAW.
+    """
+    return {**{p: e for p, e in (jpg_dict or {}).items() if p not in raw_dict}, **raw_dict}
+
+
 def burst_db_updates(burst_map: Dict[str, int],
                      burst_positions: Dict[str, int]) -> Dict[str, Tuple[int, int]]:
     """
@@ -938,7 +957,7 @@ class PhotoProcessor:
             
             # 阶段1.5: V4.0.4 早期连拍检测（只基于时间戳）
             if self.settings.detect_burst:
-                self.burst_map = self._detect_bursts_early(raw_dict)
+                self.burst_map = self._detect_bursts_early(burst_candidates(raw_dict, jpg_dict))
                 if self._incremental_mode and self.burst_map:
                     burst_offset = find_max_burst_id(self.dir_path)
                     if burst_offset > 0:
@@ -1221,7 +1240,7 @@ class PhotoProcessor:
         只基于时间戳检测连拍组，与有没有鸟、是什么鸟无关
         
         Args:
-            raw_dict: RAW 文件字典 {prefix: extension}
+            raw_dict: 待检测照片 {prefix: extension}（见 burst_candidates）
             
         Returns:
             burst_map: {filepath: group_id}，0 表示不属于连拍组
@@ -1231,7 +1250,7 @@ class PhotoProcessor:
         
         from core.burst_detector import BurstDetector
         
-        # 收集所有 RAW 文件路径
+        # 收集待检测照片路径 / Collect candidate photo paths
         raw_filepaths = []
         for prefix, ext in raw_dict.items():
             filepath = os.path.join(self.dir_path, prefix + ext)
