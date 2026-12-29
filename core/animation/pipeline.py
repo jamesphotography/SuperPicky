@@ -1,0 +1,368 @@
+"""
+动图分析与出图：逐帧找鸟和眼、配准求解、按裁剪框写出 GIF。原片只读。
+Animation analysis and export: find bird and eye per frame, register and solve, write a GIF.
+Source photos are only read.
+"""
+
+from __future__ import annotations
+
+import os
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+
+import cv2
+import numpy as np
+from PIL import Image
+
+from core.animation.align import EYE_AT, MIN_QUALITY, Roi, crop_rects, link_sigma, register, solve
+
+MAX_FRAMES = 100
+EYE_VISIBLE = 0.3
+FRAMING = 1.15
+# 取景值从 TIGHT 到 1 之间，画面中心由鸟眼过渡到整只鸟 / between TIGHT and 1 the centre moves from eye to whole bird
+TIGHT = 0.6
+MIN_SHRINK = 1 / 1.6
+ASPECTS = {"1:1": (1, 1), "4:5": (4, 5), "16:9": (16, 9)}
+BIRD_CLASS = 14
+
+Point = Tuple[float, float]
+Box = Tuple[float, float, float, float]
+
+
+class AnimationError(Exception):
+    """带错误代号的失败：too_few、too_many、size_mismatch、bad_request / failure with a code."""
+
+
+class Cancelled(Exception):
+    """用户取消 / cancelled by the user."""
+
+
+def _load(path: str) -> np.ndarray:
+    from birdid.bird_identifier import load_image  # noqa: PLC0415
+
+    return np.array(load_image(path).convert("RGB"))
+
+
+class _Models:
+    """引擎里现成的 YOLO 与关键点模型，首次用到才加载 / the engine's models, loaded on first use."""
+
+    def __init__(self) -> None:
+        self._yolo: Any = None
+
+    def boxes(self, rgb: np.ndarray) -> List[Tuple[float, Box]]:
+        from ai_model import load_yolo_model  # noqa: PLC0415
+        from core.yolo_onnx import run_yolo  # noqa: PLC0415
+
+        if self._yolo is None:
+            self._yolo = load_yolo_model()
+        found = run_yolo(self._yolo, rgb[:, :, ::-1].copy(), imgsz=1024)
+        return [(float(c), tuple(float(v) for v in b))
+                for b, c, k in zip(found.xyxy, found.conf, found.cls) if int(k) == BIRD_CLASS]
+
+    def pose(self, rgb: np.ndarray, box: Box) -> Tuple[Point, float, Point]:
+        """眼（像素）、可见度、喙（像素）/ eye px, visibility, beak px."""
+        from core.keypoint_detector import get_keypoint_detector  # noqa: PLC0415
+
+        x0, y0, x1, y1 = (int(v) for v in box)
+        r = get_keypoint_detector().detect(rgb[y0:y1, x0:x1].copy(), box=(x0, y0, x1, y1))
+        if r is None:
+            return (0.0, 0.0), 0.0, (0.0, 0.0)
+        eye, vis = max([(r.left_eye, r.left_eye_vis), (r.right_eye, r.right_eye_vis)], key=lambda t: t[1])
+
+        def px(p: Point) -> Point:
+            return float(x0 + p[0] * (x1 - x0)), float(y0 + p[1] * (y1 - y0))
+
+        return px(eye), float(vis), px(r.beak)
+
+
+def _centre(box: Box) -> np.ndarray:
+    return np.array([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2])
+
+
+def _contains(box: Box, p: np.ndarray) -> bool:
+    return box[0] <= p[0] <= box[2] and box[1] <= p[1] <= box[3]
+
+
+def _area(box: Box) -> float:
+    return (box[2] - box[0]) * (box[3] - box[1])
+
+
+class Animator:
+    """
+    按文件缓存模型结果和鸟周围的灰度图，改眼点、删帧后只重做配准与求解。
+    Caches model output and a grey cut-out per file, so edits only redo registration and solving.
+    """
+
+    def __init__(self, load: Callable[[str], np.ndarray] = _load, boxes: Optional[Callable] = None,
+                 pose: Optional[Callable] = None) -> None:
+        models = _Models()
+        self._load = load
+        self._boxes = boxes or models.boxes
+        self._pose = pose or models.pose
+        self._frames: Dict[str, Dict[str, Any]] = {}
+        self._links: Dict[tuple, Tuple[np.ndarray, float]] = {}
+        self._last: Optional[Tuple[str, np.ndarray]] = None
+
+    def _read(self, path: str) -> np.ndarray:
+        """
+        分析时只留最近一张，找鸟和找眼共用一次读图。
+        Keep only the latest photo while analysing, so both models share one decode.
+        """
+        if self._last is None or self._last[0] != path:
+            self._last = (path, self._load(path))
+        return self._last[1]
+
+    def _detect(self, path: str) -> Dict[str, Any]:
+        key = os.path.getmtime(path)
+        hit = self._frames.get(path)
+        if hit is None or hit["key"] != key:
+            rgb = self._read(path)
+            hit = {"key": key, "size": (rgb.shape[1], rgb.shape[0]), "boxes": self._boxes(rgb),
+                   "poses": {}, "rois": {}}
+            self._frames[path] = hit
+            self._links = {k: v for k, v in self._links.items() if path not in k[:2]}
+        return hit
+
+    def _pose_of(self, path: str, frame: Dict[str, Any], i: int) -> Tuple[Point, float, Point]:
+        """同时取好关键点和灰度小图 / keypoints and the cut-out from the same pixels."""
+        if i not in frame["poses"]:
+            rgb = self._read(path)
+            box = frame["boxes"][i][1]
+            frame["poses"][i] = self._pose(rgb, box)
+            frame["rois"][i] = self._roi(rgb, box)
+        return frame["poses"][i]
+
+    @staticmethod
+    def _roi(rgb: np.ndarray, box: Box) -> Roi:
+        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+        pad = max(box[2] - box[0], box[3] - box[1]) / 2
+        return Roi.cut(gray, (box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad))
+
+    def _choose(self, frame: Dict[str, Any], click: Optional[np.ndarray],
+                previous: Optional[np.ndarray]) -> Optional[int]:
+        """点过的以包住该点的框为准，否则跟住上一帧那只 / the clicked bird, else the one we were on."""
+        boxes = frame["boxes"]
+        if not boxes:
+            return None
+        if click is not None:
+            inside = [i for i, (_, b) in enumerate(boxes) if _contains(b, click)]
+            if inside:
+                return min(inside, key=lambda i: _area(boxes[i][1]))
+            return min(range(len(boxes)), key=lambda i: np.linalg.norm(_centre(boxes[i][1]) - click))
+        strong = [i for i, (c, _) in enumerate(boxes) if c >= 0.5] or list(range(len(boxes)))
+        if previous is None:
+            return max(strong, key=lambda i: boxes[i][0] * _area(boxes[i][1]) ** 0.5)
+        return min(strong, key=lambda i: np.linalg.norm(_centre(boxes[i][1]) - previous))
+
+    def analyze(self, paths: Sequence[str], edits: Optional[Mapping[str, Point]] = None,
+                removed: Sequence[str] = (), aspect: str = "1:1", framing: float = FRAMING,
+                on_progress: Optional[Callable[[int, int], None]] = None,
+                cancelled: Callable[[], bool] = lambda: False) -> Dict[str, Any]:
+        """
+        逐帧识别并求出裁剪框。
+        Detect every frame and work out its crop rectangle.
+
+        参数 / Parameters:
+            paths: 按拍摄顺序的照片 / Photos in capture order.
+            edits: 手动点的眼 {path: (x, y) 归一化} / Clicked eyes, normalised.
+            removed: 不参与的照片 / Photos left out.
+            aspect: "1:1" | "4:5" | "16:9"
+            framing: 1 = 整只鸟刚好装下，更小则以鸟眼为中心拉近 / 1 just fits the whole bird,
+                smaller values zoom towards the eye.
+
+        返回 / Returns:
+            dict: frames（status、eye、rect、manual 均按归一化坐标）、usable、width、height、crop_long
+
+        异常 / Raises:
+            AnimationError: too_many、bad_request、size_mismatch
+            Cancelled: 用户取消
+        """
+        if len(paths) > MAX_FRAMES:
+            raise AnimationError("too_many")
+        if aspect not in ASPECTS:
+            raise AnimationError("bad_request")
+        try:
+            return self._analyze(paths, edits or {}, set(removed), aspect, framing, on_progress, cancelled)
+        finally:
+            self._last = None  # 整图很大，不跨请求保留 / a full image is large; never kept between requests
+
+    def _analyze(self, paths: Sequence[str], edits: Mapping[str, Point], skip: set, aspect: str,
+                 framing: float, on_progress: Optional[Callable[[int, int], None]],
+                 cancelled: Callable[[], bool]) -> Dict[str, Any]:
+        out: List[Dict[str, Any]] = []
+        used: List[Dict[str, Any]] = []
+        size: Optional[Tuple[int, int]] = None
+        previous: Optional[np.ndarray] = None
+        for n, path in enumerate(paths):
+            if cancelled():
+                raise Cancelled()
+            item: Dict[str, Any] = {"path": path, "status": "ok", "eye": None, "rect": None,
+                                    "manual": path in edits}
+            out.append(item)
+            if on_progress:
+                on_progress(n + 1, len(paths))
+            if path in skip:
+                item["status"] = "removed"
+                continue
+            try:
+                frame = self._detect(path)
+                size = size or frame["size"]
+                if frame["size"] != size:
+                    raise AnimationError("size_mismatch")
+                click = np.array(edits[path], float) * size if path in edits else None
+                chosen = self._choose(frame, click, previous)
+                if chosen is None and click is None:
+                    item["status"] = "no_bird"
+                    continue
+                if chosen is None:  # 没认出鸟，但用户点了眼 / no bird found but the eye was clicked
+                    side = 0.1 * max(size)
+                    frame["boxes"].append((0.0, (click[0] - side, click[1] - side,
+                                                 click[0] + side, click[1] + side)))
+                    chosen = len(frame["boxes"]) - 1
+                eye, vis, beak = self._pose_of(path, frame, chosen)
+            except (AnimationError, Cancelled):
+                raise
+            except Exception as exc:  # noqa: BLE001 - 一张读不出不拖垮整组 / one bad file is not fatal
+                print(f"[Animation] {path}: {exc}")
+                item["status"] = "error"
+                continue
+            box = frame["boxes"][chosen][1]
+            previous = _centre(box)
+            if click is None and vis < EYE_VISIBLE:
+                item["status"] = "no_eye"
+                continue
+            point = click if click is not None else np.array(eye, float)
+            used.append({"item": item, "path": path, "eye": point, "box": box, "roi": frame["rois"][chosen],
+                         "head": float(np.linalg.norm(np.array(eye) - beak)) if vis >= EYE_VISIBLE else None,
+                         "manual": click is not None})
+        result = {"frames": out, "usable": len(used), "width": size[0] if size else 0,
+                  "height": size[1] if size else 0, "crop_long": 0.0}
+        if used:
+            self._place(used, result, aspect, framing)
+        return result
+
+    def _place(self, used: List[Dict[str, Any]], result: Dict[str, Any], aspect: str, framing: float) -> None:
+        """配准、求解、取景，写回每帧 / register, solve, frame; written back into each item."""
+        bird = float(np.median([max(u["box"][2] - u["box"][0], u["box"][3] - u["box"][1]) for u in used]))
+        heads = [u["head"] * 1.6 for u in used if u["head"]]
+        head = float(np.clip(np.median(heads) if heads else 0.25 * bird, 0.12 * bird, 0.5 * bird))
+        patch = max(2.0 * head, 64.0)
+        n = len(used)
+        points = np.array([u["eye"] for u in used])
+        sigma = np.array([0.5 if u["manual"] else 0.05 * head + 0.7 for u in used])
+        links = np.zeros((n, 2))
+        links_sigma = np.full(n, 1e6)
+        for i in range(1, n):
+            a, b = used[i - 1], used[i]
+            key = (a["path"], b["path"], tuple(a["eye"].round(1)), tuple(b["eye"].round(1)), round(patch))
+            if key not in self._links:
+                self._links[key] = register(a["roi"], b["roi"], a["eye"], b["eye"], patch)
+            delta, quality = self._links[key]
+            if quality >= MIN_QUALITY:
+                links[i] = delta
+                links_sigma[i] = link_sigma(patch, quality)
+        solved = solve(points, sigma, links, links_sigma)
+        width, height = result["width"], result["height"]
+        side, anchor, floor = _frame(solved, [u["box"] for u in used], ASPECTS[aspect], framing)
+        rects, _ = crop_rects(solved, (width, height), side, ASPECTS[aspect], floor, anchor)
+        for u, eye, (x, y, w, h) in zip(used, solved, rects):
+            u["item"]["eye"] = [float(eye[0]) / width, float(eye[1]) / height]
+            u["item"]["rect"] = [x / width, y / height, w / width, h / height]
+            result["crop_long"] = max(w, h)
+
+    def render(self, paths: Sequence[str], out_dir: str, edits: Optional[Mapping[str, Point]] = None,
+               removed: Sequence[str] = (), aspect: str = "1:1", framing: float = FRAMING,
+               long_edge: int = 1080, fps: int = 8,
+               on_progress: Optional[Callable[[int, int], None]] = None,
+               cancelled: Callable[[], bool] = lambda: False) -> str:
+        """
+        写出循环 GIF，返回路径；重名加序号，取消时不留半成品。
+        Write a looping GIF and return its path; never overwrites, leaves nothing when cancelled.
+
+        异常 / Raises:
+            AnimationError: too_few 及 analyze 的各项
+            Cancelled: 用户取消
+        """
+        result = self.analyze(paths, edits, removed, aspect, framing, cancelled=cancelled)
+        used = [f for f in result["frames"] if f["rect"]]
+        if len(used) < 2:
+            raise AnimationError("too_few")
+        long_edge = int(np.clip(long_edge, 64, 2160))
+        width, height = result["width"], result["height"]
+        w, h = used[0]["rect"][2] * width, used[0]["rect"][3] * height
+        scale = long_edge / max(w, h)
+        out_w, out_h = max(1, round(w * scale)), max(1, round(h * scale))
+        # 调色板量化占编码耗时的大头，且释放 GIL，边读下一张边在其他线程做
+        # Palette quantization dominates encoding and releases the GIL, so it runs beside the next read
+        jobs = []
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
+            for n, frame in enumerate(used):
+                if cancelled():
+                    raise Cancelled()
+                cut = _crop(self._load(frame["path"]), frame["rect"], (out_w, out_h))
+                jobs.append(pool.submit(_palette, Image.fromarray(cut)))
+                if on_progress:
+                    on_progress(n + 1, len(used))
+            images = [job.result() for job in jobs]
+        os.makedirs(out_dir, exist_ok=True)
+        stem = "-".join(os.path.splitext(os.path.basename(used[i]["path"]))[0] for i in (0, -1))
+        target = os.path.join(out_dir, f"{stem}.gif")
+        serial = 2
+        while os.path.exists(target):
+            target = os.path.join(out_dir, f"{stem}_{serial}.gif")
+            serial += 1
+        part = target + ".part"
+        try:
+            images[0].save(part, format="GIF", save_all=True, append_images=images[1:],
+                           duration=round(1000 / int(np.clip(fps, 1, 30))), loop=0)
+            if cancelled():
+                raise Cancelled()
+            os.replace(part, target)
+        finally:
+            if os.path.exists(part):
+                os.remove(part)
+        return target
+
+
+def _palette(image: Image.Image) -> Image.Image:
+    """
+    与 Pillow 写 GIF 时对 RGB 帧做的转换相同，提前做好后它会原样使用。
+    The conversion Pillow applies to RGB frames when writing a GIF; done early, it is used as is.
+    """
+    return image.convert("P", palette=Image.Palette.ADAPTIVE)
+
+
+def _frame(eyes: np.ndarray, boxes: Sequence[Box], aspect: Tuple[int, int],
+           framing: float) -> Tuple[float, Tuple[float, float], float]:
+    """
+    按整段里鸟相对鸟眼伸出的最大范围定画幅。
+    Size the clip from how far the bird reaches around its eye over all frames.
+
+    返回 / Returns:
+        Tuple: 裁剪短边、鸟眼在画面里的位置、允许收紧到的比例（收紧后鸟仍完整）
+            Short side, where the eye sits, and how far the clip may shrink without cutting the bird.
+    """
+    b = np.array(boxes, float)
+    before = np.maximum((eyes - b[:, :2]).max(axis=0), 0)
+    after = np.maximum((b[:, 2:] - eyes).max(axis=0), 0)
+    bird = before + after
+    unit = np.array([max(1.0, aspect[0] / aspect[1]), max(1.0, aspect[1] / aspect[0])])
+    side = float((bird / unit).max()) * framing
+    crop = unit * side
+    whole = np.clip(0.5 - (after - before) / 2 / crop, 0.02, 0.98)
+    t = float(np.clip((framing - TIGHT) / (1 - TIGHT), 0, 1))
+    anchor = np.array(EYE_AT) * (1 - t) + whole * t
+    off = np.abs(after - before) / 2
+    floor = float(((off + bird / 2) / (crop / 2 + off)).max())
+    return side, (float(anchor[0]), float(anchor[1])), float(np.clip(floor, MIN_SHRINK, 1.0))
+
+
+def _crop(rgb: np.ndarray, rect: Sequence[float], out: Tuple[int, int]) -> np.ndarray:
+    """按归一化框取图并缩放，框外填黑 / resample a normalised rectangle; black outside."""
+    height, width = rgb.shape[:2]
+    x, y = rect[0] * width, rect[1] * height
+    kx, ky = rect[2] * width / out[0], rect[3] * height / out[1]
+    matrix = np.float32([[kx, 0, x + (kx - 1) / 2], [0, ky, y + (ky - 1) / 2]])
+    src = cv2.GaussianBlur(rgb, (0, 0), 0.4 * kx) if kx > 1.5 else rgb
+    return cv2.warpAffine(src, matrix, out, flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP,
+                          borderMode=cv2.BORDER_CONSTANT, borderValue=0)

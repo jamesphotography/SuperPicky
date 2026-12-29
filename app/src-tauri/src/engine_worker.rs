@@ -303,6 +303,7 @@ struct WorkerInner {
     last_activity: Instant,
     proc: Option<Arc<LiveWorker>>,
     active_job: Option<Arc<ActiveJob>>,
+    animate_job: Option<(String, Arc<LiveWorker>)>,
     idle_thread_started: bool,
 }
 
@@ -328,6 +329,7 @@ impl EngineWorker {
                 last_activity: Instant::now(),
                 proc: None,
                 active_job: None,
+                animate_job: None,
                 idle_thread_started: false,
             }),
             next_req: AtomicU64::new(1),
@@ -590,6 +592,57 @@ impl EngineWorker {
             .ok_or("The bird ID engine could not be started")?;
         let status = reply["status"].as_u64().and_then(|s| u16::try_from(s).ok()).unwrap_or(200);
         Ok((status, reply["body"].take()))
+    }
+
+    /// Runs one burst-animation request (`animate_analyze` / `animate_render`), passing each
+    /// `animate_progress` to `on_progress`, and returns the `animate_done` reply.
+    /// 执行一次动图请求，进度逐条回调，返回结束帧。
+    pub fn animate(
+        self: &Arc<Self>,
+        cfg: &SuperPickyConfig,
+        mut request: Value,
+        mut on_progress: impl FnMut(u64, u64),
+    ) -> Result<Value, String> {
+        if !engine_supports(cfg, "animate") {
+            return Err("unsupported".into());
+        }
+        let _slot = self.slot.acquire().ok_or("busy")?;
+        let live = self.ensure_live(cfg)?;
+        let req_id = self.next_id("anim");
+        request["req_id"] = json!(req_id);
+        let rx = live.register_waiter(&req_id);
+        {
+            let mut g = self.inner.lock().unwrap();
+            g.phase = "busy".into();
+            g.animate_job = Some((req_id.clone(), Arc::clone(&live)));
+        }
+        let reply = live.send_json(&request).map_err(|e| e.to_string()).and_then(|()| {
+            loop {
+                // 每条消息之间的上限 / the limit is between two messages, not for the whole job
+                match rx.recv_timeout(IDENTIFY_TIMEOUT) {
+                    Ok(v) if v["type"] == "animate_progress" => {
+                        on_progress(v["done"].as_u64().unwrap_or(0), v["total"].as_u64().unwrap_or(0));
+                    }
+                    Ok(v) => break Ok(v),
+                    Err(mpsc::RecvTimeoutError::Timeout) => break Err("timeout".to_string()),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break Err("engine exited".to_string()),
+                }
+            }
+        });
+        live.remove_waiter(&req_id);
+        let mut g = self.inner.lock().unwrap();
+        g.animate_job = None;
+        g.last_activity = Instant::now();
+        g.phase = if live.is_alive() { "ready".into() } else { "stopped".into() };
+        reply
+    }
+
+    /// 停止正在做的动图任务 / stops the running animation job.
+    pub fn cancel_animate(&self) {
+        let job = self.inner.lock().unwrap().animate_job.clone();
+        if let Some((req_id, live)) = job {
+            let _ = live.send_json(&json!({ "cmd": "cancel", "req_id": req_id }));
+        }
     }
 
     /// Sends one bird-ID request and waits for its single reply. `Ok(None)`: the resident

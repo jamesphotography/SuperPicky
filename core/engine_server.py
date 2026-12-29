@@ -91,6 +91,8 @@ class EngineServer:
         # 任务已开始、取消回调还没登记时收到的取消；登记时补发。
         # A cancel received before the job registered its callback; fired on registration.
         self._cancel_pending: bool = False
+        # 动图分析的缓存，首次用到才建 / animation cache, built on first use
+        self._animator: Optional[Any] = None
         self._active_thread: Optional[threading.Thread] = None
         self._warmup_loaders = warmup_loaders if warmup_loaders is not None else {
             "cull": self._load_cull_models,
@@ -449,6 +451,76 @@ class EngineServer:
             self._active_thread = th
         th.start()
 
+    def _handle_animate(self, req_id: str, msg: Dict[str, Any]) -> None:
+        """
+        动图分析（animate_analyze）或导出（animate_render）。与选片共用“同一时间只做一件事”，
+        可用 `cancel` 停止。回复 animate_progress 若干条和一条 animate_done。
+
+        Burst animation analysis or export. Shares the one-job-at-a-time rule with culling and
+        honours `cancel`; replies with animate_progress events and one animate_done.
+        """
+        def _reply(**fields: Any) -> None:
+            self._emit({"req_id": req_id, "type": "animate_done", **fields})
+
+        cancel = threading.Event()
+        with self._active_lock:
+            busy = self._active_req_id is not None
+            if not busy:
+                self._active_req_id = req_id
+                self._active_cancel = cancel.set
+                self._cancel_pending = False
+        if busy:
+            _reply(ok=False, error="busy")
+            return
+
+        def _worker() -> None:
+            from core.animation.pipeline import FRAMING, AnimationError, Animator, Cancelled
+
+            answer: Dict[str, Any]
+            try:
+                paths = msg.get("paths")
+                edits = msg.get("edits") or {}
+                removed = msg.get("removed") or []
+                if not (isinstance(paths, list) and isinstance(edits, dict) and isinstance(removed, list)):
+                    raise AnimationError("bad_request")
+                options: Dict[str, Any] = {
+                    "edits": {str(k): (float(v[0]), float(v[1])) for k, v in edits.items()},
+                    "removed": [str(p) for p in removed],
+                    "aspect": str(msg.get("aspect") or "1:1"),
+                    "framing": float(msg.get("framing") or FRAMING),
+                    "on_progress": lambda done, total: self._emit(
+                        {"req_id": req_id, "type": "animate_progress", "done": done, "total": total}),
+                    "cancelled": cancel.is_set,
+                }
+                if self._animator is None:
+                    self._animator = Animator()
+                files = [str(p) for p in paths]
+                if msg.get("cmd") == "animate_render":
+                    out_dir = str(msg.get("out_dir") or "")
+                    if not os.path.isabs(out_dir):
+                        raise AnimationError("bad_request")
+                    path = self._animator.render(files, out_dir, long_edge=int(msg.get("long_edge") or 1080),
+                                                 fps=int(msg.get("fps") or 8), **options)
+                    answer = {"ok": True, "path": path}
+                else:
+                    answer = {"ok": True, "result": self._animator.analyze(files, **options)}
+            except Cancelled:
+                answer = {"ok": False, "error": "cancelled"}
+            except AnimationError as exc:
+                answer = {"ok": False, "error": str(exc)}
+            except Exception as exc:  # noqa: BLE001
+                answer = {"ok": False, "error": f"Animation: {exc}"}
+            with self._active_lock:
+                self._active_req_id = None
+                self._active_cancel = None
+                self._cancel_pending = False
+            _reply(**answer)
+
+        th = threading.Thread(target=_worker, name=f"engine-animate-{req_id}", daemon=True)
+        with self._active_lock:
+            self._active_thread = th
+        th.start()
+
     def _handle_cancel(self, req_id: Optional[str]) -> None:
         """
         触发当前正在运行的 `process` 任务的取消回调；回调尚未登记时先记下，登记时补发。
@@ -555,6 +627,8 @@ class EngineServer:
                     name=f"engine-recognize-{req_id}",
                     daemon=True,
                 ).start()
+            elif cmd in ("animate_analyze", "animate_render"):
+                self._handle_animate(req_id, {**msg, "cmd": cmd})
             elif cmd == "process":
                 self._handle_process(req_id, msg)
             elif cmd == "cancel":

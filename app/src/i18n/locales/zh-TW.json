@@ -852,6 +852,42 @@
     "undoneToast": "已還原全部重新命名檔案",
     "appliedPartial": "已重新命名 {{renamed}} 項，{{failed}} 項失敗"
   },
+  "animation": {
+    "entry": "匯出動圖…",
+    "title": "匯出連拍動圖",
+    "preview": "對齊預覽",
+    "clickEye": "點一下鳥眼可修正這一格",
+    "resetEye": "恢復辨識結果",
+    "remove": "移除這一格",
+    "restore": "恢復這一格",
+    "aspect": "畫幅",
+    "longEdge": "長邊",
+    "fps": "每秒格數",
+    "framing": "取景鬆緊",
+    "upscaled": "鳥在原片裡太小，動圖會模糊。",
+    "analyzing": "正在分析…",
+    "rendering": "正在產生 GIF…",
+    "saved": "已儲存到 {{path}}",
+    "reveal": "在資料夾中顯示",
+    "cancel": "取消匯出",
+    "export": "匯出 GIF",
+    "status": {
+      "ok": "已找到鳥眼",
+      "manual": "鳥眼為手動指定",
+      "no_bird": "沒找到鳥，點鳥眼後加入",
+      "no_eye": "沒找到鳥眼，點一下後加入",
+      "removed": "已移除",
+      "error": "讀不出這張照片"
+    },
+    "error": {
+      "too_few": "可用的畫格少於 2 張。",
+      "too_many": "最多選 {{max}} 張。",
+      "size_mismatch": "照片的尺寸或方向不一致。",
+      "busy": "引擎正在忙其他工作。",
+      "unsupported": "目前的引擎版本不支援動圖。",
+      "bad_request": "讀不到所選照片。"
+    }
+  },
   "quickExport": {
     "title": "快速匯出",
     "toolbarBtn": "快速匯出 (⇧⌘E)",

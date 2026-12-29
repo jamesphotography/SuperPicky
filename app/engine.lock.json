@@ -30,6 +30,7 @@
     "telemetry",
     "mark-no-bird",
     "set-rating-pick",
-    "files-from"
+    "files-from",
+    "animate"
   ]
 }

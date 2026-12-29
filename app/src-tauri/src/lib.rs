@@ -1,6 +1,8 @@
 #[cfg(feature = "culling")]
 mod aesthetics;
 #[cfg(feature = "culling")]
+mod animation;
+#[cfg(feature = "culling")]
 mod aesthetics_run;
 #[cfg(feature = "culling")]
 mod apple_photos;
@@ -2663,6 +2665,14 @@ pub fn run() {
             culling::superpicky_plan,
             #[cfg(feature = "culling")]
             culling::superpicky_identify,
+            #[cfg(feature = "culling")]
+            animation::animation_available,
+            #[cfg(feature = "culling")]
+            animation::animation_analyze,
+            #[cfg(feature = "culling")]
+            animation::animation_render,
+            #[cfg(feature = "culling")]
+            animation::animation_cancel,
             #[cfg(feature = "culling")]
             culling::birdid_paste_image,
             #[cfg(feature = "culling")]

@@ -95,6 +95,7 @@ const empty = {
   CullingAppSettings: Nothing,
   cullingSettingsPages: [],
   StartupModeSetting: Nothing,
+  AnimationButton: Nothing,
   engineConfig: () => undefined,
 } satisfies typeof import("./index");
 
@@ -130,4 +131,5 @@ export const {
   cullingSettingsPages,
   StartupModeSetting,
   engineConfig,
+  AnimationButton,
 } = empty;

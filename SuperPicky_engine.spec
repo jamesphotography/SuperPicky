@@ -118,6 +118,7 @@ a = Analysis(
         'core.burst_detector', 'core.config_manager', 'core.exposure_detector',
         'core.file_manager', 'core.flight_detector', 'core.focus_point_detector',
         'core.keypoint_detector', 'core.rating_engine', 'core.stats_formatter',
+        'core.animation.align', 'core.animation.pipeline',  # 连拍动图 / burst animation
         'core.species_lookup', 'core.china_protection', 'core.rarity_tier', 'core.custom_rarity',
         'birdid', 'birdid.bird_identifier', 'birdid.bird_database_manager',
         'birdid.geo_filter', 'birdid.region_locator',
