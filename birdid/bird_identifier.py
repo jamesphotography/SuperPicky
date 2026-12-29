@@ -830,6 +830,50 @@ def _top_k(probs: np.ndarray, k: int) -> Tuple[np.ndarray, np.ndarray]:
     return probs[order], order
 
 
+#: 地区过滤条件概率重归一化的分母下限（#193）：
+#: 防止把本地总概率极低的噪声（如 0.8% / 1.2%）放大成高置信度误判；
+#: 0.30 保证原始概率 < 15% 的候选永远无法越过默认 50% 识鸟门槛，
+#: 同时让被排除外地姐妹种后残留 20–40% 的正确本地种（如欧/美银鸥）恢复到 ~70–95%。
+#: Denominator floor for damped regional conditional probability renormalization (#193):
+#: prevents tiny out-of-region noise (e.g. 0.8% / 1.2%) from inflating past 50%,
+#: while recovering legitimate split sister species (raw 20–40%) after their foreign
+#: look-alike is filtered out by the regional checklist.
+REGION_RENORM_FLOOR: float = 0.30
+
+
+def _regional_renorm_denominator(
+    probs: np.ndarray,
+    species_class_ids: Optional[Set[int]],
+    floor: float = REGION_RENORM_FLOOR,
+) -> float:
+    """
+    计算地区白名单内的条件概率重归一化分母：``max(Z, floor)``，其中 ``Z`` 为候选集在
+    全量概率向量 ``probs`` 上的概率总和；不启用地区过滤时返回 1.0（保持原始概率不变）。
+
+    参数:
+        probs (np.ndarray): 模型输出的全类别概率向量（和约为 1.0）
+        species_class_ids (Optional[Set[int]]): 地区候选类别编号集合；None 表示不过滤
+        floor (float): 分母下限，默认 REGION_RENORM_FLOOR (0.30)
+
+    返回:
+        float: 归一化分母（地区过滤启用时 ∈ [floor, 1.0]，否则 1.0）
+
+    Compute the damped renormalization denominator ``max(Z, floor)`` over the
+    regional candidate set, where ``Z`` is the total probability mass of
+    ``species_class_ids`` in ``probs``. Returns 1.0 when no regional filter is active.
+    """
+    if not species_class_ids:
+        return 1.0
+    n = len(probs)
+    valid = [cid for cid in species_class_ids if 0 <= cid < n]
+    if not valid:
+        return 1.0
+    region_mass = float(np.sum(probs[valid]))
+    # 上限 1.0：防止浮点累计误差把分母推到 >1.0 反而压低置信度
+    # Cap at 1.0 so float rounding never lowers confidence below raw probability.
+    return min(1.0, max(region_mass, float(floor)))
+
+
 def predict_bird(
     image: Image.Image,
     top_k: int = 5,
@@ -840,8 +884,9 @@ def predict_bird(
     probs: Optional[np.ndarray] = None,
 ) -> List[Dict]:
     """
-    单张图 → 前 K 个鸟种结果（可限定在地区候选集内）。
-    One image to the top-K species (optionally restricted to a regional candidate set).
+    单张图 → 前 K 个鸟种结果（可限定在地区候选集内，并按带下限的条件概率重归一化）。
+    One image to the top-K species (optionally restricted to a regional candidate set
+    with damped conditional probability renormalization).
 
     参数 / Parameters:
         image (Image.Image): 输入图 / Input image.
@@ -863,16 +908,26 @@ def predict_bird(
     else:
         best_probs = _class_probs(image, is_yolo_cropped)
 
+    renorm_denom = _regional_renorm_denominator(best_probs, species_class_ids)
     k = min(100 if species_class_ids else top_k, len(best_probs))
     top_probs, top_indices = _top_k(best_probs, k)
 
     results = []
     for i in range(len(top_indices)):
         class_id = int(top_indices[i])
-        confidence = float(top_probs[i]) * 100
+        raw_confidence = float(top_probs[i]) * 100.0
         min_confidence = 0.3 if species_class_ids else 1.0
-        if confidence < min_confidence:
+        if raw_confidence < min_confidence:
             continue
+
+        region_match = False
+        if species_class_ids:
+            if class_id in species_class_ids:
+                region_match = True
+            else:
+                continue
+
+        confidence = min(100.0, raw_confidence / renorm_denom)
 
         cn_name = None
         en_name = None
@@ -911,13 +966,6 @@ def predict_bird(
                         "en_name_avilist"
                     ):
                         en_name = avilist_info["en_name_avilist"]
-
-        region_match = False
-        if species_class_ids:
-            if class_id in species_class_ids:
-                region_match = True
-            else:
-                continue
 
         iucn_category = (
             db_manager.get_iucn_by_class_id(class_id) if db_manager else None
