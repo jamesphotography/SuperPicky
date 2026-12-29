@@ -1,3 +1,33 @@
+# SuperPicky 5.0.7
+
+**What's new since 5.0.6:**
+
+- **Fixed**: on some Chinese-language Windows PCs with older integrated graphics, starting a cull failed at once with "[Errno 22] Invalid argument"
+- **Bursts in single-photo view**: ←/→ stay inside the expanded burst or your selection, and the filmstrip shows which photos belong together
+- **Deleting a collapsed burst** now asks: only the cover, or the whole burst. Deleting a frame no longer splits the burst
+- **Rating filter**: choose ≥, = or ≤, or show only unrated photos
+- **Bird ID country** can be picked right on the culling start screen; the empty list of common countries is fixed
+- **"Other birds"** in the species filter shows birds that were not identified
+- **Quick Export**: choose the aspect ratio and padding for crop-to-bird, and optionally draw the camera's focus box
+- **Side panels** can be dragged to any width
+
+---
+
+# SuperPicky 5.0.7（中文）
+
+**相比 5.0.6：**
+
+- **修复**：部分中文 Windows 旧核显电脑点「开始选片」立即报「[Errno 22] Invalid argument」
+- **单图里看连拍**：←/→ 只在展开的连拍组或所选照片里走，胶片条能看出哪些是同一组
+- **删除收起的连拍**会先问：只删封面，还是整组；删掉中间一张不再把连拍拆成两组
+- **星级筛选**可选 ≥、=、≤，也可以只看未评星
+- **识鸟国家**可以直接在选片首页选择；修复常用国家列表是空的
+- 鸟种筛选新增**「其他鸟类」**，找出没认出鸟种的照片
+- **快速导出**：按鸟裁剪可选比例和留白，还可以叠加相机对焦框
+- **左右侧栏**可以拖动调整宽度
+
+---
+
 # SuperPicky 5.0.6
 
 **What's new since 5.0.5:**
