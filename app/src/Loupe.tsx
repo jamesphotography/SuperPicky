@@ -498,6 +498,8 @@ interface Props {
   birdTokenOf?: BirdTokenOf;
   /** 幻灯片总是整张、原亮度 / Slideshows show the whole picture as it is. */
   slideshow?: boolean;
+  /** 代替「第 x / y 张」，说明在哪组连拍或选中的照片里 / Shown instead of "x of y": where in a burst or a selection this is. */
+  position?: string;
   /** 有对话框时 L 键不起作用 / The L key does nothing under a dialog. */
   dialogOpen?: boolean;
 }
@@ -730,7 +732,7 @@ function LoupeInfoHud({
   );
 }
 
-export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, samePhoto, onContext, showFocusPoint, clipHighlights = false, clipShadows = false, rotVersion = 0, onOpenVideo, panRef, zoomRef, onViewport, floatingNav, infoOverlay = "off", sp = null, birdTokenOf, slideshow = false, dialogOpen = false }: Props) {
+export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, ownsThumbRange, onShown, samePhoto, onContext, showFocusPoint, clipHighlights = false, clipShadows = false, rotVersion = 0, onOpenVideo, panRef, zoomRef, onViewport, floatingNav, infoOverlay = "off", sp = null, birdTokenOf, slideshow = false, position, dialogOpen = false }: Props) {
   const { t } = useTranslation();
   const idx = pos >= 0 ? items[pos] : null;
   const isVideo = idx !== null && !!entries[idx]?.isVideo;
@@ -862,7 +864,7 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
         </div>
         <div className="tabular pointer-events-none absolute bottom-2.5 left-2.5 flex items-center gap-2 rounded-md bg-black/55 px-2.5 py-1 text-xs text-white/90">
           <span className="min-w-0 truncate">{fileName(entries[idx])}</span>
-          <span className="shrink-0 whitespace-nowrap text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>
+          <span className="shrink-0 whitespace-nowrap text-white/50">{position ?? t("status.position", { pos: pos + 1, total: items.length })}</span>
         </div>
       </div>
     );
@@ -906,7 +908,7 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
           DOP
         </span>
       )}
-      <span className="shrink-0 whitespace-nowrap text-white/50">{t("status.position", { pos: pos + 1, total: items.length })}</span>
+      <span className="shrink-0 whitespace-nowrap text-white/50">{position ?? t("status.position", { pos: pos + 1, total: items.length })}</span>
       <ZoomControls
         z={z}
         smartCenter={smartCenter}

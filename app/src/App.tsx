@@ -88,7 +88,7 @@ import { addRecent, recentRecursive, useRecent, type Recent } from "./recent";
 import { getSavedRecursive, resolveRecursiveFor, setSavedRecursive } from "./recursivePrefs";
 import { returnToImport, useCards, type ParkedImport } from "./ingest";
 import { IngestDialog } from "./IngestDialog";
-import { all, contextPick, EMPTY, extendTo, keepSelection, markTargets, onlyActive, pickedInLoupe, prune, range, restoreKept, restorePos, setActive, single, targets, toggle, type KeptSelection, type Selection } from "./selection";
+import { all, contextPick, EMPTY, extendTo, keepSelection, loupeItems, markTargets, moveInLoupe, onlyActive, openInLoupe, pickedInLoupe, prune, range, restoreKept, restorePos, selectionAfterRemoval, setActive, single, targets, toggle, type KeptSelection, type Selection } from "./selection";
 import type { PickMods } from "./Grid";
 import { RecentList, Welcome } from "./Welcome";
 import {
@@ -216,7 +216,12 @@ export default function App() {
   const [captures, setCaptures] = useState<{ gen: number; taken: (string | null)[] } | null>(null);
   const [capturesReading, setCapturesReading] = useState(false);
   const capturesFullGenRef = useRef(-1);
-  const [toggledStacks, setExpandedStacks] = useState<Set<string>>(() => new Set());
+  /**
+   * 展开的连拍组里的照片（相对路径）。记照片而不是组 id：刷新后序号会变，删掉第一张后组 id 也会变。
+   * Photos of the expanded bursts, by relative path rather than burst id: a refresh renumbers the
+   * photos, and a burst takes a new id when its first frame is deleted.
+   */
+  const [expandedFiles, setExpandedFiles] = useState<ReadonlySet<string>>(() => new Set());
   /** Photos opened by double-click: their burst stacks start expanded, or the photo would vanish into its cover. */
   const [openedFiles, setOpenedFiles] = useState<{ gen: number; set: ReadonlySet<number> } | null>(null);
   const setSortOrder = useCallback((order: SortOrder) => {
@@ -476,7 +481,8 @@ export default function App() {
   const [treeVersion, setTreeVersion] = useState(0);
   const [fileOpDialog, setFileOpDialog] = useState<
     | { kind: "move" | "copy"; indices: number[] }
-    | { kind: "trash"; indices: number[] }
+    /** `whole`：连同收起的连拍里的其余照片 / `whole`: with the other photos of the collapsed bursts. */
+    | { kind: "trash"; indices: number[]; stacks: number; whole: number[] }
     | { kind: "perm"; failures: PartialTrashFailure[] }
     | null
   >(null);
@@ -1104,11 +1110,12 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- marksVersion invalidates getMark
   }, [folder, filter, hideSeen, sortOrder, timeKeys, sp, culling.filterActive, culling.matches, culling.compare, metaFilter, metaIndex, marksVersion, i18n.language]);
 
-  // Reset expanded stack IDs when switching folders.
+  // Collapse all when switching folders; a refresh of the same one keeps them expanded.
   const folderGen = folder?.generation ?? -1;
+  const folderRoot = folder?.root;
   useEffect(() => {
-    setExpandedStacks(new Set());
-  }, [folderGen]);
+    setExpandedFiles(new Set());
+  }, [folderRoot]);
 
   // When burst stacking is enabled on a slow drive where EXIF capture times were only
   // partially cached, read subsecond timestamps on demand once per folder generation.
@@ -1189,10 +1196,18 @@ export default function App() {
     () => (openedFiles && openedFiles.gen === folder?.generation ? burstStacks.filter((st) => st.members.some((m) => openedFiles.set.has(m))) : []),
     [openedFiles, folder, burstStacks],
   );
-  const expandedStacks = useMemo(
-    () => (openedStacks.length > 0 ? new Set([...toggledStacks, ...openedStacks.map((st) => st.id)]) : toggledStacks),
-    [toggledStacks, openedStacks],
+  const relsOf = useCallback(
+    (stacks: readonly BurstStack[]) => stacks.flatMap((st) => st.members.map((m) => folder?.entries[m]?.rel ?? "")),
+    [folder],
   );
+  // `openedFiles` ends with its listing: a refresh must not collapse the bursts it opened.
+  useEffect(() => {
+    if (openedStacks.length > 0) setExpandedFiles((prev) => new Set([...prev, ...relsOf(openedStacks)]));
+  }, [openedStacks, relsOf]);
+  const expandedStacks = useMemo(() => {
+    const toggled = burstStacks.filter((st) => relsOf([st]).some((rel) => expandedFiles.has(rel)));
+    return new Set([...toggled, ...openedStacks].map((st) => st.id));
+  }, [burstStacks, relsOf, expandedFiles, openedStacks]);
 
   const stackedTiles = useMemo(
     () =>
@@ -1213,26 +1228,22 @@ export default function App() {
   );
 
   const selectStackAll = useCallback((st: BurstStack) => {
-    setExpandedStacks((prev) => {
-      if (prev.has(st.id)) return prev;
-      const next = new Set(prev);
-      next.add(st.id);
-      return next;
-    });
+    setExpandedFiles((prev) => new Set([...prev, ...relsOf([st])]));
     setSel({ active: st.coverIndex, anchor: stackDisplayOrder(st, culling.compare)[0] ?? st.coverIndex, set: new Set(st.members) });
-  }, [culling.compare]);
+  }, [culling.compare, relsOf]);
 
   const toggleStack = useCallback(
     (stackId: string) => {
       const st = burstStacks.find((s) => s.id === stackId);
       const willExpand = !expandedStacks.has(stackId);
-      const next = new Set(expandedStacks);
-      if (willExpand) next.add(stackId);
-      else next.delete(stackId);
-      setExpandedStacks(next);
-      setOpenedFiles(null); // `next` holds their stacks; from here on they are toggled like any other
+      setExpandedFiles(new Set(relsOf(burstStacks.filter((s) => (s.id === stackId ? willExpand : expandedStacks.has(s.id))))));
+      setOpenedFiles(null); // the set above holds their stacks; from here on they are toggled like any other
       if (st) {
-        if (willExpand) {
+        if (willExpand && view === "loupe") {
+          // 单图里只看得到一张：左右键限在这一组，但不选中它们。
+          // Only one photo is in view here: limit ←/→ to the group without selecting it.
+          setSel((s) => openInLoupe(EMPTY, s.active !== null && st.members.includes(s.active) ? s.active : st.coverIndex, st.members));
+        } else if (willExpand) {
           // Expanding a burst stack selects all its frames by default so the user
           // can immediately see the exact group span, press C to compare, or batch-mark.
           setSel({ active: st.coverIndex, anchor: stackDisplayOrder(st, culling.compare)[0] ?? st.coverIndex, set: new Set(st.members) });
@@ -1241,17 +1252,27 @@ export default function App() {
         }
       }
     },
-    [burstStacks, expandedStacks, culling.compare],
+    [burstStacks, expandedStacks, culling.compare, relsOf, view],
   );
 
   const expandAllStacks = useCallback(() => {
-    setExpandedStacks(new Set(burstStacks.map((st) => st.id)));
-  }, [burstStacks]);
+    setExpandedFiles(new Set(relsOf(burstStacks)));
+  }, [burstStacks, relsOf]);
 
   const collapseAllStacks = useCallback(() => {
     setOpenedFiles(null);
-    setExpandedStacks(new Set());
+    setExpandedFiles(new Set());
   }, []);
+
+  /** 打开单图（见 `openInLoupe`）/ Opens the single view on `idx` (see `openInLoupe`). */
+  const openLoupe = useCallback(
+    (idx: number) => {
+      const st = stackByMember.get(idx);
+      setSel((s) => openInLoupe(s, idx, st && expandedStacks.has(st.id) ? st.members : undefined));
+      setView("loupe");
+    },
+    [stackByMember, expandedStacks],
+  );
 
   // Lazy-build the per-folder EXIF/XMP filter index when the Metadata Filter bar opens.
   useEffect(() => {
@@ -1312,6 +1333,57 @@ export default function App() {
   }, [folder, marksVersion]);
 
   const selectedPos = useMemo(() => (selected === null ? -1 : items.indexOf(selected)), [items, selected]);
+  /** 左右键能走到的照片；单图里可能只是一组连拍或选中的几张 / What ←/→ reach: in the single view maybe just a burst or the selection. */
+  const reachItems = useMemo(() => (view === "loupe" ? (loupeItems(sel, items) as number[]) : items), [view, sel, items]);
+  const reachPos = useMemo(() => (selected === null ? -1 : reachItems.indexOf(selected)), [reachItems, selected]);
+
+  /** 当前照片是收起的连拍封面时，那一组 / The burst whose collapsed cover `idx` is, if any. */
+  const collapsedStack = useCallback(
+    (idx: number) => {
+      const st = stackByMember.get(idx);
+      return st && st.coverIndex === idx && !expandedStacks.has(st.id) ? st : undefined;
+    },
+    [stackByMember, expandedStacks],
+  );
+
+  /** 单图里代替「第 x / y 张」的说明 / What the single view says instead of "x of y". */
+  const loupePosition = useMemo(() => {
+    const tile = selectedPos >= 0 ? stackedTiles?.[selectedPos] : undefined;
+    const st = tile?.stack;
+    const inBurst = st && tile.expanded ? t("burstStack.position", { pos: tile.stackPos + 1, total: st.members.length }) : undefined;
+    if (reachItems !== items && !(st && reachItems.every((i) => st.members.includes(i)))) {
+      const picked = t("status.selectedPosition", { pos: reachPos + 1, total: reachItems.length });
+      return inBurst ? `${picked} · ${inBurst}` : picked;
+    }
+    if (inBurst) return inBurst;
+    if (!st) return undefined;
+    return `${t("status.position", { pos: selectedPos + 1, total: items.length })} · ${t("burstStack.collapsedPosition", { total: st.members.length })}`;
+  }, [stackedTiles, selectedPos, reachItems, reachPos, items, t]);
+
+  /** `removed` 删除或移走后的选中，按文件记下来 / What to select once `removed` are gone, by file. */
+  const keptWithout = useCallback(
+    (removed: readonly number[]): KeptSelection | undefined => {
+      if (!folder) return undefined;
+      const st = selected === null ? undefined : collapsedStack(selected);
+      const next = selectionAfterRemoval(sel, new Set(removed), items, reachItems, st && stackDisplayOrder(st, culling.compare));
+      return keepSelection(next, folder.entries);
+    },
+    [folder, sel, selected, items, reachItems, collapsedStack, culling.compare],
+  );
+
+  /** 问是否移入废纸篓。单图和对比里只删当前这张（见 `markTargets`）/ Asks before trashing; in the single view just the current photo (see `markTargets`). */
+  const askTrash = useCallback(() => {
+    const indices = markTargets(sel, view);
+    if (!folder || indices.length === 0) return;
+    // 对比里看到的就是这一张，不涉及堆叠 / Compare shows the photo itself, never a stack.
+    const stacks = view === "compare" ? [] : indices.flatMap((i) => collapsedStack(i) ?? []);
+    setFileOpDialog({
+      kind: "trash",
+      indices,
+      stacks: stacks.length,
+      whole: [...new Set([...indices, ...stacks.flatMap((st) => st.members)])],
+    });
+  }, [sel, view, folder, collapsedStack]);
 
   const handleToggleQuickForSelection = useCallback(
     (explicitIndices?: number[]) => {
@@ -1347,9 +1419,10 @@ export default function App() {
       setSel(next === null ? EMPTY : single(next));
       return;
     }
-    setSel(req.kept ? restoreKept(req.kept, folder.entries, items, req.pos) : restorePos(items, req.pos));
+    const coverOf = (i: number) => stackByMember.get(i)?.coverIndex;
+    setSel(req.kept ? restoreKept(req.kept, folder.entries, items, req.pos, coverOf) : restorePos(items, req.pos));
     fileOpBusy.current = false;
-  }, [folder, items, marksReadyGen, culling.filterReady]);
+  }, [folder, items, stackByMember, marksReadyGen, culling.filterReady]);
 
   // Select a freshly stitched file once the refreshed listing (and the selection restore) is done.
   useEffect(() => {
@@ -1380,9 +1453,9 @@ export default function App() {
   const onPick = useCallback(
     (idx: number, m: PickMods) =>
       setSel((s) => {
-        if (!m.meta && !m.shift) return single(idx);
+        if (!m.meta && !m.shift) return view === "loupe" ? moveInLoupe(s, idx) : single(idx);
         const next = m.meta ? toggle(s, idx, items) : range(s, idx, items);
-        return view === "loupe" ? pickedInLoupe(next) : { ...next, inLoupe: false };
+        return view === "loupe" ? { ...pickedInLoupe(next), scope: s.scope } : { ...next, inLoupe: false };
       }),
     [items, view],
   );
@@ -1397,9 +1470,9 @@ export default function App() {
   }, [view, toMark, t]);
   /** Right click: inside the selection keep it, outside select just that photo, then open menu. */
   const onContext = useCallback((idx: number, x: number, y: number) => {
-    setSel((s) => contextPick(s, idx));
+    setSel((s) => (view === "loupe" && !s.set.has(idx) ? moveInLoupe(s, idx) : contextPick(s, idx)));
     setCtxMenu({ x, y });
-  }, []);
+  }, [view]);
 
   /** Pauses mark keys while files change; a refresh keeps them paused until the selection is restored. */
   const whileBusy = async <T,>(run: () => Promise<T>): Promise<T> => {
@@ -1500,7 +1573,7 @@ export default function App() {
         setTreeVersion((v) => v + 1);
         const destInside = insideFolder(dest, folder, recursive);
         if ((mode === "move" || destInside) && rep.succeeded.length > 0) {
-          await load(folder.root, recursive, { refresh: true, keepPos });
+          await load(folder.root, recursive, { refresh: true, keepPos, kept: keptWithout(mode === "move" ? indices : []) });
         }
       } catch (e) {
         setSendError(errorText(e));
@@ -1510,7 +1583,7 @@ export default function App() {
         if (!pendingRestore.current) fileOpBusy.current = false;
       }
     },
-    [folder, selectedPos, bundleArgs, load, recursive, t],
+    [folder, selectedPos, bundleArgs, load, recursive, t, keptWithout],
   );
 
   const runTrashPhotos = useCallback(
@@ -1534,7 +1607,7 @@ export default function App() {
         if (rep.trashed.length > 0) {
           setFileOpNotice(t("fileops.trashedNotice", { count: rep.trashed.length }));
           await cullingRef.current.onPhotosRemoved(spPaths);
-          await load(folder.root, recursive, { refresh: true, keepPos });
+          await load(folder.root, recursive, { refresh: true, keepPos, kept: keptWithout(indices) });
         }
         if (rep.needPermanent.length > 0) {
           setFileOpDialog({ kind: "perm", failures: rep.needPermanent });
@@ -1547,7 +1620,7 @@ export default function App() {
         if (!pendingRestore.current) fileOpBusy.current = false;
       }
     },
-    [folder, selectedPos, bundleArgs, load, recursive, t],
+    [folder, selectedPos, bundleArgs, load, recursive, t, keptWithout],
   );
 
   const runPermDeletePaths = useCallback(
@@ -1570,7 +1643,9 @@ export default function App() {
         setTreeVersion((v) => v + 1);
         if (rep.succeeded.length > 0) {
           await cullingRef.current.onPhotosRemoved(rep.succeeded);
-          await load(folder.root, recursive, { refresh: true, keepPos });
+          const gone = new Set(rep.succeeded);
+          const removed = folder.entries.flatMap((_, i) => (gone.has(entryPath(folder, i) ?? "") ? [i] : []));
+          await load(folder.root, recursive, { refresh: true, keepPos, kept: keptWithout(removed) });
         }
       } catch (e) {
         setSendError(errorText(e));
@@ -1580,7 +1655,7 @@ export default function App() {
         if (!pendingRestore.current) fileOpBusy.current = false;
       }
     },
-    [folder, selectedPos, load, recursive, t],
+    [folder, selectedPos, load, recursive, t, keptWithout],
   );
 
   // Keep native menu labels synced with the active UI language.
@@ -1791,10 +1866,7 @@ export default function App() {
       const idxs = targets(sel);
       if (folder && idxs.length > 0) setFileOpDialog({ kind: "copy", indices: idxs });
     },
-    trash: () => {
-      const idxs = targets(sel);
-      if (folder && idxs.length > 0) setFileOpDialog({ kind: "trash", indices: idxs });
-    },
+    trash: askTrash,
     rotateLeft: () => {
       if (folder && !home && !fileOpBusy.current) void handleRotate(-1);
     },
@@ -1844,9 +1916,8 @@ export default function App() {
       if (!folder || items.length === 0) return;
       cullingRef.current.closeStats();
       setHome(false);
-      if (selected === null) setSelected(items[0]);
       setCmp(null);
-      setView("loupe");
+      openLoupe(selected ?? items[0]);
     },
     viewCompare: () => {
       if (!folder || items.length < 2) return;
@@ -2016,15 +2087,15 @@ export default function App() {
   /** Next non-video entry from `from` in direction `dir` within the view, skipping `skip`. */
   const step = useCallback(
     (from: number, dir: 1 | -1, skip: number) => {
-      let p = items.indexOf(from) + dir;
-      while (p >= 0 && p < items.length) {
-        const cand = items[p];
+      let p = reachItems.indexOf(from) + dir;
+      while (p >= 0 && p < reachItems.length) {
+        const cand = reachItems[p];
         if (cand !== skip && !folder?.entries[cand]?.isVideo) return cand;
         p += dir;
       }
       return undefined;
     },
-    [items, folder],
+    [reachItems, folder],
   );
 
   const photoItemsCount = useMemo(
@@ -2492,14 +2563,13 @@ export default function App() {
           openVideoExternal(idx);
           return;
         }
-        if (selected === null) setSelected(items[0]);
-        setView("loupe");
+        if (idx !== undefined) openLoupe(idx);
         return;
       }
       if (key === "e") {
         e.preventDefault();
-        if (selected === null) setSelected(items[0]);
-        setView("loupe");
+        const idx = selected ?? items[0];
+        if (idx !== undefined) openLoupe(idx);
         return;
       }
       if (view === "compare" && cmp) {
@@ -2542,14 +2612,18 @@ export default function App() {
           }
         }
       }
-      const pos = Math.max(0, selectedPos);
+      // Shift 按整个列表扩选；普通移动在单图里不出 `reachItems` / Shift extends over the whole list; a plain move stays in `reachItems`.
+      const extend = e.shiftKey && view !== "compare";
+      const list = extend ? items : reachItems;
+      const pos = Math.max(0, extend ? selectedPos : reachPos);
       const move = (to: number) => {
         e.preventDefault();
-        const p = Math.max(0, Math.min(items.length - 1, to));
+        const p = Math.max(0, Math.min(list.length - 1, to));
         // Shift extends the selection from its anchor; a plain move collapses it.
-        if (e.shiftKey && view !== "compare") {
-          setSel((s) => (view === "loupe" ? pickedInLoupe(extendTo(s, p, items)) : extendTo(s, p, items)));
-        } else setSelected(items[p]);
+        if (extend) {
+          setSel((s) => (view === "loupe" ? { ...pickedInLoupe(extendTo(s, p, items)), scope: s.scope } : extendTo(s, p, items)));
+        } else if (view === "loupe") setSel((s) => moveInLoupe(s, list[p]));
+        else setSelected(list[p]);
       };
       switch (e.key) {
         case "ArrowLeft": return move(pos - 1);
@@ -2557,7 +2631,7 @@ export default function App() {
         case "ArrowUp": return view === "grid" ? move(pos - cols.current) : undefined;
         case "ArrowDown": return view === "grid" ? move(pos + cols.current) : undefined;
         case "Home": return move(0);
-        case "End": return move(items.length - 1);
+        case "End": return move(list.length - 1);
       }
       if (selected === null || fileOpBusy.current) return;
       const k = key;
@@ -2587,12 +2661,12 @@ export default function App() {
       // moving on would drop the selection before the result can be checked or undone.
       if (isMarkKey && view === "loupe" && to.length === 1 && !e.repeat && getSettings().autoAdvance) {
         const next = step(selected, 1, -1);
-        if (next !== undefined) setSelected(next);
+        if (next !== undefined) setSel((s) => moveInLoupe(s, next));
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestOpen, fileOpDialog, exifDialog, renameDialog, exportDialog, applePhotosDialog, culling.keysBlocked, appDialogOpen, openQuickExport, marksLocked, notifyMarksLocked, toMark, announceMarks, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
+  }, [items, reachItems, reachPos, openLoupe, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestOpen, fileOpDialog, exifDialog, renameDialog, exportDialog, applePhotosDialog, culling.keysBlocked, appDialogOpen, openQuickExport, marksLocked, notifyMarksLocked, toMark, announceMarks, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {
@@ -2693,7 +2767,8 @@ export default function App() {
             value={view}
             onChange={(v) => {
               if (v === "compare") return enterCompare();
-              if (v === "loupe" && selected === null && items.length > 0) setSelected(items[0]);
+              const idx = selected ?? items[0];
+              if (v === "loupe" && idx !== undefined) return openLoupe(idx);
               setView(v);
             }}
             options={[
@@ -3227,6 +3302,7 @@ export default function App() {
                   }
                   onSelect={(idx) => onCompareFilm(idx)}
                   onContext={onContext}
+                  stackTiles={stackedTiles}
                   marksVersion={marksVersion + rotVersion}
                 />
               )}
@@ -3237,8 +3313,9 @@ export default function App() {
                 <Loupe
                   generation={folder.generation}
                   entries={folder.entries}
-                  items={items}
-                  pos={selectedPos}
+                  items={reachItems}
+                  pos={reachPos}
+                  position={loupePosition}
                   mark={selected !== null ? getMark(selected) : getMark(-1)}
                   zoom={zoom}
                   onZoom={setZoom}
@@ -3288,8 +3365,11 @@ export default function App() {
                   items={items}
                   pos={selectedPos}
                   selection={sel.set}
+                  reach={reachItems}
                   onSelect={onPick}
                   onContext={onContext}
+                  stackTiles={stackedTiles}
+                  onToggleStack={toggleStack}
                   marksVersion={marksVersion + rotVersion}
                 />
               )}
@@ -3318,8 +3398,7 @@ export default function App() {
                   openVideoExternal(idx);
                   return;
                 }
-                setSelected(idx);
-                setView("loupe");
+                openLoupe(idx);
               }}
               onColumns={onColumns}
               marksVersion={marksVersion + rotVersion}
@@ -3525,7 +3604,7 @@ export default function App() {
             onRotate={sendable.length > 0 ? (d) => void handleRotate(d, sendable) : undefined}
             onMove={() => setFileOpDialog({ kind: "move", indices: idxs })}
             onCopy={() => setFileOpDialog({ kind: "copy", indices: idxs })}
-            onTrash={() => setFileOpDialog({ kind: "trash", indices: idxs })}
+            onTrash={askTrash}
             onStitch={culling.stitchSelection}
             onIdentify={
               activePath && sendable.length > 0
@@ -3731,7 +3810,10 @@ export default function App() {
       {fileOpDialog && fileOpDialog.kind === "trash" && (
         <TrashPhotosConfirm
           count={fileOpDialog.indices.length}
+          stacks={fileOpDialog.stacks}
+          wholeCount={fileOpDialog.whole.length}
           onConfirm={() => void runTrashPhotos(fileOpDialog.indices)}
+          onConfirmWhole={() => void runTrashPhotos(fileOpDialog.whole)}
           onClose={() => setFileOpDialog(null)}
         />
       )}

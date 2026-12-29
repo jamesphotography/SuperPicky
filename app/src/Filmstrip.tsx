@@ -1,9 +1,10 @@
 import { useTranslation } from "react-i18next";
-import { memo, useEffect, useLayoutEffect, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Film, Flag as FlagIcon, X } from "lucide-react";
 import clsx from "clsx";
 import { imageVersion, setVisible, type Entry } from "./api";
+import type { StackedTile } from "./burstStack";
 import { onPickDown, SelectTick, ThumbImage, type PickMods } from "./Grid";
 import { getMark, type Mark } from "./marks";
 import { ICON } from "./ui";
@@ -33,14 +34,21 @@ interface Props {
   onSelect: (idx: number, mods: PickMods) => void;
   /** Right click at window coordinates. */
   onContext?: (idx: number, x: number, y: number) => void;
+  /** 左右键能走到的照片，其余变淡 / What ←/→ reach; the others are dimmed. */
+  reach?: readonly number[];
+  /** 与 `items` 一一对应 / Aligned with `items`. */
+  stackTiles?: StackedTile[] | null;
+  /** 不给时堆叠标记只显示、不能点 / Without it the burst badges are not clickable. */
+  onToggleStack?: (stackId: string) => void;
   /** Changes whenever any mark changes, so cells re-render. */
   marksVersion: number;
 }
 
 const NONE: ReadonlySet<number> = new Set();
 
-export function Filmstrip({ generation, entries, items, pos, partnerPos = -1, selection = NONE, onSelect, onContext }: Props) {
+export function Filmstrip({ generation, entries, items, pos, partnerPos = -1, selection = NONE, onSelect, onContext, reach = items, stackTiles = null, onToggleStack }: Props) {
   const ref = useRef<HTMLDivElement>(null);
+  const reachable = useMemo(() => (reach === items ? null : new Set(reach)), [reach, items]);
   const height = Math.round(FILMSTRIP_HEIGHT * useUiScale());
   const cell = height - 8;
   const v = useVirtualizer({
@@ -109,6 +117,9 @@ export function Filmstrip({ generation, entries, items, pos, partnerPos = -1, se
               selected={c.index === pos}
               partner={c.index === partnerPos}
               checked={selection.size > 1 && selection.has(idx)}
+              dimmed={reachable !== null && !reachable.has(idx)}
+              stackTile={stackTiles?.[c.index]}
+              onToggleStack={onToggleStack}
               imgVer={imageVersion(generation, idx)}
               onSelect={onSelect}
               onContext={onContext}
@@ -130,13 +141,19 @@ interface CellProps {
   selected: boolean;
   partner: boolean;
   checked: boolean;
+  dimmed: boolean;
+  stackTile?: StackedTile;
+  onToggleStack?: (stackId: string) => void;
   imgVer: number;
   onSelect: (idx: number, mods: PickMods) => void;
   onContext?: (idx: number, x: number, y: number) => void;
 }
 
-const FilmCell = memo(function FilmCell({ generation, idx, entry, start, size, mark, selected, partner, checked, imgVer: _imgVer, onSelect, onContext }: CellProps) {
+const FilmCell = memo(function FilmCell({ generation, idx, entry, start, size, mark, selected, partner, checked, dimmed, stackTile, onToggleStack, imgVer: _imgVer, onSelect, onContext }: CellProps) {
   const { t } = useTranslation();
+  const stack = stackTile?.stack;
+  const total = stack?.members.length ?? 0;
+  const lastOfStack = stackTile !== undefined && stackTile.stackPos === total - 1;
   return (
     <div className="film-cell" style={{ width: size, transform: `translateX(${start}px)` }} title={entry.rel}>
       <div
@@ -146,6 +163,7 @@ const FilmCell = memo(function FilmCell({ generation, idx, entry, start, size, m
           partner && "partner",
           checked && !selected && "in-selection",
           mark.flag === "reject" && "rejected",
+          dimmed && "dimmed",
         )}
         onMouseDown={(e) => onPickDown(e, (m) => onSelect(idx, m))}
         onContextMenu={(e) => {
@@ -182,7 +200,26 @@ const FilmCell = memo(function FilmCell({ generation, idx, entry, start, size, m
             DOP
           </span>
         )}
+        {stack && (
+          <button
+            type="button"
+            disabled={!onToggleStack}
+            onMouseDown={(e) => onToggleStack && e.stopPropagation()}
+            onClick={() => onToggleStack?.(stack.id)}
+            title={
+              stackTile.expanded
+                ? t("burstStack.expandedPos", { pos: stackTile.stackPos + 1, total })
+                : t("burstStack.badgeTitle", { count: total, fps: stack.approxFps })
+            }
+            className={clsx("film-stack tabular", checked && "beside-tick")}
+          >
+            {stackTile.expanded ? `${stackTile.stackPos + 1}/${total}` : `×${total}`}
+          </button>
+        )}
       </div>
+      {stack && stackTile.expanded && (
+        <div className={clsx("film-stack-line", stackTile.stackPos === 0 && "first", lastOfStack && "last")} />
+      )}
     </div>
   );
 });

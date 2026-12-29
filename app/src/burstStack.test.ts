@@ -62,6 +62,35 @@ describe("detectBurstStacks", () => {
     expect(stacks[0].approxFps).toBe(30);
   });
 
+  describe("a burst with frames deleted or filtered out", () => {
+    // 15 fps, one frame every 66 ms.
+    const shoot = (names: string[], frames: number[]) => ({
+      entries: names.map((rel) => ({ rel, kind: "image" })),
+      taken: frames.map((n) => `2026:03:15 08:10:0${Math.floor((n * 66) / 1000)}.${String((n * 66) % 1000).padStart(3, "0")}`),
+    });
+    const groups = (names: string[], frames: number[]) => {
+      const { entries, taken } = shoot(names, frames);
+      return detectBurstStacks(names.map((_, i) => i), entries, taken, () => undefined, { fps: 10, minCount: 2 }).map((s) => s.members);
+    };
+    const nef = (n: number) => `DSC_${String(n).padStart(4, "0")}.NEF`;
+
+    it("stays one stack, whether one frame or several are gone", () => {
+      expect(groups([1, 2, 4, 5].map(nef), [1, 2, 4, 5])).toEqual([[0, 1, 2, 3]]);
+      expect(groups([1, 2, 9, 10].map(nef), [1, 2, 9, 10])).toEqual([[0, 1, 2, 3]]);
+      expect(groups(["a/DSC_0001.NEF", "b/DSC_0002.NEF", "a/DSC_0004.NEF"], [1, 2, 4])).toEqual([[0, 1, 2]]);
+    });
+
+    it("still splits when the pause is longer than the missing frames explain", () => {
+      expect(groups([1, 2, 4, 5].map(nef), [1, 2, 9, 10])).toEqual([[0, 1], [2, 3]]);
+    });
+
+    it("does not read a clock time, another camera or a counter reset as missing frames", () => {
+      expect(groups(["20260315_081000.jpg", "20260315_081001.jpg", "20260315_081009.jpg", "20260315_081010.jpg"], [1, 2, 9, 10])).toEqual([[0, 1], [2, 3]]);
+      expect(groups(["DSC_0001.NEF", "DSC_0002.NEF", "IMG_0009.CR3", "IMG_0010.CR3"], [1, 2, 9, 10])).toEqual([[0, 1], [2, 3]]);
+      expect(groups(["DSC_9998.NEF", "DSC_9999.NEF", "DSC_0001.NEF", "DSC_0002.NEF"], [1, 2, 3, 4])).toEqual([[0, 1, 2, 3]]);
+    });
+  });
+
   it("reunites frames from the same burst across different rating subfolders", () => {
     const entries: BurstEntry[] = [
       { rel: "0星_淘汰/DSC_0001.NEF", kind: "image" },

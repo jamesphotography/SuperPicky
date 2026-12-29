@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import { buildStackedTiles, detectBurstStacks } from "./burstStack";
-import { all, contextPick, EMPTY, extendTo, isMulti, markTargets, onlyActive, pickedInLoupe, pickModsOf, prune, range, keepSelection, restoreKept, restorePos, setActive, single, targets, toggle } from "./selection";
+import { all, contextPick, EMPTY, extendTo, isMulti, markTargets, onlyActive, pickedInLoupe, pickModsOf, prune, range, keepSelection, loupeItems, moveInLoupe, openInLoupe, selectionAfterRemoval, restoreKept, restorePos, setActive, single, targets, toggle } from "./selection";
 
 const items = [10, 11, 12, 13, 14];
 
@@ -148,6 +148,93 @@ describe("keepSelection / restoreKept", () => {
 
   it("falls back to the position when the current photo is gone", () => {
     expect(restoreKept(kept, [before[0], before[2]], [0, 1], 1)).toEqual(single(1));
+  });
+});
+
+describe("the single view stays within a burst or a selection", () => {
+  const burst = [11, 12, 13];
+  const opened = openInLoupe(single(12), 12, burst);
+
+  it("limits ←/→ to the burst, while actions apply to one photo", () => {
+    expect(loupeItems(opened, items)).toEqual(burst);
+    expect(markTargets(opened, "loupe")).toEqual([12]);
+    expect(targets(opened)).toEqual([12]);
+  });
+
+  it("limits ←/→ to a multi-selection brought in from the grid, and keeps it while moving", () => {
+    const s = openInLoupe({ active: 10, anchor: 10, set: new Set([10, 13]) }, 10, burst);
+    expect(loupeItems(s, items)).toEqual([10, 13]);
+    expect(targets(moveInLoupe(s, 13))).toEqual([10, 13]);
+    expect(markTargets(moveInLoupe(s, 13), "loupe")).toEqual([13]);
+  });
+
+  it("is over once a photo outside is clicked", () => {
+    expect(loupeItems(moveInLoupe(opened, 13), items)).toEqual(burst);
+    expect(moveInLoupe(opened, 14)).toEqual(single(14));
+    expect(loupeItems(moveInLoupe(opened, 14), items)).toBe(items);
+  });
+
+  it("covers the whole list when there is nothing to move to inside", () => {
+    expect(loupeItems(single(12), items)).toBe(items);
+    expect(loupeItems(EMPTY, items)).toBe(items);
+    // The burst was collapsed again: only its cover is listed.
+    expect(loupeItems(opened, [10, 12, 14])).toEqual([10, 12, 14]);
+  });
+
+  it("does not limit a selection made in the single view, whose end returns to the burst", () => {
+    const s = { ...pickedInLoupe(extendTo(opened, 3, items)), scope: opened.scope };
+    expect(loupeItems(s, items)).toEqual(burst);
+    expect(targets(moveInLoupe(s, 11))).toEqual([11]);
+    expect(loupeItems(moveInLoupe(s, 11), items)).toEqual(burst);
+  });
+});
+
+describe("selectionAfterRemoval", () => {
+  const burst = [11, 12, 13];
+  const at = (idx: number) => openInLoupe(single(idx), idx, burst);
+  const after = (s: ReturnType<typeof single>, removed: number[], collapsed?: number[]) =>
+    selectionAfterRemoval(s, new Set(removed), items, loupeItems(s, items), collapsed);
+
+  it("goes to the next photo of the burst, at its end to the one before, never out of it", () => {
+    expect(after(at(12), [12]).active).toBe(13);
+    expect(after(at(13), [13]).active).toBe(12);
+    expect(loupeItems(after(at(13), [13]), [10, 11, 12, 14])).toEqual([11, 12]);
+  });
+
+  it("leaves the burst only when nothing of it is left", () => {
+    expect(after(at(12), burst).active).toBe(14);
+  });
+
+  it("stays on a collapsed burst whose cover was deleted, moves on when all of it was", () => {
+    const tiles = [10, 12, 14];
+    const s = single(12);
+    expect(selectionAfterRemoval(s, new Set([12]), tiles, tiles, burst).active).toBe(11);
+    expect(selectionAfterRemoval(s, new Set(burst), tiles, tiles, burst).active).toBe(14);
+  });
+
+  it("keeps the current photo when others are removed, and copes with none left", () => {
+    expect(after(single(12), [10]).active).toBe(12);
+    expect(after(single(12), items)).toBe(EMPTY);
+    expect(after(EMPTY, [10])).toBe(EMPTY);
+  });
+
+  it("keeps the rest of a selection", () => {
+    const s = after({ active: 11, anchor: 11, set: new Set(burst) }, [11]);
+    expect(s.active).toBe(12);
+    expect(targets(s)).toEqual([12, 13]);
+  });
+
+  it("finds the photo again after the refresh: in its burst, or as the new cover", () => {
+    const entries = items.map((i) => ({ rel: `${i}.nef` }));
+    const byPos = [0, 1, 2, 3, 4];
+    const s = openInLoupe(single(2), 2, [1, 2, 3]);
+    const kept = keepSelection(selectionAfterRemoval(s, new Set([2]), byPos, loupeItems(s, byPos)), entries);
+    const listed = entries.filter((_, i) => i !== 2);
+    const back = restoreKept(kept, listed, [0, 1, 2, 3], 2);
+    expect(back.active).toBe(2);
+    expect(loupeItems(back, [0, 1, 2, 3])).toEqual([1, 2]);
+    // Collapsed: 13.nef (2) sits under the new cover 11.nef (1).
+    expect(restoreKept(kept, listed, [0, 1, 3], 2, (i) => (i === 2 ? 1 : undefined))).toEqual(single(1));
   });
 });
 

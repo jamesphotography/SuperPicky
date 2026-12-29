@@ -15,6 +15,12 @@ export interface Selection {
    * plain move or a new selection in the grid.
    */
   inLoupe?: boolean;
+  /**
+   * 单图里左右键只在这些照片里走（从展开的连拍里打开的那一组）；没有选中它们，操作仍只作用于当前照片。
+   * The photos ←/→ stay within in the single view (the expanded burst it was opened from). They
+   * are not selected: actions still apply to the current photo only.
+   */
+  scope?: ReadonlySet<number>;
 }
 
 export const EMPTY: Selection = Object.freeze({ active: null, anchor: null, set: new Set<number>() });
@@ -101,7 +107,11 @@ export function prune(
   for (const i of s.set) if (!visible.has(i)) gone = true;
   const activeGone = s.active !== null && !visible.has(s.active);
   if (!gone && !activeGone) return s;
-  if (activeGone && s.active !== null) return items.length ? single(standIn(s.active, items, visible, prev, coverOf)) : EMPTY;
+  if (activeGone && s.active !== null) {
+    if (items.length === 0) return EMPTY;
+    const next = standIn(s.active, items, visible, prev, coverOf);
+    return s.scope?.has(next) ? { ...single(next), scope: s.scope } : single(next);
+  }
   const set = new Set([...s.set].filter((i) => visible.has(i)));
   const anchor = s.anchor !== null && visible.has(s.anchor) ? s.anchor : s.active;
   return { ...s, anchor, set };
@@ -173,6 +183,45 @@ export function markTargets(s: Selection, view: "grid" | "loupe" | "compare"): n
   return s.active === null ? [] : [s.active];
 }
 
+/**
+ * 单图里左右键能走到的照片，按显示顺序：从网格带进来的多选，或打开时所在的连拍组；否则是整个列表。
+ * 在单图里主动多选的（`inLoupe`）不限制，普通移动照旧取消多选。
+ *
+ * The photos ←/→ reach in the single view, in the order shown: a multi-selection brought in from
+ * the grid, else the burst it was opened from, else the whole list. One made in the single view
+ * (`inLoupe`) does not limit them: a plain move ends it, as before.
+ */
+export function loupeItems(s: Selection, items: readonly number[]): readonly number[] {
+  const within = loupeWithin(s);
+  if (!within || s.active === null || !within.has(s.active)) return items;
+  const reach = items.filter((i) => within.has(i));
+  return reach.length > 1 ? reach : items;
+}
+
+const broughtIn = (s: Selection) => s.set.size > 1 && !s.inLoupe;
+
+function loupeWithin(s: Selection): ReadonlySet<number> | undefined {
+  return broughtIn(s) ? s.set : s.scope;
+}
+
+/** 单图里换到 `idx`：还在范围内就保留范围，否则只剩这一张 / Shows `idx`, staying in the reach of `loupeItems` when it is inside. */
+export function moveInLoupe(s: Selection, idx: number): Selection {
+  if (!loupeWithin(s)?.has(idx)) return single(idx);
+  return broughtIn(s) ? { ...s, active: idx } : { ...single(idx), scope: s.scope };
+}
+
+/**
+ * 从网格打开单图：多选原样带进去；只选了一张而它在展开的连拍里时，左右键限在这一组。
+ * Opens the single view: a multi-selection comes along; a single photo of an expanded burst
+ * limits ←/→ to that burst.
+ *
+ * @param burst 展开的那一组，不在展开的组里时不给 / The expanded burst `idx` is in, if any.
+ */
+export function openInLoupe(s: Selection, idx: number, burst?: readonly number[]): Selection {
+  if (s.set.size > 1 && s.set.has(idx)) return { ...s, active: idx };
+  return burst ? { ...single(idx), scope: new Set(burst) } : single(idx);
+}
+
 export function isMulti(s: Selection): boolean {
   return s.set.size > 1;
 }
@@ -182,27 +231,70 @@ export interface KeptSelection {
   active: string | null;
   selected: ReadonlySet<string>;
   inLoupe?: boolean;
+  scope?: ReadonlySet<string>;
 }
 
 export function keepSelection(s: Selection, entries: readonly { rel: string }[]): KeptSelection {
   const rel = (i: number) => entries[i]?.rel;
+  const rels = (set: ReadonlySet<number>) => new Set([...set].map(rel).filter((r): r is string => r !== undefined));
   return {
     active: s.active === null ? null : (rel(s.active) ?? null),
-    selected: new Set([...s.set].map(rel).filter((r): r is string => r !== undefined)),
+    selected: rels(s.set),
     inLoupe: s.inLoupe,
+    scope: s.scope && rels(s.scope),
   };
 }
 
-/** The same photos in the new listing; when the current one is gone, whatever took its place. */
+/**
+ * 删除或移走 `removed` 之后该选中什么：当前照片还在就不动；否则依次是收起的同组连拍里剩下的、
+ * 左右键范围内的下一张（没有就上一张）、整个列表里的下一张（没有就上一张）。
+ *
+ * What to select once `removed` are gone. The current photo when it stays; else what is left of its
+ * collapsed burst, else the next photo ←/→ would reach (or the one before), else the next in the list.
+ *
+ * @param reach `loupeItems` 或整个列表 / `loupeItems`, or the whole list.
+ * @param collapsed 当前照片是收起的连拍封面时，那一组 / The burst the current photo is the collapsed cover of.
+ */
+export function selectionAfterRemoval(
+  s: Selection,
+  removed: ReadonlySet<number>,
+  items: readonly number[],
+  reach: readonly number[],
+  collapsed?: readonly number[],
+): Selection {
+  if (s.active === null) return s;
+  const stays = (i: number) => !removed.has(i);
+  const near = (list: readonly number[]) => {
+    const from = list.indexOf(s.active!);
+    return list.slice(from + 1).find(stays) ?? list.slice(0, Math.max(0, from)).reverse().find(stays);
+  };
+  const active = stays(s.active) ? s.active : (collapsed?.find(stays) ?? near(reach) ?? near(items));
+  if (active === undefined) return EMPTY;
+  const set = new Set([...s.set].filter(stays));
+  if (set.has(active)) return { ...s, active, anchor: active, set };
+  return s.scope?.has(active) ? { ...single(active), scope: s.scope } : single(active);
+}
+
+/**
+ * The same photos in the new listing; when the current one is gone, whatever took its place.
+ *
+ * @param coverOf 照片所在连拍堆叠的封面；当前照片收在里面时选封面 / Cover of the burst a photo is in, selected when the current one is hidden inside.
+ */
 export function restoreKept(
   kept: KeptSelection,
   entries: readonly { rel: string }[],
   items: readonly number[],
   pos: number,
+  coverOf?: (idx: number) => number | undefined,
 ): Selection {
   const set = new Set(items.filter((i) => kept.selected.has(entries[i].rel)));
   const active = [...set].find((i) => entries[i].rel === kept.active);
-  return active === undefined ? restorePos(items, pos) : { active, anchor: active, set, inLoupe: kept.inLoupe };
+  if (active === undefined) {
+    const cover = coverOf?.(entries.findIndex((e) => e.rel === kept.active));
+    return cover !== undefined && items.includes(cover) ? single(cover) : restorePos(items, pos);
+  }
+  const scope = kept.scope && new Set(entries.flatMap((e, i) => (kept.scope!.has(e.rel) ? [i] : [])));
+  return { active, anchor: active, set, inLoupe: kept.inLoupe, scope };
 }
 
 /** Restores selection to `pos` within the (possibly filtered) `items` list after a refresh. */
