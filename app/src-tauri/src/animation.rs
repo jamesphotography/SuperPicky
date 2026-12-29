@@ -7,14 +7,14 @@ use std::fs;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::engine_worker::EngineWorker;
-use crate::focus::FocusStore;
+use crate::focus::{FocusBox, FocusStore};
 use crate::focus_draw::{draw_focus_rgba, map_box_rect};
 use crate::marks::Store;
 use crate::quick_export::{DecodedStamp, WatermarkStamp, apply_watermark_rgba};
@@ -22,6 +22,8 @@ use crate::superpicky_run::{engine_supports, resolve_config};
 use crate::thumbs::Thumbs;
 
 static OVERLAY_SEQ: AtomicU64 = AtomicU64::new(1);
+/// 叠加层准备阶段与发引擎前的取消标志 / Cancellation flag for overlay preparation and pre-dispatch.
+static ANIMATION_CANCEL: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -174,15 +176,24 @@ fn output_dimensions(photo_size: [u32; 2], rect: [f64; 4], long_edge: u32, even:
     }
 }
 
-/// 生成每帧透明 RGBA PNG 叠加层（对焦框在下、水印在上），返回 `{照片路径: 叠加层路径}` 及临时目录守卫。
-/// Generates transparent RGBA PNG overlays (focus boxes under watermark), returning `{photo_path: png_path}` and cleanup guard.
-fn build_overlays(
+/// 生成每帧透明 RGBA PNG 叠加层（对焦框在下、水印在上），支持中途取消与逐帧进度回调。
+/// Generates transparent RGBA PNG overlays (focus boxes under watermark) with cancellation and per-frame progress.
+fn build_overlays_with<F, C, P>(
     req: &AnimationRequest,
     options: &RenderOptions,
     paths: &[PathBuf],
-    thumbs: &Thumbs,
-    focus: &FocusStore,
-) -> Result<(Option<TempDirGuard>, Map<String, Value>), String> {
+    mut detect_focus: F,
+    is_cancelled: C,
+    mut on_progress: P,
+) -> Result<(Option<TempDirGuard>, Map<String, Value>), String>
+where
+    F: FnMut(u32, &Path) -> Vec<FocusBox>,
+    C: Fn() -> bool,
+    P: FnMut(u64, u64),
+{
+    if is_cancelled() {
+        return Err("cancelled".into());
+    }
     if !options.focus_box && options.watermark.is_none() {
         return Ok((None, Map::new()));
     }
@@ -211,6 +222,9 @@ fn build_overlays(
 
     // 仅水印、无对焦框：只生成 1 张透明 PNG，所有帧共用 / Watermark only: one shared PNG for every frame.
     if !options.focus_box {
+        if is_cancelled() {
+            return Err("cancelled".into());
+        }
         if let Some(st) = stamp.as_ref() {
             let mut rgba = vec![0u8; out_w as usize * out_h as usize * 4];
             apply_watermark_rgba(&mut rgba, out_w, out_h, st);
@@ -226,33 +240,64 @@ fn build_overlays(
         return Ok((Some(guard), overlays));
     }
 
-    // 含对焦框：逐帧画对焦框，再叠水印（水印在框之上）/ With focus boxes: per-frame boxes, then watermark on top.
-    for (idx, path) in req.indices.iter().zip(paths.iter()) {
-        let Some(&rect) = options.rects.get(idx) else {
-            continue;
-        };
-        let xmp_ori = thumbs.orientation(req.generation, *idx);
-        let boxes = focus.detect(path, xmp_ori).map(|i| i.boxes).unwrap_or_default();
-        if boxes.is_empty() && stamp.is_none() {
-            continue;
+    // 含对焦框：逐帧画对焦框，再叠水印（水印在框之上），每帧检查取消并发进度
+    // With focus boxes: per-frame boxes then watermark on top, checking cancel and emitting progress each frame
+    let active_frames: Vec<(u32, &PathBuf, [f64; 4])> = req
+        .indices
+        .iter()
+        .zip(paths.iter())
+        .filter_map(|(idx, path)| options.rects.get(idx).copied().map(|r| (*idx, path, r)))
+        .collect();
+    let total = active_frames.len() as u64;
+    for (n, (idx, path, rect)) in active_frames.into_iter().enumerate() {
+        if is_cancelled() {
+            return Err("cancelled".into());
         }
-        let mut rgba = vec![0u8; out_w as usize * out_h as usize * 4];
-        if !boxes.is_empty() {
-            let mapped: Vec<_> = boxes.iter().map(|b| map_box_rect(b, rect)).collect();
-            draw_focus_rgba(&mut rgba, out_w, out_h, &mapped);
+        let boxes = detect_focus(idx, path);
+        if !boxes.is_empty() || stamp.is_some() {
+            let mut rgba = vec![0u8; out_w as usize * out_h as usize * 4];
+            if !boxes.is_empty() {
+                let mapped: Vec<_> = boxes.iter().map(|b| map_box_rect(b, rect)).collect();
+                draw_focus_rgba(&mut rgba, out_w, out_h, &mapped);
+            }
+            if let Some(st) = stamp.as_ref() {
+                apply_watermark_rgba(&mut rgba, out_w, out_h, st);
+            }
+            let ov_path = dir.join(format!("frame_{idx}.png"));
+            write_rgba_png(&ov_path, out_w, out_h, &rgba)?;
+            overlays.insert(
+                path.to_string_lossy().into_owned(),
+                json!(ov_path.to_string_lossy().into_owned()),
+            );
         }
-        if let Some(st) = stamp.as_ref() {
-            apply_watermark_rgba(&mut rgba, out_w, out_h, st);
-        }
-        let ov_path = dir.join(format!("frame_{idx}.png"));
-        write_rgba_png(&ov_path, out_w, out_h, &rgba)?;
-        overlays.insert(
-            path.to_string_lossy().into_owned(),
-            json!(ov_path.to_string_lossy().into_owned()),
-        );
+        on_progress((n + 1) as u64, total);
     }
 
+    if is_cancelled() {
+        return Err("cancelled".into());
+    }
     Ok((Some(guard), overlays))
+}
+
+fn build_overlays(
+    req: &AnimationRequest,
+    options: &RenderOptions,
+    paths: &[PathBuf],
+    thumbs: &Thumbs,
+    focus: &FocusStore,
+    on_progress: impl FnMut(u64, u64),
+) -> Result<(Option<TempDirGuard>, Map<String, Value>), String> {
+    build_overlays_with(
+        req,
+        options,
+        paths,
+        |idx, path| {
+            let xmp_ori = thumbs.orientation(req.generation, idx);
+            focus.detect(path, xmp_ori).map(|i| i.boxes).unwrap_or_default()
+        },
+        || ANIMATION_CANCEL.load(Ordering::SeqCst),
+        on_progress,
+    )
 }
 
 /// 写动图到快速导出的默认目录（首张照片旁的 Export）/ writes into quick export's default folder.
@@ -266,6 +311,7 @@ pub(crate) async fn animation_render(
     focus: State<'_, Arc<FocusStore>>,
     worker: State<'_, Arc<EngineWorker>>,
 ) -> Result<String, String> {
+    ANIMATION_CANCEL.store(false, Ordering::SeqCst);
     let paths = paths_of(&store, &req)?;
     let out_dir = paths.first().and_then(|p| p.parent()).map(|p| p.join("Export"))
         .ok_or("bad_request")?;
@@ -279,11 +325,17 @@ pub(crate) async fn animation_render(
 
     let (thumbs, focus, paths_for_ov) = (Arc::clone(&thumbs), Arc::clone(&focus), paths.clone());
     let req_for_ov = req.clone();
+    let app_for_ov = app.clone();
     let (_guard, overlays) = tauri::async_runtime::spawn_blocking(move || {
-        build_overlays(&req_for_ov, &options, &paths_for_ov, &thumbs, &focus)
+        build_overlays(&req_for_ov, &options, &paths_for_ov, &thumbs, &focus, |done, total| {
+            let _ = app_for_ov.emit("animation-progress", Progress { done, total });
+        })
     })
     .await
     .map_err(|e| e.to_string())??;
+    if ANIMATION_CANCEL.load(Ordering::SeqCst) {
+        return Err("cancelled".into());
+    }
     if !overlays.is_empty() {
         request["overlays"] = Value::Object(overlays);
     }
@@ -294,6 +346,7 @@ pub(crate) async fn animation_render(
 
 #[tauri::command]
 pub(crate) fn animation_cancel(worker: State<'_, Arc<EngineWorker>>) {
+    ANIMATION_CANCEL.store(true, Ordering::SeqCst);
     worker.cancel_animate();
 }
 
@@ -334,6 +387,90 @@ mod tests {
         {
             let _guard = TempDirGuard(dir.clone());
         }
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn build_overlays_cancels_midway_and_emits_progress() {
+        use std::sync::atomic::AtomicBool;
+        use crate::focus::{BoxKind, FocusBox};
+
+        let req: AnimationRequest = serde_json::from_value(json!({
+            "generation": 1, "indices": [0, 1, 2], "aspect": "1:1", "framing": 1.15
+        }))
+        .unwrap();
+        let mut rects = HashMap::new();
+        for i in 0..3 {
+            rects.insert(i, [0.1, 0.1, 0.5, 0.5]);
+        }
+        let options = RenderOptions {
+            long_edge: 120,
+            fps: 8,
+            format: Some("gif".into()),
+            watermark: None,
+            focus_box: true,
+            rects,
+            photo_size: Some([1000, 1000]),
+        };
+        let paths = [PathBuf::from("/p/0.jpg"), PathBuf::from("/p/1.jpg"), PathBuf::from("/p/2.jpg")];
+        let cancelled = AtomicBool::new(false);
+        let mut progress: Vec<(u64, u64)> = Vec::new();
+        let mut detect_calls = 0usize;
+        let res = build_overlays_with(
+            &req,
+            &options,
+            &paths,
+            |_idx, _path| {
+                detect_calls += 1;
+                if detect_calls == 1 {
+                    cancelled.store(true, Ordering::SeqCst);
+                }
+                vec![FocusBox { x: 0.35, y: 0.35, w: 0.1, h: 0.1, kind: BoxKind::Focus, focused: true }]
+            },
+            || cancelled.load(Ordering::SeqCst),
+            |done, total| progress.push((done, total)),
+        );
+        assert_eq!(res.err().as_deref(), Some("cancelled"));
+        assert_eq!(detect_calls, 1);
+        assert_eq!(progress, vec![(1, 3)]);
+    }
+
+    #[test]
+    fn build_overlays_reports_progress_for_all_frames() {
+        use crate::focus::{BoxKind, FocusBox};
+
+        let req: AnimationRequest = serde_json::from_value(json!({
+            "generation": 1, "indices": [0, 1], "aspect": "1:1", "framing": 1.15
+        }))
+        .unwrap();
+        let mut rects = HashMap::new();
+        rects.insert(0, [0.1, 0.1, 0.5, 0.5]);
+        rects.insert(1, [0.1, 0.1, 0.5, 0.5]);
+        let options = RenderOptions {
+            long_edge: 100,
+            fps: 8,
+            format: Some("gif".into()),
+            watermark: None,
+            focus_box: true,
+            rects,
+            photo_size: Some([1000, 1000]),
+        };
+        let paths = [PathBuf::from("/p/0.jpg"), PathBuf::from("/p/1.jpg")];
+        let mut progress: Vec<(u64, u64)> = Vec::new();
+        let (guard, overlays) = build_overlays_with(
+            &req,
+            &options,
+            &paths,
+            |_idx, _path| vec![FocusBox { x: 0.35, y: 0.35, w: 0.1, h: 0.1, kind: BoxKind::Focus, focused: true }],
+            || false,
+            |done, total| progress.push((done, total)),
+        )
+        .unwrap();
+        assert_eq!(progress, vec![(1, 2), (2, 2)]);
+        assert_eq!(overlays.len(), 2);
+        let dir = guard.as_ref().unwrap().0.clone();
+        assert!(dir.exists());
+        drop(guard);
         assert!(!dir.exists());
     }
 }
