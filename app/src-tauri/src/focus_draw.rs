@@ -33,6 +33,7 @@ pub(crate) fn map_box(b: &FocusBox, sw: u32, sh: u32, crop: Option<CropSpec>) ->
     }
 }
 
+#[cfg(feature = "culling")]
 /// 把显示坐标系（整张照片，归一化）里的对焦框线性映射到动图裁剪框 `rect = [x, y, w, h]`。
 /// 允许 `x`/`y` 为负或 `x + w > 1`（裁剪框超出原图、框外填黑的场景），不做 clamp。
 /// Linearly maps a whole-photo normalized focus box into an animation crop `rect = [x, y, w, h]`.
@@ -129,6 +130,7 @@ impl Layer {
         }
     }
 
+    #[cfg(feature = "culling")]
     /// 按 Porter-Duff source-over 将笔画混入透明 RGBA 缓冲区（straight alpha）。
     /// Blends the stroke layer onto a straight-alpha RGBA buffer using Porter-Duff source-over.
     fn blend_rgba(&self, rgba: &mut [u8], img_w: usize, color: [u8; 3], alpha: f32) {
@@ -330,6 +332,7 @@ mod tests {
         assert_eq!(pixel(&rgb, w, 1077, 614), [bg; 3]);
     }
 
+    #[cfg(feature = "culling")]
     #[test]
     fn map_box_rect_allows_negative_crop_origin_for_black_borders() {
         let b = map_box_rect(&focus(0.15, 0.45, 0.1, 0.05, true), [-0.1, 0.2, 0.5, 0.5]);
