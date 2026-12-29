@@ -7,13 +7,15 @@ interface Props {
   /** Content, or a function of `close` for content that should close the panel. */
   children: ReactNode | ((close: () => void) => ReactNode);
   align?: "left" | "right";
+  /** Compact menu style (smaller width and padding) instead of a full form panel. */
+  compact?: boolean;
   className?: string;
   /** Incrementing this number programmatically opens the popover. */
   openSignal?: number;
 }
 
 /** Minimal click-to-open panel that closes on outside click or Escape. */
-export function Popover({ trigger, children, align = "right", className, openSignal = 0 }: Props) {
+export function Popover({ trigger, children, align = "right", compact = false, className, openSignal = 0 }: Props) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -39,7 +41,8 @@ export function Popover({ trigger, children, align = "right", className, openSig
         <div
           data-popover-open=""
           className={clsx(
-            "absolute top-full z-50 mt-1.5 min-w-56 rounded-lg border border-border-color bg-bg-secondary p-3 shadow-2xl",
+            "absolute top-full z-50 mt-1.5 rounded-lg border border-border-color bg-bg-secondary shadow-2xl",
+            compact ? "min-w-36 p-1" : "min-w-56 p-3",
             align === "right" ? "right-0" : "left-0",
             className,
           )}

@@ -146,7 +146,16 @@
   "filter": {
     "title": "筛选",
     "rating": "星级",
+    "ratingOp": "星级比较方式",
+    "op": {
+      "gte": "大于等于",
+      "eq": "等于",
+      "lte": "小于等于"
+    },
+    "unratedOnly": "仅未评星（0 星）",
     "atLeast_other": "{{count}} 星及以上",
+    "equalTo_other": "仅 {{count}} 星",
+    "atMost_other": "{{count}} 星及以下",
     "picks": "只看留用",
     "rejects": "只看排除",
     "unflagged": "只看未标记",

@@ -149,8 +149,19 @@
   "filter": {
     "title": "Filter",
     "rating": "Rating",
+    "ratingOp": "Rating comparison",
+    "op": {
+      "gte": "Greater than or equal",
+      "eq": "Equal to",
+      "lte": "Less than or equal"
+    },
+    "unratedOnly": "Unrated only (0 stars)",
     "atLeast_one": "{{count}} star and up",
     "atLeast_other": "{{count}} stars and up",
+    "equalTo_one": "{{count}} star only",
+    "equalTo_other": "{{count}} stars only",
+    "atMost_one": "{{count}} star and below",
+    "atMost_other": "{{count}} stars and below",
     "picks": "Picks only",
     "rejects": "Rejects only",
     "unflagged": "Unflagged only",
