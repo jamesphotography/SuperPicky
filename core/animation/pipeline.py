@@ -485,21 +485,44 @@ class Animator:
 
         err_thread = threading.Thread(target=_drain_err, daemon=True)
         err_thread.start()
+        def _report_ffmpeg_error(reason: str) -> None:
+            err_thread.join(timeout=5)
+            detail = b"".join(stderr_chunks).decode("utf-8", "replace").strip()[-500:]
+            print(f"[Animation] FFmpeg {reason}: {detail or '(no stderr)'}")
+
         try:
             assert proc.stdin is not None
-            for _ in range(repeats):
-                for rgb in frames:
-                    if cancelled():
-                        raise Cancelled()
-                    proc.stdin.write(np.ascontiguousarray(rgb).tobytes())
-            proc.stdin.close()
-            proc.wait(timeout=120)
-            err_thread.join(timeout=5)
+            try:
+                for _ in range(repeats):
+                    for rgb in frames:
+                        if cancelled():
+                            raise Cancelled()
+                        proc.stdin.write(np.ascontiguousarray(rgb).tobytes())
+                proc.stdin.close()
+            except Cancelled:
+                raise
+            except (BrokenPipeError, OSError) as exc:
+                # 取消时另一线程结束 FFmpeg 会导致写管道 BrokenPipe；一律按已取消处理
+                # Killing FFmpeg from the cancel thread triggers BrokenPipe on stdin.write; treat as Cancelled
+                if cancelled():
+                    raise Cancelled() from exc
+                self.terminate_active_process()
+                _report_ffmpeg_error(f"pipe error ({exc})")
+                raise AnimationError("mp4_failed") from exc
+
+            try:
+                proc.wait(timeout=120)
+            except subprocess.TimeoutExpired as exc:
+                self.terminate_active_process()
+                if cancelled():
+                    raise Cancelled() from exc
+                _report_ffmpeg_error("timeout (120s)")
+                raise AnimationError("mp4_failed") from exc
+
             if cancelled():
                 raise Cancelled()
             if proc.returncode != 0:
-                detail = b"".join(stderr_chunks).decode("utf-8", "replace")[-500:]
-                print(f"[Animation] FFmpeg failed ({proc.returncode}): {detail}")
+                _report_ffmpeg_error(f"failed ({proc.returncode})")
                 raise AnimationError("mp4_failed")
         except Exception:
             self.terminate_active_process()

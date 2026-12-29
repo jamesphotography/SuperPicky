@@ -245,3 +245,79 @@ def test_render_mp4_ffmpeg_pipe_and_chinese_path(clip, tmp_path, monkeypatch):
     assert mp4_path.endswith(".mp4") and os.path.isfile(mp4_path)
     assert b"ftyp" in open(mp4_path, "rb").read(16)
     assert not [p for p in os.listdir(out) if ".part" in p]
+
+
+def test_render_mp4_ffmpeg_killed_on_cancel_raises_cancelled(clip, tmp_path, monkeypatch):
+    """R1: FFmpeg 路径中途被强杀取消（模拟 Windows TerminateProcess）必须抛 Cancelled 且不留半成品。"""
+    import shutil
+    import threading
+    import time
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed on host")
+    monkeypatch.setenv("SUPERPICKY_FORCE_FFMPEG", "1")
+    fake, paths = clip
+    anim = animator(fake)
+    out = tmp_path / "强杀取消"
+    cancel = threading.Event()
+
+    def killer() -> None:
+        # 等 FFmpeg 启动后立即标记取消并直接 kill()（等同 Windows TerminateProcess）
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            with anim._proc_lock:
+                proc = anim._active_proc
+            if proc is not None and proc.poll() is None:
+                cancel.set()
+                proc.kill()
+                return
+            time.sleep(0.005)
+
+    t = threading.Thread(target=killer, daemon=True)
+    t.start()
+    try:
+        with pytest.raises(Cancelled):
+            # fps=30 让循环次数变多，保证写管道期间触发 kill
+            anim.render(paths, str(out), aspect="1:1", long_edge=400, fps=30, fmt="mp4", cancelled=cancel.is_set)
+    finally:
+        t.join(timeout=5.0)
+    if out.exists():
+        assert not [p for p in os.listdir(out) if ".part" in p or p.endswith(".mp4")]
+
+
+def test_render_mp4_ffmpeg_failure_raises_mp4_failed_with_stderr(clip, tmp_path, monkeypatch, capsys):
+    """R1: 未取消而 FFmpeg 自己退出/写管道失败，必须打印带 [Animation] FFmpeg 的 stderr 并抛 mp4_failed。"""
+    import stat
+    import sys
+
+    if sys.platform == "win32":
+        fake_ffmpeg = tmp_path / "fake_ffmpeg.cmd"
+        fake_ffmpeg.write_text(
+            "@echo off\r\n"
+            "echo simulated libx264 encoder boom 1>&2\r\n"
+            "exit /b 1\r\n",
+            encoding="utf-8",
+        )
+    else:
+        fake_ffmpeg = tmp_path / "fake_ffmpeg.py"
+        fake_ffmpeg.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "sys.stderr.write('simulated libx264 encoder boom\\n')\n"
+            "sys.stderr.flush()\n"
+            "sys.exit(1)\n",
+            encoding="utf-8",
+        )
+        fake_ffmpeg.chmod(fake_ffmpeg.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("SUPERPICKY_FORCE_FFMPEG", "1")
+    monkeypatch.setenv("SUPERPICKY_FFMPEG", str(fake_ffmpeg))
+
+    fake, paths = clip
+    anim = animator(fake)
+    out = tmp_path / "编码失败"
+    with pytest.raises(AnimationError, match="mp4_failed"):
+        anim.render(paths, str(out), aspect="1:1", long_edge=400, fps=30, fmt="mp4")
+    captured = capsys.readouterr().out
+    assert "[Animation] FFmpeg" in captured and "simulated libx264 encoder boom" in captured
+    if out.exists():
+        assert not [p for p in os.listdir(out) if ".part" in p or p.endswith(".mp4")]
