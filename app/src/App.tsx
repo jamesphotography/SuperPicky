@@ -73,6 +73,8 @@ import {
   GridPanel,
   NO_FILTER,
   isFiltering,
+  isRatingFiltering,
+  matchesRating,
   type Counts,
   type Filter,
 } from "./panels/GridPanel";
@@ -1084,9 +1086,9 @@ export default function App() {
       }
       if (!matchesMedia(e, filter.media)) return false;
       if (filter.unseen && (e.isVideo || isIn(hideSeen, folder, i))) return false;
-      if (filter.minRating > 0 || filter.flag !== "all" || filter.labels.length > 0) {
+      if (isRatingFiltering(filter) || filter.flag !== "all" || filter.labels.length > 0) {
         const m = getMark(i);
-        if (m.rating < filter.minRating) return false;
+        if (!matchesRating(m.rating, filter)) return false;
         if (filter.flag === "pick" && m.flag !== "pick") return false;
         if (filter.flag === "reject" && m.flag !== "reject") return false;
         if (filter.flag === "unflagged" && (e.isVideo || m.flag !== null)) return false;
@@ -2247,7 +2249,7 @@ export default function App() {
 
   cullingHost.current = {
     folder: () => folderRef.current,
-    setMinRating: (minRating) => setFilter({ ...NO_FILTER, minRating }),
+    setMinRating: (minRating) => setFilter({ ...NO_FILTER, rating: minRating, ratingOp: "gte" }),
     recursive: () => recursiveRef.current,
     setRecursive,
     load: (path, rec, opts) => void load(path, rec, opts),

@@ -1,6 +1,8 @@
 import { useTranslation } from "react-i18next";
 import {
+  Check,
   CheckCircle2,
+  ChevronDown,
   Film,
   Flag as FlagIcon,
   FolderTree,
@@ -29,14 +31,28 @@ import type { AestheticsFilter, SpFilter } from "../culling/filter";
 import { toggleFolderCompleted, useCompletedFolders } from "../completedFolders";
 import { LABELS, type Label } from "../marks";
 import type { MediaFilter } from "../mediaFilter";
+import {
+  RATING_OPS,
+  isRatingFiltering,
+  isUnratedOnlyFilter,
+  matchesRating,
+  toggleStarRating,
+  type RatingOp,
+} from "../ratingFilter";
 import { useSettings } from "../settings";
 import type { SortOrder } from "../sortOrder";
 import { Popover, Slider, ICON } from "../ui";
 import { GridActionButton } from "./GridActionButton";
 
+export { isRatingFiltering, matchesRating, toggleStarRating, RATING_OPS, type RatingOp };
+
 export type FlagFilter = "all" | "pick" | "unflagged" | "reject";
+
 export interface Filter {
-  minRating: number;
+  /** 星级比较符（默认 ≥）/ Rating comparison operator (defaults to >=). */
+  ratingOp: RatingOp;
+  /** 目标星级 0–5；ratingOp === "gte" 且 rating === 0 表示不按星级筛选。/ Target rating 0–5; gte + 0 means unfiltered. */
+  rating: number;
   flag: FlagFilter;
   labels: Label[];
   media: MediaFilter;
@@ -44,10 +60,10 @@ export interface Filter {
   unseen: boolean;
 }
 
-export const NO_FILTER: Filter = { minRating: 0, flag: "all", labels: [], media: "all", unseen: false };
+export const NO_FILTER: Filter = { ratingOp: "gte", rating: 0, flag: "all", labels: [], media: "all", unseen: false };
 
 export function isFiltering(f: Filter) {
-  return f.minRating > 0 || f.flag !== "all" || f.labels.length > 0 || f.media !== "all" || f.unseen;
+  return isRatingFiltering(f) || f.flag !== "all" || f.labels.length > 0 || f.media !== "all" || f.unseen;
 }
 
 export interface Counts {
@@ -258,20 +274,117 @@ export function GridPanel(p: GridPanelProps) {
           )}
           {/* 顶栏也有一排打星的星星，这里写明是筛选 / The top bar has rating stars too, so say these filter. */}
           {p.hideSort && <span className="text-text-tertiary">{t("filter.title")}</span>}
-          <div className="flex items-center" role="group" aria-label={t("filter.rating")}>
-            {[1, 2, 3, 4, 5].map((n) => (
-              <button
-                key={n}
-                type="button"
-                aria-label={t("filter.atLeast", { count: n })}
-                title={t("filter.atLeast", { count: n })}
-                onClick={() => onFilter({ ...filter, minRating: filter.minRating === n ? 0 : n })}
-                className={clsx("px-px text-md leading-none", n <= filter.minRating ? "text-star" : "text-text-tertiary/40 hover:text-text-tertiary")}
+          {(() => {
+            const ratingActive = isRatingFiltering(filter);
+            const opSymbol = RATING_OPS.find((item) => item.op === filter.ratingOp)?.symbol ?? "≥";
+            const starLabel = (n: number) =>
+              filter.ratingOp === "eq"
+                ? t("filter.equalTo", { count: n })
+                : filter.ratingOp === "lte"
+                  ? t("filter.atMost", { count: n })
+                  : t("filter.atLeast", { count: n });
+            const isUnratedOnly = isUnratedOnlyFilter(filter);
+            const opTitle = isUnratedOnly
+              ? t("filter.unratedOnly")
+              : `${t("filter.ratingOp")}: ${t(`filter.op.${filter.ratingOp}`)}`;
+            const triggerText = isUnratedOnly ? `${opSymbol}0` : opSymbol;
+            return (
+              <div
+                className="flex h-6 items-center gap-0.5 rounded-md bg-bg-primary px-1"
+                role="group"
+                aria-label={t("filter.rating")}
               >
-                ★
-              </button>
-            ))}
-          </div>
+                <Popover
+                  compact
+                  align="left"
+                  trigger={(open, toggle) => (
+                    <button
+                      type="button"
+                      title={opTitle}
+                      aria-label={opTitle}
+                      aria-expanded={open}
+                      aria-haspopup="menu"
+                      onClick={toggle}
+                      className={clsx(
+                        "flex h-5 items-center gap-0.5 rounded-sm px-1 text-xs font-medium leading-none transition-colors",
+                        open || ratingActive
+                          ? "bg-card-active text-star"
+                          : "text-text-secondary hover:bg-surface hover:text-text-primary",
+                      )}
+                    >
+                      <span>{triggerText}</span>
+                      <ChevronDown size={ICON.xs} className="opacity-70" />
+                    </button>
+                  )}
+                >
+                  {(close) => (
+                    <div className="flex flex-col gap-0.5 text-xs" role="menu" aria-label={t("filter.ratingOp")}>
+                      {RATING_OPS.map(({ op, symbol }) => {
+                        const selected = filter.ratingOp === op && !isUnratedOnly;
+                        return (
+                          <button
+                            key={op}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={selected}
+                            onClick={() => {
+                              onFilter({ ...filter, ratingOp: op });
+                              close();
+                            }}
+                            className={clsx(
+                              "flex items-center gap-2 rounded px-2 py-1 text-left transition-colors",
+                              selected
+                                ? "bg-card-active text-text-primary"
+                                : "text-text-secondary hover:bg-surface hover:text-text-primary",
+                            )}
+                          >
+                            <span className="w-3 text-center font-mono text-sm leading-none">{symbol}</span>
+                            <span className="flex-1 whitespace-nowrap">{t(`filter.op.${op}`)}</span>
+                            {selected && <Check size={ICON.xs} className="text-accent" />}
+                          </button>
+                        );
+                      })}
+                      <div className="my-0.5 border-t border-border-color" />
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={isUnratedOnly}
+                        onClick={() => {
+                          onFilter({ ...filter, ratingOp: "eq", rating: 0 });
+                          close();
+                        }}
+                        className={clsx(
+                          "flex items-center gap-2 rounded px-2 py-1 text-left transition-colors",
+                          isUnratedOnly
+                            ? "bg-card-active text-text-primary"
+                            : "text-text-secondary hover:bg-surface hover:text-text-primary",
+                        )}
+                      >
+                        <span className="w-3 text-center font-mono text-xs leading-none">0</span>
+                        <span className="flex-1 whitespace-nowrap">{t("filter.unratedOnly")}</span>
+                        {isUnratedOnly && <Check size={ICON.xs} className="text-accent" />}
+                      </button>
+                    </div>
+                  )}
+                </Popover>
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    aria-label={starLabel(n)}
+                    title={starLabel(n)}
+                    onClick={() => onFilter(toggleStarRating(filter, n))}
+                    className={clsx(
+                      "px-px text-md leading-none",
+                      n <= filter.rating ? "text-star" : "text-text-tertiary/40 hover:text-text-tertiary",
+                    )}
+                  >
+                    ★
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
           <div className="flex rounded-md bg-bg-primary p-0.5">
             {flagBtn("pick", <FlagIcon size={ICON.sm} />, t("info.pick"), t("filter.picks"))}
             {flagBtn("unflagged", <Minus size={ICON.sm} />, t("filter.unflaggedShort"), t("filter.unflagged"))}
