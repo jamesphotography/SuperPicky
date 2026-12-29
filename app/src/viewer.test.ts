@@ -168,6 +168,8 @@ const HIDDEN_IN_VIEWER = [
   "menu.openStats",
   "menu.birdid",
   "menu.speciesLookup",
+  "menu.animation",
+  "animation.selectAtLeastTwo",
   "menu.panoStitch",
   "menu.helpOnboarding",
   "menu.helpWebsite",

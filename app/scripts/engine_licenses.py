@@ -62,3 +62,26 @@ def license_datas(lock_file: Path) -> List[Tuple[str, str]]:
                 taken.add(target)
                 pairs.append((str(source), str(folder)))
     return pairs
+
+
+def extra_binary_license_datas(dir_path: Path, pkg_name: str) -> List[Tuple[str, str]]:
+    """
+    收集随包第三方二进制（如 Windows FFmpeg）目录中的许可证文件。
+
+    参数:
+    dir_path (Path): 含 LICENSE / COPYING 的目录
+    pkg_name (str): licenses/<pkg_name>/ 子目录名
+
+    返回:
+    List[Tuple[str, str]]: PyInstaller datas 格式的 (源文件, 包内目录) 列表
+
+    Collect licence files for bundled third-party binaries (e.g. Windows FFmpeg).
+    """
+    root = Path(dir_path)
+    if not root.is_dir():
+        return []
+    out: List[Tuple[str, str]] = []
+    for item in sorted(root.iterdir()):
+        if item.is_file() and _LICENSE_NAME.search(item.name):
+            out.append((str(item), str(PurePosixPath("licenses", pkg_name))))
+    return out

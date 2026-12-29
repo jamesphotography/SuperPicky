@@ -326,7 +326,8 @@
     "twoFinger": "双指滑动",
     "zoomFree": "缩放",
     "slideshow": "幻灯片放映",
-    "secondScreen": "双显示器：在另一台显示器上显示当前照片"
+    "secondScreen": "双显示器：在另一台显示器上显示当前照片",
+    "animation": "动图"
   },
   "recent": {
     "title": "最近打开",

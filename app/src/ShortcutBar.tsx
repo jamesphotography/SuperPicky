@@ -14,7 +14,7 @@ export type View = "stats" | "statsNew" | "empty" | "grid" | "loupe" | "compare"
 const MOD = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl+";
 
 /** What an item needs to be usable right now. */
-type Needs = "items" | "compare" | "recent" | "folder" | "birdCrop";
+type Needs = "items" | "compare" | "recent" | "folder" | "birdCrop" | "animate";
 
 /** [keys, i18n label under `keys.`, needs]; a key starting with "@" is a mouse action label. */
 type Item = [string[], string, Needs?];
@@ -50,6 +50,7 @@ const ITEMS: Record<View, Item[]> = {
     [[`${MOD}F`], "metaFilter", "items"],
     [[`${MOD}E`], "sendTo", "items"],
     [[`${MOD}⇧E`], "quickExport", "items"],
+    [[`${MOD}⇧G`], "animation", "animate"],
     [[`${MOD}I`], "editMeta", "items"],
     [["Tab"], "panels"],
   ],
@@ -90,13 +91,16 @@ interface Props {
   hasFolder: boolean;
   /** The grid can crop thumbnails to the bird. */
   hasBirdCrops: boolean;
+  /** The engine supports burst animation and at least two photos are in view. */
+  canAnimate?: boolean;
 }
 
 /** Only what works on the current page right now. */
-export function ShortcutBar({ view, hasItems, canCompare, hasRecent, hasFolder, hasBirdCrops }: Props) {
+export function ShortcutBar({ view, hasItems, canCompare, hasRecent, hasFolder, hasBirdCrops, canAnimate = false }: Props) {
   const { t } = useTranslation();
   const usable = (needs?: Needs) =>
-    needs === undefined || { items: hasItems, compare: canCompare, recent: hasRecent, folder: hasFolder, birdCrop: hasBirdCrops && hasItems }[needs];
+    needs === undefined ||
+    { items: hasItems, compare: canCompare, recent: hasRecent, folder: hasFolder, birdCrop: hasBirdCrops && hasItems, animate: canAnimate }[needs];
   return (
     <div className="flex h-6 shrink-0 items-center gap-3.5 overflow-hidden px-2 text-xs whitespace-nowrap text-text-tertiary">
       {ITEMS[view]

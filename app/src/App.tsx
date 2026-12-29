@@ -48,6 +48,7 @@ import {
   reveal,
   rotateEntries,
   sendCancel,
+  setAnimationMenuEnabled,
   setFileMenuEnabled,
   setMenuLabels,
   setViewMenuEnabled,
@@ -116,6 +117,7 @@ import { HomeRightPanel } from "./HomeRightPanel";
 import { ExifEditorDialog } from "./ExifEditorDialog";
 import { BatchRenameDialog } from "./BatchRenameDialog";
 import { QuickExportDialog } from "./QuickExportDialog";
+import { animationCandidates } from "./export/animation";
 import type { ApplePhotosScope } from "./ApplePhotosDialog";
 import { openExternalUrl, setLabelLanguage } from "./api";
 import { UpdateCheckDialog } from "./UpdateCheckDialog";
@@ -157,10 +159,12 @@ import {
   useCollections,
 } from "./collections";
 import {
+  AnimationDialog,
   BirdCropSetting,
   CullingAppSettings,
   engineConfig,
   StartupModeSetting,
+  useAnimationAvailable,
   useCulling,
   type CullingHost,
   ApplePhotosDialog,
@@ -417,6 +421,8 @@ export default function App() {
   /** 正在完成复核的批次 / The batch whose review is being finished. */
   const [finishing, setFinishing] = useState<number | null>(null);
   const [exportDialog, setExportDialog] = useState<{ generation: number; indices: number[] } | null>(null);
+  const [animationDialog, setAnimationDialog] = useState<{ generation: number; indices: number[] } | null>(null);
+  const animationAvailable = useAnimationAvailable();
   const [applePhotosDialog, setApplePhotosDialog] = useState<{ scope: ApplePhotosScope } | null>(null);
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -1740,6 +1746,7 @@ export default function App() {
         openStats: t("menu.openStats"),
         birdid: t("menu.birdid"),
         speciesLookup: t("menu.speciesLookup"),
+        animation: t("menu.animation"),
         panoStitch: t("menu.panoStitch"),
         helpOnboarding: t("menu.helpOnboarding"),
         helpWebsite: t("menu.helpWebsite"),
@@ -1763,6 +1770,12 @@ export default function App() {
   useEffect(() => {
     void setViewMenuEnabled(viewMenuPhotos, viewMenuCrop).catch(() => {});
   }, [viewMenuPhotos, viewMenuCrop]);
+
+  // 引擎支持动图且打开了照片文件夹时启用「工具 → 导出动图…」/ Enable Tools → Export Animation when supported and a folder is open.
+  useEffect(() => {
+    if (!HAS_CULLING) return;
+    void setAnimationMenuEnabled(animationAvailable && !!folder && !home && !statsOpen).catch(() => {});
+  }, [animationAvailable, folder, home, statsOpen]);
 
   // Handle macOS File menu actions (Open Folder ⌘O, Import, Move, Copy, Trash).
   const { cards, refresh: refreshCards } = useCards();
@@ -1797,6 +1810,7 @@ export default function App() {
     open: () => void pick(),
     ingest: () => void openIngest([]),
     quickExport: () => {},
+    animation: () => {},
     applePhotos: () => {},
     settings: () => {},
     checkUpdates: () => {},
@@ -1842,11 +1856,31 @@ export default function App() {
     setSendError(null);
     setExportDialog({ generation: folder.generation, indices: idxs });
   }, [folder, sel, t]);
+  /**
+   * ⇧⌘G、工具菜单和右键菜单的动图独立入口；视频不计，不足 2 张时给提示。
+   * Standalone burst-animation entry (⇧⌘G, Tools menu, context menu); videos excluded, warns if fewer than 2 photos.
+   */
+  const openAnimation = useCallback(
+    (override?: number[]) => {
+      if (!animationAvailable || !folder) return;
+      const idxs = animationCandidates(override ?? targets(sel), folder.entries);
+      if (idxs.length < 2) {
+        setSendError(t("animation.selectAtLeastTwo"));
+        return;
+      }
+      setSendError(null);
+      setAnimationDialog({ generation: folder.generation, indices: idxs });
+    },
+    [animationAvailable, folder, sel, t],
+  );
   menuHandlersRef.current = {
     open: () => void pick(),
     ingest: () => void openIngest([]),
     quickExport: () => {
       if (!home && exportDialog === null) openQuickExport();
+    },
+    animation: () => {
+      if (!home && animationDialog === null) openAnimation();
     },
     applePhotos: () => {
       if (!HAS_APPLE_PHOTOS || !folder || home) return;
@@ -2000,6 +2034,7 @@ export default function App() {
       if (cullingRef.current.statsOpen) return;
       switch (payload) {
         case "quick-export": h.quickExport(); break;
+        case "animation": h.animation(); break;
         case "apple-photos": h.applePhotos(); break;
         case "batch-rename": h.batchRename(); break;
         case "edit-meta": h.editMeta(); break;
@@ -2183,6 +2218,7 @@ export default function App() {
     exifDialog !== null ||
     renameDialog !== null ||
     exportDialog !== null ||
+    animationDialog !== null ||
     finishing !== null ||
     applePhotosDialog !== null ||
     culling.dialogOpen ||
@@ -2383,7 +2419,7 @@ export default function App() {
   // Lightroom keyboard: arrows move, 0–5 rate, P/X/U flag, 6–9 colour, Tab panels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (settingsPage !== null || ingestOpen || fileOpDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || applePhotosDialog !== null || culling.keysBlocked) return;
+      if (settingsPage !== null || ingestOpen || fileOpDialog !== null || exifDialog !== null || renameDialog !== null || exportDialog !== null || animationDialog !== null || applePhotosDialog !== null || culling.keysBlocked) return;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
       const key = shortcutKey(e);
@@ -2420,6 +2456,12 @@ export default function App() {
         const eds = getSettings().editors ?? [];
         const ed = eds[e.altKey ? 1 : 0];
         if (ed) void handleSend(ed);
+        return;
+      }
+      // ⇧⌘G 导出连拍动图 / Export burst animation.
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && folder && key === "g" && animationAvailable) {
+        e.preventDefault();
+        openAnimation();
         return;
       }
       // ⌘I open EXIF / Metadata editor for current selection.
@@ -2685,7 +2727,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, reachItems, reachPos, openLoupe, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestOpen, fileOpDialog, exifDialog, renameDialog, exportDialog, applePhotosDialog, culling.keysBlocked, appDialogOpen, openQuickExport, marksLocked, notifyMarksLocked, toMark, announceMarks, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
+  }, [items, reachItems, reachPos, openLoupe, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestOpen, fileOpDialog, exifDialog, renameDialog, exportDialog, animationDialog, animationAvailable, applePhotosDialog, culling.keysBlocked, appDialogOpen, openQuickExport, openAnimation, marksLocked, notifyMarksLocked, toMark, announceMarks, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {
@@ -3533,6 +3575,7 @@ export default function App() {
           hasRecent={recent.length > 0}
           hasFolder={folder !== null}
           hasBirdCrops={culling.hasBirdCrops}
+          canAnimate={animationAvailable && photoItemsCount >= 2}
         />
       )}
       {ctxMenu && folder && (() => {
@@ -3623,6 +3666,7 @@ export default function App() {
                 : undefined
             }
             onExport={sendable.length > 0 ? () => setExportDialog({ generation: folder.generation, indices: idxs }) : undefined}
+            onAnimation={animationAvailable && sendable.length > 0 ? () => openAnimation(sendable) : undefined}
             onEditMeta={() => setExifDialog({ generation: folder.generation, indices: idxs })}
             onRename={() => setRenameDialog({ generation: folder.generation, indices: idxs })}
             onRotate={sendable.length > 0 ? (d) => void handleRotate(d, sendable) : undefined}
@@ -3745,6 +3789,15 @@ export default function App() {
           entries={folder.entries}
           spRecords={sp?.records ?? null}
           onClose={() => setExportDialog(null)}
+        />
+      )}
+      {animationDialog && folder && animationDialog.generation === folder.generation && (
+        <AnimationDialog
+          generation={animationDialog.generation}
+          indices={animationDialog.indices}
+          entries={folder.entries}
+          spRecords={sp?.records ?? null}
+          onClose={() => setAnimationDialog(null)}
         />
       )}
       {HAS_APPLE_PHOTOS && applePhotosDialog && folder && (() => {

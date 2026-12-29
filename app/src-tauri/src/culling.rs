@@ -9,7 +9,7 @@ use super::*;
 use crate::marks::Store;
 
 /// 选鸟部分的菜单项，前端按 id 处理 / Culling menu entries, handled by the front end by id.
-pub(crate) const MENU_ACTIONS: [&str; 7] = ["apple-photos", "bird-crop", "open-workbench", "open-stats", "birdid", "species-lookup", "pano-stitch"];
+pub(crate) const MENU_ACTIONS: [&str; 8] = ["apple-photos", "bird-crop", "open-workbench", "open-stats", "birdid", "species-lookup", "animation", "pano-stitch"];
 
 pub(crate) struct CullingMenu {
     pub(crate) bird_crop_item: MenuItem<Wry>,
@@ -18,6 +18,7 @@ pub(crate) struct CullingMenu {
     open_stats_item: MenuItem<Wry>,
     birdid_item: MenuItem<Wry>,
     species_lookup_item: MenuItem<Wry>,
+    animation_item: MenuItem<Wry>,
     pano_stitch_item: MenuItem<Wry>,
     /// Whether `pano_stitch_item` is in the Tools menu (hidden until enabled in Labs).
     pano_visible: Mutex<bool>,
@@ -40,6 +41,10 @@ impl CullingMenu {
             .accelerator("CmdOrCtrl+Shift+F")
             .enabled(false)
             .build(app)?;
+        let animation_item = MenuItemBuilder::with_id("animation", "Export Animation…")
+            .accelerator("CmdOrCtrl+Shift+G")
+            .enabled(false)
+            .build(app)?;
         let pano_stitch_item = MenuItemBuilder::with_id("pano-stitch", "Panorama Stitch…")
             .accelerator("CmdOrCtrl+Shift+P")
             .build(app)?;
@@ -49,7 +54,8 @@ impl CullingMenu {
             .item(&open_stats_item)
             .separator()
             .item(&birdid_item)
-            .item(&species_lookup_item);
+            .item(&species_lookup_item)
+            .item(&animation_item);
         #[cfg(not(target_os = "macos"))]
         {
             tools_builder = tools_builder.separator().item(check_updates_item);
@@ -62,6 +68,7 @@ impl CullingMenu {
             open_stats_item,
             birdid_item,
             species_lookup_item,
+            animation_item,
             pano_stitch_item,
             pano_visible: Mutex::new(false),
         })
@@ -74,6 +81,7 @@ impl CullingMenu {
             (&labels.open_stats, &self.open_stats_item),
             (&labels.birdid, &self.birdid_item),
             (&labels.species_lookup, &self.species_lookup_item),
+            (&labels.animation, &self.animation_item),
             (&labels.pano_stitch, &self.pano_stitch_item),
         ];
         for (label, item) in pairs {
@@ -273,6 +281,12 @@ pub(crate) fn set_birdid_menu_enabled(enabled: bool, menu: State<'_, MenuState>)
 #[tauri::command]
 pub(crate) fn set_species_lookup_menu_enabled(enabled: bool, menu: State<'_, MenuState>) {
     let _ = menu.culling.species_lookup_item.set_enabled(enabled);
+}
+
+/// 启用或置灰「工具 → 导出动图…」/ Enables or disables Tools → Export Animation.
+#[tauri::command]
+pub(crate) fn set_animation_menu_enabled(enabled: bool, menu: State<'_, MenuState>) {
+    let _ = menu.culling.animation_item.set_enabled(enabled);
 }
 
 #[tauri::command]

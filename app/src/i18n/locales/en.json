@@ -338,7 +338,8 @@
     "twoFinger": "Two-finger swipe",
     "zoomFree": "Zoom",
     "slideshow": "Slideshow",
-    "secondScreen": "Dual monitors: show photo on the other monitor"
+    "secondScreen": "Dual monitors: show photo on the other monitor",
+    "animation": "Animation"
   },
   "recent": {
     "title": "Recent folders",

@@ -30,6 +30,9 @@
     "telemetry",
     "mark-no-bird",
     "set-rating-pick",
-    "files-from"
+    "files-from",
+    "animate",
+    "animate-mp4",
+    "animate-orient"
   ]
 }

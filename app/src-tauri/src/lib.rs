@@ -1,6 +1,8 @@
 #[cfg(feature = "culling")]
 mod aesthetics;
 #[cfg(feature = "culling")]
+mod animation;
+#[cfg(feature = "culling")]
 mod aesthetics_run;
 #[cfg(feature = "culling")]
 mod apple_photos;
@@ -1305,6 +1307,9 @@ struct MenuLabels {
     species_lookup: Option<String>,
     #[cfg(feature = "culling")]
     #[serde(default)]
+    animation: Option<String>,
+    #[cfg(feature = "culling")]
+    #[serde(default)]
     pano_stitch: Option<String>,
     #[serde(default)]
     settings: Option<String>,
@@ -2603,6 +2608,8 @@ pub fn run() {
             #[cfg(feature = "culling")]
             culling::set_species_lookup_menu_enabled,
             #[cfg(feature = "culling")]
+            culling::set_animation_menu_enabled,
+            #[cfg(feature = "culling")]
             culling::set_stats_menu_enabled,
             set_menu_labels,
             #[cfg(feature = "culling")]
@@ -2663,6 +2670,16 @@ pub fn run() {
             culling::superpicky_plan,
             #[cfg(feature = "culling")]
             culling::superpicky_identify,
+            #[cfg(feature = "culling")]
+            animation::animation_available,
+            #[cfg(feature = "culling")]
+            animation::animation_mp4_available,
+            #[cfg(feature = "culling")]
+            animation::animation_analyze,
+            #[cfg(feature = "culling")]
+            animation::animation_render,
+            #[cfg(feature = "culling")]
+            animation::animation_cancel,
             #[cfg(feature = "culling")]
             culling::birdid_paste_image,
             #[cfg(feature = "culling")]

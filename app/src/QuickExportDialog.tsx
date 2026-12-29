@@ -20,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import clsx from "clsx";
-import { BirdCropOption, useBirdCrops } from "@culling";
+import { AnimationButton, BirdCropOption, useBirdCrops } from "@culling";
 import {
   fileInfo,
   listSystemFonts,
@@ -159,9 +159,11 @@ export function QuickExportDialog({
   });
   const splitDragRef = useRef<{ pointerId: number; startX: number; startPct: number; totalW: number } | null>(null);
 
+  // 动图对话框盖在上面时，Esc 只关它 / while the animation dialog is up, Escape closes only that
+  const [animationOpen, setAnimationOpen] = useState(false);
   useEscape(() => {
     if (!running) onClose();
-  });
+  }, !animationOpen);
 
   useEffect(() => {
     saveQuickExportPrefs(prefs);
@@ -1409,6 +1411,7 @@ export function QuickExportDialog({
             </Button>
           ) : (
             <>
+              <AnimationButton generation={generation} indices={photoIndices} entries={entries} spRecords={spRecords} onOpenChange={setAnimationOpen} />
               <Button variant="ghost" onClick={onClose}>
                 {report ? t("exifEditor.close") : t("exifEditor.cancel")}
               </Button>

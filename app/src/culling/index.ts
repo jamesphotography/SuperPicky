@@ -15,6 +15,7 @@ export { FitBirdButton } from "./FitBirdButton";
 export { useBirdFrames, type BirdRectOf, type BirdTokenOf } from "./useBirdFrames";
 export { useAutoCull } from "./AutoCull";
 export { useBirdLift } from "./useBirdLift";
+export { AnimationButton, AnimationDialog, AnimationMenuItem, useAnimationAvailable } from "./AnimationDialog";
 export { CullingPhotoMenu } from "./PhotoMenu";
 export {
   BirdCropSetting,
