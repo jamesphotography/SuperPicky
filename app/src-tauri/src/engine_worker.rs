@@ -10,7 +10,7 @@
 //!   or the worker dies unexpectedly.
 
 use std::collections::{HashMap, VecDeque};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -22,8 +22,9 @@ use serde_json::{json, Value};
 
 use crate::superpicky_engine::{IdentifyOptions, IdentifyResult};
 use crate::superpicky_run::{
-    check_mode_supported, engine_command, engine_supports, parse_event, paused_before_start, run_flag_args, run_mode_args, Event,
-    RunOptions, RunOutcome, RunSlot, RunSummary, SuperPickyConfig, SuperPickyRunner, CANCEL_KILL_TIMEOUT,
+    check_mode_supported, engine_command, engine_supports, parse_event, paused_before_start, read_line_capped,
+    run_flag_args, run_mode_args, Event, RunOptions, RunOutcome, RunSlot, RunSummary, SuperPickyConfig,
+    SuperPickyRunner, CANCEL_KILL_TIMEOUT,
 };
 
 const READY_TIMEOUT: Duration = Duration::from_secs(20);
@@ -34,6 +35,8 @@ const IDLE_SLEEP_TIMEOUT: Duration = Duration::from_secs(600);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(15);
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(100);
 const STDERR_TAIL_LINES: usize = 200;
+const STDERR_MAX_LINE_BYTES: usize = 64 * 1024;
+const STDOUT_MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -94,51 +97,64 @@ impl LiveWorker {
         });
 
         // Stderr reader thread (ring buffer of last 200 lines).
+        // 按原始字节读行并做容错 UTF-8 解码，避免 Windows 下非 UTF-8（如 GBK 驱动/DirectML 报错）
+        // 触发 `lines()` 错误导致读线程退出、关闭管道，进而让子进程写 stderr 时报 Errno 22。
+        // Read raw bytes with lossy UTF-8 decoding so non-UTF-8 output (e.g. GBK DirectML/driver
+        // errors on Windows) never terminates this thread and closes the stderr pipe (causing
+        // Python writes to fail with Errno 22).
         let stderr_worker = Arc::clone(&worker);
         std::thread::Builder::new()
             .name("sp-worker-stderr".into())
             .spawn(move || {
-                let reader = BufReader::new(stderr);
-                for line in reader.lines().map_while(Result::ok) {
-                    if let Ok(mut buf) = stderr_worker.stderr_tail.lock() {
-                        if buf.len() == STDERR_TAIL_LINES {
-                            buf.pop_front();
-                        }
-                        buf.push_back(line);
+                let mut reader = BufReader::new(stderr);
+                while let Ok((line, _, eof)) = read_line_capped(&mut reader, STDERR_MAX_LINE_BYTES) {
+                    if !line.is_empty() || !eof {
+                        stderr_worker.push_stderr_line(line);
+                    }
+                    if eof {
+                        break;
                     }
                 }
             })
             .ok();
 
         // Stdout protocol dispatcher thread.
+        // 同样按原始字节读行并容错解码，避免偶发非 UTF-8 杂行中断协议循环。
+        // Same lossy byte-line reader so an unexpected non-UTF-8 line never tears down the worker.
         let out_worker = Arc::clone(&worker);
         std::thread::Builder::new()
             .name("sp-worker-stdout".into())
             .spawn(move || {
-                let reader = BufReader::new(stdout);
+                let mut reader = BufReader::new(stdout);
                 let mut signaled_ready = false;
-                for line in reader.lines().map_while(Result::ok) {
-                    let trimmed = line.trim();
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
-                        continue;
-                    };
-                    if !signaled_ready && val.get("type").and_then(|v| v.as_str()) == Some("ready") {
-                        signaled_ready = true;
-                        let _ = ready_tx.send(true);
-                        continue;
-                    }
-                    if let Some(req_id) = val.get("req_id").and_then(|v| v.as_str()) {
-                        let tx_opt = out_worker
-                            .waiters
-                            .lock()
-                            .ok()
-                            .and_then(|map| map.get(req_id).cloned());
-                        if let Some(tx) = tx_opt {
-                            let _ = tx.send(val);
+                while let Ok((line, truncated, eof)) =
+                    read_line_capped(&mut reader, STDOUT_MAX_LINE_BYTES)
+                {
+                    if !truncated {
+                        let trimmed = line.trim();
+                        if !trimmed.is_empty()
+                            && let Ok(val) = serde_json::from_str::<Value>(trimmed)
+                        {
+                            if !signaled_ready
+                                && val.get("type").and_then(|v| v.as_str()) == Some("ready")
+                            {
+                                signaled_ready = true;
+                                let _ = ready_tx.send(true);
+                            } else if let Some(req_id) = val.get("req_id").and_then(|v| v.as_str())
+                            {
+                                let tx_opt = out_worker
+                                    .waiters
+                                    .lock()
+                                    .ok()
+                                    .and_then(|map| map.get(req_id).cloned());
+                                if let Some(tx) = tx_opt {
+                                    let _ = tx.send(val);
+                                }
+                            }
                         }
+                    }
+                    if eof {
+                        break;
                     }
                 }
                 if !signaled_ready {
@@ -214,6 +230,15 @@ impl LiveWorker {
 
     fn remove_waiter(&self, req_id: &str) {
         self.waiters.lock().unwrap().remove(req_id);
+    }
+
+    fn push_stderr_line(&self, line: String) {
+        if let Ok(mut buf) = self.stderr_tail.lock() {
+            if buf.len() == STDERR_TAIL_LINES {
+                buf.pop_front();
+            }
+            buf.push_back(line);
+        }
     }
 
     fn stderr_snapshot(&self) -> String {
@@ -522,6 +547,12 @@ impl EngineWorker {
                     match rx.recv_timeout(rem) {
                         Ok(val) => {
                             if val.get("type").and_then(|v| v.as_str()) == Some("warmup_done") {
+                                if val.get("ok").and_then(|v| v.as_bool()) == Some(false)
+                                    && let Some(err) = val.get("error").and_then(|v| v.as_str())
+                                    && !err.is_empty()
+                                {
+                                    live.push_stderr_line(format!("[warmup_done] {err}"));
+                                }
                                 let warmed: Vec<String> = val
                                     .get("warmed")
                                     .and_then(|v| v.as_array())
@@ -1056,12 +1087,18 @@ done
 
         let out_worker = Arc::clone(&worker);
         let handle = std::thread::spawn(move || {
-            let reader = BufReader::new(stdout);
-            for line in reader.lines().map_while(Result::ok) {
-                if let Ok(val) = serde_json::from_str::<Value>(line.trim())
+            let mut reader = BufReader::new(stdout);
+            while let Ok((line, truncated, eof)) =
+                read_line_capped(&mut reader, STDOUT_MAX_LINE_BYTES)
+            {
+                if !truncated
+                    && let Ok(val) = serde_json::from_str::<Value>(line.trim())
                     && val.get("type").and_then(|v| v.as_str()) == Some("ready")
                 {
                     let _ = ready_tx.send(true);
+                }
+                if eof {
+                    break;
                 }
             }
             out_worker.alive.store(false, Ordering::Release);
@@ -1102,5 +1139,94 @@ done
         );
         assert!(!worker.is_alive());
         handle.join().expect("stdout thread should exit cleanly");
+    }
+
+    fn python_cfg(script: &str) -> SuperPickyConfig {
+        SuperPickyConfig {
+            program: if cfg!(windows) { "python" } else { "python3" }.into(),
+            prefix_args: vec!["-u".into(), "-c".into(), script.into()],
+            lang: None,
+        }
+    }
+
+    #[test]
+    fn worker_keeps_stderr_pipe_open_after_non_utf8_gbk_output() {
+        // Reproduces the Windows DirectML + Chinese OS failure: a C++ library writes raw GBK
+        // bytes to stderr during startup/warmup. Previously `BufRead::lines().map_while(Result::ok)`
+        // exited on InvalidData and closed the stderr pipe, causing subsequent Python print()
+        // writes to raise OSError [Errno 22] Invalid argument (or BrokenPipeError on POSIX).
+        let script = r#"
+import json, sys
+sys.stderr.buffer.write(b"DirectML \xb2\xce\xca\xfd\xb4\xed\xce\xf3\n")
+sys.stderr.buffer.flush()
+sys.stdout.write(json.dumps({"type": "ready"}) + "\n")
+sys.stdout.flush()
+for raw in sys.stdin:
+    msg = json.loads(raw)
+    if msg.get("cmd") == "shutdown":
+        break
+    req_id = msg.get("req_id")
+    err = None
+    try:
+        # Exceed pipe buffer (>64 KiB) so a closed read end always triggers an OSError.
+        for i in range(128):
+            sys.stderr.write(f"after-gbk-marker-{i:03d} " + ("x" * 1024) + "\n")
+        sys.stderr.flush()
+    except OSError as exc:
+        err = str(exc)
+    sys.stdout.write(json.dumps({"req_id": req_id, "ok": err is None, "err": err}) + "\n")
+    sys.stdout.flush()
+"#;
+        let cfg = python_cfg(script);
+        let live = LiveWorker::spawn(&cfg).expect("spawn worker with GBK stderr");
+        let rx = live.register_waiter("gbk-1");
+        live.send_json(&json!({ "cmd": "ping", "req_id": "gbk-1" }))
+            .expect("send ping");
+        let reply = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("receive ping reply");
+        assert_eq!(reply.get("ok").and_then(|v| v.as_bool()), Some(true), "{reply}");
+
+        // Wait briefly for stderr thread to drain the tail.
+        let mut tail = String::new();
+        for _ in 0..20 {
+            tail = live.stderr_snapshot();
+            if tail.contains("after-gbk-marker-127") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(tail.contains("DirectML "), "missing GBK prefix in stderr tail: {tail}");
+        assert!(tail.contains("after-gbk-marker-127"), "stderr reader stopped early: {tail}");
+        live.shutdown(Duration::from_secs(2));
+    }
+
+    #[test]
+    fn worker_survives_non_utf8_noise_line_on_stdout() {
+        let script = r#"
+import json, sys
+sys.stdout.write(json.dumps({"type": "ready"}) + "\n")
+sys.stdout.flush()
+for raw in sys.stdin:
+    msg = json.loads(raw)
+    if msg.get("cmd") == "shutdown":
+        break
+    req_id = msg.get("req_id")
+    sys.stdout.buffer.write(b"stray gbk \xb2\xce\xca\xfd\xb4\xed\xce\xf3\n")
+    sys.stdout.buffer.flush()
+    sys.stdout.write(json.dumps({"req_id": req_id, "ok": True}) + "\n")
+    sys.stdout.flush()
+"#;
+        let cfg = python_cfg(script);
+        let live = LiveWorker::spawn(&cfg).expect("spawn worker with noisy stdout");
+        let rx = live.register_waiter("noise-1");
+        live.send_json(&json!({ "cmd": "ping", "req_id": "noise-1" }))
+            .expect("send ping");
+        let reply = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("receive reply after non-UTF-8 noise");
+        assert_eq!(reply.get("ok").and_then(|v| v.as_bool()), Some(true), "{reply}");
+        assert!(live.is_alive());
+        live.shutdown(Duration::from_secs(2));
     }
 }

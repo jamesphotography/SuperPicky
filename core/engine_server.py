@@ -24,7 +24,10 @@ import os
 import sys
 import threading
 import time
+import traceback
 from typing import Any, Callable, Dict, List, Optional, Set
+
+from tools.jsonl_events import is_broken_pipe_error
 
 
 class _ReqTaggedStream:
@@ -108,8 +111,9 @@ class EngineServer:
             try:
                 self._stdout.write(line)
                 self._stdout.flush()
-            except BrokenPipeError:
-                pass
+            except OSError as exc:
+                if not is_broken_pipe_error(exc):
+                    raise
 
     @staticmethod
     def _load_cull_models(on_step: Callable[[str], None]) -> None:
@@ -420,6 +424,10 @@ class EngineServer:
             except SystemExit as exc:
                 exit_code = int(exc.code) if isinstance(exc.code, int) else 1
             except Exception as exc:  # noqa: BLE001
+                try:
+                    traceback.print_exc(file=sys.stderr)
+                except OSError:
+                    pass
                 self._emit({
                     "req_id": req_id,
                     "event": "error",

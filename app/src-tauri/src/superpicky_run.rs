@@ -331,12 +331,21 @@ pub fn parse_event(line: &str) -> Option<Event> {
 }
 
 /// Reads one `\n`-terminated line up to `max_bytes`. Returns `(line, truncated, reached_eof)`.
-fn read_line_capped<R: BufRead>(reader: &mut R, max_bytes: usize) -> io::Result<(String, bool, bool)> {
+/// Decodes bytes with lossy UTF-8 so non-UTF-8 output (e.g. GBK system/DirectML messages on
+/// Windows) never aborts the reader or closes the pipe.
+pub(crate) fn read_line_capped<R: BufRead>(reader: &mut R, max_bytes: usize) -> io::Result<(String, bool, bool)> {
     let mut buf = Vec::new();
     let mut truncated = false;
     loop {
-        let avail = reader.fill_buf()?;
+        let avail = match reader.fill_buf() {
+            Ok(b) => b,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
         if avail.is_empty() {
+            if buf.last() == Some(&b'\r') {
+                buf.pop();
+            }
             let s = String::from_utf8_lossy(&buf).into_owned();
             return Ok((s, truncated, true));
         }
@@ -1327,6 +1336,62 @@ pub(crate) mod tests {
         assert!(!trunc2);
         assert!(!eof2);
         assert_eq!(line2, "next");
+    }
+
+    #[test]
+    fn read_line_capped_handles_non_utf8_gbk_bytes_without_error() {
+        // GBK bytes for "参数错误" (\xb2\xce\xca\xfd\xb4\xed\xce\xf3) — invalid UTF-8.
+        let mut payload = b"DML \xb2\xce\xca\xfd\xb4\xed\xce\xf3\r\n".to_vec();
+        payload.extend_from_slice(b"after gbk\n");
+        let mut cursor = io::Cursor::new(payload);
+
+        let (line1, trunc1, eof1) = read_line_capped(&mut cursor, MAX_LINE_BYTES).unwrap();
+        assert!(!trunc1);
+        assert!(!eof1);
+        assert!(line1.starts_with("DML "), "{line1:?}");
+        assert!(line1.contains('\u{FFFD}'), "{line1:?}");
+
+        let (line2, trunc2, eof2) = read_line_capped(&mut cursor, MAX_LINE_BYTES).unwrap();
+        assert!(!trunc2);
+        assert!(!eof2);
+        assert_eq!(line2, "after gbk");
+
+        let (line3, trunc3, eof3) = read_line_capped(&mut cursor, MAX_LINE_BYTES).unwrap();
+        assert!(!trunc3);
+        assert!(eof3);
+        assert!(line3.is_empty());
+    }
+
+    #[test]
+    fn read_line_capped_retries_on_interrupted() {
+        struct OnceInterrupted<'a> {
+            interrupted: bool,
+            inner: io::Cursor<&'a [u8]>,
+        }
+        impl io::Read for OnceInterrupted<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.inner.read(buf)
+            }
+        }
+        impl BufRead for OnceInterrupted<'_> {
+            fn fill_buf(&mut self) -> io::Result<&[u8]> {
+                if !self.interrupted {
+                    self.interrupted = true;
+                    return Err(io::Error::new(io::ErrorKind::Interrupted, "EINTR"));
+                }
+                self.inner.fill_buf()
+            }
+            fn consume(&mut self, amt: usize) {
+                self.inner.consume(amt);
+            }
+        }
+
+        let mut reader = OnceInterrupted {
+            interrupted: false,
+            inner: io::Cursor::new(b"ok\n"),
+        };
+        let (line, trunc, eof) = read_line_capped(&mut reader, MAX_LINE_BYTES).unwrap();
+        assert_eq!((line.as_str(), trunc, eof), ("ok", false, false));
     }
 
     #[test]
