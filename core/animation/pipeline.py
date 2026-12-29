@@ -273,11 +273,17 @@ class Animator:
     def render(self, paths: Sequence[str], out_dir: str, edits: Optional[Mapping[str, Point]] = None,
                removed: Sequence[str] = (), aspect: str = "1:1", framing: float = FRAMING,
                long_edge: int = 1080, fps: int = 8,
+               overlays: Optional[Mapping[str, str]] = None,
                on_progress: Optional[Callable[[int, int], None]] = None,
                cancelled: Callable[[], bool] = lambda: False) -> str:
         """
         写出循环 GIF，返回路径；重名加序号，取消时不留半成品。
         Write a looping GIF and return its path; never overwrites, leaves nothing when cancelled.
+
+        参数 / Parameters:
+            overlays: 可选每帧透明 RGBA PNG 叠加层 {照片路径: 叠加层文件路径}，在量化前合成。
+                Optional per-frame transparent RGBA PNG overlays {photo_path: png_path},
+                composited before quantization.
 
         异常 / Raises:
             AnimationError: too_few 及 analyze 的各项
@@ -295,11 +301,15 @@ class Animator:
         # 调色板量化占编码耗时的大头，且释放 GIL，边读下一张边在其他线程做
         # Palette quantization dominates encoding and releases the GIL, so it runs beside the next read
         jobs = []
+        overlay_cache: Dict[str, np.ndarray] = {}
         with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
             for n, frame in enumerate(used):
                 if cancelled():
                     raise Cancelled()
                 cut = _crop(self._load(frame["path"]), frame["rect"], (out_w, out_h))
+                ov_path = overlays.get(frame["path"]) if overlays else None
+                if ov_path:
+                    cut = _composite_overlay(cut, ov_path, overlay_cache)
                 jobs.append(pool.submit(_palette, Image.fromarray(cut)))
                 if on_progress:
                     on_progress(n + 1, len(used))
@@ -355,6 +365,36 @@ def _frame(eyes: np.ndarray, boxes: Sequence[Box], aspect: Tuple[int, int],
     off = np.abs(after - before) / 2
     floor = float(((off + bird / 2) / (crop / 2 + off)).max())
     return side, (float(anchor[0]), float(anchor[1])), float(np.clip(floor, MIN_SHRINK, 1.0))
+
+
+def _composite_overlay(rgb: np.ndarray, overlay_path: str,
+                       cache: Dict[str, np.ndarray]) -> np.ndarray:
+    """
+    将透明 RGBA PNG 叠加层按 straight-alpha 合成到 RGB 帧上（支持中文路径与共用缓存）。
+
+    参数:
+    rgb (np.ndarray): (H, W, 3) uint8 裁剪后的 RGB 帧
+    overlay_path (str): 透明 RGBA PNG 文件路径
+    cache (Dict[str, np.ndarray]): 路径到已解码 RGBA 数组的缓存，所有帧共用同一张水印时避免重复解码
+
+    返回:
+    np.ndarray: 合成后的 (H, W, 3) uint8 RGB 帧
+
+    Composite a transparent RGBA PNG overlay onto an RGB frame using straight alpha
+    (supports Chinese paths and caches shared overlay files such as a single watermark).
+    """
+    h, w = rgb.shape[:2]
+    rgba = cache.get(overlay_path)
+    if rgba is None or rgba.shape[:2] != (h, w):
+        with Image.open(overlay_path) as im:
+            im_rgba = im.convert("RGBA")
+            if im_rgba.size != (w, h):
+                im_rgba = im_rgba.resize((w, h), Image.Resampling.BILINEAR)
+            rgba = np.asarray(im_rgba, dtype=np.uint8)
+        cache[overlay_path] = rgba
+    alpha = rgba[:, :, 3:4].astype(np.float32) * (1.0 / 255.0)
+    blended = rgba[:, :, :3].astype(np.float32) * alpha + rgb.astype(np.float32) * (1.0 - alpha)
+    return np.clip(np.rint(blended), 0, 255).astype(np.uint8)
 
 
 def _crop(rgb: np.ndarray, rect: Sequence[float], out: Tuple[int, int]) -> np.ndarray:

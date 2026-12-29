@@ -1033,6 +1033,8 @@
       "unsupported": "This engine version cannot make animations.",
       "bad_request": "The selection could not be read."
     },
-    "selectAtLeastTwo": "Select at least two photos to export an animation."
+    "selectAtLeastTwo": "Select at least two photos to export an animation.",
+    "watermark": "Watermark",
+    "focusBox": "Focus box"
   }
 }

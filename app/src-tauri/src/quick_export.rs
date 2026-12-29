@@ -136,7 +136,7 @@ pub struct QuickExportReport {
     pub no_focus: usize,
 }
 
-struct DecodedStamp {
+pub(crate) struct DecodedStamp {
     width: u32,
     height: u32,
     base_long_edge: u32,
@@ -146,7 +146,7 @@ struct DecodedStamp {
 }
 
 impl DecodedStamp {
-    fn from_req(s: &WatermarkStamp) -> Result<Self, String> {
+    pub(crate) fn from_req(s: &WatermarkStamp) -> Result<Self, String> {
         if s.width == 0 || s.height == 0 || s.width > 8192 || s.height > 8192 {
             return Err("invalid watermark dimensions".into());
         }
@@ -316,6 +316,83 @@ fn apply_watermark(rgb: &mut [u8], img_w: u32, img_h: u32, stamp: &DecodedStamp)
     };
     let (ox, oy) = watermark_origin(img_w, img_h, wm_w, wm_h, stamp.position, stamp.margin_pct);
     composite_rgba_onto_rgb(rgb, (img_w, img_h), wm_buf, (wm_w, wm_h), (ox, oy));
+}
+
+/// 将 straight-alpha RGBA 水印叠到透明 RGBA 叠加层上（水印在对焦框之上）。
+/// Composites a straight-alpha RGBA watermark onto a transparent RGBA overlay (watermark above focus boxes).
+#[cfg(feature = "culling")]
+pub(crate) fn composite_rgba_onto_rgba(
+    dst: &mut [u8],
+    img_size: (u32, u32),
+    rgba: &[u8],
+    wm_size: (u32, u32),
+    origin: (u32, u32),
+) {
+    let (img_w, img_h) = img_size;
+    let (wm_w, wm_h) = wm_size;
+    let (ox, oy) = origin;
+    for wy in 0..wm_h {
+        let iy = oy + wy;
+        if iy >= img_h {
+            break;
+        }
+        for wx in 0..wm_w {
+            let ix = ox + wx;
+            if ix >= img_w {
+                break;
+            }
+            let si = ((wy * wm_w + wx) * 4) as usize;
+            let sa = f32::from(rgba[si + 3]) / 255.0;
+            if sa <= 0.0 {
+                continue;
+            }
+            let di = ((iy * img_w + ix) * 4) as usize;
+            if rgba[si + 3] == 255 {
+                dst[di..di + 4].copy_from_slice(&rgba[si..si + 4]);
+            } else {
+                let da = f32::from(dst[di + 3]) / 255.0;
+                let out_a = sa + da * (1.0 - sa);
+                if out_a <= 0.0 {
+                    continue;
+                }
+                for c in 0..3 {
+                    let premul = f32::from(rgba[si + c]) * sa + f32::from(dst[di + c]) * da * (1.0 - sa);
+                    dst[di + c] = (premul / out_a).round().clamp(0.0, 255.0) as u8;
+                }
+                dst[di + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+}
+
+/// 按快速导出同一套缩放与定位规则，把预渲染水印画到透明 RGBA 画布上。
+/// Renders a pre-rendered watermark stamp onto a transparent RGBA canvas using the same sizing/placement as Quick Export.
+#[cfg(feature = "culling")]
+pub(crate) fn apply_watermark_rgba(rgba: &mut [u8], img_w: u32, img_h: u32, stamp: &DecodedStamp) {
+    let long = img_w.max(img_h);
+    let mut scale = (long as f64) / (stamp.base_long_edge as f64);
+    let margin = ((img_w.min(img_h) as f64) * (stamp.margin_pct / 100.0)).round();
+    let avail_w = ((img_w as f64) - margin * 2.0).max(16.0);
+    let avail_h = ((img_h as f64) - margin * 2.0).max(16.0);
+    if (stamp.width as f64) * scale > avail_w {
+        scale = avail_w / (stamp.width as f64);
+    }
+    if (stamp.height as f64) * scale > avail_h {
+        scale = avail_h / (stamp.height as f64);
+    }
+
+    let dw = ((stamp.width as f64) * scale).round().max(1.0) as u32;
+    let dh = ((stamp.height as f64) * scale).round().max(1.0) as u32;
+
+    let resized;
+    let (wm_buf, wm_w, wm_h) = if (dw, dh) == (stamp.width, stamp.height) {
+        (stamp.rgba.as_slice(), stamp.width, stamp.height)
+    } else {
+        resized = resize_rgba(&stamp.rgba, stamp.width, stamp.height, dw, dh);
+        (resized.as_slice(), dw, dh)
+    };
+    let (ox, oy) = watermark_origin(img_w, img_h, wm_w, wm_h, stamp.position, stamp.margin_pct);
+    composite_rgba_onto_rgba(rgba, (img_w, img_h), wm_buf, (wm_w, wm_h), (ox, oy));
 }
 
 fn is_jpeg(p: &Path) -> bool {

@@ -1,3 +1,5 @@
+import type { FocusInfo } from "../api";
+
 /** 归一化矩形 [x, y, w, h]（相对整张照片）/ normalised rectangle of the whole photo. */
 export type Rect = [number, number, number, number];
 
@@ -45,4 +47,44 @@ export function animationCandidates(
   entries: readonly { isVideo?: boolean }[],
 ): number[] {
   return indices.filter((i) => !entries[i]?.isVideo);
+}
+
+/**
+ * 将整张照片的对焦框线性映射到动图裁剪框坐标系（允许黑边负偏移，不做 clamp）。
+ * Linearly maps whole-photo focus boxes into an animation crop rect (unclamped for black borders).
+ */
+export function mapFocusToCrop(info: FocusInfo, rect: Rect): FocusInfo {
+  const [rx, ry, rw, rh] = rect;
+  const safeW = Math.max(1e-6, rw);
+  const safeH = Math.max(1e-6, rh);
+  return {
+    ...info,
+    boxes: info.boxes.map((b) => ({
+      ...b,
+      x: (b.x - rx) / safeW,
+      y: (b.y - ry) / safeH,
+      w: b.w / safeW,
+      h: b.h / safeH,
+    })),
+  };
+}
+
+/**
+ * 按引擎同一套公式计算动图成片像素宽高。
+ * Computes the exported animation pixel dimensions matching the engine formula.
+ */
+export function animationOutputSize(
+  rect: Rect,
+  photoW: number,
+  photoH: number,
+  longEdge: number,
+): { width: number; height: number } {
+  const clamped = Math.min(2160, Math.max(64, Math.round(longEdge)));
+  const w = rect[2] * photoW;
+  const h = rect[3] * photoH;
+  const scale = clamped / Math.max(w, h, 1);
+  return {
+    width: Math.max(1, Math.round(w * scale)),
+    height: Math.max(1, Math.round(h * scale)),
+  };
 }

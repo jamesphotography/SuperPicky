@@ -33,6 +33,24 @@ pub(crate) fn map_box(b: &FocusBox, sw: u32, sh: u32, crop: Option<CropSpec>) ->
     }
 }
 
+/// 把显示坐标系（整张照片，归一化）里的对焦框线性映射到动图裁剪框 `rect = [x, y, w, h]`。
+/// 允许 `x`/`y` 为负或 `x + w > 1`（裁剪框超出原图、框外填黑的场景），不做 clamp。
+/// Linearly maps a whole-photo normalized focus box into an animation crop `rect = [x, y, w, h]`.
+/// Does not clamp `x`/`y`, preserving exact alignment when the crop extends past the image (black border).
+pub(crate) fn map_box_rect(b: &FocusBox, rect: [f64; 4]) -> FocusBox {
+    let [rx, ry, rw, rh] = rect;
+    let rw = rw.max(1e-6);
+    let rh = rh.max(1e-6);
+    FocusBox {
+        x: (b.x - rx) / rw,
+        y: (b.y - ry) / rh,
+        w: b.w / rw,
+        h: b.h / rh,
+        kind: b.kind.clone(),
+        focused: b.focused,
+    }
+}
+
 const BLACK: [u8; 3] = [0, 0, 0];
 const WHITE: [u8; 3] = [255, 255, 255];
 /// 与 `src/styles.css` 的 success / warning / info 相同 / same as the theme colours
@@ -110,17 +128,39 @@ impl Layer {
             }
         }
     }
+
+    /// 按 Porter-Duff source-over 将笔画混入透明 RGBA 缓冲区（straight alpha）。
+    /// Blends the stroke layer onto a straight-alpha RGBA buffer using Porter-Duff source-over.
+    fn blend_rgba(&self, rgba: &mut [u8], img_w: usize, color: [u8; 3], alpha: f32) {
+        for (i, &c) in self.cover.iter().enumerate() {
+            if c <= 0.0 {
+                continue;
+            }
+            let sa = (c * alpha).clamp(0.0, 1.0);
+            if sa <= 0.0 {
+                continue;
+            }
+            let at = ((self.y0 + i / self.w) * img_w + self.x0 + i % self.w) * 4;
+            let da = f32::from(rgba[at + 3]) / 255.0;
+            let out_a = sa + da * (1.0 - sa);
+            if out_a <= 0.0 {
+                continue;
+            }
+            for (px, col) in rgba[at..at + 3].iter_mut().zip(color) {
+                let premul = f32::from(col) * sa + f32::from(*px) * da * (1.0 - sa);
+                *px = (premul / out_a).round().clamp(0.0, 255.0) as u8;
+            }
+            rgba[at + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
 }
 
-/// 在 RGB 缓冲区上画出所有对焦框：细线、短角、淡阴影，观感同看图界面缩小后的框。
-/// 线宽为长边的 1/1600（至少 1px）。对话框预览 `ExportFocusOverlay.tsx` 用同一套数值。
-/// Draws every box with thin lines, short corners and a faint shadow, the look of the
-/// scaled-down viewer overlay. Lines are 1/1600 of the long edge (1px at least). The dialog
-/// preview `ExportFocusOverlay.tsx` uses the same numbers.
-pub(crate) fn draw_focus(rgb: &mut [u8], w: u32, h: u32, boxes: &[FocusBox]) {
-    if w == 0 || h == 0 || rgb.len() < w as usize * h as usize * 3 {
-        return;
-    }
+/// 内部共用画法，RGB 与 RGBA 叠加层共用同一套几何、颜色与阴影参数。
+/// Shared core renderer so RGB exports and RGBA overlays share identical geometry, colours and shadows.
+fn draw_focus_with<F>(w: u32, h: u32, boxes: &[FocusBox], mut blend: F)
+where
+    F: FnMut(&Layer, [u8; 3], f32),
+{
     let long = f64::from(w.max(h));
     let line = (long / 1600.0).max(1.0);
     for b in boxes {
@@ -183,9 +223,31 @@ pub(crate) fn draw_focus(rgb: &mut [u8], w: u32, h: u32, boxes: &[FocusBox]) {
             let mut layer = Layer::new(bounds);
             layer.stroke(&segs, line * width, dash);
             layer.stroke(&cross, line * width, None);
-            layer.blend(rgb, w as usize, paint, alpha);
+            blend(&layer, paint, alpha);
         }
     }
+}
+
+/// 在 RGB 缓冲区上画出所有对焦框：细线、短角、淡阴影，观感同看图界面缩小后的框。
+/// 线宽为长边的 1/1600（至少 1px）。对话框预览 `ExportFocusOverlay.tsx` 用同一套数值。
+/// Draws every box with thin lines, short corners and a faint shadow, the look of the
+/// scaled-down viewer overlay. Lines are 1/1600 of the long edge (1px at least). The dialog
+/// preview `ExportFocusOverlay.tsx` uses the same numbers.
+pub(crate) fn draw_focus(rgb: &mut [u8], w: u32, h: u32, boxes: &[FocusBox]) {
+    if w == 0 || h == 0 || rgb.len() < w as usize * h as usize * 3 {
+        return;
+    }
+    draw_focus_with(w, h, boxes, |layer, paint, alpha| layer.blend(rgb, w as usize, paint, alpha));
+}
+
+/// 在透明 RGBA 缓冲区上画出所有对焦框（用于动图透明叠加层），画法与 `draw_focus` 完全一致。
+/// Draws every focus box onto a transparent RGBA buffer (for animation overlays) with the exact same style as `draw_focus`.
+#[cfg(feature = "culling")]
+pub(crate) fn draw_focus_rgba(rgba: &mut [u8], w: u32, h: u32, boxes: &[FocusBox]) {
+    if w == 0 || h == 0 || rgba.len() < w as usize * h as usize * 4 {
+        return;
+    }
+    draw_focus_with(w, h, boxes, |layer, paint, alpha| layer.blend_rgba(rgba, w as usize, paint, alpha));
 }
 
 #[cfg(test)]
@@ -266,5 +328,28 @@ mod tests {
         // 角很短：上边中段是空的 / short corners: the middle of an edge is empty
         assert_eq!(pixel(&rgb, w, 970, 614), [bg; 3]);
         assert_eq!(pixel(&rgb, w, 1077, 614), [bg; 3]);
+    }
+
+    #[test]
+    fn map_box_rect_allows_negative_crop_origin_for_black_borders() {
+        let b = map_box_rect(&focus(0.15, 0.45, 0.1, 0.05, true), [-0.1, 0.2, 0.5, 0.5]);
+        near(b.x, 0.5);
+        near(b.y, 0.5);
+        near(b.w, 0.2);
+        near(b.h, 0.1);
+    }
+
+    #[cfg(feature = "culling")]
+    #[test]
+    fn draw_focus_rgba_keeps_background_transparent_and_draws_solid_green() {
+        let mut rgba = vec![0u8; 400 * 300 * 4];
+        draw_focus_rgba(&mut rgba, 400, 300, &[focus(0.5, 0.5, 0.5, 0.5, true)]);
+        let at = |x: u32, y: u32| {
+            let i = ((y * 400 + x) * 4) as usize;
+            [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+        };
+        assert_eq!(at(100, 75), [0x4a, 0xde, 0x80, 255]);
+        assert_eq!(at(200, 150), [0, 0, 0, 0]);
+        assert_eq!(at(0, 0), [0, 0, 0, 0]);
     }
 }

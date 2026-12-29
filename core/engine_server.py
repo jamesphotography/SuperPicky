@@ -499,8 +499,12 @@ class EngineServer:
                     out_dir = str(msg.get("out_dir") or "")
                     if not os.path.isabs(out_dir):
                         raise AnimationError("bad_request")
+                    raw_overlays = msg.get("overlays")
+                    if raw_overlays is not None and not isinstance(raw_overlays, dict):
+                        raise AnimationError("bad_request")
+                    overlays = {str(k): str(v) for k, v in raw_overlays.items()} if raw_overlays else None
                     path = self._animator.render(files, out_dir, long_edge=int(msg.get("long_edge") or 1080),
-                                                 fps=int(msg.get("fps") or 8), **options)
+                                                 fps=int(msg.get("fps") or 8), overlays=overlays, **options)
                     answer = {"ok": True, "path": path}
                 else:
                     answer = {"ok": True, "result": self._animator.analyze(files, **options)}

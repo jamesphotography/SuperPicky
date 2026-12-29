@@ -1411,7 +1411,7 @@ export function QuickExportDialog({
             </Button>
           ) : (
             <>
-              <AnimationButton generation={generation} indices={photoIndices} entries={entries} onOpenChange={setAnimationOpen} />
+              <AnimationButton generation={generation} indices={photoIndices} entries={entries} spRecords={spRecords} onOpenChange={setAnimationOpen} />
               <Button variant="ghost" onClick={onClose}>
                 {report ? t("exifEditor.close") : t("exifEditor.cancel")}
               </Button>

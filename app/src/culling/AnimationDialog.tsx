@@ -9,13 +9,42 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import clsx from "clsx";
 import { Film } from "lucide-react";
-import { captureTimes, previewUrl, reveal, setPreviewWanted, type Entry } from "../api";
+import {
+  captureTimes,
+  fileInfo,
+  previewUrl,
+  reveal,
+  setPreviewWanted,
+  type Entry,
+  type FileInfo,
+  type SuperPickyRecord,
+  type WatermarkPosition,
+  type WatermarkStampPayload,
+} from "../api";
 import { errorText } from "../errorText";
 import { DialogShell } from "../FileOpsDialogs";
+import { useFocusPoint } from "../focus";
 import { useEscape } from "../metadata/shared";
 import { IS_MAC } from "../platform";
 import { Button, ICON, Kbd } from "../ui";
-import { clickToPhoto, playbackOrder, sortByCapture, viewRect, viewStyle, type Rect } from "../export/animation";
+import {
+  animationOutputSize,
+  clickToPhoto,
+  mapFocusToCrop,
+  playbackOrder,
+  sortByCapture,
+  viewRect,
+  viewStyle,
+  type Rect,
+} from "../export/animation";
+import { ExportFocusOverlay } from "../export/ExportFocusOverlay";
+import { previewLine } from "../export/focusPreview";
+import {
+  loadQuickExportPrefs,
+  renderWatermarkStamp,
+  useWatermarkPresets,
+  type WatermarkContext,
+} from "../export/watermarks";
 
 const ASPECTS = ["1:1", "4:5", "16:9"] as const;
 const SIZES = [1080, 720];
@@ -45,6 +74,7 @@ interface ButtonProps {
   generation: number;
   indices: number[];
   entries: Entry[];
+  spRecords?: (SuperPickyRecord | null)[] | null;
   onOpenChange: (open: boolean) => void;
 }
 
@@ -81,7 +111,7 @@ export function AnimationMenuItem({ onAnimation, onClose }: { onAnimation?: () =
 }
 
 /** 快速导出对话框里的入口；引擎不支持或少于两张时不显示 / the entry inside quick export. */
-export function AnimationButton({ generation, indices, entries, onOpenChange }: ButtonProps) {
+export function AnimationButton({ generation, indices, entries, spRecords, onOpenChange }: ButtonProps) {
   const { t } = useTranslation();
   const available = useAnimationAvailable();
   const [open, setOpen] = useState(false);
@@ -98,7 +128,13 @@ export function AnimationButton({ generation, indices, entries, onOpenChange }: 
       </Button>
       {open &&
         createPortal(
-          <AnimationDialog generation={generation} indices={indices} entries={entries} onClose={() => toggle(false)} />,
+          <AnimationDialog
+            generation={generation}
+            indices={indices}
+            entries={entries}
+            spRecords={spRecords}
+            onClose={() => toggle(false)}
+          />,
           document.body,
         )}
     </>
@@ -138,13 +174,73 @@ function Cross({ at, view }: { at: [number, number]; view: Rect }) {
   );
 }
 
-export function AnimationDialog({ generation, indices, entries, onClose }: {
+/** 将预渲染 RGBA 水印转为预览用 data URL，保证预览与成片一致 / Converts a pre-rendered RGBA stamp to a data URL for 1:1 preview. */
+function stampToDataUrl(stamp: WatermarkStampPayload | null): string | null {
+  if (!stamp || stamp.width <= 0 || stamp.height <= 0) return null;
+  const bin = atob(stamp.rgbaBase64);
+  const bytes = new Uint8ClampedArray(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const canvas = document.createElement("canvas");
+  canvas.width = stamp.width;
+  canvas.height = stamp.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.putImageData(new ImageData(bytes, stamp.width, stamp.height), 0, 0);
+  return canvas.toDataURL("image/png");
+}
+
+/** 与 Rust `apply_watermark_rgba` / `watermark_origin` 一致的水印定位 / Watermark placement matching Rust `apply_watermark_rgba`. */
+function watermarkBoxStyle(
+  stamp: WatermarkStampPayload,
+  outW: number,
+  outH: number,
+): React.CSSProperties {
+  const long = Math.max(outW, outH);
+  let scale = long / Math.max(1, stamp.baseLongEdge);
+  const margin = Math.round(Math.min(outW, outH) * (stamp.marginPct / 100));
+  const availW = Math.max(16, outW - margin * 2);
+  const availH = Math.max(16, outH - margin * 2);
+  if (stamp.width * scale > availW) scale = availW / stamp.width;
+  if (stamp.height * scale > availH) scale = availH / stamp.height;
+  const wmW = Math.max(1, Math.round(stamp.width * scale));
+  const wmH = Math.max(1, Math.round(stamp.height * scale));
+  const maxX = Math.max(0, outW - wmW);
+  const maxY = Math.max(0, outH - wmH);
+  const pos: WatermarkPosition = stamp.position;
+  const ox =
+    pos === "topLeft" || pos === "midLeft" || pos === "bottomLeft"
+      ? Math.min(margin, maxX)
+      : pos === "topCenter" || pos === "center" || pos === "bottomCenter"
+        ? maxX / 2
+        : Math.max(0, maxX - margin);
+  const oy =
+    pos === "topLeft" || pos === "topCenter" || pos === "topRight"
+      ? Math.min(margin, maxY)
+      : pos === "midLeft" || pos === "center" || pos === "midRight"
+        ? maxY / 2
+        : Math.max(0, maxY - margin);
+  return {
+    left: `${(ox / outW) * 100}%`,
+    top: `${(oy / outH) * 100}%`,
+    width: `${(wmW / outW) * 100}%`,
+    height: `${(wmH / outH) * 100}%`,
+  };
+}
+
+export function AnimationDialog({ generation, indices, entries, spRecords, onClose }: {
   generation: number;
   indices: number[];
   entries: Entry[];
+  spRecords?: (SuperPickyRecord | null)[] | null;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const initialPrefs = useMemo(() => loadQuickExportPrefs(), []);
+  const wmPresets = useWatermarkPresets();
+  const activeWatermark = useMemo(
+    () => wmPresets.find((p) => p.id === initialPrefs.watermarkId) ?? wmPresets[0] ?? null,
+    [wmPresets, initialPrefs.watermarkId],
+  );
   const [order, setOrder] = useState<number[] | null>(null);
   const [edits, setEdits] = useState<Record<number, [number, number]>>({});
   const [removed, setRemoved] = useState<number[]>([]);
@@ -153,6 +249,11 @@ export function AnimationDialog({ generation, indices, entries, onClose }: {
   const [framingDraft, setFramingDraft] = useState(FRAMING);
   const [longEdge, setLongEdge] = useState(SIZES[0]);
   const [fps, setFps] = useState(8);
+  const [watermarkOn, setWatermarkOn] = useState(initialPrefs.watermarkEnabled);
+  const [focusBoxOn, setFocusBoxOn] = useState(initialPrefs.focusBox);
+  const [firstInfo, setFirstInfo] = useState<FileInfo | null>(null);
+  const previewBoxRef = useRef<HTMLDivElement | null>(null);
+  const [previewSize, setPreviewSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [current, setCurrent] = useState(0);
   const [tick, setTick] = useState(0);
   const [result, setResult] = useState<Analysis | null>(null);
@@ -225,12 +326,103 @@ export function AnimationDialog({ generation, indices, entries, onClose }: {
     return () => window.clearInterval(timer);
   }, [fps]);
 
+  // 读取第一帧元数据：水印含拍摄参数或鸟种变量时，整段统一用第一帧内容，避免逐帧闪动
+  // Read first frame's EXIF: dynamic watermark tokens use the first frame across the whole clip to avoid flicker.
+  const firstIdx = order?.[playing[0] ?? 0] ?? order?.[0] ?? null;
+  useEffect(() => {
+    if (firstIdx === null) {
+      setFirstInfo(null);
+      return;
+    }
+    let stale = false;
+    void fileInfo(generation, firstIdx).then(
+      (info) => {
+        if (!stale) setFirstInfo(info);
+      },
+      () => {
+        if (!stale) setFirstInfo(null);
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [generation, firstIdx]);
+
+  const firstWatermarkCtx = useMemo<WatermarkContext>(() => {
+    if (firstIdx === null) return {};
+    const rel = entries[firstIdx]?.rel ?? "";
+    const fileName = rel.slice(rel.lastIndexOf("/") + 1);
+    const stem = fileName.includes(".") ? fileName.slice(0, fileName.lastIndexOf(".")) : fileName;
+    const sp = spRecords?.[firstIdx] ?? null;
+    const camera = [
+      firstInfo?.make && !firstInfo.model?.startsWith(firstInfo.make.split(" ")[0])
+        ? firstInfo.make.split(" ")[0]
+        : null,
+      firstInfo?.model,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    return {
+      taken: firstInfo?.taken,
+      camera: camera || null,
+      lens: firstInfo?.lens,
+      focalLength: firstInfo?.focalLength,
+      exposure: firstInfo?.exposure,
+      fNumber: firstInfo?.fNumber,
+      iso: firstInfo?.iso,
+      species: sp?.speciesCn ?? sp?.speciesEn ?? null,
+      speciesEn: sp?.speciesEn ?? null,
+      name: stem,
+    };
+  }, [firstIdx, entries, spRecords, firstInfo]);
+
+  const watermarkStamp = useMemo(
+    () => (watermarkOn && activeWatermark ? renderWatermarkStamp(activeWatermark, longEdge, firstWatermarkCtx) : null),
+    [watermarkOn, activeWatermark, longEdge, firstWatermarkCtx],
+  );
+  const watermarkUrl = useMemo(() => stampToDataUrl(watermarkStamp), [watermarkStamp]);
+
+  const playingPos = playing.length ? playing[tick % playing.length] : null;
+  const playingIdx = playingPos !== null && order ? order[playingPos] : null;
+  const playingFocus = useFocusPoint(generation, playingIdx, focusBoxOn);
+
+  // 跟踪预览框像素尺寸，确保对焦框线宽与成片同比例 / Track preview box size so focus line width matches export.
+  useEffect(() => {
+    const el = previewBoxRef.current;
+    if (!el) return;
+    const measure = () => setPreviewSize({ w: el.clientWidth, h: el.clientHeight });
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [result, aspect]);
+
+  const firstUsableRect = playing.length > 0 && result ? result.frames[playing[0]]?.rect ?? null : null;
+  const outSize = useMemo(
+    () => (firstUsableRect && result ? animationOutputSize(firstUsableRect, result.width, result.height, longEdge) : null),
+    [firstUsableRect, result, longEdge],
+  );
+
   const exportGif = () => {
-    if (!request) return;
+    if (!request || !result) return;
+    const rects: Record<number, Rect> = {};
+    result.frames.forEach((f, i) => {
+      if (f.rect) rects[request.indices[i]] = f.rect;
+    });
     setBusy("render");
     setError(null);
     setSaved(null);
-    invoke<string>("animation_render", { req: request, options: { longEdge, fps } }).then(
+    invoke<string>("animation_render", {
+      req: request,
+      options: {
+        longEdge,
+        fps,
+        watermark: watermarkStamp,
+        focusBox: focusBoxOn,
+        rects,
+        photoSize: result.width > 0 && result.height > 0 ? [result.width, result.height] : null,
+      },
+    }).then(
       (path) => {
         setSaved(path);
         setBusy(null);
@@ -248,7 +440,10 @@ export function AnimationDialog({ generation, indices, entries, onClose }: {
   const frame = result?.frames[current];
   const idx = order?.[current];
   const view = viewRect(frame?.rect ?? null, 1.6);
-  const playingPos = playing.length ? playing[tick % playing.length] : null;
+  const playingRect = playingPos !== null && result ? result.frames[playingPos]?.rect ?? null : null;
+  const previewFocusMapped =
+    focusBoxOn && playingFocus && playingRect ? mapFocusToCrop(playingFocus, playingRect) : null;
+  const previewLong = Math.max(previewSize.w, previewSize.h);
   const upscale = result && result.crop_long > 0 ? longEdge / result.crop_long : 0;
   const message = tooMany
     ? t("animation.error.too_many", { max: MAX_FRAMES })
@@ -262,7 +457,7 @@ export function AnimationDialog({ generation, indices, entries, onClose }: {
           <figure className="flex flex-col gap-1">
             <figcaption className="text-sm text-text-secondary">{t("animation.preview")}</figcaption>
             {result && size && order && playing.length > 0 && (
-              <div className={clsx("relative", BIG)}>
+              <div ref={previewBoxRef} className={clsx("relative overflow-hidden", BIG)}>
                 {playing.map((p) => (
                   <Crop
                     key={order[p]}
@@ -273,6 +468,26 @@ export function AnimationDialog({ generation, indices, entries, onClose }: {
                     className={clsx(p !== playingPos && "opacity-0")}
                   />
                 ))}
+                {previewFocusMapped && previewSize.w > 0 && previewSize.h > 0 && (
+                  <div className="pointer-events-none absolute inset-0">
+                    <ExportFocusOverlay
+                      info={previewFocusMapped}
+                      width={previewSize.w}
+                      height={previewSize.h}
+                      line={previewLine(longEdge, previewLong)}
+                      long={previewLong}
+                    />
+                  </div>
+                )}
+                {watermarkOn && watermarkStamp && watermarkUrl && outSize && (
+                  <img
+                    src={watermarkUrl}
+                    alt=""
+                    draggable={false}
+                    className="pointer-events-none absolute select-none"
+                    style={watermarkBoxStyle(watermarkStamp, outSize.width, outSize.height)}
+                  />
+                )}
               </div>
             )}
           </figure>
@@ -384,6 +599,24 @@ export function AnimationDialog({ generation, indices, entries, onClose }: {
               onPointerUp={() => setFraming(framingDraft)}
               onKeyUp={() => setFraming(framingDraft)}
             />
+          </label>
+          <label className="flex cursor-pointer items-center gap-1.5">
+            <input
+              type="checkbox"
+              checked={watermarkOn}
+              disabled={busy !== null || !activeWatermark}
+              onChange={(e) => setWatermarkOn(e.target.checked)}
+            />
+            {t("animation.watermark")}
+          </label>
+          <label className="flex cursor-pointer items-center gap-1.5">
+            <input
+              type="checkbox"
+              checked={focusBoxOn}
+              disabled={busy !== null}
+              onChange={(e) => setFocusBoxOn(e.target.checked)}
+            />
+            {t("animation.focusBox")}
           </label>
         </div>
 

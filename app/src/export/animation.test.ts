@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { animationCandidates, clickToPhoto, playbackOrder, sortByCapture, viewRect, viewStyle } from "./animation";
+import { animationCandidates, animationOutputSize, clickToPhoto, mapFocusToCrop, playbackOrder, sortByCapture, viewRect, viewStyle } from "./animation";
 
 describe("animation view maths", () => {
   it("zooms out around the crop and maps a click back to the photo", () => {
@@ -34,5 +34,21 @@ describe("animation view maths", () => {
     const entries = [{ isVideo: false }, { isVideo: true }, { isVideo: false }, {}];
     expect(animationCandidates([0, 1, 2, 3], entries)).toEqual([0, 2, 3]);
     expect(animationCandidates([1], entries)).toEqual([]);
+  });
+
+  it("maps focus boxes into an unclamped animation crop rectangle", () => {
+    // 裁剪框左越界（黑边）: x=-0.1, y=0.2, w=0.5, h=0.5
+    const mapped = mapFocusToCrop(
+      { x: 0.15, y: 0.45, focused: true, boxes: [{ x: 0.15, y: 0.45, w: 0.1, h: 0.05, kind: "focus", focused: true }] },
+      [-0.1, 0.2, 0.5, 0.5],
+    );
+    expect(mapped.boxes[0].x).toBeCloseTo(0.5, 6);
+    expect(mapped.boxes[0].y).toBeCloseTo(0.5, 6);
+    expect(mapped.boxes[0].w).toBeCloseTo(0.2, 6);
+    expect(mapped.boxes[0].h).toBeCloseTo(0.1, 6);
+  });
+
+  it("computes animation output dimensions matching the engine", () => {
+    expect(animationOutputSize([0, 0, 0.4, 0.5], 1000, 1000, 1080)).toEqual({ width: 864, height: 1080 });
   });
 });

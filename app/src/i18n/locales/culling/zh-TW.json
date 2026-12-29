@@ -1014,6 +1014,8 @@
       "unsupported": "目前的引擎版本不支援動圖。",
       "bad_request": "讀不到所選照片。"
     },
-    "selectAtLeastTwo": "請先選取至少 2 張照片再匯出動圖。"
+    "selectAtLeastTwo": "請先選取至少 2 張照片再匯出動圖。",
+    "watermark": "浮水印",
+    "focusBox": "對焦框"
   }
 }

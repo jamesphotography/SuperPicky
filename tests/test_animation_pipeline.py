@@ -161,3 +161,30 @@ def test_quantizing_ahead_gives_the_same_bytes_as_pillow():
         return buf.getvalue()
 
     assert save([_palette(f) for f in frames]) == save(frames)
+
+
+def test_render_composites_rgba_overlays_with_chinese_path(clip, tmp_path):
+    """叠加透明 RGBA PNG（中文路径）在量化前生效 / RGBA overlays on Chinese paths are composited before quantizing."""
+    fake, paths = clip
+    anim = animator(fake)
+    ov_dir = tmp_path / "叠加层"
+    ov_dir.mkdir()
+    ov_path = ov_dir / "水印对焦.png"
+    # 左上角画纯红不透明块，其余透明 / solid red patch in top-left, transparent elsewhere
+    ov = np.zeros((250, 200, 4), dtype=np.uint8)
+    ov[0:20, 0:20] = [255, 0, 0, 255]
+    Image.fromarray(ov, mode="RGBA").save(ov_path)
+
+    out = tmp_path / "导出"
+    gif_path = anim.render(
+        paths,
+        str(out),
+        aspect="4:5",
+        long_edge=250,
+        fps=8,
+        overlays={paths[0]: str(ov_path)},
+    )
+    with Image.open(gif_path) as gif:
+        gif.seek(0)
+        px = np.array(gif.convert("RGB"))[5, 5]
+        assert px[0] > 220 and px[1] < 40 and px[2] < 40, f"expected red overlay at (5,5), got {px}"

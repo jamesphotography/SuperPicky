@@ -1014,6 +1014,8 @@
       "unsupported": "当前引擎版本不支持动图。",
       "bad_request": "读不到所选照片。"
     },
-    "selectAtLeastTwo": "请先选中至少 2 张照片再导出动图。"
+    "selectAtLeastTwo": "请先选中至少 2 张照片再导出动图。",
+    "watermark": "水印",
+    "focusBox": "对焦框"
   }
 }

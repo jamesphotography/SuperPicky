@@ -3693,6 +3693,7 @@ export default function App() {
           generation={animationDialog.generation}
           indices={animationDialog.indices}
           entries={folder.entries}
+          spRecords={sp?.records ?? null}
           onClose={() => setAnimationDialog(null)}
         />
       )}
