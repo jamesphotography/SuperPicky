@@ -847,7 +847,14 @@
   },
   "quickExport": {
     "birdCrop": "按鸟裁剪",
-    "birdCropHint": "每张都按网格里的保头裁剪导出。手动裁切过的照片用你自己的裁切；没有鸟框的照片导出整图。"
+    "birdCropHint": "每张都按保头构图裁剪导出，可批量切换比例与留白松紧。手动裁切过的照片保留你自己的裁切；没有鸟框的照片导出整图。",
+    "birdCropRatioLabel": "批量裁剪比例",
+    "birdCropFramingLabel": "四周留白",
+    "birdCropFraming": {
+      "tight": "紧凑",
+      "standard": "标准留白",
+      "loose": "宽松"
+    }
   },
   "help": {
     "scBirdId": "识鸟",
