@@ -26,4 +26,18 @@ describe("applyEngineValues", () => {
   it("takes the stored layout over", () => {
     expect(applyEngineValues(DEFAULT_PARAMS, { folder_layout: "flat" }).folderLayout).toBe("flat");
   });
+
+  it("reads and clears birdid_location", () => {
+    const withLoc = applyEngineValues(DEFAULT_PARAMS, {
+      birdid_location: { country: "CN", region: "CN-53" },
+    });
+    expect(withLoc.birdidCountry).toBe("CN");
+    expect(withLoc.birdidRegion).toBe("CN-53");
+
+    const cleared = applyEngineValues(withLoc, {
+      birdid_location: { country: null, region: null },
+    });
+    expect(cleared.birdidCountry).toBeNull();
+    expect(cleared.birdidRegion).toBeNull();
+  });
 });
