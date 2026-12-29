@@ -601,6 +601,7 @@ impl EngineWorker {
         self: &Arc<Self>,
         cfg: &SuperPickyConfig,
         mut request: Value,
+        cancelled: impl Fn() -> bool,
         mut on_progress: impl FnMut(u64, u64),
     ) -> Result<Value, String> {
         if !engine_supports(cfg, "animate") {
@@ -614,9 +615,14 @@ impl EngineWorker {
         {
             let mut g = self.inner.lock().unwrap();
             g.phase = "busy".into();
-            g.animate_job = Some((req_id.clone(), Arc::clone(&live)));
         }
         let reply = live.send_json(&request).map_err(|e| e.to_string()).and_then(|()| {
+            self.inner.lock().unwrap().animate_job = Some((req_id.clone(), Arc::clone(&live)));
+            // 任务登记前到达的取消找不到任务；请求发出后补发，引擎才认得
+            // A cancel that came before the job was registered found nothing; send it after the request
+            if cancelled() {
+                self.cancel_animate();
+            }
             loop {
                 // 每条消息之间的上限 / the limit is between two messages, not for the whole job
                 match rx.recv_timeout(IDENTIFY_TIMEOUT) {
@@ -935,7 +941,7 @@ mod tests {
 LOG='{log}'
 echo "$1" >> "$LOG"
 case "$1" in
-  version) echo '{{"version":"5.0.0","api":1,"capabilities":["process","serve"]}}'; exit 0;;
+  version) echo '{{"version":"5.0.0","api":1,"capabilities":["process","serve","animate"]}}'; exit 0;;
   reset) sleep 0.3; exit 0;;
   serve) ;;
   *) exit 1;;
@@ -946,6 +952,7 @@ while read -r line; do
   case "$line" in
     *'"cmd":"process"'*) echo job >> "$LOG"; echo '{{"req_id":"'$id'","event":"start","api":1,"version":"5","dir":"x","total":2}}'
       {on_process} ;;
+    *'"cmd":"animate_render"'*) echo anim >> "$LOG" ;;
     *'"cmd":"cancel"'*) echo cancel >> "$LOG"
       {on_cancel} ;;
     *'"cmd":"shutdown"'*) exit 0;;
@@ -970,6 +977,23 @@ done
         let mut w = EngineWorker::with_slot(Arc::clone(&slot));
         w.cancel_kill_after = Duration::from_millis(kill_after_ms);
         (Arc::new(w), slot)
+    }
+
+    /// 取消点在任务登记之前：登记时补发，引擎收到请求之后才收到取消。
+    /// A cancel that arrived before the job was registered is sent right after the request.
+    #[cfg(unix)]
+    #[test]
+    fn animation_cancelled_before_registration_still_reaches_the_engine() {
+        let cancelled = r#"echo '{"req_id":"'$id'","type":"animate_done","ok":false,"error":"cancelled"}'"#;
+        let (dir, _photos, cfg) = fake_engine("w-anim-cancel", FINISH_OK, cancelled);
+        let (w, slot) = worker(5000);
+        let reply = w.animate(&cfg, json!({ "cmd": "animate_render" }), || true, |_, _| {}).unwrap();
+        assert_eq!(reply["error"], "cancelled");
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert!(log.find("anim").unwrap() < log.find("cancel").unwrap(), "{log}");
+        assert!(!slot.is_busy());
+        w.shutdown_on_exit();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

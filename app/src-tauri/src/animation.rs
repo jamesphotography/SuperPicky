@@ -133,10 +133,14 @@ async fn run(
     app: AppHandle,
     worker: Arc<EngineWorker>,
     request: Value,
+    export: bool,
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let cfg = resolve_config(None);
-        let reply = worker.animate(&cfg, request, |done, total| {
+        // 只有导出能取消；分析不看这个标志，免得沿用上次导出留下的取消
+        // Only an export can be cancelled; analysis ignores the flag a past export may have left set
+        let cancelled = || export && ANIMATION_CANCEL.load(Ordering::SeqCst);
+        let reply = worker.animate(&cfg, request, cancelled, |done, total| {
             let _ = app.emit("animation-progress", Progress { done, total });
         })?;
         if reply["ok"].as_bool() == Some(true) {
@@ -181,7 +185,7 @@ pub(crate) async fn animation_analyze(
     })
     .await
     .map_err(|e| e.to_string())?;
-    run(app, Arc::clone(&worker), request).await.map(|mut r| r["result"].take())
+    run(app, Arc::clone(&worker), request, false).await.map(|mut r| r["result"].take())
 }
 
 /// 临时叠加层目录守卫：无论导出成功、失败还是取消，离开作用域自动删除。
@@ -386,7 +390,7 @@ pub(crate) async fn animation_render(
         request["overlays"] = Value::Object(overlays);
     }
 
-    let reply = run(app, Arc::clone(&worker), request).await?;
+    let reply = run(app, Arc::clone(&worker), request, true).await?;
     Ok(reply["path"].as_str().unwrap_or_default().to_string())
 }
 
