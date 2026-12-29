@@ -76,15 +76,16 @@ import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "../superpicky
 import { ErrorBanner, ICON, IconButton, SegmentedControl } from "../ui";
 import { useEngineCapabilities } from "../useEngineCapabilities";
 import {
+  buildSpeciesList,
   compareCulling,
   cullingActive,
   cullingReady,
   defaultSpViewState,
   hasBirdCrops,
+  hasSpeciesInFolder,
   matchesCulling,
   NO_AE_FILTER,
   NO_SP_FILTER,
-  speciesLabel,
   type AestheticsFilter,
   type CullingView,
   type SpFilter,
@@ -283,15 +284,22 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     [cullView, spReadyGen, aeReadyGen],
   );
 
-  const spSpecies = useMemo<[string, number][]>(() => {
-    if (!sp) return [];
-    const map = new Map<string, number>();
-    for (const r of sp.records) {
-      const name = r && speciesLabel(r, english);
-      if (name) map.set(name, (map.get(name) ?? 0) + 1);
+  const speciesFor = useCallback(
+    (indices: readonly number[]) =>
+      sp ? buildSpeciesList(cullView, (i) => !!folder?.entries[i]?.isVideo, indices) : undefined,
+    [sp, cullView, folder],
+  );
+
+  // 目录刷新（如批量改鸟种）或切换语言后，若当前选中的鸟种在全目录已无记录，
+  // 自动退回「全部鸟种」，避免下拉视觉回退而网格因旧条件变空（issue 157）。
+  // After a refresh (e.g. batch species rename) or locale switch, clear
+  // spFilter.species when no record in the folder matches it anymore (issue 157).
+  useEffect(() => {
+    if (!sp || spFilter.species === null) return;
+    if (!hasSpeciesInFolder(sp, spFilter.species, english)) {
+      setSpFilter((f) => (f.species === spFilter.species ? { ...f, species: null } : f));
     }
-    return [...map.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  }, [sp, english]);
+  }, [sp, spFilter.species, english]);
 
   const groupBursts = useCallback<Culling["groupBursts"]>(
     (items, entries, mark, taken, fps) =>
@@ -1083,6 +1091,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     matches,
     compare,
     filterReady,
+    speciesFor,
     groupBursts,
     hasBirdCrops: hasBirdCrops(sp),
     marksLocked,
@@ -1125,7 +1134,6 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       sp,
       spFilter,
       onSpFilter: setSpFilter,
-      spSpecies,
       onRunSuperPicky: () => folder && (folder.review ? openSuperPickyFor(...folder.review.dirs) : openSuperPickyFor(folder.root)),
       spRunning: busyHere(spRun),
       spProgressPct: percent(spRun),

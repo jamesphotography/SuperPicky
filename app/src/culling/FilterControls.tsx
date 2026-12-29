@@ -16,6 +16,7 @@ import {
   isSpFiltering,
   NO_AE_FILTER,
   NO_SP_FILTER,
+  OTHER_BIRDS_SPECIES,
   type AeSort,
   type AestheticsFilter,
   type SpBirdFilter,
@@ -204,9 +205,9 @@ function ResultsBar({
           className="h-6 max-w-[11.25rem] rounded bg-bg-secondary px-1.5 text-xs text-text-primary outline-none ring-1 ring-border-color focus:ring-accent"
         >
           <option value="">{t("sp.allSpecies")}</option>
-          {species.map(([name, cnt]) => (
-            <option key={name} value={name}>
-              {name} ({cnt})
+          {species.map(([value, cnt]) => (
+            <option key={value} value={value}>
+              {value === OTHER_BIRDS_SPECIES ? t("sp.otherBirds") : value} ({cnt})
             </option>
           ))}
         </select>
