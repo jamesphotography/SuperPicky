@@ -240,24 +240,49 @@ impl Head {
     }
 }
 
+/// Default margin around the bird as a share of the bird's longer side (matches grid thumbnails).
+pub const DEFAULT_HEAD_ROOM: f64 = 0.35;
+
 /// The grid's crop: the photo's own aspect, the whole bird always inside with room
 /// around it, the head a third from the top and more space on the side it faces.
 /// Without a head the bird is centred. `aspect` is the shown image's width / height.
 pub fn head_frame(bird: Rect, head: Option<Head>, aspect: f64) -> Rect {
-    /// Room on each side, as a share of the bird's longer side.
-    const ROOM: f64 = 0.35;
-    /// Never zoom past this share of the frame.
+    head_frame_with(bird, head, aspect, None, DEFAULT_HEAD_ROOM)
+}
+
+/// Head-keeping crop around `bird` with an optional target pixel aspect ratio (`crop_aspect`,
+/// `None` = keep the photo's own `aspect`) and configurable margin share (`room_share`,
+/// default `DEFAULT_HEAD_ROOM = 0.35`).
+///
+/// 网格与批量快速导出共用的保头构图算法：支持自定义目标裁切比例（None 表示原图比例）与
+/// 四周留白比例（紧凑 / 标准 / 宽松），始终保证裁切框落在图像内部、头部优先位于上方 1/3、
+/// 视线前方多留空间，且在大鸟宽/高于目标比例框时以头/鸟体为中心而非贴边截断。
+pub fn head_frame_with(
+    bird: Rect,
+    head: Option<Head>,
+    aspect: f64,
+    crop_aspect: Option<f64>,
+    room_share: f64,
+) -> Rect {
+    /// Never zoom past this share of the frame height.
     const MIN_SHARE: f64 = 0.12;
     /// Eye and beak closer than this (share of the bird) side to side: facing the camera.
     const FACING: f64 = 0.03;
     let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { 1.5 };
+    let target = crop_aspect
+        .filter(|a| a.is_finite() && *a > 0.0)
+        .map(|a| a.clamp(0.25, 4.0))
+        .unwrap_or(aspect);
+    let room_share = if room_share.is_finite() { room_share.clamp(0.05, 1.0) } else { DEFAULT_HEAD_ROOM };
     // Pixel-like units where the image is `aspect` × 1.
     let [x, y, w, h] = bird;
     let (x0, w) = (x * aspect, w * aspect);
     let long = w.max(h);
-    let room = long * ROOM;
-    let ch = ((w + 2.0 * room) / aspect).max(h + 2.0 * room).clamp(MIN_SHARE, 1.0);
-    let cw = ch * aspect;
+    let room = long * room_share;
+    let max_ch = (aspect / target).min(1.0);
+    let min_ch = MIN_SHARE.min(max_ch);
+    let ch = ((w + 2.0 * room) / target).max(h + 2.0 * room).clamp(min_ch, max_ch);
+    let cw = ch * target;
     let (mut cx, mut cy) = (x0 + w / 2.0, y + h / 2.0);
     if let Some(head) = head {
         let hx = head.at.0 * aspect;
@@ -269,11 +294,22 @@ pub fn head_frame(bird: Rect, head: Option<Head>, aspect: f64) -> Rect {
             }
         }
     }
-    // Keep the bird and its room inside, then the crop inside the photo.
+    // Keep the bird and its room inside when it fits; if the bird exceeds the target aspect box
+    // on an axis, fall back to keeping the whole bird or centering on the head/body rather than
+    // pinning to one edge.
     let place = |centre: f64, size: f64, lo: f64, len: f64, limit: f64| {
-        (centre - size / 2.0).min(lo - room).max(lo + len + room - size).min(limit - size).max(0.0)
+        let max_left = (limit - size).max(0.0);
+        let ideal = centre - size / 2.0;
+        let placed = if len + 2.0 * room <= size {
+            ideal.min(lo - room).max(lo + len + room - size)
+        } else if len <= size {
+            ideal.min(lo).max(lo + len - size)
+        } else {
+            ideal
+        };
+        placed.min(max_left).max(0.0)
     };
-    [place(cx, cw, x0, w, aspect) / aspect, place(cy, ch, y, h, 1.0), ch, ch]
+    [place(cx, cw, x0, w, aspect) / aspect, place(cy, ch, y, h, 1.0), cw / aspect, ch]
 }
 
 #[cfg(test)]
@@ -335,6 +371,37 @@ mod tests {
         assert!((share(left) - 2.0 / 3.0).abs() < 0.02, "{}", share(left));
         assert!((share(front) - 0.5).abs() < 0.02, "{}", share(front));
         assert_eq!(front, head_frame(bird, Some(Head { at: (0.5, 0.42), beak: None }), 1.5));
+    }
+
+    #[test]
+    fn head_frame_with_respects_custom_aspect_and_room() {
+        let bird = [0.40, 0.35, 0.16, 0.22];
+        let head = Some(Head { at: (0.48, 0.38), beak: Some((0.52, 0.38)) });
+        for img_aspect in [1.5, 0.667, 1.0, 16.0 / 9.0] {
+            for target in [1.0, 4.0 / 5.0, 3.0 / 4.0, 9.0 / 16.0, 16.0 / 9.0, 1.5] {
+                let c = head_frame_with(bird, head, img_aspect, Some(target), DEFAULT_HEAD_ROOM);
+                assert!(contains([0.0, 0.0, 1.0, 1.0], c), "outside: img={img_aspect} target={target} {c:?}");
+                let actual_aspect = (c[2] * img_aspect) / c[3];
+                assert!(
+                    (actual_aspect - target).abs() < 1e-6,
+                    "img={img_aspect} target={target} actual={actual_aspect} crop={c:?}"
+                );
+            }
+        }
+
+        // Tighter room yields a smaller crop box than standard, which is smaller than loose.
+        let tight = head_frame_with(bird, head, 1.5, Some(1.0), 0.20);
+        let std = head_frame_with(bird, head, 1.5, Some(1.0), 0.35);
+        let loose = head_frame_with(bird, head, 1.5, Some(1.0), 0.55);
+        assert!(tight[3] < std[3] && std[3] < loose[3], "{tight:?} {std:?} {loose:?}");
+
+        // Wide bird cropped to narrow portrait (9:16): stays centered near head rather than pinning to right edge.
+        let wide_bird = [0.05, 0.10, 0.90, 0.70];
+        let centered_head = Some(Head { at: (0.50, 0.30), beak: None });
+        let portrait = head_frame_with(wide_bird, centered_head, 1.5, Some(9.0 / 16.0), DEFAULT_HEAD_ROOM);
+        assert!(contains([0.0, 0.0, 1.0, 1.0], portrait));
+        let crop_center_x = portrait[0] + portrait[2] / 2.0;
+        assert!((crop_center_x - 0.50).abs() < 0.05, "expected centered near 0.50, got {crop_center_x}");
     }
 
     /// The same spot of the scene, whichever frame the engine saw and however the user turned it.

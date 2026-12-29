@@ -821,13 +821,16 @@ pub async fn list_system_fonts() -> Vec<String> {
     .unwrap_or_default()
 }
 
-/// 每张照片的保头裁剪（与网格显示的相同），顺序同 `indices`；没有鸟框的为 `null`。
-/// The grid's bird crop for each photo, in the order of `indices`; `None` where there is none.
+/// 每张照片的保头裁剪（默认与网格显示相同，可选自定义目标裁切比例 `aspect` 与留白比例 `room`），
+/// 顺序同 `indices`；没有鸟框的为 `null`。
+/// The head-keeping bird crop for each photo, optionally overriding target aspect ratio and padding.
 #[cfg(feature = "culling")]
 #[tauri::command]
 pub async fn quick_export_bird_crops(
     generation: u64,
     indices: Vec<u32>,
+    aspect: Option<f64>,
+    room: Option<f64>,
     thumbs: State<'_, Arc<Thumbs>>,
     store: State<'_, Arc<Store>>,
 ) -> Result<Vec<Option<CropSpec>>, String> {
@@ -837,7 +840,7 @@ pub async fn quick_export_bird_crops(
         Ok(snap
             .iter()
             .map(|(idx, path, _)| {
-                let [x, y, w, h] = thumbs.bird_crop(generation, *idx as u32, path)?;
+                let [x, y, w, h] = thumbs.bird_crop_with(generation, *idx as u32, path, aspect, room)?;
                 Some(CropSpec { x, y, w, h, angle_deg: 0.0 })
             })
             .collect())

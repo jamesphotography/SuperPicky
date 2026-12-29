@@ -1844,9 +1844,19 @@ export interface QuickExportReport {
 export const quickExportStart = (req: QuickExportRequest) =>
   invoke<QuickExportReport>("quick_export_start", { req });
 
-/** The grid's bird crop for each photo, in the order of `indices` (null: no bird position). */
-export const quickExportBirdCrops = (generation: number, indices: number[]) =>
-  invoke<(CropSpecPayload | null)[]>("quick_export_bird_crops", { generation, indices });
+/** The head-keeping bird crop for each photo, optionally overriding target pixel aspect ratio and margin share. */
+export const quickExportBirdCrops = (
+  generation: number,
+  indices: number[],
+  aspect?: number | null,
+  room?: number | null,
+) =>
+  invoke<(CropSpecPayload | null)[]>("quick_export_bird_crops", {
+    generation,
+    indices,
+    aspect: aspect ?? null,
+    room: room ?? null,
+  });
 
 /** The bird's own box, `[x, y, w, h]` of the photo as shown, no room added (null: no bird position). */
 export const birdBox = (generation: number, idx: number) =>

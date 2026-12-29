@@ -857,7 +857,14 @@
   },
   "quickExport": {
     "birdCrop": "Crop to bird",
-    "birdCropHint": "Export every photo with the grid's bird crop. Photos you cropped by hand keep your crop; photos without a bird position are exported whole."
+    "birdCropHint": "Export every photo with the head-keeping bird crop; switch aspect ratio and margin for the whole batch. Hand-cropped photos keep your crop; photos without a bird position are exported whole.",
+    "birdCropRatioLabel": "Batch crop ratio",
+    "birdCropFramingLabel": "Margin around bird",
+    "birdCropFraming": {
+      "tight": "Tight",
+      "standard": "Standard margin",
+      "loose": "Loose"
+    }
   },
   "help": {
     "scBirdId": "Identify bird",

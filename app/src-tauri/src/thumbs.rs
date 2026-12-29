@@ -197,13 +197,26 @@ impl Thumbs {
         if b.0 == generation { b.1.get(idx as usize).cloned().flatten() } else { None }
     }
 
-    /// The crop the grid shows for this photo, `[x, y, w, h]` of the shown frame.
+    /// The head-keeping bird crop for this photo, `[x, y, w, h]` of the shown frame.
+    /// When `crop_aspect` and `room` are `None`, matches the grid thumbnail's crop exactly.
     /// `None`: no bird position, or it does not fit this file.
     #[cfg(feature = "culling")]
-    pub fn bird_crop(&self, generation: u64, idx: u32, path: &Path) -> Option<[f64; 4]> {
+    pub fn bird_crop_with(
+        &self,
+        generation: u64,
+        idx: u32,
+        path: &Path,
+        crop_aspect: Option<f64>,
+        room: Option<f64>,
+    ) -> Option<[f64; 4]> {
         let (bird, head) = locate_bird(&self.bird(generation, idx)?)?;
         let view = crate::stats::thumbs::read_view(path, self.orientation(generation, idx))?;
-        bird_rect(&bird, head, &view)
+        bird_rect_with(&bird, head, &view, crop_aspect, room)
+    }
+
+    #[cfg(all(test, feature = "culling"))]
+    pub fn bird_crop(&self, generation: u64, idx: u32, path: &Path) -> Option<[f64; 4]> {
+        self.bird_crop_with(generation, idx, path, None, None)
     }
 
     /// 鸟本身的框（归一化，按显示方向），四周不留空，用来测光；其余同 `bird_crop`。
@@ -784,6 +797,23 @@ fn bird_rect(
     let rect = shown_bird(bird, v)?;
     let head = head.map(|h| h.to_shown(bird.frame, v.stored, v.file, v.shown));
     Some(crate::stats::bbox::head_frame(rect, head, v.aspect))
+}
+
+#[cfg(feature = "culling")]
+fn bird_rect_with(
+    bird: &crate::stats::bbox::BirdBox,
+    head: Option<crate::stats::bbox::Head>,
+    v: &crate::stats::thumbs::View,
+    crop_aspect: Option<f64>,
+    room: Option<f64>,
+) -> Option<[f64; 4]> {
+    if crop_aspect.is_none() && room.is_none() {
+        return bird_rect(bird, head, v);
+    }
+    let rect = shown_bird(bird, v)?;
+    let head = head.map(|h| h.to_shown(bird.frame, v.stored, v.file, v.shown));
+    let room = room.unwrap_or(crate::stats::bbox::DEFAULT_HEAD_ROOM);
+    Some(crate::stats::bbox::head_frame_with(rect, head, v.aspect, crop_aspect, room))
 }
 
 /// The photo cropped around its bird, head kept (`bbox::head_frame`). `None`: no usable box.

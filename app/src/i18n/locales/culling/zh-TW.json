@@ -841,7 +841,14 @@
   },
   "quickExport": {
     "birdCrop": "按鳥裁切",
-    "birdCropHint": "每張都按格狀檢視裡的保頭裁切匯出。手動裁切過的照片使用你自己的裁切；沒有鳥框的照片匯出整張。"
+    "birdCropHint": "每張都按保頭構圖裁切匯出，可批次切換比例與留白鬆緊。手動裁切過的照片保留你自己的裁切；沒有鳥框的照片匯出整張。",
+    "birdCropRatioLabel": "批次裁切比例",
+    "birdCropFramingLabel": "四周留白",
+    "birdCropFraming": {
+      "tight": "緊湊",
+      "standard": "標準留白",
+      "loose": "寬鬆"
+    }
   },
   "help": {
     "scBirdId": "識鳥",

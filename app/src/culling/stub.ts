@@ -9,7 +9,17 @@ const Nothing = () => createElement(Fragment);
 const noop = () => {};
 const NO_BURSTS: Culling["groupBursts"] = () => [];
 /** 每次渲染都返回同一个对象，依赖它的 effect 才不会反复执行 / Stable objects, so effects depending on them do not re-run. */
-const NO_CROPS = { available: false, on: false, toggle: noop, crops: null, load: async () => null };
+const NO_CROPS = {
+  available: false,
+  on: false,
+  toggle: noop,
+  ratioId: "original" as const,
+  setRatioId: noop,
+  framingId: "standard" as const,
+  setFramingId: noop,
+  crops: null,
+  load: async () => null,
+};
 const NO_METADATA = { syncOptions: null, section: null };
 const NO_FRAMES = () => null;
 const NO_AUTO_CULL = { option: null, note: null, onStart: noop, onImported: noop };
