@@ -188,3 +188,60 @@ def test_render_composites_rgba_overlays_with_chinese_path(clip, tmp_path):
         gif.seek(0)
         px = np.array(gif.convert("RGB"))[5, 5]
         assert px[0] > 220 and px[1] < 40 and px[2] < 40, f"expected red overlay at (5,5), got {px}"
+
+
+def test_render_mp4_even_dimensions_loop_and_chinese_path(clip, tmp_path):
+    """MP4 导出强制偶数宽高、至少循环 3 秒、支持中文路径与叠加层，且不留半成品。"""
+    fake, paths = clip
+    anim = animator(fake)
+    out = tmp_path / "导出视频"
+    # 4:5 与奇数长边 251，宽高都必须取偶数 / odd long_edge must still produce even width and height
+    mp4_path = anim.render(paths, str(out), aspect="4:5", long_edge=251, fps=8, fmt="mp4")
+    assert mp4_path.endswith(".mp4") and os.path.isfile(mp4_path)
+    assert not [p for p in os.listdir(out) if ".part" in p]
+    cap = cv2.VideoCapture(mp4_path)
+    try:
+        w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        frames = 0
+        while cap.read()[0]:
+            frames += 1
+    finally:
+        cap.release()
+    assert w % 2 == 0 and h % 2 == 0 and w > 0 and h > 0
+    # 4 帧 @ 8fps = 0.5s，至少循环到 3 秒 => >= 24 帧 / looped to at least 3 seconds
+    assert frames >= 24
+
+
+def test_render_mp4_cancel_leaves_no_part_file(clip, tmp_path):
+    """MP4 取消时不留 .part.mp4 半成品 / cancelling MP4 leaves no partial file."""
+    fake, paths = clip
+    anim = animator(fake)
+    out = tmp_path / "取消测试"
+    calls = 0
+
+    def cancel_midway() -> bool:
+        nonlocal calls
+        calls += 1
+        return calls >= 6
+
+    with pytest.raises(Cancelled):
+        anim.render(paths, str(out), aspect="1:1", long_edge=200, fps=8, fmt="mp4", cancelled=cancel_midway)
+    if out.exists():
+        assert not [p for p in os.listdir(out) if ".part" in p or p.endswith(".mp4")]
+
+
+def test_render_mp4_ffmpeg_pipe_and_chinese_path(clip, tmp_path, monkeypatch):
+    """验证 FFmpeg stdin 管道编码路径（Windows 使用此路径）在中文目录下输出有效 MP4。"""
+    import shutil
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed on host")
+    monkeypatch.setenv("SUPERPICKY_FORCE_FFMPEG", "1")
+    fake, paths = clip
+    anim = animator(fake)
+    out = tmp_path / "管道导出"
+    mp4_path = anim.render(paths, str(out), aspect="16:9", long_edge=251, fps=8, fmt="mp4")
+    assert mp4_path.endswith(".mp4") and os.path.isfile(mp4_path)
+    assert b"ftyp" in open(mp4_path, "rb").read(16)
+    assert not [p for p in os.listdir(out) if ".part" in p]

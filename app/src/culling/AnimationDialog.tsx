@@ -49,6 +49,24 @@ import {
 const ASPECTS = ["1:1", "4:5", "16:9"] as const;
 const SIZES = [1080, 720];
 const RATES = [6, 8, 12];
+const FORMAT_KEY = "sp_animation_format";
+type AnimFormat = "gif" | "mp4";
+
+function loadSavedFormat(): AnimFormat {
+  try {
+    return window.localStorage.getItem(FORMAT_KEY) === "mp4" ? "mp4" : "gif";
+  } catch {
+    return "gif";
+  }
+}
+
+function saveFormat(fmt: AnimFormat): void {
+  try {
+    window.localStorage.setItem(FORMAT_KEY, fmt);
+  } catch {
+    // ignore storage errors
+  }
+}
 /** 与引擎一致的上限 / same limit as the engine. */
 const MAX_FRAMES = 100;
 /** 1 = 整只鸟刚好装下；与引擎默认一致 / 1 just fits the bird; same default as the engine. */
@@ -249,6 +267,8 @@ export function AnimationDialog({ generation, indices, entries, spRecords, onClo
   const [framingDraft, setFramingDraft] = useState(FRAMING);
   const [longEdge, setLongEdge] = useState(SIZES[0]);
   const [fps, setFps] = useState(8);
+  const [mp4Available, setMp4Available] = useState(false);
+  const [format, setFormat] = useState<AnimFormat>(loadSavedFormat);
   const [watermarkOn, setWatermarkOn] = useState(initialPrefs.watermarkEnabled);
   const [focusBoxOn, setFocusBoxOn] = useState(initialPrefs.focusBox);
   const [firstInfo, setFirstInfo] = useState<FileInfo | null>(null);
@@ -266,6 +286,12 @@ export function AnimationDialog({ generation, indices, entries, spRecords, onClo
   const lastRects = useRef<Record<number, Rect>>({});
 
   const tooMany = indices.length > MAX_FRAMES;
+
+  useEffect(() => {
+    void invoke<boolean>("animation_mp4_available").then(setMp4Available, () => setMp4Available(false));
+  }, []);
+
+  const effectiveFormat: AnimFormat = mp4Available ? format : "gif";
 
   useEffect(() => {
     const unlisten = listen<{ done: number; total: number }>("animation-progress", (e) => setProgress(e.payload));
@@ -399,11 +425,14 @@ export function AnimationDialog({ generation, indices, entries, spRecords, onClo
 
   const firstUsableRect = playing.length > 0 && result ? result.frames[playing[0]]?.rect ?? null : null;
   const outSize = useMemo(
-    () => (firstUsableRect && result ? animationOutputSize(firstUsableRect, result.width, result.height, longEdge) : null),
-    [firstUsableRect, result, longEdge],
+    () =>
+      firstUsableRect && result
+        ? animationOutputSize(firstUsableRect, result.width, result.height, longEdge, effectiveFormat === "mp4")
+        : null,
+    [firstUsableRect, result, longEdge, effectiveFormat],
   );
 
-  const exportGif = () => {
+  const exportAnimation = () => {
     if (!request || !result) return;
     const rects: Record<number, Rect> = {};
     result.frames.forEach((f, i) => {
@@ -417,6 +446,7 @@ export function AnimationDialog({ generation, indices, entries, spRecords, onClo
       options: {
         longEdge,
         fps,
+        format: effectiveFormat,
         watermark: watermarkStamp,
         focusBox: focusBoxOn,
         rects,
@@ -567,7 +597,26 @@ export function AnimationDialog({ generation, indices, entries, spRecords, onClo
         )}
 
         <div className="flex flex-wrap items-center gap-4 text-sm">
-          <span>GIF</span>
+          {mp4Available ? (
+            <label className="flex items-center gap-1">
+              {t("animation.format")}
+              <select
+                className={select}
+                value={effectiveFormat}
+                disabled={busy !== null}
+                onChange={(e) => {
+                  const next = e.target.value === "mp4" ? "mp4" : "gif";
+                  setFormat(next);
+                  saveFormat(next);
+                }}
+              >
+                <option value="gif">GIF</option>
+                <option value="mp4">MP4</option>
+              </select>
+            </label>
+          ) : (
+            <span>GIF</span>
+          )}
           <label className="flex items-center gap-1">
             {t("animation.aspect")}
             <select className={select} value={aspect} disabled={busy !== null} onChange={(e) => setAspect(e.target.value as typeof aspect)}>
@@ -624,7 +673,7 @@ export function AnimationDialog({ generation, indices, entries, spRecords, onClo
         {message && <p role="alert" className="text-sm text-danger">{message}</p>}
         {busy && !tooMany && (
           <p role="status" className="text-sm text-text-secondary">
-            {t(busy === "render" ? "animation.rendering" : "animation.analyzing")}
+            {t(busy === "render" ? (effectiveFormat === "mp4" ? "animation.renderingMp4" : "animation.rendering") : "animation.analyzing")}
             {progress && ` ${progress.done}/${progress.total}`}
           </p>
         )}
@@ -641,8 +690,8 @@ export function AnimationDialog({ generation, indices, entries, spRecords, onClo
         ) : (
           <Button variant="ghost" onClick={onClose}>{t("common.close")}</Button>
         )}
-        <Button variant="primary" onClick={exportGif} disabled={busy !== null || (result?.usable ?? 0) < 2}>
-          {t("animation.export")}
+        <Button variant="primary" onClick={exportAnimation} disabled={busy !== null || (result?.usable ?? 0) < 2}>
+          {t(effectiveFormat === "mp4" ? "animation.exportMp4" : "animation.export")}
         </Button>
       </div>
     </DialogShell>

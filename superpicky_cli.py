@@ -163,7 +163,7 @@ def cmd_version(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
                              "forget-missing", "lang", "config", "regions", "plan",
                              "log-events", "doctor", "regions-system-country",
                              "report", "export-ebird", "identify-json",
-                             "species-search", "serve", "incremental", "rename-photos", "animate",
+                             "species-search", "serve", "incremental", "rename-photos", "animate", "animate-mp4",
                              "recognize", "log", "telemetry", "mark-no-bird",
                              # set-rating 接受 --pick / set-rating takes --pick
                              "set-rating-pick",

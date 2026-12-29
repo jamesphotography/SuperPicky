@@ -78,13 +78,19 @@ export function animationOutputSize(
   photoW: number,
   photoH: number,
   longEdge: number,
+  even = false,
 ): { width: number; height: number } {
   const clamped = Math.min(2160, Math.max(64, Math.round(longEdge)));
   const w = rect[2] * photoW;
   const h = rect[3] * photoH;
   const scale = clamped / Math.max(w, h, 1);
-  return {
-    width: Math.max(1, Math.round(w * scale)),
-    height: Math.max(1, Math.round(h * scale)),
-  };
+  const rawW = Math.max(1, Math.round(w * scale));
+  const rawH = Math.max(1, Math.round(h * scale));
+  if (even) {
+    return {
+      width: Math.max(2, Math.floor(rawW / 2) * 2),
+      height: Math.max(2, Math.floor(rawH / 2) * 2),
+    };
+  }
+  return { width: rawW, height: rawH };
 }

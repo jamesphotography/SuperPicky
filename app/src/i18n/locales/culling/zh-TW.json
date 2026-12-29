@@ -1012,10 +1012,14 @@
       "size_mismatch": "照片的尺寸或方向不一致。",
       "busy": "引擎正在忙其他工作。",
       "unsupported": "目前的引擎版本不支援動圖。",
-      "bad_request": "讀不到所選照片。"
+      "bad_request": "讀不到所選照片。",
+      "mp4_failed": "MP4 產生失敗。"
     },
     "selectAtLeastTwo": "請先選取至少 2 張照片再匯出動圖。",
     "watermark": "浮水印",
-    "focusBox": "對焦框"
+    "focusBox": "對焦框",
+    "format": "格式",
+    "exportMp4": "匯出 MP4",
+    "renderingMp4": "正在產生 MP4…"
   }
 }

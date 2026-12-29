@@ -2673,6 +2673,8 @@ pub fn run() {
             #[cfg(feature = "culling")]
             animation::animation_available,
             #[cfg(feature = "culling")]
+            animation::animation_mp4_available,
+            #[cfg(feature = "culling")]
             animation::animation_analyze,
             #[cfg(feature = "culling")]
             animation::animation_render,

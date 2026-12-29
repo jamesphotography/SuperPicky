@@ -1031,10 +1031,14 @@
       "size_mismatch": "The photos differ in size or orientation.",
       "busy": "The engine is busy with another job.",
       "unsupported": "This engine version cannot make animations.",
-      "bad_request": "The selection could not be read."
+      "bad_request": "The selection could not be read.",
+      "mp4_failed": "Could not write MP4 video."
     },
     "selectAtLeastTwo": "Select at least two photos to export an animation.",
     "watermark": "Watermark",
-    "focusBox": "Focus box"
+    "focusBox": "Focus box",
+    "format": "Format",
+    "exportMp4": "Export MP4",
+    "renderingMp4": "Writing MP4…"
   }
 }

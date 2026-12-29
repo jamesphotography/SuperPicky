@@ -86,13 +86,25 @@ all_datas.extend(copy_metadata('pillow_heif'))
 all_datas.extend(copy_metadata('pi_heif'))
 # 各 Python 依赖的许可证文件 / licence files of the Python dependencies
 sys.path.insert(0, os.path.join(base_path, 'app', 'scripts'))
-from engine_licenses import license_datas
+from engine_licenses import extra_binary_license_datas, license_datas
 all_datas.extend(license_datas(os.path.join(base_path, 'requirements_engine_lock.txt')))
+
+# Windows 引擎随包 FFmpeg（仅 ffmpeg.exe + GPLv3 LICENSE，用于 MP4 导出）；Mac 用系统编码器，不带 FFmpeg。
+# Windows engine bundles ffmpeg.exe + GPLv3 LICENSE for MP4 export; macOS uses system avc1 (no FFmpeg).
+all_binaries = []
+if sys.platform == 'win32':
+    _ffmpeg_dir = _env_or_none('SUPERPICKY_FFMPEG_DIR')
+    if _ffmpeg_dir:
+        _ffmpeg_exe = os.path.join(_ffmpeg_dir, 'ffmpeg.exe')
+        if not os.path.isfile(_ffmpeg_exe):
+            raise SystemExit(f'缺少 Windows FFmpeg / missing ffmpeg.exe: {_ffmpeg_exe}')
+        all_binaries.append((_ffmpeg_exe, 'ffmpeg'))
+        all_datas.extend(extra_binary_license_datas(_ffmpeg_dir, 'ffmpeg'))
 
 a = Analysis(
     ['engine_main.py'],
     pathex=[base_path],
-    binaries=[],
+    binaries=all_binaries,
     datas=all_datas,
     hiddenimports=[
         # 推理后端 / inference backend

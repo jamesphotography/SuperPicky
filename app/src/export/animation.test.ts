@@ -50,5 +50,6 @@ describe("animation view maths", () => {
 
   it("computes animation output dimensions matching the engine", () => {
     expect(animationOutputSize([0, 0, 0.4, 0.5], 1000, 1000, 1080)).toEqual({ width: 864, height: 1080 });
+    expect(animationOutputSize([0, 0, 0.4, 0.5], 1000, 1000, 251, true)).toEqual({ width: 200, height: 250 });
   });
 });

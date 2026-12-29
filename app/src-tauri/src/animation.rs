@@ -44,6 +44,9 @@ pub struct AnimationRequest {
 pub struct RenderOptions {
     pub long_edge: u32,
     pub fps: u32,
+    /// 输出格式 `"gif"` 或 `"mp4"`（省略时默认 `"gif"`）/ Output format `"gif"` or `"mp4"`.
+    #[serde(default)]
+    pub format: Option<String>,
     /// 可选预渲染水印（第一帧元数据渲染，全段共用）/ Optional pre-rendered watermark shared across all frames.
     #[serde(default)]
     pub watermark: Option<WatermarkStamp>,
@@ -118,6 +121,14 @@ pub(crate) async fn animation_available() -> bool {
         .unwrap_or(false)
 }
 
+/// 引擎是否支持 MP4 动图 / whether the engine offers MP4 animations.
+#[tauri::command]
+pub(crate) async fn animation_mp4_available() -> bool {
+    tauri::async_runtime::spawn_blocking(|| engine_supports(&resolve_config(None), "animate-mp4"))
+        .await
+        .unwrap_or(false)
+}
+
 #[tauri::command]
 pub(crate) async fn animation_analyze(
     req: AnimationRequest,
@@ -148,13 +159,19 @@ fn write_rgba_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<(
     writer.write_image_data(rgba).map_err(|e| format!("overlay png data: {e}"))
 }
 
-/// 按引擎同一套公式计算输出像素尺寸 / Compute output pixel size with the same formula as the engine.
-fn output_dimensions(photo_size: [u32; 2], rect: [f64; 4], long_edge: u32) -> (u32, u32) {
+/// 按引擎同一套公式计算输出像素尺寸（MP4 强制偶数宽高）/ Compute output pixel size matching the engine (even for MP4).
+fn output_dimensions(photo_size: [u32; 2], rect: [f64; 4], long_edge: u32, even: bool) -> (u32, u32) {
     let long = f64::from(long_edge.clamp(64, 2160));
     let w = rect[2] * f64::from(photo_size[0]);
     let h = rect[3] * f64::from(photo_size[1]);
     let scale = long / w.max(h).max(1.0);
-    ((w * scale).round().max(1.0) as u32, (h * scale).round().max(1.0) as u32)
+    let raw_w = (w * scale).round().max(1.0) as u32;
+    let raw_h = (h * scale).round().max(1.0) as u32;
+    if even {
+        ((raw_w / 2 * 2).max(2), (raw_h / 2 * 2).max(2))
+    } else {
+        (raw_w, raw_h)
+    }
 }
 
 /// 生成每帧透明 RGBA PNG 叠加层（对焦框在下、水印在上），返回 `{照片路径: 叠加层路径}` 及临时目录守卫。
@@ -179,7 +196,8 @@ fn build_overlays(
     let Some(first_rect) = first_rect else {
         return Ok((None, Map::new()));
     };
-    let (out_w, out_h) = output_dimensions(photo_size, first_rect, options.long_edge);
+    let even = options.format.as_deref().is_some_and(|f| f.eq_ignore_ascii_case("mp4"));
+    let (out_w, out_h) = output_dimensions(photo_size, first_rect, options.long_edge, even);
     let stamp = match options.watermark.as_ref() {
         Some(w) => Some(DecodedStamp::from_req(w)?),
         None => None,
@@ -255,6 +273,9 @@ pub(crate) async fn animation_render(
     request["out_dir"] = json!(out_dir.to_string_lossy());
     request["long_edge"] = json!(options.long_edge);
     request["fps"] = json!(options.fps);
+    if let Some(fmt) = options.format.as_deref() {
+        request["format"] = json!(fmt);
+    }
 
     let (thumbs, focus, paths_for_ov) = (Arc::clone(&thumbs), Arc::clone(&focus), paths.clone());
     let req_for_ov = req.clone();
@@ -298,8 +319,9 @@ mod tests {
 
     #[test]
     fn output_dimensions_matches_engine_rounding() {
-        assert_eq!(output_dimensions([1000, 1000], [0.0, 0.0, 0.4, 0.5], 1080), (864, 1080));
-        assert_eq!(output_dimensions([6000, 4000], [0.1, 0.1, 0.5, 0.5], 720), (720, 480));
+        assert_eq!(output_dimensions([1000, 1000], [0.0, 0.0, 0.4, 0.5], 1080, false), (864, 1080));
+        assert_eq!(output_dimensions([6000, 4000], [0.1, 0.1, 0.5, 0.5], 720, false), (720, 480));
+        assert_eq!(output_dimensions([1000, 1000], [0.0, 0.0, 0.4, 0.5], 251, true), (200, 250));
     }
 
     #[test]

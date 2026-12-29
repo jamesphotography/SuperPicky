@@ -6,8 +6,14 @@ Source photos are only read.
 
 from __future__ import annotations
 
+import math
 import os
+import shutil
+import subprocess
+import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import cv2
@@ -23,6 +29,9 @@ FRAMING = 1.15
 TIGHT = 0.6
 MIN_SHRINK = 1 / 1.6
 ASPECTS = {"1:1": (1, 1), "4:5": (4, 5), "16:9": (16, 9)}
+FORMATS = ("gif", "mp4")
+# 社交平台常忽略极短 MP4 的循环标记，默认循环至至少 3 秒 / loop MP4 to at least 3 s for social platforms
+MIN_MP4_SECONDS = 3.0
 BIRD_CLASS = 14
 
 Point = Tuple[float, float]
@@ -102,6 +111,27 @@ class Animator:
         self._frames: Dict[str, Dict[str, Any]] = {}
         self._links: Dict[tuple, Tuple[np.ndarray, float]] = {}
         self._last: Optional[Tuple[str, np.ndarray]] = None
+        self._proc_lock = threading.Lock()
+        self._active_proc: Optional[subprocess.Popen] = None
+
+    def terminate_active_process(self) -> None:
+        """
+        确定性结束当前正在运行的外部编码进程（如 Windows FFmpeg），用于取消或引擎退出。
+        Deterministically terminate any active external encoder process (e.g. Windows FFmpeg) on cancel or exit.
+        """
+        with self._proc_lock:
+            proc = self._active_proc
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            proc.terminate()
+            proc.wait(timeout=2.0)
+        except Exception:
+            try:
+                proc.kill()
+                proc.wait(timeout=2.0)
+            except Exception:
+                pass
 
     def _read(self, path: str) -> np.ndarray:
         """
@@ -272,32 +302,61 @@ class Animator:
 
     def render(self, paths: Sequence[str], out_dir: str, edits: Optional[Mapping[str, Point]] = None,
                removed: Sequence[str] = (), aspect: str = "1:1", framing: float = FRAMING,
-               long_edge: int = 1080, fps: int = 8,
+               long_edge: int = 1080, fps: int = 8, fmt: str = "gif",
                overlays: Optional[Mapping[str, str]] = None,
                on_progress: Optional[Callable[[int, int], None]] = None,
                cancelled: Callable[[], bool] = lambda: False) -> str:
         """
-        写出循环 GIF，返回路径；重名加序号，取消时不留半成品。
-        Write a looping GIF and return its path; never overwrites, leaves nothing when cancelled.
+        写出循环 GIF 或 MP4，返回路径；重名加序号，取消时不留半成品。
+        Write a looping GIF or MP4 and return its path; never overwrites, leaves nothing when cancelled.
 
         参数 / Parameters:
-            overlays: 可选每帧透明 RGBA PNG 叠加层 {照片路径: 叠加层文件路径}，在量化前合成。
+            fmt: 输出格式 "gif" | "mp4" / Output format "gif" or "mp4".
+            overlays: 可选每帧透明 RGBA PNG 叠加层 {照片路径: 叠加层文件路径}，在量化/编码前合成。
                 Optional per-frame transparent RGBA PNG overlays {photo_path: png_path},
-                composited before quantization.
+                composited before quantization/encoding.
 
         异常 / Raises:
-            AnimationError: too_few 及 analyze 的各项
+            AnimationError: too_few、bad_request、mp4_failed 及 analyze 的各项
             Cancelled: 用户取消
         """
+        fmt = (fmt or "gif").lower()
+        if fmt not in FORMATS:
+            raise AnimationError("bad_request")
         result = self.analyze(paths, edits, removed, aspect, framing, cancelled=cancelled)
         used = [f for f in result["frames"] if f["rect"]]
         if len(used) < 2:
             raise AnimationError("too_few")
         long_edge = int(np.clip(long_edge, 64, 2160))
+        fps = int(np.clip(fps, 1, 30))
         width, height = result["width"], result["height"]
         w, h = used[0]["rect"][2] * width, used[0]["rect"][3] * height
         scale = long_edge / max(w, h)
-        out_w, out_h = max(1, round(w * scale)), max(1, round(h * scale))
+        if fmt == "mp4":
+            # H.264 yuv420p 要求宽高为偶数 / H.264 yuv420p requires even width and height
+            out_w = max(2, round(w * scale) // 2 * 2)
+            out_h = max(2, round(h * scale) // 2 * 2)
+        else:
+            out_w, out_h = max(1, round(w * scale)), max(1, round(h * scale))
+
+        os.makedirs(out_dir, exist_ok=True)
+        stem = "-".join(os.path.splitext(os.path.basename(used[i]["path"]))[0] for i in (0, -1))
+        ext = ".mp4" if fmt == "mp4" else ".gif"
+        target = os.path.join(out_dir, f"{stem}{ext}")
+        serial = 2
+        while os.path.exists(target):
+            target = os.path.join(out_dir, f"{stem}_{serial}{ext}")
+            serial += 1
+
+        if fmt == "mp4":
+            return self._render_mp4(used, target, (out_w, out_h), fps, overlays, on_progress, cancelled)
+        return self._render_gif(used, target, (out_w, out_h), fps, overlays, on_progress, cancelled)
+
+    def _render_gif(self, used: Sequence[Dict[str, Any]], target: str, size: Tuple[int, int],
+                    fps: int, overlays: Optional[Mapping[str, str]],
+                    on_progress: Optional[Callable[[int, int], None]],
+                    cancelled: Callable[[], bool]) -> str:
+        """写出循环 GIF（保留原并发调色板量化逻辑）/ Write a looping GIF with threaded palette quantization."""
         # 调色板量化占编码耗时的大头，且释放 GIL，边读下一张边在其他线程做
         # Palette quantization dominates encoding and releases the GIL, so it runs beside the next read
         jobs = []
@@ -306,7 +365,7 @@ class Animator:
             for n, frame in enumerate(used):
                 if cancelled():
                     raise Cancelled()
-                cut = _crop(self._load(frame["path"]), frame["rect"], (out_w, out_h))
+                cut = _crop(self._load(frame["path"]), frame["rect"], size)
                 ov_path = overlays.get(frame["path"]) if overlays else None
                 if ov_path:
                     cut = _composite_overlay(cut, ov_path, overlay_cache)
@@ -314,17 +373,10 @@ class Animator:
                 if on_progress:
                     on_progress(n + 1, len(used))
             images = [job.result() for job in jobs]
-        os.makedirs(out_dir, exist_ok=True)
-        stem = "-".join(os.path.splitext(os.path.basename(used[i]["path"]))[0] for i in (0, -1))
-        target = os.path.join(out_dir, f"{stem}.gif")
-        serial = 2
-        while os.path.exists(target):
-            target = os.path.join(out_dir, f"{stem}_{serial}.gif")
-            serial += 1
         part = target + ".part"
         try:
             images[0].save(part, format="GIF", save_all=True, append_images=images[1:],
-                           duration=round(1000 / int(np.clip(fps, 1, 30))), loop=0)
+                           duration=round(1000 / fps), loop=0)
             if cancelled():
                 raise Cancelled()
             os.replace(part, target)
@@ -332,6 +384,161 @@ class Animator:
             if os.path.exists(part):
                 os.remove(part)
         return target
+
+    def _render_mp4(self, used: Sequence[Dict[str, Any]], target: str, size: Tuple[int, int],
+                    fps: int, overlays: Optional[Mapping[str, str]],
+                    on_progress: Optional[Callable[[int, int], None]],
+                    cancelled: Callable[[], bool]) -> str:
+        """
+        写出 H.264 MP4：macOS 用系统编码器（OpenCV avc1），Windows 用随包 FFmpeg stdin 管道。
+        默认循环至至少 3 秒；先写 `.part.mp4` 再原子替换，取消或出错时结束进程并删除半成品。
+
+        Write an H.264 MP4: system encoder (OpenCV avc1) on macOS, bundled FFmpeg pipe on Windows.
+        Loops to at least 3 s; writes to `.part.mp4` first and removes it on cancel or error.
+        """
+        overlay_cache: Dict[str, np.ndarray] = {}
+        frames: List[np.ndarray] = []
+        for n, frame in enumerate(used):
+            if cancelled():
+                raise Cancelled()
+            cut = _crop(self._load(frame["path"]), frame["rect"], size)
+            ov_path = overlays.get(frame["path"]) if overlays else None
+            if ov_path:
+                cut = _composite_overlay(cut, ov_path, overlay_cache)
+            frames.append(cut)
+            if on_progress:
+                on_progress(n + 1, len(used))
+
+        repeats = max(1, math.ceil(MIN_MP4_SECONDS * fps / len(frames)))
+        # OpenCV 按扩展名识别容器，临时文件必须以 .mp4 结尾 / OpenCV picks container by suffix
+        base, _ = os.path.splitext(target)
+        part = f"{base}.part.mp4"
+        try:
+            if sys.platform == "darwin" and not os.environ.get("SUPERPICKY_FORCE_FFMPEG"):
+                self._encode_mp4_opencv(frames, repeats, part, size, fps, cancelled)
+            else:
+                self._encode_mp4_ffmpeg(frames, repeats, part, size, fps, cancelled)
+            if cancelled():
+                raise Cancelled()
+            if not os.path.isfile(part) or os.path.getsize(part) == 0:
+                raise AnimationError("mp4_failed")
+            os.replace(part, target)
+        finally:
+            if os.path.exists(part):
+                try:
+                    os.remove(part)
+                except OSError:
+                    pass
+        return target
+
+    @staticmethod
+    def _encode_mp4_opencv(frames: Sequence[np.ndarray], repeats: int, part: str,
+                           size: Tuple[int, int], fps: int,
+                           cancelled: Callable[[], bool]) -> None:
+        """macOS 系统编码器：OpenCV VideoWriter + avc1 / macOS system encoder via OpenCV avc1."""
+        fourcc = cv2.VideoWriter_fourcc(*"avc1")
+        writer = cv2.VideoWriter(part, fourcc, float(fps), size)
+        if not writer.isOpened():
+            raise AnimationError("mp4_failed")
+        try:
+            for _ in range(repeats):
+                for rgb in frames:
+                    if cancelled():
+                        raise Cancelled()
+                    writer.write(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+        finally:
+            writer.release()
+
+    def _encode_mp4_ffmpeg(self, frames: Sequence[np.ndarray], repeats: int, part: str,
+                           size: Tuple[int, int], fps: int,
+                           cancelled: Callable[[], bool]) -> None:
+        """Windows 随包 FFmpeg 管道编码：yuv420p、H.264、+faststart / FFmpeg pipe encoder."""
+        ffmpeg = _find_ffmpeg()
+        if not ffmpeg:
+            raise AnimationError("mp4_failed")
+        out_w, out_h = size
+        cmd = [
+            ffmpeg, "-y",
+            "-f", "rawvideo", "-pix_fmt", "rgb24",
+            "-s", f"{out_w}x{out_h}", "-r", str(fps),
+            "-i", "pipe:0",
+            "-an",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart",
+            "-f", "mp4", part,
+        ]
+        flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            creationflags=flags,
+        )
+        with self._proc_lock:
+            self._active_proc = proc
+        stderr_chunks: List[bytes] = []
+
+        def _drain_err() -> None:
+            if proc.stderr is not None:
+                stderr_chunks.append(proc.stderr.read())
+
+        err_thread = threading.Thread(target=_drain_err, daemon=True)
+        err_thread.start()
+        try:
+            assert proc.stdin is not None
+            for _ in range(repeats):
+                for rgb in frames:
+                    if cancelled():
+                        raise Cancelled()
+                    proc.stdin.write(np.ascontiguousarray(rgb).tobytes())
+            proc.stdin.close()
+            proc.wait(timeout=120)
+            err_thread.join(timeout=5)
+            if cancelled():
+                raise Cancelled()
+            if proc.returncode != 0:
+                detail = b"".join(stderr_chunks).decode("utf-8", "replace")[-500:]
+                print(f"[Animation] FFmpeg failed ({proc.returncode}): {detail}")
+                raise AnimationError("mp4_failed")
+        except Exception:
+            self.terminate_active_process()
+            raise
+        finally:
+            try:
+                if proc.stdin and not proc.stdin.closed:
+                    proc.stdin.close()
+            except OSError:
+                pass
+            if proc.poll() is None:
+                self.terminate_active_process()
+            with self._proc_lock:
+                if self._active_proc is proc:
+                    self._active_proc = None
+
+
+def _find_ffmpeg() -> Optional[str]:
+    """
+    查找 FFmpeg 可执行文件：优先环境变量 SUPERPICKY_FFMPEG，再查随包目录，最后查 PATH。
+    Locate the FFmpeg binary: SUPERPICKY_FFMPEG env var, then bundled engine folder, then PATH.
+    """
+    override = os.environ.get("SUPERPICKY_FFMPEG", "").strip()
+    if override and os.path.isfile(override):
+        return override
+    exe_name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
+    candidates: List[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "ffmpeg" / exe_name)
+    exe_dir = Path(sys.executable).resolve().parent
+    candidates.extend([
+        exe_dir / "_internal" / "ffmpeg" / exe_name,
+        exe_dir / "ffmpeg" / exe_name,
+    ])
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
+    return shutil.which(exe_name)
 
 
 def _palette(image: Image.Image) -> Image.Image:

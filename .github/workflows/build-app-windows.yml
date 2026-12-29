@@ -60,12 +60,35 @@ jobs:
       - name: Download models
         run: python scripts/download_models.py
 
+      # Windows MP4 导出用随包 FFmpeg（仅取 ffmpeg.exe + GPLv3 LICENSE，固定版本 + SHA-256，不入库）。
+      # Bundled FFmpeg for Windows MP4 export (ffmpeg.exe + GPLv3 LICENSE only, pinned version + SHA-256).
+      - name: Download FFmpeg (Windows)
+        run: |
+          $url = 'https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-essentials_build.zip'
+          $want = '04861d3339c5ebe38b56c19a15cf2c0cc97f5de4fa8910e4d47e5e6404e4a2d4'
+          $zip = Join-Path $env:RUNNER_TEMP 'ffmpeg-7.1.1-essentials_build.zip'
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $want) { throw "FFmpeg SHA-256 mismatch: $got != $want" }
+          $stage = Join-Path $env:RUNNER_TEMP 'ffmpeg_stage'
+          Expand-Archive -Path $zip -DestinationPath $stage -Force
+          $dest = Join-Path $env:RUNNER_TEMP 'ffmpeg_win'
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          $exe = Get-ChildItem $stage -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          $lic = Get-ChildItem $stage -Recurse -Filter LICENSE | Select-Object -First 1
+          if (-not $exe -or -not $lic) { throw 'ffmpeg.exe or LICENSE missing in archive' }
+          Copy-Item $exe.FullName (Join-Path $dest 'ffmpeg.exe')
+          Copy-Item $lic.FullName (Join-Path $dest 'LICENSE')
+          Remove-Item $zip, $stage -Recurse -Force
+          "SUPERPICKY_FFMPEG_DIR=$dest" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: Build engine (PyInstaller)
         run: |
           pyinstaller SuperPicky_engine.spec --noconfirm `
             --distpath "$env:RUNNER_TEMP\engine\dist" --workpath "$env:RUNNER_TEMP\engine\build"
           $dml = Get-ChildItem "$env:RUNNER_TEMP\engine\dist\SuperPickyEngine" -Recurse -Filter DirectML.dll | Select-Object -First 1
           if (-not $dml) { throw 'DirectML.dll missing from the engine build' }
+          if (-not (Get-ChildItem "$env:RUNNER_TEMP\engine\dist\SuperPickyEngine" -Recurse -Filter ffmpeg.exe)) { throw 'ffmpeg.exe missing from full engine' }
           "DirectML: $($dml.FullName)"
           # 轻量更新包用的引擎：同一份代码，不带模型 / Same engine without models, for the update package.
           $env:SUPERPICKY_BUNDLE_MODELS = '0'
@@ -73,6 +96,7 @@ jobs:
             --distpath "$env:RUNNER_TEMP\engine-update\dist" --workpath "$env:RUNNER_TEMP\engine-update\build"
           if ($LASTEXITCODE -ne 0) { throw 'update engine build failed' }
           if (Get-ChildItem "$env:RUNNER_TEMP\engine-update\dist" -Recurse -Filter *.onnx) { throw 'update engine must not contain models' }
+          if (-not (Get-ChildItem "$env:RUNNER_TEMP\engine-update\dist\SuperPickyEngine" -Recurse -Filter ffmpeg.exe)) { throw 'ffmpeg.exe missing from update engine' }
 
       # 打包前先单独查引擎：锁文件、体检（逐个加载模型）、中文 UTF-8、处理一张鸟照。
       # Check the bare engine first: lock file, deep doctor, Chinese UTF-8, one bird photo.

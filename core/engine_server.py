@@ -463,11 +463,17 @@ class EngineServer:
             self._emit({"req_id": req_id, "type": "animate_done", **fields})
 
         cancel = threading.Event()
+
+        def _cancel_animate() -> None:
+            cancel.set()
+            if self._animator is not None:
+                self._animator.terminate_active_process()
+
         with self._active_lock:
             busy = self._active_req_id is not None
             if not busy:
                 self._active_req_id = req_id
-                self._active_cancel = cancel.set
+                self._active_cancel = _cancel_animate
                 self._cancel_pending = False
         if busy:
             _reply(ok=False, error="busy")
@@ -503,8 +509,9 @@ class EngineServer:
                     if raw_overlays is not None and not isinstance(raw_overlays, dict):
                         raise AnimationError("bad_request")
                     overlays = {str(k): str(v) for k, v in raw_overlays.items()} if raw_overlays else None
+                    fmt = str(msg.get("format") or "gif").lower()
                     path = self._animator.render(files, out_dir, long_edge=int(msg.get("long_edge") or 1080),
-                                                 fps=int(msg.get("fps") or 8), overlays=overlays, **options)
+                                                 fps=int(msg.get("fps") or 8), fmt=fmt, overlays=overlays, **options)
                     answer = {"ok": True, "path": path}
                 else:
                     answer = {"ok": True, "result": self._animator.analyze(files, **options)}
@@ -558,6 +565,8 @@ class EngineServer:
         from core import gpu_guard
         gpu_guard.stand_down(final=True)
         self._handle_cancel(None)
+        if self._animator is not None:
+            self._animator.terminate_active_process()
         th: Optional[threading.Thread] = None
         with self._active_lock:
             th = self._active_thread

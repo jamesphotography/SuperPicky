@@ -387,6 +387,36 @@ def check_serve(engine: Path, photo: Path) -> None:
             if header not in (b"GIF87a", b"GIF89a"):
                 raise SystemExit(f"动图输出不是有效 GIF / invalid GIF header: {header!r} ({gif_path})")
             print(f"[ok] animate_render GIF: {gif_path.name} ({gif_path.stat().st_size} bytes)", flush=True)
+            # MP4 导出检查（中文目录名）/ MP4 export check (Chinese directory)
+            send({
+                "cmd": "animate_render",
+                "req_id": "anim_mp4",
+                "paths": [str(f1), str(f2)],
+                "edits": {},
+                "removed": [],
+                "aspect": "1:1",
+                "framing": 1.15,
+                "long_edge": 360,
+                "fps": 8,
+                "format": "mp4",
+                "out_dir": str(out_dir),
+            })
+            mp4_reply: Dict = {}
+            for raw in proc.stdout:
+                line = raw.decode("utf-8").strip()
+                if not line.startswith("{"):
+                    continue
+                msg = json.loads(line)
+                if msg.get("req_id") == "anim_mp4" and msg.get("type") == "animate_done":
+                    mp4_reply = msg
+                    break
+            mp4_path = Path(str(mp4_reply.get("path") or ""))
+            if mp4_reply.get("ok") is not True or not mp4_path.is_file():
+                raise SystemExit(f"serve 动图 MP4 失败 / animate_render MP4 failed: {mp4_reply!r}")
+            mp4_head = mp4_path.read_bytes()[:16]
+            if b"ftyp" not in mp4_head:
+                raise SystemExit(f"动图输出不是有效 MP4 / invalid MP4 header: {mp4_head!r} ({mp4_path})")
+            print(f"[ok] animate_render MP4: {mp4_path.name} ({mp4_path.stat().st_size} bytes)", flush=True)
             send({"cmd": "shutdown"})
             proc.wait(timeout=30)
             print("[ok] serve", flush=True)
