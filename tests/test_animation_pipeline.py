@@ -321,3 +321,32 @@ def test_render_mp4_ffmpeg_failure_raises_mp4_failed_with_stderr(clip, tmp_path,
     assert "[Animation] FFmpeg" in captured and "simulated libx264 encoder boom" in captured
     if out.exists():
         assert not [p for p in os.listdir(out) if ".part" in p or p.endswith(".mp4")]
+
+
+def test_overlay_cache_only_keeps_shared_overlays(tmp_path):
+    """R4: 仅被多帧共用的叠加层（如统一样式水印）进入缓存，单帧专用叠加层合成完即释放。"""
+    from core.animation.pipeline import _composite_overlay, _shared_overlay_paths
+
+    shared_png = tmp_path / "watermark.png"
+    frame1_png = tmp_path / "frame_1.png"
+    frame2_png = tmp_path / "frame_2.png"
+    arr = np.zeros((20, 20, 4), dtype=np.uint8)
+    arr[0:5, 0:5] = [0, 255, 0, 255]
+    for p in (shared_png, frame1_png, frame2_png):
+        Image.fromarray(arr, mode="RGBA").save(p)
+
+    overlays = {
+        "a.jpg": str(shared_png),
+        "b.jpg": str(shared_png),
+        "c.jpg": str(frame1_png),
+        "d.jpg": str(frame2_png),
+    }
+    shared = _shared_overlay_paths(overlays)
+    assert shared == {str(shared_png)}
+
+    rgb = np.zeros((20, 20, 3), dtype=np.uint8)
+    cache = {}
+    _composite_overlay(rgb, str(shared_png), cache, cacheable=str(shared_png) in shared)
+    _composite_overlay(rgb, str(frame1_png), cache, cacheable=str(frame1_png) in shared)
+    _composite_overlay(rgb, str(frame2_png), cache, cacheable=str(frame2_png) in shared)
+    assert list(cache.keys()) == [str(shared_png)]

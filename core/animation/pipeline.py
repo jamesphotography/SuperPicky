@@ -361,6 +361,7 @@ class Animator:
         # Palette quantization dominates encoding and releases the GIL, so it runs beside the next read
         jobs = []
         overlay_cache: Dict[str, np.ndarray] = {}
+        shared_overlays = _shared_overlay_paths(overlays)
         with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
             for n, frame in enumerate(used):
                 if cancelled():
@@ -368,7 +369,7 @@ class Animator:
                 cut = _crop(self._load(frame["path"]), frame["rect"], size)
                 ov_path = overlays.get(frame["path"]) if overlays else None
                 if ov_path:
-                    cut = _composite_overlay(cut, ov_path, overlay_cache)
+                    cut = _composite_overlay(cut, ov_path, overlay_cache, cacheable=ov_path in shared_overlays)
                 jobs.append(pool.submit(_palette, Image.fromarray(cut)))
                 if on_progress:
                     on_progress(n + 1, len(used))
@@ -397,6 +398,7 @@ class Animator:
         Loops to at least 3 s; writes to `.part.mp4` first and removes it on cancel or error.
         """
         overlay_cache: Dict[str, np.ndarray] = {}
+        shared_overlays = _shared_overlay_paths(overlays)
         frames: List[np.ndarray] = []
         for n, frame in enumerate(used):
             if cancelled():
@@ -404,7 +406,7 @@ class Animator:
             cut = _crop(self._load(frame["path"]), frame["rect"], size)
             ov_path = overlays.get(frame["path"]) if overlays else None
             if ov_path:
-                cut = _composite_overlay(cut, ov_path, overlay_cache)
+                cut = _composite_overlay(cut, ov_path, overlay_cache, cacheable=ov_path in shared_overlays)
             frames.append(cut)
             if on_progress:
                 on_progress(n + 1, len(used))
@@ -597,31 +599,49 @@ def _frame(eyes: np.ndarray, boxes: Sequence[Box], aspect: Tuple[int, int],
     return side, (float(anchor[0]), float(anchor[1])), float(np.clip(floor, MIN_SHRINK, 1.0))
 
 
+def _shared_overlay_paths(overlays: Optional[Mapping[str, str]]) -> set:
+    """
+    找出被多帧共用的叠加层文件路径（例如所有帧共享的纯水印 PNG）。
+    单帧专用的叠加层（含各自对焦框）不进缓存，避免长连拍时占满内存。
+
+    Return overlay file paths referenced by more than one frame (e.g. a shared watermark PNG)
+    so per-frame overlays are not retained in memory.
+    """
+    if not overlays:
+        return set()
+    counts: Dict[str, int] = {}
+    for path in overlays.values():
+        counts[path] = counts.get(path, 0) + 1
+    return {path for path, n in counts.items() if n > 1}
+
+
 def _composite_overlay(rgb: np.ndarray, overlay_path: str,
-                       cache: Dict[str, np.ndarray]) -> np.ndarray:
+                       cache: Dict[str, np.ndarray], *, cacheable: bool = True) -> np.ndarray:
     """
     将透明 RGBA PNG 叠加层按 straight-alpha 合成到 RGB 帧上（支持中文路径与共用缓存）。
 
     参数:
     rgb (np.ndarray): (H, W, 3) uint8 裁剪后的 RGB 帧
     overlay_path (str): 透明 RGBA PNG 文件路径
-    cache (Dict[str, np.ndarray]): 路径到已解码 RGBA 数组的缓存，所有帧共用同一张水印时避免重复解码
+    cache (Dict[str, np.ndarray]): 共享叠加层的解码缓存
+    cacheable (bool): 仅被多帧共用的叠加层置 True；单帧专用置 False，用完即释放
 
     返回:
     np.ndarray: 合成后的 (H, W, 3) uint8 RGB 帧
 
     Composite a transparent RGBA PNG overlay onto an RGB frame using straight alpha
-    (supports Chinese paths and caches shared overlay files such as a single watermark).
+    (supports Chinese paths; only caches overlays shared across multiple frames).
     """
     h, w = rgb.shape[:2]
-    rgba = cache.get(overlay_path)
+    rgba = cache.get(overlay_path) if cacheable else None
     if rgba is None or rgba.shape[:2] != (h, w):
         with Image.open(overlay_path) as im:
             im_rgba = im.convert("RGBA")
             if im_rgba.size != (w, h):
                 im_rgba = im_rgba.resize((w, h), Image.Resampling.BILINEAR)
             rgba = np.asarray(im_rgba, dtype=np.uint8)
-        cache[overlay_path] = rgba
+        if cacheable:
+            cache[overlay_path] = rgba
     alpha = rgba[:, :, 3:4].astype(np.float32) * (1.0 / 255.0)
     blended = rgba[:, :, :3].astype(np.float32) * alpha + rgb.astype(np.float32) * (1.0 - alpha)
     return np.clip(np.rint(blended), 0, 255).astype(np.uint8)
