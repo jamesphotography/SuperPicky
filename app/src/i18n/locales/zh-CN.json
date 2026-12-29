@@ -283,6 +283,8 @@
     "leftRightPanel": "左栏 / 右栏",
     "toggleLeftPanel": "显示/隐藏左栏",
     "toggleRightPanel": "显示/隐藏右栏",
+    "resizeLeftPanel": "拖动调整左侧宽度（双击恢复默认）",
+    "resizeRightPanel": "拖动调整右侧宽度（双击恢复默认）",
     "openFolder": "打开文件夹",
     "flip": "翻页",
     "zoom": "100% 放大",

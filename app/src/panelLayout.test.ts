@@ -1,5 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { exitFocus, inFocus, initialLayout, isNarrow, savedSides, setNarrow, showSides, toggleFocus, togglePane, toggleSides } from "./panelLayout";
+import {
+  DEFAULT_LEFT_REM,
+  DEFAULT_RIGHT_REM,
+  MAX_LEFT_REM,
+  MAX_RIGHT_REM,
+  MIN_CENTER_REM,
+  MIN_LEFT_REM,
+  MIN_RIGHT_REM,
+  clampPanelWidth,
+  exitFocus,
+  inFocus,
+  initialLayout,
+  isNarrow,
+  parseStoredPanelWidth,
+  savedSides,
+  setNarrow,
+  showSides,
+  toggleFocus,
+  togglePane,
+  toggleSides,
+} from "./panelLayout";
 
 describe("panelLayout", () => {
   it("starts with the filmstrip on and no focus", () => {
@@ -90,5 +110,31 @@ describe("narrow windows", () => {
     const n = showSides(setNarrow(initialLayout(false, false), true));
     expect(n).toMatchObject({ left: true, right: true });
     expect(savedSides(n)).toEqual({ left: true, right: true });
+  });
+});
+
+describe("panel widths", () => {
+  it("clamps left and right widths within bounds and snaps to 1/16 rem", () => {
+    expect(clampPanelWidth("left", 5)).toBe(MIN_LEFT_REM);
+    expect(clampPanelWidth("left", 99)).toBe(MAX_LEFT_REM);
+    expect(clampPanelWidth("right", 5)).toBe(MIN_RIGHT_REM);
+    expect(clampPanelWidth("right", 99)).toBe(MAX_RIGHT_REM);
+    expect(clampPanelWidth("left", 20.13)).toBe(20.125);
+    expect(clampPanelWidth("right", Number.NaN)).toBe(DEFAULT_RIGHT_REM);
+  });
+
+  it("reserves at least MIN_CENTER_REM for the center pane when container width is given", () => {
+    // Container 60rem, right panel 18rem -> left max is 60 - 18 - 24 = 18rem
+    expect(clampPanelWidth("left", 30, 60, 18)).toBe(60 - 18 - MIN_CENTER_REM);
+    // Very narrow container still respects MIN_LEFT_REM
+    expect(clampPanelWidth("left", 20, 30, 18)).toBe(MIN_LEFT_REM);
+  });
+
+  it("parses stored widths safely, falling back to defaults for invalid values", () => {
+    expect(parseStoredPanelWidth("left", undefined)).toBe(DEFAULT_LEFT_REM);
+    expect(parseStoredPanelWidth("right", "wide")).toBe(DEFAULT_RIGHT_REM);
+    expect(parseStoredPanelWidth("left", Number.POSITIVE_INFINITY)).toBe(DEFAULT_LEFT_REM);
+    expect(parseStoredPanelWidth("left", 22.5)).toBe(22.5);
+    expect(parseStoredPanelWidth("right", 100)).toBe(MAX_RIGHT_REM);
   });
 });

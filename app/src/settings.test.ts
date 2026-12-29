@@ -80,4 +80,22 @@ describe("loadSettings", () => {
     expect(loaded.labReportExport).toBe(false);
     expect(loaded.labEbirdExport).toBe(false);
   });
+
+  it("persists and clamps custom side panel widths", () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => JSON.stringify({ panelLeftWidth: 24, panelRightWidth: 26.5 }),
+      setItem: () => {},
+    });
+    const valid = loadSettings();
+    expect(valid.panelLeftWidth).toBe(24);
+    expect(valid.panelRightWidth).toBe(26.5);
+
+    vi.stubGlobal("localStorage", {
+      getItem: () => JSON.stringify({ panelLeftWidth: "bad", panelRightWidth: 999 }),
+      setItem: () => {},
+    });
+    const sanitized = loadSettings();
+    expect(sanitized.panelLeftWidth).toBe(16);
+    expect(sanitized.panelRightWidth).toBe(36);
+  });
 });

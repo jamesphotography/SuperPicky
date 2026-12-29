@@ -283,6 +283,8 @@
     "leftRightPanel": "左欄 / 右欄",
     "toggleLeftPanel": "顯示/隱藏左欄",
     "toggleRightPanel": "顯示/隱藏右欄",
+    "resizeLeftPanel": "拖曳調整左側寬度（連按兩下恢復預設）",
+    "resizeRightPanel": "拖曳調整右側寬度（連按兩下恢復預設）",
     "openFolder": "開啟資料夾",
     "flip": "翻頁",
     "zoom": "100% 放大",

@@ -295,6 +295,8 @@
     "leftRightPanel": "Left / right panel",
     "toggleLeftPanel": "Show/hide left panel",
     "toggleRightPanel": "Show/hide right panel",
+    "resizeLeftPanel": "Drag to resize left panel (double-click to reset)",
+    "resizeRightPanel": "Drag to resize right panel (double-click to reset)",
     "openFolder": "Open folder",
     "flip": "Previous/next",
     "zoom": "Zoom 100%",

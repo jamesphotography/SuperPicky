@@ -3134,6 +3134,10 @@ export default function App() {
         layout="lightroom"
         showLeft={!fullscreen && layout.left && !statsOpen}
         showRight={!fullscreen && layout.right && !statsOpen && (HAS_CULLING || !onHome)}
+        leftWidth={settings.panelLeftWidth}
+        rightWidth={settings.panelRightWidth}
+        onLeftWidthChange={(panelLeftWidth) => updateSettings({ panelLeftWidth })}
+        onRightWidthChange={(panelRightWidth) => updateSettings({ panelRightWidth })}
         rightHandle={HAS_CULLING || !onHome}
         handles={!fullscreen && !inFocus(layout) && !statsOpen}
         onToggleLeft={() => setLayout((s) => togglePane(s, "left"))}

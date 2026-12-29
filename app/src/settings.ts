@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { Editor } from "./api";
 import { HAS_CULLING } from "./edition";
+import { DEFAULT_LEFT_REM, DEFAULT_RIGHT_REM, parseStoredPanelWidth } from "./panelLayout";
 
 export type Theme = "dark" | "grey";
 export type StartupMode = "cull" | "browse";
@@ -37,6 +38,9 @@ export interface Settings {
   /** Left (folders) and right (info) panels; remembered between launches. */
   panelLeft: boolean;
   panelRight: boolean;
+  /** Custom side-panel widths in rem; remembered between launches. */
+  panelLeftWidth: number;
+  panelRightWidth: number;
   /** Measure drive read speed for the folder tree. */
   driveSpeed: boolean;
   /** Delete grid thumbnails on disk not viewed for this many days; null = never. */
@@ -116,6 +120,8 @@ const DEFAULTS: Settings = {
   showToolbarLabels: false,
   panelLeft: true,
   panelRight: true,
+  panelLeftWidth: DEFAULT_LEFT_REM,
+  panelRightWidth: DEFAULT_RIGHT_REM,
   driveSpeed: true,
   thumbCacheMaxDays: 90,
   showFocusPoint: true,
@@ -165,7 +171,12 @@ export function loadSettings(): Settings {
     void _legacyProg;
     void _legacyArgs;
     void _legacyCrop;
-    return { ...DEFAULTS, ...rest };
+    return {
+      ...DEFAULTS,
+      ...rest,
+      panelLeftWidth: parseStoredPanelWidth("left", rest.panelLeftWidth),
+      panelRightWidth: parseStoredPanelWidth("right", rest.panelRightWidth),
+    };
   } catch {
     return DEFAULTS;
   }

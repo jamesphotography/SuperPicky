@@ -67,3 +67,60 @@ export function toggleFocus(s: PanelLayout): PanelLayout {
 export function togglePane(s: PanelLayout, which: keyof Panes): PanelLayout {
   return { ...s, [which]: !s[which] };
 }
+
+export type PanelSide = "left" | "right";
+
+/** 左右侧栏默认宽度（rem，按界面字号等比缩放）/ Default side-panel widths in rem. */
+export const DEFAULT_LEFT_REM = 16;
+export const DEFAULT_RIGHT_REM = 18.75;
+export const MIN_LEFT_REM = 11;
+export const MAX_LEFT_REM = 32;
+export const MIN_RIGHT_REM = 14;
+export const MAX_RIGHT_REM = 36;
+/** 拖动侧栏时中间主区至少保留的宽度（rem）/ Minimum center-pane width preserved while resizing. */
+export const MIN_CENTER_REM = 24;
+
+export function defaultPanelWidth(side: PanelSide): number {
+  return side === "left" ? DEFAULT_LEFT_REM : DEFAULT_RIGHT_REM;
+}
+
+export function panelWidthBounds(side: PanelSide): { min: number; max: number } {
+  return side === "left"
+    ? { min: MIN_LEFT_REM, max: MAX_LEFT_REM }
+    : { min: MIN_RIGHT_REM, max: MAX_RIGHT_REM };
+}
+
+/**
+ * 将侧栏宽度限制在合法范围内（0.0625 rem 步进，即 1x 下 1px），
+ * 若传入容器总宽与另一侧已占宽，还保证中间主区不小于 MIN_CENTER_REM。
+ *
+ * Clamp a side panel's width in rem (snapped to 1/16 rem = 1px at 1x scale).
+ * When `containerRem` is provided, also reserves at least `MIN_CENTER_REM` for the center pane.
+ */
+export function clampPanelWidth(
+  side: PanelSide,
+  rem: number,
+  containerRem?: number,
+  otherSideRem = 0,
+): number {
+  const { min, max } = panelWidthBounds(side);
+  let upper = max;
+  if (typeof containerRem === "number" && Number.isFinite(containerRem) && containerRem > 0) {
+    const available = containerRem - Math.max(0, otherSideRem) - MIN_CENTER_REM;
+    upper = Math.max(min, Math.min(max, available));
+  }
+  const safe = Number.isFinite(rem) ? rem : defaultPanelWidth(side);
+  const clamped = Math.min(upper, Math.max(min, safe));
+  return Math.round(clamped * 16) / 16;
+}
+
+/**
+ * 读取持久化存储中的侧栏宽度；非法或缺失时回退默认值。
+ * Parse a persisted side-panel width from settings, falling back to default if invalid.
+ */
+export function parseStoredPanelWidth(side: PanelSide, raw: unknown): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return defaultPanelWidth(side);
+  }
+  return clampPanelWidth(side, raw);
+}
