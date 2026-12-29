@@ -128,3 +128,64 @@
 3. **MP4 临时文件后缀使用 `.part.mp4`**：OpenCV `VideoWriter` 依赖文件扩展名选择容器格式，`.mp4.part` 会导致打开失败。因此 MP4 临时文件命名为 `<stem>.part.mp4`，写完后原子 `os.replace` 到目标 `.mp4`，取消/出错时在 `finally` 中删除。
 4. **仅开水印、不开对焦框时复用单张透明 PNG**：在 Rust `build_overlays` 中只生成 1 张 `watermark.png` 供所有帧共享，并在 Python `_composite_overlay` 中缓存解码结果，减少磁盘 I/O 与解码开销。
 5. **FFmpeg 管道路径测试钩子 `SUPERPICKY_FORCE_FFMPEG`**：仅在测试中用于让 macOS CI 也能覆盖 Windows 走的那条 FFmpeg stdin 管道编码路径，正常运行时 macOS 仍只用系统 `avc1` 编码器。
+
+---
+
+## 七、审核返工记录（按 `app/docs/REVIEW-2026-12-29-animation-followups.md`，R1–R4）
+
+### 1. R1 — 修复 Windows 取消 MP4 误报 BrokenPipe 与失败丢失 stderr
+- **Commit**：`cd358bcd`（随本提交一并入库 `app/docs/REVIEW-2026-12-29-animation-followups.md`）
+- **先写失败测试**：`tests/test_animation_pipeline.py`（L250–L321）
+  - `test_render_mp4_ffmpeg_killed_on_cancel_raises_cancelled`：FFmpeg 写管道期间另一线程置取消并直接 `proc.kill()`（模拟 Windows `TerminateProcess`），修复前抛 `BrokenPipeError`，修复后抛 `Cancelled` 且无 `.part.mp4` / `.mp4` 残留。
+  - `test_render_mp4_ffmpeg_failure_raises_mp4_failed_with_stderr`：未取消而假 FFmpeg 输出 stderr 后非零退出，修复前抛 `BrokenPipeError` 丢 stderr，修复后打印带 `[Animation] FFmpeg` 的 stderr 并抛 `AnimationError("mp4_failed")`。
+- **改动文件与行号**：
+  - `core/animation/pipeline.py`（L486–L535）：`_encode_mp4_ffmpeg` 捕获 `(BrokenPipeError, OSError)` 与 `subprocess.TimeoutExpired`；已取消一律抛 `Cancelled`；未取消时结束子进程、join stderr 线程并打印带 `[Animation] FFmpeg` 的 stderr 末尾，再抛 `AnimationError("mp4_failed")`。
+
+### 2. R2 — 修复准备叠加层阶段取消无效与无进度反馈
+- **Commit**：`0da7ac5c`
+- **先写失败测试**：`app/src-tauri/src/animation.rs`（L339–L423）
+  - `build_overlays_cancels_midway_and_emits_progress`：3 帧叠加层在第 1 帧后置取消，断言返回 `Err("cancelled")`、只处理 1 帧、发过 `(1, 3)` 进度且临时目录被自动清理。
+  - `build_overlays_reports_progress_for_all_frames`：断言逐帧发出 `(1, 2), (2, 2)` 进度且 `TempDirGuard` 释放后目录删除。
+- **改动文件与行号**：
+  - `app/src-tauri/src/animation.rs`（L21–L24, L179–L320）：新增原子取消标志 `ANIMATION_CANCEL`；`animation_render` 启动时清零、`animation_cancel` 时置 `true` 并调用 `worker.cancel_animate()`；抽出 `build_overlays_with`，在准备开始前、仅水印分支、逐帧对焦框循环内及发引擎请求前均检查取消（返回 `"cancelled"` 并触发 `TempDirGuard::drop` 清理临时目录），同时在叠加层逐帧循环内发出 `animation-progress` 事件。
+
+### 3. R4 — 仅缓存被多帧共用的叠加层 PNG
+- **Commit**：`b474c815`
+- **先写失败测试**：`tests/test_animation_pipeline.py`（L324–L352）
+  - `test_overlay_cache_only_keeps_shared_overlays`：构造 1 张共享水印 PNG 和 2 张单帧专用 PNG，断言 `_shared_overlay_paths` 仅返回共享路径且 `_composite_overlay(..., cacheable=...)` 只把共享 PNG 写入 `cache`。
+- **改动文件与行号**：
+  - `core/animation/pipeline.py`（L360–L373, L400–L411, L585–L625）：新增 `_shared_overlay_paths(overlays)`（只保留被 ≥2 帧引用的叠加层路径）；`_composite_overlay` 增加 `cacheable: bool` 参数，单帧专用叠加层合成完立即释放，避免 100 帧长连拍占内存。
+
+### 4. R3 — 软件内旋转照片（XMP Orientation）复现记录与设计方案（未直接改引擎读图）
+
+#### 复现过程与现象
+将 `img/_Z9W0960.jpg`（原始横拍 `8256×5504`，EXIF Orientation = 1）复制两份至临时目录 `rot_1.jpg` / `rot_2.jpg`，并写边车 `rot_1.xmp` / `rot_2.xmp`（`tiff:Orientation="6"`，模拟在软件内按 `⌘]` 顺时针旋转 90°）：
+- **外壳预览 (`preview://`) 与 `thumbs.orientation()`**：识别到 `xmp_ori = Some(6)`，预览图旋为竖拍 `5504×8256`；`focus.detect(path, Some(6))` 将对焦框换算至竖拍坐标系 `(1 - y, x)`。
+- **引擎 `birdid.bird_identifier.load_image` 与 `Animator.analyze`**：不读 XMP 方向，仍按 EXIF Orientation = 1 读出横拍 `8256×5504`，返回：
+  - `result.width, result.height = (8256, 5504)`
+  - `frame[0].eye = [0.4738, 0.2895]`
+  - `frame[0].rect = [0.3958, 0.2012, 0.3609, 0.5414]`
+- **三处同步错位**：
+  1. **动图对话框预览错位**：`AnimationDialog.tsx` 的 `<Crop>` 用 `preview://`（竖拍 `5504×8256`）套用引擎返回的横拍 `result.width/height` 与横拍 `rect`/`eye`，导致预览画面拉伸、裁剪框与鸟眼十字跑偏；手动点眼时把竖拍点击坐标传给横拍引擎进一步错位。
+  2. **成片方向不对**：导出 GIF/MP4 为未旋转的横拍，不跟随软件内看到的方向。
+  3. **对焦框叠加错位**：`build_overlays` 按竖拍 `xmp_ori = Some(6)` 换算的对焦框叠在横拍裁剪画面上，位置完全对不上。
+
+#### 建议修复方案（待 Claude 审核确认后再实施）
+- **原则**：不修改 `birdid.bird_identifier.load_image` 的默认行为（不波及选片与识鸟主流程）；由已经掌握完整 XMP 方向单一事实源的外壳显式告知引擎每帧目标显示方向。
+- **接口扩展（向后兼容）**：
+  - `animate_analyze` 与 `animate_render` 请求增加可选字段 `orientations: {photo_path: 1..8}`（Rust `animation.rs` 仅对 `thumbs.orientation(generation, idx)` 为 `Some(ori)` 的帧写入该表；未旋转或老版本外壳省略该字段时行为不变）。
+  - 视需要可在 `superpicky_cli.py` / `app/engine.lock.json` 新增能力 `"animate-orient"`（或作为向后兼容可选参数处理）。
+- **引擎实现（仅限 `core/animation/pipeline.py`）**：
+  - 新增 `_apply_orientation_delta(rgb, exif_ori, target_ori)`（或读未旋正原图后直接按 `target_ori` 做 `exif_transpose` 等价变换）：当 `target_ori` 与文件自身 EXIF/RAW 方向不同时，将像素旋正到 `target_ori` 对应的显示方向。
+  - `Animator._frames[path]["key"]` 由 `mtime` 升级为 `(mtime, target_ori)`，软件内旋转照片后重开动图对话框自动失效缓存并重做检测/配准。
+- **预期效果**：引擎检测、眼点、配准、取景、输出成片与外壳 `preview://`、`focus.detect(path, xmp_ori)` 五者统一在同一显示坐标系，同时修复预览错位、点眼错位、成片方向与对焦框错位，且不改动 `birdid` 主链路。
+
+### 5. 返工后全量验证结果
+
+| 检查项 | 命令 | 结果 |
+|---|---|---|
+| Python 全量测试 | `HOME=/tmp/sp_rework_pytest python3 -m pytest -q` | **通过**（1823 passed, 1 skipped, 0 failed；动图 24/24 全过） |
+| 前端完整版测试 + 构建 | `cd app && pnpm test && pnpm build` | **通过**（88 files, 585 passed；tsc + vite build 0 error） |
+| 前端看图版测试 + 构建 | `cd app && pnpm test:viewer && pnpm build:viewer` | **通过**（23/23 passed；tsc + vite build --mode viewer 0 error） |
+| Rust 完整版测试 + clippy | `cd app && cargo test && cargo clippy --all-targets -- -D warnings` | **通过**（0 warnings, 0 failures；`animation::tests` 5/5 全过） |
+| Rust 看图版测试 | `cd app && CARGO_TARGET_DIR=$PWD/target/viewer cargo test -p superpicky --no-default-features` | **通过**（346 passed, 0 failed, 2 ignored） |
