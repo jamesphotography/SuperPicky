@@ -345,7 +345,13 @@ def cmd_process(
                 )
             return 130
         except Exception as exc:
-            print(f"Error: {exc}", file=sys.stderr)
+            try:
+                import traceback
+
+                traceback.print_exc(file=sys.stderr)
+                print(f"Error: {exc}", file=sys.stderr)
+            except OSError:
+                pass
             if emitter is not None:
                 emitter.emit_error(str(exc), fatal=True)
                 emitter.emit_done("failed")

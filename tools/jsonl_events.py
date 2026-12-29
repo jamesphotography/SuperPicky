@@ -14,6 +14,7 @@ cooperative cancellation via stdin.
 from __future__ import annotations
 
 import codecs
+import errno
 import io
 import json
 import os
@@ -21,7 +22,7 @@ import stat
 import sys
 import threading
 import time
-from typing import Any, Callable, Dict, Optional, TextIO
+from typing import Any, Callable, Dict, Iterable, Optional, TextIO
 
 # CLI JSONL 协议版本号 / CLI JSONL protocol API version
 JSONL_API_VERSION = 1
@@ -97,6 +98,135 @@ def _ensure_utf8_stdin() -> None:
         print(f"[CLI] stdin UTF-8 setup failed: {exc}", file=sys.stderr)
 
 
+def is_broken_pipe_error(exc: BaseException, *, platform_name: Optional[str] = None) -> bool:
+    """
+    判断异常是否由对端关闭管道引起。
+
+    Windows 的 UCRT 在向已关闭管道写数据时通常不抛 BrokenPipeError (Errno 32)，
+    而是映射为 OSError(errno=EINVAL/22) 或 winerror 109/232。
+
+    参数:
+    exc (BaseException): 捕获到的异常对象
+    platform_name (Optional[str]): 平台名覆盖（供单元测试使用），默认 sys.platform
+
+    返回:
+    bool: 是断管错误返回 True，否则返回 False
+
+    Return True when an exception indicates a closed/broken pipe.
+    On Windows, writing to a closed pipe via UCRT often raises OSError(errno=EINVAL/22)
+    or winerror 109/232 instead of BrokenPipeError (Errno 32).
+
+    Parameters:
+    exc (BaseException): Caught exception
+    platform_name (Optional[str]): Platform override for tests; defaults to sys.platform
+
+    Return:
+    bool: True if the error represents a broken pipe
+    """
+    if isinstance(exc, BrokenPipeError):
+        return True
+    if not isinstance(exc, OSError):
+        return False
+    if exc.errno == errno.EPIPE:
+        return True
+    plat = sys.platform if platform_name is None else platform_name
+    if plat == "win32":
+        if exc.errno == errno.EINVAL:
+            return True
+        if getattr(exc, "winerror", None) in (109, 232):
+            return True
+    return False
+
+
+class _SafeDiagnosticStream:
+    """
+    诊断输出流（sys.stderr）的安全包装器：对端意外关闭管道时不抛出断管异常，
+    避免诊断 print() 把主选片任务打崩。
+
+    Resilient wrapper for diagnostic streams (sys.stderr): swallows broken-pipe
+    errors (including Windows Errno 22) so diagnostic print() calls never abort
+    a culling job.
+    """
+
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+        self._broken = False
+
+    def write(self, data: str) -> int:
+        """
+        安全写入文本；管道已断开时静默丢弃并返回写入长度。
+
+        参数:
+        data (str): 待写入文本
+
+        返回:
+        int: 写入的字符数
+
+        Write text safely; silently drop output once the pipe is broken.
+        """
+        if self._broken:
+            return len(data)
+        try:
+            return self._stream.write(data)
+        except OSError as exc:
+            if is_broken_pipe_error(exc):
+                self._broken = True
+                return len(data)
+            raise
+
+    def writelines(self, lines: Iterable[str]) -> None:
+        """
+        安全写入多行文本；管道已断开时静默丢弃。
+
+        Write multiple lines safely; silently drop once the pipe is broken.
+        """
+        if self._broken:
+            return
+        try:
+            self._stream.writelines(lines)
+        except OSError as exc:
+            if is_broken_pipe_error(exc):
+                self._broken = True
+                return
+            raise
+
+    def flush(self) -> None:
+        """
+        安全刷新缓冲；管道已断开时静默跳过。
+
+        Flush safely; silently skip once the pipe is broken.
+        """
+        if self._broken:
+            return
+        try:
+            self._stream.flush()
+        except OSError as exc:
+            if is_broken_pipe_error(exc):
+                self._broken = True
+                return
+            raise
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+
+def wrap_safe_diagnostic_stream(stream: TextIO) -> TextIO:
+    """
+    幂等地为诊断输出流套上断管保护包装器。
+
+    参数:
+    stream (TextIO): 原始文本流
+
+    返回:
+    TextIO: 具备断管保护的文本流
+
+    Idempotently wrap a diagnostic text stream with broken-pipe protection.
+    """
+    if isinstance(stream, _SafeDiagnosticStream):
+        return stream
+    return _SafeDiagnosticStream(stream)  # type: ignore[return-value]
+
+
 def ensure_cli_stdio() -> TextIO:
     """
     确保 CLI 模式下 stdin/stdout/stderr 均为 UTF-8，即使在 Windows 窗口模式打包体中通过管道启动。
@@ -106,7 +236,11 @@ def ensure_cli_stdio() -> TextIO:
         TextIO: 规范化后的真实 stdout 文本流 / The normalized real stdout text stream.
     """
     sys.stdout = _normalize_utf8_stream(sys.stdout, 1, "w")
-    sys.stderr = _normalize_utf8_stream(sys.stderr, 2, "w")
+    if isinstance(sys.stderr, _SafeDiagnosticStream):
+        if not sys.stderr._broken:
+            sys.stderr._stream = _normalize_utf8_stream(sys.stderr._stream, 2, "w")
+    else:
+        sys.stderr = wrap_safe_diagnostic_stream(_normalize_utf8_stream(sys.stderr, 2, "w"))
     _ensure_utf8_stdin()
     return sys.stdout
 
