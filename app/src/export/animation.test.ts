@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clickToPhoto, playbackOrder, sortByCapture, viewRect, viewStyle } from "./animation";
+import { animationCandidates, clickToPhoto, playbackOrder, sortByCapture, viewRect, viewStyle } from "./animation";
 
 describe("animation view maths", () => {
   it("zooms out around the crop and maps a click back to the photo", () => {
@@ -28,5 +28,11 @@ describe("animation view maths", () => {
 
   it("plays only the frames that take part", () => {
     expect(playbackOrder([{ rect: null }, { rect: [0, 0, 1, 1] }, { rect: [0, 0, 1, 1] }])).toEqual([1, 2]);
+  });
+
+  it("excludes videos when counting photos for animation", () => {
+    const entries = [{ isVideo: false }, { isVideo: true }, { isVideo: false }, {}];
+    expect(animationCandidates([0, 1, 2, 3], entries)).toEqual([0, 2, 3]);
+    expect(animationCandidates([1], entries)).toEqual([]);
   });
 });

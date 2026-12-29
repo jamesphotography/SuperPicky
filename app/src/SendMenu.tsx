@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bookmark, BookmarkCheck, BookmarkMinus, CheckSquare, ChevronRight, Columns2, Copy, FolderInput, FolderOpen, ImageDown, ImagePlus, Layers, Pencil, RotateCcw, RotateCw, Send, Tag, Trash2, XCircle } from "lucide-react";
 import clsx from "clsx";
-import { CullingPhotoMenu } from "@culling";
+import { AnimationMenuItem, CullingPhotoMenu } from "@culling";
 import { existingApps, reveal, type Editor } from "./api";
 import { ContextMenu, Kbd, ICON } from "./ui";
 
@@ -94,6 +94,7 @@ export function SendContextMenu({
   onPick,
   onApplePhotos,
   onExport,
+  onAnimation,
   onEditMeta,
   onRename,
   onRotate,
@@ -122,6 +123,7 @@ export function SendContextMenu({
   /** macOS-only: open the Apple Photos import dialog. */
   onApplePhotos?: () => void;
   onExport?: () => void;
+  onAnimation?: () => void;
   onEditMeta?: () => void;
   onRename?: () => void;
   onRotate?: (deltaCw: 1 | -1) => void;
@@ -377,6 +379,7 @@ export function SendContextMenu({
           <Kbd>{`${MOD}⇧E`}</Kbd>
         </button>
       )}
+      <AnimationMenuItem onAnimation={onAnimation} onClose={onClose} />
       {onEditMeta && (
         <button
           type="button"

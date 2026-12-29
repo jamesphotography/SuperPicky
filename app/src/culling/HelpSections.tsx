@@ -83,6 +83,7 @@ export function useCullingHelp({
     toolKeys: [
       { keys: [`${mod}${shift}I`], label: t("help.scBirdId") },
       { keys: [`${mod}${shift}F`], label: t("help.scLookup") },
+      { keys: [`${mod}${shift}G`], label: t("help.scAnimation") },
       ...(panoOn ? [{ keys: [`${mod}${shift}P`], label: t("help.scPano") }] : []),
     ],
     track: (

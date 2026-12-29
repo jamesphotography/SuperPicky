@@ -13,7 +13,8 @@ import { captureTimes, previewUrl, reveal, setPreviewWanted, type Entry } from "
 import { errorText } from "../errorText";
 import { DialogShell } from "../FileOpsDialogs";
 import { useEscape } from "../metadata/shared";
-import { Button, ICON } from "../ui";
+import { IS_MAC } from "../platform";
+import { Button, ICON, Kbd } from "../ui";
 import { clickToPhoto, playbackOrder, sortByCapture, viewRect, viewStyle, type Rect } from "../export/animation";
 
 const ASPECTS = ["1:1", "4:5", "16:9"] as const;
@@ -47,14 +48,43 @@ interface ButtonProps {
   onOpenChange: (open: boolean) => void;
 }
 
-/** 快速导出对话框里的入口；引擎不支持或少于两张时不显示 / the entry inside quick export. */
-export function AnimationButton({ generation, indices, entries, onOpenChange }: ButtonProps) {
-  const { t } = useTranslation();
+/** 查询当前引擎是否具备动图能力 / Checks whether the active engine supports burst animations. */
+export function useAnimationAvailable(): boolean {
   const [available, setAvailable] = useState(false);
-  const [open, setOpen] = useState(false);
   useEffect(() => {
     void invoke<boolean>("animation_available").then(setAvailable, () => setAvailable(false));
   }, []);
+  return available;
+}
+
+/** 右键菜单里的动图入口，放在快速导出旁 / Context-menu entry placed next to Quick Export. */
+export function AnimationMenuItem({ onAnimation, onClose }: { onAnimation?: () => void; onClose: () => void }) {
+  const { t } = useTranslation();
+  if (!onAnimation) return null;
+  const mod = IS_MAC ? "⌘" : "Ctrl+";
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        onClose();
+        onAnimation();
+      }}
+      className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+    >
+      <span className="flex items-center gap-2">
+        <Film size={ICON.sm} className="text-text-secondary" />
+        <span>{t("animation.entry")}</span>
+      </span>
+      <Kbd>{`${mod}⇧G`}</Kbd>
+    </button>
+  );
+}
+
+/** 快速导出对话框里的入口；引擎不支持或少于两张时不显示 / the entry inside quick export. */
+export function AnimationButton({ generation, indices, entries, onOpenChange }: ButtonProps) {
+  const { t } = useTranslation();
+  const available = useAnimationAvailable();
+  const [open, setOpen] = useState(false);
   if (!available || indices.length < 2) return null;
   const toggle = (next: boolean) => {
     setOpen(next);

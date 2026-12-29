@@ -499,6 +499,7 @@ export interface MenuLabels {
   metadataFilter: string;
   birdid?: string;
   speciesLookup?: string;
+  animation?: string;
   panoStitch?: string;
   settings?: string;
   checkUpdates?: string;
@@ -559,6 +560,8 @@ export const setBirdidMenuEnabled = (enabled: boolean) =>
   invoke<void>("set_birdid_menu_enabled", { enabled });
 export const setSpeciesLookupMenuEnabled = (enabled: boolean) =>
   invoke<void>("set_species_lookup_menu_enabled", { enabled });
+export const setAnimationMenuEnabled = (enabled: boolean) =>
+  invoke<void>("set_animation_menu_enabled", { enabled });
 export const setStatsMenuEnabled = (enabled: boolean) =>
   invoke<void>("set_stats_menu_enabled", { enabled });
 /** Adds or removes Tools → Panorama Stitch; repeated calls are harmless. */

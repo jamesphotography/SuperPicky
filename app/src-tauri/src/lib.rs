@@ -1307,6 +1307,9 @@ struct MenuLabels {
     species_lookup: Option<String>,
     #[cfg(feature = "culling")]
     #[serde(default)]
+    animation: Option<String>,
+    #[cfg(feature = "culling")]
+    #[serde(default)]
     pano_stitch: Option<String>,
     #[serde(default)]
     settings: Option<String>,
@@ -2604,6 +2607,8 @@ pub fn run() {
             culling::set_birdid_menu_enabled,
             #[cfg(feature = "culling")]
             culling::set_species_lookup_menu_enabled,
+            #[cfg(feature = "culling")]
+            culling::set_animation_menu_enabled,
             #[cfg(feature = "culling")]
             culling::set_stats_menu_enabled,
             set_menu_labels,

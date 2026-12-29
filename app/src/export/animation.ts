@@ -35,3 +35,14 @@ export function sortByCapture(
 export function playbackOrder(frames: { rect: Rect | null }[]): number[] {
   return frames.flatMap((f, i) => (f.rect ? [i] : []));
 }
+
+/**
+ * 过滤掉视频，只保留可以参与连拍动图的静态照片序号。
+ * Filters out videos, returning only still-photo indices eligible for burst animation.
+ */
+export function animationCandidates(
+  indices: readonly number[],
+  entries: readonly { isVideo?: boolean }[],
+): number[] {
+  return indices.filter((i) => !entries[i]?.isVideo);
+}

@@ -324,7 +324,8 @@
     "twoFinger": "Two-finger swipe",
     "zoomFree": "Zoom",
     "slideshow": "Slideshow",
-    "secondScreen": "Dual monitors: show photo on the other monitor"
+    "secondScreen": "Dual monitors: show photo on the other monitor",
+    "animation": "Animation"
   },
   "recent": {
     "title": "Recent folders",
@@ -878,42 +879,6 @@
     "undoBtn": "Undo Rename",
     "undoneToast": "Restored all renamed files",
     "appliedPartial": "Renamed {{renamed}} item(s); {{failed}} failed"
-  },
-  "animation": {
-    "entry": "Export animation…",
-    "title": "Export burst animation",
-    "preview": "Aligned preview",
-    "clickEye": "Click the bird's eye to correct this frame",
-    "resetEye": "Use detected eye",
-    "remove": "Leave out this frame",
-    "restore": "Put back",
-    "aspect": "Aspect",
-    "longEdge": "Long edge",
-    "fps": "Frames per second",
-    "framing": "Framing",
-    "upscaled": "The bird is small in these photos; the animation will look soft.",
-    "analyzing": "Analysing frames…",
-    "rendering": "Writing GIF…",
-    "saved": "Saved to {{path}}",
-    "reveal": "Show in folder",
-    "cancel": "Cancel export",
-    "export": "Export GIF",
-    "status": {
-      "ok": "Eye found",
-      "manual": "Eye set by hand",
-      "no_bird": "No bird found; click the eye to include it",
-      "no_eye": "No eye found; click the eye to include it",
-      "removed": "Left out",
-      "error": "Could not read this photo"
-    },
-    "error": {
-      "too_few": "Fewer than two usable frames.",
-      "too_many": "Select no more than {{max}} photos.",
-      "size_mismatch": "The photos differ in size or orientation.",
-      "busy": "The engine is busy with another job.",
-      "unsupported": "This engine version cannot make animations.",
-      "bad_request": "The selection could not be read."
-    }
   },
   "quickExport": {
     "title": "Quick Export",

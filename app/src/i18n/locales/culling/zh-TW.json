@@ -862,7 +862,8 @@
     "scPano": "全景接片",
     "scBirdCrop": "網格按鳥裁切顯示（選過鳥的資料夾）",
     "scBirdLift": "按住：調亮暗處的鳥；自動調亮時看原亮度（只改顯示）",
-    "scFitBird": "單張檢視：符合鳥 / 符合視窗"
+    "scFitBird": "單張檢視：符合鳥 / 符合視窗",
+    "scAnimation": "匯出連拍動圖"
   },
   "about": {
     "ackBirdTrace": "鳥類物種辨識模型 · CC BY-NC 4.0",
@@ -891,7 +892,8 @@
     "panoStitch": "全景拼接…",
     "helpOnboarding": "新手引導…",
     "helpWebsite": "造訪官網 (superpicky.app)",
-    "applePhotos": "匯入至 Apple 照片…"
+    "applePhotos": "匯入至 Apple 照片…",
+    "animation": "匯出動圖…"
   },
   "batchRename": {
     "preset": {
@@ -976,5 +978,42 @@
     "noBird": "選鳥判定沒有鳥的",
     "rescued_other": "{{count}} 張選鳥時判定沒有鳥，但你打過星級或補過鳥種，不清理。",
     "enginePicks_other": "（含選鳥精選 {{count}}）"
+  },
+  "animation": {
+    "entry": "匯出動圖…",
+    "title": "匯出連拍動圖",
+    "preview": "對齊預覽",
+    "clickEye": "點一下鳥眼可修正這一格",
+    "resetEye": "恢復辨識結果",
+    "remove": "移除這一格",
+    "restore": "恢復這一格",
+    "aspect": "畫幅",
+    "longEdge": "長邊",
+    "fps": "每秒格數",
+    "framing": "取景鬆緊",
+    "upscaled": "鳥在原片裡太小，動圖會模糊。",
+    "analyzing": "正在分析…",
+    "rendering": "正在產生 GIF…",
+    "saved": "已儲存到 {{path}}",
+    "reveal": "在資料夾中顯示",
+    "cancel": "取消匯出",
+    "export": "匯出 GIF",
+    "status": {
+      "ok": "已找到鳥眼",
+      "manual": "鳥眼為手動指定",
+      "no_bird": "沒找到鳥，點鳥眼後加入",
+      "no_eye": "沒找到鳥眼，點一下後加入",
+      "removed": "已移除",
+      "error": "讀不出這張照片"
+    },
+    "error": {
+      "too_few": "可用的畫格少於 2 張。",
+      "too_many": "最多選 {{max}} 張。",
+      "size_mismatch": "照片的尺寸或方向不一致。",
+      "busy": "引擎正在忙其他工作。",
+      "unsupported": "目前的引擎版本不支援動圖。",
+      "bad_request": "讀不到所選照片。"
+    },
+    "selectAtLeastTwo": "請先選取至少 2 張照片再匯出動圖。"
   }
 }
