@@ -189,3 +189,16 @@
 | 前端看图版测试 + 构建 | `cd app && pnpm test:viewer && pnpm build:viewer` | **通过**（23/23 passed；tsc + vite build --mode viewer 0 error） |
 | Rust 完整版测试 + clippy | `cd app && cargo test && cargo clippy --all-targets -- -D warnings` | **通过**（0 warnings, 0 failures；`animation::tests` 5/5 全过） |
 | Rust 看图版测试 | `cd app && CARGO_TARGET_DIR=$PWD/target/viewer cargo test -p superpicky --no-default-features` | **通过**（346 passed, 0 failed, 2 ignored） |
+
+---
+
+## 八、第二轮返工与界面点验（Claude，2026-12-30）
+
+- **R5**：`focus_draw.rs` 里动图专用的 `map_box_rect`、`blend_rgba` 及测试改为仅 `culling` 编译；看图版 `clippy -D warnings` 通过。
+- **R6**：`engine_worker.rs` 的 `animate` 增加 `cancelled` 参数；任务改为请求发出后才登记，登记后补发此前到达的取消。
+- **R3**：请求带 `orientations: {路径: [文件方向, 显示方向]}`（仅两者不同时），引擎只做两者之间的换算（`pipeline.py` `_turn`），缓存键带方向；新能力 `animate-orient`。未改 `birdid.load_image`。
+  六个品牌样张副本改为竖拍标记后，引擎与 `bv-preview` 读出的方向一致（用改标记的副本，不是实拍竖拍）。
+- **自动测试**：pytest 1836 通过、2 跳过；`pnpm test` / `build`、看图版两项通过；`cargo test` 720 通过，看图版 345 通过；三条 clippy 通过。
+- **界面点验**（macOS 调试版 + 源码引擎，中文目录，3 张样张）：工具菜单入口、不足 2 张提示、⇧⌘G、水印预览、导出 GIF、向右旋转 90° 后预览与成片方向，均正常。
+- **未点验**：右键菜单入口、对焦框位置（样张无对焦信息）、在界面里选 MP4 导出（后台操作不了下拉框；引擎测试覆盖 MP4）、手动点眼、取消按钮、快速导出内的旧入口。
+- **未验证**：Windows CI 与真机；本轮之后未重跑 Mac 打包引擎冒烟（本轮未改 spec）。
