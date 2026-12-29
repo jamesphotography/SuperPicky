@@ -434,6 +434,12 @@
       "flat": "Photos stay where they are; only ratings and species are written"
     },
     "quotaLabel": "Star quota",
+    "countryLabel": "Bird ID area",
+    "regionLabel": "State / province",
+    "countryMore": "More countries…",
+    "countryBackCommon": "Back to common",
+    "countrySearchPlaceholder": "Search country or code…",
+    "countryNoMatch": "No matching country",
     "quota3Aria": "Adjust 3-star quota percentage",
     "quota2Aria": "Adjust 2-star quota percentage",
     "sharpnessLabel": "Sharpness",

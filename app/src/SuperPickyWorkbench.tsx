@@ -21,15 +21,21 @@ import clsx from "clsx";
 import {
   superpickyConfigGet,
   superpickyConfigSet,
+  superpickyCountries,
   superpickyPlan,
   superpickyPreviousLog,
   superpickyProbe,
+  superpickyRegions,
+  type EngineCountryList,
+  type EngineRegionList,
   type ExportKind,
   type SuperPickyPlan,
   type SuperPickyProbeStatus,
   type SuperPickyRunOptions,
   type SuperPickyWorkerStatus,
 } from "./api";
+import { BirdIdCountryPicker } from "./BirdIdCountryPicker";
+import { locationPair, promoteCountryInShortlist } from "./birdidLocation";
 import { QuotaBar } from "./QuotaBar";
 import { createConfigReader, createConfigSaver, engineConfigJobs, onEngineConfigChanged } from "./engineConfigSaver";
 import { valuesOf } from "./engineSettings";
@@ -149,6 +155,8 @@ export function SuperPickyWorkbench({
   const [clearLocksOnReset, setClearLocksOnReset] = useState(false);
   const [copiedLog, setCopiedLog] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [countries, setCountries] = useState<EngineCountryList | null>(null);
+  const [regions, setRegions] = useState<EngineRegionList | null>(null);
   /** Start pressed: saving the settings first. */
   const [starting, setStarting] = useState(false);
   const paramsRef = useRef(params);
@@ -222,6 +230,48 @@ export function SuperPickyWorkbench({
       stop();
     };
   }, [readConfig]);
+
+  // 加载识鸟国家列表（含常用国家 shortlist），并在语言切换或设置页修改后刷新。
+  // Load Bird-ID countries + user shortlist; refresh on language change or settings updates.
+  useEffect(() => {
+    let stale = false;
+    const loadCountries = () => {
+      void superpickyCountries(getSuperPickyConfig(i18n.language))
+        .then((list) => {
+          if (!stale && list) setCountries(list);
+        })
+        .catch(() => {});
+    };
+    loadCountries();
+    const stop = onEngineConfigChanged(loadCountries);
+    return () => {
+      stale = true;
+      stop();
+    };
+  }, [i18n.language]);
+
+  const hasBirdIdRegions = useMemo(
+    () =>
+      Boolean(
+        params.birdidCountry &&
+          countries?.countries.find((c) => c.code === params.birdidCountry)?.has_regions,
+      ),
+    [countries, params.birdidCountry],
+  );
+
+  useEffect(() => {
+    setRegions(null);
+    if (!params.birdidCountry || !hasBirdIdRegions) return;
+    let stale = false;
+    void superpickyRegions(params.birdidCountry, getSuperPickyConfig(i18n.language))
+      .then((r) => {
+        if (!stale) setRegions(r);
+      })
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [params.birdidCountry, hasBirdIdRegions, i18n.language]);
 
   const fetchPlanFor = useCallback(
     (dir: string) => {
@@ -722,7 +772,7 @@ export function SuperPickyWorkbench({
               >
                 {t("workbench.skillChip", { level: params.loaded ? skillLabel : "…" })}
               </button>
-              <div className={clsx("flex flex-wrap items-center gap-4", !params.loaded && "invisible")}>
+              <div className={clsx("flex flex-wrap items-center gap-x-3 gap-y-1.5", !params.loaded && "invisible")}>
                 <label className="flex cursor-pointer items-center gap-1.5 select-none">
                   <input
                     type="checkbox"
@@ -751,39 +801,59 @@ export function SuperPickyWorkbench({
                   />
                   <span>{t("workbench.optBurst")}</span>
                 </label>
-                <label className="flex cursor-pointer items-center gap-1.5 select-none">
-                  <input
-                    type="checkbox"
-                    disabled={running}
-                    checked={params.birdidAuto}
-                    onChange={(e) => {
-                      const v = e.target.checked;
-                      setParams((p) => ({ ...p, birdidAuto: v }));
-                      saver.save([quickPair("birdid_auto_identify", v)]);
-                    }}
-                    className="h-3.5 w-3.5 accent-accent"
-                  />
-                  <span>{t("workbench.optBirdId")}</span>
-                </label>
-                <label className="flex items-center gap-1.5 select-none" title={t(`workbench.layoutTip.${params.folderLayout}`)}>
-                  <span>{t("workbench.optLayout")}</span>
-                  <select
-                    disabled={running}
-                    value={params.folderLayout}
-                    onChange={(e) => {
-                      const v = toFolderLayout(e.target.value);
-                      setParams((p) => ({ ...p, folderLayout: v }));
-                      saver.save([quickPair("folder_layout", v)]);
-                    }}
-                    className="rounded-md border border-border-color bg-surface px-1.5 py-0.5 text-xs text-text-primary"
-                  >
-                    {(["species-first", "rating-first", "flat"] as const).map((v) => (
-                      <option key={v} value={v}>
-                        {t(`workbench.layout.${v}`)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <div className="flex items-center gap-1.5">
+                  <label className="flex cursor-pointer items-center gap-1.5 select-none">
+                    <input
+                      type="checkbox"
+                      disabled={running}
+                      checked={params.birdidAuto}
+                      onChange={(e) => {
+                        const v = e.target.checked;
+                        setParams((p) => ({ ...p, birdidAuto: v }));
+                        saver.save([quickPair("birdid_auto_identify", v)]);
+                      }}
+                      className="h-3.5 w-3.5 accent-accent"
+                    />
+                    <span>{t("workbench.optBirdId")}</span>
+                  </label>
+                  {params.birdidAuto && countries && (
+                    <BirdIdCountryPicker
+                      countries={countries}
+                      regions={regions}
+                      value={{ country: params.birdidCountry, region: params.birdidRegion }}
+                      disabled={running}
+                      onChange={(next) => {
+                        setParams((p) => ({
+                          ...p,
+                          birdidCountry: next.country,
+                          birdidRegion: next.region,
+                        }));
+                        setCountries((prev) =>
+                          prev ? promoteCountryInShortlist(prev, next.country) : prev,
+                        );
+                        saver.save([locationPair(next.country, next.region)]);
+                      }}
+                    />
+                  )}
+                </div>
+                <select
+                  disabled={running}
+                  value={params.folderLayout}
+                  aria-label={t("workbench.optLayout")}
+                  title={t(`workbench.layoutTip.${params.folderLayout}`)}
+                  onChange={(e) => {
+                    const v = toFolderLayout(e.target.value);
+                    setParams((p) => ({ ...p, folderLayout: v }));
+                    saver.save([quickPair("folder_layout", v)]);
+                  }}
+                  className="rounded-md border border-border-color bg-surface px-1.5 py-0.5 text-xs text-text-primary"
+                >
+                  {(["species-first", "rating-first", "flat"] as const).map((v) => (
+                    <option key={v} value={v}>
+                      {t(`workbench.layout.${v}`)}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
           </div>

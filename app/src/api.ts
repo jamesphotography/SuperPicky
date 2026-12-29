@@ -1,5 +1,6 @@
 import type { SpLogLine } from "./spRunLog";
 import type { ReidOutcome, SpeciesName, WritebackOutcome } from "./spWriteback";
+import { normalizeCountryList } from "./birdidLocation";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
@@ -1252,12 +1253,20 @@ export function systemCountry(): string | null {
   return m ? m[1].toUpperCase() : null;
 }
 
-export const superpickyCountries = (config?: SuperPickyConfig | null) =>
-  invoke<EngineCountryList | null>("superpicky_regions", {
+export const superpickyCountries = async (
+  config?: SuperPickyConfig | null,
+): Promise<EngineCountryList | null> => {
+  const raw = await invoke<{
+    auto_label: string;
+    shortlist?: (string | EngineCountry)[];
+    countries?: EngineCountry[];
+  } | null>("superpicky_regions", {
     country: null,
     systemCountry: systemCountry(),
     config: config ?? null,
   });
+  return normalizeCountryList(raw);
+};
 export const superpickyRegions = (country: string, config?: SuperPickyConfig | null) =>
   invoke<EngineRegionList | null>("superpicky_regions", { country, systemCountry: null, config: config ?? null });
 

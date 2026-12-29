@@ -418,6 +418,12 @@
       "flat": "照片不移動，只寫入星級和鳥種"
     },
     "quotaLabel": "星級配額",
+    "countryLabel": "辨識地區",
+    "regionLabel": "省/州",
+    "countryMore": "更多國家/地區…",
+    "countryBackCommon": "返回常用",
+    "countrySearchPlaceholder": "搜尋國家/地區或代碼…",
+    "countryNoMatch": "沒有符合的國家/地區",
     "quota3Aria": "調整 3 星配額比例",
     "quota2Aria": "調整 2 星配額比例",
     "sharpnessLabel": "銳利度閾值",

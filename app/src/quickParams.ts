@@ -1,4 +1,5 @@
 /** 选片台的参数，从引擎设置读出 / The workbench's quick parameters, read from the engine's settings. */
+import { parseBirdIdLocation } from "./birdidLocation";
 import { toFolderLayout, type SpFolderLayout } from "./spQueue";
 
 export interface QuickParams {
@@ -8,6 +9,10 @@ export interface QuickParams {
   flightCheck: boolean;
   burstCheck: boolean;
   birdidAuto: boolean;
+  /** 识鸟手选国家代码（null = 自动 GPS）/ Manual Bird-ID country code (null = auto GPS). */
+  birdidCountry: string | null;
+  /** 识鸟手选省州代码（null = 整个国家）/ Manual Bird-ID region code (null = entire country). */
+  birdidRegion: string | null;
   quota3: number;
   quota2: number;
   /** Aesthetics share of the V2 ranking, %. */
@@ -28,6 +33,8 @@ export const DEFAULT_PARAMS: QuickParams = {
   flightCheck: true,
   burstCheck: true,
   birdidAuto: true,
+  birdidCountry: null,
+  birdidRegion: null,
   quota3: 15,
   quota2: 25,
   aesShare: 35,
@@ -42,6 +49,7 @@ export const DEFAULT_PARAMS: QuickParams = {
 export function applyEngineValues(prev: QuickParams, vals: Record<string, unknown>): QuickParams {
   const pick = <T,>(key: string, convert: (v: unknown) => T, old: T): T =>
     vals[key] !== undefined && vals[key] !== null ? convert(vals[key]) : old;
+  const loc = vals["birdid_location"] !== undefined ? parseBirdIdLocation(vals["birdid_location"]) : null;
   return {
     ...prev,
     skillLevel: pick("skill_level", String, prev.skillLevel),
@@ -49,6 +57,8 @@ export function applyEngineValues(prev: QuickParams, vals: Record<string, unknow
     flightCheck: pick("flight_check", Boolean, prev.flightCheck),
     burstCheck: pick("burst_check", Boolean, prev.burstCheck),
     birdidAuto: pick("birdid_auto_identify", Boolean, prev.birdidAuto),
+    birdidCountry: loc ? loc.country : prev.birdidCountry,
+    birdidRegion: loc ? loc.region : prev.birdidRegion,
     quota3: pick("rating_quota3", Number, prev.quota3),
     quota2: pick("rating_quota2", Number, prev.quota2),
     aesShare: pick("v2_aesthetics_weight", Number, prev.aesShare),
