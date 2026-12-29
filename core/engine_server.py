@@ -489,7 +489,12 @@ class EngineServer:
                 removed = msg.get("removed") or []
                 if not (isinstance(paths, list) and isinstance(edits, dict) and isinstance(removed, list)):
                     raise AnimationError("bad_request")
+                orientations = msg.get("orientations") or {}
+                if not isinstance(orientations, dict):
+                    raise AnimationError("bad_request")
                 options: Dict[str, Any] = {
+                    "orientations": {str(k): tuple(v) if isinstance(v, list) else v
+                                     for k, v in orientations.items()},
                     "edits": {str(k): (float(v[0]), float(v[1])) for k, v in edits.items()},
                     "removed": [str(p) for p in removed],
                     "aspect": str(msg.get("aspect") or "1:1"),

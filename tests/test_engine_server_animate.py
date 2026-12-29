@@ -52,3 +52,21 @@ def test_capability_is_advertised_and_required():
     assert "animate" in json.loads(out.getvalue())["capabilities"]
     lock = json.loads((ROOT / "app" / "engine.lock.json").read_text(encoding="utf-8"))
     assert "animate" in lock["required_capabilities"]
+    assert "animate-orient" in json.loads(out.getvalue())["capabilities"]
+    assert "animate-orient" in lock["required_capabilities"]
+
+
+def test_orientations_reach_the_animator():
+    seen = []
+
+    class Recorder(FakeAnimator):
+        def analyze(self, paths, on_progress=None, **kwargs):
+            seen.append(kwargs.get("orientations"))
+            return {}
+
+    server = EngineServer(stdin_stream=io.StringIO(""), stdout_stream=io.StringIO())
+    server._animator = Recorder()
+    server._handle_animate("a", {"cmd": "animate_analyze", "paths": ["照片.jpg"],
+                                 "orientations": {"照片.jpg": [1, 6]}})
+    server._active_thread.join(timeout=10)
+    assert seen == [{"照片.jpg": (1, 6)}]

@@ -350,3 +350,48 @@ def test_overlay_cache_only_keeps_shared_overlays(tmp_path):
     _composite_overlay(rgb, str(frame1_png), cache, cacheable=str(frame1_png) in shared)
     _composite_overlay(rgb, str(frame2_png), cache, cacheable=str(frame2_png) in shared)
     assert list(cache.keys()) == [str(shared_png)]
+
+
+@pytest.mark.parametrize("source,target", [(1, 6), (1, 8), (1, 3), (8, 1), (6, 8), (1, 2), (1, 5), (1, 7)])
+def test_turn_matches_what_the_shell_shows(source, target):
+    """R3: 由文件方向换到软件里看到的方向，结果须与对原始像素直接按目标方向摆放一致。"""
+    from PIL import ImageOps
+
+    from core.animation.pipeline import _turn
+
+    stored = np.random.default_rng(1).integers(0, 255, (6, 10, 3)).astype(np.uint8)
+
+    def shown(orientation):
+        img = Image.fromarray(stored)
+        exif = img.getexif()
+        exif[274] = orientation
+        return np.array(ImageOps.exif_transpose(img))
+
+    assert np.array_equal(_turn(shown(source), (source, target)), shown(target))
+
+
+def test_orientations_turn_analysis_and_output_and_refresh_the_cache(clip, tmp_path):
+    """R3: 旋转过的照片按显示方向识别和出图；改了方向后缓存失效。"""
+    fake, paths = clip
+    anim = Animator(load=lambda p: np.array(Image.open(p).convert("RGB")),
+                    boxes=lambda rgb: [(0.9, (rgb.shape[1] * 0.25, rgb.shape[0] * 0.25,
+                                              rgb.shape[1] * 0.75, rgb.shape[0] * 0.75))],
+                    pose=lambda rgb, box: ((rgb.shape[1] * 0.45, rgb.shape[0] * 0.45), 0.9,
+                                           (rgb.shape[1] * 0.4, rgb.shape[0] * 0.45)))
+    upright = anim.analyze(paths)
+    assert (upright["width"], upright["height"]) == (800, 600)
+    turned = {p: (1, 6) for p in paths}
+    result = anim.analyze(paths, orientations=turned)
+    assert (result["width"], result["height"]) == (600, 800)
+    out = anim.render(paths, str(tmp_path / "旋转"), aspect="4:5", long_edge=250, orientations=turned)
+    with Image.open(out) as gif:
+        assert gif.size == (200, 250)
+    again = anim.analyze(paths)
+    assert (again["width"], again["height"]) == (800, 600)
+
+
+@pytest.mark.parametrize("bad", [(0, 6), (1, 9), (1,), "6"])
+def test_bad_orientations_are_rejected(clip, bad):
+    fake, paths = clip
+    with pytest.raises(AnimationError, match="bad_request"):
+        animator(fake).analyze(paths, orientations={paths[0]: bad})

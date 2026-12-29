@@ -52,6 +52,44 @@ def _load(path: str) -> np.ndarray:
     return np.array(load_image(path).convert("RGB"))
 
 
+# 方向号到「原始像素 → 显示画面」的操作：(先左右翻转, 再逆时针转 90° 的次数)
+# EXIF orientation to the stored-to-shown operation: (flip left-right first, counter-clockwise quarter turns)
+_ORIENT = {1: (False, 0), 2: (True, 0), 3: (False, 2), 4: (True, 2),
+           5: (True, 1), 6: (False, 3), 7: (True, 3), 8: (False, 1)}
+
+
+def _turn(rgb: np.ndarray, turn: Tuple[int, int]) -> np.ndarray:
+    """
+    把按文件自身方向摆好的画面换成软件里看到的方向。
+    Turn a picture already upright by the file's own orientation into the one the shell shows.
+
+    参数 / Parameters:
+        rgb: 按文件方向摆正的图 / The image upright by the file's orientation.
+        turn: (文件方向, 目标方向)，均为 EXIF 1-8 / (file orientation, shown orientation), EXIF 1-8.
+
+    返回 / Returns:
+        np.ndarray: 按目标方向摆放的图（连续内存）/ The image in the shown orientation, contiguous.
+    """
+    flip, quarters = _ORIENT[turn[0]]
+    stored = np.rot90(rgb, -quarters)
+    if flip:
+        stored = stored[:, ::-1]
+    flip, quarters = _ORIENT[turn[1]]
+    if flip:
+        stored = stored[:, ::-1]
+    return np.ascontiguousarray(np.rot90(stored, quarters))
+
+
+def _turns(orientations: Optional[Mapping[str, Sequence[int]]]) -> Dict[str, Tuple[int, int]]:
+    """校验外壳传来的方向表 / validate the shell's orientation table."""
+    out: Dict[str, Tuple[int, int]] = {}
+    for path, pair in (orientations or {}).items():
+        if not (isinstance(pair, (list, tuple)) and len(pair) == 2 and all(v in _ORIENT for v in pair)):
+            raise AnimationError("bad_request")
+        out[path] = (pair[0], pair[1])
+    return out
+
+
 class _Models:
     """引擎里现成的 YOLO 与关键点模型，首次用到才加载 / the engine's models, loaded on first use."""
 
@@ -111,6 +149,7 @@ class Animator:
         self._frames: Dict[str, Dict[str, Any]] = {}
         self._links: Dict[tuple, Tuple[np.ndarray, float]] = {}
         self._last: Optional[Tuple[str, np.ndarray]] = None
+        self._turned: Dict[str, Tuple[int, int]] = {}
         self._proc_lock = threading.Lock()
         self._active_proc: Optional[subprocess.Popen] = None
 
@@ -133,17 +172,23 @@ class Animator:
             except Exception:
                 pass
 
+    def _upright(self, path: str) -> np.ndarray:
+        """读图并换到软件里看到的方向 / load a photo in the orientation the shell shows."""
+        turn = self._turned.get(path)
+        rgb = self._load(path)
+        return _turn(rgb, turn) if turn else rgb
+
     def _read(self, path: str) -> np.ndarray:
         """
         分析时只留最近一张，找鸟和找眼共用一次读图。
         Keep only the latest photo while analysing, so both models share one decode.
         """
         if self._last is None or self._last[0] != path:
-            self._last = (path, self._load(path))
+            self._last = (path, self._upright(path))
         return self._last[1]
 
     def _detect(self, path: str) -> Dict[str, Any]:
-        key = os.path.getmtime(path)
+        key = (os.path.getmtime(path), self._turned.get(path))
         hit = self._frames.get(path)
         if hit is None or hit["key"] != key:
             rgb = self._read(path)
@@ -187,7 +232,8 @@ class Animator:
     def analyze(self, paths: Sequence[str], edits: Optional[Mapping[str, Point]] = None,
                 removed: Sequence[str] = (), aspect: str = "1:1", framing: float = FRAMING,
                 on_progress: Optional[Callable[[int, int], None]] = None,
-                cancelled: Callable[[], bool] = lambda: False) -> Dict[str, Any]:
+                cancelled: Callable[[], bool] = lambda: False,
+                orientations: Optional[Mapping[str, Sequence[int]]] = None) -> Dict[str, Any]:
         """
         逐帧识别并求出裁剪框。
         Detect every frame and work out its crop rectangle.
@@ -199,6 +245,8 @@ class Animator:
             aspect: "1:1" | "4:5" | "16:9"
             framing: 1 = 整只鸟刚好装下，更小则以鸟眼为中心拉近 / 1 just fits the whole bird,
                 smaller values zoom towards the eye.
+            orientations: 软件里旋转过的照片 {path: (文件方向, 显示方向)}，EXIF 1-8
+                Photos rotated in the shell: {path: (file orientation, shown orientation)}.
 
         返回 / Returns:
             dict: frames（status、eye、rect、manual 均按归一化坐标）、usable、width、height、crop_long
@@ -211,6 +259,7 @@ class Animator:
             raise AnimationError("too_many")
         if aspect not in ASPECTS:
             raise AnimationError("bad_request")
+        self._turned = _turns(orientations)
         try:
             return self._analyze(paths, edits or {}, set(removed), aspect, framing, on_progress, cancelled)
         finally:
@@ -305,7 +354,8 @@ class Animator:
                long_edge: int = 1080, fps: int = 8, fmt: str = "gif",
                overlays: Optional[Mapping[str, str]] = None,
                on_progress: Optional[Callable[[int, int], None]] = None,
-               cancelled: Callable[[], bool] = lambda: False) -> str:
+               cancelled: Callable[[], bool] = lambda: False,
+               orientations: Optional[Mapping[str, Sequence[int]]] = None) -> str:
         """
         写出循环 GIF 或 MP4，返回路径；重名加序号，取消时不留半成品。
         Write a looping GIF or MP4 and return its path; never overwrites, leaves nothing when cancelled.
@@ -323,7 +373,8 @@ class Animator:
         fmt = (fmt or "gif").lower()
         if fmt not in FORMATS:
             raise AnimationError("bad_request")
-        result = self.analyze(paths, edits, removed, aspect, framing, cancelled=cancelled)
+        result = self.analyze(paths, edits, removed, aspect, framing, cancelled=cancelled,
+                              orientations=orientations)
         used = [f for f in result["frames"] if f["rect"]]
         if len(used) < 2:
             raise AnimationError("too_few")
@@ -366,7 +417,7 @@ class Animator:
             for n, frame in enumerate(used):
                 if cancelled():
                     raise Cancelled()
-                cut = _crop(self._load(frame["path"]), frame["rect"], size)
+                cut = _crop(self._upright(frame["path"]), frame["rect"], size)
                 ov_path = overlays.get(frame["path"]) if overlays else None
                 if ov_path:
                     cut = _composite_overlay(cut, ov_path, overlay_cache, cacheable=ov_path in shared_overlays)
@@ -403,7 +454,7 @@ class Animator:
         for n, frame in enumerate(used):
             if cancelled():
                 raise Cancelled()
-            cut = _crop(self._load(frame["path"]), frame["rect"], size)
+            cut = _crop(self._upright(frame["path"]), frame["rect"], size)
             ov_path = overlays.get(frame["path"]) if overlays else None
             if ov_path:
                 cut = _composite_overlay(cut, ov_path, overlay_cache, cacheable=ov_path in shared_overlays)

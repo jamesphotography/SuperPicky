@@ -32,6 +32,7 @@
     "set-rating-pick",
     "files-from",
     "animate",
-    "animate-mp4"
+    "animate-mp4",
+    "animate-orient"
   ]
 }
