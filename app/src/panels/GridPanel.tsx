@@ -276,7 +276,7 @@ export function GridPanel(p: GridPanelProps) {
           {p.hideSort && <span className="text-text-tertiary">{t("filter.title")}</span>}
           {(() => {
             const ratingActive = isRatingFiltering(filter);
-            const opSymbol = RATING_OPS.find((item) => item.op === filter.ratingOp)?.symbol ?? "≥";
+            const opSymbol = RATING_OPS.find((item) => item.op === filter.ratingOp)?.symbol ?? "=";
             const starLabel = (n: number) =>
               filter.ratingOp === "eq"
                 ? t("filter.equalTo", { count: n })
@@ -350,7 +350,7 @@ export function GridPanel(p: GridPanelProps) {
                         role="menuitemradio"
                         aria-checked={isUnratedOnly}
                         onClick={() => {
-                          onFilter({ ...filter, ratingOp: "eq", rating: 0 });
+                          onFilter({ ...filter, ratingOp: "unrated", rating: 0 });
                           close();
                         }}
                         className={clsx(

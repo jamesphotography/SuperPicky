@@ -300,9 +300,12 @@ pub fn head_frame_with(
     let place = |centre: f64, size: f64, lo: f64, len: f64, limit: f64| {
         let max_left = (limit - size).max(0.0);
         let ideal = centre - size / 2.0;
-        let placed = if len + 2.0 * room <= size {
+        // 框宽是先除后乘算出来的，可能比「鸟 + 留白」小一个舍入误差。
+        // The box width is divided then multiplied back, so it can fall short by a rounding error.
+        const EPS: f64 = 1e-9;
+        let placed = if len + 2.0 * room <= size + EPS {
             ideal.min(lo - room).max(lo + len + room - size)
-        } else if len <= size {
+        } else if len <= size + EPS {
             ideal.min(lo).max(lo + len - size)
         } else {
             ideal
@@ -371,6 +374,26 @@ mod tests {
         assert!((share(left) - 2.0 / 3.0).abs() < 0.02, "{}", share(left));
         assert!((share(front) - 0.5).abs() < 0.02, "{}", share(front));
         assert_eq!(front, head_frame(bird, Some(Head { at: (0.5, 0.42), beak: None }), 1.5));
+    }
+
+    /// 鸟连同留白放得下时，舍入误差不能让一侧的留白丢掉。
+    /// When the bird and its room fit, rounding must not cost either side its room.
+    #[test]
+    fn head_frame_keeps_room_despite_rounding() {
+        for aspect in [1.5, 2.0 / 3.0, 4.0 / 3.0, 0.75] {
+            for i in 1..400 {
+                let w = 0.10 + i as f64 * 0.0007;
+                let bird = [0.30, 0.45, w, 0.03];
+                // 头靠左、朝左，把框往左推 / Head on the left facing left pushes the crop left.
+                let head = Some(Head { at: (0.31, 0.46), beak: Some((0.30, 0.46)) });
+                let c = head_frame(bird, head, aspect);
+                let room = (w * aspect).max(0.03) * DEFAULT_HEAD_ROOM / aspect;
+                if w + 2.0 * room <= c[2] + 1e-9 && bird[0] - room >= 0.0 && bird[0] + w + room <= 1.0 {
+                    assert!(c[0] <= bird[0] - room + 1e-9, "left room lost: aspect={aspect} w={w} {c:?}");
+                    assert!(c[0] + c[2] >= bird[0] + w + room - 1e-9, "right room lost: aspect={aspect} w={w} {c:?}");
+                }
+            }
+        }
     }
 
     #[test]

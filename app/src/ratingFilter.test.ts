@@ -21,11 +21,12 @@ describe("ratingFilter", () => {
     expect(isRatingFiltering({ ratingOp: "gte", rating: 2 })).toBe(true);
     expect(isUnratedOnlyFilter({ ratingOp: "gte", rating: 2 })).toBe(false);
 
-    expect(isRatingFiltering({ ratingOp: "eq", rating: 0 })).toBe(true);
-    expect(isUnratedOnlyFilter({ ratingOp: "eq", rating: 0 })).toBe(true);
-
-    expect(isRatingFiltering({ ratingOp: "lte", rating: 0 })).toBe(true);
-    expect(isUnratedOnlyFilter({ ratingOp: "lte", rating: 0 })).toBe(true);
+    // 只换比较符、还没点星时不能筛掉照片 / Picking an operator before a star must not hide anything.
+    expect(isRatingFiltering({ ratingOp: "eq", rating: 0 })).toBe(false);
+    expect(isRatingFiltering({ ratingOp: "lte", rating: 0 })).toBe(false);
+    expect(isRatingFiltering({ ratingOp: "unrated", rating: 0 })).toBe(true);
+    expect(isUnratedOnlyFilter({ ratingOp: "unrated", rating: 0 })).toBe(true);
+    expect(isUnratedOnlyFilter({ ratingOp: "eq", rating: 0 })).toBe(false);
 
     expect(isRatingFiltering({ ratingOp: "eq", rating: 1 })).toBe(true);
     expect(isUnratedOnlyFilter({ ratingOp: "eq", rating: 1 })).toBe(false);
@@ -36,11 +37,12 @@ describe("ratingFilter", () => {
     expect(matched({ ratingOp: "gte", rating: 2 })).toEqual([2, 3, 4, 5]);
     expect(matched({ ratingOp: "gte", rating: 5 })).toEqual([5]);
 
-    expect(matched({ ratingOp: "eq", rating: 0 })).toEqual([0]);
+    expect(matched({ ratingOp: "eq", rating: 0 })).toEqual(ALL_RATINGS);
+    expect(matched({ ratingOp: "unrated", rating: 0 })).toEqual([0]);
     expect(matched({ ratingOp: "eq", rating: 1 })).toEqual([1]);
     expect(matched({ ratingOp: "eq", rating: 2 })).toEqual([2]);
 
-    expect(matched({ ratingOp: "lte", rating: 0 })).toEqual([0]);
+    expect(matched({ ratingOp: "lte", rating: 0 })).toEqual(ALL_RATINGS);
     expect(matched({ ratingOp: "lte", rating: 2 })).toEqual([0, 1, 2]);
     expect(matched({ ratingOp: "lte", rating: 5 })).toEqual([0, 1, 2, 3, 4, 5]);
   });
@@ -59,5 +61,9 @@ describe("ratingFilter", () => {
     const cleared = toggleStarRating(eq3, 3);
     expect(cleared).toEqual({ ratingOp: "gte", rating: 0, flag: "all" });
     expect(isRatingFiltering(cleared)).toBe(false);
+  });
+
+  it("leaves the unrated-only filter for '=' when a star is clicked", () => {
+    expect(toggleStarRating({ ratingOp: "unrated" as const, rating: 0 }, 3)).toEqual({ ratingOp: "eq", rating: 3 });
   });
 });

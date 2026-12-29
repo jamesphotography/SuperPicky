@@ -216,6 +216,8 @@ export function Workspace({
 
   const handleKeyDown = useCallback(
     (side: PanelSide, e: ReactKeyboardEvent<HTMLDivElement>) => {
+      // 不让窗口级的快捷键再处理这次按键 / Keep the window-level shortcuts from acting on this key too.
+      if (e.key === "Home" || e.key === "ArrowLeft" || e.key === "ArrowRight") e.stopPropagation();
       if (e.key === "Home") {
         e.preventDefault();
         commitWidth(side, defaultPanelWidth(side));

@@ -3,8 +3,11 @@
  * Pure star-rating filter operators and matching rules (Lightroom Classic >= / = / <= semantics).
  */
 
-/** 星级比较符：大于等于 / 等于 / 小于等于 / Star rating comparison operator. */
-export type RatingOp = "gte" | "eq" | "lte";
+/**
+ * 星级比较符：大于等于 / 等于 / 小于等于；`unrated` 是单独的「仅未评星」。
+ * Star rating comparison operator; `unrated` is the separate "unrated only" choice.
+ */
+export type RatingOp = "gte" | "eq" | "lte" | "unrated";
 
 export const RATING_OPS: ReadonlyArray<{ op: RatingOp; symbol: string }> = [
   { op: "gte", symbol: "≥" },
@@ -15,24 +18,24 @@ export const RATING_OPS: ReadonlyArray<{ op: RatingOp; symbol: string }> = [
 export interface RatingFilterState {
   /** 星级比较符（默认 ≥）/ Rating comparison operator (defaults to >=). */
   ratingOp: RatingOp;
-  /** 目标星级 0–5；ratingOp === "gte" 且 rating === 0 表示不按星级筛选。/ Target rating 0–5; gte + 0 means unfiltered. */
+  /** 目标星级 0–5；0 表示还没点星（`unrated` 除外），不筛选。/ Target rating 0–5; 0 means no star picked yet (except `unrated`), so unfiltered. */
   rating: number;
 }
 
 /**
- * 星级筛选是否生效：选了 1–5★，或在 = / ≤ 下筛选 0★（未评星）。
- * Whether the star-rating filter is active (1–5 stars, or unrated 0-star under = / <=).
+ * 星级筛选是否生效：点了 1–5★，或选了「仅未评星」。只换比较符不算。
+ * Whether the star-rating filter is active: a star picked, or "unrated only". An operator alone is not.
  */
 export function isRatingFiltering(f: RatingFilterState): boolean {
-  return f.rating > 0 || f.ratingOp !== "gte";
+  return f.rating > 0 || f.ratingOp === "unrated";
 }
 
 /**
- * 是否处于「仅未评星（0 星）」状态（= 0 或 ≤ 0）。
- * Whether the filter specifically targets unrated (0-star) photos (= 0 or <= 0).
+ * 是否处于「仅未评星（0 星）」状态。
+ * Whether the filter specifically targets unrated (0-star) photos.
  */
 export function isUnratedOnlyFilter(f: RatingFilterState): boolean {
-  return f.rating === 0 && f.ratingOp !== "gte";
+  return f.ratingOp === "unrated";
 }
 
 /**
@@ -41,6 +44,7 @@ export function isUnratedOnlyFilter(f: RatingFilterState): boolean {
  */
 export function matchesRating(photoRating: number, f: RatingFilterState): boolean {
   if (!isRatingFiltering(f)) return true;
+  if (f.ratingOp === "unrated") return photoRating === 0;
   if (f.ratingOp === "eq") return photoRating === f.rating;
   if (f.ratingOp === "lte") return photoRating <= f.rating;
   return photoRating >= f.rating;
@@ -54,5 +58,5 @@ export function toggleStarRating<T extends RatingFilterState>(f: T, star: number
   if (f.rating === star) {
     return { ...f, rating: 0, ratingOp: "gte" };
   }
-  return { ...f, rating: star };
+  return { ...f, rating: star, ratingOp: f.ratingOp === "unrated" ? "eq" : f.ratingOp };
 }
