@@ -115,7 +115,7 @@
 3. **真实图形界面交互点击验证**：当前无交互式桌面 GUI 操作环境，尚未在真实运行的 macOS `.app` 窗口里人工点击三个入口、横/竖拍对焦框视觉核对、GIF/MP4 播放及微信转发验证。调试版跑源码引擎的验证命令：
    ```bash
    SUPERPICKY_ENGINE=/Library/Frameworks/Python.framework/Versions/3.13/bin/python3 \
-   SUPERPICKY_ENGINE_ARGS="/Users/jameszhenyu/Documents/JamesAPPS/SuperPicky2026/main.py --cli" \
+   SUPERPICKY_ENGINE_ARGS="/Users/jameszhenyu/Documents/JamesAPPS/SuperPicky2026/engine_main.py" \
    ./app/target/debug/bundle/macos/SuperPicky.app/Contents/MacOS/superpicky
    ```
 
