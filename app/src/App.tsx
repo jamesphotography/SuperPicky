@@ -1068,16 +1068,19 @@ export default function App() {
     () => (folder ? buildTimeKeys(folder.entries, captures?.gen === folder.generation ? captures.taken : undefined) : undefined),
     [folder, captures],
   );
-  // The filtered & sorted view: indices into folder.entries.
-  const baseItems = useMemo(() => {
+  // 通过普通筛选（媒体、未看、星级、旗标、色标、元数据筛选）的候选索引，
+  // 供选片结果栏的鸟种下拉计数与最终网格列表共用，保证数字与结果一致。
+  // Indices passing the app-level filters (media, unseen, rating, flag, labels, metadata),
+  // shared by the culling species dropdown counts and final list.
+  const preCullingItems = useMemo(() => {
     if (!folder) return [];
     const all = folder.entries.map((_, i) => i);
     const hasFilter = isFiltering(filter);
     const useMeta = isMetaFilterActive(metaFilter);
-    if (!hasFilter && !culling.filterActive && !useMeta && sortOrder === "name") return all;
+    if (!hasFilter && !useMeta) return all;
     const activeMetaList = metaIndex && metaIndex.gen === folder.generation ? metaIndex.items : null;
     const isEn = i18n.language === "en";
-    const filtered = all.filter((i) => {
+    return all.filter((i) => {
       const e = folder.entries[i];
       if (useMeta && !matchesMetaFilter(metaFilter, e, activeMetaList?.[i] ?? null, sp?.records[i] ?? null, isEn)) {
         return false;
@@ -1092,8 +1095,18 @@ export default function App() {
         if (filter.flag === "unflagged" && (e.isVideo || m.flag !== null)) return false;
         if (filter.labels.length > 0 && (!m.label || !filter.labels.includes(m.label))) return false;
       }
-      return culling.matches(i);
+      return true;
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- marksVersion invalidates getMark
+  }, [folder, filter, hideSeen, sp, metaFilter, metaIndex, marksVersion, i18n.language]);
+
+  // The filtered & sorted view: indices into folder.entries.
+  const baseItems = useMemo(() => {
+    if (!folder) return [];
+    if (!culling.filterActive && sortOrder === "name") return preCullingItems;
+    const filtered = culling.filterActive
+      ? preCullingItems.filter((i) => culling.matches(i))
+      : [...preCullingItems];
     const byCulling = culling.compare;
     if (byCulling) {
       filtered.sort((a, b) => byCulling(a, b) || compareEntryIndices(folder.entries, a, b, sortOrder, timeKeys));
@@ -1101,8 +1114,12 @@ export default function App() {
       filtered.sort((a, b) => compareEntryIndices(folder.entries, a, b, sortOrder, timeKeys));
     }
     return filtered;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- marksVersion invalidates getMark
-  }, [folder, filter, hideSeen, sortOrder, timeKeys, sp, culling.filterActive, culling.matches, culling.compare, metaFilter, metaIndex, marksVersion, i18n.language]);
+  }, [folder, preCullingItems, sortOrder, timeKeys, culling.filterActive, culling.matches, culling.compare]);
+
+  const spSpecies = useMemo(
+    () => culling.speciesFor(preCullingItems),
+    [culling.speciesFor, preCullingItems],
+  );
 
   // Reset expanded stack IDs when switching folders.
   const folderGen = folder?.generation ?? -1;
@@ -3336,6 +3353,7 @@ export default function App() {
               }
               onOpenBatches={() => setBatchesOpen(true)}
               {...culling.gridProps}
+              spSpecies={spSpecies}
               metaFilterOpen={metaFilterOpen}
               metaFilterActive={isMetaFilterActive(metaFilter)}
               // 顶栏已有排序和筛选时，网格上方不再重复 / Not repeated above the grid when the top bar has them.

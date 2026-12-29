@@ -90,12 +90,138 @@ export interface CullingView {
   english: boolean;
 }
 
+/**
+ * 「其他鸟类」（有鸟但未识别出鸟种）的筛选哨兵值。
+ * 使用语言无关的常量而非展示文案，避免切换中/英文或自定义标签撞名。
+ *
+ * Sentinel value for the "Other birds" (detected bird, unidentified species) filter.
+ * Language-independent so switching locales or adding custom tags never collides.
+ */
+export const OTHER_BIRDS_SPECIES = "__superpicky_other_birds__";
+
 /** 鸟名：优先界面语言，没有就用另一种 / Species name in the UI language, else the other one. */
 export function speciesLabel(
   r: { speciesCn: string | null; speciesEn: string | null },
   english: boolean,
 ): string | null {
   return english ? r.speciesEn || r.speciesCn : r.speciesCn || r.speciesEn;
+}
+
+/**
+ * 判断单条选片记录是否属于「其他鸟类」：检测到鸟但未识别出确认鸟种
+ * （含低置信度候选与未开自动识鸟的鸟照，不含无鸟照片）。
+ *
+ * Returns true when a culling record has a detected bird without a confirmed
+ * species name (includes low-confidence candidates and runs with bird ID off;
+ * excludes no-bird shots).
+ */
+export function isOtherBird(
+  r: { hasBird: boolean; speciesCn: string | null; speciesEn: string | null },
+  english: boolean,
+): boolean {
+  return r.hasBird && speciesLabel(r, english) === null;
+}
+
+/**
+ * 判断单条选片记录是否命中鸟种筛选条件（支持具体鸟名与「其他鸟类」哨兵）。
+ *
+ * Checks whether a culling record satisfies the active species filter
+ * (either a concrete species label or the OTHER_BIRDS_SPECIES sentinel).
+ */
+export function matchesSpecies(
+  r: { hasBird: boolean; speciesCn: string | null; speciesEn: string | null },
+  species: string,
+  english: boolean,
+): boolean {
+  return species === OTHER_BIRDS_SPECIES ? isOtherBird(r, english) : speciesLabel(r, english) === species;
+}
+
+/**
+ * 检查全目录的选片记录中是否还存在指定鸟种（含「其他鸟类」）。
+ * 用于刷新后判断当前选中的鸟种是否已被全部改名/移除。
+ *
+ * Checks whether any record in the folder still matches `species`
+ * (including OTHER_BIRDS_SPECIES). Used after refreshes to detect when
+ * the selected bucket has been completely emptied (e.g., batch rename).
+ */
+export function hasSpeciesInFolder(
+  sp: SuperPickyFolder | null,
+  species: string,
+  english: boolean,
+): boolean {
+  if (!sp) return false;
+  return sp.records.some((r) => r != null && matchesSpecies(r, species, english));
+}
+
+/**
+ * 构建「选片结果」栏鸟种下拉列表，返回 `[value, count][]`：
+ * - 仅统计 `indices`（已通过星级、旗标等主筛选的候选）且满足除 `species` 外全部选片/美学条件的照片；
+ * - 已识别鸟种按张数降序、同名按字典序排列；
+ * - 「其他鸟类」（`OTHER_BIRDS_SPECIES`）有匹配照片时固定排在末尾；
+ * - 若当前已选中某项、在当前筛选档下为 0 张但目录中仍有记录，保留 `(0)` 选项避免切换星级时丢失选择。
+ *
+ * Build `[value, count][]` entries for the ResultsBar species dropdown:
+ * - Counts photos within `indices` (base-filtered candidates) passing all non-species
+ *   culling/aesthetics filters so dropdown counts match visible results;
+ * - Sorts identified species by count descending, then alphabetically;
+ * - Appends `OTHER_BIRDS_SPECIES` at the end when unidentified birds are present;
+ * - Keeps an active `spFilter.species` at count 0 while the folder still has records
+ *   for it, so star-filter toggles do not drop the user's selection.
+ */
+export function buildSpeciesList(
+  v: CullingView,
+  isVideo: (idx: number) => boolean,
+  indices?: readonly number[],
+): [string, number][] {
+  const { sp, spFilter, english } = v;
+  if (!sp) return [];
+
+  const withoutSpecies: CullingView =
+    spFilter.species === null ? v : { ...v, spFilter: { ...spFilter, species: null } };
+  const map = new Map<string, number>();
+  let otherCount = 0;
+
+  const visit = (idx: number) => {
+    if (isVideo(idx)) return;
+    const r = sp.records[idx];
+    if (!r) return;
+    if (!matchesCulling(withoutSpecies, idx, false)) return;
+    const name = speciesLabel(r, english);
+    if (name) {
+      map.set(name, (map.get(name) ?? 0) + 1);
+    } else if (r.hasBird) {
+      otherCount += 1;
+    }
+  };
+
+  if (indices) {
+    for (const idx of indices) visit(idx);
+  } else {
+    for (let i = 0; i < sp.records.length; i += 1) visit(i);
+  }
+
+  const list: [string, number][] = [...map.entries()].sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+  );
+
+  const active = spFilter.species;
+  if (
+    active !== null &&
+    active !== OTHER_BIRDS_SPECIES &&
+    !map.has(active) &&
+    hasSpeciesInFolder(sp, active, english)
+  ) {
+    list.push([active, 0]);
+  }
+
+  if (
+    otherCount > 0 ||
+    (active === OTHER_BIRDS_SPECIES && hasSpeciesInFolder(sp, OTHER_BIRDS_SPECIES, english))
+  ) {
+    list.push([OTHER_BIRDS_SPECIES, otherCount]);
+  }
+
+  return list;
 }
 
 /** 有筛选或排序在起作用 / Some filter or sort order here changes the list. */
@@ -113,7 +239,7 @@ export function matchesCulling(v: CullingView, idx: number, isVideo: boolean): b
     if (isVideo) return false;
     const r = sp.records[idx];
     if (!r) return false;
-    if (spFilter.species !== null && speciesLabel(r, v.english) !== spFilter.species) return false;
+    if (spFilter.species !== null && !matchesSpecies(r, spFilter.species, v.english)) return false;
     if (spFilter.pickedOnly && !r.picked) return false;
     if (spFilter.flying === "flying" && !r.isFlying) return false;
     if (spFilter.flying === "perched" && r.isFlying) return false;

@@ -93,7 +93,7 @@ export interface FolderOpenedOptions {
 
 export type CullingGridProps = Pick<
   GridPanelProps,
-  | "sp" | "spFilter" | "onSpFilter" | "spSpecies" | "onRunSuperPicky" | "spRunning" | "spProgressPct"
+  | "sp" | "spFilter" | "onSpFilter" | "onRunSuperPicky" | "spRunning" | "spProgressPct"
   | "aesthetics" | "aeFilter" | "onAeFilter" | "onRunAesthetics" | "aeRunning" | "aeProgressPct"
 >;
 export type CullingFolderProps = Pick<
@@ -129,6 +129,8 @@ export interface Culling {
   compare: ((a: number, b: number) => number) | null;
   /** 筛选要用的结果是否已读完 / The results a set filter needs have been read. */
   filterReady(generation: number): boolean;
+  /** 按主筛选后的候选索引统计鸟种下拉列表（含「其他鸟类」）；无选鸟结果时为 undefined / Counts species dropdown entries (including Other birds) within base-filtered candidates; undefined without culling. */
+  speciesFor(indices: readonly number[]): [string, number][] | undefined;
   /** 引擎已分好的连拍组；没有记录的照片不在内 / Burst groups made by the engine, for photos with a record. */
   groupBursts(
     items: number[],

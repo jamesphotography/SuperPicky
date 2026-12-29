@@ -23,6 +23,7 @@ const empty = {
     matches: () => true,
     compare: null,
     filterReady: () => true,
+    speciesFor: () => undefined,
     groupBursts: NO_BURSTS,
     hasBirdCrops: false,
     marksLocked: false,
