@@ -87,6 +87,40 @@ fn engine_request(cmd: &str, req: &AnimationRequest, paths: &[PathBuf]) -> Value
     })
 }
 
+/// 软件里看到的方向与文件自身方向不同的照片 `{路径: [文件方向, 显示方向]}`，引擎据此换算。
+/// Photos shown differently from their file's own orientation, `{path: [file, shown]}`, so the
+/// engine analyses and writes what the user sees.
+fn orientation_table(
+    paths: &[PathBuf],
+    shown: &[Option<u16>],
+    file_orientation: impl Fn(&Path) -> Option<u16>,
+) -> Map<String, Value> {
+    paths
+        .iter()
+        .zip(shown)
+        .filter_map(|(path, shown)| {
+            let shown = (*shown).filter(|o| (1..=8).contains(o))?;
+            let own = file_orientation(path).filter(|o| (1..=8).contains(o)).unwrap_or(1);
+            (own != shown).then(|| (path.to_string_lossy().into_owned(), json!([own, shown])))
+        })
+        .collect()
+}
+
+/// 读出文件自身的方向（与预览用的是同一个值）/ the file's own orientation, the one previews use.
+fn file_orientation(path: &Path) -> Option<u16> {
+    bv_preview::RawFile::open(path).ok()?.info().orientation
+}
+
+/// 给请求补上旋转过的照片的方向；要打开文件，须在阻塞线程里调用。
+/// Adds the orientations of rotated photos to a request; opens files, so call off the async runtime.
+fn add_orientations(request: &mut Value, store: &Store, req: &AnimationRequest, paths: &[PathBuf]) {
+    let shown: Vec<_> = req.indices.iter().map(|i| store.orientation(req.generation, *i as usize)).collect();
+    let table = orientation_table(paths, &shown, file_orientation);
+    if !table.is_empty() {
+        request["orientations"] = Value::Object(table);
+    }
+}
+
 fn paths_of(store: &Store, req: &AnimationRequest) -> Result<Vec<PathBuf>, String> {
     let snap = store.entries_snapshot(req.generation, &req.indices)?;
     if snap.len() != req.indices.len() {
@@ -138,7 +172,15 @@ pub(crate) async fn animation_analyze(
     store: State<'_, Arc<Store>>,
     worker: State<'_, Arc<EngineWorker>>,
 ) -> Result<Value, String> {
-    let request = engine_request("animate_analyze", &req, &paths_of(&store, &req)?);
+    let paths = paths_of(&store, &req)?;
+    let store = Arc::clone(&store);
+    let request = tauri::async_runtime::spawn_blocking(move || {
+        let mut request = engine_request("animate_analyze", &req, &paths);
+        add_orientations(&mut request, &store, &req, &paths);
+        request
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     run(app, Arc::clone(&worker), request).await.map(|mut r| r["result"].take())
 }
 
@@ -323,13 +365,17 @@ pub(crate) async fn animation_render(
         request["format"] = json!(fmt);
     }
 
+    let store = Arc::clone(&store);
     let (thumbs, focus, paths_for_ov) = (Arc::clone(&thumbs), Arc::clone(&focus), paths.clone());
     let req_for_ov = req.clone();
     let app_for_ov = app.clone();
-    let (_guard, overlays) = tauri::async_runtime::spawn_blocking(move || {
-        build_overlays(&req_for_ov, &options, &paths_for_ov, &thumbs, &focus, |done, total| {
-            let _ = app_for_ov.emit("animation-progress", Progress { done, total });
-        })
+    let (mut request, _guard, overlays) = tauri::async_runtime::spawn_blocking(move || {
+        add_orientations(&mut request, &store, &req_for_ov, &paths_for_ov);
+        let (guard, overlays) =
+            build_overlays(&req_for_ov, &options, &paths_for_ov, &thumbs, &focus, |done, total| {
+                let _ = app_for_ov.emit("animation-progress", Progress { done, total });
+            })?;
+        Ok::<_, String>((request, guard, overlays))
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -368,6 +414,17 @@ mod tests {
         assert_eq!(out["removed"], json!(["/照片/a.NEF"]));
         assert_eq!(out["aspect"], "4:5");
         assert_eq!(out["framing"], 1.5);
+    }
+
+    #[test]
+    fn orientations_list_only_photos_shown_differently_from_their_file() {
+        let paths = [PathBuf::from("/照片/a.NEF"), PathBuf::from("/照片/b.NEF"), PathBuf::from("/照片/c.NEF"), PathBuf::from("/照片/d.NEF")];
+        // a 旋转过，b 边车与文件一致，c 没有边车，d 文件没记方向 / rotated, same, untouched, unrecorded
+        let shown = [Some(6), Some(8), None, Some(3)];
+        let table = orientation_table(&paths, &shown, |p| {
+            (!p.ends_with("d.NEF")).then_some(if p.ends_with("b.NEF") { 8 } else { 1 })
+        });
+        assert_eq!(Value::Object(table), json!({ "/照片/a.NEF": [1, 6], "/照片/d.NEF": [1, 3] }));
     }
 
     #[test]
