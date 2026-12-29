@@ -350,6 +350,43 @@ def check_serve(engine: Path, photo: Path) -> None:
             if reply.get("status") != 200 or not birds:
                 raise SystemExit(f"serve 识鸟失败 / recognize failed: {reply!r}")
             print(f"[ok] recognize: {birds[0]['display_name']} {birds[0]['confidence']:.0f}%", flush=True)
+            # 连拍动图检查（中文目录名）：同一样张复制两份，走 serve 的 animate_render 生成 GIF
+            # Burst animation check (Chinese directory): copy the sample twice and export a GIF via serve
+            anim_dir = work / "连拍动图测试"
+            anim_dir.mkdir(parents=True, exist_ok=True)
+            out_dir = anim_dir / "导出结果"
+            f1 = anim_dir / f"帧_01{photo.suffix}"
+            f2 = anim_dir / f"帧_02{photo.suffix}"
+            shutil.copy2(photo, f1)
+            shutil.copy2(photo, f2)
+            send({
+                "cmd": "animate_render",
+                "req_id": "anim_gif",
+                "paths": [str(f1), str(f2)],
+                "edits": {},
+                "removed": [],
+                "aspect": "1:1",
+                "framing": 1.15,
+                "long_edge": 360,
+                "fps": 8,
+                "out_dir": str(out_dir),
+            })
+            anim_reply: Dict = {}
+            for raw in proc.stdout:
+                line = raw.decode("utf-8").strip()
+                if not line.startswith("{"):
+                    continue
+                msg = json.loads(line)
+                if msg.get("req_id") == "anim_gif" and msg.get("type") == "animate_done":
+                    anim_reply = msg
+                    break
+            gif_path = Path(str(anim_reply.get("path") or ""))
+            if anim_reply.get("ok") is not True or not gif_path.is_file():
+                raise SystemExit(f"serve 动图 GIF 失败 / animate_render GIF failed: {anim_reply!r}")
+            header = gif_path.read_bytes()[:6]
+            if header not in (b"GIF87a", b"GIF89a"):
+                raise SystemExit(f"动图输出不是有效 GIF / invalid GIF header: {header!r} ({gif_path})")
+            print(f"[ok] animate_render GIF: {gif_path.name} ({gif_path.stat().st_size} bytes)", flush=True)
             send({"cmd": "shutdown"})
             proc.wait(timeout=30)
             print("[ok] serve", flush=True)
