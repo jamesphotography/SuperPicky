@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { eraseLosses, getIngestPrefs, ingestOutcome, resetIngestPrefs, returnToImport, sameCardFiles, updateIngestPrefs } from "./ingest";
+import { DATE_LAYOUTS, eraseLosses, getIngestPrefs, ingestOutcome, resetIngestPrefs, returnToImport, sameCardFiles, updateIngestPrefs } from "./ingest";
 
 describe("ingest prefs", () => {
   beforeEach(() => {
@@ -33,6 +33,13 @@ describe("ingest prefs", () => {
     expect(p.dateLayout).toBe("day");
     expect(p.verifyVideos).toBe(true);
     expect(p.includePairedJpeg).toBe(false);
+  });
+});
+
+describe("date folder layouts", () => {
+  // Also what a saved preference is checked against after a restart.
+  it("offers every layout the backend knows", () => {
+    expect(DATE_LAYOUTS.map((l) => l.id)).toEqual(["yearDay", "yearMonthDay", "yearMonthDd", "day", "flat"]);
   });
 });
 

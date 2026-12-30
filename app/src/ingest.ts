@@ -31,8 +31,21 @@ const DEFAULTS: IngestPrefs = {
   autoCull: false,
 };
 
+/**
+ * 目录格式的下拉项，也用来核对保存过的设置；`label` 是路径示意，不分目录的文字由界面翻译。
+ * The date folder choices, also what a saved preference is checked against.
+ * `label` shows the path; "flat" is named by the UI's translation.
+ */
+export const DATE_LAYOUTS: readonly { id: DateLayout; label: string }[] = [
+  { id: "yearDay", label: "YYYY / YYYY-MM-DD" },
+  { id: "yearMonthDay", label: "YYYY / MM / YYYY-MM-DD" },
+  { id: "yearMonthDd", label: "YYYY / MM / DD" },
+  { id: "day", label: "YYYY-MM-DD" },
+  { id: "flat", label: "" },
+];
+
 function isDateLayout(v: unknown): v is DateLayout {
-  return v === "yearDay" || v === "day" || v === "flat";
+  return DATE_LAYOUTS.some((l) => l.id === v);
 }
 
 function load(): IngestPrefs {

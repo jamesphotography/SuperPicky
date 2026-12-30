@@ -41,9 +41,17 @@ export function commonDir(dirs: readonly string[]): string {
   return split[0].slice(0, n).join(sep);
 }
 
+/** 文件夹名；`YYYY/MM/DD` 结构拼回完整日期 / The folder's name; the whole date for `YYYY/MM/DD`. */
+function dayName(dir: string): string {
+  const parts = dir.split(/[\\/]/).filter(Boolean);
+  const [year, month, day] = parts.slice(-3);
+  if (/^\d{4}$/.test(year) && /^\d\d$/.test(month) && /^\d\d$/.test(day)) return `${year}-${month}-${day}`;
+  return parts.pop() ?? dir;
+}
+
 /** 一批的名字：日期范围，或文件夹名 / A batch's name: its range of days, or a folder name. */
 export function batchName(dirs: readonly string[]): string {
-  const names = dirs.map((d) => d.split(/[\\/]/).filter(Boolean).pop() ?? d).sort();
+  const names = dirs.map(dayName).sort();
   const [first, last] = [names[0] ?? "", names[names.length - 1] ?? ""];
   if (names.length < 2) return first;
   if (!names.every((n) => /^\d{4}-\d\d-\d\d$/.test(n))) return `${first} +${names.length - 1}`;

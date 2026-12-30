@@ -72,6 +72,14 @@ describe("batch roots", () => {
     expect(batchName(["/p/2025-12-31", "/p/2026-01-01"])).toBe("2025-12-31 ~ 2026-01-01");
     expect(batchName(["D:\\p\\Robins", "D:\\p\\2026-01-01"])).toBe("2026-01-01 +1");
   });
+
+  it("reads the date from YYYY/MM/DD folders", () => {
+    expect(batchName(["/p/2026/12/27"])).toBe("2026-12-27");
+    expect(batchName(["D:\\p\\2026\\12\\27", "D:\\p\\2026\\12\\25"])).toBe("12-25 ~ 12-27");
+    expect(batchName(["/p/2026/01/01", "/p/2025/12/31"])).toBe("2025-12-31 ~ 2026-01-01");
+    // A folder that merely has a two-digit name keeps it.
+    expect(batchName(["/p/trip/27"])).toBe("27");
+  });
 });
 
 describe("what was seen", () => {

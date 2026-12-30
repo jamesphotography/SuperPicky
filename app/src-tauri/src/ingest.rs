@@ -55,6 +55,10 @@ pub struct CardInfo {
 pub enum DateLayout {
     /// `<root>/<YYYY>/<YYYY-MM-DD>`
     YearDay,
+    /// `<root>/<YYYY>/<MM>/<YYYY-MM-DD>`
+    YearMonthDay,
+    /// `<root>/<YYYY>/<MM>/<DD>`
+    YearMonthDd,
     /// `<root>/<YYYY-MM-DD>`
     Day,
     /// `<root>`
@@ -271,11 +275,12 @@ pub fn detect_cards() -> Vec<CardInfo> {
 
 /// Computes the target directory for a file with `date` (`YYYY-MM-DD`).
 pub fn target_dir_for(root: &Path, date: &str, layout: DateLayout, is_video: bool) -> PathBuf {
+    let year = date.get(0..4).unwrap_or("0000");
+    let month = date.get(5..7).unwrap_or("00");
     let base = match layout {
-        DateLayout::YearDay => {
-            let year = date.get(0..4).unwrap_or("0000");
-            root.join(year).join(date)
-        }
+        DateLayout::YearDay => root.join(year).join(date),
+        DateLayout::YearMonthDay => root.join(year).join(month).join(date),
+        DateLayout::YearMonthDd => root.join(year).join(month).join(date.get(8..10).unwrap_or("00")),
         DateLayout::Day => root.join(date),
         DateLayout::Flat => root.to_path_buf(),
     };
@@ -2382,6 +2387,21 @@ mod tests {
             target_dir_for(root, "2026-12-08", DateLayout::Flat, true),
             PathBuf::from("/tmp/photos/Video")
         );
+        assert_eq!(
+            target_dir_for(root, "2026-12-08", DateLayout::YearMonthDd, false),
+            PathBuf::from("/tmp/photos/2026/12/08")
+        );
+        assert_eq!(
+            target_dir_for(root, "2026-12-08", DateLayout::YearMonthDd, true),
+            PathBuf::from("/tmp/photos/2026/12/08/Video")
+        );
+        assert_eq!(
+            target_dir_for(root, "2026-12-08", DateLayout::YearMonthDay, false),
+            PathBuf::from("/tmp/photos/2026/12/2026-12-08")
+        );
+        // The names the front end sends.
+        let named: Vec<DateLayout> = serde_json::from_str(r#"["yearMonthDd","yearMonthDay"]"#).unwrap();
+        assert_eq!(named, [DateLayout::YearMonthDd, DateLayout::YearMonthDay]);
     }
 
     #[test]
