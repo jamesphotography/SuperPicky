@@ -17,7 +17,7 @@ interface Props {
 
 export function Slider({ value, min, max, step = 1, onChange, label, iconMin: Min, iconMax: Max, className }: Props) {
   return (
-    <div className={clsx("flex items-center gap-2 text-text-tertiary", className)} title={label}>
+    <div className={clsx("flex items-center gap-2 text-text-secondary", className)} title={label}>
       {Min && <Min size={ICON.sm} />}
       <input
         type="range"
@@ -29,7 +29,7 @@ export function Slider({ value, min, max, step = 1, onChange, label, iconMin: Mi
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
       />
-      {Max && <Max size={ICON.md} />}
+      {Max && <Max size={ICON.sm} />}
     </div>
   );
 }

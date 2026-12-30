@@ -6,6 +6,8 @@ import {
   Film,
   Flag as FlagIcon,
   FolderTree,
+  Grid2x2,
+  Grid3x3,
   Image,
   Search,
   Inbox,
@@ -548,15 +550,15 @@ export function GridPanel(p: GridPanelProps) {
           <span className="text-reject @max-2xs:hidden">{t("status.rejects", { count: p.counts.rejects })}</span>
           {p.statusNotice && <span className="text-success">{p.statusNotice}</span>}
           <Slider
-            className="ml-auto w-32 min-w-20 shrink"
+            className="ml-auto w-40 min-w-24 shrink"
             label={t("toolbar.thumbSize")}
             min={140}
             max={480}
             step={10}
             value={p.cellSize}
             onChange={p.onCellSize}
-            iconMin={Image}
-            iconMax={Image}
+            iconMin={Grid3x3}
+            iconMax={Grid2x2}
           />
         </footer>
       </div>

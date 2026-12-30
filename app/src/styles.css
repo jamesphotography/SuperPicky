@@ -48,6 +48,7 @@
   --color-speed-blue: #3e7bfa;
   /* Multi-selection tick & primary highlight: SuperPicky 4.x signature teal. */
   --color-select: var(--app-select);
+  --color-slider-track: var(--app-slider-track);
 
   --font-sans: var(--font-ui);
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -67,6 +68,13 @@
   --shadow-shiny: 0 0 24px rgba(255, 255, 255, 0.12);
 }
 
+/* `text-select` 单独取色：底色和描边要深，压在面板上的图标和文字要亮。
+   `text-select` has its own colour: fills are deep enough for white text on them, while
+   icons and text on a panel must be light enough to read. */
+@theme {
+  --text-color-select: var(--app-select-text);
+}
+
 /* Themes. Dark is the default; grey is the neutral 18%-ish surround
    photographers use for judging exposure and colour. */
 :root,
@@ -83,6 +91,8 @@
   --app-text-tertiary: #909090;
   --app-accent: #00d4aa;
   --app-select: #00d4aa;
+  --app-select-text: #00d4aa;
+  --app-slider-track: #6e6e6e;
   --app-border-color: #2a2a2a;
   --app-hover-color: #00e6b8;
 }
@@ -99,6 +109,8 @@
   --app-text-tertiary: rgb(205, 205, 205);
   --app-accent: rgb(230, 230, 230);
   --app-select: #2f6fed;
+  --app-select-text: #d3e2ff;
+  --app-slider-track: #bcbcbc;
   --app-border-color: rgb(138, 138, 138);
   --app-hover-color: rgb(230, 230, 230);
 }
@@ -151,13 +163,13 @@
     appearance: none;
     height: 2px;
     border-radius: 9999px;
-    background: var(--color-border-color);
+    background: var(--color-slider-track);
     cursor: pointer;
   }
   input[type="range"]::-webkit-slider-runnable-track {
     height: 2px;
     border-radius: 9999px;
-    background: var(--color-border-color);
+    background: var(--color-slider-track);
   }
   input[type="range"]::-webkit-slider-thumb {
     -webkit-appearance: none;
@@ -246,7 +258,11 @@
 }
 
 @utility slider-input {
-  @apply h-1 w-full cursor-pointer appearance-none rounded-full bg-bg-primary;
+  @apply w-full cursor-pointer appearance-none rounded-full;
+  height: 4px;
+  &::-webkit-slider-runnable-track {
+    height: 4px;
+  }
   &::-webkit-slider-thumb {
     @apply h-3.5 w-3.5 appearance-none rounded-full bg-accent;
     transition: transform 150ms ease-in-out;

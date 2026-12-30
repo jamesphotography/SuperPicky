@@ -3937,7 +3937,6 @@ export default function App() {
         />
       )}
       {culling.dialogs.exports}
-      {updateDialogOpen && <UpdateCheckDialog onClose={() => setUpdateDialogOpen(false)} />}
       {culling.dialogs.video}
       {helpOpen && (
         <HelpDialog
@@ -4078,6 +4077,8 @@ export default function App() {
           }
         />
       )}
+      {/* 能从设置、帮助里打开：同层的弹窗后画的在上面。Opens from Settings and Help: last drawn is on top. */}
+      {updateDialogOpen && <UpdateCheckDialog onClose={() => setUpdateDialogOpen(false)} />}
       {culling.dialogs.top}
     </div>
   );

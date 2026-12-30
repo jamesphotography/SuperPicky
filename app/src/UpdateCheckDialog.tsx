@@ -81,6 +81,19 @@ export function UpdateCheckDialog({ onClose }: Props) {
     onClose();
   };
 
+  // 盖在设置上面时，Esc 只关这一层；正在下载就不理，免得误按取消了下载。
+  // Above Settings, Esc closes this one only; ignored while downloading, which closing cancels.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!downloading) onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [downloading, onClose]);
+
   const handleStartDownload = async () => {
     if (!result?.updatePackage || downloading) return;
     setDownloading(true);
