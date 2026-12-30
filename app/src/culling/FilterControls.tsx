@@ -16,6 +16,7 @@ import {
   isSpFiltering,
   NO_AE_FILTER,
   NO_SP_FILTER,
+  saveSpSort,
   OTHER_BIRDS_SPECIES,
   type AeSort,
   type AestheticsFilter,
@@ -138,6 +139,7 @@ export function CullingSortSelect({
       onChange={(e) => {
         const v = e.target.value;
         if (v.startsWith("sp:")) {
+          saveSpSort(v.slice(3) as SpSort);
           onFilter({ ...filter, sort: v.slice(3) as SpSort });
         } else {
           onFilter({ ...filter, sort: "name" });

@@ -131,6 +131,7 @@ import { assertPhotosFree, photosLockedMessage } from "./photoLocks";
 import { IS_MAC } from "./platform";
 import { baseName, indexForFile, OpenQueue, selectionForFiles } from "./openFile";
 import { viewAfterOpen } from "./openView";
+import { saveSpSort } from "./culling/filter";
 import { buildTimeKeys, compareEntryIndices, loadSortOrder, saveSortOrder, type SortOrder } from "./sortOrder";
 import {
   buildStackedTiles,
@@ -233,6 +234,8 @@ export default function App() {
   const setSortOrder = useCallback((order: SortOrder) => {
     setSortOrderState(order);
     saveSortOrder(order);
+    // 选了文件名/时间，之后打开目录不再默认回锐度 / Filename/time was picked: stop defaulting to sharpness.
+    saveSpSort("name");
   }, []);
   const [layout, setLayout] = useState(() =>
     setNarrow(initialLayout(getSettings().panelLeft, getSettings().panelRight), isNarrow(window.innerWidth, uiScale())),
