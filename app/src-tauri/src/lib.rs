@@ -65,6 +65,8 @@ mod pano;
 #[cfg(feature = "culling")]
 mod superpicky_engine;
 #[cfg(feature = "culling")]
+mod run_mark;
+#[cfg(feature = "culling")]
 mod engine_worker;
 #[cfg(feature = "culling")]
 mod lightroom;
@@ -2681,10 +2683,6 @@ pub fn run() {
             culling::superpicky_plan,
             #[cfg(feature = "culling")]
             culling::superpicky_identify,
-            #[cfg(feature = "culling")]
-            animation::animation_available,
-            #[cfg(feature = "culling")]
-            animation::animation_mp4_available,
             #[cfg(feature = "culling")]
             animation::animation_analyze,
             #[cfg(feature = "culling")]
