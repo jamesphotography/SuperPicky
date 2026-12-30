@@ -144,12 +144,26 @@ pub fn reveal(path: &Path) -> io::Result<()> {
     }
 }
 
+/// 资源管理器只认反斜杠：子文件夹里照片的路径是混着 `/` 拼出来的（issue #205）。
+/// Explorer only understands backslashes; paths of photos in subfolders arrive with `/`.
+#[cfg(any(target_os = "windows", test))]
+fn windows_path(path: &Path) -> String {
+    path.to_string_lossy().replace('/', "\\")
+}
+
+/// `/select,"路径"`：引号只包住路径，须原样传给 Explorer（Windows 路径里不会有引号）。
+/// The quotes go around the path only, so this is passed to Explorer as written.
+#[cfg(any(target_os = "windows", test))]
+fn explorer_select_arg(path: &Path) -> String {
+    format!("/select,\"{}\"", windows_path(path))
+}
+
 #[cfg(target_os = "windows")]
 pub fn reveal(path: &Path) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
     // Explorer commonly returns exit code 1 even when /select succeeds; spawn without waiting.
-    Command::new("explorer.exe")
-        .arg(format!("/select,{}", path.display()))
-        .spawn()?;
+    // `raw_arg`: `arg` would quote the whole `/select,…` when the path has spaces.
+    Command::new("explorer.exe").raw_arg(explorer_select_arg(path)).spawn()?;
     Ok(())
 }
 
@@ -176,7 +190,7 @@ pub fn open_default(path: &Path) -> io::Result<()> {
     // Windows file names. explorer.exe takes the path as one argument and opens
     // it with the default app; its exit code is unreliable (1 on success), so
     // only a failure to launch is an error.
-    Command::new("explorer.exe").arg(path).spawn()?;
+    Command::new("explorer.exe").arg(windows_path(path)).spawn()?;
     Ok(())
 }
 
@@ -193,6 +207,16 @@ pub fn open_default(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explorer_gets_backslashes_and_a_quoted_path() {
+        // What the front end sends for a photo in a subfolder (issue #205).
+        let mixed = Path::new(r"C:\Users\al\Pictures\2026-12-27\Export/鸟 A.jpg");
+        assert_eq!(windows_path(mixed), r"C:\Users\al\Pictures\2026-12-27\Export\鸟 A.jpg");
+        assert_eq!(explorer_select_arg(mixed), r#"/select,"C:\Users\al\Pictures\2026-12-27\Export\鸟 A.jpg""#);
+        // Favourites send forward slashes only.
+        assert_eq!(windows_path(Path::new("D:/p/a,b/c.cr3")), r"D:\p\a,b\c.cr3");
+    }
     use std::fs;
 
     #[test]
