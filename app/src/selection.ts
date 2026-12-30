@@ -159,6 +159,19 @@ export function pickModsOf(e: { metaKey: boolean; ctrlKey: boolean; shiftKey: bo
   return { meta: isMac ? e.metaKey : e.ctrlKey, shift: e.shiftKey };
 }
 
+/**
+ * 网格里一次点击在按下时还是松开时生效。按在多选里的照片上不能马上改选择：按下也是拖动的开始，
+ * 要把选中的照片一起拖走（issue #189）。没有拖动时浏览器才发 click，这时再只选这一张。
+ *
+ * Whether a grid click picks on press or on click. Pressing a photo of a
+ * multi-selection must not change it yet, as that is also how a drag of all of
+ * them starts; the browser sends `click` only when there was no drag.
+ */
+export function picksOn(event: "press" | "click", mods: PickMods, inMultiSelection: boolean): boolean {
+  const waits = inMultiSelection && !mods.meta && !mods.shift;
+  return waits === (event === "click");
+}
+
 /** The photos an action applies to, ascending. */
 export function targets(s: Selection): number[] {
   if (s.set.size === 0) return s.active === null ? [] : [s.active];
