@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import clsx from "clsx";
 import type { Language } from "../i18n";
 import { atlasErrorText, atlasSearchSpecies, speciesName, type SpeciesInfo } from "./atlasApi";
+import { useEscape } from "./escLayers";
 
 interface Props {
   open: boolean;
@@ -64,14 +65,12 @@ export function SpeciesPicker({ open, onPick, onClose, suggested }: Props) {
     listRef.current?.children[cursor]?.scrollIntoView({ block: "nearest" });
   }, [cursor]);
 
+  useEscape(open, onClose);
+
   if (!open) return null;
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape" && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-    } else if (e.key === "ArrowDown") {
+    if (e.key === "ArrowDown") {
       e.preventDefault();
       e.stopPropagation();
       setCursor((c) => Math.min(Math.max(0, results.length - 1), c + 1));

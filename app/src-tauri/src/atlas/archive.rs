@@ -235,11 +235,24 @@ pub fn plan_target_rel(
     }
 }
 
+/// 归档时为一个鸟种写入过的关键词（含繁体名，改鸟种时一并清掉）。
+/// The keywords that name a species, traditional Chinese included, so a reassign can drop them.
+fn species_keywords(sp: &SpeciesInfo) -> Vec<String> {
+    [Some(&sp.en), sp.zh.as_ref(), sp.zh_tw.as_ref(), sp.sci.as_ref(), sp.family_zh.as_ref()]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.trim().is_empty())
+        .cloned()
+        .collect()
+}
+
 /// Non-destructively writes standard UTF-8 bird species & region XMP into a JPEG copy.
+/// `replaces` is the species the file was filed under before; its keywords are removed.
 #[allow(clippy::too_many_arguments)]
 pub fn write_species_xmp_jpeg(
     jpg_path: &Path,
     sp: &SpeciesInfo,
+    replaces: Option<&SpeciesInfo>,
     country: Option<&str>,
     region: Option<&str>,
     place_note: Option<&str>,
@@ -248,7 +261,13 @@ pub fn write_species_xmp_jpeg(
     conn: &Connection,
 ) -> Result<(), String> {
     let bytes = fs::read(jpg_path).map_err(|e| e.to_string())?;
-    let existing = bv_xmp::jpeg_xmp_packet(&mut Cursor::new(&bytes)).map_err(|e| e.to_string())?;
+    let mut existing = bv_xmp::jpeg_xmp_packet(&mut Cursor::new(&bytes)).map_err(|e| e.to_string())?;
+    // 一次补丁只能做一种关键词操作：先删旧鸟种，再追加新鸟种。
+    // One patch does one keyword operation: drop the old species first, then append the new.
+    if let Some(old) = replaces {
+        let drop = EditorPatch { keywords: Some(KeywordsPatch::Remove(species_keywords(old))), ..Default::default() };
+        existing = Some(apply_editor_patch(existing.as_deref(), &drop).map_err(|e| e.to_string())?);
+    }
 
     let title = match sp.zh.as_deref().filter(|s| !s.trim().is_empty()) {
         Some(zh) => format!("{zh} ({})", sp.en),
@@ -329,6 +348,26 @@ fn copy_verified(src: &Path, dst: &Path) -> Result<u64, String> {
         format!("rename failed: {e}")
     })?;
     Ok(written)
+}
+
+/// 归档库里的文件只进废纸篓，不做永久删除。
+/// Files leaving the archive go to the OS trash; nothing is deleted for good.
+#[cfg(not(test))]
+fn recycle(path: &Path) -> Result<(), String> {
+    crate::fileops::os_trash_paths(&[path.to_path_buf()])
+}
+
+/// 测试里改名代替，免得往本机废纸篓里丢东西 / Tests rename instead of filling the real trash.
+#[cfg(test)]
+fn recycle(path: &Path) -> Result<(), String> {
+    fs::rename(path, trashed_name(path)).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+fn trashed_name(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".trashed");
+    path.with_file_name(name)
 }
 
 /// Archives a batch of confirmed artworks according to `AtlasConfig`.
@@ -419,6 +458,7 @@ pub fn commit_ingest(db: &AtlasDb, items: Vec<CommitItem>) -> Result<CommitResul
             if let Err(e) = write_species_xmp_jpeg(
                 &dst_abs,
                 &sp,
+                None,
                 item.country.as_deref(),
                 item.region.as_deref(),
                 item.place_note.as_deref(),
@@ -435,11 +475,17 @@ pub fn commit_ingest(db: &AtlasDb, items: Vec<CommitItem>) -> Result<CommitResul
         let dhash_int = item.dhash.as_deref().and_then(parse_dhash_hex);
 
         // If upgrading an existing lower-res artwork in place, preserve its id, cover, tags, rating & notes.
+        // 用户改了鸟种就不是「同一件作品的高清版」，按新作品入库，旧的不动。
+        // Another species chosen means this is not a sharper copy of that artwork: add it, keep the old one.
         if let Some(target_id) = item.replace_artwork_id {
             let old_rel: Option<String> = {
                 let conn = db.lock();
-                conn.query_row("SELECT file_rel FROM artwork WHERE id = ?1", [target_id], |r| r.get(0))
-                    .optional()
+                conn.query_row(
+                    "SELECT file_rel FROM artwork WHERE id = ?1 AND class_id = ?2",
+                    [target_id, item.class_id],
+                    |r| r.get(0),
+                )
+                .optional()
                     .ok()
                     .flatten()
             };
@@ -494,11 +540,12 @@ pub fn commit_ingest(db: &AtlasDb, items: Vec<CommitItem>) -> Result<CommitResul
                     continue;
                 }
                 let old_abs = archive_root.join(old_rel.replace('/', std::path::MAIN_SEPARATOR_STR));
-                if old_abs != dst_abs && old_abs.is_file() {
-                    let _ = fs::remove_file(&old_abs);
-                }
+                if old_abs != dst_abs && old_abs.is_file()
+                    && let Err(e) = recycle(&old_abs) {
+                        res.errors.push(format!("{}: {e}", old_abs.display()));
+                    }
                 if cfg.ingest_mode == IngestMode::Move && dst_abs.is_file() {
-                    let _ = trash::delete(&src);
+                    let _ = recycle(&src);
                 }
                 res.upgraded_resolution += 1;
                 continue;
@@ -576,7 +623,7 @@ pub fn commit_ingest(db: &AtlasDb, items: Vec<CommitItem>) -> Result<CommitResul
 
         // Only move original to OS trash when user explicitly chose Move mode and destination is committed.
         if cfg.ingest_mode == IngestMode::Move && dst_abs.is_file() {
-            let _ = trash::delete(&src);
+            let _ = recycle(&src);
         }
 
         res.archived += 1;
@@ -593,7 +640,7 @@ pub fn commit_ingest(db: &AtlasDb, items: Vec<CommitItem>) -> Result<CommitResul
 /// Reassigns an archived artwork to a new species, relocating its file into the new species
 /// subfolder and updating its embedded XMP when the archive drive is online.
 pub fn reassign_artwork_species(db: &AtlasDb, artwork_id: i64, new_class_id: i64) -> Result<ArtworkItem, String> {
-    let (cfg, old_rel, orig_filename, file_ext, shot_at, country, region, place_note, lat, lon, new_sp) = {
+    let (cfg, old_sp, old_rel, orig_filename, file_ext, shot_at, country, region, place_note, lat, lon, new_sp) = {
         let conn = db.lock();
         let cfg = load_config(&conn);
         let new_sp = species(&conn, new_class_id).ok_or_else(|| format!("unknown species {new_class_id}"))?;
@@ -617,7 +664,11 @@ pub fn reassign_artwork_species(db: &AtlasDb, artwork_id: i64, new_class_id: i64
                 },
             )
             .map_err(|_| format!("artwork {artwork_id} not found"))?;
-        (cfg, row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7, row.8, new_sp)
+        let old_class: i64 = conn
+            .query_row("SELECT class_id FROM artwork WHERE id = ?1", [artwork_id], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        let old_sp = species(&conn, old_class).filter(|_| old_class != new_class_id);
+        (cfg, old_sp, row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7, row.8, new_sp)
     };
 
     let mut next_rel = old_rel.clone();
@@ -649,6 +700,7 @@ pub fn reassign_artwork_species(db: &AtlasDb, artwork_id: i64, new_class_id: i64
                     let _ = write_species_xmp_jpeg(
                         &new_abs,
                         &new_sp,
+                        old_sp.as_ref(),
                         country.as_deref(),
                         region.as_deref(),
                         place_note.as_deref(),
@@ -734,7 +786,7 @@ pub fn delete_artwork(db: &AtlasDb, artwork_id: i64, trash_file: bool) -> Result
     {
         let abs = Path::new(root).join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
         if abs.is_file() {
-            let _ = trash::delete(&abs);
+            let _ = recycle(&abs);
         }
     }
     Ok(())
@@ -1092,6 +1144,95 @@ mod tests {
         let pkt2 = bv_xmp::jpeg_xmp_packet(&mut Cursor::new(&fs::read(&new_path).unwrap())).unwrap().unwrap();
         let meta2 = bv_xmp::read_meta(&pkt2).unwrap();
         assert_eq!(meta2.title.as_deref(), Some("白眉翡翠 (Sacred Kingfisher)"));
+    }
+
+    /// A test database with an empty archive root, and that root.
+    fn archive_db(dir: &TempDir) -> (AtlasDb, PathBuf) {
+        let archive = dir.path().join("archive");
+        fs::create_dir_all(&archive).unwrap();
+        let db = AtlasDb::open_test(dir.path().join("rec"));
+        {
+            let conn = db.lock();
+            let mut cfg = load_config(&conn);
+            cfg.archive_root = Some(archive.to_string_lossy().into_owned());
+            super::super::db::save_config(&conn, &cfg).unwrap();
+        }
+        (db, archive)
+    }
+
+    fn item(src: &Path, class_id: i64) -> CommitItem {
+        serde_json::from_value(serde_json::json!({"sourcePath": src.to_string_lossy(), "classId": class_id})).unwrap()
+    }
+
+    fn keywords(path: &str) -> Vec<String> {
+        let bytes = fs::read(path).unwrap();
+        let pkt = bv_xmp::jpeg_xmp_packet(&mut Cursor::new(&bytes)).unwrap().unwrap();
+        bv_xmp::read_meta(&pkt).unwrap().keywords
+    }
+
+    #[test]
+    fn reassign_removes_the_old_species_keywords_and_keeps_the_users() {
+        let dir = TempDir::new("atlas-kw");
+        let (db, _) = archive_db(&dir);
+        let src = dir.path().join("a.jpg");
+        make_valid_jpeg(&src);
+        let mine = EditorPatch {
+            keywords: Some(KeywordsPatch::Append(vec!["墨尔本".into()])),
+            ..Default::default()
+        };
+        let packet = apply_editor_patch(None, &mine).unwrap();
+        let bytes = bv_xmp::embed_in_jpeg(&fs::read(&src).unwrap(), &packet).unwrap();
+        fs::write(&src, bytes).unwrap();
+
+        commit_ingest(&db, vec![item(&src, 102)]).unwrap();
+        let id = list_artworks(&db, &ArtworkFilter::default()).unwrap()[0].id;
+        // 102 笑翠鸟 (翠鸟科) → 101 月斑澳蜜鸟 (吸蜜鸟科)
+        let moved = reassign_artwork_species(&db, id, 101).unwrap();
+        let kw = keywords(moved.abs_path.as_ref().unwrap());
+        for old in ["Laughing Kookaburra", "笑翠鸟", "Dacelo novaeguineae", "翠鸟科"] {
+            assert!(!kw.iter().any(|k| k == old), "{old} left in {kw:?}");
+        }
+        for want in ["墨尔本", "Crescent Honeyeater", "月斑澳蜜鸟", "吸蜜鸟科"] {
+            assert!(kw.iter().any(|k| k == want), "{want} missing from {kw:?}");
+        }
+    }
+
+    /// Archives a low-res `a.jpg` as 102, then commits `b.jpg` as its replacement under `class_id`.
+    fn replace_with(dir: &TempDir, class_id: i64) -> (AtlasDb, PathBuf, CommitResult) {
+        let (db, _) = archive_db(dir);
+        let low = dir.path().join("a.jpg");
+        make_valid_jpeg(&low);
+        commit_ingest(&db, vec![item(&low, 102)]).unwrap();
+        let old = list_artworks(&db, &ArtworkFilter::default()).unwrap().remove(0);
+        let high = dir.path().join("b.jpg");
+        let mut bytes = fs::read(&low).unwrap();
+        bytes.extend_from_slice(b"bigger export");
+        fs::write(&high, bytes).unwrap();
+        let mut next = item(&high, class_id);
+        next.replace_artwork_id = Some(old.id);
+        let res = commit_ingest(&db, vec![next]).unwrap();
+        (db, PathBuf::from(old.abs_path.unwrap()), res)
+    }
+
+    #[test]
+    fn replaced_file_goes_to_the_trash() {
+        let dir = TempDir::new("atlas-replace");
+        let (_, old_path, res) = replace_with(&dir, 102);
+        assert_eq!(res.upgraded_resolution, 1);
+        assert!(!old_path.exists());
+        assert!(trashed_name(&old_path).is_file(), "old archived file was deleted for good");
+    }
+
+    #[test]
+    fn replacement_under_another_species_is_archived_separately() {
+        let dir = TempDir::new("atlas-replace-species");
+        let (db, old_path, res) = replace_with(&dir, 101);
+        assert_eq!((res.upgraded_resolution, res.archived), (0, 1));
+        assert!(old_path.is_file());
+        let mut classes: Vec<i64> =
+            list_artworks(&db, &ArtworkFilter::default()).unwrap().iter().map(|a| a.class_id).collect();
+        classes.sort();
+        assert_eq!(classes, vec![101, 102]);
     }
 
     #[test]

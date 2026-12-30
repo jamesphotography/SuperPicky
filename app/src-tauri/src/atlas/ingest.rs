@@ -16,12 +16,26 @@ use xxhash_rust::xxh3::Xxh3;
 use crate::engine_worker::EngineWorker;
 use crate::geo::Geo;
 use crate::species_ref::{SpeciesInfo, class_id_for_name, match_from_labels, species};
-use crate::superpicky_engine::{self, IdentifyOptions};
+use crate::superpicky_engine::{self, IdentifyCandidate, IdentifyOptions};
 use crate::superpicky_run::SuperPickyConfig;
 
 use super::db::{AtlasDb, load_config, normalize_exif_datetime};
 
 const SUPPORTED_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "tif", "tiff", "heic", "heif"];
+/// 把引擎的识别结果对到 `species_ref` 的鸟种，只按名称。
+/// 引擎返回的 `class_id` 是识鸟模型的下标（`model_class_id`），和这里的 `class_id`
+/// （`BirdCountInfo.id`）是两套编号，直接用会得到完全不相干的鸟。
+/// Matches an engine result to a `species_ref` species by name only: the engine's `class_id` is the
+/// model's output index, a different numbering from ours.
+fn candidate_class_id(conn: &Connection, cand: &IdentifyCandidate) -> Option<i64> {
+    [&cand.scientific_name, &cand.en_name, &cand.cn_name]
+        .into_iter()
+        .flatten()
+        .find_map(|name| class_id_for_name(conn, name))
+}
+
+/// 一次最多送进核对窗的张数；只限制「待处理」的，已处理过的不占名额。
+/// Most photos one review takes on; only pending ones count, handled ones never do.
 const MAX_SCAN_FILES: usize = 500;
 
 /// How a candidate species was guessed during ingest preparation.
@@ -66,6 +80,9 @@ pub enum DuplicateKind {
 pub struct DuplicateRelation {
     pub kind: DuplicateKind,
     pub existing_artwork_id: Option<i64>,
+    /// 库里那件作品的鸟种；鸟种不同就不能替换它。
+    /// The archived artwork's species; a different one must not replace it.
+    pub existing_class_id: Option<i64>,
     pub peer_source_path: Option<String>,
     pub peer_filename: String,
     pub peer_width: Option<u32>,
@@ -500,6 +517,7 @@ fn annotate_batch_duplicates(candidates: &mut [IngestCandidate]) {
             candidates[i].duplicate_relation = Some(DuplicateRelation {
                 kind: DuplicateKind::SmallerInBatch,
                 existing_artwork_id: None,
+                existing_class_id: None,
                 peer_source_path: Some(larger.source_path.clone()),
                 peer_filename: larger.file_name.clone(),
                 peer_width: larger.width,
@@ -541,7 +559,6 @@ pub fn scan_inbox_summary(db: &AtlasDb) -> InboxSummary {
     let same_dir = archive_canon.as_ref().is_some_and(|a| a == &inbox_canon);
 
     let mut raw_files: Vec<PathBuf> = Vec::new();
-    let mut truncated = false;
 
     if same_dir {
         // In-place mode: only inspect top-level unorganized files so we never re-scan species subfolders.
@@ -575,14 +592,7 @@ pub fn scan_inbox_summary(db: &AtlasDb) -> InboxSummary {
                     stack.push(p);
                 } else if is_supported_artwork(&p) {
                     raw_files.push(p);
-                    if raw_files.len() >= MAX_SCAN_FILES {
-                        truncated = true;
-                        break;
-                    }
                 }
-            }
-            if truncated {
-                break;
             }
         }
     }
@@ -590,6 +600,7 @@ pub fn scan_inbox_summary(db: &AtlasDb) -> InboxSummary {
 
     let conn = db.lock();
     let mut pending = Vec::new();
+    let mut truncated = false;
     for path in raw_files {
         let Ok(meta) = std::fs::metadata(&path) else { continue };
         let size = meta.len();
@@ -597,6 +608,10 @@ pub fn scan_inbox_summary(db: &AtlasDb) -> InboxSummary {
         let p_str = path.to_string_lossy().into_owned();
         if is_seen_fast(&conn, &p_str, size, mtime) {
             continue;
+        }
+        if pending.len() == MAX_SCAN_FILES {
+            truncated = true;
+            break;
         }
         pending.push(p_str);
     }
@@ -734,13 +749,18 @@ pub fn prepare_files(
             files.push(p.clone());
         }
     }
-    files.truncate(MAX_SCAN_FILES);
+    files.sort();
 
     let total = files.len();
     let mut candidates = Vec::new();
     let mut skipped_duplicates = 0usize;
 
     for (idx, path) in files.iter().enumerate() {
+        // 名额按候选数算：放在去重之后，已归档的文件不会把新文件挤出去。
+        // The limit counts candidates, after de-duplication, so archived files never crowd out new ones.
+        if candidates.len() == MAX_SCAN_FILES {
+            break;
+        }
         let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         on_progress(IngestProgress { done: idx, total, current: file_name.clone() });
 
@@ -862,12 +882,7 @@ pub fn prepare_files(
             if let Ok(res) = id_res {
                 let conn = db.lock();
                 for cand in res.results {
-                    let cid = cand
-                        .class_id
-                        .filter(|&id| species(&conn, id).is_some())
-                        .or_else(|| cand.en_name.as_deref().and_then(|en| class_id_for_name(&conn, en)))
-                        .or_else(|| cand.cn_name.as_deref().and_then(|cn| class_id_for_name(&conn, cn)));
-                    let Some(cid) = cid else { continue };
+                    let Some(cid) = candidate_class_id(&conn, &cand) else { continue };
                     let conf = if cand.confidence > 1.0 {
                         (cand.confidence / 100.0).min(1.0)
                     } else {
@@ -918,6 +933,7 @@ pub fn prepare_files(
                 DuplicateRelation {
                     kind,
                     existing_artwork_id: Some(m.artwork_id),
+                    existing_class_id: Some(m.class_id),
                     peer_source_path: None,
                     peer_filename: m.orig_filename,
                     peer_width: m.width,
@@ -1031,6 +1047,91 @@ mod tests {
         ignore_inbox_file(&db, &summary1.pending_paths[0]).unwrap();
         let summary2 = scan_inbox_summary(&db);
         assert_eq!(summary2.pending_count, 0);
+    }
+
+    #[test]
+    fn ai_candidate_is_matched_by_name_not_by_the_engines_class_id() {
+        let dir = TempDir::new("atlas-ai-id");
+        let db = AtlasDb::open_test(dir.path().join("rec"));
+        let conn = db.lock();
+        // 引擎的 101 是模型下标，这里的 101 是另一种鸟 / The engine's 101 is a model index, not our 101.
+        let mut cand: IdentifyCandidate = serde_json::from_value(serde_json::json!({
+            "en_name": "Sacred Kingfisher", "cn_name": "白眉翡翠",
+            "scientific_name": "Todiramphus sanctus", "confidence": 98.7, "class_id": 101
+        }))
+        .unwrap();
+        assert_eq!(candidate_class_id(&conn, &cand), Some(103));
+        cand.en_name = None;
+        cand.scientific_name = None;
+        assert_eq!(candidate_class_id(&conn, &cand), Some(103));
+        cand.cn_name = None;
+        assert_eq!(candidate_class_id(&conn, &cand), None);
+    }
+
+    fn inbox_db(dir: &TempDir) -> (AtlasDb, PathBuf) {
+        let inbox = dir.path().join("inbox");
+        std::fs::create_dir_all(&inbox).unwrap();
+        let inbox = std::fs::canonicalize(&inbox).unwrap();
+        let db = AtlasDb::open_test(dir.path().join("rec"));
+        {
+            let conn = db.lock();
+            let mut cfg = load_config(&conn);
+            cfg.inbox_dir = Some(inbox.to_string_lossy().into_owned());
+            super::super::db::save_config(&conn, &cfg).unwrap();
+        }
+        (db, inbox)
+    }
+
+    #[test]
+    fn scan_finds_new_files_behind_many_handled_ones() {
+        let dir = TempDir::new("atlas-cap-scan");
+        let (db, inbox) = inbox_db(&dir);
+        for i in 0..MAX_SCAN_FILES * 4 {
+            let p = inbox.join(format!("{i:05}.jpg"));
+            std::fs::write(&p, format!("old{i}")).unwrap();
+            ignore_inbox_file(&db, &p.to_string_lossy()).unwrap();
+        }
+        for i in 0..20 {
+            std::fs::write(inbox.join(format!("new{i:02}.jpg")), format!("new{i}")).unwrap();
+        }
+        let s = scan_inbox_summary(&db);
+        assert_eq!(s.pending_count, 20);
+        assert!(!s.truncated);
+    }
+
+    #[test]
+    fn scan_limits_the_pending_list_and_says_so() {
+        let dir = TempDir::new("atlas-cap-pending");
+        let (db, inbox) = inbox_db(&dir);
+        for i in 0..MAX_SCAN_FILES + 3 {
+            std::fs::write(inbox.join(format!("{i:05}.jpg")), format!("new{i}")).unwrap();
+        }
+        let s = scan_inbox_summary(&db);
+        assert_eq!(s.pending_count, MAX_SCAN_FILES);
+        assert_eq!(s.pending_paths.len(), MAX_SCAN_FILES);
+        assert!(s.truncated);
+    }
+
+    #[test]
+    fn folder_import_reaches_new_files_behind_archived_ones() {
+        let dir = TempDir::new("atlas-cap-folder");
+        let (db, inbox) = inbox_db(&dir);
+        for i in 0..MAX_SCAN_FILES {
+            let p = inbox.join(format!("{i:05}.jpg"));
+            std::fs::write(&p, format!("old{i}")).unwrap();
+            db.lock()
+                .execute(
+                    "INSERT INTO artwork(content_hash, file_rel, orig_filename, file_ext, file_size, class_id, archived_at)
+                     VALUES (?1, ?2, ?2, 'jpg', 1, 101, '2026-01-01')",
+                    params![hash_file(&p).unwrap(), format!("{i}.jpg")],
+                )
+                .unwrap();
+        }
+        std::fs::write(inbox.join("zzz_new.jpg"), b"brand new").unwrap();
+        let (cands, dupes) = prepare_files(&db, &Geo::empty(), std::slice::from_ref(&inbox), false, None, None, |_| {});
+        assert_eq!(dupes, MAX_SCAN_FILES);
+        assert_eq!(cands.len(), 1);
+        assert_eq!(cands[0].file_name, "zzz_new.jpg");
     }
 
     #[test]

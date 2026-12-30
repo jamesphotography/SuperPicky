@@ -18,6 +18,7 @@ export type QualityFilter = "hd" | "print" | "web_only";
 export interface DuplicateRelation {
   kind: DuplicateKind;
   existingArtworkId: number | null;
+  existingClassId: number | null;
   peerSourcePath: string | null;
   peerFilename: string;
   peerWidth: number | null;
@@ -329,6 +330,8 @@ export interface RegionSpeciesEntry {
   artworkCount: number;
   recordCount: number;
   gbifRecords: number | null;
+  /** 本地区按记录数的百分位（100 = 最常见） / Percentile by local record count. */
+  commonness: number | null;
   cover: ThumbRef | null;
 }
 
@@ -430,6 +433,29 @@ export function toBase64Url(input: string): string {
 
 export function sourcePreviewUrl(sourcePath: string): string {
   return `${BIRDTHUMB_ORIGIN}/src-${toBase64Url(sourcePath)}`;
+}
+
+/**
+ * 这张高清版要替换掉的作品；所选鸟种和那件作品不同时为 null，按新作品入库。
+ * The artwork a sharper export replaces; null when another species is chosen, so it is added.
+ */
+export function upgradeTarget(relation: DuplicateRelation | null, classId: number | null): number | null {
+  if (relation?.kind !== "upgrade_existing" || classId === null) return null;
+  return relation.existingClassId === classId ? relation.existingArtworkId : null;
+}
+
+/**
+ * 详情页里改完一张的鸟种后该停在哪一页：旧鸟种没东西了就跟到新鸟种。
+ * Which species page to show after a reassign: follow the photo once the old one is empty.
+ */
+export function pageAfterReassign(
+  page: { artworks: readonly { id: number }[]; records: readonly unknown[] },
+  movedId: number,
+  oldClassId: number,
+  newClassId: number,
+): number {
+  const left = page.artworks.some((a) => a.id !== movedId) || page.records.length > 0;
+  return left ? oldClassId : newClassId;
 }
 
 export function speciesName(s: Pick<SpeciesInfo, "en" | "zh" | "zhTw"> | null | undefined, lang: Language): string {

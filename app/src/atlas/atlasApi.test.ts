@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  pageAfterReassign,
+  upgradeTarget,
   atlasThumbUrl,
   attributionEntries,
   familyDisplayName,
@@ -42,5 +44,39 @@ describe("atlasApi pure helpers", () => {
     expect(regionDisplayName("AU-VIC", regions, "en")).toBe("Victoria");
     expect(formatShortDate("2026-10-26T08:30:00")).toBe("2026-10-26");
     expect(attributionEntries([{ key: "attribution_gbif", value: "GBIF" }, { key: "built_at", value: "now" }])).toHaveLength(1);
+  });
+});
+
+describe("upgradeTarget", () => {
+  const relation = {
+    kind: "upgrade_existing" as const,
+    existingArtworkId: 7,
+    existingClassId: 102,
+    peerSourcePath: null,
+    peerFilename: "a.jpg",
+    peerWidth: null,
+    peerHeight: null,
+    peerFileSize: 1,
+  };
+
+  it("replaces only an artwork of the chosen species", () => {
+    expect(upgradeTarget(relation, 102)).toBe(7);
+    expect(upgradeTarget(relation, 101)).toBeNull();
+    expect(upgradeTarget(relation, null)).toBeNull();
+    expect(upgradeTarget({ ...relation, kind: "smaller_than_existing" }, 102)).toBeNull();
+    expect(upgradeTarget(null, 102)).toBeNull();
+  });
+});
+
+describe("pageAfterReassign", () => {
+  const page = { artworks: [{ id: 1 }, { id: 2 }], records: [] as unknown[] };
+
+  it("follows the photo once the old species has nothing left", () => {
+    expect(pageAfterReassign({ artworks: [{ id: 1 }], records: [] }, 1, 102, 103)).toBe(103);
+  });
+
+  it("stays while other photos or records remain", () => {
+    expect(pageAfterReassign(page, 1, 102, 103)).toBe(102);
+    expect(pageAfterReassign({ artworks: [{ id: 1 }], records: [{}] }, 1, 102, 103)).toBe(102);
   });
 });

@@ -1061,6 +1061,7 @@
       "btn": "立即设置"
     },
     "inbox": {
+      "truncated": "还有更多，归档这一批后继续列出",
       "found": "在固定成片目录发现 {{count}} 张待归档新成片",
       "reviewBtn": "核对并归档"
     },
@@ -1095,6 +1096,7 @@
       "sources": "数据来源与致谢"
     },
     "ingest": {
+      "otherSpeciesHint": "库里这张照片记的是另一个鸟种，将按新作品归档，原作品保留",
       "title": "核对并归档成片",
       "titleCount": "核对并归档 {{count}} 张成片",
       "copyNotice": "当前为复制归档模式，原文件保持不动",
@@ -1198,6 +1200,7 @@
     "detail": {
       "firstShot": "首次拍摄",
       "artworks": "精修成片 ({{count}})",
+      "empty": "该鸟种现在没有成片和记录版。",
       "noArtworks": "该鸟种暂无精修成片，目前仅通过右键收录点亮了记录版。",
       "records": "记录版 ({{count}})",
       "recordsHint": "来自选片页右键收录，不占用精修作品墙",

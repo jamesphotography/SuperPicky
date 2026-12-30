@@ -13,6 +13,7 @@ import {
   type SpeciesInfo,
 } from "./atlasApi";
 import { SpeciesPicker } from "./SpeciesPicker";
+import { useEscape } from "./escLayers";
 
 export interface RecordCandidateInput {
   photoPath: string;
@@ -65,6 +66,8 @@ export function RecordConfirmDialog({ candidate, onRecorded, onClose }: Props) {
       alive = false;
     };
   }, [candidate]);
+
+  useEscape(candidate !== null, onClose);
 
   if (!candidate) return null;
 

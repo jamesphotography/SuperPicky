@@ -12,6 +12,7 @@ import {
   regionDisplayName,
   sourcePreviewUrl,
   speciesName,
+  upgradeTarget,
   type CommitItem,
   type CommitResult,
   type IngestCandidate,
@@ -21,6 +22,7 @@ import {
 } from "./atlasApi";
 import { classifyQuality, formatDimensions, formatMegapixels } from "./quality";
 import { SpeciesPicker } from "./SpeciesPicker";
+import { useEscape } from "./escLayers";
 
 interface RowState {
   candidate: IngestCandidate;
@@ -88,6 +90,11 @@ export function IngestReviewModal({
     setError(null);
   }, [open, candidates]);
 
+  // 归档进行中不关 / Not while committing.
+  useEscape(open, () => {
+    if (!committing) onClose();
+  });
+
   if (!open) return null;
 
   const activeRows = rows.filter((r) => !r.excluded && !r.skippedSmaller);
@@ -129,10 +136,7 @@ export function IngestReviewModal({
         shotAt: r.candidate.shotAt,
         subsecOriginal: r.candidate.subsecOriginal,
         dhash: r.candidate.dhash,
-        replaceArtworkId:
-          r.candidate.duplicateRelation?.kind === "upgrade_existing"
-            ? r.candidate.duplicateRelation.existingArtworkId
-            : null,
+        replaceArtworkId: upgradeTarget(r.candidate.duplicateRelation, r.species!.classId),
         lat: r.candidate.lat,
         lon: r.candidate.lon,
         country: r.country,
@@ -217,7 +221,9 @@ export function IngestReviewModal({
                 const c = row.candidate;
                 const needsCheck = !row.species || (c.guessSource === "ai" && (c.aiConfidence ?? 1) < 0.8);
                 const quality = classifyQuality(c.width, c.height);
-                const isUpgradeRes = c.duplicateRelation?.kind === "upgrade_existing";
+                const isUpgradeRes = upgradeTarget(c.duplicateRelation, row.species?.classId ?? null) !== null;
+                const otherSpecies =
+                  c.duplicateRelation?.kind === "upgrade_existing" && row.species !== null && !isUpgradeRes;
                 const dimLabel = formatDimensions(c.width, c.height);
                 const mpLabel = formatMegapixels(c.width, c.height);
                 const peerDim = formatDimensions(
@@ -289,6 +295,10 @@ export function IngestReviewModal({
                             to: dimLabel ?? "?",
                           })}
                         </div>
+                      )}
+
+                      {otherSpecies && (
+                        <div className="text-xs text-warning">{t("atlas.ingest.otherSpeciesHint")}</div>
                       )}
 
                       <button

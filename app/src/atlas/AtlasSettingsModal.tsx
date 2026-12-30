@@ -15,6 +15,7 @@ import {
   type IngestMode,
   type MetaEntry,
 } from "./atlasApi";
+import { useEscape } from "./escLayers";
 
 interface Props {
   open: boolean;
@@ -39,6 +40,8 @@ export function AtlasSettingsModal({ open, config, onSaved, onClose }: Props) {
       setCacheMsg(null);
     }
   }, [open, config]);
+
+  useEscape(open, onClose);
 
   if (!open) return null;
 

@@ -1061,6 +1061,7 @@
       "btn": "立即設定"
     },
     "inbox": {
+      "truncated": "還有更多，歸檔這一批後繼續列出",
       "found": "在固定成片目錄發現 {{count}} 張待歸檔新成片",
       "reviewBtn": "核對並歸檔"
     },
@@ -1095,6 +1096,7 @@
       "sources": "資料來源與致謝"
     },
     "ingest": {
+      "otherSpeciesHint": "庫裡這張照片記的是另一個鳥種，將按新作品歸檔，原作品保留",
       "title": "核對並歸檔成片",
       "titleCount": "核對並歸檔 {{count}} 張成片",
       "copyNotice": "目前為複製歸檔模式，原檔保持不動",
@@ -1198,6 +1200,7 @@
     "detail": {
       "firstShot": "首次拍攝",
       "artworks": "精修成片 ({{count}})",
+      "empty": "該鳥種現在沒有成片和紀錄版。",
       "noArtworks": "該鳥種暫無精修成片，目前僅透過右鍵收錄點亮了紀錄版。",
       "records": "紀錄版 ({{count}})",
       "recordsHint": "來自選片頁右鍵收錄，不佔用精修作品牆",

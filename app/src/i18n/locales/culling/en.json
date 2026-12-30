@@ -1080,6 +1080,7 @@
       "btn": "Configure"
     },
     "inbox": {
+      "truncated": "More are waiting; they are listed after this batch is archived.",
       "found": "Found {{count}} new finished export(s) ready to archive",
       "reviewBtn": "Review & Archive"
     },
@@ -1114,6 +1115,7 @@
       "sources": "Data Sources & Attribution"
     },
     "ingest": {
+      "otherSpeciesHint": "Archived under another species: this is added separately and the old one is kept.",
       "title": "Review & Archive Artworks",
       "titleCount": "Review & Archive {{count}} Artwork(s)",
       "copyNotice": "Copy mode active: original files stay untouched",
@@ -1217,6 +1219,7 @@
     "detail": {
       "firstShot": "First photographed",
       "artworks": "Finished Artworks ({{count}})",
+      "empty": "No artworks or field records for this species.",
       "noArtworks": "No finished artworks yet; currently illuminated via a right-click field record.",
       "records": "Field Records ({{count}})",
       "recordsHint": "Captured from culling right-click; kept separate from the finished portfolio",

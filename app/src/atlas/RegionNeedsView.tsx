@@ -457,12 +457,14 @@ export function RegionNeedsView({ dataVersion, regions, initialRegion, onSpecies
   const ringDash = ringCirc * (1 - ringPct / 100);
 
   const renderMissingRow = (entry: RegionSpeciesEntry) => {
-    const rarity = entry.species.gbifRarity ?? 50;
-    const commonPct = Math.max(12, Math.min(98, Math.round(100 - rarity)));
+    // 按本地常见度；没有本地频次的地区退回全球稀有度。
+    // Local commonness, falling back to global rarity where there are no local counts.
+    const common = entry.commonness ?? 100 - (entry.species.gbifRarity ?? 50);
+    const commonPct = Math.max(12, Math.min(98, Math.round(common)));
     const tierLabel =
-      rarity <= 25
+      common >= 75
         ? t("atlas.map.tierCommon")
-        : rarity <= 55
+        : common >= 45
           ? t("atlas.map.tierRegular")
           : t("atlas.map.tierRare");
     return (
@@ -477,9 +479,9 @@ export function RegionNeedsView({ dataVersion, regions, initialRegion, onSpecies
           <span
             className={clsx(
               "shrink-0 rounded px-1.5 py-0.5 text-xs font-medium",
-              rarity <= 25
+              common >= 75
                 ? "bg-pick/20 text-pick"
-                : rarity <= 55
+                : common >= 45
                   ? "bg-accent/15 text-accent"
                   : "bg-warning/20 text-warning",
             )}

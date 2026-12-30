@@ -42,6 +42,7 @@ import {
   type PlacedOrder,
   type TreeVisualStyle,
 } from "./treeLayout";
+import { useEscape } from "./escLayers";
 
 interface Camera {
   tx: number;
@@ -76,6 +77,7 @@ export function TreeOfLifeView({ dataVersion, onSpecies }: Props) {
   const [focusedDetail, setFocusedDetail] = useState<SpeciesArchiveDetail | null>(null);
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  useEscape(lightboxUrl !== null, () => setLightboxUrl(null));
   const [showUnexplored, setShowUnexplored] = useState(false);
 
   const [traceDirection, setTraceDirection] = useState<"forward" | "reverse">("forward");

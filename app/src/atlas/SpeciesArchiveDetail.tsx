@@ -17,12 +17,14 @@ import {
   formatShortDate,
   orderDisplayName,
   regionDisplayName,
+  pageAfterReassign,
   speciesName,
   type RegionInfo,
   type SpeciesArchiveDetail as DetailData,
 } from "./atlasApi";
 import { classifyQuality, formatDimensions, formatMegapixels, printSizeCm } from "./quality";
 import { SpeciesPicker } from "./SpeciesPicker";
+import { useEscape } from "./escLayers";
 
 interface Props {
   classId: number;
@@ -30,15 +32,17 @@ interface Props {
   onBack: () => void;
   onChanged: () => void;
   onOpenPhoto?: (folder: string, fileName: string) => void;
+  onSpecies: (classId: number) => void;
 }
 
-export function SpeciesArchiveDetail({ classId, regions, onBack, onChanged, onOpenPhoto }: Props) {
+export function SpeciesArchiveDetail({ classId, regions, onBack, onChanged, onOpenPhoto, onSpecies }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const [data, setData] = useState<DetailData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reassignId, setReassignId] = useState<number | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  useEscape(lightboxUrl !== null, () => setLightboxUrl(null));
 
   const load = useCallback(async () => {
     try {
@@ -135,7 +139,7 @@ export function SpeciesArchiveDetail({ classId, regions, onBack, onChanged, onOp
             </h3>
             {data.artworks.length === 0 ? (
               <p className="rounded-lg bg-bg-secondary p-4 text-sm text-text-secondary">
-                {t("atlas.detail.noArtworks")}
+                {t(data.records.length > 0 ? "atlas.detail.noArtworks" : "atlas.detail.empty")}
               </p>
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -342,11 +346,13 @@ export function SpeciesArchiveDetail({ classId, regions, onBack, onChanged, onOp
         onPick={(newSp) => {
           const id = reassignId;
           setReassignId(null);
-          if (id === null) return;
+          if (id === null || !data) return;
+          const next = pageAfterReassign(data, id, classId, newSp.classId);
           void atlasReassignSpecies(id, newSp.classId)
             .then(() => {
               onChanged();
-              void load();
+              if (next === classId) void load();
+              else onSpecies(next);
             })
             .catch((e) => setError(atlasErrorText(e, t)));
         }}

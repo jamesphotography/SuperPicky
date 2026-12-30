@@ -22,6 +22,7 @@ import {
 } from "./atlasApi";
 import { classifyQuality } from "./quality";
 import { SpeciesPicker } from "./SpeciesPicker";
+import { useEscape } from "./escLayers";
 
 type Mode = "species" | "timeline";
 
@@ -46,6 +47,7 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged }: Pr
   const [error, setError] = useState<string | null>(null);
   const [reassignId, setReassignId] = useState<number | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  useEscape(lightboxUrl !== null, () => setLightboxUrl(null));
 
   const load = useCallback(async () => {
     try {

@@ -180,6 +180,9 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-pick/40 bg-pick/10 px-3.5 py-2.5 text-sm">
           <span className="font-medium text-text-primary">
             {t("atlas.inbox.found", { count: inbox.pendingCount })}
+            {inbox.truncated && (
+              <span className="ml-1 font-normal text-text-secondary">{t("atlas.inbox.truncated")}</span>
+            )}
           </span>
           <Button size="sm" variant="primary" onClick={() => void startIngest(inbox.pendingPaths)}>
             {t("atlas.inbox.reviewBtn")}
@@ -221,6 +224,7 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
               void refresh();
             }}
             onOpenPhoto={onOpenPhoto}
+            onSpecies={setDetailClassId}
           />
         ) : tab === "portfolio" ? (
           <PortfolioView

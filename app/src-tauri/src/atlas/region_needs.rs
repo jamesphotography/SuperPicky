@@ -33,6 +33,9 @@ pub struct RegionSpeciesEntry {
     pub artwork_count: usize,
     pub record_count: usize,
     pub gbif_records: Option<i64>,
+    /// 在本地区常见种里按记录数的百分位（100 = 记录最多）；没有本地频次时为空。
+    /// Percentile by record count among this region's regular species (100 = most recorded).
+    pub commonness: Option<u8>,
     pub cover: Option<ThumbRef>,
 }
 
@@ -62,7 +65,7 @@ pub struct RegionNeedsSnapshot {
     pub total_count: usize,
     pub families: Vec<RegionTaxonGroup>,
     pub genera: Vec<RegionTaxonGroup>,
-    /// All missing regular species sorted by `gbif_rarity_100` ascending (most common first).
+    /// All missing regular species, the most recorded in this region first.
     pub missing_by_rarity: Vec<RegionSpeciesEntry>,
     /// Regular species that only have a right-clicked field record (awaiting finished artwork).
     pub upgrade_list: Vec<RegionSpeciesEntry>,
@@ -171,6 +174,10 @@ pub fn compute_region_needs(db: &AtlasDb, region_code: &str) -> Result<RegionNee
     }
 
     // 3. Build species entries (regular + vagrants).
+    let mut counts: Vec<i64> = regular_map.values().filter_map(|(_, n)| *n).collect();
+    counts.sort_unstable();
+    let commonness =
+        |n: Option<i64>| n.map(|n| (counts.partition_point(|&c| c <= n) * 100 / counts.len()) as u8);
     let mut all: Vec<RegionSpeciesEntry> = Vec::with_capacity(regular_map.len() + seen_map.len());
     for (cid, (sp, gbif_records)) in &regular_map {
         let s = seen_map.get(cid);
@@ -185,6 +192,7 @@ pub fn compute_region_needs(db: &AtlasDb, region_code: &str) -> Result<RegionNee
             artwork_count: s.map_or(0, |x| x.artworks),
             record_count: s.map_or(0, |x| x.records),
             gbif_records: *gbif_records,
+            commonness: commonness(*gbif_records),
             cover,
         });
     }
@@ -203,6 +211,7 @@ pub fn compute_region_needs(db: &AtlasDb, region_code: &str) -> Result<RegionNee
             artwork_count: s.artworks,
             record_count: s.records,
             gbif_records: None,
+            commonness: None,
             cover,
         });
     }
@@ -282,10 +291,14 @@ pub fn compute_region_needs(db: &AtlasDb, region_code: &str) -> Result<RegionNee
 
     let mut missing_by_rarity: Vec<RegionSpeciesEntry> =
         all.iter().filter(|e| e.state == RegionSpeciesState::Missing).cloned().collect();
+    // 当地记录多的在前；没有本地频次的排后面，再按全球稀有度。
+    // Most recorded here first; species without a local count go last, ordered by global rarity.
     missing_by_rarity.sort_by(|a, b| {
         let ra = a.species.gbif_rarity.unwrap_or(f64::INFINITY);
         let rb = b.species.gbif_rarity.unwrap_or(f64::INFINITY);
-        ra.total_cmp(&rb)
+        b.gbif_records
+            .cmp(&a.gbif_records)
+            .then_with(|| ra.total_cmp(&rb))
             .then_with(|| a.species.ioc_sort.unwrap_or(999_999).cmp(&b.species.ioc_sort.unwrap_or(999_999)))
             .then_with(|| a.species.class_id.cmp(&b.species.class_id))
     });
@@ -353,9 +366,15 @@ mod tests {
         assert_eq!(snap.vagrants.len(), 1);
         assert_eq!(snap.vagrants[0].species.class_id, 104);
 
-        // Missing regular species: 105 (rarity 5.2) before 101 (rarity 18.9).
+        // 缺的两种：101 本地有记录（全球稀有度 18.9），105 没有本地频次（全球 5.2）。
+        // 按本地常见度，101 在前。
+        // Of the two missing, 101 has local records and 105 none, so 101 comes first
+        // although 105 is the commoner bird worldwide.
         assert_eq!(snap.missing_by_rarity.len(), 2);
-        assert_eq!(snap.missing_by_rarity[0].species.class_id, 105);
-        assert_eq!(snap.missing_by_rarity[1].species.class_id, 101);
+        assert_eq!(snap.missing_by_rarity[0].species.class_id, 101);
+        assert_eq!(snap.missing_by_rarity[1].species.class_id, 105);
+        // 本地频次 5000 / 12000 / 80000 里最少的一种 / The least recorded of the three with counts.
+        assert_eq!(snap.missing_by_rarity[0].commonness, Some(33));
+        assert_eq!(snap.missing_by_rarity[1].commonness, None);
     }
 }
