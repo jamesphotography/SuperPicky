@@ -61,6 +61,7 @@ import { consoleLines, formatElapsed, runCovers, type SpLogLine } from "./spRunL
 import type { SuperPickyRunState } from "./SuperPickyDialog";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { Button, ErrorBanner, ICON } from "./ui";
+import { BlockedReason } from "./BlockedReason";
 
 export type HomeViewMode = "cull" | "browse";
 
@@ -671,7 +672,7 @@ export function SuperPickyWorkbench({
                   <div
                     key={e.dir}
                     className={clsx(
-                      "flex flex-wrap items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs",
+                      "flex max-w-full flex-wrap items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs",
                       blocked
                         ? "border-warning/40 bg-warning/10 text-warning"
                         : "border-border-color bg-surface text-text-primary",
@@ -750,6 +751,7 @@ export function SuperPickyWorkbench({
                         <X size={ICON.xs} />
                       </button>
                     )}
+                    {e.plan?.blocked && <BlockedReason message={e.plan.blocked.message} />}
                   </div>
                 );
               })}

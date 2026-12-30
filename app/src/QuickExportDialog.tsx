@@ -1129,7 +1129,10 @@ export function QuickExportDialog({
 
             {/* Right pane: Live WYSIWYG Preview, Crop & Straighten, Status */}
             <div className="flex flex-1 min-w-0 flex-col gap-2.5 min-h-0">
-              <div className="relative flex flex-1 min-h-60 items-center justify-center overflow-hidden rounded-md border border-border-color bg-bg-primary p-1.5">
+              {/* 图片按这个框的宽高（cqw / cqh）缩小：外层高度不固定，百分比高度不起作用，会切掉上下边。
+                  The picture is sized from this box (cqw / cqh): a percentage height has nothing fixed
+                  to refer to in the shrink-wrapped parent, which cut off its top and bottom. */}
+              <div className="relative flex flex-1 min-h-60 [container-type:size] items-center justify-center overflow-hidden rounded-md border border-border-color bg-bg-primary p-1.5">
                 {sampleIdx !== null && (() => {
                   const rotScale =
                     currentCrop.angleDeg !== 0 && (photoW > 0 || previewBox.w > 0)
@@ -1164,7 +1167,7 @@ export function QuickExportDialog({
                             ? { transform: `rotate(${currentCrop.angleDeg}deg) scale(${rotScale})` }
                             : undefined
                         }
-                        className="max-h-full max-w-full object-contain select-none"
+                        className="max-h-[100cqh] max-w-[100cqw] object-contain select-none"
                         draggable={false}
                       />
                       {prefs.focusBox && previewFocus && (
