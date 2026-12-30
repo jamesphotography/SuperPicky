@@ -25,7 +25,56 @@ MAX_TAXON_ROWS = 50_000
 MAX_RARITY_ROWS = 50_000
 MAX_REGION_ROWS = 10_000
 MAX_BOUNDARY_ROWS = 500_000
+MAX_REGION_SPECIES_ROWS = 500_000
 MAX_COORDS_BYTES = 50_000_000  # 50 MB safety cap for a single coords blob
+
+# IOC 44 个鸟类目的标准中文名 / Standard Chinese names for all 44 IOC bird orders
+ORDER_ZH: dict[str, str] = {
+    "STRUTHIONIFORMES": "鸵鸟目",
+    "RHEIFORMES": "美洲鸵目",
+    "APTERYGIFORMES": "鹬鸵目",
+    "CASUARIIFORMES": "鹤鸵目",
+    "TINAMIFORMES": "䳍形目",
+    "ANSERIFORMES": "雁形目",
+    "GALLIFORMES": "鸡形目",
+    "CAPRIMULGIFORMES": "夜鹰目",
+    "STEATORNITHIFORMES": "油鸱目",
+    "NYCTIBIIFORMES": "林鸱目",
+    "PODARGIFORMES": "蛙口夜鹰目",
+    "AEGOTHELIFORMES": "裸鼻鸱目",
+    "APODIFORMES": "雨燕目",
+    "MUSOPHAGIFORMES": "蕉鹃目",
+    "OTIDIFORMES": "鸨形目",
+    "CUCULIFORMES": "鹃形目",
+    "MESITORNITHIFORMES": "拟鹑目",
+    "PTEROCLIFORMES": "沙鸡目",
+    "COLUMBIFORMES": "鸽形目",
+    "GRUIFORMES": "鹤形目",
+    "PODICIPEDIFORMES": "鸊鷉目",
+    "PHOENICOPTERIFORMES": "红鹳目",
+    "CHARADRIIFORMES": "鸻形目",
+    "EURYPYGIFORMES": "日鳽目",
+    "PHAETHONTIFORMES": "鹲形目",
+    "GAVIIFORMES": "潜鸟目",
+    "SPHENISCIFORMES": "企鹅目",
+    "PROCELLARIIFORMES": "鹱形目",
+    "CICONIIFORMES": "鹳形目",
+    "SULIFORMES": "鲣鸟目",
+    "PELECANIFORMES": "鹈形目",
+    "OPISTHOCOMIFORMES": "麝雉目",
+    "ACCIPITRIFORMES": "鹰形目",
+    "STRIGIFORMES": "鸮形目",
+    "COLIIFORMES": "鼠鸟目",
+    "LEPTOSOMIFORMES": "鹃鴗目",
+    "TROGONIFORMES": "咬鹃目",
+    "BUCEROTIFORMES": "犀鸟目",
+    "CORACIIFORMES": "佛法僧目",
+    "PICIFORMES": "䴕形目",
+    "CARIAMIFORMES": "叫鹤目",
+    "FALCONIFORMES": "隼形目",
+    "PSITTACIFORMES": "鹦形目",
+    "PASSERIFORMES": "雀形目",
+}
 
 _CREATE_SQL = """\
 CREATE TABLE species(
@@ -45,6 +94,7 @@ CREATE TABLE species_alias(
 CREATE TABLE taxon(
     class_id INTEGER PRIMARY KEY,
     order_sci TEXT,
+    order_zh TEXT,
     family_sci TEXT,
     family_en TEXT,
     family_zh TEXT,
@@ -75,6 +125,16 @@ CREATE TABLE boundary(
     max_lon REAL,
     area REAL NOT NULL,
     coords BLOB NOT NULL
+);
+CREATE TABLE region_species(
+    region TEXT NOT NULL,
+    class_id INTEGER NOT NULL,
+    records INTEGER,
+    PRIMARY KEY(region, class_id)
+) WITHOUT ROWID;
+CREATE TABLE region_total(
+    region TEXT PRIMARY KEY,
+    records INTEGER NOT NULL
 );
 CREATE TABLE meta(
     key TEXT PRIMARY KEY,
@@ -233,10 +293,11 @@ def build_taxon(
         if cid in seen:
             continue
         seen.add(cid)
+        ord_zh = ORDER_ZH.get((order_sci or "").upper())
         fam_zh = family_zh_map.get(family_sci or "", None)
         gen_zh = genus_zh_map.get(genus or "", None)
         taxon_rows.append(
-            (cid, order_sci, family_sci, family_en, fam_zh, genus, gen_zh, ioc_sort)
+            (cid, order_sci, ord_zh, family_sci, family_en, fam_zh, genus, gen_zh, ioc_sort)
         )
 
     # Fill missing from fallback
@@ -245,11 +306,11 @@ def build_taxon(
             seen.add(cid)
             fam_zh = family_zh_map.get(fam_sci or "", None)
             gen_zh = genus_zh_map.get(gen or "", None)
-            taxon_rows.append((cid, None, fam_sci, None, fam_zh, gen, gen_zh, None))
+            taxon_rows.append((cid, None, None, fam_sci, None, fam_zh, gen, gen_zh, None))
 
     dst.executemany(
-        "INSERT OR IGNORE INTO taxon(class_id, order_sci, family_sci, family_en, "
-        "family_zh, genus, genus_zh, ioc_sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO taxon(class_id, order_sci, order_zh, family_sci, family_en, "
+        "family_zh, genus, genus_zh, ioc_sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         taxon_rows[:MAX_TAXON_ROWS],
     )
 
@@ -340,12 +401,80 @@ def build_boundary(src: sqlite3.Connection, dst: sqlite3.Connection) -> None:
     )
 
 
+def build_region_checklists(
+    bird_ref: sqlite3.Connection,
+    ebird_regions: sqlite3.Connection,
+    region_freq: sqlite3.Connection | None,
+    dst: sqlite3.Connection,
+) -> None:
+    """
+    将 ebird_regions.db 的区域名录与 region_freq.db 的 GBIF 频次按统一 class_id 合并写入。
+    Convert ebird_regions.db checklists and region_freq.db GBIF counts from legacy
+    OSEA class_index to unified BirdCountInfo class_id and store into region_species / region_total.
+    """
+    # 与 SuperBirdCount RegionNeedsSpeciesLookup 一致：同一 class_index 取先出现的 BirdCountInfo.id
+    index_to_cid: dict[int, int] = {}
+    for cid, class_idx in bird_ref.execute(
+        "SELECT id, class_index FROM BirdCountInfo WHERE class_index IS NOT NULL ORDER BY id"
+    ):
+        if class_idx not in index_to_cid:
+            index_to_cid[int(class_idx)] = int(cid)
+
+    # 读取频率映射：(region, class_index) -> records (int | None)
+    freq_map: dict[tuple[str, int], int | None] = {}
+    if region_freq is not None:
+        for reg, idx, recs in region_freq.execute(
+            "SELECT region, class_id, records FROM region_species_freq LIMIT ?",
+            (MAX_REGION_SPECIES_ROWS,),
+        ):
+            freq_map[(reg, int(idx))] = int(recs) if recs is not None else None
+
+        total_rows = region_freq.execute(
+            "SELECT region, records FROM region_total LIMIT ?",
+            (MAX_REGION_ROWS,),
+        ).fetchall()
+        dst.executemany(
+            "INSERT OR IGNORE INTO region_total(region, records) VALUES (?, ?)",
+            total_rows,
+        )
+
+    # 合并为 (region, class_id) -> records；多个旧下标对到同一 class_id 时累加非空记录数
+    merged: dict[tuple[str, int], int | None] = {}
+    has_non_null: set[tuple[str, int]] = set()
+    for reg, idx in ebird_regions.execute(
+        "SELECT region, class_id FROM region_species LIMIT ?",
+        (MAX_REGION_SPECIES_ROWS,),
+    ):
+        cid = index_to_cid.get(int(idx))
+        if cid is None:
+            continue
+        key = (reg, cid)
+        recs = freq_map.get((reg, int(idx)))
+        if key not in merged:
+            merged[key] = recs
+            if recs is not None:
+                has_non_null.add(key)
+        else:
+            if recs is not None:
+                if key in has_non_null and merged[key] is not None:
+                    merged[key] = merged[key] + recs  # type: ignore[operator]
+                else:
+                    merged[key] = recs
+                    has_non_null.add(key)
+
+    dst.executemany(
+        "INSERT OR IGNORE INTO region_species(region, class_id, records) VALUES (?, ?, ?)",
+        [(reg, cid, recs) for (reg, cid), recs in merged.items()],
+    )
+
+
 def build_meta(ebird_meta: sqlite3.Connection | None, dst: sqlite3.Connection) -> None:
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     meta_items: list[tuple[str, str]] = [
         ("built_at", now),
         ("source_bird_reference", "SuperBirdCount Resources"),
         ("source_ebird_regions", "ebird_regions.db"),
+        ("source_region_freq", "region_freq.db"),
         ("attribution_ebird", "eBird, Cornell Lab of Ornithology; eBird API Terms of Use apply"),
         ("attribution_natural_earth", "Natural Earth v5.1.2 (public domain)"),
         ("attribution_gbif", "GBIF (data available under CC-BY)"),
@@ -410,6 +539,7 @@ def build(src_dir: Path, out_path: Path) -> None:
         if ebird_regions is not None:
             build_region(ebird_regions, dst)
             build_boundary(ebird_regions, dst)
+            build_region_checklists(src, ebird_regions, region_freq, dst)
 
         build_meta(ebird_regions, dst)
 
@@ -428,7 +558,11 @@ def build(src_dir: Path, out_path: Path) -> None:
 
 def main() -> None:
     repo_root = Path(__file__).resolve().parent.parent
-    default_src = repo_root / ".." / "SuperBirdCount" / "SuperBirdCount" / "SuperBirdCount" / "Resources"
+    candidates = [
+        repo_root.parent / "SuperBirdCount" / "SuperBirdCount" / "SuperBirdCount" / "Resources",
+        repo_root.parent.parent / "SuperBirdCount" / "SuperBirdCount" / "SuperBirdCount" / "Resources",
+    ]
+    default_src = next((p for p in candidates if p.is_dir()), candidates[0])
     default_out = repo_root / "src-tauri" / "resources" / "species_ref.sqlite"
 
     parser = argparse.ArgumentParser(description="Build species_ref.sqlite")

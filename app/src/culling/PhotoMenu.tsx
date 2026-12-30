@@ -1,19 +1,21 @@
 import { useTranslation } from "react-i18next";
-import { Bird, PanelsLeftRight } from "lucide-react";
+import { Bird, PanelsLeftRight, TreePine } from "lucide-react";
 import clsx from "clsx";
 import { IS_MAC } from "../platform";
 import { ICON, Kbd } from "../ui";
 
-/** 照片右键菜单里的接片和识鸟 / Panorama and bird ID in a photo's context menu. */
+/** 照片右键菜单里的接片、识鸟与收录到生命之树 / Panorama, bird ID and atlas record in a photo's context menu. */
 export function CullingPhotoMenu({
   onStitch,
   onIdentify,
+  onRecordToAtlas,
   identifyDisabled = false,
   identifyTooltip,
   onClose,
 }: {
   onStitch?: () => void;
   onIdentify?: () => void;
+  onRecordToAtlas?: () => void;
   identifyDisabled?: boolean;
   identifyTooltip?: string;
   onClose: () => void;
@@ -56,6 +58,19 @@ export function CullingPhotoMenu({
             <span>{t("menu.birdid")}</span>
           </span>
           <Kbd>{IS_MAC ? "⌘⇧I" : "Ctrl+⇧I"}</Kbd>
+        </button>
+      )}
+      {onRecordToAtlas && (
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onRecordToAtlas();
+          }}
+          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+        >
+          <TreePine size={ICON.sm} className="text-pick" />
+          <span>{t("atlas.record.menuItem")}</span>
         </button>
       )}
     </>

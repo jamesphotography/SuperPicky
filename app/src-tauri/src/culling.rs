@@ -183,7 +183,7 @@ pub(crate) fn install(builder: tauri::Builder<Wry>) -> (tauri::Builder<Wry>, Exi
         .manage(Arc::new(superpicky_writeback::WritebackState::new()))
         .manage(Arc::clone(&aesthetics))
         .register_asynchronous_uri_scheme_protocol("birdthumb", |ctx, request, responder| {
-            stats::commands::serve_thumb(ctx.app_handle(), request, responder);
+            crate::atlas::commands::serve_thumb(ctx.app_handle(), request, responder);
         })
         .register_asynchronous_uri_scheme_protocol("pano", move |_ctx, request, responder| {
             responder.respond(pano_protocol.handle(request));
@@ -198,7 +198,7 @@ pub(crate) fn setup(app: &tauri::App, cache_root: &std::path::Path, ref_path: &s
     lightroom::start(Arc::clone(&app.state::<Arc<lightroom::LightroomState>>()), worker);
     birdid_media::clear_paste_dir(&birdid_media::paste_dir(cache_root));
     let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join(brand::TEMP_PREFIX));
-    app.manage(stats::commands::StatsState::open(&data_dir, ref_path, geo.geo()));
+    app.manage(crate::atlas::commands::AtlasState::open(&data_dir, ref_path, geo.geo()));
 }
 
 #[derive(Default)]
@@ -646,8 +646,8 @@ pub(crate) async fn birdid_save_dropped_file(
 /// Folders of the drop the page just received (macOS; Windows answers with an event,
 /// see `folder_drop`). Not async: AppKit's pasteboard is read on the main thread.
 #[tauri::command]
-pub(crate) fn dropped_folders() -> Vec<String> {
-    crate::folder_drop::last_dropped()
+pub(crate) fn dropped_folders(include_files: Option<bool>) -> Vec<String> {
+    crate::folder_drop::last_dropped(include_files.unwrap_or(false))
 }
 
 /// Registers an existing image/RAW file for `preview://localhost/adhoc-<token>-<size>` display.

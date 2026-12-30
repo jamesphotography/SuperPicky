@@ -422,7 +422,7 @@ export default function App() {
   const [finishing, setFinishing] = useState<number | null>(null);
   const [exportDialog, setExportDialog] = useState<{ generation: number; indices: number[] } | null>(null);
   const [animationDialog, setAnimationDialog] = useState<{ generation: number; indices: number[] } | null>(null);
-  const animationAvailable = useAnimationAvailable();
+  const animationAvailable = useAnimationAvailable(folder?.root);
   const [applePhotosDialog, setApplePhotosDialog] = useState<{ scope: ApplePhotosScope } | null>(null);
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -3678,6 +3678,9 @@ export default function App() {
               activePath && sendable.length > 0
                 ? () => culling.identifyPhoto(activePath)
                 : undefined
+            }
+            onRecordToAtlas={
+              activePath && sendable.length > 0 ? culling.recordToAtlas : undefined
             }
             identifyDisabled={!culling.canIdentify}
             identifyTooltip={t("birdid.engineUnsupported")}

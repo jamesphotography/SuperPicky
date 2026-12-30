@@ -27,6 +27,7 @@ import { useFocusPoint } from "../focus";
 import { useEscape } from "../metadata/shared";
 import { IS_MAC } from "../platform";
 import { Button, ICON, Kbd } from "../ui";
+import { shouldRetryProbe, useEngineCapabilities } from "../useEngineCapabilities";
 import {
   animationOutputSize,
   clickToPhoto,
@@ -96,13 +97,19 @@ interface ButtonProps {
   onOpenChange: (open: boolean) => void;
 }
 
-/** 查询当前引擎是否具备动图能力 / Checks whether the active engine supports burst animations. */
-export function useAnimationAvailable(): boolean {
-  const [available, setAvailable] = useState(false);
+/**
+ * 当前引擎是否具备动图能力。启动时没问到不算定论：`retryKey`（打开的文件夹）变了会再问一次。
+ * Whether the engine supports burst animations. A failed query is not final: it is asked again
+ * when `retryKey` (the open folder) changes.
+ */
+export function useAnimationAvailable(retryKey?: string | null): boolean {
+  const { has, retry, probed, ready } = useEngineCapabilities(true);
+  const state = useRef({ probed, ready });
+  state.current = { probed, ready };
   useEffect(() => {
-    void invoke<boolean>("animation_available").then(setAvailable, () => setAvailable(false));
-  }, []);
-  return available;
+    if (shouldRetryProbe({ capabilities: [], ...state.current })) retry();
+  }, [retryKey, retry]);
+  return has("animate");
 }
 
 /** 右键菜单里的动图入口，放在快速导出旁 / Context-menu entry placed next to Quick Export. */
@@ -267,7 +274,7 @@ export function AnimationDialog({ generation, indices, entries, spRecords, onClo
   const [framingDraft, setFramingDraft] = useState(FRAMING);
   const [longEdge, setLongEdge] = useState(SIZES[0]);
   const [fps, setFps] = useState(8);
-  const [mp4Available, setMp4Available] = useState(false);
+  const mp4Available = useEngineCapabilities(true).has("animate-mp4");
   const [format, setFormat] = useState<AnimFormat>(loadSavedFormat);
   const [watermarkOn, setWatermarkOn] = useState(initialPrefs.watermarkEnabled);
   const [focusBoxOn, setFocusBoxOn] = useState(initialPrefs.focusBox);
@@ -286,10 +293,6 @@ export function AnimationDialog({ generation, indices, entries, spRecords, onClo
   const lastRects = useRef<Record<number, Rect>>({});
 
   const tooMany = indices.length > MAX_FRAMES;
-
-  useEffect(() => {
-    void invoke<boolean>("animation_mp4_available").then(setMp4Available, () => setMp4Available(false));
-  }, []);
 
   const effectiveFormat: AnimFormat = mp4Available ? format : "gif";
 

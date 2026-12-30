@@ -1614,7 +1614,7 @@ export interface SpeciesRefInfo {
 }
 
 export const searchSpeciesRef = (q: string) =>
-  invoke<SpeciesRefInfo[]>("stats_search_species", { q });
+  invoke<SpeciesRefInfo[]>("atlas_search_species", { query: q });
 
 /** 用户导入的罕见指数（0–10）；没有时为 null / The user's own rarity index (0–10); null without one. */
 export const customRarityLookup = (cn: string | null, en: string | null) =>

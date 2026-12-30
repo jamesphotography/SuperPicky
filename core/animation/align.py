@@ -34,7 +34,8 @@ class Roi:
     A grey cut-out around the bird, addressed in source pixels.
 
     属性 / Attributes:
-        gray (np.ndarray): 灰度图 / Grey pixels.
+        gray (np.ndarray): uint8 灰度图，用时才转浮点，省四分之三内存
+            Grey uint8 pixels, made float only when sampled, for a quarter of the memory.
         origin (Tuple[float, float]): 左上角在原图中的位置 / Top-left in the source.
         scale (float): 小图像素 / 原图像素 / Cut-out px per source px.
     """
@@ -57,14 +58,16 @@ class Roi:
         scale = min(1.0, max_side / max(part.shape[:2]))
         if scale < 1.0:
             part = cv2.resize(part, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-        return Roi(part.astype(np.float32), (float(x0), float(y0)), scale)
+        return Roi(part.copy(), (float(x0), float(y0)), scale)
 
     def patch(self, centre: np.ndarray, side: float) -> np.ndarray:
         """以 centre 为中心、边长 side（原图像素）的方块，缩到 PATCH / square patch, resampled."""
         cx, cy = (np.asarray(centre, float) - self.origin + 0.5) * self.scale - 0.5
         k = side * self.scale / PATCH
         matrix = np.float32([[k, 0, cx - k * _HALF], [0, k, cy - k * _HALF]])
-        src = self.gray if k <= 1.5 else cv2.GaussianBlur(self.gray, (0, 0), 0.4 * k)
+        src = self.gray.astype(np.float32)
+        if k > 1.5:
+            src = cv2.GaussianBlur(src, (0, 0), 0.4 * k)
         return cv2.warpAffine(src, matrix, (PATCH, PATCH), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
                               borderMode=cv2.BORDER_REPLICATE).astype(np.float64)
 

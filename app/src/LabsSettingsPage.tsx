@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BarChart3, Film } from "lucide-react";
+import { Film, TreePine } from "lucide-react";
 import { AdvancedLabs } from "./AdvancedLabs";
 import { superpickyProbe, type SuperPickyProbeStatus } from "./api";
 import { updateSettings, useSettings } from "./settings";
@@ -94,7 +94,7 @@ export function LabsSettingsPage({
               label={t("settings.labBirdStats")}
             />
             {settings.labBirdStats && onOpenStats && (
-              <Button size="sm" variant="secondary" icon={BarChart3} onClick={onOpenStats}>
+              <Button size="sm" variant="secondary" icon={TreePine} onClick={onOpenStats}>
                 {t("settings.labBirdStatsOpen")}
               </Button>
             )}

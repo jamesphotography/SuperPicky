@@ -13,33 +13,41 @@ use std::path::PathBuf;
 #[cfg(target_os = "windows")]
 const EVENT: &str = "dropped-folders";
 
-/// Keeps the folders; dropped photos and vanished paths are left out.
+/// Keeps the folders, and the files too when `include_files`; vanished paths are left out.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-fn folders_only(paths: Vec<PathBuf>) -> Vec<String> {
-    paths.into_iter().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).collect()
+fn kept(paths: Vec<PathBuf>, include_files: bool) -> Vec<String> {
+    paths
+        .into_iter()
+        .filter(|p| p.is_dir() || (include_files && p.is_file()))
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
 }
 
-/// 页面拖放消息里的编号；页面的其他消息返回 None。
+/// 页面拖放消息里的编号，以及是否连文件一起要；页面的其他消息返回 None。
 ///
-/// The id of a drop message; None for the page's other messages. The message has to be a
+/// The id of a drop message and whether it wants files too; None for the page's other messages. The message has to be a
 /// string: wry's own handler, registered before ours, fails on anything else, and WebView2
 /// then calls no later handler.
 #[cfg(any(target_os = "windows", test))]
-fn drop_id(message: &str) -> Option<u32> {
-    message.strip_prefix("folderDrop:")?.parse().ok()
+fn drop_request(message: &str) -> Option<(u32, bool)> {
+    let (id, include_files) = match message.strip_prefix("folderDrop:") {
+        Some(id) => (id, false),
+        None => (message.strip_prefix("pathDrop:")?, true),
+    };
+    Some((id.parse().ok()?, include_files))
 }
 
 /// Folders of the drop that just happened (macOS). Runs on the main thread, as AppKit wants.
 #[cfg(target_os = "macos")]
-pub fn last_dropped() -> Vec<String> {
+pub fn last_dropped(include_files: bool) -> Vec<String> {
     use objc2_app_kit::{NSPasteboard, NSPasteboardNameDrag};
     // SAFETY: an immutable string constant exported by AppKit.
     let name = unsafe { NSPasteboardNameDrag };
-    folders_only(file_paths(&NSPasteboard::pasteboardWithName(name)))
+    kept(file_paths(&NSPasteboard::pasteboardWithName(name)), include_files)
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn last_dropped() -> Vec<String> {
+pub fn last_dropped(_include_files: bool) -> Vec<String> {
     Vec::new()
 }
 
@@ -62,7 +70,7 @@ fn file_paths(pb: &objc2_app_kit::NSPasteboard) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Listens for the drops the page posts as `"folderDrop:<id>"` plus the dropped files.
+/// Listens for the drops the page posts as `"folderDrop:<id>"` (or `"pathDrop:<id>"`, files too) plus the dropped files.
 #[cfg(target_os = "windows")]
 pub fn attach(window: &tauri::WebviewWindow) {
     let target = window.clone();
@@ -98,11 +106,12 @@ mod win {
         let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };
             // Every IPC message of the page passes here too: ignore all but ours.
-            let Some(id) = message(&args).and_then(|m| super::drop_id(&m)) else { return Ok(()) };
-            let folders = super::folders_only(file_paths(&args).unwrap_or_else(|e| {
+            let Some((id, include_files)) = message(&args).and_then(|m| super::drop_request(&m)) else { return Ok(()) };
+            let paths = file_paths(&args).unwrap_or_else(|e| {
                 eprintln!("folder drop: reading paths: {e}");
                 Vec::new()
-            }));
+            });
+            let folders = super::kept(paths, include_files);
             if let Err(e) = window.emit_to(window.label(), super::EVENT, Dropped { id, folders }) {
                 eprintln!("folder drop: {e}");
             }
@@ -147,9 +156,10 @@ mod win {
 mod message_tests {
     #[test]
     fn takes_only_drop_messages() {
-        assert_eq!(super::drop_id("folderDrop:7"), Some(7));
-        assert_eq!(super::drop_id(r#"{"cmd":"x"}"#), None);
-        assert_eq!(super::drop_id("folderDrop:"), None);
+        assert_eq!(super::drop_request("folderDrop:7"), Some((7, false)));
+        assert_eq!(super::drop_request("pathDrop:8"), Some((8, true)));
+        assert_eq!(super::drop_request(r#"{"cmd":"x"}"#), None);
+        assert_eq!(super::drop_request("folderDrop:"), None);
     }
 }
 
@@ -177,8 +187,10 @@ mod tests {
         pb.clearContents();
         assert!(pb.writeObjects(&NSArray::from_retained_slice(&urls)));
 
-        let got = folders_only(file_paths(&pb));
+        let got = kept(file_paths(&pb), false);
+        let all = kept(file_paths(&pb), true);
         std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(all, [a.to_str().unwrap(), photo.to_str().unwrap(), b.to_str().unwrap()]);
         assert_eq!(got, [a.to_str().unwrap(), b.to_str().unwrap()]);
     }
 }

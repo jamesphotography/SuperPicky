@@ -61,6 +61,11 @@ export function probeEngineCapabilities(
   return inFlight;
 }
 
+/** 上次探测失败才值得再试 / Worth another try only after a failed probe. */
+export function shouldRetryProbe(state: CapabilitiesState): boolean {
+  return state.probed && !state.ready;
+}
+
 /** 仅用于测试重置模块级缓存。Reset module-level cache (tests only). */
 export function _resetEngineCapabilitiesCache(): void {
   cached = INITIAL_STATE;

@@ -103,6 +103,7 @@ export function SendContextMenu({
   onTrash,
   onStitch,
   onIdentify,
+  onRecordToAtlas,
   identifyDisabled = false,
   identifyTooltip,
   burstStack,
@@ -134,6 +135,8 @@ export function SendContextMenu({
   onStitch?: () => void;
   /** Open the BirdID panel for the active photo. */
   onIdentify?: () => void;
+  /** Record the active photo to Bird Atlas Tree of Life (record-only). */
+  onRecordToAtlas?: () => void;
   identifyDisabled?: boolean;
   identifyTooltip?: string;
   /** Set when the right-clicked photo belongs to an active burst stack. */
@@ -415,6 +418,7 @@ export function SendContextMenu({
       <CullingPhotoMenu
         onStitch={onStitch}
         onIdentify={onIdentify}
+        onRecordToAtlas={onRecordToAtlas}
         identifyDisabled={identifyDisabled}
         identifyTooltip={identifyTooltip}
         onClose={onClose}

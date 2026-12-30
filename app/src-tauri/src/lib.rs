@@ -46,10 +46,16 @@ mod quick_export;
 mod replace;
 mod scanner;
 #[cfg(feature = "culling")]
+mod atlas;
+#[cfg(feature = "culling")]
+mod bird_crop;
+#[cfg(feature = "culling")]
+mod species_ref;
+#[cfg(feature = "culling")]
+mod sqlite_snapshot;
+#[cfg(feature = "culling")]
 mod sound;
 mod staging;
-#[cfg(feature = "culling")]
-mod stats;
 #[cfg(test)]
 mod testutil;
 #[cfg(feature = "culling")]
@@ -58,6 +64,8 @@ mod superpicky;
 mod pano;
 #[cfg(feature = "culling")]
 mod superpicky_engine;
+#[cfg(feature = "culling")]
+mod run_mark;
 #[cfg(feature = "culling")]
 mod engine_worker;
 #[cfg(feature = "culling")]
@@ -2676,10 +2684,6 @@ pub fn run() {
             #[cfg(feature = "culling")]
             culling::superpicky_identify,
             #[cfg(feature = "culling")]
-            animation::animation_available,
-            #[cfg(feature = "culling")]
-            animation::animation_mp4_available,
-            #[cfg(feature = "culling")]
             animation::animation_analyze,
             #[cfg(feature = "culling")]
             animation::animation_render,
@@ -2765,65 +2769,59 @@ pub fn run() {
             culling::aesthetics_unload_model,
             geo::locate_point,
             #[cfg(feature = "culling")]
-            stats::commands::stats_roots,
+            atlas::commands::atlas_get_config,
             #[cfg(feature = "culling")]
-            stats::commands::stats_add_root,
+            atlas::commands::atlas_set_config,
             #[cfg(feature = "culling")]
-            stats::commands::stats_remove_root,
+            atlas::commands::atlas_scan_inbox,
             #[cfg(feature = "culling")]
-            stats::commands::stats_scan,
+            atlas::commands::atlas_prepare_files,
             #[cfg(feature = "culling")]
-            stats::commands::stats_scan_cancel,
+            atlas::commands::atlas_cancel_prepare,
             #[cfg(feature = "culling")]
-            stats::commands::stats_scan_status,
+            atlas::commands::atlas_ignore_inbox_file,
             #[cfg(feature = "culling")]
-            stats::commands::stats_overview,
+            atlas::commands::atlas_commit_ingest,
             #[cfg(feature = "culling")]
-            stats::commands::stats_life_list,
+            atlas::commands::atlas_list_artworks,
             #[cfg(feature = "culling")]
-            stats::commands::stats_years,
+            atlas::commands::atlas_portfolio_facets,
             #[cfg(feature = "culling")]
-            stats::commands::stats_year,
+            atlas::commands::atlas_update_artwork,
             #[cfg(feature = "culling")]
-            stats::commands::stats_regions,
+            atlas::commands::atlas_reassign_species,
             #[cfg(feature = "culling")]
-            stats::commands::stats_region_species,
+            atlas::commands::atlas_set_species_cover,
             #[cfg(feature = "culling")]
-            stats::commands::stats_species,
+            atlas::commands::atlas_delete_artwork,
             #[cfg(feature = "culling")]
-            stats::commands::stats_species_records,
+            atlas::commands::atlas_add_field_record,
             #[cfg(feature = "culling")]
-            stats::commands::stats_record_photos,
+            atlas::commands::atlas_delete_field_record,
             #[cfg(feature = "culling")]
-            stats::commands::stats_override_record,
+            atlas::commands::atlas_species_detail,
             #[cfg(feature = "culling")]
-            stats::commands::stats_new_species,
+            atlas::commands::atlas_tree_overview,
             #[cfg(feature = "culling")]
-            stats::commands::stats_new_species_photos,
+            atlas::commands::atlas_tree_families,
             #[cfg(feature = "culling")]
-            stats::commands::stats_decide_species,
+            atlas::commands::atlas_tree_family_species,
             #[cfg(feature = "culling")]
-            stats::commands::stats_unreject,
+            atlas::commands::atlas_region_list,
             #[cfg(feature = "culling")]
-            stats::commands::stats_undo_species,
+            atlas::commands::atlas_region_map_geometry,
             #[cfg(feature = "culling")]
-            stats::commands::stats_rejected_species,
+            atlas::commands::atlas_region_map_stats,
             #[cfg(feature = "culling")]
-            stats::commands::stats_unidentified_count,
+            atlas::commands::atlas_region_needs,
             #[cfg(feature = "culling")]
-            stats::commands::stats_species_info,
+            atlas::commands::atlas_search_species,
             #[cfg(feature = "culling")]
-            stats::commands::stats_search_species,
+            atlas::commands::atlas_match_species_name,
             #[cfg(feature = "culling")]
-            stats::commands::stats_region_names,
+            atlas::commands::atlas_ref_meta,
             #[cfg(feature = "culling")]
-            stats::commands::stats_thumbs_wanted,
-            #[cfg(feature = "culling")]
-            stats::commands::stats_clear_thumb_cache,
-            #[cfg(feature = "culling")]
-            stats::commands::stats_ref_meta,
-            #[cfg(feature = "culling")]
-            stats::commands::stats_photo_location,
+            atlas::commands::atlas_clear_thumb_cache,
             meta_editor::meta_read_batch,
             meta_editor::meta_apply_xmp,
             exiftool::exiftool_probe,

@@ -63,6 +63,16 @@ describe("dropped folders", () => {
     expect(tauri.invoke).not.toHaveBeenCalled();
   });
 
+  it("asks for dropped photos too when the area takes files", async () => {
+    tauri.invoke.mockResolvedValue([]);
+    await createFolderDrop(undefined, true).read(files);
+    expect(tauri.invoke).toHaveBeenCalledWith("dropped_folders", { includeFiles: true });
+    const post = vi.fn();
+    void createFolderDrop({ postMessageWithAdditionalObjects: post }, true).read(files).catch(() => {});
+    expect(post.mock.calls[0][0]).toMatch(/^pathDrop:\d+$/);
+    emit({ id: Number((post.mock.calls[0][0] as string).split(":")[1]), folders: [] });
+  });
+
   it("Windows: gives up when no answer comes", async () => {
     vi.useFakeTimers();
     try {

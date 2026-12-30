@@ -210,7 +210,7 @@ impl Thumbs {
         room: Option<f64>,
     ) -> Option<[f64; 4]> {
         let (bird, head) = locate_bird(&self.bird(generation, idx)?)?;
-        let view = crate::stats::thumbs::read_view(path, self.orientation(generation, idx))?;
+        let view = crate::bird_crop::read_view(path, self.orientation(generation, idx))?;
         bird_rect_with(&bird, head, &view, crop_aspect, room)
     }
 
@@ -225,7 +225,7 @@ impl Thumbs {
     #[cfg(feature = "culling")]
     pub fn bird_box(&self, generation: u64, idx: u32, path: &Path) -> Option<[f64; 4]> {
         let (bird, _) = locate_bird(&self.bird(generation, idx)?)?;
-        let view = crate::stats::thumbs::read_view(path, self.orientation(generation, idx))?;
+        let view = crate::bird_crop::read_view(path, self.orientation(generation, idx))?;
         shown_bird(&bird, &view)
     }
 
@@ -759,14 +759,14 @@ pub(crate) fn make_sized(path: &Path, long_edge: u32, orientation_override: Opti
 
 /// Where the bird (and its head) is, reading the old red-box picture when that is all there is.
 #[cfg(feature = "culling")]
-fn locate_bird(hint: &BirdHint) -> Option<(crate::stats::bbox::BirdBox, Option<crate::stats::bbox::Head>)> {
+fn locate_bird(hint: &BirdHint) -> Option<(crate::bird_crop::BirdBox, Option<crate::bird_crop::Head>)> {
     match hint {
         BirdHint::Box { bird, head } => Some((*bird, *head)),
         BirdHint::Debug(p) => {
             if std::fs::metadata(p).ok()?.len() > MAX_DEBUG_BYTES {
                 return None;
             }
-            Some((crate::stats::bbox::detect_red_box(&std::fs::read(p).ok()?)?, None))
+            Some((crate::bird_crop::detect_red_box(&std::fs::read(p).ok()?)?, None))
         }
     }
 }
@@ -775,14 +775,14 @@ fn locate_bird(hint: &BirdHint) -> Option<(crate::stats::bbox::BirdBox, Option<c
 /// The bird's box in the shown frame. `None`: the box was found on a picture of another
 /// shape (it would land elsewhere).
 #[cfg(feature = "culling")]
-fn shown_bird(bird: &crate::stats::bbox::BirdBox, v: &crate::stats::thumbs::View) -> Option<[f64; 4]> {
+fn shown_bird(bird: &crate::bird_crop::BirdBox, v: &crate::bird_crop::View) -> Option<[f64; 4]> {
     if let Some((fw, fh)) = bird.frame {
         let shape = |w: u32, h: u32| f64::from(w.max(h)) / f64::from(w.min(h).max(1));
         if (shape(fw, fh) - shape(v.stored.0, v.stored.1)).abs() > 0.03 {
             return None;
         }
     }
-    Some(crate::stats::bbox::to_shown(bird.rect, bird.frame, v.stored, v.file, v.shown))
+    Some(crate::bird_crop::to_shown(bird.rect, bird.frame, v.stored, v.file, v.shown))
 }
 
 /// 网格与快速导出共用的保头裁剪矩形（归一化，按显示方向）。
@@ -790,20 +790,20 @@ fn shown_bird(bird: &crate::stats::bbox::BirdBox, v: &crate::stats::thumbs::View
 /// Quick Export. `None` as for `shown_bird`.
 #[cfg(feature = "culling")]
 fn bird_rect(
-    bird: &crate::stats::bbox::BirdBox,
-    head: Option<crate::stats::bbox::Head>,
-    v: &crate::stats::thumbs::View,
+    bird: &crate::bird_crop::BirdBox,
+    head: Option<crate::bird_crop::Head>,
+    v: &crate::bird_crop::View,
 ) -> Option<[f64; 4]> {
     let rect = shown_bird(bird, v)?;
     let head = head.map(|h| h.to_shown(bird.frame, v.stored, v.file, v.shown));
-    Some(crate::stats::bbox::head_frame(rect, head, v.aspect))
+    Some(crate::bird_crop::head_frame(rect, head, v.aspect))
 }
 
 #[cfg(feature = "culling")]
 fn bird_rect_with(
-    bird: &crate::stats::bbox::BirdBox,
-    head: Option<crate::stats::bbox::Head>,
-    v: &crate::stats::thumbs::View,
+    bird: &crate::bird_crop::BirdBox,
+    head: Option<crate::bird_crop::Head>,
+    v: &crate::bird_crop::View,
     crop_aspect: Option<f64>,
     room: Option<f64>,
 ) -> Option<[f64; 4]> {
@@ -812,15 +812,28 @@ fn bird_rect_with(
     }
     let rect = shown_bird(bird, v)?;
     let head = head.map(|h| h.to_shown(bird.frame, v.stored, v.file, v.shown));
-    let room = room.unwrap_or(crate::stats::bbox::DEFAULT_HEAD_ROOM);
-    Some(crate::stats::bbox::head_frame_with(rect, head, v.aspect, crop_aspect, room))
+    let room = room.unwrap_or(crate::bird_crop::DEFAULT_HEAD_ROOM);
+    Some(crate::bird_crop::head_frame_with(rect, head, v.aspect, crop_aspect, room))
 }
 
-/// The photo cropped around its bird, head kept (`bbox::head_frame`). `None`: no usable box.
+/// The photo cropped around its bird, head kept (`bird_crop::head_frame`). `None`: no usable box.
 #[cfg(feature = "culling")]
 fn make_bird(path: &Path, orientation_override: Option<u16>, hint: &BirdHint) -> Option<Vec<u8>> {
+    crop_to_bird(path, orientation_override, hint, LONG_EDGE, QUALITY)
+}
+
+/// 与网格同一套保头裁剪，尺寸由调用方定（记录版缩略图用）。
+/// The grid's head-keeping crop at a size the caller picks (field record thumbnails).
+#[cfg(feature = "culling")]
+pub(crate) fn crop_to_bird(
+    path: &Path,
+    orientation_override: Option<u16>,
+    hint: &BirdHint,
+    edge: u32,
+    quality: i32,
+) -> Option<Vec<u8>> {
     let (bird, head) = locate_bird(hint)?;
-    crate::stats::thumbs::crop_preview(path, LONG_EDGE, QUALITY, orientation_override, |v| bird_rect(&bird, head, v))
+    crate::bird_crop::crop_preview(path, edge, quality, orientation_override, |v| bird_rect(&bird, head, v))
 }
 
 /// Picks the next thumbnail job: strictly on-screen cells (lowest index first,
@@ -1130,7 +1143,7 @@ mod tests {
     #[cfg(feature = "culling")]
     #[test]
     fn bird_crop_is_served_and_cached() {
-        use crate::stats::bbox::{BirdBox, Head};
+        use crate::bird_crop::{BirdBox, Head};
         let Some(sample) = sample_nef() else { return };
         let dir = TempDir::new("birdcrop");
         // A copy: rotating writes a sidecar next to the photo.
@@ -1189,7 +1202,7 @@ mod tests {
     #[cfg(feature = "culling")]
     #[test]
     fn shown_bird_follows_orientation() {
-        use crate::stats::{bbox::BirdBox, thumbs::View};
+        use crate::bird_crop::{BirdBox, View};
         let near = |a: Option<[f64; 4]>, b: [f64; 4]| {
             let a = a.expect("box");
             assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6), "{a:?} vs {b:?}");
@@ -1210,7 +1223,7 @@ mod tests {
     #[cfg(feature = "culling")]
     #[test]
     fn bird_crop_falls_back_to_whole_frame() {
-        use crate::stats::bbox::BirdBox;
+        use crate::bird_crop::BirdBox;
         let Some(nef) = sample_nef() else { return };
         let dir = TempDir::new("birdcrop-fallback");
         let (t, _marks, g) = with_disk(dir.path(), vec![nef.clone()], vec![stamp(&nef)], true);

@@ -281,7 +281,7 @@ impl LiveWorker {
     }
 }
 
-/// One `process` job sent to the worker. The cancel watchdog holds this very job, so a
+/// One `process` or animation job sent to the worker. The cancel watchdog holds this very job, so a
 /// late watchdog can never touch the job that runs after it.
 struct ActiveJob {
     req_id: String,
@@ -292,6 +292,16 @@ struct ActiveJob {
 }
 
 impl ActiveJob {
+    fn new(req_id: &str, live: &Arc<LiveWorker>) -> Arc<Self> {
+        Arc::new(Self {
+            req_id: req_id.to_string(),
+            live: Arc::clone(live),
+            finished: (Mutex::new(false), Condvar::new()),
+            force_killed: AtomicBool::new(false),
+            watchdog: AtomicBool::new(false),
+        })
+    }
+
     /// 发取消；`kill_after` 后任务仍未结束就强制结束引擎进程。
     /// Sends the cancel; kills the engine if the job is still running after `kill_after`.
     fn cancel(self: &Arc<Self>, kill_after: Duration) {
@@ -328,7 +338,7 @@ struct WorkerInner {
     last_activity: Instant,
     proc: Option<Arc<LiveWorker>>,
     active_job: Option<Arc<ActiveJob>>,
-    animate_job: Option<(String, Arc<LiveWorker>)>,
+    animate_job: Option<Arc<ActiveJob>>,
     idle_thread_started: bool,
 }
 
@@ -337,6 +347,8 @@ pub struct EngineWorker {
     inner: Mutex<WorkerInner>,
     slot: Arc<RunSlot>,
     cancel_kill_after: Duration,
+    /// 动图任务两条消息之间最多等多久 / longest wait between two messages of an animation.
+    animate_silence: Duration,
     next_req: AtomicU64,
     exiting: AtomicBool,
     exit_cv: (Mutex<bool>, Condvar),
@@ -348,6 +360,7 @@ impl EngineWorker {
         Self {
             slot,
             cancel_kill_after: CANCEL_KILL_TIMEOUT,
+            animate_silence: IDENTIFY_TIMEOUT,
             inner: Mutex::new(WorkerInner {
                 phase: "stopped".into(),
                 warmed: Vec::new(),
@@ -627,7 +640,10 @@ impl EngineWorker {
 
     /// Runs one burst-animation request (`animate_analyze` / `animate_render`), passing each
     /// `animate_progress` to `on_progress`, and returns the `animate_done` reply.
-    /// 执行一次动图请求，进度逐条回调，返回结束帧。
+    /// The engine is told to stop when it goes silent, and is ended if it does not, so the slot is
+    /// never freed while it is still working.
+    /// 执行一次动图请求，进度逐条回调，返回结束帧。引擎太久没动静就让它停，停不下来就结束它，
+    /// 绝不在它还在做的时候放开占用。
     pub fn animate(
         self: &Arc<Self>,
         cfg: &SuperPickyConfig,
@@ -647,25 +663,42 @@ impl EngineWorker {
             let mut g = self.inner.lock().unwrap();
             g.phase = "busy".into();
         }
-        let reply = live.send_json(&request).map_err(|e| e.to_string()).and_then(|()| {
-            self.inner.lock().unwrap().animate_job = Some((req_id.clone(), Arc::clone(&live)));
+        let job = ActiveJob::new(&req_id, &live);
+        let reply = live.send_json(&request).and_then(|()| {
+            self.inner.lock().unwrap().animate_job = Some(Arc::clone(&job));
             // 任务登记前到达的取消找不到任务；请求发出后补发，引擎才认得
             // A cancel that came before the job was registered found nothing; send it after the request
             if cancelled() {
                 self.cancel_animate();
             }
+            let mut timed_out = false;
             loop {
                 // 每条消息之间的上限 / the limit is between two messages, not for the whole job
-                match rx.recv_timeout(IDENTIFY_TIMEOUT) {
+                match rx.recv_timeout(self.animate_silence) {
                     Ok(v) if v["type"] == "animate_progress" => {
                         on_progress(v["done"].as_u64().unwrap_or(0), v["total"].as_u64().unwrap_or(0));
                     }
+                    Ok(v) if timed_out && v["ok"] != true => break Err("timeout".to_string()),
                     Ok(v) => break Ok(v),
-                    Err(mpsc::RecvTimeoutError::Timeout) => break Err("timeout".to_string()),
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break Err("engine exited".to_string()),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        timed_out = true;
+                        job.cancel(self.cancel_kill_after);
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        let killed = job.force_killed.load(Ordering::Acquire);
+                        break Err(if timed_out {
+                            "timeout"
+                        } else if killed {
+                            "cancelled"
+                        } else {
+                            "engine exited"
+                        }
+                        .to_string());
+                    }
                 }
             }
         });
+        job.finish();
         live.remove_waiter(&req_id);
         let mut g = self.inner.lock().unwrap();
         g.animate_job = None;
@@ -677,8 +710,8 @@ impl EngineWorker {
     /// 停止正在做的动图任务 / stops the running animation job.
     pub fn cancel_animate(&self) {
         let job = self.inner.lock().unwrap().animate_job.clone();
-        if let Some((req_id, live)) = job {
-            let _ = live.send_json(&json!({ "cmd": "cancel", "req_id": req_id }));
+        if let Some(job) = job {
+            job.cancel(self.cancel_kill_after);
         }
     }
 
@@ -780,13 +813,7 @@ impl EngineWorker {
             argv.push(flag.to_string_lossy().into_owned());
         }
 
-        let job = Arc::new(ActiveJob {
-            req_id: req_id.clone(),
-            live: Arc::clone(&live),
-            finished: (Mutex::new(false), Condvar::new()),
-            force_killed: AtomicBool::new(false),
-            watchdog: AtomicBool::new(false),
-        });
+        let job = ActiveJob::new(&req_id, &live);
         {
             let mut g = self.inner.lock().unwrap();
             g.active_job = Some(Arc::clone(&job));
@@ -1004,9 +1031,15 @@ done
 
     #[cfg(unix)]
     fn worker(kill_after_ms: u64) -> (Arc<EngineWorker>, Arc<RunSlot>) {
+        worker_with(kill_after_ms, 120_000)
+    }
+
+    #[cfg(unix)]
+    fn worker_with(kill_after_ms: u64, silence_ms: u64) -> (Arc<EngineWorker>, Arc<RunSlot>) {
         let slot: Arc<RunSlot> = Arc::default();
         let mut w = EngineWorker::with_slot(Arc::clone(&slot));
         w.cancel_kill_after = Duration::from_millis(kill_after_ms);
+        w.animate_silence = Duration::from_millis(silence_ms);
         (Arc::new(w), slot)
     }
 
@@ -1022,6 +1055,37 @@ done
         assert_eq!(reply["error"], "cancelled");
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
         assert!(log.find("anim").unwrap() < log.find("cancel").unwrap(), "{log}");
+        assert!(!slot.is_busy());
+        w.shutdown_on_exit();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 引擎长时间不出声：先发取消，它照做就留着继续用；占用标记等它停下才放开。
+    /// A silent engine is asked to stop first; the slot is only freed once it has.
+    #[cfg(unix)]
+    #[test]
+    fn a_silent_animation_is_cancelled_before_the_slot_is_freed() {
+        let cancelled = r#"echo '{"req_id":"'$id'","type":"animate_done","ok":false,"error":"cancelled"}'"#;
+        let (dir, _photos, cfg) = fake_engine("w-anim-timeout", FINISH_OK, cancelled);
+        let (w, slot) = worker_with(5000, 300);
+        let reply = w.animate(&cfg, json!({ "cmd": "animate_render" }), || false, |_, _| {});
+        assert_eq!(reply, Err("timeout".into()));
+        assert!(std::fs::read_to_string(dir.join("log")).unwrap().contains("cancel"));
+        assert!(!slot.is_busy());
+        assert_eq!(w.status().phase, "ready");
+        w.shutdown_on_exit();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 取消也不理的引擎要结束掉，否则下次一直是「忙」/ An engine that ignores the cancel is ended.
+    #[cfg(unix)]
+    #[test]
+    fn an_animation_that_ignores_cancel_ends_the_engine() {
+        let (dir, _photos, cfg) = fake_engine("w-anim-hang", FINISH_OK, "");
+        let (w, slot) = worker_with(200, 300);
+        let reply = w.animate(&cfg, json!({ "cmd": "animate_render" }), || false, |_, _| {});
+        assert_eq!(reply, Err("timeout".into()));
+        assert_eq!(w.status().phase, "stopped");
         assert!(!slot.is_busy());
         w.shutdown_on_exit();
         let _ = std::fs::remove_dir_all(&dir);

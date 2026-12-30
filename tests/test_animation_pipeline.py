@@ -2,13 +2,14 @@
 """动图分析与出图（识别用假实现）/ animation analysis and export with a fake detector."""
 import io
 import os
+import sys
 
 import cv2
 import numpy as np
 import pytest
 from PIL import Image
 
-from core.animation.pipeline import AnimationError, Animator, Cancelled, _palette
+from core.animation.pipeline import AnimationError, Animator, Cancelled, _find_ffmpeg, _palette
 
 
 class FakeBirds:
@@ -149,18 +150,17 @@ def test_analyze_reads_each_photo_once(clip):
     assert reads == paths
 
 
-def test_quantizing_ahead_gives_the_same_bytes_as_pillow():
-    """提前量化与 Pillow 自己量化结果一致 / converting early must not change a single byte."""
+def test_gif_shows_the_colours_picked_ahead():
+    """提前选好的颜色原样写进 GIF，Pillow 不再重选 / Pillow must write the picked colours, not pick again."""
     rng = np.random.default_rng(1)
-    frames = [Image.fromarray(cv2.GaussianBlur(rng.integers(0, 255, (90, 120, 3)).astype(np.uint8), (0, 0), 2))
-              for _ in range(3)]
-
-    def save(images):
-        buf = io.BytesIO()
-        images[0].save(buf, format="GIF", save_all=True, append_images=images[1:], duration=120, loop=0)
-        return buf.getvalue()
-
-    assert save([_palette(f) for f in frames]) == save(frames)
+    frames = [_palette(Image.fromarray(
+        cv2.GaussianBlur(rng.integers(0, 255, (90, 120, 3)).astype(np.uint8), (0, 0), 2))) for _ in range(3)]
+    buf = io.BytesIO()
+    frames[0].save(buf, format="GIF", save_all=True, append_images=frames[1:], duration=120, loop=0)
+    with Image.open(buf) as gif:
+        for n, frame in enumerate(frames):
+            gif.seek(n)
+            assert np.array_equal(np.asarray(gif.convert("RGB")), np.asarray(frame.convert("RGB")))
 
 
 def test_render_composites_rgba_overlays_with_chinese_path(clip, tmp_path):
@@ -395,3 +395,87 @@ def test_bad_orientations_are_rejected(clip, bad):
     fake, paths = clip
     with pytest.raises(AnimationError, match="bad_request"):
         animator(fake).analyze(paths, orientations={paths[0]: bad})
+
+
+def test_only_the_current_group_stays_in_memory(clip):
+    """换一组照片后，上一组的灰度图和配准结果要释放 / the last group's cut-outs are released."""
+    fake, paths = clip
+    anim = animator(fake)
+    anim.analyze(paths[:2])
+    anim.analyze(paths[2:])
+    assert set(anim._frames) == set(paths[2:])
+    assert {p for key in anim._links for p in key[:2]} == set(paths[2:])
+    rois = [roi for frame in anim._frames.values() for roi in frame["rois"].values()]
+    assert rois and all(roi.gray.dtype == np.uint8 for roi in rois)
+
+
+def test_a_click_on_a_birdless_frame_leaves_no_trace(clip):
+    """没认出鸟的帧：点了再挪、再撤销，都与没点过时一样 / a click never changes later answers."""
+    fake, paths = clip
+    found = fake.boxes
+    fake.boxes = lambda rgb: [] if rgb[0, 0, 0] == 1 else found(rgb)
+
+    def frame(anim, at):
+        return anim.analyze(paths, edits={paths[1]: at} if at else {})["frames"][1]
+
+    anim = animator(fake)
+    frame(anim, (0.3, 0.3))
+    moved = frame(anim, (0.6, 0.55))
+    assert moved == frame(animator(fake), (0.6, 0.55))
+    assert frame(anim, None)["status"] == "no_bird"
+
+
+@pytest.mark.parametrize("fmt", ["gif", "mp4"])
+def test_encoding_keeps_reporting(clip, tmp_path, monkeypatch, fmt):
+    """编码阶段也要报进度，外壳才不会当成卡死 / encoding reports too, so the shell sees it is alive."""
+    if fmt == "mp4" and not (sys.platform == "darwin" or _find_ffmpeg()):
+        pytest.skip("no encoder")
+    fake, paths = clip
+    seen = []
+    animator(fake).render(paths, str(tmp_path / "out"), long_edge=128, fmt=fmt,
+                          on_progress=lambda done, total: seen.append((done, total)))
+    assert seen[:4] == [(1, 4), (2, 4), (3, 4), (4, 4)]
+    assert len(seen) > 4 and set(seen[4:]) == {(4, 4)}
+
+
+def test_gif_can_be_cancelled_while_encoding(clip, tmp_path):
+    fake, paths = clip
+    seen = []
+    with pytest.raises(Cancelled):
+        animator(fake).render(paths, str(tmp_path / "out"), long_edge=128, cancelled=lambda: len(seen) > 5,
+                              on_progress=lambda done, total: seen.append(done))
+    assert len(seen) == 6
+    assert os.listdir(tmp_path / "out") == []
+
+
+def _photo_like(size: int = 360) -> np.ndarray:
+    """
+    灰褐渐变加噪点的背景，中间一小块红色（像鸟眼圈）。
+    A noisy grey-brown gradient with one small red patch, like an eye ring.
+    """
+    y, x = np.mgrid[0:size, 0:size] / size
+    base = np.stack([60 + 140 * x, 55 + 130 * x + 10 * y, 50 + 120 * y + 20 * x], axis=2)
+    noise = np.random.default_rng(1).normal(0, 6, (size, size, 1))
+    image = np.clip(base + noise, 0, 255).astype(np.uint8)
+    image[100:112, 100:112] = (190, 25, 30)
+    return image
+
+
+def test_gif_palette_keeps_a_small_vivid_patch():
+    """占画面千分之一的红色不能被并进褐色，背景也不能变差 / 0.1% of red must not turn brown, nor the rest suffer."""
+    image = _photo_like()
+    out = np.asarray(_palette(Image.fromarray(image)).convert("RGB")).astype(int)
+    assert np.abs(out[100:112, 100:112] - (190, 25, 30)).max() <= 12
+    assert np.abs(out - image).mean() < 5
+
+
+@pytest.mark.parametrize("image", [
+    np.full((40, 40, 3), 90, np.uint8),
+    np.zeros((1, 1, 3), np.uint8),
+    np.arange(48, dtype=np.uint8).reshape(4, 4, 3) * 5,
+])
+def test_gif_palette_handles_images_with_few_colours(image):
+    """颜色很少或极小的图照样能写 / Flat or tiny images work too."""
+    out = _palette(Image.fromarray(image))
+    assert out.mode == "P" and out.size == image.shape[1::-1]
+    assert np.abs(np.asarray(out.convert("RGB")).astype(int) - image).max() <= 4

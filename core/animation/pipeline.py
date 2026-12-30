@@ -12,9 +12,9 @@ import shutil
 import subprocess
 import sys
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -23,6 +23,10 @@ from PIL import Image
 from core.animation.align import EYE_AT, MIN_QUALITY, Roi, crop_rects, link_sigma, register, solve
 
 MAX_FRAMES = 100
+# GIF 每帧 256 色里留给小块鲜艳颜色的名额，以及分几轮补
+# Of the 256 colours of a GIF frame, those kept for small vivid areas, and the rounds they are given in
+VIVID_COLORS = 64
+VIVID_ROUNDS = 2
 EYE_VISIBLE = 0.3
 FRAMING = 1.15
 # 取景值从 TIGHT 到 1 之间，画面中心由鸟眼过渡到整只鸟 / between TIGHT and 1 the centre moves from eye to whole bird
@@ -136,8 +140,9 @@ def _area(box: Box) -> float:
 
 class Animator:
     """
-    按文件缓存模型结果和鸟周围的灰度图，改眼点、删帧后只重做配准与求解。
+    按文件缓存模型结果和鸟周围的灰度图，改眼点、删帧后只重做配准与求解。只留当前这组照片的。
     Caches model output and a grey cut-out per file, so edits only redo registration and solving.
+    Only the current group of photos is kept.
     """
 
     def __init__(self, load: Callable[[str], np.ndarray] = _load, boxes: Optional[Callable] = None,
@@ -193,7 +198,7 @@ class Animator:
         if hit is None or hit["key"] != key:
             rgb = self._read(path)
             hit = {"key": key, "size": (rgb.shape[1], rgb.shape[0]), "boxes": self._boxes(rgb),
-                   "poses": {}, "rois": {}}
+                   "poses": {}, "rois": {}, "click": None}
             self._frames[path] = hit
             self._links = {k: v for k, v in self._links.items() if path not in k[:2]}
         return hit
@@ -260,6 +265,9 @@ class Animator:
         if aspect not in ASPECTS:
             raise AnimationError("bad_request")
         self._turned = _turns(orientations)
+        keep = set(paths)
+        self._frames = {p: f for p, f in self._frames.items() if p in keep}
+        self._links = {k: v for k, v in self._links.items() if k[0] in keep and k[1] in keep}
         try:
             return self._analyze(paths, edits or {}, set(removed), aspect, framing, on_progress, cancelled)
         finally:
@@ -293,25 +301,31 @@ class Animator:
                 if chosen is None and click is None:
                     item["status"] = "no_bird"
                     continue
-                if chosen is None:  # 没认出鸟，但用户点了眼 / no bird found but the eye was clicked
+                if chosen is None:
+                    # 没认出鸟，但用户点了眼：框只跟着这次点击，另存一份，挪动或撤销后不留痕迹
+                    # No bird found but the eye was clicked: this box belongs to the click and is kept
+                    # apart from the found birds, so moving or undoing the click leaves nothing behind
                     side = 0.1 * max(size)
-                    frame["boxes"].append((0.0, (click[0] - side, click[1] - side,
-                                                 click[0] + side, click[1] + side)))
-                    chosen = len(frame["boxes"]) - 1
-                eye, vis, beak = self._pose_of(path, frame, chosen)
+                    box = (click[0] - side, click[1] - side, click[0] + side, click[1] + side)
+                    if frame["click"] is None or frame["click"][0] != box:
+                        rgb = self._read(path)
+                        frame["click"] = (box, self._pose(rgb, box), self._roi(rgb, box))
+                    _, (eye, vis, beak), roi = frame["click"]
+                else:
+                    eye, vis, beak = self._pose_of(path, frame, chosen)
+                    box, roi = frame["boxes"][chosen][1], frame["rois"][chosen]
             except (AnimationError, Cancelled):
                 raise
             except Exception as exc:  # noqa: BLE001 - 一张读不出不拖垮整组 / one bad file is not fatal
                 print(f"[Animation] {path}: {exc}")
                 item["status"] = "error"
                 continue
-            box = frame["boxes"][chosen][1]
             previous = _centre(box)
             if click is None and vis < EYE_VISIBLE:
                 item["status"] = "no_eye"
                 continue
             point = click if click is not None else np.array(eye, float)
-            used.append({"item": item, "path": path, "eye": point, "box": box, "roi": frame["rois"][chosen],
+            used.append({"item": item, "path": path, "eye": point, "box": box, "roi": roi,
                          "head": float(np.linalg.norm(np.array(eye) - beak)) if vis >= EYE_VISIBLE else None,
                          "manual": click is not None})
         result = {"frames": out, "usable": len(used), "width": size[0] if size else 0,
@@ -410,7 +424,21 @@ class Animator:
         """写出循环 GIF（保留原并发调色板量化逻辑）/ Write a looping GIF with threaded palette quantization."""
         # 调色板量化占编码耗时的大头，且释放 GIL，边读下一张边在其他线程做
         # Palette quantization dominates encoding and releases the GIL, so it runs beside the next read
-        jobs = []
+        jobs: List[Future] = []
+        images: List[Image.Image] = []
+
+        def _alive() -> None:
+            """编码阶段每做完一张就响应取消并报一次 / honour cancel and report after every encoded frame."""
+            if cancelled():
+                raise Cancelled()
+            if on_progress:
+                on_progress(len(used), len(used))
+
+        def _rest() -> Iterator[Image.Image]:
+            for image in images[1:]:
+                _alive()
+                yield image
+
         overlay_cache: Dict[str, np.ndarray] = {}
         shared_overlays = _shared_overlay_paths(overlays)
         with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
@@ -424,10 +452,16 @@ class Animator:
                 jobs.append(pool.submit(_palette, Image.fromarray(cut)))
                 if on_progress:
                     on_progress(n + 1, len(used))
-            images = [job.result() for job in jobs]
+            try:
+                for job in jobs:
+                    images.append(job.result())
+                    _alive()
+            finally:
+                for job in jobs:
+                    job.cancel()
         part = target + ".part"
         try:
-            images[0].save(part, format="GIF", save_all=True, append_images=images[1:],
+            images[0].save(part, format="GIF", save_all=True, append_images=_rest(),
                            duration=round(1000 / fps), loop=0)
             if cancelled():
                 raise Cancelled()
@@ -462,15 +496,21 @@ class Animator:
             if on_progress:
                 on_progress(n + 1, len(used))
 
+        def _stop() -> bool:
+            """编码器逐帧询问是否取消，顺带报一次进度 / asked per encoded frame, so it reports as well."""
+            if on_progress:
+                on_progress(len(used), len(used))
+            return cancelled()
+
         repeats = max(1, math.ceil(MIN_MP4_SECONDS * fps / len(frames)))
         # OpenCV 按扩展名识别容器，临时文件必须以 .mp4 结尾 / OpenCV picks container by suffix
         base, _ = os.path.splitext(target)
         part = f"{base}.part.mp4"
         try:
             if sys.platform == "darwin" and not os.environ.get("SUPERPICKY_FORCE_FFMPEG"):
-                self._encode_mp4_opencv(frames, repeats, part, size, fps, cancelled)
+                self._encode_mp4_opencv(frames, repeats, part, size, fps, _stop)
             else:
-                self._encode_mp4_ffmpeg(frames, repeats, part, size, fps, cancelled)
+                self._encode_mp4_ffmpeg(frames, repeats, part, size, fps, _stop)
             if cancelled():
                 raise Cancelled()
             if not os.path.isfile(part) or os.path.getsize(part) == 0:
@@ -619,10 +659,38 @@ def _find_ffmpeg() -> Optional[str]:
 
 def _palette(image: Image.Image) -> Image.Image:
     """
-    与 Pillow 写 GIF 时对 RGB 帧做的转换相同，提前做好后它会原样使用。
-    The conversion Pillow applies to RGB frames when writing a GIF; done early, it is used as is.
+    选出这一帧的 256 色；Pillow 写 GIF 时原样使用。
+    中位切分按面积分配颜色，红眼圈、红嘴这类小块会被并进旁边的褐色，所以留出
+    VIVID_COLORS 个名额，分两轮补给误差最大的像素。
+
+    Pick the 256 colours of a frame; Pillow writes the result as is. Median cut shares colours out by
+    area, so a red eye ring or bill merges into the browns: VIVID_COLORS slots are kept back and given,
+    in two rounds, to the pixels that came out worst.
+
+    参数 / Parameters:
+        image (Image.Image): RGB 图 / the RGB frame.
+
+    返回 / Returns:
+        Image.Image: 调色板图（P 模式）/ the frame in palette mode.
     """
-    return image.convert("P", palette=Image.Palette.ADAPTIVE)
+    small = image
+    if min(image.size) >= 256:
+        # 隔点抽样选色，够准且快一倍 / Every other pixel is enough to pick from, and twice as fast
+        small = image.resize((image.width // 2, image.height // 2), Image.Resampling.NEAREST)
+    pixels = np.asarray(small, np.int32).reshape(-1, 3)
+    shown = small.quantize(256 - VIVID_COLORS, method=Image.Quantize.MEDIANCUT)
+    colours = (shown.getpalette() or [])[:3 * (256 - VIVID_COLORS)]
+    chosen = Image.new("P", (1, 1))
+    share = VIVID_COLORS // VIVID_ROUNDS
+    for _ in range(VIVID_ROUNDS):
+        error = ((pixels - np.asarray(shown.convert("RGB"), np.int32).reshape(-1, 3)) ** 2).sum(axis=1)
+        count = min(len(pixels), max(share * 8, len(pixels) // 200))
+        worst = pixels[np.argpartition(error, -count)[-count:]].astype(np.uint8)
+        extra = Image.fromarray(worst[None]).quantize(share, method=Image.Quantize.MEDIANCUT)
+        colours += (extra.getpalette() or [])[:3 * share]
+        chosen.putpalette(colours)
+        shown = small.quantize(palette=chosen, dither=Image.Dither.NONE)
+    return image.quantize(palette=chosen, dither=Image.Dither.NONE)
 
 
 def _frame(eyes: np.ndarray, boxes: Sequence[Box], aspect: Tuple[int, int],

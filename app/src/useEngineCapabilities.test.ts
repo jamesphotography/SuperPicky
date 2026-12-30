@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SuperPickyProbeStatus } from "./api";
-import { _resetEngineCapabilitiesCache, probeEngineCapabilities } from "./useEngineCapabilities";
+import { _resetEngineCapabilitiesCache, probeEngineCapabilities, shouldRetryProbe } from "./useEngineCapabilities";
 
 describe("probeEngineCapabilities", () => {
   beforeEach(() => {
@@ -47,5 +47,11 @@ describe("probeEngineCapabilities", () => {
     expect(second.ready).toBe(true);
     expect(second.capabilities).toEqual(["identify-json"]);
     expect(probe).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries when asked again after a failure, but not while ready or in flight", () => {
+    expect(shouldRetryProbe({ capabilities: [], probed: true, ready: false })).toBe(true);
+    expect(shouldRetryProbe({ capabilities: [], probed: false, ready: false })).toBe(false);
+    expect(shouldRetryProbe({ capabilities: ["animate"], probed: true, ready: true })).toBe(false);
   });
 });

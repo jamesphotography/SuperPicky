@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -18,12 +18,13 @@ use crate::focus::{FocusBox, FocusStore};
 use crate::focus_draw::{draw_focus_rgba, map_box_rect};
 use crate::marks::Store;
 use crate::quick_export::{DecodedStamp, WatermarkStamp, apply_watermark_rgba};
-use crate::superpicky_run::{engine_supports, resolve_config};
+use crate::run_mark::{RunMark, RunMarks};
+use crate::superpicky_run::resolve_config;
 use crate::thumbs::Thumbs;
 
 static OVERLAY_SEQ: AtomicU64 = AtomicU64::new(1);
-/// 叠加层准备阶段与发引擎前的取消标志 / Cancellation flag for overlay preparation and pre-dispatch.
-static ANIMATION_CANCEL: AtomicBool = AtomicBool::new(false);
+/// 任务还没登记到引擎时的取消记号 / Cancel marks for jobs the engine does not know yet.
+static JOBS: LazyLock<RunMarks> = LazyLock::new(RunMarks::default);
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -133,14 +134,11 @@ async fn run(
     app: AppHandle,
     worker: Arc<EngineWorker>,
     request: Value,
-    export: bool,
+    mark: RunMark,
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let cfg = resolve_config(None);
-        // 只有导出能取消；分析不看这个标志，免得沿用上次导出留下的取消
-        // Only an export can be cancelled; analysis ignores the flag a past export may have left set
-        let cancelled = || export && ANIMATION_CANCEL.load(Ordering::SeqCst);
-        let reply = worker.animate(&cfg, request, cancelled, |done, total| {
+        let reply = worker.animate(&cfg, request, || mark.cancelled(), |done, total| {
             let _ = app.emit("animation-progress", Progress { done, total });
         })?;
         if reply["ok"].as_bool() == Some(true) {
@@ -153,22 +151,6 @@ async fn run(
     .map_err(|e| e.to_string())?
 }
 
-/// 引擎是否支持动图 / whether the engine offers animations.
-#[tauri::command]
-pub(crate) async fn animation_available() -> bool {
-    tauri::async_runtime::spawn_blocking(|| engine_supports(&resolve_config(None), "animate"))
-        .await
-        .unwrap_or(false)
-}
-
-/// 引擎是否支持 MP4 动图 / whether the engine offers MP4 animations.
-#[tauri::command]
-pub(crate) async fn animation_mp4_available() -> bool {
-    tauri::async_runtime::spawn_blocking(|| engine_supports(&resolve_config(None), "animate-mp4"))
-        .await
-        .unwrap_or(false)
-}
-
 #[tauri::command]
 pub(crate) async fn animation_analyze(
     req: AnimationRequest,
@@ -176,6 +158,7 @@ pub(crate) async fn animation_analyze(
     store: State<'_, Arc<Store>>,
     worker: State<'_, Arc<EngineWorker>>,
 ) -> Result<Value, String> {
+    let mark = JOBS.join();
     let paths = paths_of(&store, &req)?;
     let store = Arc::clone(&store);
     let request = tauri::async_runtime::spawn_blocking(move || {
@@ -185,7 +168,7 @@ pub(crate) async fn animation_analyze(
     })
     .await
     .map_err(|e| e.to_string())?;
-    run(app, Arc::clone(&worker), request, false).await.map(|mut r| r["result"].take())
+    run(app, Arc::clone(&worker), request, mark).await.map(|mut r| r["result"].take())
 }
 
 /// 临时叠加层目录守卫：无论导出成功、失败还是取消，离开作用域自动删除。
@@ -331,6 +314,7 @@ fn build_overlays(
     paths: &[PathBuf],
     thumbs: &Thumbs,
     focus: &FocusStore,
+    mark: &RunMark,
     on_progress: impl FnMut(u64, u64),
 ) -> Result<(Option<TempDirGuard>, Map<String, Value>), String> {
     build_overlays_with(
@@ -341,7 +325,7 @@ fn build_overlays(
             let xmp_ori = thumbs.orientation(req.generation, idx);
             focus.detect(path, xmp_ori).map(|i| i.boxes).unwrap_or_default()
         },
-        || ANIMATION_CANCEL.load(Ordering::SeqCst),
+        || mark.cancelled(),
         on_progress,
     )
 }
@@ -357,7 +341,7 @@ pub(crate) async fn animation_render(
     focus: State<'_, Arc<FocusStore>>,
     worker: State<'_, Arc<EngineWorker>>,
 ) -> Result<String, String> {
-    ANIMATION_CANCEL.store(false, Ordering::SeqCst);
+    let mark = JOBS.join();
     let paths = paths_of(&store, &req)?;
     let out_dir = paths.first().and_then(|p| p.parent()).map(|p| p.join("Export"))
         .ok_or("bad_request")?;
@@ -372,31 +356,31 @@ pub(crate) async fn animation_render(
     let store = Arc::clone(&store);
     let (thumbs, focus, paths_for_ov) = (Arc::clone(&thumbs), Arc::clone(&focus), paths.clone());
     let req_for_ov = req.clone();
-    let app_for_ov = app.clone();
+    let (app_for_ov, mark_for_ov) = (app.clone(), mark.clone());
     let (mut request, _guard, overlays) = tauri::async_runtime::spawn_blocking(move || {
         add_orientations(&mut request, &store, &req_for_ov, &paths_for_ov);
         let (guard, overlays) =
-            build_overlays(&req_for_ov, &options, &paths_for_ov, &thumbs, &focus, |done, total| {
+            build_overlays(&req_for_ov, &options, &paths_for_ov, &thumbs, &focus, &mark_for_ov, |done, total| {
                 let _ = app_for_ov.emit("animation-progress", Progress { done, total });
             })?;
         Ok::<_, String>((request, guard, overlays))
     })
     .await
     .map_err(|e| e.to_string())??;
-    if ANIMATION_CANCEL.load(Ordering::SeqCst) {
+    if mark.cancelled() {
         return Err("cancelled".into());
     }
     if !overlays.is_empty() {
         request["overlays"] = Value::Object(overlays);
     }
 
-    let reply = run(app, Arc::clone(&worker), request, true).await?;
+    let reply = run(app, Arc::clone(&worker), request, mark).await?;
     Ok(reply["path"].as_str().unwrap_or_default().to_string())
 }
 
 #[tauri::command]
 pub(crate) fn animation_cancel(worker: State<'_, Arc<EngineWorker>>) {
-    ANIMATION_CANCEL.store(true, Ordering::SeqCst);
+    JOBS.cancel();
     worker.cancel_animate();
 }
 
