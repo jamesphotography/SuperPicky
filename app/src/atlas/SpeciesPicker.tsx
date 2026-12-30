@@ -1,38 +1,31 @@
-import { errorText } from "../errorText";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import clsx from "clsx";
 import type { Language } from "../i18n";
-import { speciesName, statsSearchSpecies, statsSpeciesInfo, type SpeciesInfo, statsErrorText } from "./statsApi";
+import { atlasErrorText, atlasSearchSpecies, speciesName, type SpeciesInfo } from "./atlasApi";
 
 interface Props {
   open: boolean;
-  onPick: (classId: number) => void;
+  onPick: (sp: SpeciesInfo) => void;
   onClose: () => void;
-  /** Species listed first (and shown before anything is typed), e.g. SuperPicky's other guess. */
-  suggested?: readonly number[];
+  /** Optional quick suggestions shown before typing (e.g. AI Top-3). */
+  suggested?: readonly SpeciesInfo[];
 }
 
-/** `first` ids to the top, the rest in order. */
-function suggestedFirst(list: readonly SpeciesInfo[], first: readonly number[]): SpeciesInfo[] {
-  return [...list.filter((s) => first.includes(s.classId)), ...list.filter((s) => !first.includes(s.classId))];
-}
-
-/** Modal species search (Chinese / English / pinyin / scientific name). ↑/↓/Enter pick, Esc or an outside click closes. */
+/** Modal species search (Chinese / English / pinyin / scientific name). */
 export function SpeciesPicker({ open, onPick, onClose, suggested }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const [q, setQ] = useState("");
   const [found, setFound] = useState<SpeciesInfo[]>([]);
-  const [sugg, setSugg] = useState<SpeciesInfo[]>([]);
   const [cursor, setCursor] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
-  /** The query the current `results` belong to. */
   const settled = useRef("");
   const listRef = useRef<HTMLUListElement>(null);
-  const suggKey = (suggested ?? []).join(",");
-  const results = q.trim() ? suggestedFirst(found, suggested ?? []) : sugg;
+
+  const sugg = suggested ?? [];
+  const results = q.trim() ? found : sugg;
 
   useEffect(() => {
     if (open) {
@@ -40,23 +33,9 @@ export function SpeciesPicker({ open, onPick, onClose, suggested }: Props) {
       setFound([]);
       setCursor(0);
       setError(null);
+      settled.current = "";
     }
   }, [open]);
-
-  useEffect(() => {
-    if (!open || !suggKey) {
-      setSugg([]);
-      return;
-    }
-    let stale = false;
-    const ids = suggKey.split(",").map(Number);
-    statsSpeciesInfo(ids)
-      .then((r) => !stale && setSugg(suggestedFirst(r, ids)))
-      .catch(() => {});
-    return () => {
-      stale = true;
-    };
-  }, [open, suggKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -68,7 +47,7 @@ export function SpeciesPicker({ open, onPick, onClose, suggested }: Props) {
       return;
     }
     const timer = window.setTimeout(() => {
-      statsSearchSpecies(query)
+      atlasSearchSpecies(query)
         .then((r) => {
           if (mine !== seq.current) return;
           settled.current = query;
@@ -76,10 +55,10 @@ export function SpeciesPicker({ open, onPick, onClose, suggested }: Props) {
           setCursor(0);
           setError(null);
         })
-        .catch((e) => mine === seq.current && setError(statsErrorText(e, t)));
-    }, 150);
+        .catch((e) => mine === seq.current && setError(atlasErrorText(e, t)));
+    }, 140);
     return () => window.clearTimeout(timer);
-  }, [q, open]);
+  }, [q, open, t]);
 
   useEffect(() => {
     listRef.current?.children[cursor]?.scrollIntoView({ block: "nearest" });
@@ -95,7 +74,7 @@ export function SpeciesPicker({ open, onPick, onClose, suggested }: Props) {
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
       e.stopPropagation();
-      setCursor((c) => Math.min(results.length - 1, c + 1));
+      setCursor((c) => Math.min(Math.max(0, results.length - 1), c + 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       e.stopPropagation();
@@ -106,26 +85,24 @@ export function SpeciesPicker({ open, onPick, onClose, suggested }: Props) {
       const query = q.trim();
       if (!query) {
         const hit = sugg[cursor];
-        if (hit) onPick(hit.classId);
+        if (hit) onPick(hit);
         return;
       }
       if (settled.current === query) {
         const hit = results[cursor];
-        if (hit) onPick(hit.classId);
+        if (hit) onPick(hit);
         return;
       }
-      // The debounce has not fired yet: search now and pick from the fresh results only.
       const mine = ++seq.current;
-      statsSearchSpecies(query)
+      atlasSearchSpecies(query)
         .then((r) => {
           if (mine !== seq.current) return;
           settled.current = query;
           setFound(r);
           setCursor(0);
-          const first = suggestedFirst(r, suggested ?? [])[0];
-          if (first) onPick(first.classId);
+          if (r[0]) onPick(r[0]);
         })
-        .catch((err) => mine === seq.current && setError(errorText(err)));
+        .catch((err) => mine === seq.current && setError(atlasErrorText(err, t)));
     }
   };
 
@@ -134,18 +111,23 @@ export function SpeciesPicker({ open, onPick, onClose, suggested }: Props) {
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 pt-[12vh]"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div role="dialog" data-species-picker="" aria-label={t("stats.picker.title")} className="flex max-h-[70vh] w-[34rem] max-w-[92vw] flex-col gap-2 rounded-lg bg-bg-secondary p-3 shadow-xl">
+      <div
+        role="dialog"
+        data-species-picker=""
+        aria-label={t("atlas.picker.title")}
+        className="flex max-h-[70vh] w-[34rem] max-w-[92vw] flex-col gap-2 rounded-lg border border-border-color bg-bg-secondary p-3 shadow-xl"
+      >
         <input
           autoFocus
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={t("stats.picker.placeholder")}
-          className="h-9 rounded-md bg-bg-primary px-3 text-sm outline-none focus:ring-1 focus:ring-accent"
+          placeholder={t("atlas.picker.placeholder")}
+          className="h-9 rounded-md bg-bg-primary px-3 text-sm text-text-primary outline-none focus:ring-1 focus:ring-accent"
         />
         {error && <p className="text-xs text-reject">{error}</p>}
         {q.trim() && results.length === 0 && !error && (
-          <p className="px-1 text-sm text-text-secondary">{t("stats.picker.noResults")}</p>
+          <p className="px-1 text-sm text-text-secondary">{t("atlas.picker.noResults")}</p>
         )}
         <ul ref={listRef} className="min-h-0 overflow-y-auto">
           {results.map((s, i) => (
@@ -153,13 +135,13 @@ export function SpeciesPicker({ open, onPick, onClose, suggested }: Props) {
               <button
                 type="button"
                 onMouseMove={() => setCursor(i)}
-                onClick={() => onPick(s.classId)}
+                onClick={() => onPick(s)}
                 className={clsx(
                   "flex w-full flex-col items-start rounded-md px-2.5 py-1.5 text-left",
                   i === cursor ? "bg-card-active" : "hover:bg-card-active/60",
                 )}
               >
-                <span className="text-sm">
+                <span className="text-sm text-text-primary">
                   {speciesName(s, lang)}
                   {lang !== "en" && <span className="ml-2 text-text-secondary">{s.en}</span>}
                 </span>

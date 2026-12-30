@@ -12,7 +12,7 @@ use rusqlite::{Connection, Row};
 use serde::Serialize;
 
 pub use crate::cull_folder::find_db;
-use crate::stats::bbox::{BirdBox, Head, parse_bbox, parse_head};
+use crate::bird_crop::{BirdBox, Head, parse_bbox, parse_head};
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -228,7 +228,7 @@ fn load_from_db(db_path: &Path) -> Option<HashMap<String, SuperPickyRecord>> {
     // Same strategy as the statistics scan, never opening the original
     // non-immutably: a live (fresh WAL) database falls back to the immutable
     // view, which is fine for a display-only overlay.
-    use crate::stats::scan::{Snapshot, open_snapshot};
+    use crate::sqlite_snapshot::{Snapshot, open_snapshot};
     let snap = match open_snapshot(db_path, std::time::SystemTime::now()) {
         Ok(s) => s,
         Err(_) => Snapshot::immutable(db_path).ok()?,
@@ -347,7 +347,7 @@ pub enum Judgement {
 
 fn strict_table(db: &Path) -> Option<HashMap<String, Judgement>> {
     // Never the immutable fallback: it leaves out what is still in the WAL.
-    let snap = crate::stats::scan::open_snapshot(db, std::time::SystemTime::now()).ok()?;
+    let snap = crate::sqlite_snapshot::open_snapshot(db, std::time::SystemTime::now()).ok()?;
     let mut stmt = snap.conn.prepare("SELECT filename, has_bird, rating FROM photos").ok()?;
     let rows = stmt.query_map([], |r| {
         let rating = r.get::<_, Option<i64>>(2)?.unwrap_or(0);

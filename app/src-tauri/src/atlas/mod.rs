@@ -1,0 +1,12 @@
+//! Bird Portfolio & Atlas (`birdatlas.sqlite`): finished-artwork archival,
+//! right-click field records, Tree of Life, and Regional Needs.
+
+pub mod archive;
+pub mod commands;
+pub mod db;
+pub mod ingest;
+pub mod record_import;
+pub mod region_map;
+pub mod region_needs;
+pub mod thumbs;
+pub mod tree;

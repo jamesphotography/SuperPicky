@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BarChart3, Bird, Images, PanelsLeftRight, Sparkles } from "lucide-react";
+import { Bird, Images, PanelsLeftRight, Sparkles, TreePine } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { aestheticsOn, labExports, panoramaOn, visibleAesthetics } from "../advancedFeatures";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "../AestheticsDialog";
@@ -61,7 +61,8 @@ import { assertPhotosFree, cullingDirs, photosLockedMessage, setPhotoLocks } fro
 import { setSavedRecursive } from "../recursivePrefs";
 import { targets } from "../selection";
 import { getSettings, updateSettings, useSettings } from "../settings";
-import { StatsPage } from "../stats/StatsPage";
+import { AtlasPage } from "../atlas/AtlasPage";
+import { RecordConfirmDialog, type RecordCandidateInput } from "../atlas/RecordConfirmDialog";
 import { SplashScreen } from "../SplashScreen";
 import { VideoAnalysisDialog } from "../VideoAnalysisDialog";
 import { SpeciesEditDialog } from "../SpeciesEditDialog";
@@ -147,7 +148,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
   const [spExportDialog, setSpExportDialog] = useState<{ kind: ExportKind; dir: string } | null>(null);
   /** Bird statistics page shown in the main area; opening any folder leaves it. */
   const [statsOpen, setStatsOpen] = useState(false);
-  const [statsNewTab, setStatsNewTab] = useState(false);
+  const [recordCandidate, setRecordCandidate] = useState<RecordCandidateInput | null>(null);
   const [workerStatus, setWorkerStatus] = useState<SuperPickyWorkerStatus | null>(null);
 
   // Subscribe to resident engine warmup status updates.
@@ -1083,7 +1084,8 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
         return false;
     }
   };
-  const keysBlocked = panoDialog !== null || spExportDialog !== null || speciesDialog !== null;
+  const keysBlocked =
+    panoDialog !== null || spExportDialog !== null || speciesDialog !== null || recordCandidate !== null;
 
   const culling: Culling = {
     records: sp,
@@ -1155,6 +1157,22 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     },
     canIdentify,
     identifyPhoto,
+    recordToAtlas:
+      settings.labBirdStats && folder && entry && !entry.isVideo
+        ? () => {
+            const photoPath = fullPathOfEntry(folder.root, entry.rel);
+            const fileName = entry.rel.split(/[\\/]/).pop() ?? entry.rel;
+            setRecordCandidate({
+              photoPath,
+              fileName,
+              speciesEn: record?.speciesEn ?? null,
+              speciesCn: record?.speciesCn ?? null,
+              birdBbox: null,
+              shotAt: null,
+              isFlying: Boolean(record?.isFlying),
+            });
+          }
+        : undefined,
     stitchSelection: panoEnabled ? () => openPano(panoIndices) : undefined,
     requestPano: (mode) => {
       pendingPano.current = mode;
@@ -1162,7 +1180,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     onMenu,
     closeStats,
     onStartupMode,
-    pageView: statsOpen ? (statsNewTab ? "statsNew" : "stats") : null,
+    pageView: statsOpen ? "stats" : null,
     infoProps: {
       sp: record,
       aesthetics: aesthetics && selected !== null ? (aesthetics.records[selected] ?? null) : null,
@@ -1219,7 +1237,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
         )}
         {settings.labBirdStats && (
           <IconButton
-            icon={BarChart3}
+            icon={TreePine}
             label={t("toolbar.stats")}
             active={statsOpen}
             onClick={() => {
@@ -1239,13 +1257,11 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
         onClick={() => openPano(panoIndices)}
       />
     ),
-    renderPage: (blocked) =>
+    renderPage: () =>
       statsOpen ? (
-        <StatsPage
+        <AtlasPage
           onOpenPhoto={(dir, fileName) => host.current.openPhoto(dir, fileName)}
           onClose={closeStats}
-          onNewTab={setStatsNewTab}
-          blocked={blocked}
         />
       ) : null,
     toolbarStatus: spRun && spRun.running && !onCullHome && (
@@ -1350,6 +1366,11 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
           }}
         />
       )}
+      <RecordConfirmDialog
+        candidate={recordCandidate}
+        onRecorded={(msg) => host.current.notify(msg)}
+        onClose={() => setRecordCandidate(null)}
+      />
         </>
       ),
       video: videoAnalysisOpen && <VideoAnalysisDialog onClose={() => setVideoAnalysisOpen(false)} />,

@@ -3679,6 +3679,9 @@ export default function App() {
                 ? () => culling.identifyPhoto(activePath)
                 : undefined
             }
+            onRecordToAtlas={
+              activePath && sendable.length > 0 ? culling.recordToAtlas : undefined
+            }
             identifyDisabled={!culling.canIdentify}
             identifyTooltip={t("birdid.engineUnsupported")}
             onClose={() => setCtxMenu(null)}

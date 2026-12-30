@@ -183,7 +183,7 @@ pub(crate) fn install(builder: tauri::Builder<Wry>) -> (tauri::Builder<Wry>, Exi
         .manage(Arc::new(superpicky_writeback::WritebackState::new()))
         .manage(Arc::clone(&aesthetics))
         .register_asynchronous_uri_scheme_protocol("birdthumb", |ctx, request, responder| {
-            stats::commands::serve_thumb(ctx.app_handle(), request, responder);
+            crate::atlas::commands::serve_thumb(ctx.app_handle(), request, responder);
         })
         .register_asynchronous_uri_scheme_protocol("pano", move |_ctx, request, responder| {
             responder.respond(pano_protocol.handle(request));
@@ -198,7 +198,7 @@ pub(crate) fn setup(app: &tauri::App, cache_root: &std::path::Path, ref_path: &s
     lightroom::start(Arc::clone(&app.state::<Arc<lightroom::LightroomState>>()), worker);
     birdid_media::clear_paste_dir(&birdid_media::paste_dir(cache_root));
     let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join(brand::TEMP_PREFIX));
-    app.manage(stats::commands::StatsState::open(&data_dir, ref_path, geo.geo()));
+    app.manage(crate::atlas::commands::AtlasState::open(&data_dir, ref_path, geo.geo()));
 }
 
 #[derive(Default)]
