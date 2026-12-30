@@ -9,6 +9,7 @@ import { prefetchFocus, useFocusPoint } from "./focus";
 import type { Mark } from "./marks";
 import { updateSettings, useSettings, type InfoOverlayMode, type LoupeFit } from "./settings";
 import { anchorCenter, applyZoom, classifyWheel, wheelFactor } from "./wheelZoom";
+import { pictureLayerStyle } from "./loupeLayer";
 import { shortcutKey } from "./shortcutKey";
 import { ICON } from "./ui";
 import { FitBirdButton, useBirdFrames, useBirdLift, type BirdRectOf, type BirdTokenOf } from "@culling";
@@ -1262,12 +1263,7 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
   const layer = "absolute inset-0 h-full w-full [image-orientation:none]";
   /** 图片和覆盖层用同一个位置，缩放拖动时才对得上 / Shared by the picture and its overlays so they move as one. */
   const placed: CSSProperties = {
-    width: W,
-    height: H,
-    marginLeft: -W / 2,
-    marginTop: -H / 2,
-    transform: `translate3d(${(0.5 - cx) * W * s}px, ${(0.5 - cy) * H * s}px, 0) scale(${s})`,
-    willChange: "transform",
+    ...pictureLayerStyle(W, H, s, (0.5 - cx) * W * s, (0.5 - cy) * H * s),
     transition: animate ? `transform ${ANIM_MS}ms cubic-bezier(0.2, 0, 0, 1)` : undefined,
   };
   const filter = brightness > 1 ? `brightness(${brightness.toFixed(3)})` : undefined;
