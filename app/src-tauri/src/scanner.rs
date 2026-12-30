@@ -113,6 +113,12 @@ fn rank(ext: &str) -> u8 {
     }
 }
 
+/// 导出目录名：`Export` 是快速导出和连拍动图的默认目录，`darktable_exported` 是 Darktable 的默认目录。
+/// 从上级文件夹往下扫时默认跳过，免得导出的 JPG 和原片混在网格里（issue #205）。
+/// Default folders of quick export / burst animation and of Darktable; a parent
+/// listing leaves them out unless asked, so exports don't mix with the originals.
+const EXPORT_DIRS: [&str; 2] = ["Export", "darktable_exported"];
+
 struct Found {
     rel: String,
     path: PathBuf,
@@ -122,8 +128,9 @@ struct Found {
 }
 
 /// `show_hidden`: also descend into hidden subfolders (see
-/// `folders::is_hidden`). The opened folder itself is always listed.
-pub fn list(root: &Path, recursive: bool, show_hidden: bool) -> std::io::Result<Listing> {
+/// `folders::is_hidden`). `show_exports`: also descend into export folders
+/// (`EXPORT_DIRS`). The opened folder itself is always listed.
+pub fn list(root: &Path, recursive: bool, show_hidden: bool, show_exports: bool) -> std::io::Result<Listing> {
     if !root.is_dir() {
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "not a folder"));
     }
@@ -134,10 +141,12 @@ pub fn list(root: &Path, recursive: bool, show_hidden: bool) -> std::io::Result<
     let mut xmps: HashMap<String, PathBuf> = HashMap::new();
     let mut dops: HashSet<String> = HashSet::new();
     let walk = WalkDir::new(root).max_depth(depth).follow_links(false).into_iter().filter_entry(|e| {
-        show_hidden
-            || e.depth() == 0
-            || !e.file_type().is_dir()
-            || !crate::folders::is_hidden(&e.file_name().to_string_lossy(), e.metadata().ok().as_ref())
+        if e.depth() == 0 || !e.file_type().is_dir() {
+            return true;
+        }
+        let name = e.file_name().to_string_lossy();
+        (show_exports || !EXPORT_DIRS.iter().any(|d| d.eq_ignore_ascii_case(&name)))
+            && (show_hidden || !crate::folders::is_hidden(&name, e.metadata().ok().as_ref()))
     });
     for e in walk {
         let Ok(e) = e else { continue };
@@ -428,7 +437,7 @@ mod tests {
         for f in ["A.NEF", "A.JPG", "A.TIF", "A.png", "A.xmp", "A.TIF.xmp", "B.webp", "C.CR3", "C.HIF", "D.heic"] {
             fs::write(dir.join(f), b"x").unwrap();
         }
-        let l = list(&dir, false, false).unwrap();
+        let l = list(&dir, false, false, false).unwrap();
         let name = |p: &PathBuf| p.file_name().unwrap().to_string_lossy().into_owned();
         let got: Vec<_> =
             l.entries.iter().zip(&l.xmp).map(|(e, x)| (e.rel.clone(), e.sidecars.clone(), x.as_ref().map(name))).collect();
@@ -472,7 +481,7 @@ mod tests {
         for f in ["A.NEF", "A.JPG", "A.XMP", "A.nef.DOP", "B.jpg", "C.orf", "C.ori", ".hidden.nef", "._A.NEF", "notes.txt", "sub/A.NEF", "lone.xmp"] {
             fs::write(dir.join(f), b"x").unwrap();
         }
-        let l = list(&dir, true, false).unwrap();
+        let l = list(&dir, true, false, false).unwrap();
         let got: Vec<_> = l.entries.iter().map(|e| (e.rel.as_str(), e.sidecars.clone(), e.has_dop)).collect();
         let xmp: Vec<_> = l.xmp.iter().map(|x| x.as_ref().map(|p| p.file_name().unwrap().to_string_lossy().into_owned())).collect();
         fs::remove_dir_all(&dir).unwrap();
@@ -498,7 +507,7 @@ mod tests {
         for f in ["A.NEF", "A.JPG", "A.xmp", "A.NEF.dop", "A.tif", "C.orf", "C.ori", "D.CR3", "D.HIF", "鸟 # 1%.nef", "E.jpg", "notes.txt", "noext"] {
             fs::write(dir.join(f), b"x").unwrap();
         }
-        let all = list(&dir, false, false).unwrap();
+        let all = list(&dir, false, false, false).unwrap();
         let one = |n: &str| list_one(&dir.join(n));
         for (clicked, shown) in [
             ("A.NEF", "A.NEF"),
@@ -533,14 +542,35 @@ mod tests {
         fs::create_dir_all(dir.join("shown")).unwrap();
         fs::write(dir.join(".cache/A.NEF"), b"x").unwrap();
         fs::write(dir.join("shown/B.NEF"), b"x").unwrap();
-        let rels = |show| -> Vec<String> { list(&dir, true, show).unwrap().entries.into_iter().map(|e| e.rel).collect() };
+        let rels = |show| -> Vec<String> { list(&dir, true, show, false).unwrap().entries.into_iter().map(|e| e.rel).collect() };
         let (hidden, all) = (rels(false), rels(true));
         // The opened folder itself is listed even when it is hidden.
-        let inside = list(&dir.join(".cache"), false, false).unwrap().entries.len();
+        let inside = list(&dir.join(".cache"), false, false, false).unwrap().entries.len();
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(hidden, vec!["shown/B.NEF"]);
         assert_eq!(all, vec![".cache/A.NEF", "shown/B.NEF"]);
         assert_eq!(inside, 1);
+    }
+
+    #[test]
+    fn leaves_export_folders_out_of_a_parent_listing() {
+        let dir = std::env::temp_dir().join(format!("bv-scan-exports-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for sub in ["Export", "鸟/darktable_exported", "鸟/Exports 2024"] {
+            fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        for file in ["A.NEF", "Export/A.jpg", "鸟/B.NEF", "鸟/darktable_exported/B.jpg", "鸟/Exports 2024/C.jpg"] {
+            fs::write(dir.join(file), b"x").unwrap();
+        }
+        let rels = |root: &Path| -> Vec<String> { list(root, true, false, false).unwrap().entries.into_iter().map(|e| e.rel).collect() };
+        let parent = rels(&dir);
+        // Opening an export folder itself still shows what is in it.
+        let inside = rels(&dir.join("Export"));
+        let asked = list(&dir, true, false, true).unwrap().entries.len();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(asked, 5);
+        assert_eq!(parent, vec!["A.NEF", "鸟/B.NEF", "鸟/Exports 2024/C.jpg"]);
+        assert_eq!(inside, vec!["A.jpg"]);
     }
 
     #[test]
@@ -562,7 +592,7 @@ mod tests {
         fs::write(dir.join("B.HIF"), b"x").unwrap();
         fs::write(dir.join("C.JPG"), b"x").unwrap();
         fs::write(dir.join("C.HIF"), b"x").unwrap();
-        let l = list(&dir, false, false).unwrap();
+        let l = list(&dir, false, false, false).unwrap();
         fs::remove_dir_all(&dir).unwrap();
         // On its own only where the OS can decode it.
         let alone = l.entries.iter().any(|e| e.rel == "A.HIF");
@@ -583,7 +613,7 @@ mod tests {
         for f in ["C0001.MP4", "C0001.XML", "DJI_0001.MP4", "DJI_0001.LRF", "DJI_0001.SRT"] {
             fs::write(dir.join(f), b"x").unwrap();
         }
-        let l = list(&dir, false, false).unwrap();
+        let l = list(&dir, false, false, false).unwrap();
         let _ = fs::remove_dir_all(&dir);
         let got: Vec<_> = l
             .entries
@@ -607,7 +637,7 @@ mod tests {
         for f in ["DSC_0001.NEF", "DSC_0001.MOV"] {
             fs::write(dir.join(f), b"x").unwrap();
         }
-        let l = list(&dir, false, false).unwrap();
+        let l = list(&dir, false, false, false).unwrap();
         let _ = fs::remove_dir_all(&dir);
         let got: Vec<_> = l
             .entries
@@ -631,7 +661,7 @@ mod tests {
         for f in ["X.LRF", "Y.SRT", "Z.THM", "W.XML"] {
             fs::write(dir.join(f), b"x").unwrap();
         }
-        let l = list(&dir, false, false).unwrap();
+        let l = list(&dir, false, false, false).unwrap();
         let _ = fs::remove_dir_all(&dir);
         assert!(l.entries.is_empty());
     }

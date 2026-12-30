@@ -3,6 +3,7 @@ import type { ReidOutcome, SpeciesName, WritebackOutcome } from "./spWriteback";
 import { normalizeCountryList } from "./birdidLocation";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getSettings } from "./settings";
 
 export interface Entry {
   rel: string;
@@ -106,8 +107,11 @@ export interface FolderChange {
   completed: number;
 }
 
+/** 扫子文件夹时是否带上导出目录，跟着设置走 / Whether subfolder scans take in export folders. */
+const showExports = () => getSettings().showExports;
+
 export const openFolder = (path: string, recursive: boolean, showHidden: boolean, diskCache: boolean) =>
-  invoke<Opened>("open_folder", { path, recursive, showHidden, diskCache });
+  invoke<Opened>("open_folder", { path, recursive, showHidden, showExports: showExports(), diskCache });
 
 /**
  * Opens one photo by itself, without reading its folder; `root` is that folder.
@@ -124,8 +128,8 @@ export const openCollection = (id: string, paths: string[], diskCache: boolean) 
   invoke<OpenedCollection>("open_collection", { id, paths, diskCache });
 
 export const reviewOpen = (id: number, showHidden: boolean, diskCache: boolean) =>
-  invoke<Opened>("review_open", { id, showHidden, diskCache });
-export const reviewBatches = (showHidden: boolean) => invoke<ReviewBatch[]>("review_batches", { showHidden });
+  invoke<Opened>("review_open", { id, showHidden, showExports: showExports(), diskCache });
+export const reviewBatches = (showHidden: boolean) => invoke<ReviewBatch[]>("review_batches", { showHidden, showExports: showExports() });
 export const reviewSeen = (paths: string[]) => invoke<void>("review_seen", { paths });
 /** 刚选过片的文件夹加入「待复核」，返回没加的 / Lists folders just culled for review; returns those left out. */
 export const reviewAddCulled = (dirs: string[]) => invoke<string[]>("review_add_culled", { dirs });
@@ -155,9 +159,9 @@ export interface ReviewFinishReport {
   changed: number;
 }
 export const reviewFinishCheck = (id: number, showHidden: boolean) =>
-  invoke<ReviewFinishCheck>("review_finish_check", { id, showHidden });
+  invoke<ReviewFinishCheck>("review_finish_check", { id, showHidden, showExports: showExports() });
 export const reviewFinish = (id: number, showHidden: boolean, rejected: string[], noBird: string[]) =>
-  invoke<ReviewFinishReport>("review_finish", { id, showHidden, rejected, noBird });
+  invoke<ReviewFinishReport>("review_finish", { id, showHidden, showExports: showExports(), rejected, noBird });
 /** 收藏里不见了的照片被选片搬到了哪里 (旧, 新) / Where culling moved photos that are gone, `(old, new)`. */
 export const relocateMoved = (paths: string[]) => invoke<[string, string][]>("relocate_moved", { paths });
 
