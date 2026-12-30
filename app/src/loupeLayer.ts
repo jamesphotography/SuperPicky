@@ -20,3 +20,25 @@ export function pictureLayerStyle(w: number, h: number, scale: number, x: number
     transform: `translate(${x}px, ${y}px) scale(${scale})`,
   };
 }
+
+/** 点击缩放的动画时长（毫秒）/ Length of the click-zoom animation, ms. */
+export const ANIM_MS = 160;
+
+/**
+ * 点击缩放时图片的过渡动画；Windows 上不用，直接切换。
+ *
+ * 动画进行时 Chromium 会给图片单独建一个原图大小的合成图层，显存不够就画不出来，
+ * 照片会消失（issue #203，限制显存后复现）。macOS 用 WebKit，保留动画。
+ *
+ * The picture's click-zoom animation; none on Windows, where it switches at once.
+ * While it runs, Chromium gives the picture its own full-size compositor layer
+ * and, short of GPU memory, paints nothing (issue #203, reproduced with limited
+ * GPU memory). macOS uses WebKit and keeps the animation.
+ *
+ * @param animate 正在做点击缩放 / a click zoom is under way
+ * @param isWindows 是否在 Windows 上 / whether the app runs on Windows
+ * @returns CSS transition，不要动画时为 undefined / the CSS transition, or undefined for none
+ */
+export function pictureTransition(animate: boolean, isWindows: boolean): string | undefined {
+  return animate && !isWindows ? `transform ${ANIM_MS}ms cubic-bezier(0.2, 0, 0, 1)` : undefined;
+}

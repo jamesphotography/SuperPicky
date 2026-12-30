@@ -9,7 +9,8 @@ import { prefetchFocus, useFocusPoint } from "./focus";
 import type { Mark } from "./marks";
 import { updateSettings, useSettings, type InfoOverlayMode, type LoupeFit } from "./settings";
 import { anchorCenter, applyZoom, classifyWheel, wheelFactor } from "./wheelZoom";
-import { pictureLayerStyle } from "./loupeLayer";
+import { ANIM_MS, pictureLayerStyle, pictureTransition } from "./loupeLayer";
+import { IS_WINDOWS } from "./platform";
 import { shortcutKey } from "./shortcutKey";
 import { ICON } from "./ui";
 import { FitBirdButton, useBirdFrames, useBirdLift, type BirdRectOf, type BirdTokenOf } from "@culling";
@@ -73,7 +74,6 @@ const LENS_HOLD_MS = 220;
 const BIRD_FULL_MS = 150;
 /** Magnifier diameter, CSS px. */
 const LENS_SIZE = 360;
-const ANIM_MS = 160;
 /** How long a flip waits for the sharp preview before showing the thumbnail. */
 const THUMB_REVEAL_MS = 120;
 
@@ -1264,7 +1264,7 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
   /** 图片和覆盖层用同一个位置，缩放拖动时才对得上 / Shared by the picture and its overlays so they move as one. */
   const placed: CSSProperties = {
     ...pictureLayerStyle(W, H, s, (0.5 - cx) * W * s, (0.5 - cy) * H * s),
-    transition: animate ? `transform ${ANIM_MS}ms cubic-bezier(0.2, 0, 0, 1)` : undefined,
+    transition: pictureTransition(animate, IS_WINDOWS),
   };
   const filter = brightness > 1 ? `brightness(${brightness.toFixed(3)})` : undefined;
   return (
