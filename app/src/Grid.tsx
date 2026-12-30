@@ -8,7 +8,7 @@ import type { StackedTile } from "./burstStack";
 import { isStrip, SKIM_FRAMES, skimFrame, stripPosition } from "./skim";
 import { getMark, type Mark } from "./marks";
 import { ICON } from "./ui";
-import { pickModsOf, type PickMods } from "./selection";
+import { pickModsOf, picksOn, type PickMods } from "./selection";
 import { DRAG_MIME } from "./panels/FolderPanel";
 
 export type { PickMods };
@@ -451,7 +451,8 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
           mark.flag === "reject" && "rejected",
           isExpandedStack && !selected && "ring-1 ring-text-secondary/50",
         )}
-        onMouseDown={(e) => onPickDown(e, (m) => onPick(idx, m))}
+        onMouseDown={(e) => onPickDown(e, (m) => picksOn("press", m, checked) && onPick(idx, m))}
+        onClick={(e) => onPickDown(e, (m) => picksOn("click", m, checked) && onPick(idx, m))}
         onContextMenu={(e) => {
           e.preventDefault();
           onContext(idx, e.clientX, e.clientY);

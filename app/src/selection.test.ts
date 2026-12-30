@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import { buildStackedTiles, detectBurstStacks } from "./burstStack";
-import { all, contextPick, EMPTY, extendTo, isMulti, markTargets, onlyActive, pickedInLoupe, pickModsOf, prune, range, keepSelection, loupeItems, moveInLoupe, openInLoupe, selectionAfterRemoval, restoreKept, restorePos, setActive, single, targets, toggle } from "./selection";
+import { all, contextPick, EMPTY, extendTo, isMulti, markTargets, onlyActive, pickedInLoupe, pickModsOf, picksOn, prune, range, keepSelection, loupeItems, moveInLoupe, openInLoupe, selectionAfterRemoval, restoreKept, restorePos, setActive, single, targets, toggle } from "./selection";
 
 const items = [10, 11, 12, 13, 14];
 
@@ -267,5 +267,27 @@ describe("markTargets (#189)", () => {
     const entries = items.map((i) => ({ rel: `${i}.nef` }));
     const s = pickedInLoupe(extendTo(single(1), 3, [0, 1, 2, 3, 4]));
     expect(markTargets(restoreKept(keepSelection(s, entries), entries, [0, 1, 2, 3, 4], 0), "loupe")).toEqual([1, 2, 3]);
+  });
+});
+
+describe("picking in the grid", () => {
+  const plain = { meta: false, shift: false };
+
+  // Pressing is also how a drag starts, so it must not drop the selection (issue #189).
+  it("keeps a multi-selection when one of its photos is pressed, and picks it on click", () => {
+    expect(picksOn("press", plain, true)).toBe(false);
+    expect(picksOn("click", plain, true)).toBe(true);
+  });
+
+  it("picks on press everywhere else, and only once", () => {
+    for (const [mods, inMulti] of [
+      [plain, false],
+      [{ meta: true, shift: false }, true],
+      [{ meta: false, shift: true }, true],
+      [{ meta: true, shift: false }, false],
+    ] as const) {
+      expect(picksOn("press", mods, inMulti)).toBe(true);
+      expect(picksOn("click", mods, inMulti)).toBe(false);
+    }
   });
 });
