@@ -175,51 +175,62 @@ fn copy_bundle_pairs(pairs: &[(PathBuf, PathBuf)]) -> io::Result<()> {
     Ok(())
 }
 
+fn read_back_xxh3(path: &Path) -> io::Result<u64> {
+    hash_file_xxh3(path, &AtomicBool::new(false), &mut |_| {}).map(|(_, h)| h)
+}
+
+/// 复制一个文件：先写到隐藏的临时名并落盘，再绕过缓存读回核对内容，一致才改成正式名。
+/// 出错时不留下任何文件，也不覆盖已有文件。
+/// Copies one file through a hidden sibling: synced, read back past the OS cache, and renamed into
+/// place only if the content matches. Leaves nothing behind on error and never overwrites.
+pub(crate) fn copy_verified(src: &Path, dst: &Path) -> io::Result<()> {
+    copy_verified_with(src, dst, &read_back_xxh3)
+}
+
+fn copy_verified_with(src: &Path, dst: &Path, read_back: &dyn Fn(&Path) -> io::Result<u64>) -> io::Result<()> {
+    // Copy to a unique hidden sibling (create_new), verify it, then rename into
+    // place: a crash never leaves a half-written file under the real name.
+    let tmp = crate::ingest::temp_sibling_for(dst)?;
+    let res = (|| -> io::Result<()> {
+        let (_, src_hash) = copy_file_xxh3(src, &tmp, &AtomicBool::new(false), &mut |_| {})?;
+        if read_back(&tmp)? != src_hash {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("verify failed for {}: copy differs from the original", dst.display()),
+            ));
+        }
+        // Planning checked the name was free; refuse one that appeared since.
+        if fs::symlink_metadata(dst).is_ok() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("destination already exists: {}", dst.display()),
+            ));
+        }
+        fs::rename(&tmp, dst)
+    })();
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    res
+}
+
 /// Cross-device move: copy the entire bundle and read every copy back (uncached)
 /// against the source's xxh3; only then remove the sources.
 pub(crate) fn move_bundle_via_copy(pairs: &[(PathBuf, PathBuf)]) -> io::Result<()> {
-    let read_back = |p: &Path| hash_file_xxh3(p, &AtomicBool::new(false), &mut |_| {}).map(|(_, h)| h);
-    move_bundle_via_copy_with(pairs, &read_back)
+    move_bundle_via_copy_with(pairs, &read_back_xxh3)
 }
 
 /// `move_bundle_via_copy` with the read-back hash supplied (tests inject a corrupt one).
 fn move_bundle_via_copy_with(pairs: &[(PathBuf, PathBuf)], read_back: &dyn Fn(&Path) -> io::Result<u64>) -> io::Result<()> {
     let mut created: Vec<&Path> = Vec::with_capacity(pairs.len());
-    let res = (|| -> io::Result<()> {
-        for (src, dst) in pairs {
-            // Copy to a unique hidden sibling (create_new), verify it, then rename into
-            // place: a crash never leaves a half-written file under the real name.
-            let tmp = crate::ingest::temp_sibling_for(dst)?;
-            let one = (|| -> io::Result<()> {
-                let (_, src_hash) = copy_file_xxh3(src, &tmp, &AtomicBool::new(false), &mut |_| {})?;
-                if read_back(&tmp)? != src_hash {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("verify failed for {}: copy differs from the original", dst.display()),
-                    ));
-                }
-                // Planning checked the name was free; refuse one that appeared since.
-                if fs::symlink_metadata(dst).is_ok() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::AlreadyExists,
-                        format!("destination already exists: {}", dst.display()),
-                    ));
-                }
-                fs::rename(&tmp, dst)
-            })();
-            if let Err(e) = one {
-                let _ = fs::remove_file(&tmp);
-                return Err(e);
+    for (src, dst) in pairs {
+        if let Err(e) = copy_verified_with(src, dst, read_back) {
+            for p in created {
+                let _ = fs::remove_file(p);
             }
-            created.push(dst.as_path());
+            return Err(e);
         }
-        Ok(())
-    })();
-    if let Err(e) = res {
-        for p in created {
-            let _ = fs::remove_file(p);
-        }
-        return Err(e);
+        created.push(dst.as_path());
     }
     for (src, _) in pairs {
         fs::remove_file(src)?;
@@ -2448,5 +2459,18 @@ mod tests {
         assert_eq!(fs::read(a.join("1.NEF")).unwrap(), b"new-raw");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 读回来对不上就不留副本，原片不动 / A copy that reads back differently is dropped; the source stays.
+    #[test]
+    fn a_copy_that_reads_back_wrong_is_not_kept() {
+        let dir = crate::testutil::TempDir::new("copy-verified");
+        let (src, dst) = (dir.path().join("a.jpg"), dir.path().join("b.jpg"));
+        std::fs::write(&src, b"photo").unwrap();
+        assert!(copy_verified_with(&src, &dst, &|_| Ok(0)).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        copy_verified(&src, &dst).unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), b"photo");
+        assert!(copy_verified(&src, &dst).is_err(), "an existing file is never overwritten");
     }
 }

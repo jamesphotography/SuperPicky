@@ -50,9 +50,11 @@ export function blockStrayFileDrops(target: EventTarget = window): void {
  *
  * @param webview2 Windows 的 `chrome.webview`，其他系统为 undefined / Windows only, else undefined.
  */
-export function createFolderDrop(webview2: WebView2 | undefined) {
+export function createFolderDrop(webview2: WebView2 | undefined, includeFiles = false) {
   if (!webview2) {
-    return { read: (_files: FileList) => invoke<string[]>("dropped_folders"), dispose: () => {} };
+    const read = (_files: FileList) =>
+      includeFiles ? invoke<string[]>("dropped_folders", { includeFiles }) : invoke<string[]>("dropped_folders");
+    return { read, dispose: () => {} };
   }
   let lastId = 0;
   const waiting = new Map<number, (folders: string[]) => void>();
@@ -73,7 +75,7 @@ export function createFolderDrop(webview2: WebView2 | undefined) {
       });
       // 必须发字符串：wry 自己的处理器遇到对象会返回错误，WebView2 就不再调用我们的。
       // A string only: wry's own handler fails on an object, and WebView2 then skips ours.
-      webview2.postMessageWithAdditionalObjects(`folderDrop:${id}`, files);
+      webview2.postMessageWithAdditionalObjects(`${includeFiles ? "pathDrop" : "folderDrop"}:${id}`, files);
     });
   return { read, dispose };
 }
@@ -87,18 +89,20 @@ export function createFolderDrop(webview2: WebView2 | undefined) {
  * @param disabled 不接收（选片进行中）/ Refuse drops (a run is going on).
  * @param onFolders 拖入的文件夹；只拖了照片文件时为空数组 / Dropped folders, empty when only files were dropped.
  * @param onError 取路径失败 / The paths could not be read.
+ * @param includeFiles 连拖入的文件一起返回 / Return dropped files as well as folders.
  */
 export function useFolderDrop(
   disabled: boolean,
   onFolders: (folders: string[]) => void,
   onError: (error: unknown) => void,
+  includeFiles = false,
 ) {
   const dropRef = useRef<ReturnType<typeof createFolderDrop> | null>(null);
   useEffect(() => {
-    const drop = createFolderDrop((window as { chrome?: { webview?: WebView2 } }).chrome?.webview);
+    const drop = createFolderDrop((window as { chrome?: { webview?: WebView2 } }).chrome?.webview, includeFiles);
     dropRef.current = drop;
     return drop.dispose;
-  }, []);
+  }, [includeFiles]);
   const [over, setOver] = useState(false);
   // Moving between children fires enter / leave pairs: count them to know the real leave.
   const depth = useRef(0);

@@ -1037,6 +1037,20 @@
     "renderingMp4": "正在產生 MP4…"
   },
   "atlas": {
+    "edit": {
+      "title": "編輯備註和評級",
+      "rating": "評級",
+      "caption": "備註",
+      "tags": "標籤（用逗號分隔）",
+      "save": "儲存"
+    },
+    "remove": {
+      "artworkTitle": "從圖鑑中移除這張作品？",
+      "artworkBody": "備註、評級和標籤會一併刪除，歸檔資料夾裡的照片保留。",
+      "recordTitle": "刪除這筆記錄版？",
+      "recordBody": "縮圖和拍攝資訊會刪除，原照片不受影響。",
+      "confirm": "移除"
+    },
     "title": "作品圖鑑",
     "close": "關閉",
     "cancel": "取消",
@@ -1096,6 +1110,7 @@
       "sources": "資料來源與致謝"
     },
     "ingest": {
+      "nothingToImport": "沒有可匯入的圖片（支援 JPG、PNG、WebP、TIFF、HEIC）。",
       "otherSpeciesHint": "庫裡這張照片記的是另一個鳥種，將按新作品歸檔，原作品保留",
       "title": "核對並歸檔成片",
       "titleCount": "核對並歸檔 {{count}} 張成片",
@@ -1109,6 +1124,7 @@
       "badgeUpgrade": "升級精修",
       "ignore": "忽略此檔案（不再提醒）",
       "pickSpecies": "點擊選擇鳥種…",
+      "srcLibrary": "庫裡已確認",
       "srcXmp": "來自 XMP",
       "srcAi": "AI 建議",
       "srcFilename": "來自檔名",
@@ -1127,7 +1143,11 @@
       "skippedSmallerHeader": "已自動略過 {{count}} 張疑似同圖小尺寸（展開檢視或手動保留）",
       "smallerMatchHint": "已有更大尺寸：{{peer}} ({{dim}})",
       "keepAnyway": "仍作為獨立作品入庫",
-      "doneUpgradedRes": "升級高清主圖 {{count}} 張"
+      "doneUpgradedRes": "升級高清主圖 {{count}} 張",
+      "keepBoth": "兩張都留",
+      "replaceOld": "改為取代庫裡那張",
+      "keepBothHint": "和庫裡的 {{peer}}（{{dim}}）很像，可能是連拍的另一張，將兩張都留",
+      "notAnalyzed": "一次最多核對 {{shown}} 張，還有 {{count}} 張沒有列出。歸檔這一批後，再匯入一次同樣的資料夾即可繼續。"
     },
     "portfolio": {
       "statArtworks": "精修成片",
@@ -1222,7 +1242,10 @@
     "errors": {
       "archiveRootNotSet": "請先在設定中選擇成片歸檔根目錄。",
       "archiveRootOffline": "成片歸檔根目錄目前無法存取（外接硬碟可能未連接）。",
-      "unavailable": "作品圖鑑資料庫無法使用。"
+      "unavailable": "作品圖鑑資料庫無法使用。",
+      "fileNotFound": "找不到這張照片，可能已被移動或刪除：{{path}}",
+      "trashFailed": "這個檔案沒能移入垃圾桶，請手動處理：{{path}}",
+      "xmpFailed": "鳥種已改，但沒能寫進照片檔案，其他軟體裡看到的仍是舊鳥種。"
     },
     "quality": {
       "hdBadge": "HD",

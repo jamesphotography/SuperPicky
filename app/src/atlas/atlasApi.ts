@@ -10,7 +10,7 @@ export type IngestMode = "copy" | "move";
 export type TreeScope = "artwork_only" | "all";
 export type LightState = "mastered" | "record_only" | "unlit";
 export type RegionSpeciesState = "mastered" | "record_only" | "missing" | "vagrant";
-export type GuessSource = "xmp" | "ai" | "filename" | "none";
+export type GuessSource = "xmp" | "library" | "ai" | "filename" | "none";
 export type AchievementPreview = "new_species" | "upgrade_from_record" | "existing_artwork" | "unknown";
 export type DuplicateKind = "upgrade_existing" | "smaller_than_existing" | "smaller_in_batch";
 export type QualityFilter = "hd" | "print" | "web_only";
@@ -19,6 +19,8 @@ export interface DuplicateRelation {
   kind: DuplicateKind;
   existingArtworkId: number | null;
   existingClassId: number | null;
+  /** 能证明是同一次曝光；否则只是看着像 / Proven to be one exposure, not just alike. */
+  certain: boolean;
   peerSourcePath: string | null;
   peerFilename: string;
   peerWidth: number | null;
@@ -124,6 +126,8 @@ export interface IngestCandidate {
 export interface PrepareResult {
   candidates: IngestCandidate[];
   skippedDuplicates: number;
+  /** 超出一次上限、还没看的张数 / Files beyond one review, not looked at yet. */
+  notAnalyzed: number;
 }
 
 export interface CommitItem {
@@ -190,6 +194,12 @@ export interface ArtworkItem {
   caption: string | null;
   tags: string[];
   isCover: boolean;
+}
+
+export interface ReassignResult {
+  artwork: ArtworkItem;
+  /** 鸟种已改，但文件里的标注没写进去 / The species changed but the file's labels did not. */
+  xmpFailed: boolean;
 }
 
 export interface ArtworkFilter {
@@ -418,9 +428,21 @@ export interface MetaEntry {
 
 const BIRDTHUMB_ORIGIN = IS_WINDOWS ? "http://birdthumb.localhost" : "birdthumb://localhost";
 
+// 缩略图按 id 寻址，而高清替换沿用 id、删除后 id 会复用：改过数据就换地址，免得用到缓存旧图。
+// Thumbnails are addressed by id, which an upgrade keeps and a delete frees, so any edit changes the address.
+let thumbVersion = Date.now();
+
+async function changingThumbs<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } finally {
+    thumbVersion += 1;
+  }
+}
+
 /** URL for an archived artwork (`a`) or right-clicked field record (`r`) thumbnail. */
 export function atlasThumbUrl(kind: "a" | "r", id: number, size: "s" | "m" | "l" = "s"): string {
-  return `${BIRDTHUMB_ORIGIN}/${kind}-${id}-${size}`;
+  return `${BIRDTHUMB_ORIGIN}/${kind}-${id}-${size}?v=${thumbVersion}`;
 }
 
 /** URL-safe base64 encoding for UTF-8 strings (used for unarchived inbox preview URLs). */
@@ -436,12 +458,25 @@ export function sourcePreviewUrl(sourcePath: string): string {
 }
 
 /**
- * 这张高清版要替换掉的作品；所选鸟种和那件作品不同时为 null，按新作品入库。
- * The artwork a sharper export replaces; null when another species is chosen, so it is added.
+ * 这张高清版要替换掉的作品；所选鸟种和那件作品不同、或用户要两张都留时为 null，按新作品入库。
+ * The artwork a sharper export replaces; null when another species is chosen or both are kept,
+ * so it is added.
  */
-export function upgradeTarget(relation: DuplicateRelation | null, classId: number | null): number | null {
-  if (relation?.kind !== "upgrade_existing" || classId === null) return null;
+export function upgradeTarget(
+  relation: DuplicateRelation | null,
+  classId: number | null,
+  keepBoth = false,
+): number | null {
+  if (keepBoth || relation?.kind !== "upgrade_existing" || classId === null) return null;
   return relation.existingClassId === classId ? relation.existingArtworkId : null;
+}
+
+/**
+ * 只是画面像、证明不了是同一次曝光（可能是连拍的另一张）时，默认两张都留。
+ * Photos that only look alike may be two burst frames, so both are kept unless the user replaces one.
+ */
+export function keepsBothByDefault(relation: DuplicateRelation | null): boolean {
+  return relation?.kind === "upgrade_existing" && !relation.certain;
 }
 
 /**
@@ -504,11 +539,49 @@ export function atlasErrorText(err: unknown, t: TFunction): string {
   const raw = errorText(err);
   if (raw === "archive_root_not_set") return t("atlas.errors.archiveRootNotSet");
   if (raw === "archive_root_offline") return t("atlas.errors.archiveRootOffline");
+  if (raw.startsWith("trash_failed|")) {
+    return t("atlas.errors.trashFailed", { path: raw.slice("trash_failed|".length) });
+  }
+  const missing = ": file not found";
+  if (raw.endsWith(missing)) return t("atlas.errors.fileNotFound", { path: raw.slice(0, -missing.length) });
   if (raw === "atlas_unavailable") return t("atlas.errors.unavailable");
   return raw;
 }
 
 export const TOP_COUNTRY_CODES = ["CN", "AU", "US", "JP", "TW", "HK", "GB", "MY", "SG", "ID", "BR"] as const;
+
+/** 批量补选地区：只填没有地区的行，以及上一次批量填的行。
+ *  Batch region: fills rows without a region and rows filled by an earlier batch choice. */
+export function batchRegionRows<T extends { country: string | null; region: string | null; batchRegion?: boolean }>(
+  rows: T[],
+  code: string,
+): T[] {
+  const country = code ? code.split("-")[0] : null;
+  const region = code.includes("-") ? code : null;
+  return rows.map((r) =>
+    !r.batchRegion && (r.country || r.region) ? r : { ...r, country, region, batchRegion: code !== "" },
+  );
+}
+
+/** 编辑框内容 → 保存请求；表单没有的字段原样带回（后端是整行覆盖）。
+ *  Form → save request. The backend overwrites the whole row, so untouched fields go back as they were. */
+export function artworkUpdate(
+  art: Pick<ArtworkMetaUpdate, "id" | "isFlying" | "placeNote" | "country" | "region">,
+  form: { rating: number; caption: string; tags: string },
+): ArtworkMetaUpdate {
+  const { id, isFlying, placeNote, country, region } = art;
+  const tags = form.tags.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+  return {
+    id,
+    isFlying,
+    placeNote,
+    country,
+    region,
+    rating: form.rating,
+    caption: form.caption.trim() || null,
+    tags: [...new Set(tags)],
+  };
+}
 
 // ---- Tauri commands ----
 
@@ -517,20 +590,21 @@ export const atlasSetConfig = (config: AtlasConfig) => invoke<AtlasConfig>("atla
 export const atlasScanInbox = () => invoke<InboxSummary>("atlas_scan_inbox");
 export const atlasPrepareFiles = (paths: string[], runAi: boolean, spConfig?: SuperPickyConfig) =>
   invoke<PrepareResult>("atlas_prepare_files", { paths, runAi, spConfig });
+export const atlasCancelPrepare = () => invoke<void>("atlas_cancel_prepare");
 export const atlasIgnoreInboxFile = (sourcePath: string) => invoke<void>("atlas_ignore_inbox_file", { sourcePath });
-export const atlasCommitIngest = (items: CommitItem[]) => invoke<CommitResult>("atlas_commit_ingest", { items });
+export const atlasCommitIngest = (items: CommitItem[]) => changingThumbs<CommitResult>("atlas_commit_ingest", { items });
 export const atlasListArtworks = (filter: ArtworkFilter) => invoke<ArtworkItem[]>("atlas_list_artworks", { filter });
 export const atlasPortfolioFacets = () => invoke<PortfolioFacets>("atlas_portfolio_facets");
 export const atlasUpdateArtwork = (update: ArtworkMetaUpdate) => invoke<ArtworkItem>("atlas_update_artwork", { update });
 export const atlasReassignSpecies = (artworkId: number, newClassId: number) =>
-  invoke<ArtworkItem>("atlas_reassign_species", { artworkId, newClassId });
+  invoke<ReassignResult>("atlas_reassign_species", { artworkId, newClassId });
 export const atlasSetSpeciesCover = (classId: number, artworkId: number) =>
   invoke<void>("atlas_set_species_cover", { classId, artworkId });
 export const atlasDeleteArtwork = (artworkId: number, trashFile: boolean) =>
-  invoke<void>("atlas_delete_artwork", { artworkId, trashFile });
+  changingThumbs<void>("atlas_delete_artwork", { artworkId, trashFile });
 export const atlasAddFieldRecord = (request: AddFieldRecordRequest) =>
-  invoke<AddFieldRecordResult>("atlas_add_field_record", { request });
-export const atlasDeleteFieldRecord = (recordId: number) => invoke<void>("atlas_delete_field_record", { recordId });
+  changingThumbs<AddFieldRecordResult>("atlas_add_field_record", { request });
+export const atlasDeleteFieldRecord = (recordId: number) => changingThumbs<void>("atlas_delete_field_record", { recordId });
 export const atlasSpeciesDetail = (classId: number) => invoke<SpeciesArchiveDetail>("atlas_species_detail", { classId });
 export const atlasTreeOverview = (scope: TreeScope, regionCode: string | null) =>
   invoke<TreeOverview>("atlas_tree_overview", { scope, regionCode });

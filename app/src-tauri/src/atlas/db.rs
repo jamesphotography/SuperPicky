@@ -281,6 +281,22 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// 保存设置窗口里的选项。归档目录换了才检查和创建，没换时盘不在线也能存其他选项；
+/// 上次看的地区由地区页自己记，不取设置窗口带来的旧值。
+/// Saves the settings window. The archive folder is only created when it changed, so the rest can
+/// be saved while its drive is offline; the last region belongs to the region page, not to this form.
+pub fn save_settings(db: &AtlasDb, mut config: AtlasConfig) -> Result<AtlasConfig, String> {
+    let before = load_config(&db.lock());
+    let root = config.archive_root.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if let Some(root) = root.filter(|r| before.archive_root.as_deref() != Some(*r)) {
+        std::fs::create_dir_all(root).map_err(|e| format!("{root}: {e}"))?;
+    }
+    let conn = db.lock();
+    config.last_region = load_config(&conn).last_region;
+    save_config(&conn, &config).map_err(|e| e.to_string())?;
+    Ok(load_config(&conn))
+}
+
 fn get_kv(conn: &Connection, key: &str) -> Option<String> {
     conn.query_row("SELECT value FROM atlas_config WHERE key = ?1", [key], |r| r.get::<_, String>(0))
         .optional()
@@ -393,5 +409,30 @@ mod tests {
         assert_eq!(normalize_exif_datetime("2026-10-26"), Some("2026-10-26".into()));
         assert_eq!(normalize_exif_datetime("0000:00:00 00:00:00"), None);
         assert_eq!(normalize_exif_datetime("bad"), None);
+    }
+
+    /// 归档目录建不出来（盘没接上），其他设置仍要能存 / Other settings save while the archive is unreachable.
+    #[test]
+    fn settings_save_while_the_archive_is_offline() {
+        let dir = crate::testutil::TempDir::new("atlas-settings");
+        let db = AtlasDb::open_test(dir.path().join("rec"));
+        let file = dir.path().join("not-a-folder");
+        std::fs::write(&file, b"x").unwrap();
+        let offline = file.join("archive").to_string_lossy().into_owned();
+        let saved = AtlasConfig {
+            archive_root: Some(offline.clone()),
+            last_region: Some("US-CA".into()),
+            ..Default::default()
+        };
+        save_config(&db.lock(), &saved).unwrap();
+
+        let form = AtlasConfig { write_xmp: false, last_region: Some("AU".into()), ..saved.clone() };
+        let got = save_settings(&db, form).unwrap();
+        assert!(!got.write_xmp);
+        assert_eq!(got.archive_root, Some(offline.clone()));
+        assert_eq!(got.last_region.as_deref(), Some("US-CA"));
+
+        let moved = AtlasConfig { archive_root: Some(format!("{offline}2")), ..saved };
+        assert!(save_settings(&db, moved).is_err());
     }
 }

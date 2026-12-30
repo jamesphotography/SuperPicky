@@ -860,6 +860,18 @@ pub enum PlacePatch {
         overwrite: bool,
     },
     Clear,
+    /// 只写地名、不动坐标；照片已带任何地名时保持原样。
+    /// Place names without coordinates; left alone when the photo already names a place.
+    Names {
+        #[serde(default)]
+        location: Option<String>,
+        #[serde(default)]
+        state: Option<String>,
+        #[serde(default)]
+        country: Option<String>,
+        #[serde(default, rename = "countryCode")]
+        country_code: Option<String>,
+    },
 }
 
 /// Interactive editor patch applied to one photo's XMP packet.
@@ -1016,6 +1028,20 @@ pub fn apply_editor_patch(existing: Option<&str>, patch: &EditorPatch) -> Result
     // 4. Place / GPS (keep / set / clear)
     match &patch.place {
         PlacePatch::Keep => {}
+        PlacePatch::Names { location, state, country, country_code } => {
+            if ![LOCATION, CITY, STATE, COUNTRY, COUNTRY_CODE].iter().any(|k| sc.present.contains(k)) {
+                for (k, v) in [
+                    (LOCATION, clean(location)),
+                    (STATE, clean(state)),
+                    (COUNTRY, clean(country)),
+                    (COUNTRY_CODE, clean(country_code)),
+                ] {
+                    if let Some(v) = v {
+                        pl.attrs.push((k, v));
+                    }
+                }
+            }
+        }
         PlacePatch::Clear => {
             for k in GPS_AND_PLACE_KEYS {
                 if sc.present.contains(&k) {

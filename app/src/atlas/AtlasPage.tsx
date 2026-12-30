@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import clsx from "clsx";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
@@ -19,6 +20,7 @@ import {
   atlasErrorText,
   atlasGetConfig,
   atlasPrepareFiles,
+  atlasCancelPrepare,
   atlasRegionList,
   atlasScanInbox,
   type AtlasConfig,
@@ -28,6 +30,7 @@ import {
   type IngestProgress,
   type RegionInfo,
 } from "./atlasApi";
+import { useFolderDrop } from "../folderDrop";
 import { AtlasSettingsModal } from "./AtlasSettingsModal";
 import { IngestReviewModal } from "./IngestReviewModal";
 import { PortfolioView } from "./PortfolioView";
@@ -51,9 +54,11 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
   const [detailClassId, setDetailClassId] = useState<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [preparing, setPreparing] = useState(false);
+  const prepareRun = useRef(0);
   const [progress, setProgress] = useState<IngestProgress | null>(null);
   const [reviewCandidates, setReviewCandidates] = useState<IngestCandidate[] | null>(null);
   const [reviewDupes, setReviewDupes] = useState(0);
+  const [reviewRest, setReviewRest] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
@@ -79,31 +84,67 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
     };
   }, [refresh]);
 
+  // 看完鸟种返回时，地区页会重新打开：记住刚才的地区 / The region page reopens after a species page.
+  const rememberRegion = useCallback(
+    (lastRegion: string) => setConfig((c) => c && { ...c, lastRegion }),
+    [],
+  );
+
   const startIngest = async (paths: string[]) => {
     if (paths.length === 0) return;
     if (!config?.archiveRoot) {
       setSettingsOpen(true);
       return;
     }
+    const run = ++prepareRun.current;
     setPreparing(true);
     setProgress(null);
     setError(null);
     try {
       const res = await atlasPrepareFiles(paths, true, getSuperPickyConfig());
+      if (run !== prepareRun.current) return;
       if (res.candidates.length === 0) {
-        setNotice(t("atlas.ingest.allDuplicates", { count: res.skippedDuplicates }));
+        setNotice(
+          res.skippedDuplicates > 0
+            ? t("atlas.ingest.allDuplicates", { count: res.skippedDuplicates })
+            : t("atlas.ingest.nothingToImport"),
+        );
         void refresh();
       } else {
         setReviewCandidates(res.candidates);
         setReviewDupes(res.skippedDuplicates);
+        setReviewRest(res.notAnalyzed);
       }
     } catch (e) {
-      setError(atlasErrorText(e, t));
+      if (run === prepareRun.current) setError(atlasErrorText(e, t));
     } finally {
-      setPreparing(false);
-      setProgress(null);
+      if (run === prepareRun.current) {
+        setPreparing(false);
+        setProgress(null);
+      }
     }
   };
+
+  // 界面立即返回；后台做完手上这一张就停。
+  // The page returns at once; the shell stops after the photo it is on.
+  const cancelPrepare = () => {
+    prepareRun.current += 1;
+    setPreparing(false);
+    setProgress(null);
+    void atlasCancelPrepare().catch((e) => setError(atlasErrorText(e, t)));
+  };
+
+  // 分析中离开这一页：结果没人接收了，后台也停下 / Leaving while preparing stops the shell as well.
+  const preparingRef = useRef(false);
+  preparingRef.current = preparing;
+  useEffect(
+    () => () => {
+      if (!preparingRef.current) return;
+      prepareRun.current += 1;
+      void atlasCancelPrepare().catch(() => {});
+    },
+    [],
+  );
 
   const importFiles = async () => {
     const picked = await pickDialog({
@@ -125,19 +166,29 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
     if (res.upgradedFromRecord > 0) parts.push(t("atlas.ingest.doneUpgraded", { count: res.upgradedFromRecord }));
     if (parts.length > 0) setNotice(parts.join(" · "));
     if (res.errors.length > 0) {
-      setError(res.errors.join("\n"));
+      setError(res.errors.map((e) => atlasErrorText(e, t)).join("\n"));
     }
   };
+
+  // 从访达 / 资源管理器拖成片或文件夹进来，等同「导入成片」。分析中和核对中不接收。
+  // Dropping photos or folders is the same as Import; refused while preparing or reviewing.
+  const drop = useFolderDrop(
+    preparing || reviewCandidates !== null,
+    (paths) => void startIngest(paths),
+    (e) => setError(atlasErrorText(e, t)),
+    true,
+  );
 
   const needsSetup = config !== null && !config.archiveRoot;
 
   return (
     <div
-      className={
-        detailClassId === null && (tab === "tree" || tab === "needs")
-          ? "flex h-full flex-col gap-3 overflow-hidden rounded-lg bg-bg-primary p-4"
-          : "flex h-full flex-col gap-3 overflow-y-auto rounded-lg bg-bg-primary p-4"
-      }
+      {...drop.handlers}
+      className={clsx(
+        "flex h-full flex-col gap-3 rounded-lg bg-bg-primary p-4",
+        detailClassId === null && (tab === "tree" || tab === "needs") ? "overflow-hidden" : "overflow-y-auto",
+        drop.over && "ring-2 ring-accent ring-inset",
+      )}
     >
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-lg font-semibold text-text-primary">{t("atlas.title")}</h1>
@@ -191,7 +242,8 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
       )}
 
       {preparing && (
-        <div className="rounded-lg bg-bg-secondary px-3.5 py-2.5 text-sm text-text-secondary">
+        <div className="flex items-center justify-between gap-2 rounded-lg bg-bg-secondary px-3.5 py-2.5 text-sm text-text-secondary">
+          <span className="min-w-0 truncate">
           {progress && progress.total > 0
             ? t("atlas.ingest.preparingProgress", {
                 done: progress.done,
@@ -199,6 +251,10 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
                 file: progress.current,
               })
             : t("atlas.ingest.preparing")}
+          </span>
+          <Button size="sm" variant="ghost" onClick={cancelPrepare}>
+            {t("batches.cancel")}
+          </Button>
         </div>
       )}
 
@@ -225,12 +281,14 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
             }}
             onOpenPhoto={onOpenPhoto}
             onSpecies={setDetailClassId}
+            onWarning={setError}
           />
         ) : tab === "portfolio" ? (
           <PortfolioView
             dataVersion={dataVersion}
             regions={regions}
             onSpecies={setDetailClassId}
+            onWarning={setError}
             onChanged={() => {
               setDataVersion((v) => v + 1);
               void refresh();
@@ -243,6 +301,7 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
             dataVersion={dataVersion}
             regions={regions}
             initialRegion={config?.lastRegion ?? null}
+            onRegion={rememberRegion}
             onSpecies={setDetailClassId}
           />
         )}
@@ -264,6 +323,7 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
         open={reviewCandidates !== null}
         candidates={reviewCandidates ?? []}
         skippedDuplicates={reviewDupes}
+        notAnalyzed={reviewRest}
         ingestMode={config?.ingestMode ?? "copy"}
         regions={regions}
         onCommitted={handleCommitted}

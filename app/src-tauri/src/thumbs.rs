@@ -819,8 +819,21 @@ fn bird_rect_with(
 /// The photo cropped around its bird, head kept (`bird_crop::head_frame`). `None`: no usable box.
 #[cfg(feature = "culling")]
 fn make_bird(path: &Path, orientation_override: Option<u16>, hint: &BirdHint) -> Option<Vec<u8>> {
+    crop_to_bird(path, orientation_override, hint, LONG_EDGE, QUALITY)
+}
+
+/// 与网格同一套保头裁剪，尺寸由调用方定（记录版缩略图用）。
+/// The grid's head-keeping crop at a size the caller picks (field record thumbnails).
+#[cfg(feature = "culling")]
+pub(crate) fn crop_to_bird(
+    path: &Path,
+    orientation_override: Option<u16>,
+    hint: &BirdHint,
+    edge: u32,
+    quality: i32,
+) -> Option<Vec<u8>> {
     let (bird, head) = locate_bird(hint)?;
-    crate::bird_crop::crop_preview(path, LONG_EDGE, QUALITY, orientation_override, |v| bird_rect(&bird, head, v))
+    crate::bird_crop::crop_preview(path, edge, quality, orientation_override, |v| bird_rect(&bird, head, v))
 }
 
 /// Picks the next thumbnail job: strictly on-screen cells (lowest index first,

@@ -4,6 +4,7 @@ import { FolderOpen, RefreshCw, Search, Star } from "lucide-react";
 import clsx from "clsx";
 import { reveal } from "../api";
 import type { Language } from "../i18n";
+import { latestGate } from "../latest";
 import { ErrorBanner, IconButton, SegmentedControl, ICON } from "../ui";
 import {
   atlasErrorText,
@@ -26,14 +27,18 @@ import { useEscape } from "./escLayers";
 
 type Mode = "species" | "timeline";
 
+const SEARCH_DELAY_MS = 200;
+
 interface Props {
   dataVersion: number;
   regions: readonly RegionInfo[];
   onSpecies: (classId: number) => void;
   onChanged: () => void;
+  /** 已完成但要提醒用户的事，显示在页面顶部 / Done, with something the user should know. */
+  onWarning: (message: string) => void;
 }
 
-export function PortfolioView({ dataVersion, regions, onSpecies, onChanged }: Props) {
+export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWarning }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const [mode, setMode] = useState<Mode>("species");
@@ -49,11 +54,20 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged }: Pr
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   useEscape(lightboxUrl !== null, () => setLightboxUrl(null));
 
+  // 打字时等一下再查；先发后到的旧结果不要 / Wait for a pause in typing, and drop late answers.
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(query.trim()), SEARCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+  const [begin] = useState(latestGate);
+
   const load = useCallback(async () => {
+    const isLatest = begin();
     try {
       const [list, f] = await Promise.all([
         atlasListArtworks({
-          query: query.trim() || null,
+          query: search || null,
           year: year || null,
           lens: lens || null,
           flyingOnly: flyingOnly || null,
@@ -61,13 +75,14 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged }: Pr
         }),
         atlasPortfolioFacets(),
       ]);
+      if (!isLatest()) return;
       setArtworks(list);
       setFacets(f);
       setError(null);
     } catch (e) {
-      setError(atlasErrorText(e, t));
+      if (isLatest()) setError(atlasErrorText(e, t));
     }
-  }, [query, year, lens, flyingOnly, qualityTier, t]);
+  }, [begin, search, year, lens, flyingOnly, qualityTier, t]);
 
   useEffect(() => {
     void load();
@@ -345,7 +360,8 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged }: Pr
           setReassignId(null);
           if (id === null) return;
           void atlasReassignSpecies(id, sp.classId)
-            .then(() => {
+            .then((res) => {
+              if (res.xmpFailed) onWarning(t("atlas.errors.xmpFailed"));
               onChanged();
               void load();
             })

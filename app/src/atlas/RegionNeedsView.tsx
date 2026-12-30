@@ -44,6 +44,7 @@ interface Props {
   dataVersion: number;
   regions: readonly RegionInfo[];
   initialRegion: string | null;
+  onRegion: (code: string) => void;
   onSpecies: (classId: number) => void;
 }
 
@@ -107,7 +108,7 @@ function unionBbox(polys: readonly MapRegionPolygon[]): [number, number, number,
   return [minX, minY, maxX - minX, maxY - minY];
 }
 
-export function RegionNeedsView({ dataVersion, regions, initialRegion, onSpecies }: Props) {
+export function RegionNeedsView({ dataVersion, regions, initialRegion, onRegion, onSpecies }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
 
@@ -198,6 +199,8 @@ export function RegionNeedsView({ dataVersion, regions, initialRegion, onSpecies
       alive = false;
     };
   }, [activeCountry, subPolysByCountry, t]);
+
+  useEffect(() => onRegion(activeRegion), [activeRegion, onRegion]);
 
   // Load regional needs checklist for the active region
   useEffect(() => {

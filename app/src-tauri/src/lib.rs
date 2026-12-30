@@ -2777,6 +2777,8 @@ pub fn run() {
             #[cfg(feature = "culling")]
             atlas::commands::atlas_prepare_files,
             #[cfg(feature = "culling")]
+            atlas::commands::atlas_cancel_prepare,
+            #[cfg(feature = "culling")]
             atlas::commands::atlas_ignore_inbox_file,
             #[cfg(feature = "culling")]
             atlas::commands::atlas_commit_ingest,

@@ -229,6 +229,11 @@ pub fn search(conn: &Connection, q: &str, limit: usize) -> Vec<SpeciesInfo> {
         .unwrap_or_default()
 }
 
+/// 省州代码所属的国家：`AU-VIC` → `AU` / The country a state code belongs to.
+pub fn country_of(region: &str) -> &str {
+    region.split_once('-').map_or(region, |(country, _)| country)
+}
+
 /// Look up region name by code. Returns `(name_en, name_zh)` or `None`.
 pub fn region_name(conn: &Connection, code: &str) -> Option<(String, String)> {
     conn.query_row(

@@ -1056,6 +1056,20 @@
     "renderingMp4": "Writing MP4…"
   },
   "atlas": {
+    "edit": {
+      "title": "Edit note and rating",
+      "rating": "Rating",
+      "caption": "Note",
+      "tags": "Tags (comma separated)",
+      "save": "Save"
+    },
+    "remove": {
+      "artworkTitle": "Remove this photo from the atlas?",
+      "artworkBody": "Its notes, rating and tags are deleted. The file stays in the archive folder.",
+      "recordTitle": "Delete this field record?",
+      "recordBody": "The thumbnail and shooting details are deleted. The original photo is not touched.",
+      "confirm": "Remove"
+    },
     "title": "Bird Portfolio & Atlas",
     "close": "Close",
     "cancel": "Cancel",
@@ -1115,6 +1129,7 @@
       "sources": "Data Sources & Attribution"
     },
     "ingest": {
+      "nothingToImport": "No images to import (JPG, PNG, WebP, TIFF and HEIC are supported).",
       "otherSpeciesHint": "Archived under another species: this is added separately and the old one is kept.",
       "title": "Review & Archive Artworks",
       "titleCount": "Review & Archive {{count}} Artwork(s)",
@@ -1128,6 +1143,7 @@
       "badgeUpgrade": "Upgraded",
       "ignore": "Ignore file (do not prompt again)",
       "pickSpecies": "Pick species…",
+      "srcLibrary": "Confirmed in your library",
       "srcXmp": "From XMP",
       "srcAi": "AI guess",
       "srcFilename": "From filename",
@@ -1146,7 +1162,11 @@
       "skippedSmallerHeader": "Auto-skipped {{count}} suspected smaller duplicate(s) of the same photo",
       "smallerMatchHint": "Larger master exists: {{peer}} ({{dim}})",
       "keepAnyway": "Keep separately",
-      "doneUpgradedRes": "Upgraded {{count}} to higher resolution"
+      "doneUpgradedRes": "Upgraded {{count}} to higher resolution",
+      "keepBoth": "Keep both",
+      "replaceOld": "Replace the archived one",
+      "keepBothHint": "Looks like {{peer}} ({{dim}}) in the archive but may be another burst frame, so both are kept",
+      "notAnalyzed": "One review holds {{shown}} photos; {{count}} more are not listed. Archive these, then import the same folder again to continue."
     },
     "portfolio": {
       "statArtworks": "Finished Artworks",
@@ -1241,7 +1261,10 @@
     "errors": {
       "archiveRootNotSet": "Please choose an archive root folder in Atlas settings first.",
       "archiveRootOffline": "The archive root folder is currently offline or inaccessible.",
-      "unavailable": "Bird Atlas database is unavailable."
+      "unavailable": "Bird Atlas database is unavailable.",
+      "fileNotFound": "This photo is no longer there. It may have been moved or deleted: {{path}}",
+      "trashFailed": "This file could not be moved to the Trash. Please handle it yourself: {{path}}",
+      "xmpFailed": "The species changed, but it could not be written into the photo file. Other apps still show the old species."
     },
     "quality": {
       "hdBadge": "HD",

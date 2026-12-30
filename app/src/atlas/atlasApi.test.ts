@@ -1,8 +1,16 @@
-import { describe, expect, it } from "vitest";
+import type { TFunction } from "i18next";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 import {
   pageAfterReassign,
+  atlasErrorText,
+  keepsBothByDefault,
   upgradeTarget,
   atlasThumbUrl,
+  atlasDeleteArtwork,
+  batchRegionRows,
+  artworkUpdate,
   attributionEntries,
   familyDisplayName,
   formatShortDate,
@@ -29,8 +37,8 @@ describe("atlasApi pure helpers", () => {
   });
 
   it("builds birdthumb URLs for artworks, records and UTF-8 source paths", () => {
-    expect(atlasThumbUrl("a", 42, "s")).toMatch(/\/a-42-s$/);
-    expect(atlasThumbUrl("r", 9, "s")).toMatch(/\/r-9-s$/);
+    expect(atlasThumbUrl("a", 42, "s")).toMatch(/\/a-42-s\?v=\d+$/);
+    expect(atlasThumbUrl("r", 9, "s")).toMatch(/\/r-9-s\?v=\d+$/);
     const enc = toBase64Url("/Users/test/笑翠鸟.jpg");
     expect(enc).not.toMatch(/[+/=]/);
     expect(sourcePreviewUrl("/Users/test/笑翠鸟.jpg")).toContain(`/src-${enc}`);
@@ -52,6 +60,7 @@ describe("upgradeTarget", () => {
     kind: "upgrade_existing" as const,
     existingArtworkId: 7,
     existingClassId: 102,
+    certain: true,
     peerSourcePath: null,
     peerFilename: "a.jpg",
     peerWidth: null,
@@ -66,6 +75,25 @@ describe("upgradeTarget", () => {
     expect(upgradeTarget({ ...relation, kind: "smaller_than_existing" }, 102)).toBeNull();
     expect(upgradeTarget(null, 102)).toBeNull();
   });
+
+  it("keeps both when the user says so", () => {
+    expect(upgradeTarget(relation, 102, true)).toBeNull();
+  });
+
+  it("keeps both by default unless it is proven to be one exposure", () => {
+    expect(keepsBothByDefault(relation)).toBe(false);
+    expect(keepsBothByDefault({ ...relation, certain: false })).toBe(true);
+    expect(keepsBothByDefault(null)).toBe(false);
+  });
+});
+
+describe("atlasErrorText", () => {
+  const t = ((key: string, args?: { path?: string }) => `${key}:${args?.path ?? ""}`) as unknown as TFunction;
+
+  it("translates a file that could not be trashed", () => {
+    expect(atlasErrorText("trash_failed|/照片/a|b.jpg", t)).toBe("atlas.errors.trashFailed:/照片/a|b.jpg");
+    expect(atlasErrorText("/照片/a.jpg: file not found", t)).toBe("atlas.errors.fileNotFound:/照片/a.jpg");
+  });
 });
 
 describe("pageAfterReassign", () => {
@@ -78,5 +106,43 @@ describe("pageAfterReassign", () => {
   it("stays while other photos or records remain", () => {
     expect(pageAfterReassign(page, 1, 102, 103)).toBe(102);
     expect(pageAfterReassign({ artworks: [{ id: 1 }], records: [{}] }, 1, 102, 103)).toBe(102);
+  });
+});
+
+describe("thumbnail addresses", () => {
+  it("change after an edit, so a replaced or reused id is not served from cache", async () => {
+    const before = atlasThumbUrl("a", 1);
+    expect(atlasThumbUrl("a", 1)).toBe(before);
+    await atlasDeleteArtwork(1, false);
+    expect(atlasThumbUrl("a", 1)).not.toBe(before);
+  });
+});
+
+describe("batchRegionRows", () => {
+  const row = (country: string | null, region: string | null, batchRegion = false) => ({
+    country,
+    region,
+    batchRegion,
+  });
+
+  it("lets a second choice replace the first and leaves GPS regions alone", () => {
+    const rows = [row(null, null), row("AU", "AU-VIC")];
+    const once = batchRegionRows(rows, "AU-NSW");
+    const twice = batchRegionRows(once, "NZ");
+    expect(twice[0]).toEqual(row("NZ", null, true));
+    expect(twice[1]).toEqual(rows[1]);
+    expect(batchRegionRows(twice, "")[0]).toEqual(row(null, null));
+  });
+});
+
+describe("artworkUpdate", () => {
+  it("keeps what the form does not edit and splits tags on either comma", () => {
+    const art = { id: 3, isFlying: true, placeNote: "公园", country: "AU", region: "AU-VIC" };
+    expect(artworkUpdate(art, { rating: 4, caption: "  ", tags: "飞版， 晨光,,飞版 " })).toEqual({
+      ...art,
+      rating: 4,
+      caption: null,
+      tags: ["飞版", "晨光"],
+    });
   });
 });

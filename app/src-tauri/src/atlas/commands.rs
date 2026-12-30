@@ -8,14 +8,15 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::engine_worker::EngineWorker;
 use crate::geo::Geo;
+use crate::run_mark::RunMarks;
 use crate::species_ref::{self, RegionInfo, SpeciesInfo};
 use crate::superpicky_run::{SuperPickyConfig, resolve_config};
 
 use super::archive::{
-    self, ArtworkFilter, ArtworkItem, ArtworkMetaUpdate, CommitItem, CommitResult, PortfolioFacets,
+    self, ArtworkFilter, ArtworkItem, ArtworkMetaUpdate, CommitItem, CommitResult, PortfolioFacets, ReassignResult,
 };
-use super::db::{AtlasConfig, AtlasDb, load_config, save_config};
-use super::ingest::{self, InboxSummary, IngestCandidate, IngestProgress};
+use super::db::{AtlasConfig, AtlasDb, load_config, save_config, save_settings};
+use super::ingest::{self, InboxSummary, IngestProgress, Prepared};
 use super::record_import::{self, AddFieldRecordRequest, AddFieldRecordResult, SpeciesArchiveDetail};
 use super::region_map::{self, MapRegionPolygon, RegionMapStats};
 use super::region_needs::{self, RegionNeedsSnapshot};
@@ -29,6 +30,8 @@ pub struct AtlasEngine {
 }
 
 pub struct AtlasState {
+    /// 每次取消加一 / Bumped by each cancel.
+    prepare_runs: RunMarks,
     pub engine: Result<Arc<AtlasEngine>, String>,
 }
 
@@ -44,7 +47,7 @@ impl AtlasState {
                 eprintln!("atlas: database unavailable: {e}");
                 "atlas_unavailable".to_string()
             });
-        AtlasState { engine }
+        AtlasState { engine, prepare_runs: RunMarks::default() }
     }
 
     fn engine(&self) -> Result<Arc<AtlasEngine>, String> {
@@ -76,13 +79,6 @@ pub fn serve_thumb(
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PrepareResult {
-    pub candidates: Vec<IngestCandidate>,
-    pub skipped_duplicates: usize,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct MetaEntry {
     pub key: String,
     pub value: String,
@@ -95,18 +91,7 @@ pub async fn atlas_get_config(state: State<'_, AtlasState>) -> Result<AtlasConfi
 
 #[tauri::command]
 pub async fn atlas_set_config(config: AtlasConfig, state: State<'_, AtlasState>) -> Result<AtlasConfig, String> {
-    blocking(&state, move |e| {
-        if let Some(root) = config.archive_root.as_deref().filter(|s| !s.trim().is_empty()) {
-            let p = Path::new(root);
-            if !p.is_dir() {
-                std::fs::create_dir_all(p).map_err(|err| format!("{root}: {err}"))?;
-            }
-        }
-        let conn = e.db.lock();
-        save_config(&conn, &config).map_err(|err| err.to_string())?;
-        Ok(load_config(&conn))
-    })
-    .await
+    blocking(&state, move |e| save_settings(&e.db, config)).await
 }
 
 #[tauri::command]
@@ -122,13 +107,15 @@ pub async fn atlas_prepare_files(
     app: AppHandle,
     state: State<'_, AtlasState>,
     worker: State<'_, Arc<EngineWorker>>,
-) -> Result<PrepareResult, String> {
+) -> Result<Prepared, String> {
     let engine = state.engine()?;
+    // 新的一轮开始，上一轮就作废 / A new run voids the one before it.
+    let mark = state.prepare_runs.replace();
     let worker = Arc::clone(&worker);
     let resolved_cfg = resolve_config(sp_config);
     let path_bufs: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
     tauri::async_runtime::spawn_blocking(move || {
-        let (candidates, skipped_duplicates) = ingest::prepare_files(
+        Ok(ingest::prepare_files(
             &engine.db,
             &engine.geo,
             &path_bufs,
@@ -136,13 +123,24 @@ pub async fn atlas_prepare_files(
             Some(&resolved_cfg),
             Some(&worker),
             |p: IngestProgress| {
-                let _ = app.emit("atlas-ingest-progress", p);
+                let live = !mark.cancelled();
+                if live {
+                    let _ = app.emit("atlas-ingest-progress", p);
+                }
+                live
             },
-        );
-        Ok(PrepareResult { candidates, skipped_duplicates })
+        ))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// 停止正在进行的分析；当前这张做完即退出。
+/// Stops the analysis in progress, after the photo it is on.
+#[tauri::command]
+pub async fn atlas_cancel_prepare(state: State<'_, AtlasState>) -> Result<(), String> {
+    state.prepare_runs.cancel();
+    Ok(())
 }
 
 #[tauri::command]
@@ -175,7 +173,7 @@ pub async fn atlas_reassign_species(
     artwork_id: i64,
     new_class_id: i64,
     state: State<'_, AtlasState>,
-) -> Result<ArtworkItem, String> {
+) -> Result<ReassignResult, String> {
     blocking(&state, move |e| archive::reassign_artwork_species(&e.db, artwork_id, new_class_id)).await
 }
 

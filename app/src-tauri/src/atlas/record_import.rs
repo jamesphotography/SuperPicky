@@ -10,7 +10,8 @@ use xxhash_rust::xxh3::xxh3_64;
 
 use crate::bird_crop::{crop_bird_jpeg, parse_bbox};
 use crate::geo::Geo;
-use crate::species_ref::{SpeciesInfo, species};
+use crate::species_ref::{SpeciesInfo, country_of, species};
+use crate::superpicky::{self, BirdHint};
 
 use super::archive::{ArtworkFilter, ArtworkItem, list_artworks};
 use super::db::{AtlasDb, normalize_exif_datetime};
@@ -71,6 +72,33 @@ pub struct SpeciesArchiveDetail {
     pub regions: Vec<String>,
 }
 
+/// 选片结果（只读）里这张照片的鸟框。
+/// Where the cull (read-only) found the bird in this photo.
+fn culled_bird(path: &Path) -> Option<BirdHint> {
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    superpicky::load_for_folder(path.parent()?, &[name])?.records.into_iter().next()??.bird
+}
+
+/// 国家和省州必须属于同一个地方：用户选了就以用户为准，只有 GPS 在同一个国家时才补上省州。
+/// Country and state must belong together: the user's choice wins, and the GPS state is only added
+/// when it lies in the chosen country.
+fn place_of(
+    country: Option<String>,
+    region: Option<String>,
+    gps_country: Option<String>,
+    gps_region: Option<String>,
+) -> (Option<String>, Option<String>) {
+    let given = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
+    match (given(country), given(region)) {
+        (None, None) => (gps_country, gps_region),
+        (country, Some(region)) => (country.or_else(|| Some(country_of(&region).to_string())), Some(region)),
+        (Some(country), None) => {
+            let region = gps_region.filter(|_| gps_country.as_deref() == Some(country.as_str()));
+            (Some(country), region)
+        }
+    }
+}
+
 /// Captures an 800px bird-cropped thumbnail from a RAW/JPG photo and stores a frozen
 /// record-only sighting in `field_record` without modifying or copying the original file.
 pub fn add_field_record(db: &AtlasDb, geo: &Geo, req: AddFieldRecordRequest) -> Result<AddFieldRecordResult, String> {
@@ -110,8 +138,7 @@ pub fn add_field_record(db: &AtlasDb, geo: &Geo, req: AddFieldRecordRequest) -> 
         }
         _ => (None, None),
     };
-    let country = req.country.filter(|s| !s.trim().is_empty()).or(gps_country);
-    let region = req.region.filter(|s| !s.trim().is_empty()).or(gps_region);
+    let (country, region) = place_of(req.country, req.region, gps_country, gps_region);
 
     let source_folder = path.parent().map(|p| p.to_string_lossy().into_owned());
     let source_filename = path.file_name().map(|n| n.to_string_lossy().into_owned());
@@ -144,6 +171,10 @@ pub fn add_field_record(db: &AtlasDb, geo: &Geo, req: AddFieldRecordRequest) -> 
         .as_deref()
         .and_then(parse_bbox)
         .and_then(|b| crop_bird_jpeg(path, &b, RECORD_THUMB_EDGE, RECORD_THUMB_QUALITY))
+        .or_else(|| {
+            let hint = culled_bird(path)?;
+            crate::thumbs::crop_to_bird(path, None, &hint, RECORD_THUMB_EDGE, RECORD_THUMB_QUALITY)
+        })
         .or_else(|| crate::thumbs::make_sized(path, RECORD_THUMB_EDGE, None))
         .ok_or_else(|| "cannot generate preview for record".to_string())?;
 
@@ -380,5 +411,54 @@ mod tests {
         let detail = species_detail(&db, 101).unwrap();
         assert_eq!(detail.records.len(), 1);
         assert_eq!(detail.artworks.len(), 0);
+    }
+
+    /// 右键菜单拿不到鸟框，要自己从选片结果里查，否则记录版存的是整张图。
+    /// The menu has no box to pass, so it is read from the cull results.
+    #[test]
+    fn a_chosen_country_never_takes_another_countrys_state() {
+        let s = |v: &str| Some(v.to_string());
+        let gps = || (s("US"), s("US-CA"));
+        let place = |c, r| place_of(c, r, gps().0, gps().1);
+        assert_eq!(place(None, None), (s("US"), s("US-CA")));
+        assert_eq!(place(s("AU"), None), (s("AU"), None));
+        assert_eq!(place(s("US"), None), (s("US"), s("US-CA")));
+        assert_eq!(place(None, s("AU-VIC")), (s("AU"), s("AU-VIC")));
+        assert_eq!(place(s("AU"), s("AU-VIC")), (s("AU"), s("AU-VIC")));
+    }
+
+    #[test]
+    fn record_thumb_is_cropped_by_the_box_in_report_db() {
+        let dir = TempDir::new("atlas-rec-bird");
+        let src = dir.path().join("DSC1.jpg");
+        let (w, h) = (1200usize, 800usize);
+        let mut px = vec![0u8; w * h * 3];
+        for y in 560..640 {
+            px[(y * w + 840) * 3..(y * w + 960) * 3].fill(255);
+        }
+        let mut comp = turbojpeg::Compressor::new().unwrap();
+        let img = turbojpeg::Image { pixels: px.as_slice(), width: w, pitch: w * 3, height: h, format: turbojpeg::PixelFormat::RGB };
+        fs::write(&src, comp.compress_to_vec(img).unwrap()).unwrap();
+        fs::create_dir_all(dir.path().join(".superpicky")).unwrap();
+        rusqlite::Connection::open(dir.path().join(".superpicky").join("report.db"))
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE photos (filename TEXT NOT NULL UNIQUE, has_bird INTEGER, bird_bbox TEXT);
+                 INSERT INTO photos VALUES ('DSC1', 1, '0.7,0.7,0.1,0.1');",
+            )
+            .unwrap();
+        let db = AtlasDb::open_test(dir.path().join("records"));
+        let req = serde_json::from_value(serde_json::json!({"photoPath": src.to_string_lossy(), "classId": 101})).unwrap();
+
+        let record = add_field_record(&db, &Geo::empty(), req).unwrap().record;
+
+        let rel: String = db
+            .lock()
+            .query_row("SELECT thumb_rel FROM field_record WHERE id = ?1", [record.id], |r| r.get(0))
+            .unwrap();
+        let bytes = fs::read(db.records_dir.join(rel)).unwrap();
+        let thumb = turbojpeg::decompress(&bytes, turbojpeg::PixelFormat::GRAY).unwrap();
+        let white = thumb.pixels.iter().filter(|&&v| v > 128).count() as f64 / thumb.pixels.len() as f64;
+        assert!(white > 0.05, "bird covers only {white:.3} of the thumbnail");
     }
 }

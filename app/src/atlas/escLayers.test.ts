@@ -45,4 +45,13 @@ describe("atlas overlays", () => {
     expect(overlays.length).toBeGreaterThan(4);
     expect(overlays.filter(([, code]) => !code.includes("useEscape(")).map(([file]) => file)).toEqual([]);
   });
+
+  // 鸟种档案盖在列表上：Esc 等于「返回」，要先于大图登记，大图才在上面。
+  // The species page covers the list: Esc means Back. It registers before the photo view, which goes on top.
+  it("Esc on a species page goes back one level", () => {
+    const code = sources["./SpeciesArchiveDetail.tsx"];
+    const back = code.indexOf("useEscape(true, onBack)");
+    expect(back).toBeGreaterThan(0);
+    expect(back).toBeLessThan(code.indexOf("useEscape(lightboxUrl"));
+  });
 });

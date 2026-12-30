@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Bird, FolderOpen, RefreshCw, Star, Trash2 } from "lucide-react";
+import { ArrowLeft, Bird, FolderOpen, Pencil, RefreshCw, Star, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { reveal } from "../api";
 import type { Language } from "../i18n";
@@ -25,24 +25,31 @@ import {
 import { classifyQuality, formatDimensions, formatMegapixels, printSizeCm } from "./quality";
 import { SpeciesPicker } from "./SpeciesPicker";
 import { useEscape } from "./escLayers";
+import { ConfirmRemoveDialog } from "./ConfirmRemoveDialog";
+import { EditArtworkDialog } from "./EditArtworkDialog";
 
 interface Props {
   classId: number;
   regions: readonly RegionInfo[];
   onBack: () => void;
   onChanged: () => void;
+  /** 已完成但要提醒用户的事，显示在页面顶部 / Done, with something the user should know. */
+  onWarning: (message: string) => void;
   onOpenPhoto?: (folder: string, fileName: string) => void;
   onSpecies: (classId: number) => void;
 }
 
-export function SpeciesArchiveDetail({ classId, regions, onBack, onChanged, onOpenPhoto, onSpecies }: Props) {
+export function SpeciesArchiveDetail({ classId, regions, onBack, onChanged, onOpenPhoto, onSpecies, onWarning }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const [data, setData] = useState<DetailData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reassignId, setReassignId] = useState<number | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  useEscape(true, onBack);
   useEscape(lightboxUrl !== null, () => setLightboxUrl(null));
+  const [editing, setEditing] = useState<number | null>(null);
+  const [removing, setRemoving] = useState<{ kind: "artwork" | "record"; id: number } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -229,7 +236,9 @@ export function SpeciesArchiveDetail({ classId, regions, onBack, onChanged, onOp
                             .join(" · ")}
                         </p>
                       )}
+                      {a.rating > 0 && <p className="text-accent">{"★".repeat(a.rating)}</p>}
                       {a.caption && <p className="line-clamp-2 text-text-primary">{a.caption}</p>}
+                      {a.tags.length > 0 && <p className="truncate text-text-tertiary">{a.tags.join(" · ")}</p>}
                       <div className="mt-1 flex items-center gap-1 pt-1">
                         <IconButton
                           size="sm"
@@ -237,6 +246,12 @@ export function SpeciesArchiveDetail({ classId, regions, onBack, onChanged, onOp
                           label={t("atlas.portfolio.setCover")}
                           active={a.isCover}
                           onClick={() => void setCover(a.id)}
+                        />
+                        <IconButton
+                          size="sm"
+                          icon={Pencil}
+                          label={t("atlas.edit.title")}
+                          onClick={() => setEditing(a.id)}
                         />
                         <IconButton
                           size="sm"
@@ -257,7 +272,7 @@ export function SpeciesArchiveDetail({ classId, regions, onBack, onChanged, onOp
                           size="sm"
                           icon={Trash2}
                           label={t("atlas.portfolio.remove")}
-                          onClick={() => void removeArtwork(a.id)}
+                          onClick={() => setRemoving({ kind: "artwork", id: a.id })}
                         />
                       </div>
                     </div>
@@ -316,7 +331,7 @@ export function SpeciesArchiveDetail({ classId, regions, onBack, onChanged, onOp
                           size="sm"
                           icon={Trash2}
                           label={t("atlas.detail.deleteRecord")}
-                          onClick={() => void removeRecord(rec.id)}
+                          onClick={() => setRemoving({ kind: "record", id: rec.id })}
                         />
                       </div>
                     </div>
@@ -341,6 +356,33 @@ export function SpeciesArchiveDetail({ classId, regions, onBack, onChanged, onOp
         </div>
       )}
 
+      {data?.artworks.map(
+        (a) =>
+          a.id === editing && (
+            <EditArtworkDialog
+              key={a.id}
+              artwork={a}
+              onClose={() => setEditing(null)}
+              onSaved={() => {
+                setEditing(null);
+                void load();
+                onChanged();
+              }}
+            />
+          ),
+      )}
+
+      {removing && (
+        <ConfirmRemoveDialog
+          kind={removing.kind}
+          onClose={() => setRemoving(null)}
+          onConfirm={() => {
+            setRemoving(null);
+            void (removing.kind === "artwork" ? removeArtwork(removing.id) : removeRecord(removing.id));
+          }}
+        />
+      )}
+
       <SpeciesPicker
         open={reassignId !== null}
         onPick={(newSp) => {
@@ -349,7 +391,8 @@ export function SpeciesArchiveDetail({ classId, regions, onBack, onChanged, onOp
           if (id === null || !data) return;
           const next = pageAfterReassign(data, id, classId, newSp.classId);
           void atlasReassignSpecies(id, newSp.classId)
-            .then(() => {
+            .then((res) => {
+              if (res.xmpFailed) onWarning(t("atlas.errors.xmpFailed"));
               onChanged();
               if (next === classId) void load();
               else onSpecies(next);

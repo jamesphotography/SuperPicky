@@ -8,7 +8,9 @@ import {
   atlasCommitIngest,
   atlasErrorText,
   atlasIgnoreInboxFile,
+  batchRegionRows,
   formatShortDate,
+  keepsBothByDefault,
   regionDisplayName,
   sourcePreviewUrl,
   speciesName,
@@ -29,8 +31,12 @@ interface RowState {
   species: SpeciesInfo | null;
   country: string | null;
   region: string | null;
+  /** 地区来自批量补选，可被下一次批量选择覆盖 / Region came from the batch picker. */
+  batchRegion?: boolean;
   placeNote: string;
   isFlying: boolean;
+  /** 不替换库里那张，两张都留 / Add this one and keep the archived one. */
+  keepBoth: boolean;
   excluded: boolean;
   /** True when auto-skipped as a smaller duplicate of an existing or in-batch larger photo. */
   skippedSmaller: boolean;
@@ -40,6 +46,8 @@ interface Props {
   open: boolean;
   candidates: readonly IngestCandidate[];
   skippedDuplicates: number;
+  /** 这次放不下、还没看的张数 / Files that did not fit in this review. */
+  notAnalyzed: number;
   ingestMode: IngestMode;
   regions: readonly RegionInfo[];
   onCommitted: (result: CommitResult) => void;
@@ -50,6 +58,7 @@ export function IngestReviewModal({
   open,
   candidates,
   skippedDuplicates,
+  notAnalyzed,
   ingestMode,
   regions,
   onCommitted,
@@ -79,6 +88,7 @@ export function IngestReviewModal({
           region: c.region,
           placeNote: "",
           isFlying: false,
+          keepBoth: keepsBothByDefault(c.duplicateRelation),
           excluded: false,
           skippedSmaller: isSmaller,
         };
@@ -106,12 +116,7 @@ export function IngestReviewModal({
 
   const applyBatchRegion = (code: string) => {
     setBatchRegion(code);
-    if (!code) return;
-    const country = code.includes("-") ? code.split("-")[0] : code;
-    const region = code.includes("-") ? code : null;
-    setRows((prev) =>
-      prev.map((r) => (r.country || r.region ? r : { ...r, country, region })),
-    );
+    setRows((prev) => batchRegionRows(prev, code));
   };
 
   const ignoreRow = async (idx: number) => {
@@ -136,7 +141,7 @@ export function IngestReviewModal({
         shotAt: r.candidate.shotAt,
         subsecOriginal: r.candidate.subsecOriginal,
         dhash: r.candidate.dhash,
-        replaceArtworkId: upgradeTarget(r.candidate.duplicateRelation, r.species!.classId),
+        replaceArtworkId: upgradeTarget(r.candidate.duplicateRelation, r.species!.classId, r.keepBoth),
         lat: r.candidate.lat,
         lon: r.candidate.lon,
         country: r.country,
@@ -212,6 +217,12 @@ export function IngestReviewModal({
             />
           </div>
 
+          {notAnalyzed > 0 && (
+            <p className="text-xs text-warning">
+              {t("atlas.ingest.notAnalyzed", { count: notAnalyzed, shown: rows.length })}
+            </p>
+          )}
+
           {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
 
           <div className="min-h-0 flex-1 overflow-y-auto pr-1">
@@ -221,9 +232,10 @@ export function IngestReviewModal({
                 const c = row.candidate;
                 const needsCheck = !row.species || (c.guessSource === "ai" && (c.aiConfidence ?? 1) < 0.8);
                 const quality = classifyQuality(c.width, c.height);
-                const isUpgradeRes = upgradeTarget(c.duplicateRelation, row.species?.classId ?? null) !== null;
+                const canReplace = upgradeTarget(c.duplicateRelation, row.species?.classId ?? null) !== null;
+                const isUpgradeRes = canReplace && !row.keepBoth;
                 const otherSpecies =
-                  c.duplicateRelation?.kind === "upgrade_existing" && row.species !== null && !isUpgradeRes;
+                  c.duplicateRelation?.kind === "upgrade_existing" && row.species !== null && !canReplace;
                 const dimLabel = formatDimensions(c.width, c.height);
                 const mpLabel = formatMegapixels(c.width, c.height);
                 const peerDim = formatDimensions(
@@ -297,6 +309,28 @@ export function IngestReviewModal({
                         </div>
                       )}
 
+                      {canReplace && (
+                        <div className="flex flex-wrap items-center gap-x-2 text-xs">
+                          {row.keepBoth && (
+                            <span className="text-text-secondary">
+                              {t("atlas.ingest.keepBothHint", {
+                                peer: c.duplicateRelation?.peerFilename ?? "",
+                                dim: peerDim ?? "?",
+                              })}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, keepBoth: !r.keepBoth } : r)))
+                            }
+                            className="text-accent hover:underline"
+                          >
+                            {row.keepBoth ? t("atlas.ingest.replaceOld") : t("atlas.ingest.keepBoth")}
+                          </button>
+                        </div>
+                      )}
+
                       {otherSpecies && (
                         <div className="text-xs text-warning">{t("atlas.ingest.otherSpeciesHint")}</div>
                       )}
@@ -321,6 +355,8 @@ export function IngestReviewModal({
                         <span>
                           {c.guessSource === "xmp"
                             ? t("atlas.ingest.srcXmp")
+                            : c.guessSource === "library"
+                              ? t("atlas.ingest.srcLibrary")
                             : c.guessSource === "ai"
                               ? `${t("atlas.ingest.srcAi")} ${Math.round((c.aiConfidence ?? 0) * 100)}%`
                               : c.guessSource === "filename"

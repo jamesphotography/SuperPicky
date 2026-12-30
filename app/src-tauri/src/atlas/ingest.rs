@@ -16,7 +16,7 @@ use xxhash_rust::xxh3::Xxh3;
 use crate::engine_worker::EngineWorker;
 use crate::geo::Geo;
 use crate::species_ref::{SpeciesInfo, class_id_for_name, match_from_labels, species};
-use crate::superpicky_engine::{self, IdentifyCandidate, IdentifyOptions};
+use crate::superpicky_engine::{self, IdentifyCandidate, IdentifyOptions, IdentifyResult};
 use crate::superpicky_run::SuperPickyConfig;
 
 use super::db::{AtlasDb, load_config, normalize_exif_datetime};
@@ -43,6 +43,8 @@ const MAX_SCAN_FILES: usize = 500;
 #[serde(rename_all = "snake_case")]
 pub enum GuessSource {
     Xmp,
+    /// 库里同一张照片已确认的鸟种 / Confirmed for the same photo already in the archive.
+    Library,
     Ai,
     Filename,
     None,
@@ -83,6 +85,9 @@ pub struct DuplicateRelation {
     /// 库里那件作品的鸟种；鸟种不同就不能替换它。
     /// The archived artwork's species; a different one must not replace it.
     pub existing_class_id: Option<i64>,
+    /// 能证明是同一次曝光。为 false 时只是画面很像，默认两张都留，由用户决定是否替换。
+    /// Proven to be one exposure. When false they only look alike: keep both unless the user says otherwise.
+    pub certain: bool,
     pub peer_source_path: Option<String>,
     pub peer_filename: String,
     pub peer_width: Option<u32>,
@@ -263,6 +268,15 @@ fn aspect_close(a: PhotoIdentity<'_>, b: PhotoIdentity<'_>, tol: f64) -> bool {
     }
 }
 
+/// 亚秒时间相同才能证明是同一次曝光；恒写 0 的机身不算数。
+/// Equal sub-second times prove one exposure, unless the body always writes zero.
+fn same_exposure(a: &PhotoIdentity<'_>, b: &PhotoIdentity<'_>) -> bool {
+    let subsec = |p: &PhotoIdentity<'_>| {
+        p.subsec_original.map(str::trim).filter(|s| s.chars().any(|c| c != '0')).map(str::to_owned)
+    };
+    a.shot_at.is_some() && a.shot_at == b.shot_at && subsec(a).is_some() && subsec(a) == subsec(b)
+}
+
 /// Determines whether two files are different-resolution exports of the exact same finished photo.
 /// Guards against 30fps burst frames (via `subsec_original` + dHash) and different-crop exports
 /// (via aspect ratio + dHash).
@@ -299,11 +313,11 @@ pub fn is_same_photo_different_size(a: &PhotoIdentity<'_>, b: &PhotoIdentity<'_>
         // Visual framing guard: catches both same-ratio heavy recrops and burst frames without subsec.
         if let (Some(ha), Some(hb)) = (a.dhash, b.dhash) {
             let dist = (ha ^ hb).count_ones();
-            let has_matching_subsec = a.subsec_original.is_some() && b.subsec_original.is_some();
-            let max_dist = if has_matching_subsec { 12 } else { 6 };
-            return dist <= max_dist;
+            return dist <= if same_exposure(a, b) { 12 } else { 6 };
         }
-        return true;
+        // 没有画面可比时，只有同一次曝光才算；光是同一秒可能是连拍的另一张。
+        // With no picture to compare, only one exposure counts: the same second may be another burst frame.
+        return same_exposure(a, b);
     }
 
     // Fallback when EXIF shot_at was stripped on one side: require strict aspect + perceptual match.
@@ -351,6 +365,7 @@ struct ExistingMatch {
     width: Option<u32>,
     height: Option<u32>,
     file_size: u64,
+    certain: bool,
 }
 
 struct ExistingRow {
@@ -374,6 +389,7 @@ fn find_existing_same_photo(conn: &Connection, cand: &PhotoIdentity<'_>) -> Opti
                 width: r.get::<_, Option<i64>>(3)?.and_then(|v| u32::try_from(v).ok()),
                 height: r.get::<_, Option<i64>>(4)?.and_then(|v| u32::try_from(v).ok()),
                 file_size: r.get::<_, i64>(5)?.max(0) as u64,
+                certain: false,
             },
             shot_at: r.get(6)?,
             subsec: r.get(7)?,
@@ -428,7 +444,7 @@ fn find_existing_same_photo(conn: &Connection, cand: &PhotoIdentity<'_>) -> Opti
                 ),
             };
             if replace {
-                best = Some(row.info);
+                best = Some(ExistingMatch { certain: same_exposure(cand, &peer), ..row.info });
             }
         }
     }
@@ -518,6 +534,7 @@ fn annotate_batch_duplicates(candidates: &mut [IngestCandidate]) {
                 kind: DuplicateKind::SmallerInBatch,
                 existing_artwork_id: None,
                 existing_class_id: None,
+                certain: false,
                 peer_source_path: Some(larger.source_path.clone()),
                 peer_filename: larger.file_name.clone(),
                 peer_width: larger.width,
@@ -526,6 +543,26 @@ fn annotate_batch_duplicates(candidates: &mut [IngestCandidate]) {
             });
         }
     }
+}
+
+/// 文件夹里的成片，不限层数。不进入隐藏文件夹和目录链接（链接可能指回上级，没完没了），
+/// 也不进入 `skip`。`keep_going` 返回 false 就提前停。
+/// Finished pictures below `root`, at any depth. Hidden folders, folder links (one may point back
+/// up) and `skip` are not entered; stops early once `keep_going` returns false.
+fn artworks_below(root: &Path, skip: Option<&Path>, mut keep_going: impl FnMut() -> bool) -> Vec<PathBuf> {
+    walkdir::WalkDir::new(root)
+        .into_iter()
+        .filter_entry(|e| {
+            e.depth() == 0
+                || !(e.file_name().to_string_lossy().starts_with('.')
+                    || e.file_type().is_dir()
+                        && skip.is_some_and(|s| std::fs::canonicalize(e.path()).is_ok_and(|p| p == s)))
+        })
+        .take_while(|_| keep_going())
+        .flatten()
+        .map(walkdir::DirEntry::into_path)
+        .filter(|p| is_supported_artwork(p))
+        .collect()
 }
 
 /// Fast inbox check: lists unarchived files in `inbox_dir` without running AI.
@@ -574,27 +611,8 @@ pub fn scan_inbox_summary(db: &AtlasDb) -> InboxSummary {
             }
         }
     } else {
-        let mut stack = vec![inbox_canon.clone()];
-        while let Some(dir) = stack.pop() {
-            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-            for e in rd.flatten() {
-                let p = e.path();
-                if p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) {
-                    continue;
-                }
-                if p.is_dir() {
-                    // Never descend into archive_root if it sits inside inbox_dir.
-                    if let Some(ar) = &archive_canon
-                        && std::fs::canonicalize(&p).ok().as_ref() == Some(ar)
-                    {
-                        continue;
-                    }
-                    stack.push(p);
-                } else if is_supported_artwork(&p) {
-                    raw_files.push(p);
-                }
-            }
-        }
+        // Never descend into archive_root if it sits inside inbox_dir.
+        raw_files = artworks_below(&inbox_canon, archive_canon.as_deref(), || true);
     }
     raw_files.sort();
 
@@ -709,13 +727,53 @@ fn read_xmp_for_file(path: &Path) -> Option<bv_xmp::ReadMeta> {
         let packet = bv_xmp::jpeg_xmp_packet(&mut Cursor::new(&bytes)).ok()??;
         bv_xmp::read_meta(&packet).ok()
     } else {
-        let sidecar = path.with_extension("xmp");
-        if sidecar.is_file() {
-            let xml = std::fs::read_to_string(&sidecar).ok()?;
-            bv_xmp::read_meta(&xml).ok()
-        } else {
-            None
-        }
+        let xml = std::fs::read_to_string(crate::scanner::existing_sidecar(path)?).ok()?;
+        bv_xmp::read_meta(&xml).ok()
+    }
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Prepared {
+    pub candidates: Vec<IngestCandidate>,
+    pub skipped_duplicates: usize,
+    /// 超出一次上限、这一轮没看的张数 / Files beyond the limit of one review, not looked at yet.
+    pub not_analyzed: usize,
+}
+
+/// 常驻引擎用不了时才另开一个引擎；它答了「失败」就算没认出，不再为同一张照片冷启动一次。
+/// Starts a one-shot engine only when the resident one is unavailable. A failed answer means no
+/// result: starting another engine for the same photo would only fail again, slowly.
+fn warm_or_once(
+    warm: Result<Option<IdentifyResult>, String>,
+    once: impl FnOnce() -> Result<IdentifyResult, String>,
+) -> Option<IdentifyResult> {
+    match warm {
+        Ok(Some(r)) => Some(r),
+        Ok(None) => once().ok(),
+        Err(_) => None,
+    }
+}
+
+/// 不用识别就知道的鸟种：照片自带的 → 库里同一次曝光已确认的 → 文件名或文件夹名。
+/// `existing` 是（鸟种，是否确定为同一次曝光）。
+/// Species known without Bird ID: the photo's own labels, then the one confirmed for the same
+/// exposure in the archive, then file or folder name. `existing` = (species, surely the same exposure).
+fn known_species(
+    conn: &Connection,
+    labels: &[String],
+    existing: Option<(i64, bool)>,
+    names: &[String],
+) -> (Option<i64>, GuessSource) {
+    if let Some(cid) = match_from_labels(conn, labels) {
+        return (Some(cid), GuessSource::Xmp);
+    }
+    if let Some((cid, true)) = existing {
+        return (Some(cid), GuessSource::Library);
+    }
+    match match_from_labels(conn, names) {
+        Some(cid) => (Some(cid), GuessSource::Filename),
+        None => (None, GuessSource::None),
     }
 }
 
@@ -729,22 +787,20 @@ pub fn prepare_files(
     run_ai: bool,
     sp_cfg: Option<&SuperPickyConfig>,
     worker: Option<&Arc<EngineWorker>>,
-    mut on_progress: impl FnMut(IngestProgress),
-) -> (Vec<IngestCandidate>, usize) {
+    mut on_progress: impl FnMut(IngestProgress) -> bool,
+) -> Prepared {
     // Expand directories if user dropped a folder.
     let mut files: Vec<PathBuf> = Vec::new();
     let mut seen_paths = HashSet::new();
     for p in paths {
         if p.is_dir() {
-            for entry in walkdir::WalkDir::new(p).max_depth(4).into_iter().flatten() {
-                let ep = entry.path().to_path_buf();
-                if !ep.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
-                    && is_supported_artwork(&ep)
-                    && seen_paths.insert(ep.clone())
-                {
-                    files.push(ep);
-                }
-            }
+            // 每看 256 项问一次是否已取消，不让大目录停不下来 / Ask every 256 entries whether to stop.
+            let mut seen = 0usize;
+            let found = artworks_below(p, None, || {
+                seen += 1;
+                !seen.is_multiple_of(256) || on_progress(IngestProgress { done: 0, total: 0, current: String::new() })
+            });
+            files.extend(found.into_iter().filter(|f| seen_paths.insert(f.clone())));
         } else if is_supported_artwork(p) && seen_paths.insert(p.clone()) {
             files.push(p.clone());
         }
@@ -754,15 +810,20 @@ pub fn prepare_files(
     let total = files.len();
     let mut candidates = Vec::new();
     let mut skipped_duplicates = 0usize;
+    let mut not_analyzed = 0usize;
 
     for (idx, path) in files.iter().enumerate() {
         // 名额按候选数算：放在去重之后，已归档的文件不会把新文件挤出去。
         // The limit counts candidates, after de-duplication, so archived files never crowd out new ones.
         if candidates.len() == MAX_SCAN_FILES {
+            not_analyzed = total - idx;
             break;
         }
         let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        on_progress(IngestProgress { done: idx, total, current: file_name.clone() });
+        // 返回 false 表示用户已取消 / false: the user cancelled.
+        if !on_progress(IngestProgress { done: idx, total, current: file_name.clone() }) {
+            break;
+        }
 
         let Ok(meta) = std::fs::metadata(path) else { continue };
         let file_size = meta.len();
@@ -838,24 +899,32 @@ pub fn prepare_files(
         }
         labels.extend(xmp_keywords.iter().cloned());
 
-        let (mut suggested_class_id, mut guess_source) = {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let parent = path
+            .parent()
+            .and_then(|p| p.file_name())
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        // 先查库里有没有同一张照片：已确认过的鸟种不再重新识别。
+        // Look for the same photo in the archive first: a confirmed species is not identified again.
+        let (existing, (mut suggested_class_id, mut guess_source)) = {
             let conn = db.lock();
-            if let Some(cid) = match_from_labels(&conn, &labels) {
-                (Some(cid), GuessSource::Xmp)
-            } else {
-                // Fallback: try filename stem or parent folder name
-                let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                let parent = path
-                    .parent()
-                    .and_then(|p| p.file_name())
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                if let Some(cid) = match_from_labels(&conn, &[stem, parent]) {
-                    (Some(cid), GuessSource::Filename)
-                } else {
-                    (None, GuessSource::None)
-                }
-            }
+            let existing = find_existing_same_photo(
+                &conn,
+                &PhotoIdentity {
+                    shot_at: shot_at.as_deref(),
+                    subsec_original: subsec_original.as_deref(),
+                    camera: camera.as_deref(),
+                    focal_mm,
+                    iso,
+                    width,
+                    height,
+                    dhash: dhash_u64,
+                },
+            );
+            let known = known_species(&conn, &labels, existing.as_ref().map(|m| (m.class_id, m.certain)), &[stem, parent]);
+            (existing, known)
         };
 
         let mut ai_confidence = None;
@@ -875,11 +944,8 @@ pub fn prepare_files(
                 country: country.clone(),
                 region: region.clone(),
             };
-            let id_res = match worker.and_then(|w| w.identify(cfg, path, &opts).ok().flatten()) {
-                Some(r) => Ok(r),
-                None => superpicky_engine::identify(cfg, path, &opts),
-            };
-            if let Ok(res) = id_res {
+            let warm = worker.map_or(Ok(None), |w| w.identify(cfg, path, &opts));
+            if let Some(res) = warm_or_once(warm, || superpicky_engine::identify(cfg, path, &opts)) {
                 let conn = db.lock();
                 for cand in res.results {
                     let Some(cid) = candidate_class_id(&conn, &cand) else { continue };
@@ -908,40 +974,27 @@ pub fn prepare_files(
             }
         }
 
-        // Check against already-archived artworks for same-photo different-resolution match.
-        let duplicate_relation = {
-            let conn = db.lock();
-            let ident = PhotoIdentity {
-                shot_at: shot_at.as_deref(),
-                subsec_original: subsec_original.as_deref(),
-                camera: camera.as_deref(),
-                focal_mm,
-                iso,
-                width,
-                height,
-                dhash: dhash_u64,
-            };
-            find_existing_same_photo(&conn, &ident).map(|m| {
-                if suggested_class_id.is_none() {
-                    suggested_class_id = Some(m.class_id);
-                }
-                let kind = if is_higher_resolution(width, height, file_size, m.width, m.height, m.file_size) {
-                    DuplicateKind::UpgradeExisting
-                } else {
-                    DuplicateKind::SmallerThanExisting
-                };
-                DuplicateRelation {
-                    kind,
-                    existing_artwork_id: Some(m.artwork_id),
-                    existing_class_id: Some(m.class_id),
-                    peer_source_path: None,
-                    peer_filename: m.orig_filename,
-                    peer_width: m.width,
-                    peer_height: m.height,
-                    peer_file_size: m.file_size,
-                }
-            })
-        };
+        if suggested_class_id.is_none()
+            && let Some(m) = &existing
+        {
+            suggested_class_id = Some(m.class_id);
+            guess_source = GuessSource::Library;
+        }
+        let duplicate_relation = existing.map(|m| DuplicateRelation {
+            kind: if is_higher_resolution(width, height, file_size, m.width, m.height, m.file_size) {
+                DuplicateKind::UpgradeExisting
+            } else {
+                DuplicateKind::SmallerThanExisting
+            },
+            existing_artwork_id: Some(m.artwork_id),
+            existing_class_id: Some(m.class_id),
+            certain: m.certain,
+            peer_source_path: None,
+            peer_filename: m.orig_filename,
+            peer_width: m.width,
+            peer_height: m.height,
+            peer_file_size: m.file_size,
+        });
 
         let (suggested_species, achievement) = {
             let conn = db.lock();
@@ -987,7 +1040,7 @@ pub fn prepare_files(
 
     annotate_batch_duplicates(&mut candidates);
     on_progress(IngestProgress { done: total, total, current: String::new() });
-    (candidates, skipped_duplicates)
+    Prepared { candidates, skipped_duplicates, not_analyzed }
 }
 
 /// Marks a source file in the inbox as ignored so it won't prompt again.
@@ -1036,7 +1089,7 @@ mod tests {
         let summary1 = scan_inbox_summary(&db);
         assert_eq!(summary1.pending_count, 1);
 
-        let (cands, dupes) = prepare_files(&db, &Geo::empty(), std::slice::from_ref(&jpg), false, None, None, |_| {});
+        let Prepared { candidates: cands, skipped_duplicates: dupes, .. } = prepare_files(&db, &Geo::empty(), std::slice::from_ref(&jpg), false, None, None, |_| true);
         assert_eq!(dupes, 0);
         assert_eq!(cands.len(), 1);
         assert_eq!(cands[0].suggested_class_id, Some(102));
@@ -1066,6 +1119,23 @@ mod tests {
         assert_eq!(candidate_class_id(&conn, &cand), Some(103));
         cand.cn_name = None;
         assert_eq!(candidate_class_id(&conn, &cand), None);
+    }
+
+    /// 库里同一次曝光已确认过的鸟种，优先于文件名和重新识别；拿不准是同一张时不沿用。
+    /// The species confirmed for the same exposure wins over file names and a new Bird ID;
+    /// when it may be another frame it is not taken over.
+    #[test]
+    fn species_confirmed_for_the_same_exposure_is_kept() {
+        let dir = TempDir::new("atlas-known-species");
+        let db = AtlasDb::open_test(dir.path().join("rec"));
+        let conn = db.lock();
+        let none: [String; 0] = [];
+        let name = ["笑翠鸟".to_string()];
+        assert_eq!(known_species(&conn, &none, Some((103, true)), &name), (Some(103), GuessSource::Library));
+        assert_eq!(known_species(&conn, &none, Some((103, false)), &name), (Some(102), GuessSource::Filename));
+        assert_eq!(known_species(&conn, &none, Some((103, false)), &none), (None, GuessSource::None));
+        // 照片自己写着的鸟种最优先 / What the photo itself says comes first.
+        assert_eq!(known_species(&conn, &name, Some((103, true)), &none), (Some(102), GuessSource::Xmp));
     }
 
     fn inbox_db(dir: &TempDir) -> (AtlasDb, PathBuf) {
@@ -1128,7 +1198,7 @@ mod tests {
                 .unwrap();
         }
         std::fs::write(inbox.join("zzz_new.jpg"), b"brand new").unwrap();
-        let (cands, dupes) = prepare_files(&db, &Geo::empty(), std::slice::from_ref(&inbox), false, None, None, |_| {});
+        let Prepared { candidates: cands, skipped_duplicates: dupes, .. } = prepare_files(&db, &Geo::empty(), std::slice::from_ref(&inbox), false, None, None, |_| true);
         assert_eq!(dupes, MAX_SCAN_FILES);
         assert_eq!(cands.len(), 1);
         assert_eq!(cands[0].file_name, "zzz_new.jpg");
@@ -1177,5 +1247,122 @@ mod tests {
             dhash: Some(0x0123_4567_89ab_cdee),
         };
         assert!(is_same_photo_different_size(&base, &stripped));
+    }
+
+    fn write_xmp_title(path: &Path, title: &str) {
+        let patch = bv_xmp::meta::EditorPatch { title: Some(title.into()), ..Default::default() };
+        std::fs::write(path, bv_xmp::meta::apply_editor_patch(None, &patch).unwrap()).unwrap();
+    }
+
+    /// 成品图的边车是 `A.tif.xmp`；`A.xmp` 属于同名 RAW。
+    /// A finished picture's sidecar is `A.tif.xmp`; `A.xmp` belongs to the RAW.
+    #[test]
+    fn finished_pictures_do_not_read_the_raws_sidecar() {
+        let dir = TempDir::new("atlas-sidecar");
+        let db = AtlasDb::open_test(dir.path().join("rec"));
+        for name in ["A.tif", "B.png", "A.NEF", "B.NEF"] {
+            std::fs::write(dir.path().join(name), name).unwrap();
+        }
+        write_xmp_title(&dir.path().join("A.xmp"), "Laughing Kookaburra");
+        write_xmp_title(&dir.path().join("A.tif.xmp"), "Sacred Kingfisher");
+        write_xmp_title(&dir.path().join("B.xmp"), "Laughing Kookaburra");
+        let paths = [dir.path().join("A.tif"), dir.path().join("B.png")];
+        let cands = prepare_files(&db, &Geo::empty(), &paths, false, None, None, |_| true).candidates;
+        assert_eq!(cands.iter().map(|c| c.suggested_class_id).collect::<Vec<_>>(), [Some(103), None]);
+    }
+
+    #[test]
+    fn dropped_folders_are_read_to_any_depth() {
+        let dir = TempDir::new("atlas-depth");
+        let db = AtlasDb::open_test(dir.path().join("rec"));
+        let deep = dir.path().join("in/2026/05/Park/Bird/Final/HD");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("a.jpg"), b"a").unwrap();
+        let cands = prepare_files(&db, &Geo::empty(), &[dir.path().join("in")], false, None, None, |_| true).candidates;
+        assert_eq!(cands.len(), 1);
+    }
+
+    #[test]
+    fn only_a_missing_resident_engine_starts_another() {
+        let mut started = 0;
+        let mut once = || {
+            started += 1;
+            Err("no engine".to_string())
+        };
+        assert!(warm_or_once(Err("unreadable".into()), &mut once).is_none());
+        assert!(warm_or_once(Ok(None), &mut once).is_none());
+        assert_eq!(started, 1);
+    }
+
+    #[test]
+    fn photos_beyond_one_review_are_counted() {
+        let dir = TempDir::new("atlas-beyond");
+        let db = AtlasDb::open_test(dir.path().join("rec"));
+        let root = dir.path().join("in");
+        std::fs::create_dir_all(&root).unwrap();
+        for i in 0..MAX_SCAN_FILES + 7 {
+            std::fs::write(root.join(format!("{i:04}.jpg")), format!("{i}")).unwrap();
+        }
+        let res = prepare_files(&db, &Geo::empty(), &[root], false, None, None, |_| true);
+        assert_eq!((res.candidates.len(), res.not_analyzed), (MAX_SCAN_FILES, 7));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inbox_scan_does_not_follow_folder_links() {
+        let dir = TempDir::new("atlas-links");
+        let (db, inbox) = inbox_db(&dir);
+        std::fs::write(inbox.join("a.jpg"), b"a").unwrap();
+        std::fs::write(dir.path().join("outside.jpg"), b"outside").unwrap();
+        std::os::unix::fs::symlink(dir.path(), inbox.join("up")).unwrap();
+        assert_eq!(scan_inbox_summary(&db).pending_count, 1);
+    }
+
+    /// 同一秒、没有亚秒也没有画面指纹：可能是连拍的另一张，不能当成同一张。
+    /// Same second, no sub-second, no fingerprint: it may be the next burst frame.
+    #[test]
+    fn same_second_alone_does_not_make_two_photos_one() {
+        let a = PhotoIdentity {
+            shot_at: Some("2026-05-01T07:12:04"),
+            subsec_original: None,
+            camera: Some("SONY ILCE-1"),
+            focal_mm: Some(600.0),
+            iso: Some(800),
+            width: Some(6000),
+            height: Some(4000),
+            dhash: Some(1),
+        };
+        let small = PhotoIdentity { width: Some(2000), height: Some(1333), dhash: None, ..a.clone() };
+        assert!(!is_same_photo_different_size(&a, &small));
+        // 有的机身亚秒恒为 00，不算证据 / Some bodies always write 00, which proves nothing.
+        let (a0, s0) = (
+            PhotoIdentity { subsec_original: Some("00"), ..a.clone() },
+            PhotoIdentity { subsec_original: Some("00"), ..small.clone() },
+        );
+        assert!(!is_same_photo_different_size(&a0, &s0));
+        let (a1, s1) = (
+            PhotoIdentity { subsec_original: Some("38"), ..a },
+            PhotoIdentity { subsec_original: Some("38"), ..small },
+        );
+        assert!(is_same_photo_different_size(&a1, &s1));
+    }
+
+    /// 取消后不再分析后面的照片。
+    /// Nothing after a cancel is analysed.
+    #[test]
+    fn preparing_stops_when_cancelled() {
+        let dir = crate::testutil::TempDir::new("atlas-cancel");
+        let paths: Vec<PathBuf> = (0..3u8)
+            .map(|i| {
+                let p = dir.path().join(format!("{i}.jpg"));
+                std::fs::write(&p, [i; 16]).unwrap();
+                p
+            })
+            .collect();
+        let db = AtlasDb::open_test(dir.path().join("rec"));
+
+        let candidates = prepare_files(&db, &Geo::empty(), &paths, false, None, None, |p| p.done < 1).candidates;
+
+        assert_eq!(candidates.len(), 1);
     }
 }
