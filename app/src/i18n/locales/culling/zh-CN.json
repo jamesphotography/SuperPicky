@@ -461,6 +461,10 @@
     "focusWorst": "脱焦",
     "workerWarming": "模型预热中…",
     "workerReady": "引擎已就绪",
+    "workerUnavailable": "引擎不可用",
+    "workerFailed": "模型加载失败",
+    "warmupFailedBody": "选片模型没有加载成功，选片可能无法进行。请把下面的错误信息发给我们。",
+    "planErrorBody": "下面的文件夹扫描失败。请把错误信息发给我们。",
     "showLog": "点击查看这个文件夹的日志"
   },
   "doctor": {

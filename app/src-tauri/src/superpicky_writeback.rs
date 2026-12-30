@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -191,6 +191,27 @@ pub(crate) fn run_cli_with_status(
     args: &[OsString],
     timeout: Duration,
 ) -> Result<(Option<i32>, String, String), String> {
+    run_cli_to_exit(cfg, args, timeout).map(|(status, out, err)| (status.code(), out, err))
+}
+
+/// 读完一个管道。中文 Windows 的系统报错可能是 GBK：读不懂的字节换成 �，其余照留。
+/// `read_to_string` 遇到一个坏字节就会丢掉全部内容。
+/// Reads a pipe to its end. System errors on a Chinese Windows may be GBK: bytes that are not
+/// UTF-8 become � and the rest is kept, where `read_to_string` would drop everything.
+pub(crate) fn read_lossy(pipe: Option<impl io::Read>) -> String {
+    let mut bytes = Vec::new();
+    if let Some(mut p) = pipe {
+        // What arrived before a read error is still worth showing.
+        let _ = p.read_to_end(&mut bytes);
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn run_cli_to_exit(
+    cfg: &SuperPickyConfig,
+    args: &[OsString],
+    timeout: Duration,
+) -> Result<(ExitStatus, String, String), String> {
     let mut cmd = crate::superpicky_run::engine_command(cfg);
     cmd.args(args)
         .stdin(Stdio::null())
@@ -201,20 +222,8 @@ pub(crate) fn run_cli_with_status(
         .map_err(|e| format!("failed to start the culling engine ({}): {e}", cfg.program))?;
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let out_handle = std::thread::spawn(move || {
-        let mut s = String::new();
-        if let Some(mut o) = stdout {
-            let _ = io::Read::read_to_string(&mut o, &mut s);
-        }
-        s
-    });
-    let err_handle = std::thread::spawn(move || {
-        let mut s = String::new();
-        if let Some(mut e) = stderr {
-            let _ = io::Read::read_to_string(&mut e, &mut s);
-        }
-        s
-    });
+    let out_handle = std::thread::spawn(move || read_lossy(stdout));
+    let err_handle = std::thread::spawn(move || read_lossy(stderr));
     let start = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -234,19 +243,31 @@ pub(crate) fn run_cli_with_status(
         }
     };
     Ok((
-        status.code(),
+        status,
         out_handle.join().unwrap_or_default(),
         err_handle.join().unwrap_or_default(),
     ))
 }
 
 /// Runs one SuperPicky CLI command to completion (or `timeout`), returning stdout and stderr.
+///
+/// 引擎非正常退出，或什么都没输出时，在 stderr 末尾补一行子命令和退出码，报错才有据可查。
+/// When the engine exits abnormally or prints nothing at all, a last stderr line names the
+/// subcommand and the exit status, so the error the user sees says what happened.
 pub(crate) fn run_cli(
     cfg: &SuperPickyConfig,
     args: &[OsString],
     timeout: Duration,
 ) -> Result<(String, String), String> {
-    run_cli_with_status(cfg, args, timeout).map(|(_, out, err)| (out, err))
+    let (status, out, mut err) = run_cli_to_exit(cfg, args, timeout)?;
+    if !status.success() || (out.trim().is_empty() && err.trim().is_empty()) {
+        if !err.is_empty() && !err.ends_with('\n') {
+            err.push('\n');
+        }
+        let command = args.first().map(|a| a.to_string_lossy()).unwrap_or_default();
+        err.push_str(&format!("The culling engine stopped during `{command}` ({status})"));
+    }
+    Ok((out, err))
 }
 
 /// A species to write: any of the names may be empty, but not all of them
@@ -755,6 +776,41 @@ pub fn reidentify(
 mod tests {
     use super::*;
     use std::fs;
+
+    /// 一个只执行 `body` 的假引擎 / A fake engine that only runs `body`.
+    #[cfg(unix)]
+    fn fake_engine(dir: &Path, body: &str) -> SuperPickyConfig {
+        let script = crate::superpicky_run::tests::write_script(dir, "fake.sh", &format!("#!/bin/sh\n{body}\n"));
+        SuperPickyConfig { program: script.to_string_lossy().into_owned(), prefix_args: vec![], lang: None }
+    }
+
+    #[test]
+    fn output_that_is_not_utf8_is_kept() {
+        // "拒绝访问" in GBK between two readable parts.
+        let gbk: &[u8] = b"WinError 5: \xbe\xdc\xbe\xf8\xb7\xc3\xce\xca\r\nat startup";
+        let text = read_lossy(Some(gbk));
+        assert!(text.contains("WinError 5") && text.contains("at startup"), "{text}");
+        assert_eq!(read_lossy(None::<&[u8]>), "");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_engine_that_dies_reports_its_exit_status() {
+        let dir = tmp("exit-status");
+        let run = |body: &str| run_cli(&fake_engine(&dir, body), &["log".into()], Duration::from_secs(20)).unwrap();
+
+        let (_, err) = run("exit 7");
+        assert!(err.contains("`log`") && err.contains('7'), "{err}");
+        // The engine's own words stay, invalid bytes included, with the status after them.
+        let (_, err) = run("printf 'DLL \\276\\334 failed' >&2; exit 3");
+        assert!(err.starts_with("DLL ") && err.contains(" failed\n") && err.ends_with("3)"), "{err}");
+        // Success without a word is just as puzzling.
+        let (_, err) = run("exit 0");
+        assert!(err.contains("`log`"), "{err}");
+        // A normal answer gets nothing added.
+        assert_eq!(run("echo ok").1, "");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn only_photos_leaving_their_batch_are_forgotten() {

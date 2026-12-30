@@ -1412,6 +1412,8 @@ export const superpickyAnalyzeVideo = (
 export interface SuperPickyWorkerStatus {
   phase: "stopped" | "warming" | "ready" | "busy";
   warmed: string[];
+  /** Why the last warm-up failed: the process is alive, but its models did not load. */
+  error?: string | null;
 }
 
 export const superpickyWarmup = (

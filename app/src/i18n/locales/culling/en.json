@@ -477,6 +477,10 @@
     "focusWorst": "Blurred",
     "workerWarming": "Warming models…",
     "workerReady": "Engine ready",
+    "workerUnavailable": "Engine unavailable",
+    "workerFailed": "Models failed to load",
+    "warmupFailedBody": "The culling models did not load, so culling may not work. Please send us the error details below.",
+    "planErrorBody": "These folders could not be scanned. Please send us the error details.",
     "showLog": "Click to show this folder's log"
   },
   "doctor": {

@@ -461,6 +461,10 @@
     "focusWorst": "脫焦",
     "workerWarming": "模型預熱中…",
     "workerReady": "引擎已就緒",
+    "workerUnavailable": "引擎無法使用",
+    "workerFailed": "模型載入失敗",
+    "warmupFailedBody": "選片模型沒有載入成功，選片可能無法進行。請把下面的錯誤訊息發給我們。",
+    "planErrorBody": "下面的資料夾掃描失敗。請把錯誤訊息發給我們。",
     "showLog": "點選查看這個資料夾的日誌"
   },
   "doctor": {
