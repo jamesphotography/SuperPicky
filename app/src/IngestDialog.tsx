@@ -33,7 +33,7 @@ import {
 import { useAutoCull, type Culling } from "@culling";
 import { EraseCardDialog } from "./EraseCardDialog";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
-import { formatBytes, ingestOutcome, sameCardFiles, updateIngestPrefs, useIngestPrefs, useIngestProgress, type ParkedImport } from "./ingest";
+import { DATE_LAYOUTS, formatBytes, ingestOutcome, sameCardFiles, updateIngestPrefs, useIngestPrefs, useIngestProgress, type ParkedImport } from "./ingest";
 import { IngestPreviewGrid } from "./IngestPreviewGrid";
 import {
   activeDaysForSelection,
@@ -692,9 +692,11 @@ export function IngestDialog({
               disabled={running}
               onChange={(e) => updateIngestPrefs({ dateLayout: e.target.value as DateLayout })}
             >
-              <option value="yearDay">YYYY / YYYY-MM-DD</option>
-              <option value="day">YYYY-MM-DD</option>
-              <option value="flat">{t("ingest.layoutFlat")}</option>
+              {DATE_LAYOUTS.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.label || t("ingest.layoutFlat")}
+                </option>
+              ))}
             </select>
           </div>
 

@@ -677,7 +677,7 @@ export const photosTrash = (generation: number, items: [number, string[]][]) =>
 export const pathsDeletePermanently = (paths: string[]) =>
   invoke<OpReport>("paths_delete_permanently", { paths });
 
-export type DateLayout = "yearDay" | "day" | "flat";
+export type DateLayout = "yearDay" | "yearMonthDay" | "yearMonthDd" | "day" | "flat";
 
 export interface CardInfo {
   name: string;
