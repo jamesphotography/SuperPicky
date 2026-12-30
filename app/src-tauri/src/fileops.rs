@@ -183,6 +183,7 @@ fn read_back_xxh3(path: &Path) -> io::Result<u64> {
 /// 出错时不留下任何文件，也不覆盖已有文件。
 /// Copies one file through a hidden sibling: synced, read back past the OS cache, and renamed into
 /// place only if the content matches. Leaves nothing behind on error and never overwrites.
+#[cfg(feature = "culling")]
 pub(crate) fn copy_verified(src: &Path, dst: &Path) -> io::Result<()> {
     copy_verified_with(src, dst, &read_back_xxh3)
 }
@@ -2469,8 +2470,8 @@ mod tests {
         std::fs::write(&src, b"photo").unwrap();
         assert!(copy_verified_with(&src, &dst, &|_| Ok(0)).is_err());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-        copy_verified(&src, &dst).unwrap();
+        copy_verified_with(&src, &dst, &read_back_xxh3).unwrap();
         assert_eq!(std::fs::read(&dst).unwrap(), b"photo");
-        assert!(copy_verified(&src, &dst).is_err(), "an existing file is never overwritten");
+        assert!(copy_verified_with(&src, &dst, &read_back_xxh3).is_err(), "an existing file is never overwritten");
     }
 }
