@@ -13,6 +13,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use xxhash_rust::xxh3::Xxh3;
 
+use super::culled::CulledShots;
 use crate::engine_worker::EngineWorker;
 use crate::geo::Geo;
 use crate::species_ref::{SpeciesInfo, class_id_for_name, match_from_labels, species};
@@ -45,6 +46,8 @@ pub enum GuessSource {
     Xmp,
     /// 库里同一张照片已确认的鸟种 / Confirmed for the same photo already in the archive.
     Library,
+    /// 选片时识别过或手动改过的 / Identified or corrected while culling.
+    Culled,
     Ai,
     Filename,
     None,
@@ -780,6 +783,7 @@ fn known_species(
 /// Prepares dropped or inbox files for the 5-second review modal.
 /// Automatically skips files whose `content_hash` is already archived, and optionally
 /// runs warm BirdID on files that have no species in XMP.
+#[allow(clippy::too_many_arguments)]
 pub fn prepare_files(
     db: &AtlasDb,
     geo: &Geo,
@@ -787,6 +791,7 @@ pub fn prepare_files(
     run_ai: bool,
     sp_cfg: Option<&SuperPickyConfig>,
     worker: Option<&Arc<EngineWorker>>,
+    mut culled: Option<&mut CulledShots>,
     mut on_progress: impl FnMut(IngestProgress) -> bool,
 ) -> Prepared {
     // Expand directories if user dropped a folder.
@@ -923,12 +928,24 @@ pub fn prepare_files(
                     dhash: dhash_u64,
                 },
             );
-            let known = known_species(&conn, &labels, existing.as_ref().map(|m| (m.class_id, m.certain)), &[stem, parent]);
+            let known =
+                known_species(&conn, &labels, existing.as_ref().map(|m| (m.class_id, m.certain)), &[stem.clone(), parent]);
             (existing, known)
         };
 
         let mut ai_confidence = None;
         let mut alternatives = Vec::new();
+
+        // 选片时识别过的，不再识别一遍 / What culling identified is not identified again.
+        if suggested_class_id.is_none()
+            && let Some(shots) = culled.as_deref_mut()
+            && let Some(sp) =
+                shots.species_of(&stem, shot_at.as_deref(), camera.as_deref(), |n| class_id_for_name(&db.lock(), n))
+        {
+            suggested_class_id = Some(sp.class_id);
+            ai_confidence = sp.confidence;
+            guess_source = GuessSource::Culled;
+        }
 
         // Run warm AI BirdID when XMP/filename did not yield a species
         if suggested_class_id.is_none()
@@ -1089,7 +1106,7 @@ mod tests {
         let summary1 = scan_inbox_summary(&db);
         assert_eq!(summary1.pending_count, 1);
 
-        let Prepared { candidates: cands, skipped_duplicates: dupes, .. } = prepare_files(&db, &Geo::empty(), std::slice::from_ref(&jpg), false, None, None, |_| true);
+        let Prepared { candidates: cands, skipped_duplicates: dupes, .. } = prepare_files(&db, &Geo::empty(), std::slice::from_ref(&jpg), false, None, None, None, |_| true);
         assert_eq!(dupes, 0);
         assert_eq!(cands.len(), 1);
         assert_eq!(cands[0].suggested_class_id, Some(102));
@@ -1198,7 +1215,7 @@ mod tests {
                 .unwrap();
         }
         std::fs::write(inbox.join("zzz_new.jpg"), b"brand new").unwrap();
-        let Prepared { candidates: cands, skipped_duplicates: dupes, .. } = prepare_files(&db, &Geo::empty(), std::slice::from_ref(&inbox), false, None, None, |_| true);
+        let Prepared { candidates: cands, skipped_duplicates: dupes, .. } = prepare_files(&db, &Geo::empty(), std::slice::from_ref(&inbox), false, None, None, None, |_| true);
         assert_eq!(dupes, MAX_SCAN_FILES);
         assert_eq!(cands.len(), 1);
         assert_eq!(cands[0].file_name, "zzz_new.jpg");
@@ -1254,6 +1271,81 @@ mod tests {
         std::fs::write(path, bv_xmp::meta::apply_editor_patch(None, &patch).unwrap()).unwrap();
     }
 
+    /// 带机型和拍摄时间的 JPEG / A JPEG carrying a camera model and a capture time.
+    fn jpeg_taken(path: &Path, model: &str, taken: &str) {
+        let ascii = |t: &str| [t.as_bytes(), b"\0"].concat();
+        let (model, taken) = (ascii(model), ascii(taken));
+        let entry = |tag: u16, kind: u16, count: usize, value: usize| {
+            [&tag.to_le_bytes()[..], &kind.to_le_bytes(), &(count as u32).to_le_bytes(), &(value as u32).to_le_bytes()]
+                .concat()
+        };
+        // 头 8 字节，IFD0 有两项（到 38），Exif IFD 有一项（到 56）/ Header, IFD0 with two entries, Exif IFD with one.
+        let mut tiff = b"II*\0\x08\0\0\0\x02\0".to_vec();
+        tiff.extend(entry(0x0110, 2, model.len(), 56));
+        tiff.extend(entry(0x8769, 4, 1, 38));
+        tiff.extend([0; 4]);
+        tiff.extend([1, 0]);
+        tiff.extend(entry(0x9003, 2, taken.len(), 56 + model.len()));
+        tiff.extend([0; 4]);
+        tiff.extend(model);
+        tiff.extend(taken);
+        let px = [120u8; 32 * 32 * 3];
+        let img = turbojpeg::Image { pixels: &px[..], width: 32, pitch: 96, height: 32, format: turbojpeg::PixelFormat::RGB };
+        let plain = turbojpeg::Compressor::new().unwrap().compress_to_vec(img).unwrap();
+        let mut out = b"\xFF\xD8\xFF\xE1".to_vec();
+        out.extend(((tiff.len() + 8) as u16).to_be_bytes());
+        out.extend(b"Exif\0\0");
+        out.extend(tiff);
+        out.extend(&plain[2..]);
+        std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn species_found_while_culling_come_along() {
+        let dir = TempDir::new("atlas-ingest-culled");
+        let db = AtlasDb::open_test(dir.path().join("rec"));
+        let day = dir.path().join("2026-10-23");
+        std::fs::create_dir_all(day.join(".superpicky")).unwrap();
+        let report = Connection::open(day.join(".superpicky").join("report.db")).unwrap();
+        report
+            .execute_batch(
+                "CREATE TABLE photos (filename TEXT, date_time_original TEXT, camera_model TEXT,
+                 bird_species_en TEXT, birdid_confidence REAL);
+                 INSERT INTO photos VALUES
+                 ('_Z9W0001', '2026:10:23 05:58:46', 'NIKON Z 9', 'Laughing Kookaburra', 62.0),
+                 ('_Z9W0002', '2026:10:23 05:58:46', 'NIKON Z 9', 'Sacred Kingfisher', 99.0);",
+            )
+            .unwrap();
+        drop(report);
+        let done = dir.path().join("done");
+        std::fs::create_dir_all(&done).unwrap();
+        // 编号对得上；标题比选片记录优先；同一秒有两种鸟而名字没编号。
+        // Number matches; a title wins over the record; two species in that second and no number.
+        let paths = ["a_Z9W0001-Edit.jpg", "b_Z9W0001.jpg", "renamed.jpg"].map(|n| done.join(n));
+        for p in &paths {
+            jpeg_taken(p, "NIKON Z 9", "2026:10:23 05:58:46");
+        }
+        let patch = bv_xmp::meta::EditorPatch { title: Some("Sacred Kingfisher".into()), ..Default::default() };
+        let packet = bv_xmp::meta::apply_editor_patch(None, &patch).unwrap();
+        let titled = bv_xmp::embed_in_jpeg(&std::fs::read(&paths[1]).unwrap(), &packet).unwrap();
+        std::fs::write(&paths[1], titled).unwrap();
+        let kookaburra = class_id_for_name(&db.lock(), "Laughing Kookaburra");
+        assert!(kookaburra.is_some());
+
+        let mut culled = CulledShots::new(vec![day]);
+        let cands =
+            prepare_files(&db, &Geo::empty(), &paths, false, None, None, Some(&mut culled), |_| true).candidates;
+        let got: Vec<_> = cands.iter().map(|c| (c.suggested_class_id, c.guess_source, c.ai_confidence)).collect();
+        assert_eq!(
+            got,
+            [
+                (kookaburra, GuessSource::Culled, Some(0.62)),
+                (Some(103), GuessSource::Xmp, None),
+                (None, GuessSource::None, None),
+            ]
+        );
+    }
+
     /// 成品图的边车是 `A.tif.xmp`；`A.xmp` 属于同名 RAW。
     /// A finished picture's sidecar is `A.tif.xmp`; `A.xmp` belongs to the RAW.
     #[test]
@@ -1267,7 +1359,7 @@ mod tests {
         write_xmp_title(&dir.path().join("A.tif.xmp"), "Sacred Kingfisher");
         write_xmp_title(&dir.path().join("B.xmp"), "Laughing Kookaburra");
         let paths = [dir.path().join("A.tif"), dir.path().join("B.png")];
-        let cands = prepare_files(&db, &Geo::empty(), &paths, false, None, None, |_| true).candidates;
+        let cands = prepare_files(&db, &Geo::empty(), &paths, false, None, None, None, |_| true).candidates;
         assert_eq!(cands.iter().map(|c| c.suggested_class_id).collect::<Vec<_>>(), [Some(103), None]);
     }
 
@@ -1278,7 +1370,7 @@ mod tests {
         let deep = dir.path().join("in/2026/05/Park/Bird/Final/HD");
         std::fs::create_dir_all(&deep).unwrap();
         std::fs::write(deep.join("a.jpg"), b"a").unwrap();
-        let cands = prepare_files(&db, &Geo::empty(), &[dir.path().join("in")], false, None, None, |_| true).candidates;
+        let cands = prepare_files(&db, &Geo::empty(), &[dir.path().join("in")], false, None, None, None, |_| true).candidates;
         assert_eq!(cands.len(), 1);
     }
 
@@ -1303,7 +1395,7 @@ mod tests {
         for i in 0..MAX_SCAN_FILES + 7 {
             std::fs::write(root.join(format!("{i:04}.jpg")), format!("{i}")).unwrap();
         }
-        let res = prepare_files(&db, &Geo::empty(), &[root], false, None, None, |_| true);
+        let res = prepare_files(&db, &Geo::empty(), &[root], false, None, None, None, |_| true);
         assert_eq!((res.candidates.len(), res.not_analyzed), (MAX_SCAN_FILES, 7));
     }
 
@@ -1361,7 +1453,7 @@ mod tests {
             .collect();
         let db = AtlasDb::open_test(dir.path().join("rec"));
 
-        let candidates = prepare_files(&db, &Geo::empty(), &paths, false, None, None, |p| p.done < 1).candidates;
+        let candidates = prepare_files(&db, &Geo::empty(), &paths, false, None, None, None, |p| p.done < 1).candidates;
 
         assert_eq!(candidates.len(), 1);
     }

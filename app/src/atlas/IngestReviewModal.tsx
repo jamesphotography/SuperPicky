@@ -9,8 +9,10 @@ import {
   atlasErrorText,
   atlasIgnoreInboxFile,
   batchRegionRows,
+  culledConfidence,
   formatShortDate,
   keepsBothByDefault,
+  needsSpeciesCheck,
   regionDisplayName,
   sourcePreviewUrl,
   speciesName,
@@ -230,7 +232,7 @@ export function IngestReviewModal({
               {rows.map((row, idx) => {
                 if (row.excluded || row.skippedSmaller) return null;
                 const c = row.candidate;
-                const needsCheck = !row.species || (c.guessSource === "ai" && (c.aiConfidence ?? 1) < 0.8);
+                const needsCheck = needsSpeciesCheck(!!row.species, c.guessSource, c.aiConfidence);
                 const quality = classifyQuality(c.width, c.height);
                 const canReplace = upgradeTarget(c.duplicateRelation, row.species?.classId ?? null) !== null;
                 const isUpgradeRes = canReplace && !row.keepBoth;
@@ -357,6 +359,8 @@ export function IngestReviewModal({
                             ? t("atlas.ingest.srcXmp")
                             : c.guessSource === "library"
                               ? t("atlas.ingest.srcLibrary")
+                            : c.guessSource === "culled"
+                              ? `${t("atlas.ingest.srcCulled")}${culledConfidence(c.aiConfidence)}`
                             : c.guessSource === "ai"
                               ? `${t("atlas.ingest.srcAi")} ${Math.round((c.aiConfidence ?? 0) * 100)}%`
                               : c.guessSource === "filename"

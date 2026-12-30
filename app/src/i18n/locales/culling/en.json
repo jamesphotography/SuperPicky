@@ -1143,6 +1143,7 @@
       "badgeUpgrade": "Upgraded",
       "ignore": "Ignore file (do not prompt again)",
       "pickSpecies": "Pick species…",
+      "srcCulled": "Identified while culling",
       "srcLibrary": "Confirmed in your library",
       "srcXmp": "From XMP",
       "srcAi": "AI guess",

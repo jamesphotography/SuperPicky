@@ -43,6 +43,9 @@ export function addRecent(path: string, recursive: boolean, kind: FolderKind | n
   set([{ path, recursive, openedAt: Date.now(), kind }, ...current.filter((r) => r.path !== path)].slice(0, MAX_RECENT));
 }
 
+/** The recent folders, newest first, outside React. */
+export const recentPaths = (): string[] => current.map((r) => r.path);
+
 /** The "include subfolders" state a recent folder is listed with, if it is one. */
 export function recentRecursive(path: string): boolean | undefined {
   return current.find((r) => r.path === path)?.recursive;

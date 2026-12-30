@@ -1,5 +1,6 @@
 //! Tauri commands and managed state for Bird Portfolio & Atlas.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -8,6 +9,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::engine_worker::EngineWorker;
 use crate::geo::Geo;
+use crate::import_ledger::Ledger;
 use crate::run_mark::RunMarks;
 use crate::species_ref::{self, RegionInfo, SpeciesInfo};
 use crate::superpicky_run::{SuperPickyConfig, resolve_config};
@@ -15,6 +17,7 @@ use crate::superpicky_run::{SuperPickyConfig, resolve_config};
 use super::archive::{
     self, ArtworkFilter, ArtworkItem, ArtworkMetaUpdate, CommitItem, CommitResult, PortfolioFacets, ReassignResult,
 };
+use super::culled::CulledShots;
 use super::db::{AtlasConfig, AtlasDb, load_config, save_config, save_settings};
 use super::ingest::{self, InboxSummary, IngestProgress, Prepared};
 use super::record_import::{self, AddFieldRecordRequest, AddFieldRecordResult, SpeciesArchiveDetail};
@@ -100,13 +103,16 @@ pub async fn atlas_scan_inbox(state: State<'_, AtlasState>) -> Result<InboxSumma
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn atlas_prepare_files(
     paths: Vec<String>,
     run_ai: bool,
     sp_config: Option<SuperPickyConfig>,
+    recent_folders: Vec<String>,
     app: AppHandle,
     state: State<'_, AtlasState>,
     worker: State<'_, Arc<EngineWorker>>,
+    ledger: State<'_, Arc<Ledger>>,
 ) -> Result<Prepared, String> {
     let engine = state.engine()?;
     // 新的一轮开始，上一轮就作废 / A new run voids the one before it.
@@ -114,7 +120,13 @@ pub async fn atlas_prepare_files(
     let worker = Arc::clone(&worker);
     let resolved_cfg = resolve_config(sp_config);
     let path_bufs: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    let ledger = Arc::clone(&ledger);
     tauri::async_runtime::spawn_blocking(move || {
+        let mut near = ledger.known_folders();
+        near.extend(recent_folders.into_iter().map(PathBuf::from));
+        // 成片常放在原片文件夹里的 Export / Finished photos often sit in an Export folder by the originals.
+        near.extend(path_bufs.iter().filter_map(|p| Some(p.parent()?.to_path_buf())).collect::<HashSet<_>>());
+        let mut culled = CulledShots::new(near);
         Ok(ingest::prepare_files(
             &engine.db,
             &engine.geo,
@@ -122,6 +134,7 @@ pub async fn atlas_prepare_files(
             run_ai,
             Some(&resolved_cfg),
             Some(&worker),
+            Some(&mut culled),
             |p: IngestProgress| {
                 let live = !mark.cancelled();
                 if live {

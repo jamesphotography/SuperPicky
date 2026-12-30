@@ -192,6 +192,18 @@ impl Ledger {
         by_id.into_iter().rev().map(|(id, dirs)| Review { id, dirs }).collect()
     }
 
+    /// 导入或选过片的所有文件夹，收尾的也算 / Every folder imported or culled, closed batches included.
+    #[cfg(feature = "culling")]
+    pub fn known_folders(&self) -> Vec<PathBuf> {
+        let db = self.db.lock().unwrap();
+        let dirs: Option<Vec<String>> = logged(
+            "known folders",
+            db.prepare_cached("SELECT DISTINCT dir FROM review_dir ORDER BY dir")
+                .and_then(|mut q| q.query_map([], |r| r.get(0))?.collect()),
+        );
+        dirs.unwrap_or_default().into_iter().map(PathBuf::from).collect()
+    }
+
     /// 不再列出这一批。照片、文件夹和已看记录都不动。
     /// Takes the batch off the list. Photos, folders and what was seen stay as they are.
     pub fn close_review(&self, id: i64) {

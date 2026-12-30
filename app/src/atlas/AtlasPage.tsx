@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { getSuperPickyConfig } from "../superpickyRunner";
+import { recentPaths } from "../recent";
 import { Button, ErrorBanner, IconButton, SegmentedControl, ICON } from "../ui";
 import {
   atlasErrorText,
@@ -101,7 +102,7 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
     setProgress(null);
     setError(null);
     try {
-      const res = await atlasPrepareFiles(paths, true, getSuperPickyConfig());
+      const res = await atlasPrepareFiles(paths, true, recentPaths(), getSuperPickyConfig());
       if (run !== prepareRun.current) return;
       if (res.candidates.length === 0) {
         setNotice(

@@ -224,15 +224,71 @@ fn read_table(conn: &Connection, dir: &Path) -> Option<HashMap<String, SuperPick
     Some(map)
 }
 
-fn load_from_db(db_path: &Path) -> Option<HashMap<String, SuperPickyRecord>> {
-    // Same strategy as the statistics scan, never opening the original
-    // non-immutably: a live (fresh WAL) database falls back to the immutable
-    // view, which is fine for a display-only overlay.
+/// 一张选过片的照片：何时拍的、是什么鸟 / A culled photo: when it was taken and which bird it shows.
+#[derive(Clone, Debug)]
+pub struct CulledShot {
+    pub stem: String,
+    pub taken: String,
+    pub camera: Option<String>,
+    pub species_cn: Option<String>,
+    pub species_en: Option<String>,
+    /// 0–100
+    pub confidence: Option<f64>,
+}
+
+/// `culled`（装着 `.superpicky` 的文件夹）里每张照片的拍摄时间和鸟种；没有时间的不返回。
+/// 读不出来或太旧、没有这些列的库返回 `None`。
+///
+/// Time and species of the photos in `culled`, the folder holding `.superpicky`; those without a
+/// time are left out. `None` when the database cannot be read or is too old to have the columns.
+pub fn culled_shots(culled: &Path) -> Option<Vec<CulledShot>> {
+    let conn = open_for_display(&culled.join(".superpicky").join("report.db"))?.conn;
+    let _ = conn.busy_timeout(std::time::Duration::from_millis(1500));
+    let existing: HashSet<String> = conn
+        .prepare("PRAGMA table_info(photos)")
+        .ok()?
+        .query_map([], |r| r.get::<_, String>(1))
+        .ok()?
+        .flatten()
+        .collect();
+    let col = |c: &str| if existing.contains(c) { c.to_string() } else { format!("NULL AS {c}") };
+    let sql = format!(
+        "SELECT filename, date_time_original, {}, {}, {}, {} FROM photos WHERE date_time_original IS NOT NULL",
+        col("camera_model"),
+        col("bird_species_cn"),
+        col("bird_species_en"),
+        col("birdid_confidence"),
+    );
+    let mut stmt = conn.prepare(&sql).ok()?;
+    let text = |r: &Row<'_>, i: usize| non_empty(r.get::<_, Option<String>>(i).ok().flatten());
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(CulledShot {
+                stem: stem_key(&r.get::<_, String>(0)?),
+                taken: r.get(1)?,
+                camera: text(r, 2),
+                species_cn: text(r, 3),
+                species_en: text(r, 4),
+                confidence: r.get::<_, Option<f64>>(5).ok().flatten(),
+            })
+        })
+        .ok()?;
+    Some(rows.flatten().collect())
+}
+
+/// Same strategy as the statistics scan, never opening the original
+/// non-immutably: a live (fresh WAL) database falls back to the immutable
+/// view, which is fine for a display-only overlay.
+fn open_for_display(db_path: &Path) -> Option<crate::sqlite_snapshot::Snapshot> {
     use crate::sqlite_snapshot::{Snapshot, open_snapshot};
-    let snap = match open_snapshot(db_path, std::time::SystemTime::now()) {
-        Ok(s) => s,
-        Err(_) => Snapshot::immutable(db_path).ok()?,
-    };
+    match open_snapshot(db_path, std::time::SystemTime::now()) {
+        Ok(s) => Some(s),
+        Err(_) => Snapshot::immutable(db_path).ok(),
+    }
+}
+
+fn load_from_db(db_path: &Path) -> Option<HashMap<String, SuperPickyRecord>> {
+    let snap = open_for_display(db_path)?;
     read_table(&snap.conn, db_path.parent()?.parent()?)
 }
 

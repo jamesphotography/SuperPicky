@@ -3,6 +3,7 @@
 
 pub mod archive;
 pub mod commands;
+pub mod culled;
 pub mod db;
 pub mod ingest;
 pub mod record_import;

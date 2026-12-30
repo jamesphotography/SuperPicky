@@ -10,6 +10,8 @@ import {
   atlasThumbUrl,
   atlasDeleteArtwork,
   batchRegionRows,
+  culledConfidence,
+  needsSpeciesCheck,
   artworkUpdate,
   attributionEntries,
   familyDisplayName,
@@ -144,5 +146,22 @@ describe("artworkUpdate", () => {
       caption: null,
       tags: ["飞版", "晨光"],
     });
+  });
+});
+
+describe("species found while culling", () => {
+  it("asks for a second look when Bird ID was unsure", () => {
+    expect(needsSpeciesCheck(true, "culled", 0.6)).toBe(true);
+    expect(needsSpeciesCheck(true, "ai", 0.6)).toBe(true);
+    expect(needsSpeciesCheck(true, "culled", 0.95)).toBe(false);
+    expect(needsSpeciesCheck(true, "culled", null)).toBe(false);
+    expect(needsSpeciesCheck(true, "filename", null)).toBe(false);
+    expect(needsSpeciesCheck(false, "culled", 1)).toBe(true);
+  });
+
+  it("shows a confidence only when Bird ID gave one", () => {
+    expect(culledConfidence(0.899)).toBe(" 90%");
+    expect(culledConfidence(1)).toBe("");
+    expect(culledConfidence(null)).toBe("");
   });
 });

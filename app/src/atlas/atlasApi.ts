@@ -10,7 +10,7 @@ export type IngestMode = "copy" | "move";
 export type TreeScope = "artwork_only" | "all";
 export type LightState = "mastered" | "record_only" | "unlit";
 export type RegionSpeciesState = "mastered" | "record_only" | "missing" | "vagrant";
-export type GuessSource = "xmp" | "library" | "ai" | "filename" | "none";
+export type GuessSource = "xmp" | "library" | "culled" | "ai" | "filename" | "none";
 export type AchievementPreview = "new_species" | "upgrade_from_record" | "existing_artwork" | "unknown";
 export type DuplicateKind = "upgrade_existing" | "smaller_than_existing" | "smaller_in_batch";
 export type QualityFilter = "hd" | "print" | "web_only";
@@ -531,6 +531,17 @@ export function formatShortDate(iso: string | null | undefined): string {
   return iso.slice(0, 10);
 }
 
+/** 核对窗里要提醒看一眼的：没鸟种，或识别（包括选片时的识别）把握不到 80%。
+ *  Rows to look at again: no species, or a Bird ID, now or while culling, below 80%. */
+export function needsSpeciesCheck(hasSpecies: boolean, source: GuessSource, confidence: number | null): boolean {
+  return !hasSpecies || ((source === "ai" || source === "culled") && (confidence ?? 1) < 0.8);
+}
+
+/** 识别把握；手动改过的（100%）不写 / Bird ID confidence; not shown when set by hand (100%). */
+export function culledConfidence(confidence: number | null): string {
+  return confidence === null || confidence >= 1 ? "" : ` ${Math.round(confidence * 100)}%`;
+}
+
 export function attributionEntries(meta: readonly MetaEntry[]): MetaEntry[] {
   return meta.filter((m) => m.key.startsWith("attribution_") || m.key.startsWith("source_"));
 }
@@ -588,8 +599,8 @@ export function artworkUpdate(
 export const atlasGetConfig = () => invoke<AtlasConfig>("atlas_get_config");
 export const atlasSetConfig = (config: AtlasConfig) => invoke<AtlasConfig>("atlas_set_config", { config });
 export const atlasScanInbox = () => invoke<InboxSummary>("atlas_scan_inbox");
-export const atlasPrepareFiles = (paths: string[], runAi: boolean, spConfig?: SuperPickyConfig) =>
-  invoke<PrepareResult>("atlas_prepare_files", { paths, runAi, spConfig });
+export const atlasPrepareFiles = (paths: string[], runAi: boolean, recentFolders: string[], spConfig?: SuperPickyConfig) =>
+  invoke<PrepareResult>("atlas_prepare_files", { paths, runAi, spConfig, recentFolders });
 export const atlasCancelPrepare = () => invoke<void>("atlas_cancel_prepare");
 export const atlasIgnoreInboxFile = (sourcePath: string) => invoke<void>("atlas_ignore_inbox_file", { sourcePath });
 export const atlasCommitIngest = (items: CommitItem[]) => changingThumbs<CommitResult>("atlas_commit_ingest", { items });

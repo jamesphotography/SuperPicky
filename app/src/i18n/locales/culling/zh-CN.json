@@ -1124,6 +1124,7 @@
       "badgeUpgrade": "升级精修",
       "ignore": "忽略此文件（不再提醒）",
       "pickSpecies": "点击选择鸟种…",
+      "srcCulled": "选片时已识别",
       "srcLibrary": "库里已确认",
       "srcXmp": "来自 XMP",
       "srcAi": "AI 建议",
