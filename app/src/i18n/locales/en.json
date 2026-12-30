@@ -34,6 +34,7 @@
     "devHud": "Show performance data",
     "scrollTest": "Scroll test",
     "showHidden": "Show hidden folders",
+    "showExports": "Show exported photos in subfolders",
     "shortcutBar": "Show shortcuts at the bottom",
     "showToolbarLabels": "Show labels under toolbar icons",
     "showNavigator": "Show navigator minimap",

@@ -98,8 +98,8 @@ fn rejected_stars(paths: &[PathBuf]) -> Vec<Option<u8>> {
 }
 
 /// 这一批的照片（不含视频）及去留 / The batch's photos, videos left out, and what each one is.
-fn photos(ledger: &Ledger, dirs: &[PathBuf], show_hidden: bool) -> std::io::Result<Vec<Photo>> {
-    let batch = list_batch(ledger, dirs, show_hidden)?;
+fn photos(ledger: &Ledger, dirs: &[PathBuf], show_hidden: bool, show_exports: bool) -> std::io::Result<Vec<Photo>> {
+    let batch = list_batch(ledger, dirs, show_hidden, show_exports)?;
     let mut all: Vec<Photo> = batch
         .listing
         .entries
@@ -156,9 +156,9 @@ pub struct FinishCheck {
     pub unreadable: Vec<UnreadableFolder>,
 }
 
-pub fn check(ledger: &Ledger, dirs: &[PathBuf], show_hidden: bool) -> std::io::Result<FinishCheck> {
+pub fn check(ledger: &Ledger, dirs: &[PathBuf], show_hidden: bool, show_exports: bool) -> std::io::Result<FinishCheck> {
     let mut out = FinishCheck::default();
-    for photo in photos(ledger, dirs, show_hidden)? {
+    for photo in photos(ledger, dirs, show_hidden, show_exports)? {
         out.total += 1;
         out.unseen += usize::from(!photo.seen);
         match &photo.kind {
@@ -203,12 +203,13 @@ pub fn finish(
     ledger: &Ledger,
     dirs: &[PathBuf],
     show_hidden: bool,
+    show_exports: bool,
     chosen: &Chosen,
     trash: impl FnOnce(&[Bundle]) -> TrashReport,
 ) -> std::io::Result<FinishReport> {
     let rejected: HashSet<&str> = chosen.rejected.iter().map(String::as_str).collect();
     let no_bird: HashSet<&str> = chosen.no_bird.iter().map(String::as_str).collect();
-    let going: Vec<Photo> = photos(ledger, dirs, show_hidden)?
+    let going: Vec<Photo> = photos(ledger, dirs, show_hidden, show_exports)?
         .into_iter()
         .filter(|p| match p.kind {
             Kind::Rejected { .. } => rejected.contains(&*text(&p.path)),
@@ -279,7 +280,7 @@ mod tests {
         }
 
         fn check(&self) -> FinishCheck {
-            check(&self.ledger, std::slice::from_ref(&self.day), false).unwrap()
+            check(&self.ledger, std::slice::from_ref(&self.day), false, false).unwrap()
         }
 
         /// Everything both groups offer, moved to a folder that stands in for the trash.
@@ -290,7 +291,7 @@ mod tests {
             let move_away = |files: &[PathBuf]| {
                 files.iter().try_for_each(|f| fs::rename(f, bin.join(f.file_name().unwrap())).map_err(|e| e.to_string()))
             };
-            finish(&self.ledger, std::slice::from_ref(&self.day), false, &chosen, |b| {
+            finish(&self.ledger, std::slice::from_ref(&self.day), false, false, &chosen, |b| {
                 trash_bundles_with(b, &mut |_, _, _| {}, move_away)
             })
             .unwrap()
@@ -344,7 +345,7 @@ mod tests {
         let s = Setup::new("finish-failed");
         let a = s.photo("A.NEF", 0, -1);
         let chosen = Chosen { rejected: s.check().rejected.paths, no_bird: vec![] };
-        let report = finish(&s.ledger, std::slice::from_ref(&s.day), false, &chosen, |b| {
+        let report = finish(&s.ledger, std::slice::from_ref(&s.day), false, false, &chosen, |b| {
             trash_bundles_with(b, &mut |_, _, _| {}, |_| Err("no trash here".into()))
         })
         .unwrap();

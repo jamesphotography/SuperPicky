@@ -76,12 +76,14 @@ pub struct FolderWatch {
 impl FolderWatch {
     /// Watches `root` instead of the previous folder. Where watching is not possible (some
     /// network shares) nothing is reported and "Reload" still works.
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         &self,
         generation: u64,
         root: PathBuf,
         recursive: bool,
         show_hidden: bool,
+        show_exports: bool,
         old: Baseline,
         on_change: impl Fn(Change) + Send + 'static,
     ) {
@@ -104,7 +106,7 @@ impl FolderWatch {
         }
         let spawned = std::thread::Builder::new()
             .name("folder-watch".into())
-            .spawn(move || run(&rx, &root, recursive, show_hidden, &old, generation, on_change));
+            .spawn(move || run(&rx, &root, recursive, show_hidden, show_exports, &old, generation, on_change));
         if spawned.is_ok() {
             current.1 = Some(watcher);
         }
@@ -119,11 +121,13 @@ impl FolderWatch {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     rx: &Receiver<()>,
     root: &Path,
     recursive: bool,
     show_hidden: bool,
+    show_exports: bool,
     old: &Baseline,
     generation: u64,
     on_change: impl Fn(Change),
@@ -138,7 +142,7 @@ fn run(
             }
         }
         // An unmounted drive is not "every photo was deleted".
-        if let Ok(now) = scanner::list(root, recursive, show_hidden)
+        if let Ok(now) = scanner::list(root, recursive, show_hidden, show_exports)
             && let Some(change) = diff(old, &now.entries, generation)
         {
             on_change(change);
@@ -158,10 +162,10 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
         fs::write(dir.join("a.jpg"), b"x").unwrap();
-        let old = baseline(&scanner::list(&dir, false, false).unwrap().entries);
+        let old = baseline(&scanner::list(&dir, false, false, false).unwrap().entries);
         let (tx, rx) = channel();
         let watch = FolderWatch::default();
-        watch.start(7, dir.clone(), false, false, old, move |c| tx.send(c).unwrap());
+        watch.start(7, dir.clone(), false, false, false, old, move |c| tx.send(c).unwrap());
 
         // A rating: the JPEG is rewritten a little larger, a sidecar appears.
         fs::write(dir.join("a.jpg"), b"xy").unwrap();
@@ -172,7 +176,7 @@ mod tests {
         let c = rx.recv_timeout(Duration::from_secs(15)).expect("change");
         assert_eq!(c, Change { generation: 7, added: 1, removed: 0, completed: 0 });
         // An older folder cannot take over again.
-        watch.start(3, dir.clone(), false, false, Baseline::new(), |_| {});
+        watch.start(3, dir.clone(), false, false, false, Baseline::new(), |_| {});
         assert_eq!(watch.current.lock().unwrap().0, 7);
         drop(watch);
         let _ = fs::remove_dir_all(&dir);
@@ -183,7 +187,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("bv-watch-diff-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("a.nef"), b"whole file").unwrap();
-        let now = scanner::list(&dir, false, false).unwrap().entries;
+        let now = scanner::list(&dir, false, false, false).unwrap().entries;
         let old = Baseline::from([("a.nef".into(), 3), ("gone.nef".into(), 1)]);
         assert_eq!(diff(&old, &now, 1), Some(Change { generation: 1, added: 0, removed: 1, completed: 1 }));
         assert_eq!(diff(&baseline(&now), &now, 1), None);

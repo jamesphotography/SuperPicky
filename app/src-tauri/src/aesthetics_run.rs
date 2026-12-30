@@ -596,7 +596,7 @@ fn scan_images_by_dir(
     root: &Path,
     recursive: bool,
 ) -> Result<BTreeMap<PathBuf, Vec<ImageItem>>, String> {
-    let listing = scanner::list(root, recursive, false).map_err(|e| e.to_string())?;
+    let listing = scanner::list(root, recursive, false, false).map_err(|e| e.to_string())?;
     let mut by_dir: BTreeMap<PathBuf, Vec<ImageItem>> = BTreeMap::new();
     for (entry, path) in listing.entries.into_iter().zip(listing.paths) {
         if entry.is_video {

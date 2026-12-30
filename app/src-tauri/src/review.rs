@@ -272,13 +272,13 @@ pub struct BatchListing {
 ///
 /// Lists the folders with their subfolders. Each `rel` is a full path with `/`, as in collections.
 /// Folders that cannot be listed are left out; it is an error only when none can.
-pub fn list_batch(ledger: &Ledger, dirs: &[PathBuf], show_hidden: bool) -> std::io::Result<BatchListing> {
+pub fn list_batch(ledger: &Ledger, dirs: &[PathBuf], show_hidden: bool, show_exports: bool) -> std::io::Result<BatchListing> {
     let mut all = Listing { entries: Vec::new(), paths: Vec::new(), xmp: Vec::new() };
     let mut listed: HashSet<PathBuf> = HashSet::new();
     let mut problem = None;
     let mut any = false;
     for dir in dirs {
-        let part = match scanner::list(dir, true, show_hidden) {
+        let part = match scanner::list(dir, true, show_hidden, show_exports) {
             Ok(part) => part,
             Err(e) => {
                 problem = Some(std::io::Error::new(e.kind(), format!("{}: {e}", dir.display())));
@@ -336,10 +336,10 @@ pub struct BatchInfo {
     pub culled: bool,
 }
 
-pub fn batch_info(ledger: &Ledger, review: &Review, show_hidden: bool) -> BatchInfo {
+pub fn batch_info(ledger: &Ledger, review: &Review, show_hidden: bool, show_exports: bool) -> BatchInfo {
     let states: Vec<DirState> = review.dirs.iter().map(|d| dir_state(d)).collect();
     let (mut total, mut seen) = (0, 0);
-    if let Ok(b) = list_batch(ledger, &review.dirs, show_hidden) {
+    if let Ok(b) = list_batch(ledger, &review.dirs, show_hidden, show_exports) {
         for (e, s) in b.listing.entries.iter().zip(&b.seen) {
             total += usize::from(!e.is_video);
             seen += usize::from(!e.is_video && *s);
@@ -391,7 +391,7 @@ mod tests {
         }
         /// (文件名, 看过没有) / (file name, seen).
         fn list(&self, dirs: &[PathBuf]) -> Vec<(String, bool)> {
-            let b = list_batch(&self.ledger, dirs, false).unwrap();
+            let b = list_batch(&self.ledger, dirs, false, false).unwrap();
             b.listing.entries.iter().zip(b.seen).map(|(e, s)| (file_name(&e.rel).to_string(), s)).collect()
         }
     }
@@ -525,12 +525,12 @@ mod tests {
         let gone = s.dir.path().join("photos").join("gone");
         // The outer folder holds both days: nothing is listed twice.
         let outer = s.dir.path().join("photos");
-        let l = list_batch(&s.ledger, &[b, outer, gone.clone(), a], false).unwrap().listing;
+        let l = list_batch(&s.ledger, &[b, outer, gone.clone(), a], false, false).unwrap().listing;
         assert_eq!(l.entries.len(), 2);
         assert_eq!(l.entries[0].rel, slashes(&text(&first)));
         assert_eq!(Path::new(&l.entries[0].rel), first);
         assert_eq!(l.paths[0], first);
-        assert!(list_batch(&s.ledger, &[gone], false).is_err());
+        assert!(list_batch(&s.ledger, &[gone], false, false).is_err());
     }
 
     #[test]
@@ -543,13 +543,13 @@ mod tests {
         let gone = s.dir.path().join("photos").join("gone");
         s.ledger.add_to_review(&[day.clone(), gone]);
         s.ledger.see(&[a]);
-        let info = batch_info(&s.ledger, &s.ledger.reviews()[0], false);
+        let info = batch_info(&s.ledger, &s.ledger.reviews()[0], false, false);
         assert_eq!((info.total, info.seen), (2, 1));
         assert_eq!(info.states, [DirState::Ok, DirState::Missing]);
         assert!(!info.culled);
         std::fs::create_dir_all(day.join(".superpicky")).unwrap();
         std::fs::write(day.join(".superpicky").join("report.db"), b"").unwrap();
-        assert!(batch_info(&s.ledger, &s.ledger.reviews()[0], false).culled);
+        assert!(batch_info(&s.ledger, &s.ledger.reviews()[0], false, false).culled);
     }
 
     #[cfg(target_os = "macos")]

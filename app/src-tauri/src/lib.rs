@@ -121,6 +121,7 @@ async fn open_folder(
     path: String,
     recursive: bool,
     show_hidden: bool,
+    show_exports: bool,
     disk_cache: bool,
     app: AppHandle,
     thumbs: State<'_, Arc<Thumbs>>,
@@ -133,7 +134,7 @@ async fn open_folder(
     let root = PathBuf::from(&path);
     let kind = folders::standard_kind(&root);
     let watched = root.clone();
-    let listing = tauri::async_runtime::spawn_blocking(move || scanner::list(&root, recursive, show_hidden))
+    let listing = tauri::async_runtime::spawn_blocking(move || scanner::list(&root, recursive, show_hidden, show_exports))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("{path}: {e}"))?;
@@ -144,7 +145,7 @@ async fn open_folder(
     let (watch, baseline) = (Arc::clone(&watch), watch::baseline(&listing.entries));
     // Not awaited: setting up must not delay the first thumbnails.
     tauri::async_runtime::spawn_blocking(move || {
-        watch.start(generation, watched, recursive, show_hidden, baseline, move |change| {
+        watch.start(generation, watched, recursive, show_hidden, show_exports, baseline, move |change| {
             let _ = app.emit_to("main", "folder-changed", change);
         });
     });
@@ -237,6 +238,7 @@ async fn open_collection(
 async fn review_open(
     id: i64,
     show_hidden: bool,
+    show_exports: bool,
     disk_cache: bool,
     ledger: State<'_, Arc<import_ledger::Ledger>>,
     thumbs: State<'_, Arc<Thumbs>>,
@@ -249,7 +251,7 @@ async fn review_open(
     let ledger = Arc::clone(&ledger);
     let (batch, dirs) = tauri::async_runtime::spawn_blocking(move || {
         let review = ledger.reviews().into_iter().find(|r| r.id == id).ok_or("reviewGone")?;
-        let batch = review::list_batch(&ledger, &review.dirs, show_hidden).map_err(|e| e.to_string())?;
+        let batch = review::list_batch(&ledger, &review.dirs, show_hidden, show_exports).map_err(|e| e.to_string())?;
         Ok::<_, String>((batch, review.dirs))
     })
     .await
@@ -278,11 +280,12 @@ async fn review_open(
 #[tauri::command]
 async fn review_batches(
     show_hidden: bool,
+    show_exports: bool,
     ledger: State<'_, Arc<import_ledger::Ledger>>,
 ) -> Result<Vec<review::BatchInfo>, String> {
     let ledger = Arc::clone(&ledger);
     tauri::async_runtime::spawn_blocking(move || {
-        ledger.reviews().iter().map(|r| review::batch_info(&ledger, r, show_hidden)).collect()
+        ledger.reviews().iter().map(|r| review::batch_info(&ledger, r, show_hidden, show_exports)).collect()
     })
     .await
     .map_err(|e| e.to_string())
@@ -329,11 +332,12 @@ fn review_folders(ledger: &import_ledger::Ledger, id: i64) -> Result<Vec<PathBuf
 async fn review_finish_check(
     id: i64,
     show_hidden: bool,
+    show_exports: bool,
     ledger: State<'_, Arc<import_ledger::Ledger>>,
 ) -> Result<review_finish::FinishCheck, String> {
     let ledger = Arc::clone(&ledger);
     tauri::async_runtime::spawn_blocking(move || {
-        review_finish::check(&ledger, &review_folders(&ledger, id)?, show_hidden).map_err(|e| e.to_string())
+        review_finish::check(&ledger, &review_folders(&ledger, id)?, show_hidden, show_exports).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -344,6 +348,7 @@ async fn review_finish_check(
 async fn review_finish(
     id: i64,
     show_hidden: bool,
+    show_exports: bool,
     rejected: Vec<String>,
     no_bird: Vec<String>,
     ledger: State<'_, Arc<import_ledger::Ledger>>,
@@ -352,7 +357,7 @@ async fn review_finish(
     let ledger = Arc::clone(&ledger);
     tauri::async_runtime::spawn_blocking(move || {
         let chosen = review_finish::Chosen { rejected, no_bird };
-        review_finish::finish(&ledger, &review_folders(&ledger, id)?, show_hidden, &chosen, |bundles| {
+        review_finish::finish(&ledger, &review_folders(&ledger, id)?, show_hidden, show_exports, &chosen, |bundles| {
             fileops::trash_bundles(bundles, &mut emit_file_op_progress(app))
         })
         .map_err(|e| e.to_string())

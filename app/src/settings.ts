@@ -31,6 +31,8 @@ export interface Settings {
   devHud: boolean;
   /** Show dot folders and folders the OS marks hidden (tree and subfolder scans). */
   showHidden: boolean;
+  /** Include `Export` / `darktable_exported` when scanning subfolders. */
+  showExports: boolean;
   /** Bottom bar with the current view's shortcuts. */
   shortcutBar: boolean;
   /** Show text labels underneath toolbar action icons in the grid header. */
@@ -116,6 +118,7 @@ const DEFAULTS: Settings = {
   uiSize: "standard",
   devHud: false,
   showHidden: false,
+  showExports: false,
   shortcutBar: true,
   showToolbarLabels: false,
   panelLeft: true,

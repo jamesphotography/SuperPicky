@@ -3991,6 +3991,15 @@ export default function App() {
                 label={t("settings.showHidden")}
               />
               <Switch
+                checked={settings.showExports}
+                onChange={(showExports) => {
+                  updateSettings({ showExports });
+                  // A subfolder scan may now include or drop export folders.
+                  if (folder && recursive) void load(folder.root, recursive);
+                }}
+                label={t("settings.showExports")}
+              />
+              <Switch
                 checked={settings.driveSpeed}
                 onChange={(driveSpeed) => updateSettings({ driveSpeed })}
                 label={t("settings.driveSpeed")}

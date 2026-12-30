@@ -36,7 +36,7 @@ interface CardProps {
 export function ReviewCard({ onOpen, onFinish, cull }: CardProps) {
   const { t } = useTranslation();
   const batches = useReviews();
-  const { showHidden } = useSettings();
+  const { showHidden, showExports } = useSettings();
   const running = cull?.running ?? false;
   useEffect(() => {
     const refresh = () => void refreshReviews(showHidden);
@@ -48,7 +48,7 @@ export function ReviewCard({ onOpen, onFinish, cull }: CardProps) {
       window.removeEventListener("focus", refresh);
       stop();
     };
-  }, [showHidden, running]);
+  }, [showHidden, showExports, running]);
 
   if (batches.length === 0) return null;
   return (
