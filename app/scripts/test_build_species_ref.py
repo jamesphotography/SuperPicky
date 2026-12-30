@@ -17,9 +17,11 @@ import pytest
 # ---------------------------------------------------------------------------
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-_DEFAULT_SRC = (
-    _REPO_ROOT.parent / "SuperBirdCount" / "SuperBirdCount" / "SuperBirdCount" / "Resources"
-)
+_CANDIDATE_SRCS = [
+    _REPO_ROOT.parent / "SuperBirdCount" / "SuperBirdCount" / "SuperBirdCount" / "Resources",
+    _REPO_ROOT.parent.parent / "SuperBirdCount" / "SuperBirdCount" / "SuperBirdCount" / "Resources",
+]
+_DEFAULT_SRC = next((p for p in _CANDIDATE_SRCS if p.is_dir()), _CANDIDATE_SRCS[0])
 
 
 @pytest.fixture(scope="session")
@@ -130,13 +132,42 @@ class TestReportDbCoverage:
 class TestTaxon:
     def test_crescent_honeyeater_family(self, db: sqlite3.Connection) -> None:
         row = db.execute(
-            "SELECT t.family_sci, t.family_zh FROM taxon t "
+            "SELECT t.order_sci, t.order_zh, t.family_sci, t.family_zh FROM taxon t "
             "JOIN species s ON s.class_id = t.class_id "
             "WHERE lower(s.en) = 'crescent honeyeater'"
         ).fetchone()
         assert row is not None, "Crescent Honeyeater taxon not found"
-        assert row[0] == "Meliphagidae"
-        assert row[1] is not None and row[1] != ""
+        assert row[0] == "PASSERIFORMES"
+        assert row[1] == "雀形目"
+        assert row[2] == "Meliphagidae"
+        assert row[3] is not None and row[3] != ""
+
+    def test_all_orders_have_chinese_name(self, db: sqlite3.Connection) -> None:
+        missing = db.execute(
+            "SELECT DISTINCT order_sci FROM taxon "
+            "WHERE order_sci IS NOT NULL AND (order_zh IS NULL OR order_zh = '')"
+        ).fetchall()
+        assert missing == [], f"Orders missing Chinese name: {missing}"
+
+
+class TestRegionChecklists:
+    def test_au_vic_has_species_and_total(self, db: sqlite3.Connection) -> None:
+        total = db.execute(
+            "SELECT records FROM region_total WHERE region = 'AU-VIC'"
+        ).fetchone()
+        assert total is not None and total[0] > 100_000
+        count = db.execute(
+            "SELECT COUNT(*) FROM region_species WHERE region = 'AU-VIC'"
+        ).fetchone()[0]
+        assert count > 300
+
+    def test_region_species_ids_are_valid_class_ids(self, db: sqlite3.Connection) -> None:
+        orphans = db.execute(
+            "SELECT COUNT(*) FROM region_species rs "
+            "LEFT JOIN species s ON s.class_id = rs.class_id "
+            "WHERE s.class_id IS NULL"
+        ).fetchone()[0]
+        assert orphans == 0
 
 
 class TestRegion:
