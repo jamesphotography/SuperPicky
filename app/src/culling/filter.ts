@@ -36,16 +36,60 @@ export function isSpFiltering(s: SpFilter) {
   return s.species !== null || s.pickedOnly || s.flying !== "all" || s.focus !== "all" || s.bird !== "all";
 }
 
+export const SP_SORT_KEY = "bv.spSort";
+
+const SP_SORTS: readonly SpSort[] = ["name", "rating", "sharpness", "aesthetic", "rarity", "beauty"];
+
+type SortStorage = Pick<Storage, "getItem" | "setItem">;
+
+function sortStorage(): SortStorage | null {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 读取用户上次在排序菜单里选的方式，没选过返回 null。
+ * "name" 表示选的是文件名或时间，具体哪个由 sortOrder 记录。
+ *
+ * The order the user last picked in the sort menu, or null if never picked.
+ * "name" means filename or capture time; sortOrder remembers which.
+ */
+export function loadSpSort(storage: SortStorage | null = sortStorage()): SpSort | null {
+  try {
+    const raw = storage?.getItem(SP_SORT_KEY);
+    return SP_SORTS.find((s) => s === raw) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** 记下用户选的排序方式 / Remember the order the user picked. */
+export function saveSpSort(sort: SpSort, storage: SortStorage | null = sortStorage()): void {
+  try {
+    storage?.setItem(SP_SORT_KEY, sort);
+  } catch {
+    // 存储不可用时只是记不住 / Without storage the pick is simply not remembered.
+  }
+}
+
 /**
  * 根据 SuperPicky 选片结果计算默认的排序与星级筛选：
- * - 存在锐度分（adjSharpness 或 headSharp）时，默认按锐度降序排列；
+ * - 用户选过排序时沿用 remembered；
+ * - 否则存在锐度分（adjSharpness 或 headSharp）时，默认按锐度降序排列；
  * - 存在 2 星及以上照片时，默认筛选 2★+（否则保持不过滤，避免落入空列表）。
  *
  * Compute the default sort and star filter for a folder with SuperPicky culling results:
- * - Default to sharpness sort when any record has sharpness data (adjSharpness or headSharp);
+ * - Keep the order the user last picked (`remembered`);
+ * - Otherwise default to sharpness sort when any record has sharpness data (adjSharpness or headSharp);
  * - Default to 2★+ filter when any record has rating >= 2 (otherwise unfiltered to avoid an empty grid).
  */
-export function defaultSpViewState(sp: SuperPickyFolder | null): {
+export function defaultSpViewState(
+  sp: SuperPickyFolder | null,
+  remembered: SpSort | null = loadSpSort(),
+): {
   spFilter: SpFilter;
   minRating: number;
 } {
@@ -57,7 +101,7 @@ export function defaultSpViewState(sp: SuperPickyFolder | null): {
   );
   const hasTwoStarPlus = sp.records.some((r) => r != null && (r.rating ?? 0) >= 2);
   return {
-    spFilter: hasSharpness ? { ...NO_SP_FILTER, sort: "sharpness" } : NO_SP_FILTER,
+    spFilter: { ...NO_SP_FILTER, sort: remembered ?? (hasSharpness ? "sharpness" : "name") },
     minRating: hasTwoStarPlus ? 2 : 0,
   };
 }

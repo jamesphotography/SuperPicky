@@ -5,6 +5,10 @@ import {
   compareCulling,
   cullingActive,
   cullingReady,
+  defaultSpViewState,
+  loadSpSort,
+  saveSpSort,
+  SP_SORT_KEY,
   hasSpeciesInFolder,
   isOtherBird,
   matchesCulling,
@@ -205,5 +209,34 @@ describe("other birds species filter", () => {
     expect(buildSpeciesList(mixedView({}, { sp: unidentifiedOnlySp }), () => false, [0, 1, 2])).toEqual([
       [OTHER_BIRDS_SPECIES, 2],
     ]);
+  });
+});
+
+describe("记住上次选的排序 / remembered sort order", () => {
+  const memory = () => {
+    const data = new Map<string, string>();
+    return {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, v),
+    };
+  };
+  const sp = { records: [{ headSharp: 500, rating: 3 }] } as unknown as Parameters<typeof defaultSpViewState>[0];
+
+  it("没选过时默认锐度 / defaults to sharpness before any pick", () => {
+    expect(defaultSpViewState(sp, loadSpSort(memory())).spFilter.sort).toBe("sharpness");
+  });
+
+  it("选过之后沿用，含文件名和时间 / a pick wins over the default, including name/time", () => {
+    const storage = memory();
+    saveSpSort("name", storage);
+    expect(defaultSpViewState(sp, loadSpSort(storage))).toEqual({ spFilter: NO_SP_FILTER, minRating: 2 });
+    saveSpSort("rating", storage);
+    expect(defaultSpViewState(sp, loadSpSort(storage)).spFilter.sort).toBe("rating");
+  });
+
+  it("忽略认不出的存值 / ignores unknown stored values", () => {
+    const storage = memory();
+    storage.setItem(SP_SORT_KEY, "bogus");
+    expect(loadSpSort(storage)).toBeNull();
   });
 });
