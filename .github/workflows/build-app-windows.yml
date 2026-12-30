@@ -36,6 +36,9 @@ jobs:
     env:
       # 引擎输出与日志一律 UTF-8 / UTF-8 for all Python I/O on the runner.
       PYTHONUTF8: '1'
+      # app-v* 测试标签只打完整包；正式发布（v5.*）和手动运行还打轻量更新包。
+      # app-v* test tags build the full package only; releases (v5.*) and manual runs add the update package.
+      WITH_UPDATE: ${{ !startsWith(github.ref, 'refs/tags/app-v') }}
 
     steps:
       - name: Checkout repository
@@ -90,6 +93,7 @@ jobs:
           if (-not $dml) { throw 'DirectML.dll missing from the engine build' }
           if (-not (Get-ChildItem "$env:RUNNER_TEMP\engine\dist\SuperPickyEngine" -Recurse -Filter ffmpeg.exe)) { throw 'ffmpeg.exe missing from full engine' }
           "DirectML: $($dml.FullName)"
+          if ($env:WITH_UPDATE -ne 'true') { exit 0 }
           # 轻量更新包用的引擎：同一份代码，不带模型 / Same engine without models, for the update package.
           $env:SUPERPICKY_BUNDLE_MODELS = '0'
           pyinstaller SuperPicky_engine.spec --noconfirm `
@@ -194,6 +198,7 @@ jobs:
       # 外壳不重新编译，只换成无模型引擎再打一次安装器。
       # The shell is not rebuilt: swap in the model-free engine and bundle again.
       - name: Build update installer
+        if: env.WITH_UPDATE == 'true'
         working-directory: app
         env:
           TURBOJPEG_SOURCE: vendor
@@ -217,6 +222,7 @@ jobs:
       # Install over the full package as an upgrade does, then remove any models left in the
       # install folder: culling still works only if the models in the user folder are used.
       - name: Upgrade install and smoke test
+        if: env.WITH_UPDATE == 'true'
         timeout-minutes: 30
         run: |
           $setup = Get-ChildItem "$env:RUNNER_TEMP\dist-update\*.exe" | Select-Object -First 1
@@ -231,6 +237,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'upgraded engine check failed' }
 
       - name: Upload update installer
+        if: env.WITH_UPDATE == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: superpicky-app-update-windows-${{ github.sha }}

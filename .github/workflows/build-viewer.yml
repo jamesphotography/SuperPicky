@@ -1,16 +1,13 @@
 name: Build SuperPicky Photo
 
 # SuperPicky 摄影版（SuperPicky Photo）：与完整版同一套代码，不含选鸟、引擎和模型。
-# 触发方式同完整版：推 app-v* 测试 tag（以 -mac 结尾的只打 Mac）、手动，或由 release-app.yml 调用。
+# 只在正式发布时由 release-app.yml 调用，也可手动运行；app-v* 测试 tag 不打摄影版。
 # 只传 Artifact，不建 Release。与完整版的打包互不等待，这里失败不影响完整版。
 #
-# The viewer edition: same code as the full edition, without culling, engine or models. Same
-# triggers as the full edition's builds (app-v* test tags, manual, or called by release-app.yml).
+# The viewer edition: same code as the full edition, without culling, engine or models.
+# Called by release-app.yml for releases, or run by hand; app-v* test tags do not build it.
 # Artifacts only. Runs apart from the full edition's builds; a failure here does not stop them.
 on:
-  push:
-    tags:
-      - 'app-v*'
   workflow_dispatch:
     inputs:
       notarize:
@@ -142,8 +139,6 @@ jobs:
           if [ -n "${KEYCHAIN_PATH:-}" ]; then security delete-keychain "$KEYCHAIN_PATH" || true; fi
 
   viewer-windows:
-    # 以 -mac 结尾的测试 tag 只打 Mac 包 / Test tags ending in -mac build the Mac package only.
-    if: ${{ !endsWith(github.ref_name, '-mac') }}
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:

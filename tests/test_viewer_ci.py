@@ -33,12 +33,13 @@ def _text(job: dict) -> str:
     return "\n".join(s.get("run", "") for s in job["steps"])
 
 
-def test_the_viewer_is_built_for_test_tags_and_releases() -> None:
+def test_the_viewer_is_built_for_releases_only() -> None:
+    """测试标签不打摄影版，正式发布才打 / Test tags leave the viewer out; releases build it."""
     flow = _flow("build-viewer.yml")
-    assert flow["on"]["push"]["tags"] == ["app-v*"]
+    assert "push" not in flow["on"]
     assert "workflow_call" in flow["on"]
     mac, win = flow["jobs"]["viewer-mac"], flow["jobs"]["viewer-windows"]
-    assert "-mac" in win["if"] and "if" not in mac
+    assert "if" not in win and "if" not in mac
     for job in (mac, win):
         text = _text(job)
         assert "--no-default-features" in text and "tauri.viewer.conf.json" in text
@@ -46,6 +47,23 @@ def test_the_viewer_is_built_for_test_tags_and_releases() -> None:
         assert "download_models" not in text and "pyinstaller" not in text and "requirements" not in text
         assert job["timeout-minutes"] <= 60
     assert "--edition viewer" in _text(mac)
+
+
+@pytest.mark.parametrize("name", ["build-app-mac.yml", "build-app-windows.yml"])
+def test_test_tags_build_only_the_full_package(name: str) -> None:
+    """
+    `app-v*` 测试标签不打轻量更新包；其余情况（正式发布）照打，条件写法必须全部一致。
+    `app-v*` test tags skip the update package; anything else (a release) still builds it.
+    """
+    (job,) = _flow(name)["jobs"].values()
+    assert job["env"]["WITH_UPDATE"] == "${{ !startsWith(github.ref, 'refs/tags/app-v') }}"
+    gated = {s["name"] for s in job["steps"] if s.get("if") == "env.WITH_UPDATE == 'true'"}
+    update_only = {s["name"] for s in job["steps"]
+                   if "dist-update" in s.get("run", "") + str(s.get("with", {}).get("path", ""))}
+    assert update_only and update_only <= gated
+    assert "Upload installer" not in gated
+    engine = next(s["run"] for s in job["steps"] if s["name"] == "Build engine (PyInstaller)")
+    assert engine.index("WITH_UPDATE") < engine.index("SUPERPICKY_BUNDLE_MODELS")
 
 
 def test_a_broken_viewer_does_not_stop_the_full_release() -> None:

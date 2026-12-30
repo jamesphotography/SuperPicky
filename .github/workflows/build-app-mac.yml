@@ -44,6 +44,10 @@ jobs:
     # macos-15 failed to get a runner 6 times on 2026-12-25; macos-26 is also a standard arm64 runner.
     runs-on: macos-26
     timeout-minutes: 150
+    env:
+      # app-v* 测试标签只打完整包；正式发布（v5.*）和手动运行还打轻量更新包。
+      # app-v* test tags build the full package only; releases (v5.*) and manual runs add the update package.
+      WITH_UPDATE: ${{ !startsWith(github.ref, 'refs/tags/app-v') }}
 
     steps:
       - name: Checkout repository
@@ -75,6 +79,7 @@ jobs:
           pyinstaller SuperPicky_engine.spec --noconfirm \
             --distpath "$RUNNER_TEMP/engine/dist" --workpath "$RUNNER_TEMP/engine/build"
           "$RUNNER_TEMP/engine/dist/SuperPickyEngine/SuperPickyEngine" version --json
+          if [ "$WITH_UPDATE" != "true" ]; then exit 0; fi
           # 轻量更新包用的引擎：同一份代码，不带模型 / Same engine without models, for the update package.
           SUPERPICKY_BUNDLE_MODELS=0 pyinstaller SuperPicky_engine.spec --noconfirm \
             --distpath "$RUNNER_TEMP/engine-update/dist" --workpath "$RUNNER_TEMP/engine-update/build"
@@ -123,11 +128,15 @@ jobs:
         # Full package first: its doctor run copies the models to the user folder, and the update
         # package's doctor run then passes only by using those, just as on a user's machine.
         run: |
-          ditto target/release/bundle/macos/SuperPicky.app "$RUNNER_TEMP/update-app/SuperPicky.app"
+          if [ "$WITH_UPDATE" = "true" ]; then
+            ditto target/release/bundle/macos/SuperPicky.app "$RUNNER_TEMP/update-app/SuperPicky.app"
+          fi
           bash scripts/embed-engine.sh target/release/bundle/macos/SuperPicky.app \
             "$RUNNER_TEMP/engine/dist/SuperPickyEngine"
-          bash scripts/embed-engine.sh "$RUNNER_TEMP/update-app/SuperPicky.app" \
-            "$RUNNER_TEMP/engine-update/dist/SuperPickyEngine"
+          if [ "$WITH_UPDATE" = "true" ]; then
+            bash scripts/embed-engine.sh "$RUNNER_TEMP/update-app/SuperPicky.app" \
+              "$RUNNER_TEMP/engine-update/dist/SuperPickyEngine"
+          fi
 
       # ---------- 签名与公证 / Signing and notarization ----------
       # 证书导入临时钥匙串并加进搜索列表，codesign 才找得到（同 4.x build_release_mac.py）。
@@ -215,6 +224,7 @@ jobs:
 
       # ---------- 轻量更新包 / Update package ----------
       - name: Sign, build update installer, notarize
+        if: env.WITH_UPDATE == 'true'
         working-directory: app
         env:
           NOTARY_APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -229,6 +239,7 @@ jobs:
       # 覆盖安装：安装目录里不应再有模型，仍能选片说明沿用了用户目录里的模型。
       # Upgrade install: no models may remain in the app, so culling works only with the user's.
       - name: Upgrade install and smoke test
+        if: env.WITH_UPDATE == 'true'
         timeout-minutes: 20
         run: |
           sudo installer -pkg "$RUNNER_TEMP"/dist-update/*.pkg -target /
@@ -240,6 +251,7 @@ jobs:
       # A separate artifact, so testers download only the full package and the release script
       # cannot mix them up.
       - name: Upload update installer
+        if: env.WITH_UPDATE == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: superpicky-app-update-mac-${{ github.sha }}
