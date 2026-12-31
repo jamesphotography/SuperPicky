@@ -13,6 +13,7 @@ describe("errorKey", () => {
     ["resident engine timed out waiting for ready handshake", "error.engineStart"],
     ["The culling engine is already running", "error.cullRunning"],
     ["outside_folder", "error.outsideFolder"],
+    ["unexpected_layout", "error.unexpectedLayout"],
     ["file_missing", "error.fileMissing"],
     ["reviewGone", "error.fileMissing"],
     ["target_exists", "error.nameExists"],

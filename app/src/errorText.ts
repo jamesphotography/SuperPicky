@@ -12,6 +12,7 @@ const RULES: readonly (readonly [RegExp, string])[] = [
   [/^another folder move is already in progress$/, "error.moveRunning"],
   [/^(stale|folder changed|bad index)$/, "error.folderChanged"],
   [/^outside_folder$/, "error.outsideFolder"],
+  [/^unexpected_layout$/, "error.unexpectedLayout"],
   [/^(reviewGone|File not found|file_missing|source_missing|folder does not exist\b.*)$/, "error.fileMissing"],
   [/^Clipboard image is empty$|^Dropped file is empty$/, "error.imageEmpty"],
   [/^Dropped file exceeds\b|^Clipboard image dimensions overflow$/, "error.imageTooLarge"],

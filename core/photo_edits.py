@@ -932,11 +932,13 @@ def change_species(
         dir_path, photos, new_cn, new_en, layout, report_db,
         lambda p: p.get("filename"), progress_cb, changed_files, extras,
     )
-    # 兜底：core 只在真正执行了更新的分支里写鸟种级属性，跳过的照片会留下
-    # 「鸟名换了但罕见度没换」的半截状态；has_bird 与 species_locked 也在这里统一收口，
-    # 并将同连拍组全部成员一起写入 `.superpicky_locks.json`，避免重置或重跑选鸟时丢失。
-    # Backstop: core writes extras only where it updated; consolidate has_bird and
-    # species_locked here and persist all affected burst members to `.superpicky_locks.json`.
+    # has_bird 与 species_locked 在这里统一收口，并把同连拍组全部成员一起写入
+    # `.superpicky_locks.json`，避免重置或重跑选鸟时丢失。只碰真正改成功的照片
+    # （result["changed"]，含组内没被点名的成员）：没改成的若也上锁，旧鸟名会被
+    # 当成人工确认的 100% 固定下来。
+    # Set has_bird / species_locked and persist the locks here, only for photos that
+    # really changed (unnamed burst members included): locking one that did not would
+    # pin its old species as user-confirmed at 100%.
     locked_update = {
         "has_bird": 1,
         "species_locked": 1,
@@ -946,28 +948,13 @@ def change_species(
         "alt_confidence": None,
         **extras,
     }
-    locked_names: List[str] = []
-    burst_ids = {p.get("burst_id") for p in photos if p.get("burst_id") is not None}
+    locked_names: List[str] = [fn for fn in result["changed"] if fn]
+    for fn in locked_names:
+        report_db.update_photo(fn, locked_update)
+    done = set(locked_names)
     for p in photos:
-        fn = p.get("filename")
-        if fn:
-            report_db.update_photo(fn, locked_update)
-            locked_names.append(fn)
-        p.update(locked_update)
-    if burst_ids:
-        try:
-            for row in report_db.get_all_photos():
-                if row.get("burst_id") in burst_ids:
-                    rfn = row.get("filename")
-                    if rfn and rfn not in locked_names:
-                        report_db.update_photo(rfn, {
-                            "bird_species_cn": new_cn,
-                            "bird_species_en": new_en,
-                            **locked_update,
-                        })
-                        locked_names.append(rfn)
-        except Exception as _be:
-            log(f"[species] burst lock sync skipped: {_be}")
+        if p.get("filename") in done:
+            p.update(locked_update)
     for cf in changed_files:
         if cf:
             locked_names.append(cf)

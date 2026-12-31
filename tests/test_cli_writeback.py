@@ -495,3 +495,166 @@ def test_files_from_is_advertised_and_required():
     lock = json.loads((Path(__file__).resolve().parent.parent / "app" / "engine.lock.json")
                       .read_text(encoding="utf-8"))
     assert "files-from" in lock["required_capabilities"]
+
+
+# ------------------------------------------------- 没有 burst_ 目录的连拍组 / loose bursts
+
+def _make_loose_burst(root: Path, folder: str = "", rating: int = 3):
+    """
+    建一个连拍组没有归进 burst_NNN 的批次：三张连拍 + 一张单拍，都放在 folder 下
+    （空串 = 根目录，即 `process --no-organize` 的结果）。
+
+    A batch whose burst was never filed into a burst_NNN folder: three burst frames
+    and one single, all in ``folder`` ("" = the root, as `process --no-organize` leaves it).
+    """
+    from tools.report_db import ReportDB
+    os.makedirs(root / folder, exist_ok=True)
+    db = ReportDB(str(root))
+    for name, burst in (("B_1", 7), ("B_2", 7), ("B_3", 7), ("S_1", None)):
+        rel = os.path.join(folder, f"{name}.CR3")
+        (root / rel).write_bytes(name.encode())
+        db.insert_photo({
+            "filename": name, "original_path": f"{name}.CR3", "current_path": rel,
+            "rating": rating, "has_bird": 1, "bird_species_cn": "家燕",
+            "bird_species_en": "Barn Swallow", "birdid_confidence": 61.0, "burst_id": burst,
+        })
+    db.close()
+
+
+def _run_species(command: str, root: Path, files):
+    """跑 set-species 或 merge-species，返回 (退出码, 事件) / Run either command."""
+    from tools import cli_writeback
+    buf = io.StringIO()
+    names = dict(directory=str(root), cn="金腰燕", en="Red-rumped Swallow")
+    if command == "merge":
+        code = cli_writeback.cmd_merge_species(
+            _args(from_cn="家燕", from_en="Barn Swallow", **names), out=buf)
+    else:
+        code = cli_writeback.cmd_set_species(_args(files=files, **names), out=buf)
+    return code, _events(buf)
+
+
+@pytest.mark.parametrize("command", ["set", "merge"])
+def test_unorganized_burst_changes_every_frame_in_place(tmp_path, writer, command):
+    """不整理目录的连拍组：每张都改库、写元数据、上锁，文件不动，计入 db_only。"""
+    from core.species_locks import load_species_locks
+    _make_loose_burst(tmp_path)
+
+    code, events = _run_species(command, tmp_path, ["B_1", "B_2", "B_3", "S_1"])
+
+    assert code == 0
+    rows = _rows(tmp_path)
+    assert {n: r["bird_species_cn"] for n, r in rows.items()} == dict.fromkeys(rows, "金腰燕")
+    assert {r["bird_species_en"] for r in rows.values()} == {"Red-rumped Swallow"}
+    assert all(r["species_locked"] == 1 and r["birdid_confidence"] == 100 for r in rows.values())
+    for name, row in rows.items():
+        assert row["current_path"] == f"{name}.CR3"
+        assert (tmp_path / f"{name}.CR3").read_bytes() == name.encode()
+    summary = events[-1]["summary"]
+    assert (summary["db_only"], summary["moved"], summary["failed"]) == (4, 0, 0)
+    assert sorted(p for p, _t, _o in writer.species) == [
+        str(tmp_path / f"{n}.CR3") for n in sorted(rows)]
+    assert {v["cn"] for v in load_species_locks(str(tmp_path)).values()} == {"金腰燕"}
+
+
+def test_unorganized_burst_changes_frames_that_were_not_named(tmp_path, writer):
+    """只点名组内一张，整组仍一起改（与已整理的连拍组一致），组外的单拍不动。"""
+    _make_loose_burst(tmp_path)
+    code, events = _run_species("set", tmp_path, ["B_2"])
+    assert code == 0
+    assert {n: r["bird_species_cn"] for n, r in _rows(tmp_path).items()} == {
+        "B_1": "金腰燕", "B_2": "金腰燕", "B_3": "金腰燕", "S_1": "家燕"}
+    assert len(writer.species) == 3
+    assert events[-1]["summary"]["db_only"] == 1
+
+
+@pytest.mark.parametrize("command", ["set", "merge"])
+def test_organized_burst_without_a_burst_folder_moves_frame_by_frame(tmp_path, writer, command):
+    """整理过但没建 burst_ 目录（关了连拍子目录 / 不足 4 张）：逐张搬到新鸟种目录。"""
+    _make_loose_burst(tmp_path, _folder(3, "家燕", "Barn Swallow"))
+    code, events = _run_species(command, tmp_path, ["B_1", "B_2", "B_3", "S_1"])
+    assert code == 0
+    target = _folder(3, "金腰燕", "Red-rumped Swallow")
+    for name, row in _rows(tmp_path).items():
+        assert row["bird_species_cn"] == "金腰燕"
+        assert row["current_path"] == os.path.join(target, f"{name}.CR3")
+        assert (tmp_path / row["current_path"]).exists()
+    assert events[-1]["summary"]["moved"] == 4
+    assert all(e["moved"] for e in events if e["event"] == "result")
+
+
+def test_loose_burst_reports_only_the_frame_that_could_not_move(tmp_path, writer):
+    """逐张搬时有一张撞同名：只有它失败，且旧鸟名不得被锁成 100%。"""
+    from core.species_locks import load_species_locks
+    _make_loose_burst(tmp_path, _folder(3, "家燕", "Barn Swallow"))
+    target = tmp_path / _folder(3, "金腰燕", "Red-rumped Swallow")
+    target.mkdir(parents=True)
+    (target / "B_2.CR3").write_bytes(b"other")
+
+    code, events = _run_species("set", tmp_path, ["B_1", "B_2", "B_3"])
+
+    assert code != 0
+    results = {e["file"]: e for e in events if e["event"] == "result"}
+    assert {n: e["ok"] for n, e in results.items()} == {"B_1": True, "B_2": False, "B_3": True}
+    assert results["B_2"]["error"] == "target_exists"
+    row = _rows(tmp_path)["B_2"]
+    assert row["bird_species_cn"] == "家燕" and row["birdid_confidence"] == 61.0
+    assert not row["species_locked"]
+    assert set(load_species_locks(str(tmp_path))) == {"b_1", "b_3"}
+    assert (target / "B_2.CR3").read_bytes() == b"other"
+
+
+def test_loose_burst_still_changes_when_the_first_frame_is_gone(tmp_path, writer):
+    """第一张的文件已被删：它报 source_missing，其余照改。"""
+    _make_loose_burst(tmp_path)
+    (tmp_path / "B_1.CR3").unlink()
+    code, events = _run_species("set", tmp_path, ["B_1", "B_2", "B_3"])
+    assert code != 0
+    results = {e["file"]: e.get("error") for e in events if e["event"] == "result"}
+    assert results == {"B_1": "source_missing", "B_2": None, "B_3": None}
+    rows = _rows(tmp_path)
+    assert rows["B_1"]["bird_species_cn"] == "家燕" and not rows["B_1"]["species_locked"]
+    assert rows["B_2"]["bird_species_cn"] == rows["B_3"]["bird_species_cn"] == "金腰燕"
+
+
+@pytest.mark.parametrize("command", ["set", "merge"])
+@pytest.mark.parametrize("case", ["layout", "target"])
+def test_burst_folder_that_cannot_move_fails_for_every_frame(tmp_path, writer, command, case):
+    """burst_ 目录层级不对、或目标已有同名目录：组内每张都报失败，不改名、不上锁。"""
+    if case == "layout":
+        _make_loose_burst(tmp_path, os.path.join("随手放", "burst_007"))
+        reason = "unexpected_layout"
+    else:
+        _make_loose_burst(tmp_path, os.path.join(_folder(3, "家燕", "Barn Swallow"), "burst_007"))
+        (tmp_path / _folder(3, "金腰燕", "Red-rumped Swallow") / "burst_007").mkdir(parents=True)
+        reason = "target_exists"
+
+    code, events = _run_species(command, tmp_path, ["B_1", "B_2", "B_3"])
+
+    assert code != 0
+    burst = {e["file"]: e for e in events
+             if e["event"] == "result" and e["file"].startswith("B_")}
+    assert {n: (e["ok"], e.get("error")) for n, e in burst.items()} == dict.fromkeys(
+        ("B_1", "B_2", "B_3"), (False, reason))
+    assert events[-1]["summary"]["failed"] == 3
+    for name, row in _rows(tmp_path).items():
+        if name.startswith("B_"):
+            assert row["bird_species_cn"] == "家燕" and row["birdid_confidence"] == 61.0
+            assert not row["species_locked"]
+            assert (tmp_path / row["current_path"]).exists()
+
+
+@pytest.mark.parametrize("folder", ["burst_trip", os.path.join("burst_trip", "raw")])
+def test_batch_folder_named_like_a_burst_is_not_a_burst_folder(tmp_path, writer, folder):
+    """批次文件夹自己（或它的上级）叫 burst_…：照片在根目录，只改库，不算失败。"""
+    root = tmp_path / folder
+    root.mkdir(parents=True)
+    _make_loose_burst(root)
+
+    code, events = _run_species("set", root, ["B_1", "B_2", "B_3"])
+
+    assert code == 0
+    assert events[-1]["summary"]["failed"] == 0
+    for name, row in _rows(root).items():
+        if name.startswith("B_"):
+            assert row["bird_species_cn"] == "金腰燕" and row["current_path"] == f"{name}.CR3"
