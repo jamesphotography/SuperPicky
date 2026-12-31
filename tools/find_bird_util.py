@@ -494,7 +494,7 @@ def _has_superpicky_children(path: str) -> bool:
     return False
 
 
-def _has_own_cull_record(path: str) -> bool:
+def has_own_cull_record(path: str) -> bool:
     """
     目录自己有没有选片记录（.superpicky/report.db 或归类清单）。
 
@@ -519,13 +519,13 @@ def _is_superpicky_top_folder(path: str, name: str) -> bool:
     """
     顶层目录是否由 SuperPicky 生成：名字认得出（_is_superpicky_folder），或结构认得出
     （_has_superpicky_children，旧鸟名的鸟种目录）。单独选过片的目录
-    （_has_own_cull_record）不算。
+    （has_own_cull_record）不算。
 
     Whether a top-level folder was made by SuperPicky: a known name, or the
     species-folder structure (rating / burst_ sub-folders) for renamed species.
     A folder culled on its own never counts.
     """
-    if _has_own_cull_record(path):
+    if has_own_cull_record(path):
         return False
     return _is_superpicky_folder(name) or _has_superpicky_children(path)
 
@@ -637,7 +637,7 @@ def _iter_flatten_files(top_dir: str) -> Iterator[str]:
     for root, dirs, files in os.walk(top_dir):
         dirs[:] = [d for d in dirs
                    if not os.path.islink(os.path.join(root, d))
-                   and not _has_own_cull_record(os.path.join(root, d))]
+                   and not has_own_cull_record(os.path.join(root, d))]
         for fname in files:
             if fname.startswith("."):  # ._* / .DS_Store 等
                 continue
