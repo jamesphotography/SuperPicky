@@ -375,6 +375,7 @@
     "dirPlaceholder": "輸入照片資料夾路徑，或把資料夾拖到這裡…",
     "dropTitle": "把照片資料夾拖到這裡",
     "dropHint": "也可以點這裡選擇，一次可加入多個資料夾",
+    "folderOverlap": "沒有加入「{{name}}」：它與清單裡的「{{other}}」互相包含。要單獨選它，請先移除「{{other}}」。",
     "dropNotFolder": "請拖入資料夾。單張照片無法選片。",
     "addFolder": "加入資料夾…",
     "planError": "掃描失敗",

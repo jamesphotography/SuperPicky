@@ -21,6 +21,8 @@ export type SpFolderAction = "process" | "resume" | "incremental" | "reprocess" 
 export type SpFolderResult = "done" | "skipped" | "failed" | "stopped" | "not_started";
 /** 加入文件夹被拒的原因：重复或与已有文件夹重叠。Why a folder was rejected: duplicate or overlapping an existing one. */
 export type SpRejectReason = { code: "duplicate" } | { code: "overlap"; with: string };
+/** 被拒的文件夹及原因。A rejected folder with its reason. */
+export type SpRejectedFolder = SpRejectReason & { dir: string };
 
 /** 所有文件夹共用的选片选项（整理 / 识鸟 / 飞版）。Options shared by every folder (organize / auto-identify / flight). */
 export interface SpSharedOptions {
@@ -133,16 +135,22 @@ export function validateNewFolder(
  * 把一批待加入路径按顺序校验并合并到现有列表；可选先移除一个目录（例如把无照片的上级目录
  * 替换为它的子文件夹）。重复或重叠的项记入 rejected，顺序与去重都与逐个 validateNewFolder 一致。
  * 若没有一个通过且指定了 removeDir，保留原列表避免变成空列表。
+ * replaceable 里的目录（引擎判定不能选片的，如磁盘根目录）不挡新目录：新目录通过后，
+ * 与它重叠的这类目录让出位置；新目录没通过则它们原样保留。
  *
  * Validate and merge a batch of candidate paths into the existing list in
  * order, optionally removing one folder first (e.g. replacing an empty parent
  * with its subfolders). Duplicates and overlaps are collected in `rejected`.
  * If none are accepted while `removeDir` was set, keeps `existing` non-empty.
+ * Folders in `replaceable` (the engine cannot cull them, e.g. a drive root) never
+ * shut out a new one: once it is accepted, those it overlaps give up their place;
+ * if it is rejected they stay.
  *
  * @param existing - 已有文件夹列表 / Existing folders.
  * @param incoming - 待加入文件夹列表（按顺序）/ Incoming folders in order.
  * @param platform - 平台 / Platform.
  * @param removeDir - 可选：合并前先移除的目录 / Optional directory to remove first.
+ * @param replaceable - 可选：可被重叠的新目录替换的已有目录 / Optional existing folders an overlapping new one may replace.
  * @returns 合并后的列表、通过的项、被拒原因 / Merged list, accepted items, rejection reasons.
  */
 export function mergeFolders(
@@ -150,19 +158,26 @@ export function mergeFolders(
   incoming: string[],
   platform: SpPlatform,
   removeDir?: string,
-): { next: string[]; accepted: string[]; rejected: SpRejectReason[] } {
+  replaceable: string[] = [],
+): { next: string[]; accepted: string[]; rejected: SpRejectedFolder[] } {
   const removeKey = removeDir !== undefined ? folderKey(removeDir, platform) : null;
-  const proposed =
+  let proposed =
     removeKey !== null ? existing.filter((d) => folderKey(d, platform) !== removeKey) : [...existing];
   const accepted: string[] = [];
-  const rejected: SpRejectReason[] = [];
+  const rejected: SpRejectedFolder[] = [];
+  const givesWay = new Set(replaceable.map((d) => folderKey(d, platform)));
   for (const path of incoming) {
-    const reason = validateNewFolder(proposed, path, platform);
+    const kept = proposed.filter(
+      (d) => !(givesWay.has(folderKey(d, platform)) && foldersOverlap(d, path, platform)),
+    );
+    const reason = validateNewFolder(kept, path, platform);
     if (reason === null) {
       accepted.push(path);
-      proposed.push(path);
+      proposed = [...kept, path];
+      // 刚加入的要重新扫描，不再算不能选片 / Just added and about to be rescanned: no longer known as unusable
+      givesWay.delete(folderKey(path, platform));
     } else {
-      rejected.push(reason);
+      rejected.push({ ...reason, dir: path });
     }
   }
   return {

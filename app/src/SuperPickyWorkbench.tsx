@@ -165,6 +165,9 @@ export function SuperPickyWorkbench({
   const [entries, setEntries] = useState<QueueEntry[]>(() =>
     initialDirs.map((dir) => ({ dir, plan: null, loading: true, error: null, mode: "incremental" })),
   );
+  /** Latest list for `addDirs`, which must not change with every entry (the seed effect depends on it). */
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
   const [pathInput, setPathInput] = useState(() => (initialDirs.length === 1 ? initialDirs[0] : ""));
   /** Folder whose log the console shows (the last one added, or the one clicked). */
   const [pickedDir, setPickedDir] = useState<string | null>(null);
@@ -335,15 +338,26 @@ export function SuperPickyWorkbench({
     (rawDirs: string[], removeParent?: string) => {
       const cleaned = rawDirs.map((d) => d.trim()).filter(Boolean);
       if (cleaned.length === 0) return;
-      setActionError(null);
-      setEntries((prev) => {
-        const { next: merged, accepted } = mergeFolders(
-          prev.map((e) => e.dir),
+      // 不能选片的条目（磁盘根目录、没有照片的目录）给重叠的新文件夹让位
+      // Entries that cannot be culled (drive root, no photos) give way to an overlapping new folder
+      const merge = (list: QueueEntry[]) =>
+        mergeFolders(
+          list.map((e) => e.dir),
           cleaned,
           spPlatform(),
           removeParent,
+          list.filter((e) => e.plan?.blocked).map((e) => e.dir),
         );
-        const existing = new Map(prev.map((e) => [e.dir, e]));
+      const overlaps = merge(entriesRef.current).rejected.flatMap((r) =>
+        r.code === "overlap"
+          ? [t("workbench.folderOverlap", { name: baseName(r.dir), other: baseName(r.with) })]
+          : [],
+      );
+      setActionError(overlaps.length > 0 ? overlaps.join("\n") : null);
+      setEntries((prev) => {
+        const { next: merged, accepted } = merge(prev);
+        const added = new Set(accepted);
+        const existing = new Map(prev.filter((e) => !added.has(e.dir)).map((e) => [e.dir, e]));
         const next: QueueEntry[] = merged.map((dir) => {
           const hit = existing.get(dir);
           if (hit) return hit;
@@ -355,7 +369,7 @@ export function SuperPickyWorkbench({
       setPickedDir(cleaned[cleaned.length - 1]);
       if (cleaned.length === 1) setPathInput(cleaned[0]);
     },
-    [fetchPlanFor],
+    [fetchPlanFor, t],
   );
 
   // Folder handed over by the toolbar / folder tree: taken once. A folder the user removed
@@ -442,6 +456,7 @@ export function SuperPickyWorkbench({
   };
 
   const removeDir = (dir: string) => {
+    setActionError(null);
     setEntries((prev) => {
       const next = prev.filter((e) => e.dir !== dir);
       if (pathInput.trim() === dir) setPathInput(next[0]?.dir ?? "");
@@ -1092,7 +1107,7 @@ export function SuperPickyWorkbench({
         {/* 5. Error */}
         {(actionError || runState?.launchError) && (
           <div className="shrink-0">
-            <ErrorBanner compact message={actionError ?? runState?.launchError ?? ""} />
+            <ErrorBanner compact className="whitespace-pre-line" message={actionError ?? runState?.launchError ?? ""} />
           </div>
         )}
 

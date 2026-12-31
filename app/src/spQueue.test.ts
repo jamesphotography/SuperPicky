@@ -96,7 +96,10 @@ describe("mergeFolders", () => {
     const res = mergeFolders(["/p/a"], ["/p/b", "/p/a/", "/p/c", "/p/b"], "linux");
     expect(res.next).toEqual(["/p/a", "/p/b", "/p/c"]);
     expect(res.accepted).toEqual(["/p/b", "/p/c"]);
-    expect(res.rejected).toEqual([{ code: "duplicate" }, { code: "duplicate" }]);
+    expect(res.rejected).toEqual([
+      { code: "duplicate", dir: "/p/a/" },
+      { code: "duplicate", dir: "/p/b" },
+    ]);
   });
 
   it("replaces an empty parent folder with its subfolders in order", () => {
@@ -108,7 +111,7 @@ describe("mergeFolders", () => {
     );
     expect(res.next).toEqual(["/trip/day1", "/trip/day2"]);
     expect(res.accepted).toEqual(["/trip/day1", "/trip/day2"]);
-    expect(res.rejected).toEqual([{ code: "overlap", with: "/trip/day1" }]);
+    expect(res.rejected).toEqual([{ code: "overlap", with: "/trip/day1", dir: "/trip/day1/sub" }]);
   });
 
   it("turns a single subfolder replacement into a single-folder list", () => {
@@ -122,6 +125,23 @@ describe("mergeFolders", () => {
     const res = mergeFolders(["/trip"], [], "linux", "/trip");
     expect(res.next).toEqual(["/trip"]);
     expect(res.accepted).toEqual([]);
+  });
+
+  it("lets a new folder take the place of one that cannot be culled", () => {
+    // 磁盘根目录不能选片，不该挡住它下面的照片文件夹 / a drive root must not shut out the folders under it
+    const res = mergeFolders(["C:\\", "D:\\a"], ["C:\\Photos\\trip", "C:\\Photos\\day2"], "windows", undefined, ["C:\\"]);
+    expect(res.next).toEqual(["D:\\a", "C:\\Photos\\trip", "C:\\Photos\\day2"]);
+    expect(res.rejected).toEqual([]);
+    // 反过来，空的子文件夹也不挡上级；再加一次同一个文件夹等于重新扫描
+    // An empty subfolder does not shut out its parent; adding the same folder again rescans it
+    expect(mergeFolders(["/p/empty"], ["/p"], "linux", undefined, ["/p/empty"]).next).toEqual(["/p"]);
+    expect(mergeFolders(["/p/empty"], ["/p/empty"], "linux", undefined, ["/p/empty"]).accepted).toEqual(["/p/empty"]);
+  });
+
+  it("keeps the unusable folder when the new one is rejected because of another", () => {
+    const res = mergeFolders(["/p", "/p/a"], ["/p/a/sub"], "linux", undefined, ["/p"]);
+    expect(res.next).toEqual(["/p", "/p/a"]);
+    expect(res.rejected).toEqual([{ code: "overlap", with: "/p/a", dir: "/p/a/sub" }]);
   });
 });
 

@@ -391,6 +391,7 @@
     "dirPlaceholder": "Enter a photo folder path, or drop a folder here…",
     "dropTitle": "Drop photo folders here",
     "dropHint": "or click to choose; you can add several at once",
+    "folderOverlap": "“{{name}}” was not added: it overlaps “{{other}}”, already in the list. Remove that one first to cull it on its own.",
     "dropNotFolder": "Drop a folder. Single photos cannot be culled.",
     "addFolder": "Add folder…",
     "planError": "Scan failed",
