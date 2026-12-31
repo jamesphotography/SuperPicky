@@ -9,7 +9,7 @@ Birdsville 的选片对话框在用户点「开始」前调用 `process DIR --pl
 **只读**：不建 .superpicky、不写 report.db、不改设置、不动任何文件。
 
 口径与命令行 `process` 一致：只看所选文件夹本身（不进子文件夹）的照片，按当前的
-格式筛选规则（#126）计数（core.incremental_cull.scan_root_photos，与 PhotoProcessor
+格式筛选规则（#126）计数（core.incremental_cull.classify_photo_names，与 PhotoProcessor
 同一套规则）。旧主窗口会把有照片的子文件夹逐个处理（批量模式），那是另一回事。
 
 可移动盘检测、格式筛选说明、连拍说明、目录清单这几段原来写在 ui/main_window.py
@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 Translator = Callable[..., str]
 
@@ -161,23 +161,31 @@ def folder_rows(layout: str, birdid_on: bool, t: Translator) -> List[Dict[str, A
 # 摘要 / The plan
 # ---------------------------------------------------------------------------
 
-def _count_photos(directory: str, cfg: Any) -> Tuple[int, Dict[str, int], int]:
+def _count_photos(directory: str, allowed_exts: Any,
+                  organized: Iterable[str]) -> Tuple[int, Dict[str, int], int]:
     """
-    按格式筛选规则数所选文件夹顶层的照片（与 PhotoProcessor 同口径）。
+    按格式筛选规则数照片：所选文件夹顶层的，加上重选前会移回顶层的（与 PhotoProcessor 同口径）。
 
     参数:
     directory (str): 目录
-    cfg: AdvancedConfig 实例
+    allowed_exts: 允许的小写扩展名集合；None 表示全部
+    organized (Iterable[str]): 会移回顶层的文件名；与顶层或彼此同名的只算一次
 
     返回:
-    Tuple[int, Dict[str, int], int]: (照片张数, 按主文件扩展名计数, 被格式筛选跳过的文件数)
+    Tuple[int, Dict[str, int], int]: (照片张数, 按主文件扩展名计数, 顶层被格式筛选跳过的文件数)
 
-    Count the top-level photos under the format filter, as PhotoProcessor does.
-    Returns (count, count per primary extension, files skipped by the filter).
+    Count the top-level photos plus those moved back before culling again, under
+    the format filter, as PhotoProcessor does. Same names count once. Returns
+    (count, count per primary extension, top-level files skipped by the filter).
     """
-    from core.incremental_cull import scan_root_photos
+    from core.incremental_cull import classify_photo_names
 
-    scan = scan_root_photos(directory, allowed_exts=cfg.get_allowed_extensions())
+    try:
+        top = {n for n in os.listdir(directory) if os.path.isfile(os.path.join(directory, n))}
+    except OSError:
+        top = set()
+    filtered_out = len(classify_photo_names(top, allowed_exts).filtered_out)
+    scan = classify_photo_names(top.union(organized), allowed_exts)
     by_format: Dict[str, int] = {}
     for ext in scan.raw_dict.values():
         key = ext.lstrip(".").upper()
@@ -187,34 +195,37 @@ def _count_photos(directory: str, cfg: Any) -> Tuple[int, Dict[str, int], int]:
         key = os.path.splitext(name)[1].lstrip(".").upper()
         by_format[key] = by_format.get(key, 0) + 1
     total = len(scan.raw_dict) + len(standalone)
-    return total, dict(sorted(by_format.items())), len(scan.filtered_out)
+    return total, dict(sorted(by_format.items())), filtered_out
 
 
-def _organized_photos(directory: str, db_paths: Dict[str, Tuple[str, str]],
-                      allowed_exts: Any) -> List[str]:
+def _organized_names(directory: str, db_paths: Dict[str, Tuple[str, str]]) -> Set[str]:
     """
-    选过的照片里，现在位于子文件夹且文件还在的那些。
+    选过片的文件夹里，重选前会从子文件夹移回顶层的文件名。
+
+    两个来源合在一起，与重置（core.directory_reset）一致：report.db 里记着、文件还在的；
+    以及按目录结构认出的星级 / 鸟种目录里的全部文件——照片选完后被改过名时记录对不上，
+    只能靠后者。
 
     参数:
     directory (str): 选片目录
     db_paths (Dict[str, Tuple[str, str]]): report.db 里每张照片的 (original_path, current_path)
-    allowed_exts: 允许的小写扩展名集合；None 表示全部
 
     返回:
-    List[str]: 相对路径（"/" 分隔）
+    Set[str]: 文件名（不含目录）
 
-    Culled photos that now sit in a subfolder and still exist, as relative
-    "/"-separated paths.
+    Names of the files a reset moves back to the top level: those on record that
+    still exist, plus everything in the rating / species folders recognised by
+    structure, which is the only match once photos were renamed after the cull.
     """
-    found: List[str] = []
+    from tools.find_bird_util import list_flatten_files
+
+    names: Set[str] = set()
     for _original, current in db_paths.values():
-        rel = current.replace("\\", "/")
-        if "/" not in rel or (allowed_exts is not None
-                              and os.path.splitext(rel)[1].lower() not in allowed_exts):
-            continue
-        if os.path.isfile(os.path.join(directory, *rel.split("/"))):
-            found.append(rel)
-    return found
+        parts = current.replace("\\", "/").split("/")
+        if len(parts) > 1 and os.path.isfile(os.path.join(directory, *parts)):
+            names.add(parts[-1])
+    names.update(os.path.basename(p) for p in list_flatten_files(directory))
+    return names
 
 
 def _birdid_summary(settings: Any, cfg: Any, i18n: Any) -> Dict[str, Any]:
@@ -300,16 +311,15 @@ def build_plan(directory: str, settings: Any, *, organize: bool, cfg: Any,
                                         reason=reason)}
         return plan
 
-    total, by_format, filtered_out = _count_photos(directory, cfg)
     delta = inspect_directory_delta(directory)
-    # 上次选片已移进鸟种 / 星级子文件夹的照片也算：重置后重选会先把它们移回来
-    # Photos the last run moved into species / rating subfolders count too:
-    # culling again after a reset moves them back first
-    for rel in _organized_photos(directory, delta.db_paths, cfg.get_allowed_extensions()):
-        total += 1
-        key = os.path.splitext(rel)[1].lstrip(".").upper()
-        by_format[key] = by_format.get(key, 0) + 1
-    by_format = dict(sorted(by_format.items()))
+    # 上次选片已移进鸟种 / 星级子文件夹的照片也算：重置后重选会先把它们移回来。
+    # 没有选片记录的文件夹不会先重置，只看顶层。
+    # Photos the last run moved into species / rating subfolders count too: culling again
+    # after a reset moves them back first. Without a cull record there is no reset.
+    organized = (_organized_names(directory, delta.db_paths)
+                 if delta.has_valid_db and delta.existing_count > 0 else set())
+    total, by_format, filtered_out = _count_photos(
+        directory, cfg.get_allowed_extensions(), organized)
     plan["photos"] = {"total": total, "by_format": by_format, "filtered_out": filtered_out}
     if total == 0:
         try:

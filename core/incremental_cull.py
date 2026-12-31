@@ -14,7 +14,7 @@ import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 from constants import HEIF_EXTENSIONS, JPG_EXTENSIONS, RAW_EXTENSIONS
 from core.folder_layout import LAYOUT_FLAT
@@ -115,28 +115,44 @@ def scan_root_photos(
     Scan top-level photo files under ``dir_path``, applying the #126 format
     filter and camera-native RAW precedence.
     """
-    result = RootScanResult()
     if not dir_path or not os.path.isdir(dir_path):
-        return result
-
-    heif_dict: Dict[str, str] = {}
-    raw_candidates: Dict[str, List[str]] = {}
-
+        return RootScanResult()
     try:
         entries = os.listdir(dir_path)
     except OSError:
-        return result
+        return RootScanResult()
+    return classify_photo_names(
+        (n for n in entries if os.path.isfile(os.path.join(dir_path, n))), allowed_exts)
 
-    for filename in entries:
+
+def classify_photo_names(
+    names: Iterable[str],
+    allowed_exts: Optional[FrozenSet[str]] = None,
+) -> RootScanResult:
+    """
+    把同一目录里的一组文件名归类（scan_root_photos 的规则部分，不碰磁盘）。
+
+    参数:
+        names (Iterable[str]): 文件名（不含目录，调用方保证都是文件）
+        allowed_exts (Optional[FrozenSet[str]]): 允许的小写扩展名集合；None 表示全部允许
+
+    返回:
+        RootScanResult: 归类与筛选结果
+
+    Classify file names that share one folder: the rules of scan_root_photos
+    without touching the disk.
+    """
+    result = RootScanResult()
+    heif_dict: Dict[str, str] = {}
+    raw_candidates: Dict[str, List[str]] = {}
+
+    for filename in names:
         if filename.startswith("."):
             continue
         lower_name = filename.lower()
         if lower_name.startswith(("tmp_", "temp_")):
             continue
         if lower_name in ("desktop.ini", "thumbs.db"):
-            continue
-        full_path = os.path.join(dir_path, filename)
-        if not os.path.isfile(full_path):
             continue
 
         file_prefix, file_ext = os.path.splitext(filename)

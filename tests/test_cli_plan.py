@@ -359,3 +359,78 @@ def test_photos_moved_by_the_last_run_can_be_culled_again(tmp_path: Path) -> Non
     for rel in ("Robin/3star/a.NEF", "Robin/2star/b.NEF", "c.NEF"):
         (tmp_path / rel).unlink()
     assert _plan(tmp_path)["blocked"]["code"] == "no_photos"
+
+
+def _cull_record(root: Path, rows: Dict[str, str]) -> None:
+    """写一份选片记录：文件名（无扩展名）→ 现在的相对路径。Write a cull record: stem -> current path."""
+    from tools.report_db import ReportDB
+
+    db = ReportDB(str(root))
+    for stem, rel in rows.items():
+        db.insert_photo({"filename": stem, "original_path": os.path.basename(rel),
+                         "current_path": rel, "rating": 2})
+    db.close()
+
+
+def test_photos_renamed_after_the_cull_can_be_culled_again(tmp_path: Path) -> None:
+    """
+    选片后照片被改名（都带上 -2），记录里的路径全部失配：重置会按目录结构把它们移回来，
+    所以摘要也要数到它们，张数与重置后根目录里的一致；RAW+JPG 算一张，用户自己的目录不算。
+    Photos renamed after the cull no longer match the record, but a reset still brings them
+    back by folder structure, so the plan counts exactly what the reset will restore.
+    """
+    from tools.find_bird_util import force_flatten_directory
+
+    _cull_record(tmp_path, {"a": "旧鸟名/3星_优选/a.NEF", "b": "旧鸟名/2星_良好/b.NEF",
+                            "c": "0星_放弃/c.CR3"})
+    _touch(tmp_path / "旧鸟名" / "3星_优选", "a-2.NEF", "a-2.JPG", "a-2.xmp", "._a-2.NEF")
+    _touch(tmp_path / "旧鸟名" / "2星_良好" / "burst_001", "b-2.NEF")
+    _touch(tmp_path / "0星_放弃", "c-2.CR3")
+    _touch(tmp_path / "我的导出", "x.JPG")
+    # SQLite 读取时自己的 -shm / -wal 不算改动 / SQLite's own files while reading do not count
+    def files() -> List[str]:
+        return [p for p in _snapshot(tmp_path) if not p.startswith(".superpicky")]
+
+    before = files()
+
+    plan = _plan(tmp_path)
+
+    assert plan["blocked"] is None
+    assert plan["photos"]["total"] == 3
+    assert plan["photos"]["by_format"] == {"CR3": 1, "NEF": 2}
+    assert plan["processed"]["new"] == 0
+    assert files() == before                        # 只读 / read-only
+
+    force_flatten_directory(str(tmp_path), log_callback=lambda _m: None)
+    assert _plan(tmp_path)["photos"]["total"] == 3
+
+
+def test_partly_renamed_photos_are_counted_once(tmp_path: Path) -> None:
+    """只改了一部分名：每张只数一次；根目录里已有同名文件的不重复数。"""
+    _cull_record(tmp_path, {"a": "Robin/3星_优选/a.NEF", "b": "Robin/3星_优选/b.NEF"})
+    _touch(tmp_path / "Robin" / "3星_优选", "a.NEF", "b-2.NEF", "c.NEF")
+    _touch(tmp_path, "c.NEF")
+    assert _plan(tmp_path)["photos"]["total"] == 3
+
+
+def test_renamed_photos_follow_the_format_filter(tmp_path: Path) -> None:
+    from advanced_config import get_advanced_config
+
+    cfg = get_advanced_config()
+    cfg.set_format_filter_mode("selected")
+    cfg.set_format_filter_groups(["nikon"])
+    _cull_record(tmp_path, {"a": "3星_优选/a.NEF"})
+    _touch(tmp_path / "3星_优选", "a-2.NEF", "b-2.CR3", "b-2.JPG")
+    assert _plan(tmp_path)["photos"]["by_format"] == {"NEF": 1}
+
+
+def test_photos_a_reset_would_not_touch_stay_uncounted(tmp_path: Path) -> None:
+    """单独选过片的子目录重置时不动，不算；没有选片记录的文件夹也不会先重置，照旧拦下。"""
+    _cull_record(tmp_path, {"a": "3星_优选/a.NEF"})
+    _touch(tmp_path / "猴子" / "3星_优选", "m.NEF")
+    _cull_record(tmp_path / "猴子", {"m": "3星_优选/m.NEF"})
+    assert _plan(tmp_path)["blocked"]["code"] == "no_photos"
+
+    fresh = tmp_path / "fresh"
+    _touch(fresh / "3星_优选", "a.NEF")
+    assert _plan(fresh)["blocked"]["code"] == "no_photos"
