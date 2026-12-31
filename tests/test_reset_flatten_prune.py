@@ -106,3 +106,46 @@ def test_flatten_leaves_unrelated_user_folders(tmp_path):
     assert (root / "4星" / "x.NEF").exists()
     assert (root / "StarTrail" / "星轨" / "s.NEF").exists()
     assert stats["moved"] == 0 and stats["folders_matched"] == 0
+
+
+def test_flatten_leaves_separately_culled_subfolders(tmp_path):
+    """
+    用户单独选过片的子目录（自带 report.db 或归类清单）里面同样有星级目录，
+    按结构看像鸟种目录，但重置根目录时一个文件都不能动。
+    A subfolder culled on its own (it has its own report.db or manifest) looks
+    like a species folder by structure; resetting the parent must not touch it.
+    """
+    root = tmp_path
+    with_db = root / "猴子"
+    _touch(with_db / "2星_良好" / "其他鸟类" / "m.NEF")
+    _touch(with_db / ".superpicky" / "report.db")
+    with_manifest = root / "蝴蝶"
+    _touch(with_manifest / "0星_放弃" / "b.NEF")
+    _touch(with_manifest / ".superpicky_manifest.json")
+    # 藏在鸟种目录深处的单独选片目录也不进 / also when nested inside a species folder
+    nested = root / "灰头吸蜜鸟" / "外拍"
+    _touch(nested / "3星_优选" / "n.NEF")
+    _touch(nested / ".superpicky" / "report.db")
+    _touch(root / "灰头吸蜜鸟" / "3星_优选" / "a.NEF")
+
+    stats = force_flatten_directory(str(root), log_callback=lambda _m: None)
+
+    assert (with_db / "2星_良好" / "其他鸟类" / "m.NEF").exists()
+    assert (with_manifest / "0星_放弃" / "b.NEF").exists()
+    assert (nested / "3星_优选" / "n.NEF").exists()
+    assert (root / "a.NEF").exists()
+    assert stats["moved"] == 1
+
+
+def test_flatten_ignores_cache_only_superpicky_dir(tmp_path):
+    """
+    只有缓存、没有 report.db 的 .superpicky 不算单独选过片，鸟种目录照常复原。
+    A .superpicky folder holding only cache is not a cull record.
+    """
+    root = tmp_path
+    _touch(root / "灰头吸蜜鸟" / "3星_优选" / "a.NEF")
+    _touch(root / "灰头吸蜜鸟" / ".superpicky" / "cache" / "t.jpg")
+
+    force_flatten_directory(str(root), log_callback=lambda _m: None)
+
+    assert (root / "a.NEF").exists()
