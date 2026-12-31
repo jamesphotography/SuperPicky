@@ -1,3 +1,39 @@
+# SuperPicky 5.0.9
+
+**What's new since 5.0.8:**
+
+- **Portfolio & Atlas (Labs)** is now on by default: archive finished photos by species and light up the Tree of Life. A short introduction to Labs appears once after updating; you can turn it off in Settings > Labs
+- **Single photo view**: the zoom percentage no longer changes when you resize the window or go full screen
+- **Fixed**: on Windows, the photo could disappear after clicking to zoom
+- **Sort order** is remembered, instead of going back to sharpness every time you open a folder
+- **When culling fails**, the message now shows the actual error and exit code
+- **Fixed**: after renaming culled photos, culling them again wrongly said there were no photos to process
+- **Fixed**: resetting a folder no longer moves photos out of subfolders that were culled on their own
+- **Fixed**: changing the species of a burst could report success when nothing was changed. It now changes the photos it can and tells you which ones failed
+- **Culling start screen**: when a folder can't be added because it overlaps another one, it now says which. Folders that can't be culled no longer block their subfolders
+- **Fixed**: the update window could open behind Settings
+- **Easier to see**: the thumbnail size slider, and icons in the Grey theme
+
+---
+
+# SuperPicky 5.0.9（中文）
+
+**相比 5.0.8：**
+
+- **作品图鉴（实验室）**现在默认打开：按鸟种归档成片，点亮生命之树。更新后会出现一次实验室介绍；不需要可在「设置 → 实验室」关闭
+- **单图查看**：调整窗口大小或切换全屏时，缩放比例不再改变
+- **修复**：Windows 上点击缩放后照片可能消失
+- **排序方式**会记住，不再每次打开文件夹都回到按锐度排序
+- **选片失败时**会显示真实的错误和退出码
+- **修复**：选片后给照片改过名，再选片时误报「没有可处理的照片」
+- **修复**：重置文件夹时，不再把单独选过片的子文件夹里的照片搬出来
+- **修复**：给一组连拍改鸟种，有时没改成却显示成功。现在能改的照常改，没改成的会告诉你是哪几张
+- **选片首页**：文件夹因为互相包含而没加入时，会说明和哪个重叠；不能选片的文件夹不再挡住它的子文件夹
+- **修复**：更新窗口可能被设置窗口挡住
+- **更容易看清**：缩略图大小滑块，以及灰色主题下的图标
+
+---
+
 # SuperPicky 5.0.8
 
 **What's new since 5.0.7:**
