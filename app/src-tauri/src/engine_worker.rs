@@ -44,6 +44,9 @@ pub struct WorkerStatus {
     /// "stopped" | "warming" | "ready" | "busy"
     pub phase: String,
     pub warmed: Vec<String>,
+    /// 上次预热失败的原因：进程活着，但模型没装进来 / why the last warm-up failed: the
+    /// process is alive, but the models did not load.
+    pub error: Option<String>,
 }
 
 impl WorkerStatus {
@@ -51,6 +54,7 @@ impl WorkerStatus {
         Self {
             phase: "stopped".into(),
             warmed: Vec::new(),
+            error: None,
         }
     }
 }
@@ -335,11 +339,28 @@ impl ActiveJob {
 struct WorkerInner {
     phase: String,
     warmed: Vec<String>,
+    warm_error: Option<String>,
     last_activity: Instant,
     proc: Option<Arc<LiveWorker>>,
     active_job: Option<Arc<ActiveJob>>,
     animate_job: Option<Arc<ActiveJob>>,
     idle_thread_started: bool,
+}
+
+impl WorkerInner {
+    fn status(&self) -> WorkerStatus {
+        WorkerStatus {
+            phase: self.phase.clone(),
+            warmed: self.warmed.clone(),
+            error: self.warm_error.clone(),
+        }
+    }
+
+    /// 进程没了，装好的模型和预热错误一起作废 / The process is gone, and with it what it had loaded.
+    fn clear_warmed(&mut self) {
+        self.warmed.clear();
+        self.warm_error = None;
+    }
 }
 
 /// Manages a single lazily-spawned resident SuperPicky engine subprocess.
@@ -364,6 +385,7 @@ impl EngineWorker {
             inner: Mutex::new(WorkerInner {
                 phase: "stopped".into(),
                 warmed: Vec::new(),
+                warm_error: None,
                 last_activity: Instant::now(),
                 proc: None,
                 active_job: None,
@@ -388,12 +410,9 @@ impl EngineWorker {
         {
             g.proc = None;
             g.phase = "stopped".into();
-            g.warmed.clear();
+            g.clear_warmed();
         }
-        WorkerStatus {
-            phase: g.phase.clone(),
-            warmed: g.warmed.clone(),
-        }
+        g.status()
     }
 
     fn ensure_idle_watchdog(self: &Arc<Self>) {
@@ -426,7 +445,7 @@ impl EngineWorker {
                             && g.last_activity.elapsed() >= IDLE_SLEEP_TIMEOUT;
                         if should_sleep {
                             g.phase = "stopped".into();
-                            g.warmed.clear();
+                            g.clear_warmed();
                             g.proc.take()
                         } else {
                             None
@@ -453,7 +472,7 @@ impl EngineWorker {
                 }
                 g.proc = None;
                 g.phase = "stopped".into();
-                g.warmed.clear();
+                g.clear_warmed();
             }
         }
 
@@ -514,10 +533,7 @@ impl EngineWorker {
                         && p.is_alive()
                         && clean_targets.iter().all(|t| g.warmed.contains(t))
                     {
-                        on_status(WorkerStatus {
-                            phase: g.phase.clone(),
-                            warmed: g.warmed.clone(),
-                        });
+                        on_status(g.status());
                         return;
                     }
                 }
@@ -527,10 +543,7 @@ impl EngineWorker {
                     if g.phase != "busy" {
                         g.phase = "warming".into();
                     }
-                    on_status(WorkerStatus {
-                        phase: g.phase.clone(),
-                        warmed: g.warmed.clone(),
-                    });
+                    on_status(g.status());
                 }
 
                 let live = match this.ensure_live(&cfg) {
@@ -562,10 +575,10 @@ impl EngineWorker {
                     match rx.recv_timeout(rem) {
                         Ok(val) => {
                             if val.get("type").and_then(|v| v.as_str()) == Some("warmup_done") {
-                                if val.get("ok").and_then(|v| v.as_bool()) == Some(false)
-                                    && let Some(err) = val.get("error").and_then(|v| v.as_str())
-                                    && !err.is_empty()
-                                {
+                                let failed = (val["ok"].as_bool() == Some(false)).then(|| {
+                                    val["error"].as_str().filter(|e| !e.is_empty()).unwrap_or("model warm-up failed").to_string()
+                                });
+                                if let Some(err) = &failed {
                                     live.push_stderr_line(format!("[warmup_done] {err}"));
                                 }
                                 let warmed: Vec<String> = val
@@ -579,14 +592,12 @@ impl EngineWorker {
                                     .unwrap_or_default();
                                 let mut g = this.inner.lock().unwrap();
                                 g.warmed = warmed;
+                                g.warm_error = failed;
                                 g.last_activity = Instant::now();
                                 if g.phase != "busy" {
                                     g.phase = "ready".into();
                                 }
-                                on_status(WorkerStatus {
-                                    phase: g.phase.clone(),
-                                    warmed: g.warmed.clone(),
-                                });
+                                on_status(g.status());
                                 break;
                             }
                         }
@@ -889,10 +900,13 @@ impl EngineWorker {
                 if !g.warmed.iter().any(|w| w == "cull") {
                     g.warmed.push("cull".into());
                 }
+                if matches!(&done_event, Some((status, _, _)) if status == "ok") {
+                    g.warm_error = None;
+                }
             } else {
                 g.phase = "stopped".into();
                 g.proc = None;
-                g.warmed.clear();
+                g.clear_warmed();
             }
         }
 
@@ -973,7 +987,7 @@ impl EngineWorker {
         let live_opt = {
             let mut g = self.inner.lock().unwrap();
             g.phase = "stopped".into();
-            g.warmed.clear();
+            g.clear_warmed();
             g.active_job = None;
             g.proc.take()
         };
@@ -1010,6 +1024,9 @@ while read -r line; do
   case "$line" in
     *'"cmd":"process"'*) echo job >> "$LOG"; echo '{{"req_id":"'$id'","event":"start","api":1,"version":"5","dir":"x","total":2}}'
       {on_process} ;;
+    *'"cmd":"warmup"'*) echo warm >> "$LOG"
+      if [ $(grep -c warm "$LOG") -gt 1 ]; then echo '{{"req_id":"'$id'","type":"warmup_done","ok":true,"warmed":["cull"]}}'
+      else echo '{{"req_id":"'$id'","type":"warmup_done","ok":false,"warmed":[],"error":"cull: no DLL"}}'; fi ;;
     *'"cmd":"animate_render"'*) echo anim >> "$LOG" ;;
     *'"cmd":"cancel"'*) echo cancel >> "$LOG"
       {on_cancel} ;;
@@ -1041,6 +1058,26 @@ done
         w.cancel_kill_after = Duration::from_millis(kill_after_ms);
         w.animate_silence = Duration::from_millis(silence_ms);
         (Arc::new(w), slot)
+    }
+
+    /// 模型装不进来时，进程活着也不能只说「已就绪」/ Alive but without its models is not simply ready.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_warmup_is_reported_until_one_works() {
+        let (dir, _photos, cfg) = fake_engine("w-warm-fail", FINISH_OK, "");
+        let (w, _slot) = worker(5000);
+        let warm = || {
+            let (tx, rx) = mpsc::channel();
+            w.warmup(cfg.clone(), vec!["cull".into()], move |s| { let _ = tx.send(s); });
+            rx.iter().last().unwrap()
+        };
+        let bad = warm();
+        assert_eq!((bad.phase.as_str(), bad.error.as_deref()), ("ready", Some("cull: no DLL")));
+        assert_eq!(w.status().error.as_deref(), Some("cull: no DLL"));
+        let good = warm();
+        assert_eq!((good.phase.as_str(), good.error), ("ready", None));
+        w.shutdown_on_exit();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// 取消点在任务登记之前：登记时补发，引擎收到请求之后才收到取消。

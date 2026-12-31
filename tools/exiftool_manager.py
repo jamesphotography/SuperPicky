@@ -3466,6 +3466,9 @@ class ExifToolManager:
         # Scan rating folders of all UI languages (previously Simplified only).
         all_folders = sorted(ALL_RATING_FOLDER_NAMES) + legacy_folders
         
+        # 函数内导入：find_bird_util 会导入本模块 / imported here: that module imports this one
+        from tools.find_bird_util import has_own_cull_record
+
         def restore_from_folder(folder_path: str, relative_path: str = ""):
             """递归恢复文件夹中的文件"""
             nonlocal stats
@@ -3475,6 +3478,10 @@ class ExifToolManager:
             # Never follow or move symlinks: a link to an outside folder would make
             # this recurse into it and pull its files into the photo folder
             if not os.path.exists(folder_path) or os.path.islink(folder_path):
+                return
+            # 单独选过片的目录（自带选片记录）不属于这次重置
+            # A folder culled on its own is not part of this reset
+            if has_own_cull_record(folder_path):
                 return
             
             for entry in os.listdir(folder_path):

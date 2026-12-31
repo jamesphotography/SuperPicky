@@ -364,7 +364,10 @@ pub(crate) fn parse_single_json<T: serde::de::DeserializeOwned>(
     if exit_code != Some(0) {
         return Err(last_non_empty_line(stderr)
             .map(str::to_string)
-            .unwrap_or_else(|| format!("SuperPicky {context} failed")));
+            .unwrap_or_else(|| match exit_code {
+                Some(code) => format!("SuperPicky {context} failed (exit code {code})"),
+                None => format!("SuperPicky {context} failed"),
+            }));
     }
     let line = last_non_empty_line(stdout).ok_or_else(|| {
         last_non_empty_line(stderr)
@@ -535,6 +538,8 @@ mod tests {
         let err = parse_single_json::<IdentifyResult>("", "warn\nFile not found\n", Some(1), "identify")
             .unwrap_err();
         assert_eq!(err, "File not found");
+        let silent = parse_single_json::<IdentifyResult>("", "", Some(9), "identify").unwrap_err();
+        assert!(silent.contains("exit code 9"), "{silent}");
     }
 
     #[test]

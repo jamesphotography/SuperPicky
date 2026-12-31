@@ -9,7 +9,9 @@ import { prefetchFocus, useFocusPoint } from "./focus";
 import type { Mark } from "./marks";
 import { updateSettings, useSettings, type InfoOverlayMode, type LoupeFit } from "./settings";
 import { anchorCenter, applyZoom, classifyWheel, wheelFactor } from "./wheelZoom";
-import { pictureLayerStyle } from "./loupeLayer";
+import { holdZoom, type HeldZoom } from "./heldZoom";
+import { ANIM_MS, pictureLayerStyle, pictureTransition } from "./loupeLayer";
+import { IS_WINDOWS } from "./platform";
 import { shortcutKey } from "./shortcutKey";
 import { ICON } from "./ui";
 import { FitBirdButton, useBirdFrames, useBirdLift, type BirdRectOf, type BirdTokenOf } from "@culling";
@@ -73,7 +75,6 @@ const LENS_HOLD_MS = 220;
 const BIRD_FULL_MS = 150;
 /** Magnifier diameter, CSS px. */
 const LENS_SIZE = 360;
-const ANIM_MS = 160;
 /** How long a flip waits for the sharp preview before showing the thumbnail. */
 const THUMB_REVEAL_MS = 120;
 
@@ -1066,22 +1067,24 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
   const live = useRef<{ ratio: number; c: Center } | null>(null);
 
   const oneToOneScale = 1 / dpr;
-  const computedRatio = (() => {
+  /** 缩放时定下的比例，窗口变化不影响它 / The ratio settled when zooming; resizing the window leaves it alone. */
+  const held = useRef<HeldZoom | null>(null);
+  /** 照片的显示比例（CSS 像素 / 图片像素），画面、百分比、导航器共用 / CSS px per image px, shared by the picture, its percentage and the navigator. */
+  const scale = (() => {
     if (!dims) return null;
     const fitScale = Math.min(box.w / dims.w, box.h / dims.h);
-    const smartFullScale = Math.max(oneToOneScale, fitScale * 2);
-    const s = fitted ? birdFitScale(fitted, dims, box, oneToOneScale) : zoom === "fit" ? fitScale : zoom === "full" ? smartFullScale : Math.max(fitScale, zoom * oneToOneScale);
-    return s / oneToOneScale;
+    held.current = holdZoom(held.current, { zoom, image: dims, dpr, fitRatio: fitScale / oneToOneScale });
+    if (fitted) return birdFitScale(fitted, dims, box, oneToOneScale);
+    return held.current ? held.current.ratio * oneToOneScale : fitScale;
   })();
+  const computedRatio = scale === null ? null : scale / oneToOneScale;
   useEffect(() => {
     if (computedRatio !== null) onRatio?.(computedRatio);
   }, [onRatio, computedRatio]);
 
   const computedViewport: ViewportRect | null = (() => {
-    if (!dims || box.w <= 0 || box.h <= 0) return null;
-    const fs = Math.min(box.w / dims.w, box.h / dims.h);
-    const sfs = Math.max(oneToOneScale, fs * 2);
-    const sc = fitted ? birdFitScale(fitted, dims, box, oneToOneScale) : zoom === "fit" ? fs : zoom === "full" ? sfs : Math.max(fs, zoom * oneToOneScale);
+    if (!dims || scale === null || box.w <= 0 || box.h <= 0) return null;
+    const sc = scale;
     const canP = dims.w * sc > box.w + 1 || dims.h * sc > box.h + 1;
     if (!canP) return FULL_VIEWPORT;
     const vw = Math.min(1, box.w / (dims.w * sc));
@@ -1112,7 +1115,7 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
     computedViewport?.canPan,
   ]);
 
-  if (!dims) {
+  if (!dims || scale === null) {
     // Nothing known yet: load the thumbnail invisibly to learn the aspect.
     return (
       <img
@@ -1128,8 +1131,7 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
   const fitScale = Math.min(box.w / W, box.h / H);
   // Never shrink when pressing Z on small images / small drone DNG embedded previews.
   const smartFullScale = Math.max(oneToOneScale, fitScale * 2);
-  // A ratio carried over from another image never draws this one below fit.
-  const s = fitted ? birdFitScale(fitted, dims, box, oneToOneScale) : zoom === "fit" ? fitScale : zoom === "full" ? smartFullScale : Math.max(fitScale, zoom * oneToOneScale);
+  const s = scale;
   const zoomed = zoom !== "fit";
   const canPan = W * s > box.w + 1 || H * s > box.h + 1;
   const clampAxis = (c: number, view: number, size: number) => {
@@ -1149,6 +1151,8 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
     const el = root.current;
     if (!el) return;
     const cur = current();
+    // The window has outgrown the picture: there is nothing further out, and "fit" would enlarge it.
+    if (factor <= 1 && cur.ratio < fitRatio - 1e-6) return;
     const next = applyZoom(cur.ratio, factor, fitRatio);
     if (next === "fit") {
       live.current = { ratio: fitRatio, c: { x: 0.5, y: 0.5 } };
@@ -1264,7 +1268,7 @@ function Frame({ generation, idx, size, box, dpr, zoom, center, animate, onCente
   /** 图片和覆盖层用同一个位置，缩放拖动时才对得上 / Shared by the picture and its overlays so they move as one. */
   const placed: CSSProperties = {
     ...pictureLayerStyle(W, H, s, (0.5 - cx) * W * s, (0.5 - cy) * H * s),
-    transition: animate ? `transform ${ANIM_MS}ms cubic-bezier(0.2, 0, 0, 1)` : undefined,
+    transition: pictureTransition(animate, IS_WINDOWS),
   };
   const filter = brightness > 1 ? `brightness(${brightness.toFixed(3)})` : undefined;
   return (

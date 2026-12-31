@@ -37,6 +37,7 @@ import {
 import { BirdIdCountryPicker } from "./BirdIdCountryPicker";
 import { locationPair, promoteCountryInShortlist } from "./birdidLocation";
 import { QuotaBar } from "./QuotaBar";
+import { type EngineState, engineState, probeDetail, scanErrors } from "./engineState";
 import { createConfigReader, createConfigSaver, engineConfigJobs, onEngineConfigChanged } from "./engineConfigSaver";
 import { valuesOf } from "./engineSettings";
 import { metadataNoteKey, metadataOutputState } from "./metadataOutput";
@@ -106,6 +107,28 @@ interface Props {
 function baseName(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts.length > 0 ? parts[parts.length - 1] : path;
+}
+
+const ENGINE_STATE_TEXT: Record<NonNullable<EngineState>, string> = {
+  unavailable: "workbench.workerUnavailable",
+  warming: "workbench.workerWarming",
+  failed: "workbench.workerFailed",
+  ready: "workbench.workerReady",
+};
+
+/**
+ * 一句说明加原始错误信息；「复制」两样都带上，用户发来的内容才有用。
+ * A sentence and the raw error below it; Copy takes both, so what users send us is of use.
+ */
+function ErrorWithDetail({ message, detail }: { message: string; detail: string }) {
+  return (
+    <ErrorBanner compact copyText={[message, detail].filter(Boolean).join("\n")}>
+      {message}
+      {detail && (
+        <pre className="m-0 mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono text-xs">{detail}</pre>
+      )}
+    </ErrorBanner>
+  );
 }
 
 /**
@@ -613,12 +636,10 @@ export function SuperPickyWorkbench({
 
   const engineMissing = probe && probe.status !== "ready";
   /** 常驻引擎状态，显示在控制台右上角。Resident engine state, shown at the console's top right. */
-  const workerText =
-    !workerStatus || workerStatus.phase === "stopped"
-      ? null
-      : workerStatus.phase === "warming"
-        ? t("workbench.workerWarming")
-        : t("workbench.workerReady");
+  const engine = engineState(probe, workerStatus);
+  const engineBad = engine === "unavailable" || engine === "failed";
+  const workerText = engine && t(ENGINE_STATE_TEXT[engine]);
+  const scanErrorText = scanErrors(entries);
 
   return (
     <div className="flex h-full flex-col overflow-hidden px-6 py-4" {...folderDrop.handlers}>
@@ -627,14 +648,17 @@ export function SuperPickyWorkbench({
         className="mx-auto flex h-full w-full max-w-3xl min-h-0 flex-col gap-3"
       >
         {engineMissing && (
-          <ErrorBanner
-            compact
+          <ErrorWithDetail
             message={
               probe.status === "notInstalled"
                 ? t("spRun.notInstalledBody")
                 : t("spRun.needsUpgradeBody")
             }
+            detail={probeDetail(probe)}
           />
+        )}
+        {engine === "failed" && (
+          <ErrorWithDetail message={t("workbench.warmupFailedBody")} detail={workerStatus?.error ?? ""} />
         )}
 
         {review}
@@ -756,6 +780,9 @@ export function SuperPickyWorkbench({
                 );
               })}
             </div>
+          )}
+          {scanErrorText && (
+            <ErrorWithDetail message={t("workbench.planErrorBody")} detail={scanErrorText} />
           )}
         </section>
 
@@ -974,7 +1001,7 @@ export function SuperPickyWorkbench({
                     "h-1.5 w-1.5 rounded-full",
                     running
                       ? "animate-pulse bg-accent"
-                      : doneOutcome?.status === "failed"
+                      : doneOutcome?.status === "failed" || engineBad
                         ? "bg-danger"
                         : doneOutcome?.status === "paused"
                           ? "bg-warning"

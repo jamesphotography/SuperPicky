@@ -99,6 +99,9 @@ def reset_single_directory(
     重置一个目录：按归类清单把视频移回原位 → 摊平连拍/鸟种子目录 → 按清单与目录名把照片移回根目录 → 重置 EXIF
     → 删除已经清空的评分目录 → 删除 .superpicky 与清单文件。
 
+    单独选过片的子目录（自带 report.db 或归类清单）不按目录结构摊平，在星级目录里也一样；
+    只有上级清单里明确记着的照片才移回。
+
     数据安全约定（V4.3.0）：任何一步遇到同名文件都跳过、绝不覆盖；评分目录只在里面
     确实没有文件时才删除，有残留就保留并在日志里列出。
 
@@ -114,8 +117,10 @@ def reset_single_directory(
 
     Reset one directory with the V4.3.0 data-safety rules: never overwrite a
     same-name file, and remove a rating folder only once it is truly empty.
+    Subfolders culled on their own are never flattened by structure, inside a rating
+    folder either; only photos the parent's manifest lists go back.
     """
-    from tools.find_bird_util import reset
+    from tools.find_bird_util import has_own_cull_record, reset
 
     if exiftool_mgr is None:
         from tools.exiftool_manager import get_exiftool_manager
@@ -144,15 +149,21 @@ def reset_single_directory(
         # 评分目录本身是符号链接时不碰（不会是本软件建的）/ skip a symlinked rating folder
         if not os.path.exists(rating_path) or os.path.islink(rating_path):
             continue
+        # 星级目录自己又单独选过片：不摊平 / culled again on its own: leave it
+        if has_own_cull_record(rating_path):
+            continue
 
         for entry in os.listdir(rating_path):
             entry_path = os.path.join(rating_path, entry)
-            if os.path.isdir(entry_path) and not os.path.islink(entry_path):
+            if (os.path.isdir(entry_path) and not os.path.islink(entry_path)
+                    and not has_own_cull_record(entry_path)):
                 # 递归将所有文件移回评分目录（V4.3.0: 同名跳过、绝不覆盖删除；
                 # 不进入、不移动符号链接）
                 # Move files back (skip same names; never follow or move symlinks)
                 for root, dirs, files in os.walk(entry_path):
-                    dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(root, d))]
+                    dirs[:] = [d for d in dirs
+                               if not os.path.islink(os.path.join(root, d))
+                               and not has_own_cull_record(os.path.join(root, d))]
                     for filename in files:
                         src = os.path.join(root, filename)
                         dst = os.path.join(rating_path, filename)
@@ -194,6 +205,9 @@ def reset_single_directory(
     for rating_dir in rating_dirs:
         rating_path = os.path.join(directory_path, rating_dir)
         if not os.path.exists(rating_path) or os.path.islink(rating_path):
+            continue
+        # 星级目录自己又单独选过片：不摊平 / culled again on its own: leave it
+        if has_own_cull_record(rating_path):
             continue
 
         for filename in os.listdir(rating_path):

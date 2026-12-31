@@ -541,20 +541,8 @@ pub fn probe(cfg: &SuperPickyConfig) -> Result<ProbeResult, String> {
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let out_handle = std::thread::spawn(move || {
-        let mut s = String::new();
-        if let Some(mut o) = stdout {
-            let _ = io::Read::read_to_string(&mut o, &mut s);
-        }
-        s
-    });
-    let err_handle = std::thread::spawn(move || {
-        let mut s = String::new();
-        if let Some(mut e) = stderr {
-            let _ = io::Read::read_to_string(&mut e, &mut s);
-        }
-        s
-    });
+    let out_handle = std::thread::spawn(move || crate::superpicky_writeback::read_lossy(stdout));
+    let err_handle = std::thread::spawn(move || crate::superpicky_writeback::read_lossy(stderr));
 
     let start = Instant::now();
     let status = loop {
