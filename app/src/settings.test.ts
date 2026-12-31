@@ -66,6 +66,18 @@ describe("loadSettings", () => {
     expect(loadSettings().gridBirdCrop).toBe(false);
   });
 
+  // 5.0.8 没动过开关也会存成 false / 5.0.8 saved the switch as false even if never touched.
+  it("turns the atlas on once after an update, and keeps it off when switched off later", () => {
+    const load = (stored: object) => {
+      vi.stubGlobal("localStorage", { getItem: () => JSON.stringify(stored), setItem: () => {} });
+      return loadSettings();
+    };
+    const updated = load({ onboardingCompleted: true, labBirdStats: false, labVideoAnalysis: false });
+    expect([updated.labBirdStats, updated.labsIntroSeen, updated.labVideoAnalysis]).toEqual([true, false, false]);
+    expect(load({ ...updated, labBirdStats: false }).labBirdStats).toBe(false);
+    expect(load({ ...updated, labsIntroSeen: true, labBirdStats: false }).labBirdStats).toBe(false);
+  });
+
   it("starts in the culling view by default", () => {
     vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
     expect(loadSettings().startupMode).toBe("cull");

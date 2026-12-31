@@ -11,15 +11,18 @@ import {
   BookOpen,
   Check,
   FolderTree,
+  FlaskConical,
   Sparkles,
   Wrench,
   X,
   Zap,
 } from "lucide-react";
-import type { StartupMode } from "./settings";
+import type { Settings, StartupMode } from "./settings";
 import { Button, ICON } from "./ui";
 
 interface Props {
+  /** 要显示的步骤，默认完整引导 / Steps to show; the whole guide by default. */
+  steps?: readonly TourStep[];
   startupMode: StartupMode;
   onSelectMode: (mode: StartupMode) => void;
   onFinish: () => void;
@@ -28,7 +31,7 @@ interface Props {
 
 type Placement = "right" | "left" | "bottom" | "top" | "center";
 
-interface TourStep {
+export interface TourStep {
   id: string;
   /** Value of data-tour="..." on the target DOM element, or null for a centered summary card. */
   target: string | null;
@@ -83,6 +86,16 @@ export const STEPS: readonly TourStep[] = [
     bodyKey: "tour.step4Body",
   },
   {
+    id: "labs",
+    target: "atlas-tool",
+    placement: "left",
+    icon: FlaskConical,
+    badgeKey: "tour.labsBadge",
+    titleKey: "tour.labsTitle",
+    bodyKey: "tour.labsBody",
+    bullets: ["tour.labsPoint1", "tour.labsPoint2", "tour.labsPoint3"],
+  },
+  {
     id: "finish",
     target: "tips-bar",
     placement: "top",
@@ -93,6 +106,22 @@ export const STEPS: readonly TourStep[] = [
     isFinal: true,
   },
 ];
+
+/** 更新后给老用户单独看的步骤 / The steps existing users see on their own after an update. */
+export const LABS_STEPS: readonly TourStep[] = STEPS.filter((s) => s.id === "labs");
+
+/**
+ * 启动时该看哪些引导：新用户看完整引导，老用户只看没看过的实验室介绍，都看过则为 null。
+ *
+ * Which guide to show at startup: everything for new users, only the unseen Labs page for
+ * existing ones, null when there is nothing new.
+ */
+export function startupSteps(
+  s: Pick<Settings, "onboardingCompleted" | "labsIntroSeen">,
+): readonly TourStep[] | null {
+  if (!s.onboardingCompleted) return STEPS;
+  return s.labsIntroSeen ? null : LABS_STEPS;
+}
 
 /**
  * 一步引导的标题与正文；`{{mode}}` 可能出现在任意一处，两处都传模式名。
@@ -213,7 +242,7 @@ function computeBubblePosition(
  * Interactive spotlight coachmark tour that highlights live UI regions with a
  * dimmed backdrop and an anchored popover bubble with directional arrow.
  */
-export function OnboardingDialog({ startupMode, onSelectMode, onFinish, onOpenHelp }: Props) {
+export function OnboardingDialog({ steps = STEPS, startupMode, onSelectMode, onFinish, onOpenHelp }: Props) {
   const { t } = useTranslation();
   const [stepIdx, setStepIdx] = useState(0);
   const [targetRect, setTargetRect] = useState<Rect | null>(null);
@@ -224,7 +253,7 @@ export function OnboardingDialog({ startupMode, onSelectMode, onFinish, onOpenHe
     h: typeof window !== "undefined" ? window.innerHeight : 800,
   }));
 
-  const step = STEPS[stepIdx];
+  const step = steps[stepIdx];
   const stepText = tourStepText(step, startupMode, t);
 
   const measure = useCallback(() => {
@@ -276,7 +305,7 @@ export function OnboardingDialog({ startupMode, onSelectMode, onFinish, onOpenHe
         onFinish();
       } else if (e.key === "ArrowRight" || e.key === "Enter") {
         e.preventDefault();
-        if (stepIdx < STEPS.length - 1) setStepIdx((i) => i + 1);
+        if (stepIdx < steps.length - 1) setStepIdx((i) => i + 1);
         else onFinish();
       } else if (e.key === "ArrowLeft" && stepIdx > 0) {
         e.preventDefault();
@@ -285,7 +314,7 @@ export function OnboardingDialog({ startupMode, onSelectMode, onFinish, onOpenHe
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [stepIdx, onFinish]);
+  }, [stepIdx, steps, onFinish]);
 
   const bubble = computeBubblePosition(targetRect, step.placement, viewport.w, viewport.h, bubbleH);
   const Icon = step.icon;
@@ -363,7 +392,8 @@ export function OnboardingDialog({ startupMode, onSelectMode, onFinish, onOpenHe
             </span>
             <div className="flex flex-col">
               <span className="text-2xs font-medium text-accent">
-                {t(step.badgeKey)} · {stepIdx + 1}/{STEPS.length}
+                {t(step.badgeKey)}
+                {steps.length > 1 && ` · ${stepIdx + 1}/${steps.length}`}
               </span>
               <h3 className="m-0 text-sm font-semibold text-text-primary">{stepText.title}</h3>
             </div>
@@ -450,7 +480,7 @@ export function OnboardingDialog({ startupMode, onSelectMode, onFinish, onOpenHe
         {/* Footer navigation */}
         <div className="flex items-center justify-between border-t border-border-color pt-2.5">
           <div className="flex items-center gap-1.5">
-            {STEPS.map((s, idx) => (
+            {steps.length > 1 && steps.map((s, idx) => (
               <button
                 key={s.id}
                 type="button"
@@ -465,7 +495,7 @@ export function OnboardingDialog({ startupMode, onSelectMode, onFinish, onOpenHe
           </div>
 
           <div className="flex items-center gap-1.5">
-            {stepIdx === 0 ? (
+            {steps.length === 1 ? null : stepIdx === 0 ? (
               <Button variant="ghost" size="sm" onClick={onFinish}>
                 {t("onboarding.skip")}
               </Button>
@@ -480,18 +510,18 @@ export function OnboardingDialog({ startupMode, onSelectMode, onFinish, onOpenHe
               </Button>
             )}
 
-            {stepIdx < STEPS.length - 1 ? (
+            {stepIdx < steps.length - 1 ? (
               <Button
                 variant="primary"
                 size="sm"
                 icon={ArrowRight}
-                onClick={() => setStepIdx((i) => Math.min(STEPS.length - 1, i + 1))}
+                onClick={() => setStepIdx((i) => Math.min(steps.length - 1, i + 1))}
               >
                 {t("onboarding.next")}
               </Button>
             ) : (
               <Button variant="primary" size="sm" icon={Check} onClick={onFinish}>
-                {t("onboarding.startBtn")}
+                {t(steps.length > 1 ? "onboarding.startBtn" : "tour.gotIt")}
               </Button>
             )}
           </div>

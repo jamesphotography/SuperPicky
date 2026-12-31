@@ -54,7 +54,7 @@ import { errorText } from "../errorText";
 import { entryPath } from "../entryPath";
 import { EbirdExportDialog, ReportExportDialog } from "../ExportDialogs";
 import { flushMarks, getMark, setRatingChangeHandler, setRatingClearsFlag, setSuperPickyRatings } from "../marks";
-import { OnboardingDialog } from "../OnboardingDialog";
+import { OnboardingDialog, STEPS, startupSteps, type TourStep } from "../OnboardingDialog";
 import { canStitch } from "../pano";
 import { PanoramaDialog } from "../PanoramaDialog";
 import { assertPhotosFree, cullingDirs, photosLockedMessage, setPhotoLocks } from "../photoLocks";
@@ -183,7 +183,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
   } | null>(null);
   const [videoAnalysisOpen, setVideoAnalysisOpen] = useState(false);
   const [splashVisible, setSplashVisible] = useState<boolean>(() => settings.showSplash);
-  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [tourSteps, setTourSteps] = useState<readonly TourStep[] | null>(null);
   const [panoSupported, setPanoSupported] = useState(false);
   const [panoDialog, setPanoDialog] = useState<{ generation: number; indices: number[]; autoPreview: boolean } | null>(null);
   /** BV_PANO: open the panorama dialog once the folder is listed (dev screenshots). */
@@ -207,15 +207,13 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     if (!settings.labBirdStats) setStatsOpen(false);
   }, [settings.labBirdStats]);
 
-  // Trigger lightweight first-launch onboarding once the splash finishes (or immediately if splash is disabled).
+  // Once the splash is gone: the whole guide on first launch, only the Labs page after an update.
   const onboardingCheckedRef = useRef(false);
   useEffect(() => {
     if (splashVisible || onboardingCheckedRef.current) return;
     onboardingCheckedRef.current = true;
-    if (!settings.onboardingCompleted) {
-      setOnboardingOpen(true);
-    }
-  }, [splashVisible, settings.onboardingCompleted]);
+    setTourSteps(startupSteps(settings));
+  }, [splashVisible, settings]);
 
   // One anonymous launch report per start (the engine sends nothing when it is switched off).
   // Waits until the first-launch guide, which tells the user about it, is done.
@@ -1039,7 +1037,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     setStatsOpen(false);
     host.current.setHome(true);
     host.current.showPanels();
-    setOnboardingOpen(true);
+    setTourSteps(STEPS);
   };
   const entry = folder && selected !== null ? folder.entries[selected] : null;
   const record = sp && selected !== null ? (sp.records[selected] ?? null) : null;
@@ -1201,7 +1199,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       canIdentify,
       canLookupSpecies,
     },
-    startupDone: !splashVisible && settings.onboardingCompleted,
+    startupDone: !splashVisible && startupSteps(settings) === null,
     helpProps: {
       onOpenOnboarding: openOnboarding,
       onSwitchToBrowse: () => showHomeMode("browse"),
@@ -1376,16 +1374,17 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       video: videoAnalysisOpen && <VideoAnalysisDialog onClose={() => setVideoAnalysisOpen(false)} />,
       intro: (
         <>
-      {onboardingOpen && (
+      {tourSteps && (
         <OnboardingDialog
+          steps={tourSteps}
           startupMode={settings.startupMode}
           onSelectMode={(startupMode) => {
             updateSettings({ startupMode });
             onStartupMode(startupMode);
           }}
           onFinish={() => {
-            updateSettings({ onboardingCompleted: true });
-            setOnboardingOpen(false);
+            updateSettings({ onboardingCompleted: true, labsIntroSeen: true });
+            setTourSteps(null);
           }}
           onOpenHelp={() => host.current.openHelp()}
         />

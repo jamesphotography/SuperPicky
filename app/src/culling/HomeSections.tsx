@@ -157,7 +157,7 @@ export function BirdTools({
   );
 }
 
-/** 快捷工具：实验室里打开的鸟类统计和视频分析 / Quick tools: statistics and video analysis, when switched on. */
+/** 快捷工具：实验室里的作品图鉴和视频分析 / Quick tools: the atlas and video analysis, when switched on. */
 export function LabTools({
   onOpenStats,
   onOpenVideoAnalysis,
@@ -171,6 +171,7 @@ export function LabTools({
       {onOpenStats && (
         <button
           type="button"
+          data-tour="atlas-tool"
           onClick={onOpenStats}
           className="flex items-center gap-1.5 rounded-md border border-border-color bg-bg-primary px-2.5 py-2 text-left text-xs text-text-primary transition-colors hover:border-accent/60 hover:text-accent"
         >

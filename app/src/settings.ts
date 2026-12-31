@@ -24,6 +24,9 @@ export interface Settings {
   showSplash: boolean;
   /** Whether the first-launch lightweight onboarding guide has been completed/dismissed. */
   onboardingCompleted: boolean;
+  /** 实验室介绍是否看过；老用户更新后单独看这一页，只看一次。
+   *  Whether the Labs page of the guide was seen; shown once on its own after an update. */
+  labsIntroSeen: boolean;
   /** Show the rotating single-line feature tip strip on Home. */
   showHomeTips: boolean;
   /** Interface size: scales the root font size (text, buttons, icons), not photos. */
@@ -80,7 +83,7 @@ export interface Settings {
   labEbirdExport: boolean;
   /** Enable standalone AI video bird analysis (Labs, default off). */
   labVideoAnalysis: boolean;
-  /** Enable the Bird Stats & Lifers dashboard (Labs, default off). */
+  /** Portfolio & Atlas with the Tree of Life (Labs, default on since 5.0.9). */
   labBirdStats: boolean;
   /** Version number tapped 7 times: Labs shows the hidden features (see advancedFeatures.ts). */
   advancedUnlocked: boolean;
@@ -114,6 +117,7 @@ const DEFAULTS: Settings = {
   startupMode: HAS_CULLING ? "cull" : "browse",
   showSplash: HAS_CULLING,
   onboardingCompleted: !HAS_CULLING,
+  labsIntroSeen: !HAS_CULLING,
   showHomeTips: true,
   uiSize: "standard",
   devHud: false,
@@ -144,7 +148,7 @@ const DEFAULTS: Settings = {
   labReportExport: false,
   labEbirdExport: false,
   labVideoAnalysis: false,
-  labBirdStats: false,
+  labBirdStats: HAS_CULLING,
   advancedUnlocked: false,
   labPanorama: false,
   labAesthetics: false,
@@ -174,6 +178,11 @@ export function loadSettings(): Settings {
     void _legacyProg;
     void _legacyArgs;
     void _legacyCrop;
+    // 5.0.8 及更早的设置里，作品图鉴没动过也存成了 false：更新后打开一次。
+    // 之后任何一次保存都会写入 labsIntroSeen，用户再关掉就一直是关的。
+    // Up to 5.0.8 the atlas switch was saved as false even if never touched, so turn it on once.
+    // Any later save writes labsIntroSeen, so switching it off again sticks.
+    if (!("labsIntroSeen" in rest)) delete rest.labBirdStats;
     return {
       ...DEFAULTS,
       ...rest,

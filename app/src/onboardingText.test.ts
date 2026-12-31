@@ -1,9 +1,18 @@
 import { createInstance } from "i18next";
 import { describe, expect, it } from "vitest";
-import { STEPS, tourStepText } from "./OnboardingDialog";
+import { LABS_STEPS, STEPS, startupSteps, tourStepText } from "./OnboardingDialog";
 import { buildResources } from "./i18n/resources";
 
 const { en, "zh-CN": zhCN, "zh-TW": zhTW } = buildResources();
+
+describe("which guide opens at startup", () => {
+  it("is the whole guide for new users, the Labs page once after an update, then nothing", () => {
+    expect(startupSteps({ onboardingCompleted: false, labsIntroSeen: false })).toBe(STEPS);
+    expect(startupSteps({ onboardingCompleted: true, labsIntroSeen: false })).toBe(LABS_STEPS);
+    expect(startupSteps({ onboardingCompleted: true, labsIntroSeen: true })).toBeNull();
+    expect(LABS_STEPS.map((s) => s.id)).toEqual(["labs"]);
+  });
+});
 
 // 5.0 RC1：引导最后一页标题直接显示「默认模式：{{mode}}」。
 // RC1 showed a literal "{{mode}}" in the title of the last tour step.

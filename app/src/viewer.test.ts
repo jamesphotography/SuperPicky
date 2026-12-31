@@ -81,7 +81,7 @@ describe("viewer edition", () => {
   });
 
   it("starts in the browser, without splash, guide or bird crops", () => {
-    expect(getSettings()).toMatchObject({ startupMode: "browse", showSplash: false, onboardingCompleted: true, gridBirdCrop: false });
+    expect(getSettings()).toMatchObject({ startupMode: "browse", showSplash: false, onboardingCompleted: true, labsIntroSeen: true, labBirdStats: false, gridBirdCrop: false });
   });
 
   it.each(LANGS)("no text in %s mentions birds", (lang) => {
