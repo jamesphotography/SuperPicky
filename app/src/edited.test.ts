@@ -15,6 +15,14 @@ describe("which photo an edited version comes from", () => {
       null, "b/_Z9W3333.NEF", "b/_Z9W3333.NEF", "b/_Z9W3333.NEF", null,
     ]);
   });
+  // Darktable 的 AI 降噪存成 `原名_restore.dng`，重名时加 `_1`（issue #216）。
+  // 再导出的同名 JPG 由 scanner.rs 并进 DNG 那一格，不单独出现。
+  // Darktable's neural restore; a JPG exported from it under the same name joins the DNG's cell.
+  it("finds the RAW behind Darktable's neural restore", () => {
+    expect(originals("_T3A6505.CR3", "_T3A6505_restore.dng", "_T3A6505_restore_1.dng", "_T3A6506.CR3")).toEqual([
+      null, "_T3A6505.CR3", "_T3A6505.CR3", null,
+    ]);
+  });
   it("leaves other photos alone: numbers, RAWs, videos, other folders", () => {
     expect(originals("A.NEF", "A-2.dng", "A (1).jpg", "A_DxO.NEF", "A_x.mp4", "b/A_DxO.dng", "DSC_1.NEF", "DSC_12.dng")).toEqual(Array(8).fill(null));
     expect(originals("A_x.dng", "A.mp4")).toEqual([null, null]);
