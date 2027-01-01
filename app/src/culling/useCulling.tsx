@@ -45,7 +45,7 @@ import { startAutoCull, type AutoCullItem } from "../autoCull";
 import { superpickyBurstStacks } from "../burstStack";
 import { BirdIdPanel } from "../BirdIdPanel";
 import { BirdNameLookup } from "../BirdNameLookup";
-import { allCollectionPaths, collectionIdOfRoot, fullPathOfEntry, movePhotosInCollections } from "../collections";
+import { allCollectionPaths, collectionIdOfRoot, fullPathOfEntry, isCollectionRoot, movePhotosInCollections } from "../collections";
 import { folderRoots } from "../review";
 import { announceCompletion, queueDeservesSound } from "../completionSound";
 import { engineConfigJobs } from "../engineConfigSaver";
@@ -734,7 +734,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
   /** 选完的文件夹进「待复核」；图库的上级不加，并说明原因 / Culled folders go on the review list; a folder of the whole library does not, and the user is told. */
   const listForReview = useCallback(
     async (dirs: string[]) => {
-      if (dirs.length === 0) return;
+      if (dirs.length === 0 || !getSettings().reviewEnabled) return;
       try {
         const leftOut = await reviewAddCulled(dirs);
         if (leftOut.length > 0) {
@@ -1185,14 +1185,19 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
             });
           }
         : undefined,
-    speciesMenu:
-      entry && !entry.isVideo && record
+    speciesMenu: !entry || entry.isVideo
+      ? undefined
+      : record
         ? {
             count: speciesTargets(folder, sp).length,
             current: speciesLabel(i18n.language, record.speciesCn ?? "", record.speciesEn ?? ""),
             onEdit: openSpeciesEditor,
           }
-        : undefined,
+        : // 记录还没读完先不说；收藏夹不读选片记录，说「没有」不准确。
+          // Not while records load; a collection reads none, so "no record" would be untrue.
+          folder && spReadyGen === folder.generation && !isCollectionRoot(folder.root)
+          ? { count: 0, current: "", onEdit: openSpeciesEditor }
+          : undefined,
     stitchSelection: panoEnabled ? () => openPano(panoIndices) : undefined,
     requestPano: (mode) => {
       pendingPano.current = mode;

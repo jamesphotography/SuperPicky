@@ -65,6 +65,7 @@
     "showHomeTips": "首頁顯示功能小貼士",
     "autoAdvance": "評星、旗標或色標後自動跳到下一張（單張檢視）",
     "autoRefresh": "資料夾裡有新照片時自動重新整理",
+    "reviewEnabled": "把匯入和選過的照片列入首頁的「待複核」",
     "slideshowSeconds": "投影片每張停留",
     "seconds_other": "{{count}} 秒"
   },

@@ -65,6 +65,7 @@
     "showHomeTips": "首页显示功能小贴士",
     "autoAdvance": "打星、旗标或色标后自动跳到下一张（单张视图）",
     "autoRefresh": "文件夹里有新照片时自动刷新",
+    "reviewEnabled": "把导入和选过的照片列入首页的「待复核」",
     "slideshowSeconds": "幻灯片每张停留",
     "seconds_other": "{{count}} 秒"
   },

@@ -27,6 +27,15 @@ describe("panel defaults", () => {
   });
 });
 
+describe("review list", () => {
+  it("is off by default, also for settings saved before the switch existed", () => {
+    expect(getSettings().reviewEnabled).toBe(false);
+    vi.stubGlobal("localStorage", { getItem: () => JSON.stringify({ theme: "grey" }), setItem: () => {} });
+    expect(loadSettings().reviewEnabled).toBe(false);
+    vi.unstubAllGlobals();
+  });
+});
+
 describe("loadSettings", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

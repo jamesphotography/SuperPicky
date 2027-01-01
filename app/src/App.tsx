@@ -2750,13 +2750,13 @@ export default function App() {
   const sendableCount = folder ? filterSendableIndices(targets(sel), folder.entries).length : 0;
 
   /** 这个版本的顶栏有没有这一项 / Whether this edition's top bar has the item. */
-  const reviewCard = (
+  const reviewCard = settings.reviewEnabled ? (
     <ReviewCard
       onOpen={(id) => void load(reviewRoot(id), true)}
       onFinish={(id) => void startFinish(id)}
       cull={culling.reviewCull}
     />
-  );
+  ) : null;
   const inBar = (item: ToolbarItem) => TOOLBAR.includes(item);
   const goHome = () => {
     if (fullscreenRef.current) exitFullscreen();
@@ -4031,6 +4031,11 @@ export default function App() {
                 checked={settings.autoRefresh}
                 onChange={(autoRefresh) => updateSettings({ autoRefresh })}
                 label={t("settings.autoRefresh")}
+              />
+              <Switch
+                checked={settings.reviewEnabled}
+                onChange={(reviewEnabled) => updateSettings({ reviewEnabled })}
+                label={t("settings.reviewEnabled")}
               />
               <SettingRow label={t("settings.slideshowSeconds")}>
                 <SegmentedControl

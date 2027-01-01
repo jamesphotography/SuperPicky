@@ -102,6 +102,8 @@ export interface Settings {
   autoAdvance: boolean;
   /** Reload the open folder when other programs add or delete photos. */
   autoRefresh: boolean;
+  /** 导入和选片后把照片列入首页的「待复核」，默认关闭 / Lists imported and culled photos for review on Home (default off). */
+  reviewEnabled: boolean;
   /** Slideshow: seconds per photo. */
   slideshowSeconds: number;
   /** Look for a new version once per start, in the background (default on). */
@@ -157,6 +159,7 @@ const DEFAULTS: Settings = {
   birdLiftAuto: true,
   autoAdvance: false,
   autoRefresh: true,
+  reviewEnabled: false,
   slideshowSeconds: 4,
   autoCheckUpdates: true,
   dismissedUpdate: "",

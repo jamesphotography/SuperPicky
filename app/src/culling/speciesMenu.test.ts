@@ -30,7 +30,14 @@ describe("species items in the photo menu", () => {
     expect(render(1, "")).not.toContain("editWhole");
   });
 
-  it("shows nothing without culling results, and is wired into the menu", () => {
+  it("stays visible but disabled when the photo has no culling record", () => {
+    const html = render(0, "");
+    expect(html).toContain("disabled");
+    expect(html).toContain("spSpecies.noRecord");
+    expect(html).not.toContain("spSpecies.edit");
+  });
+
+  it("shows nothing for videos and collections, and is wired into the menu", () => {
     expect(renderToStaticMarkup(createElement(SpeciesMenuItems, { onClose: () => {} }))).toBe("");
     expect(sendMenu).toContain("<SpeciesMenuItems");
     expect(app).toContain("speciesMenu={culling.speciesMenu}");

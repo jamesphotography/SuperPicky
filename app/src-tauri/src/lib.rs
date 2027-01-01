@@ -1943,6 +1943,8 @@ fn ingest_set_visible(
 async fn ingest_start(
     sources: Vec<String>,
     options: ingest::IngestOptions,
+    // 用户打开了「待复核」/ The user turned the review list on.
+    list_for_review: bool,
     state: State<'_, Arc<IngestState>>,
     ledger: State<'_, Arc<import_ledger::Ledger>>,
     app: AppHandle,
@@ -1994,7 +1996,7 @@ async fn ingest_start(
         // Without day folders the destination may be the whole library: not something to review.
         let days: Vec<PathBuf> =
             report.photo_dirs.iter().map(PathBuf::from).filter(|d| *d != options.dest_root).collect();
-        if !days.is_empty() {
+        if list_for_review && !days.is_empty() {
             ledger.add_to_review(&days);
             let _ = app.emit("review-changed", ());
         }

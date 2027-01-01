@@ -464,6 +464,8 @@ export interface SuperPickyRecord {
 export interface SuperPickyFolder {
   dbPath: string;
   matched: number;
+  /** 读到的记录总数，含对不上的 / Records read, including those that match no photo. */
+  recorded: number;
   records: (SuperPickyRecord | null)[];
   /** report.db files that exist but could not be read. */
   unreadable: string[];
@@ -837,8 +839,9 @@ export const ingestThumbUrl = (scanId: number, idx: number, attempt = 0) =>
   convertFileSrc(`${scanId}-${idx}`, "ingestthumb") + (attempt ? `?r=${attempt}` : "");
 export const ingestLargeUrl = (scanId: number, idx: number, attempt = 0) =>
   convertFileSrc(`${scanId}-${idx}-lg`, "ingestthumb") + (attempt ? `?r=${attempt}` : "");
-export const ingestStart = (sources: string[], options: IngestOptions) =>
-  invoke<IngestReport>("ingest_start", { sources, options });
+/** `listForReview`：导入的文件夹进「待复核」/ Puts the imported folders on the review list. */
+export const ingestStart = (sources: string[], options: IngestOptions, listForReview: boolean) =>
+  invoke<IngestReport>("ingest_start", { sources, options, listForReview });
 export const ingestCancel = () => invoke<void>("ingest_cancel");
 export const ingestEject = (path: string) => invoke<void>("ingest_eject", { path });
 

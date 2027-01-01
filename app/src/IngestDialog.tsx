@@ -30,6 +30,7 @@ import {
   type IngestReport,
   type ScanResult,
 } from "./api";
+import { getSettings } from "./settings";
 import { useAutoCull, type Culling } from "@culling";
 import { EraseCardDialog } from "./EraseCardDialog";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
@@ -335,7 +336,7 @@ export function IngestDialog({
         meta: activePreset ? toMetaUpdate(activePreset) : null,
         places,
         selectedPaths: selection.selectedPaths,
-      });
+      }, getSettings().reviewEnabled);
       setReport(rep);
       if (!checkOnly) autoCull.onImported(rep, dateLayout === "flat");
     } catch (e) {

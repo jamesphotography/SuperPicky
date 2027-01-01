@@ -76,6 +76,9 @@ impl BirdHint {
 pub struct SuperPickyFolder {
     pub db_path: String,
     pub matched: usize,
+    /// 读到的记录总数：`matched` 为 0 时用来区分「记录是空的」和「名字对不上」。
+    /// Records in the databases read: with `matched` at 0, tells an empty one from names that do not match.
+    pub recorded: usize,
     /// Aligned 1-to-1 with the folder's entries.
     pub records: Vec<Option<SuperPickyRecord>>,
     /// `report.db` files that exist but could not be read (corrupt, locked, other schema).
@@ -371,6 +374,7 @@ pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<SuperPickyFolder>
         records.push(rec);
     }
 
+    let recorded = db_cache.values().flatten().map(HashMap::len).sum();
     if matched == 0 {
         let same_dir = root_db.as_ref().and_then(|p| p.parent()).and_then(Path::parent) == Some(root);
         let db = match root_db.filter(|_| same_dir) {
@@ -378,7 +382,7 @@ pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<SuperPickyFolder>
             // No usable DB here, but some exist and failed: say so rather than show nothing.
             None => unreadable.first()?.clone(),
         };
-        return Some(SuperPickyFolder { db_path: db, matched: 0, records, unreadable });
+        return Some(SuperPickyFolder { db_path: db, matched: 0, recorded, records, unreadable });
     }
 
     let db_label = if db_count > 1 {
@@ -387,7 +391,7 @@ pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<SuperPickyFolder>
         first_db.unwrap_or_else(|| root.to_path_buf()).to_string_lossy().into_owned()
     };
 
-    Some(SuperPickyFolder { db_path: db_label, matched, records, unreadable })
+    Some(SuperPickyFolder { db_path: db_label, matched, recorded, records, unreadable })
 }
 
 /// 清理照片前用的选片结论，读得比界面严格 / The verdict on a photo, read more strictly than for display.
@@ -492,6 +496,24 @@ mod tests {
         assert_eq!(folder.matched, 0);
         assert_eq!(folder.unreadable, vec![db.to_string_lossy().into_owned()]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 一张都没对上时，能分出「记录是空的」和「名字对不上」/ No match: empty records or other names.
+    #[test]
+    fn tells_empty_records_from_other_names() {
+        let dir = crate::testutil::TempDir::new("sp-nomatch");
+        fs::create_dir_all(dir.path().join(".superpicky")).unwrap();
+        let conn = Connection::open(dir.path().join(".superpicky").join("report.db")).unwrap();
+        conn.execute_batch("CREATE TABLE photos (filename TEXT, has_bird INTEGER, rating INTEGER);").unwrap();
+        let load = || {
+            let f = load_for_folder(dir.path(), &["DSC_0001.NEF".to_string()]).unwrap();
+            (f.matched, f.recorded, f.unreadable.len())
+        };
+        assert_eq!(load(), (0, 0, 0));
+        conn.execute_batch("INSERT INTO photos VALUES ('OLD_1',1,2),('OLD_2',1,3);").unwrap();
+        assert_eq!(load(), (0, 2, 0));
+        conn.execute_batch("INSERT INTO photos VALUES ('DSC_0001',1,2);").unwrap();
+        assert_eq!(load(), (1, 3, 0));
     }
 
     #[test]

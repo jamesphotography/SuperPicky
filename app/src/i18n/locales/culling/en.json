@@ -1,5 +1,7 @@
 {
   "sp": {
+    "recordsEmpty": "The culling records are empty. Cull again to change species",
+    "recordsOther": "Culling records found: {{count}}, but none match these photo names. The photos may have been renamed or replaced",
     "allSpecies": "All species",
     "otherBirds": "Other birds",
     "picked": "Picked",
@@ -131,6 +133,8 @@
     }
   },
   "spSpecies": {
+    "noRecord": "Change species (no culling record)",
+    "noRecordHint": "Cull this photo first to change its species",
     "edit": "Change species…",
     "editSelected": "Change species of {{count}} photos…",
     "editWhole": "Change all \"{{name}}\" to…",

@@ -6,7 +6,7 @@ import { ICON, Kbd } from "../ui";
 
 /** 右键菜单里的改鸟种：`current` 是这张照片现在的鸟种，没认出时为空。Species items of the photo menu. */
 export interface SpeciesMenu {
-  /** 会改几张。How many photos the change applies to. */
+  /** 会改几张；0 = 这张没有选片记录，改不了。How many photos change; 0 = this one has no culling record. */
   count: number;
   current: string;
   /** `whole` = 这个鸟种的照片全部改掉。`whole` retags every photo of the current species. */
@@ -17,6 +17,24 @@ export interface SpeciesMenu {
 export function SpeciesMenuItems({ species, onClose }: { species?: SpeciesMenu; onClose: () => void }) {
   const { t } = useTranslation();
   if (!species) return null;
+  // 变灰并说明原因：直接不显示，用户会以为功能没了。
+  // Greyed out with the reason: hidden, it looked as if the feature was gone.
+  if (species.count === 0) {
+    return (
+      <>
+        <button
+          type="button"
+          disabled
+          title={t("spSpecies.noRecordHint")}
+          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-tertiary"
+        >
+          <Feather size={ICON.sm} className="shrink-0" />
+          <span>{t("spSpecies.noRecord")}</span>
+        </button>
+        <div className="my-1 border-t border-border-color" />
+      </>
+    );
+  }
   const item = (whole: boolean, label: string) => (
     <button
       type="button"

@@ -1,5 +1,7 @@
 {
   "sp": {
+    "recordsEmpty": "選片記錄是空的，重新選片後才能改鳥種",
+    "recordsOther": "有 {{count}} 筆選片記錄，但和這裡的照片名稱都對不上，可能是照片改過名或換過",
     "allSpecies": "全部鳥種",
     "otherBirds": "其他鳥類",
     "picked": "精選",
@@ -130,6 +132,8 @@
     }
   },
   "spSpecies": {
+    "noRecord": "改鳥種（這張沒有選片記錄）",
+    "noRecordHint": "選片後才能改鳥種",
     "edit": "改鳥種…",
     "editSelected": "改選取 {{count}} 張的鳥種…",
     "editWhole": "把整個「{{name}}」改為…",

@@ -36,6 +36,7 @@ function makeSp(records: (SuperPickyRecord | null)[]): SuperPickyFolder {
     dbPath: "mock/report.db",
     records,
     matched: records.filter(Boolean).length,
+    recorded: records.filter(Boolean).length,
     unreadable: [],
   };
 }

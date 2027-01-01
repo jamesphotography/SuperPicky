@@ -66,6 +66,7 @@
     "showHomeTips": "Show feature tips strip on Home",
     "autoAdvance": "Go to the next photo after a star, flag or color (single view)",
     "autoRefresh": "Refresh when new photos appear in the folder",
+    "reviewEnabled": "List imported and culled photos under “To review” on Home",
     "slideshowSeconds": "Slideshow time per photo",
     "seconds_other": "{{count}} s",
     "seconds_one": "{{count}} s"

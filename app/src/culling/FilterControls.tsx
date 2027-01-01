@@ -199,6 +199,10 @@ function ResultsBar({
         {t("sp.sectionTitle")}
         <span className="tabular font-normal text-text-tertiary">({sp.matched})</span>
       </span>
+      {/* 读不出来时另有提示 / An unreadable database has its own notice. */}
+      {sp.matched === 0 && sp.unreadable.length === 0 && (
+        <span className="text-warning">{t(sp.recorded === 0 ? "sp.recordsEmpty" : "sp.recordsOther", { count: sp.recorded })}</span>
+      )}
 
       {species && species.length > 0 && (
         <select
