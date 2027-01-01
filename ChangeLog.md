@@ -1,4 +1,4 @@
-# SuperPicky 5.1.0-beta3
+# SuperPicky 5.1.0-beta4
 
 **What's new since 5.0.9 (internal test build):**
 
@@ -14,7 +14,7 @@
 
 ---
 
-# SuperPicky 5.1.0-beta3（中文）
+# SuperPicky 5.1.0-beta4（中文）
 
 **相比 5.0.9（内部测试版）：**
 
