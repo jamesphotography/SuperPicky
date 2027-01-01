@@ -1599,6 +1599,13 @@ pub fn copy_and_verify_folder(
     }
 }
 
+/// `src` 里的文件是否正好就是 `verified` 这些；读不全时算「不是」。
+/// Whether `src` holds exactly the `verified` files; an unreadable tree counts as "no".
+fn holds_only(src: &Path, verified: &[VerifiedEntry]) -> bool {
+    let listed: BTreeSet<PathBuf> = verified.iter().map(|e| PathBuf::from(&e.src_rel)).collect();
+    snapshot_tree(src).is_ok_and(|snap| snap.files == listed)
+}
+
 /// Deletes only the verified source files whose current length and mtime still match the
 /// verification record, leaving skipped or modified files untouched.
 pub fn remove_verified_sources(
@@ -1648,6 +1655,13 @@ pub fn remove_verified_sources(
             continue;
         }
         to_remove.push(full);
+    }
+
+    // 与校验记录完全一致：整个文件夹一起移走，废纸篓里保持原来的结构，便于放回原处。
+    // Exactly what was verified: trash the folder as a whole, so it can be put back in one piece.
+    if !permanent && changed == 0 && holds_only(src, verified) {
+        trash_folder(src).map_err(io::Error::other)?;
+        return Ok(RemoveVerifiedResult { removed: to_remove.len(), changed: 0, source_removed: true });
     }
 
     if !to_remove.is_empty() {
@@ -2320,6 +2334,21 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(&dst).unwrap(), b"user");
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn holds_only_notices_files_that_were_never_verified() {
+        let dir = tmp("holds-only");
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("a.NEF"), b"a").unwrap();
+        fs::write(dir.join("sub").join("b.NEF"), b"b").unwrap();
+        let entry = |rel: PathBuf| VerifiedEntry { src_rel: rel.to_string_lossy().into_owned(), len: 1, mtime_ms: None };
+        let all = [entry("a.NEF".into()), entry(Path::new("sub").join("b.NEF"))];
+        assert!(holds_only(&dir, &all));
+        assert!(!holds_only(&dir, &all[..1]), "an extra file must keep the folder from being trashed whole");
+        fs::remove_file(dir.join("a.NEF")).unwrap();
+        assert!(!holds_only(&dir, &all));
         let _ = fs::remove_dir_all(&dir);
     }
 

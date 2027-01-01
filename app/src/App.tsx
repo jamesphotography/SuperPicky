@@ -3219,12 +3219,12 @@ export default function App() {
                 .catch((e) => setSendError(errorText(e)));
             }}
             onOpen={openAt}
-            onFolderRenamed={(oldPath, newPath) => {
+            onFoldersRenamed={(pairs) => {
               if (!folder) return;
-              const updated = replacePathPrefix(folder.root, oldPath, newPath);
+              const updated = pairs.map(([from, to]) => replacePathPrefix(folder.root, from, to)).find(Boolean);
               if (updated) {
                 void load(updated, recursive, { refresh: true, keepPos: Math.max(0, selectedPos) });
-              } else if (insideFolder(oldPath, folder, recursive)) {
+              } else if (pairs.some(([from]) => insideFolder(from, folder, recursive))) {
                 void load(folder.root, recursive, { refresh: true, keepPos: Math.max(0, selectedPos) });
               }
             }}

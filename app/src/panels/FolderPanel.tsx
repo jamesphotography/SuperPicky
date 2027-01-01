@@ -26,6 +26,7 @@ import {
   Server,
   Star,
   Trash2,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import clsx from "clsx";
@@ -61,6 +62,21 @@ import {
   type VerifiedEntry,
 } from "../api";
 import { formatBytes } from "../ingest";
+import {
+  canMoveInto,
+  hasNameClash,
+  moveFolders,
+  NO_FOLDERS,
+  rangeFolders,
+  removeCopied,
+  toggleFolder,
+  topmostFolders,
+  visibleSelection,
+  type BatchOutcome,
+  type BatchStrategy,
+  type FolderSelection,
+  type TreeRow,
+} from "../folderBatch";
 import {
   driveRootOf,
   formatSpeed,
@@ -136,7 +152,8 @@ export interface FolderPanelProps {
   onIngestCard?: (path: string) => void;
   onEjectCard?: (path: string) => void;
   onOpen: (path: string) => void;
-  onFolderRenamed?: (oldPath: string, newPath: string) => void;
+  /** 文件夹改名或移动之后，每项是 [旧路径, 新路径]。Folders were renamed or moved: [old, new] each. */
+  onFoldersRenamed?: (pairs: [string, string][]) => void;
   onFolderDeleted?: (deletedPath: string) => void;
   onDropPhotos?: (indices: number[], dest: string, mode: "move" | "copy") => void;
   onRunSuperPicky?: (path: string) => void;
@@ -176,7 +193,28 @@ type FolderDialog =
   | { kind: "moveProgress"; src: string; dest: string; destParent: string; progress: FolderMoveProgress | null; cancelling: boolean }
   | { kind: "moveVerifyDelete"; report: FolderCopyVerifyReport; destParent: string }
   | { kind: "moveMergePartial"; src: string; dest: string; movedFiles: number; skippedFiles: number }
-  | { kind: "moveError"; message: string };
+  | { kind: "moveError"; message: string }
+  | { kind: "batchPreparing" }
+  | { kind: "batchRemoving" }
+  | {
+      kind: "batchConfirm";
+      destParent: string;
+      items: FolderMovePreflight[];
+      /** 一开始就不能移动的。Folders that cannot be moved at all. */
+      blocked: BatchOutcome[];
+      batches: string[];
+      strategy: BatchStrategy;
+    }
+  | {
+      kind: "batchProgress";
+      index: number;
+      total: number;
+      name: string;
+      progress: FolderMoveProgress | null;
+      cancelling: boolean;
+    }
+  | { kind: "batchDelete"; destParent: string; copied: FolderCopyVerifyReport[]; outcomes: BatchOutcome[] }
+  | { kind: "batchResult"; outcomes: BatchOutcome[] };
 
 export function FolderPanel({
   showHidden,
@@ -187,7 +225,7 @@ export function FolderPanel({
   onIngestCard,
   onEjectCard,
   onOpen,
-  onFolderRenamed,
+  onFoldersRenamed,
   onFolderDeleted,
   onDropPhotos,
   onRunSuperPicky,
@@ -216,25 +254,35 @@ export function FolderPanel({
     isRoot: boolean;
     fromFav?: boolean;
     favIdx?: number;
+    /** 右键点在多选上时，要一起移动的文件夹。The folders to move together, on a multi-selection. */
+    multi?: string[];
   } | null>(null);
+  const [folderSel, setFolderSel] = useState<FolderSelection>(NO_FOLDERS);
+  /** 关掉「正在统计」后，它的结果作废。Closing "checking" drops its result. */
+  const batchSeq = useRef(0);
+  const batchCancelled = useRef(false);
   const [dialog, setDialog] = useState<FolderDialog | null>(null);
   const [inputVal, setInputVal] = useState("");
   const [opErr, setOpErr] = useState<string | null>(null);
   const [dragTarget, setDragTarget] = useState<{ path: string; copy: boolean } | null>(null);
-  const [draggingFolder, setDraggingFolder] = useState<string | null>(null);
+  const [draggingFolders, setDraggingFolders] = useState<readonly string[]>([]);
 
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
   const rootsRef = useRef(roots);
   rootsRef.current = roots;
-  const draggingFolderRef = useRef<string | null>(null);
+  const draggingFolderRef = useRef<readonly string[]>([]);
+  const treeRef = useRef<HTMLDivElement>(null);
   const hoverExpandTimer = useRef<{ path: string; id: number } | null>(null);
 
   useEffect(() => {
     const unlisten = listenSafe<FolderMoveProgress>("folder-move-progress", (ev) => {
       setDialog((prev) =>
-        prev?.kind === "moveProgress" ? { ...prev, progress: ev.payload } : prev,
+        prev?.kind === "moveProgress" || prev?.kind === "batchProgress" ? { ...prev, progress: ev.payload } : prev,
       );
+      // 取消可能落在两个文件夹之间，后台开始下一个时会清掉它，所以再发一次。
+      // A cancel between two folders is cleared when the next one starts, so send it again.
+      if (batchCancelled.current) void folderMoveCancel();
     });
     return () => {
       unlisten();
@@ -445,14 +493,134 @@ export function FolderPanel({
         load(oldParent),
         normPath(oldParent) === normPath(destParent) ? Promise.resolve() : load(destParent),
       ]);
-      onFolderRenamed?.(oldPath, newPath);
+      onFoldersRenamed?.([[oldPath, newPath]]);
     },
-    [load, onFolderRenamed],
+    [load, onFoldersRenamed],
   );
+
+  const openBatchMove = useCallback(
+    async (srcs: readonly string[], destParent: string) => {
+      if (srcs.length === 1) return openMoveFolder(srcs[0], destParent);
+      const seq = ++batchSeq.current;
+      setOpErr(null);
+      setDialog({ kind: "batchPreparing" });
+      const ws = await resolveStagingDir().catch(() => "");
+      const items: FolderMovePreflight[] = [];
+      const blocked: BatchOutcome[] = [];
+      const batches = new Set<string>();
+      for (const src of srcs) {
+        try {
+          items.push(await folderMovePreflight(src, destParent));
+          if (ws) for (const b of await folderAffectedBatches(ws, src).catch(() => [])) batches.add(b);
+        } catch (e) {
+          blocked.push({ src, status: "failed", message: errorText(e) });
+        }
+        if (seq !== batchSeq.current) return;
+      }
+      setDialog(
+        items.length === 0
+          ? { kind: "batchResult", outcomes: blocked }
+          : { kind: "batchConfirm", destParent, items, blocked, batches: [...batches], strategy: "rename" },
+      );
+    },
+    [openMoveFolder],
+  );
+
+  const pickDestAndMoveAll = async (srcs: string[]) => {
+    const picked = await pickDirDialog({ directory: true, multiple: false, defaultPath: parentDirOf(srcs[0]) });
+    if (typeof picked === "string" && picked) void openBatchMove(srcs, picked);
+  };
+
+  /** 更新收藏、最近、展开状态和当前文件夹，再显示没移成的。Bring everything that knows the old paths up to date. */
+  const finishBatch = async (outcomes: BatchOutcome[], destParent: string) => {
+    const moved = outcomes.flatMap((o): [string, string][] => (o.status === "moved" && o.dest ? [[o.src, o.dest]] : []));
+    for (const [from, to] of moved) {
+      renameFavoritePrefix(from, to);
+      renameRecentPrefix(from, to);
+      renameRecursivePrefix(from, to);
+      renameCompletedPrefix(from, to);
+    }
+    setExpanded((prev) => {
+      const next = new Set<string>([destParent]);
+      for (const p of prev) next.add(moved.reduce((path, [from, to]) => replacePathPrefix(path, from, to) ?? path, p));
+      return next;
+    });
+    setFolderSel(NO_FOLDERS);
+    const parents = new Set([destParent, ...outcomes.map((o) => parentDirOf(o.src))].map(normPath));
+    await Promise.all([...parents].map((p) => load(p)));
+    if (moved.length > 0) onFoldersRenamed?.(moved);
+    setDialog(outcomes.every((o) => o.status === "moved") ? null : { kind: "batchResult", outcomes });
+  };
+
+  const runBatchMove = async (d: Extract<FolderDialog, { kind: "batchConfirm" }>) => {
+    const { items, blocked, destParent, strategy } = d;
+    const at = (index: number): FolderDialog => ({
+      kind: "batchProgress",
+      index,
+      total: items.length,
+      name: baseNameOf(items[index].src),
+      progress: null,
+      cancelling: batchCancelled.current,
+    });
+    batchCancelled.current = false;
+    setDialog(at(0));
+    try {
+      await flushMarks();
+      const { outcomes, copied } = await moveFolders(items, strategy, {
+        assertFree: (p) => assertPhotosFree([p]),
+        moveSame: (src, how) => folderMoveSameVolume(src, destParent, how, "rename"),
+        copyVerify: (src, how) => folderCopyAndVerify(src, destParent, how, "rename"),
+        cancelled: () => batchCancelled.current,
+        onItem: (i) => setDialog(at(i)),
+        errorText,
+      });
+      const all = [...blocked, ...outcomes];
+      if (copied.length > 0) {
+        await load(destParent);
+        setDialog({ kind: "batchDelete", destParent, copied, outcomes: all });
+      } else {
+        await finishBatch(all, destParent);
+      }
+    } catch (e) {
+      setDialog({ kind: "moveError", message: errorText(e) });
+    } finally {
+      batchCancelled.current = false;
+    }
+  };
+
+  /** 跨磁盘的第二步：移走或保留原文件夹。Across drives, step 2: remove or keep the originals. */
+  const finishCopied = async (d: Extract<FolderDialog, { kind: "batchDelete" }>, removeSources: boolean) => {
+    const { copied, outcomes, destParent } = d;
+    if (!removeSources) {
+      // 保留是用户自己选的，不用再列出来。Keeping them was the user's choice; nothing to report.
+      return finishBatch(outcomes, destParent);
+    }
+    setDialog({ kind: "batchRemoving" });
+    try {
+      await flushMarks();
+      const removed = await removeCopied(copied, {
+        assertFree: (p) => assertPhotosFree([p]),
+        remove: (rep) => folderRemoveVerifiedSources(rep.src, rep.verified, false),
+        errorText,
+      });
+      await finishBatch([...outcomes, ...removed], destParent);
+    } catch (e) {
+      setDialog({ kind: "moveError", message: errorText(e) });
+    }
+  };
+
+  const closeDialog = () => {
+    if (!dialog || dialog.kind === "moveProgress" || dialog.kind === "batchProgress" || dialog.kind === "batchRemoving") return;
+    if (dialog.kind === "batchDelete") return void finishCopied(dialog, false);
+    batchSeq.current++;
+    setDialog(null);
+  };
 
   const submitDialog = async () => {
     if (!dialog) return;
     setOpErr(null);
+    if (dialog.kind === "batchConfirm") return runBatchMove(dialog);
+    if (dialog.kind === "batchDelete") return finishCopied(dialog, true);
     try {
       const changed =
         dialog.kind === "rename" || dialog.kind === "trash" || dialog.kind === "permDelete"
@@ -476,7 +644,7 @@ export function FolderPanel({
         renameRecursivePrefix(dialog.path, newPath);
         renameCompletedPrefix(dialog.path, newPath);
         await load(parentDirOf(dialog.path));
-        onFolderRenamed?.(dialog.path, newPath);
+        onFoldersRenamed?.([[dialog.path, newPath]]);
         setDialog(null);
       } else if (dialog.kind === "trash") {
         await flushMarks();
@@ -674,25 +842,18 @@ export function FolderPanel({
     [clearHoverExpand, toggle],
   );
 
-  const canDropFolderOn = useCallback((src: string, dest: string) => {
-    const ns = normPath(src);
-    const nd = normPath(dest);
-    if (ns === nd) return false;
-    if (within(nd, ns)) return false;
-    if (normPath(parentDirOf(ns)) === nd) return false;
-    return true;
-  }, []);
-
-  const handleFolderDragStart = useCallback((e: React.DragEvent, path: string) => {
-    e.dataTransfer.setData(FOLDER_DRAG_MIME, path);
+  const handleFolderDragStart = (e: React.DragEvent, path: string) => {
+    // 拖的是多选里的一个，就整组一起移动。Dragging one of a multi-selection takes all of it.
+    const paths = selected.length > 1 && selectedSet.has(path) ? topmostFolders(selected) : [path];
+    e.dataTransfer.setData(FOLDER_DRAG_MIME, paths[0]);
     e.dataTransfer.effectAllowed = "move";
-    draggingFolderRef.current = path;
-    setDraggingFolder(path);
-  }, []);
+    draggingFolderRef.current = paths;
+    setDraggingFolders(paths);
+  };
 
   const handleFolderDragEnd = useCallback(() => {
-    draggingFolderRef.current = null;
-    setDraggingFolder(null);
+    draggingFolderRef.current = [];
+    setDraggingFolders([]);
     setDragTarget(null);
     clearHoverExpand();
   }, [clearHoverExpand]);
@@ -701,8 +862,7 @@ export function FolderPanel({
     (e: React.DragEvent, path: string, node?: FolderNode) => {
       const types = e.dataTransfer.types;
       if (types.includes(FOLDER_DRAG_MIME)) {
-        const src = draggingFolderRef.current;
-        if (src && !canDropFolderOn(src, path)) {
+        if (!canMoveInto(draggingFolderRef.current, path)) {
           setDragTarget((prev) => (prev?.path === path ? null : prev));
           clearHoverExpand();
           return;
@@ -719,7 +879,7 @@ export function FolderPanel({
       setDragTarget((prev) => (prev?.path === path && prev.copy === e.altKey ? prev : { path, copy: e.altKey }));
       if (node) scheduleHoverExpand(node);
     },
-    [onDropPhotos, canDropFolderOn, clearHoverExpand, scheduleHoverExpand],
+    [onDropPhotos, clearHoverExpand, scheduleHoverExpand],
   );
 
   const handleDragLeave = useCallback(
@@ -734,14 +894,12 @@ export function FolderPanel({
     (e: React.DragEvent, path: string) => {
       setDragTarget(null);
       clearHoverExpand();
-      const folderSrc = e.dataTransfer.getData(FOLDER_DRAG_MIME) || draggingFolderRef.current;
-      if (folderSrc && e.dataTransfer.types.includes(FOLDER_DRAG_MIME)) {
+      if (e.dataTransfer.types.includes(FOLDER_DRAG_MIME)) {
+        const srcs = draggingFolderRef.current;
         e.preventDefault();
-        draggingFolderRef.current = null;
-        setDraggingFolder(null);
-        if (canDropFolderOn(folderSrc, path)) {
-          void openMoveFolder(folderSrc, path);
-        }
+        draggingFolderRef.current = [];
+        setDraggingFolders([]);
+        if (canMoveInto(srcs, path)) void openBatchMove(srcs, path);
         return;
       }
       if (!onDropPhotos) return;
@@ -757,7 +915,7 @@ export function FolderPanel({
         // Ignore malformed drag payload.
       }
     },
-    [onDropPhotos, canDropFolderOn, clearHoverExpand, openMoveFolder],
+    [onDropPhotos, clearHoverExpand, openBatchMove],
   );
 
   // One folder can appear twice (Pictures under the system disk and under the
@@ -774,6 +932,24 @@ export function FolderPanel({
     }
   };
   walk(roots, 0, "");
+
+  const treeRows: TreeRow[] = rows.map(({ key, node, depth }) => ({ key, path: node.path, movable: depth > 0 && !node.kind }));
+  const selected = visibleSelection(folderSel, treeRows);
+  const selectedSet = new Set(selected);
+  /** 先去掉已经看不见的，再在此基础上加选。Hidden folders drop out before the selection changes. */
+  const shownSel: FolderSelection = { paths: selectedSet, anchor: folderSel.anchor };
+
+  const clickRow = (e: React.MouseEvent, key: string, path: string) => {
+    const add = IS_MAC ? e.metaKey : e.ctrlKey;
+    if (!add && !e.shiftKey) {
+      setFolderSel(NO_FOLDERS);
+      onOpen(path);
+      return;
+    }
+    // 让 Esc 落在树上，只清除多选，不影响看图区。Focus the tree, so that Esc clears only this selection.
+    treeRef.current?.focus({ preventScroll: true });
+    setFolderSel((e.shiftKey ? rangeFolders : toggleFolder)(shownSel, treeRows, key, current));
+  };
 
   const visibleFavorites = onlyUnfinished
     ? favorites.filter((fav) => !completedFolders.has(normPath(fav.path)))
@@ -896,7 +1072,19 @@ export function FolderPanel({
           {t("folders.onlyUnfinished")}
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2" role="tree" aria-label={t("folders.title")}>
+      <div
+        ref={treeRef}
+        tabIndex={-1}
+        className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2 outline-none"
+        role="tree"
+        aria-multiselectable
+        aria-label={t("folders.title")}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape" || selected.length === 0) return;
+          e.stopPropagation();
+          setFolderSel(NO_FOLDERS);
+        }}
+      >
         {rows.map(({ key, node, depth }) => {
           const movable = depth > 0 && !node.kind;
           return (
@@ -911,14 +1099,18 @@ export function FolderPanel({
               cacheMark={depth > 0 && !node.kind}
               showAesthetics={showAesthetics}
               movable={movable}
-              dragging={draggingFolder === node.path}
+              dragging={draggingFolders.includes(node.path)}
+              selected={selectedSet.has(node.path)}
+              selecting={selected.length > 0}
               completed={completedFolders.has(normPath(node.path))}
               dropHint={dragTarget?.path === node.path ? (dragTarget.copy ? "copy" : "move") : null}
               onToggle={toggle}
-              onOpen={onOpen}
+              onClick={(e) => clickRow(e, key, node.path)}
               onContext={(x, y) => {
+                const multi = selected.length > 1 && selectedSet.has(node.path) ? topmostFolders(selected) : undefined;
+                if (!multi) setFolderSel(NO_FOLDERS);
                 const name = node.kind && TRANSLATED.has(node.kind) ? t(`folders.${node.kind}`) : node.name;
-                setCtx({ x, y, path: node.path, name, isRoot: depth === 0 || isDrive(node) || !!node.kind });
+                setCtx({ x, y, path: node.path, name, isRoot: depth === 0 || isDrive(node) || !!node.kind, multi });
               }}
               onDragStart={movable ? (e) => handleFolderDragStart(e, node.path) : undefined}
               onDragEnd={movable ? handleFolderDragEnd : undefined}
@@ -930,7 +1122,29 @@ export function FolderPanel({
         })}
       </div>
 
-      {ctx && (
+      {ctx?.multi && (
+        <ContextMenu x={ctx.x} y={ctx.y} onClose={() => setCtx(null)}>
+          <MenuButton
+            icon={FolderInput}
+            label={ctx.multi.length > 1 ? t("fileops.moveFolders", { count: ctx.multi.length }) : t("fileops.moveFolder")}
+            onClick={() => {
+              const srcs = ctx.multi!;
+              setCtx(null);
+              void pickDestAndMoveAll(srcs);
+            }}
+          />
+          <MenuButton
+            icon={X}
+            label={t("fileops.clearFolderSelection")}
+            onClick={() => {
+              setCtx(null);
+              setFolderSel(NO_FOLDERS);
+            }}
+          />
+        </ContextMenu>
+      )}
+
+      {ctx && !ctx.multi && (
         <ContextMenu x={ctx.x} y={ctx.y} onClose={() => setCtx(null)}>
           {ctx.fromFav ? (
             <>
@@ -1080,22 +1294,27 @@ export function FolderPanel({
                         ? t("fileops.moveFolderVerifyTitle")
                         : dialog.kind === "moveMergePartial"
                           ? t("fileops.moveMergePartialTitle")
+                          : dialog.kind === "batchConfirm"
+                            ? t("fileops.batchMoveTitle", { count: dialog.items.length })
+                          : dialog.kind === "batchPreparing" || dialog.kind === "batchProgress" || dialog.kind === "batchRemoving"
+                            ? t("fileops.batchMovingTitle")
+                          : dialog.kind === "batchDelete"
+                            ? t("fileops.moveFolderVerifyTitle")
+                          : dialog.kind === "batchResult"
+                            ? t("fileops.batchResultTitle")
                           : dialog.kind === "moveError"
                             ? t("fileops.moveFolderFailedTitle")
                             : t("fileops.permTitle")
           }
-          onClose={() => {
-            if (dialog.kind === "moveProgress") return;
-            setDialog(null);
-          }}
+          onClose={closeDialog}
           widthClass={
-            dialog.kind === "moveConfirm" || dialog.kind === "moveProgress" || dialog.kind === "moveVerifyDelete"
+            dialog.kind === "moveConfirm" || dialog.kind === "moveProgress" || dialog.kind === "moveVerifyDelete" || dialog.kind.startsWith("batch")
               ? "max-w-lg"
               : "max-w-md"
           }
         >
           <div className="flex flex-col gap-3 text-sm">
-            {(dialog.kind === "rename" || dialog.kind === "trash" || dialog.kind === "moveConfirm") && dialog.batches.length > 0 && (
+            {(dialog.kind === "rename" || dialog.kind === "trash" || dialog.kind === "moveConfirm" || dialog.kind === "batchConfirm") && dialog.batches.length > 0 && (
               <div className="flex items-start gap-2 rounded-md bg-warning/15 p-2.5 text-xs text-warning">
                 <AlertTriangle size={ICON.sm} className="mt-0.5 shrink-0" />
                 <span>{t("fileops.affectedBatchesWarn", { count: dialog.batches.length, names: dialog.batches.join(", ") })}</span>
@@ -1269,7 +1488,44 @@ export function FolderPanel({
               </div>
             )}
 
-            {dialog.kind === "moveProgress" && (() => {
+            {dialog.kind === "batchConfirm" && (
+              <BatchConfirmBody
+                destParent={dialog.destParent}
+                items={dialog.items}
+                blocked={dialog.blocked}
+                strategy={dialog.strategy}
+                onStrategy={(strategy) =>
+                  setDialog((prev) => (prev?.kind === "batchConfirm" ? { ...prev, strategy } : prev))
+                }
+              />
+            )}
+
+            {(dialog.kind === "batchPreparing" || dialog.kind === "batchRemoving") && (
+              <p className="m-0 text-xs text-text-secondary">
+                {dialog.kind === "batchPreparing" ? t("fileops.batchPreparing") : t("fileops.batchRemoving")}
+              </p>
+            )}
+
+            {dialog.kind === "batchDelete" && (
+              <div className="flex flex-col gap-2.5">
+                <div className="flex items-start gap-2 rounded-md bg-success/15 p-2.5 text-xs text-success">
+                  <CheckCircle2 size={ICON.md} className="mt-0.5 shrink-0" />
+                  <span>{t("fileops.batchVerifiedBody", { count: dialog.copied.length })}</span>
+                </div>
+                <FolderLines lines={dialog.copied.map((c) => ({ path: c.src }))} />
+                <p className="m-0 text-xs leading-relaxed text-text-secondary">{t("fileops.batchDeleteAsk")}</p>
+              </div>
+            )}
+
+            {dialog.kind === "batchResult" && <BatchResultBody outcomes={dialog.outcomes} />}
+
+            {dialog.kind === "batchProgress" && (
+              <p className="m-0 truncate text-sm text-text-primary" title={dialog.name}>
+                {t("fileops.batchProgress", { index: dialog.index + 1, total: dialog.total, name: dialog.name })}
+              </p>
+            )}
+
+            {(dialog.kind === "moveProgress" || (dialog.kind === "batchProgress" && dialog.progress)) && (() => {
               const p = dialog.progress;
               const pct = p
                 ? p.bytesTotal > 0
@@ -1381,24 +1637,31 @@ export function FolderPanel({
             {opErr && <ErrorBanner compact message={opErr} />}
 
             <div className="flex justify-end gap-2 pt-1">
-              {dialog.kind === "moveProgress" ? (
+              {dialog.kind === "batchRemoving" ? null : dialog.kind === "batchPreparing" ? (
+                <Button variant="ghost" onClick={closeDialog}>
+                  {t("batches.cancel")}
+                </Button>
+              ) : dialog.kind === "moveProgress" || dialog.kind === "batchProgress" ? (
                 <Button
                   variant="ghost"
                   disabled={dialog.cancelling}
                   onClick={() => {
-                    setDialog((prev) => (prev?.kind === "moveProgress" ? { ...prev, cancelling: true } : prev));
+                    if (dialog.kind === "batchProgress") batchCancelled.current = true;
+                    setDialog((prev) =>
+                      prev?.kind === "moveProgress" || prev?.kind === "batchProgress" ? { ...prev, cancelling: true } : prev,
+                    );
                     void folderMoveCancel();
                   }}
                 >
                   {t("batches.cancel")}
                 </Button>
-              ) : dialog.kind === "moveError" || dialog.kind === "moveMergePartial" ? (
+              ) : dialog.kind === "moveError" || dialog.kind === "moveMergePartial" || dialog.kind === "batchResult" ? (
                 <Button variant="primary" onClick={() => setDialog(null)}>
                   {t("batches.close")}
                 </Button>
-              ) : dialog.kind === "moveVerifyDelete" ? (
+              ) : dialog.kind === "moveVerifyDelete" || dialog.kind === "batchDelete" ? (
                 <>
-                  <Button variant="secondary" onClick={() => setDialog(null)}>
+                  <Button variant="secondary" onClick={closeDialog}>
                     {t("fileops.moveKeepSource")}
                   </Button>
                   <Button variant="primary" icon={Trash2} onClick={() => void submitDialog()}>
@@ -1417,8 +1680,8 @@ export function FolderPanel({
                   >
                     {dialog.kind === "permDelete"
                       ? t("fileops.confirmPermDelete")
-                      : dialog.kind === "moveConfirm"
-                        ? dialog.preflight.sameVolume
+                      : dialog.kind === "moveConfirm" || dialog.kind === "batchConfirm"
+                        ? (dialog.kind === "moveConfirm" ? dialog.preflight.sameVolume : dialog.items.every((i) => i.sameVolume))
                           ? t("fileops.confirmMove")
                           : t("fileops.startCopyVerify")
                         : t("fileops.confirm")}
@@ -1429,6 +1692,110 @@ export function FolderPanel({
           </div>
         </DialogShell>
       )}
+    </div>
+  );
+}
+
+/** 一列文件夹，可带原因。A list of folders, each with an optional reason. */
+function FolderLines({ lines }: { lines: { path: string; note?: string }[] }) {
+  return (
+    <ul className="m-0 flex max-h-44 list-none flex-col gap-1 overflow-y-auto rounded-md border border-border-color bg-bg-primary/60 p-2.5 text-xs">
+      {lines.map(({ path, note }) => (
+        <li key={path} className="flex flex-col">
+          <span className="break-all font-mono text-text-primary">{path}</span>
+          {note && <span className="text-text-tertiary">{note}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function BatchConfirmBody({
+  destParent,
+  items,
+  blocked,
+  strategy,
+  onStrategy,
+}: {
+  destParent: string;
+  items: FolderMovePreflight[];
+  blocked: BatchOutcome[];
+  strategy: BatchStrategy;
+  onStrategy: (s: BatchStrategy) => void;
+}) {
+  const { t } = useTranslation();
+  const sum = (f: (i: FolderMovePreflight) => number) => items.reduce((n, i) => n + f(i), 0);
+  const choices: [BatchStrategy, string, string][] = [
+    ["rename", t("fileops.batchRename"), t("fileops.conflictRenameFolderDesc")],
+    ["merge", t("fileops.conflictMerge"), t("fileops.batchMergeDesc")],
+  ];
+  return (
+    <div className="flex flex-col gap-2.5">
+      <FolderLines lines={items.map((i) => ({ path: i.src }))} />
+      <div className="flex flex-col gap-0.5 text-xs">
+        <span className="text-text-tertiary">{t("fileops.moveTo")}</span>
+        <span className="break-all font-mono text-text-primary">{destParent}</span>
+      </div>
+      <p className="m-0 text-xs text-text-secondary">
+        {t("fileops.moveFolderStats", {
+          files: sum((i) => i.fileCount).toLocaleString(),
+          dirs: sum((i) => i.dirCount).toLocaleString(),
+          size: formatBytes(sum((i) => i.totalBytes)),
+        })}
+      </p>
+      {blocked.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs text-warning">{t("fileops.batchBlocked", { count: blocked.length })}</span>
+          <FolderLines lines={blocked.map((b) => ({ path: b.src, note: b.message }))} />
+        </div>
+      )}
+      {hasNameClash(items) && (
+        <div className="flex flex-col gap-2 rounded-md border border-warning/35 bg-warning/10 p-2.5 text-xs">
+          <div className="flex items-start gap-2 font-medium text-warning">
+            <AlertTriangle size={ICON.sm} className="mt-0.5 shrink-0" />
+            <span>{t("fileops.batchClash")}</span>
+          </div>
+          {choices.map(([value, label, desc]) => (
+            <label key={value} className="flex cursor-pointer items-start gap-2 pl-1 text-text-primary">
+              <input
+                type="radio"
+                name="batch-folder-conflict"
+                className="mt-0.5"
+                checked={strategy === value}
+                onChange={() => onStrategy(value)}
+              />
+              <span className="flex flex-col gap-0.5">
+                <span className="font-medium">{label}</span>
+                <span className="text-text-secondary">{desc}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
+      {items.some((i) => !i.sameVolume) && (
+        <div className="flex items-start gap-2 rounded-md bg-select/15 p-2.5 text-xs text-text-primary">
+          <AlertTriangle size={ICON.sm} className="mt-0.5 shrink-0 text-select" />
+          <span className="leading-relaxed">{t("fileops.batchCrossNote")}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BatchResultBody({ outcomes }: { outcomes: BatchOutcome[] }) {
+  const { t } = useTranslation();
+  const moved = outcomes.filter((o) => o.status === "moved").length;
+  const note = (o: BatchOutcome): string | undefined => {
+    if (o.status === "partial") return t("fileops.batchPartial");
+    if (o.status === "cancelled") return t("fileops.batchCancelled");
+    if (o.status === "kept") return `${t("fileops.batchKept")} ${o.message ?? ""}`.trim();
+    return o.message;
+  };
+  return (
+    <div className="flex flex-col gap-2.5 text-xs">
+      {moved > 0 && <p className="m-0 text-text-primary">{t("fileops.batchMovedCount", { count: moved })}</p>}
+      <p className="m-0 text-warning">{t("fileops.batchNotMoved", { count: outcomes.length - moved })}</p>
+      <FolderLines lines={outcomes.filter((o) => o.status !== "moved").map((o) => ({ path: o.src, note: note(o) }))} />
     </div>
   );
 }
@@ -1445,10 +1812,14 @@ interface RowProps {
   speed: boolean;
   movable: boolean;
   dragging: boolean;
+  /** 在多选里。Part of the multi-selection. */
+  selected: boolean;
+  /** 有多选时，打开着但没选中的文件夹不带底色，免得看着像选中了。While selecting, the open folder loses its fill. */
+  selecting: boolean;
   completed: boolean;
   dropHint: "move" | "copy" | null;
   onToggle: (n: FolderNode) => void;
-  onOpen: (path: string) => void;
+  onClick: (e: React.MouseEvent) => void;
   onContext: (x: number, y: number) => void;
   onDragStart?: (e: React.DragEvent) => void;
   onDragEnd?: () => void;
@@ -1468,10 +1839,12 @@ const FolderRow = memo(function FolderRow({
   cacheMark,
   movable,
   dragging,
+  selected,
+  selecting,
   completed,
   dropHint,
   onToggle,
-  onOpen,
+  onClick,
   onContext,
   onDragStart,
   onDragEnd,
@@ -1505,18 +1878,20 @@ const FolderRow = memo(function FolderRow({
     <div
       role="treeitem"
       aria-expanded={hasKids ? open : undefined}
-      aria-selected={active}
+      aria-selected={active || selected}
       draggable={movable}
       className={clsx(
         "flex h-7 items-center gap-1.5 rounded-md pr-2 text-sm transition-colors",
-        active ? "bg-card-active font-medium text-text-primary" : "text-text-secondary hover:bg-surface hover:text-text-primary",
+        selected && "bg-select/25 text-text-primary",
+        active && "font-medium",
+        selected ? "hover:bg-select/30" : active && !selecting ? "bg-card-active text-text-primary" : "text-text-secondary hover:bg-surface hover:text-text-primary",
         dropHint && "ring-2 ring-select bg-select/15 text-text-primary",
         dragging && "opacity-45",
       )}
       style={{ paddingLeft: 4 + depth * 14 }}
       title={cacheTip ? `${node.path}\n${cacheTip}` : node.path}
-      onClick={() => onOpen(node.path)}
-      onDoubleClick={() => hasKids && onToggle(node)}
+      onClick={onClick}
+      onDoubleClick={(e) => hasKids && !e.metaKey && !e.ctrlKey && !e.shiftKey && onToggle(node)}
       onContextMenu={(e) => {
         e.preventDefault();
         onContext(e.clientX, e.clientY);

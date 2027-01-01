@@ -1782,13 +1782,20 @@ async fn folder_remove_verified_sources(
     src: String,
     verified: Vec<fileops::VerifiedEntry>,
     permanent: bool,
+    ledger: State<'_, Arc<import_ledger::Ledger>>,
 ) -> Result<fileops::RemoveVerifiedResult, String> {
+    let ledger = Arc::clone(&ledger);
     tauri::async_runtime::spawn_blocking(move || {
-        fileops::remove_verified_sources(std::path::Path::new(&src), &verified, permanent)
+        let folder = std::path::Path::new(&src);
+        let files = fileops::files_below(folder);
+        let res = fileops::remove_verified_sources(folder, &verified, permanent).map_err(|e| e.to_string())?;
+        // 与 `folder_trash` 一致：移走的原件记入导入台账 / Like `folder_trash`, tell the import ledger.
+        let gone: Vec<_> = files.into_iter().filter(|p| !p.exists()).collect();
+        ledger.discard(&gone);
+        Ok(res)
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())
 }
 
 fn resolve_bundles(thumbs: &Thumbs, generation: u64, items: &[(u32, Vec<String>)]) -> Result<Vec<fileops::Bundle>, String> {
