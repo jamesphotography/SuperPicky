@@ -475,6 +475,7 @@
     "viewResults": "檢視選鳥結果",
     "startBtn": "開始選片",
     "resumeBtn": "繼續處理",
+    "rerunBtn": "重新選片",
     "startQueueBtn": "開始選片（{{folders}} 個資料夾 · {{photos}} 張）",
     "stopBtn": "停止選片",
     "liveMonitor": "即時裁切預覽",

@@ -309,6 +309,18 @@ export function planStart(entries: SpStartEntry[]): { items: SpQueueItem[]; conf
 }
 
 /**
+ * 点「开始」是否只会把选过的文件夹全部重选：这时按钮应写「重新选片」。
+ *
+ * Whether Start would only cull finished folders again, so the button should say so.
+ *
+ * @param entries - 列表里可以开始的文件夹 / The startable folders.
+ * @returns 全部是重选时为 true，空列表为 false / True when every folder is rerun; false for none.
+ */
+export function rerunsEverything(entries: SpStartEntry[]): boolean {
+  return entries.length > 0 && planStart(entries).items.every((i) => i.action === "reprocess");
+}
+
+/**
  * 只补跑新照片、而美学占比或排名算法已经变了的文件夹：旧星级不会重排，开始前要让用户选。
  *
  * Folders about to cull only new photos although the aesthetics share or formula changed: their older

@@ -47,6 +47,7 @@ import { applyEngineValues, DEFAULT_PARAMS, type QuickParams, quickPair } from "
 import { getSuperPickyConfig } from "./superpickyRunner";
 import {
   planStart,
+  rerunsEverything,
   shareChange,
   runOptionsFor,
   sharedOptionsFrom,
@@ -500,6 +501,19 @@ export function SuperPickyWorkbench({
   // The button says "Resume" only when Start really resumes.
   const isResumable = !running && runnableEntries.some((e) => resumable(e) && e.mode !== "rerun");
 
+  const toStartEntry = (e: QueueEntry): SpStartEntry => ({
+    dir: e.dir,
+    resumable: resumable(e),
+    processed: e.plan?.processed ?? null,
+    total: e.plan?.unrecorded?.photos ?? e.plan?.photos.total ?? 0,
+    unrecorded: e.plan?.unrecorded?.folders,
+    rerun: e.mode === "rerun",
+    previousShare: e.plan?.previousAestheticsWeight,
+    olderFormula: e.plan?.olderRatingFormula,
+  });
+  /** 都选过了，再点只会重选 / Everything is culled already: Start would only do it again. */
+  const onlyReruns = !running && rerunsEverything(runnableEntries.map(toStartEntry));
+
   const handleStartClick = async () => {
     if (running) {
       onCancel();
@@ -521,16 +535,7 @@ export function SuperPickyWorkbench({
     // this page last read. Unreadable settings leave the values shown here.
     await readConfig().catch(() => undefined);
     setStarting(false);
-    const startEntries = runnableEntries.map((e): SpStartEntry => ({
-      dir: e.dir,
-      resumable: resumable(e),
-      processed: e.plan?.processed ?? null,
-      total: e.plan?.unrecorded?.photos ?? e.plan?.photos.total ?? 0,
-      unrecorded: e.plan?.unrecorded?.folders,
-      rerun: e.mode === "rerun",
-      previousShare: e.plan?.previousAestheticsWeight,
-      olderFormula: e.plan?.olderRatingFormula,
-    }));
+    const startEntries = runnableEntries.map(toStartEntry);
     const { ratingAlgorithm, aesShare } = paramsRef.current;
     const change = shareChange(startEntries, ratingAlgorithm === "v2" ? aesShare : null);
     if (change) {
@@ -1198,7 +1203,7 @@ export function SuperPickyWorkbench({
 
           {viewResultDir && !running && (
             <Button
-              variant="secondary"
+              variant={onlyReruns ? "primary" : "secondary"}
               icon={ArrowRight}
               onClick={() => onViewResults(viewResultDir, Boolean(runState?.organized))}
             >
@@ -1207,7 +1212,7 @@ export function SuperPickyWorkbench({
           )}
 
           <Button
-            variant={running ? "secondary" : "primary"}
+            variant={running || (onlyReruns && viewResultDir) ? "secondary" : "primary"}
             className={running ? "border-danger/50 text-danger hover:bg-danger/15" : undefined}
             icon={running ? Square : Play}
             disabled={(!running && (starting || !params.loaded || runnableEntries.length === 0 || Boolean(engineMissing))) || Boolean(runState?.cancelling)}
@@ -1219,12 +1224,14 @@ export function SuperPickyWorkbench({
                 : t("workbench.stopBtn")
               : isResumable
                 ? t("workbench.resumeBtn")
-                : runnableEntries.length > 1
-                  ? t("workbench.startQueueBtn", {
-                      folders: runnableEntries.length,
-                      photos: totalRunPhotos,
-                    })
-                  : t("workbench.startBtn")}
+                : onlyReruns
+                  ? t("workbench.rerunBtn")
+                  : runnableEntries.length > 1
+                    ? t("workbench.startQueueBtn", {
+                        folders: runnableEntries.length,
+                        photos: totalRunPhotos,
+                      })
+                    : t("workbench.startBtn")}
           </Button>
         </footer>
         {tipsBar}
