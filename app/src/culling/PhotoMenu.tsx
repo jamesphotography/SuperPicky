@@ -9,6 +9,8 @@ export interface SpeciesMenu {
   /** 会改几张；0 = 这张没有选片记录，改不了。How many photos change; 0 = this one has no culling record. */
   count: number;
   current: string;
+  /** 这张是修后的版本，鸟种跟原片走 / An edited version: its species is the original's. */
+  edited?: boolean;
   /** `whole` = 这个鸟种的照片全部改掉。`whole` retags every photo of the current species. */
   onEdit: (whole: boolean) => void;
 }
@@ -25,11 +27,11 @@ export function SpeciesMenuItems({ species, onClose }: { species?: SpeciesMenu; 
         <button
           type="button"
           disabled
-          title={t("spSpecies.noRecordHint")}
+          title={t(species.edited ? "spSpecies.editedHint" : "spSpecies.noRecordHint")}
           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-tertiary"
         >
           <Feather size={ICON.sm} className="shrink-0" />
-          <span>{t("spSpecies.noRecord")}</span>
+          <span>{t(species.edited ? "spSpecies.edited" : "spSpecies.noRecord")}</span>
         </button>
         <div className="my-1 border-t border-border-color" />
       </>

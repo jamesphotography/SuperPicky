@@ -142,6 +142,10 @@
     "unmarkDone": "取消已完成標記",
     "onlyUnfinished": "只看未完成"
   },
+  "edited": {
+    "badge": "已修",
+    "title": "修後的版本，原片是 {{name}}"
+  },
   "grid": {
     "items_other": "{{count}} 項",
     "paired": "RAW+JPEG 已合併"

@@ -2,6 +2,7 @@
  * 按选片结果和风光美学分筛选、排序照片的规则（纯函数，不碰界面）。
  * The rules for filtering and sorting photos by culling results and aesthetics scores (pure).
  */
+import { recordOrOriginal } from "../edited";
 import type { AestheticsFolder, SuperPickyFolder } from "../api";
 import { compareSp, type SpSortKey } from "../spSort";
 
@@ -132,6 +133,8 @@ export interface CullingView {
   aeFilter: AestheticsFilter;
   /** 界面是英文时按英文鸟名筛选 / The UI is in English: species are matched by English name. */
   english: boolean;
+  /** 修后版本的原片下标（见 edited.ts）：没有自己的记录时用原片的 / Originals of edited versions, whose records they borrow. */
+  originals?: Int32Array;
 }
 
 /**
@@ -281,7 +284,7 @@ export function matchesCulling(v: CullingView, idx: number, isVideo: boolean): b
   const { sp, aesthetics, spFilter, aeFilter } = v;
   if (sp && isSpFiltering(spFilter)) {
     if (isVideo) return false;
-    const r = sp.records[idx];
+    const r = recordOrOriginal(sp.records, v.originals, idx);
     if (!r) return false;
     if (spFilter.species !== null && !matchesSpecies(r, spFilter.species, v.english)) return false;
     if (spFilter.pickedOnly && !r.picked) return false;
@@ -295,7 +298,7 @@ export function matchesCulling(v: CullingView, idx: number, isVideo: boolean): b
   }
   if (aesthetics && isAeFiltering(aeFilter)) {
     if (isVideo) return false;
-    const ar = aesthetics.records[idx];
+    const ar = recordOrOriginal(aesthetics.records, v.originals, idx);
     if (aeFilter.unscoredOnly) {
       if (ar) return false;
     } else if (aeFilter.minIaa !== null) {
@@ -310,18 +313,18 @@ export function matchesCulling(v: CullingView, idx: number, isVideo: boolean): b
  * The order by culling result or score, or `null` for the ordinary one. Ties are 0: the caller breaks them.
  */
 export function compareCulling(
-  { sp, aesthetics, spFilter, aeFilter }: CullingView,
+  { sp, aesthetics, spFilter, aeFilter, originals }: CullingView,
   isVideo: (idx: number) => boolean,
   rating: (idx: number) => number,
 ): ((a: number, b: number) => number) | null {
   if (sp && spFilter.sort !== "name") {
     const key = (idx: number): SpSortKey =>
-      isVideo(idx) ? { record: null, rating: -Infinity } : { record: sp.records[idx], rating: rating(idx) };
+      isVideo(idx) ? { record: null, rating: -Infinity } : { record: recordOrOriginal(sp.records, originals, idx), rating: rating(idx) };
     return (a, b) => compareSp(spFilter.sort, key(a), key(b));
   }
   if (aesthetics && aeFilter.sort !== "none") {
     const score = (idx: number): number => {
-      const ar = isVideo(idx) ? null : aesthetics.records[idx];
+      const ar = isVideo(idx) ? null : recordOrOriginal(aesthetics.records, originals, idx);
       if (!ar) return -Infinity;
       return aeFilter.sort === "iaa" ? ar.iaaScore : ar.iqaScore;
     };

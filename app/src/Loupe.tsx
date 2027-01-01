@@ -1,3 +1,4 @@
+import { EditedBadge } from "./EditedBadge";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ExternalLink, Flag as FlagIcon, X } from "lucide-react";
@@ -905,6 +906,7 @@ export function Loupe({ generation, entries, items, pos, mark, zoom, onZoom, own
       wrapLabel
     >
       <span className="min-w-0 truncate">{fileName(entries[idx])}</span>
+      <EditedBadge entries={entries} idx={idx} className="bg-success/30 text-success" />
       {entries[idx].hasDop && (
         <span className="rounded bg-info/30 px-1 py-px text-2xs font-semibold leading-tight text-info">
           DOP

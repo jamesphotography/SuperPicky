@@ -1,3 +1,4 @@
+import { EditedBadge } from "./EditedBadge";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Crosshair, RotateCcw, X } from "lucide-react";
@@ -236,6 +237,7 @@ export function Compare({
               : `#${slot + 1}`}
           </span>
           <span className="min-w-0 truncate">{fileName(entry)}</span>
+          <EditedBadge entries={entries} idx={idx} className="bg-success/30 text-success" />
           {entry.hasDop && (
             <span className="rounded bg-info/30 px-1 py-px text-2xs font-semibold leading-tight text-info">
               DOP

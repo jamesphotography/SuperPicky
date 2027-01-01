@@ -11,6 +11,7 @@
 - **Fixed**: resetting a parent folder could take apart day folders inside it that had no culling records
 - **Change species** now opens with the species found in this cull, most photographed first, and lists them first in searches; double-click to apply
 - Resetting a folder more than 2 levels deep now needs a second confirmation, and one holding several day folders is refused, so a parent folder picked by mistake is not mixed up
+- **Edited versions** such as `A_DxO.dng` saved next to the original now show right behind it with an "Edited" tag, and pass the same species and culling filters. They are not counted as culled photos
 
 ---
 
@@ -27,6 +28,7 @@
 - **修复**：重置上级文件夹时，可能把里面没有选片记录的日期文件夹拆开
 - **改鸟种**打开就列出这次拍到的鸟种，张数多的在前，搜索时也排在最前；双击直接改
 - 重置超过 2 层子文件夹的文件夹要再确认一次；里面有多个日期文件夹时不能一起重置，避免误选上级文件夹把照片混在一起
+- **修后的版本**：存在原片旁边的 `原名_DxO.dng` 等文件会紧跟在原片后面，带「已修」标记；按鸟种或选片结果筛选时和原片一起出现，不计入选片张数
 
 ---
 

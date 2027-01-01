@@ -1,3 +1,5 @@
+import { EditedTag } from "./EditedBadge";
+import { originalsOf } from "./edited";
 import { useTranslation } from "react-i18next";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -47,6 +49,7 @@ interface Props {
 const NONE: ReadonlySet<number> = new Set();
 
 export function Filmstrip({ generation, entries, items, pos, partnerPos = -1, selection = NONE, onSelect, onContext, reach = items, stackTiles = null, onToggleStack }: Props) {
+  const originals = originalsOf(entries);
   const ref = useRef<HTMLDivElement>(null);
   const reachable = useMemo(() => (reach === items ? null : new Set(reach)), [reach, items]);
   const height = Math.round(FILMSTRIP_HEIGHT * useUiScale());
@@ -111,6 +114,7 @@ export function Filmstrip({ generation, entries, items, pos, partnerPos = -1, se
               generation={generation}
               idx={idx}
               entry={entries[idx]}
+              original={originals[idx] >= 0 ? entries[originals[idx]].rel : null}
               start={c.start}
               size={cell}
               mark={getMark(idx)}
@@ -135,6 +139,8 @@ interface CellProps {
   generation: number;
   idx: number;
   entry: Entry;
+  /** 修后的版本：原片的路径 / Edited version: its original's path. */
+  original: string | null;
   start: number;
   size: number;
   mark: Mark;
@@ -149,7 +155,7 @@ interface CellProps {
   onContext?: (idx: number, x: number, y: number) => void;
 }
 
-const FilmCell = memo(function FilmCell({ generation, idx, entry, start, size, mark, selected, partner, checked, dimmed, stackTile, onToggleStack, imgVer: _imgVer, onSelect, onContext }: CellProps) {
+const FilmCell = memo(function FilmCell({ generation, idx, entry, original, start, size, mark, selected, partner, checked, dimmed, stackTile, onToggleStack, imgVer: _imgVer, onSelect, onContext }: CellProps) {
   const { t } = useTranslation();
   const stack = stackTile?.stack;
   const total = stack?.members.length ?? 0;
@@ -192,6 +198,9 @@ const FilmCell = memo(function FilmCell({ generation, idx, entry, start, size, m
         )}
         {!entry.isVideo && mark.flag === "pick" && <FlagIcon size={ICON.xs} className="film-flag fill-pick text-pick" />}
         {!entry.isVideo && mark.flag === "reject" && <X size={ICON.xs} strokeWidth={2.5} className="film-flag text-reject" />}
+        {original && (
+          <EditedTag original={original} className={clsx("absolute right-1 bg-success/85 text-bg-primary", entry.hasDop ? "bottom-5" : "bottom-1")} />
+        )}
         {entry.hasDop && (
           <span
             className="pointer-events-none absolute right-1 bottom-1 rounded bg-info/85 px-1 text-2xs font-semibold leading-tight text-bg-primary"

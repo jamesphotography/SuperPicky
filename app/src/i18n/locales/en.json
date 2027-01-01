@@ -144,6 +144,10 @@
     "unmarkDone": "Unmark Done",
     "onlyUnfinished": "Unfinished only"
   },
+  "edited": {
+    "badge": "Edited",
+    "title": "Edited version of {{name}}"
+  },
   "grid": {
     "items_one": "{{count}} item",
     "items_other": "{{count}} items",

@@ -132,6 +132,7 @@ import { IS_MAC } from "./platform";
 import { baseName, indexForFile, OpenQueue, selectionForFiles } from "./openFile";
 import { viewAfterOpen } from "./openView";
 import { saveSpSort } from "./culling/filter";
+import { originalsOf, placeEdited, recordOrOriginal } from "./edited";
 import { buildTimeKeys, compareEntryIndices, loadSortOrder, saveSortOrder, type SortOrder } from "./sortOrder";
 import {
   buildStackedTiles,
@@ -1099,7 +1100,7 @@ export default function App() {
     const isEn = i18n.language === "en";
     return all.filter((i) => {
       const e = folder.entries[i];
-      if (useMeta && !matchesMetaFilter(metaFilter, e, activeMetaList?.[i] ?? null, sp?.records[i] ?? null, isEn)) {
+      if (useMeta && !matchesMetaFilter(metaFilter, e, activeMetaList?.[i] ?? null, sp ? recordOrOriginal(sp.records, originalsOf(folder.entries), i) : null, isEn)) {
         return false;
       }
       if (!matchesMedia(e, filter.media)) return false;
@@ -1120,7 +1121,8 @@ export default function App() {
   // The filtered & sorted view: indices into folder.entries.
   const baseItems = useMemo(() => {
     if (!folder) return [];
-    if (!culling.filterActive && sortOrder === "name") return preCullingItems;
+    const originals = originalsOf(folder.entries);
+    if (!culling.filterActive && sortOrder === "name") return placeEdited(preCullingItems, (i) => i, originals);
     const filtered = culling.filterActive
       ? preCullingItems.filter((i) => culling.matches(i))
       : [...preCullingItems];
@@ -1130,7 +1132,7 @@ export default function App() {
     } else if (sortOrder !== "name") {
       filtered.sort((a, b) => compareEntryIndices(folder.entries, a, b, sortOrder, timeKeys));
     }
-    return filtered;
+    return placeEdited(filtered, (i) => i, originals);
   }, [folder, preCullingItems, sortOrder, timeKeys, culling.filterActive, culling.matches, culling.compare]);
 
   const spSpecies = useMemo(
@@ -1191,7 +1193,10 @@ export default function App() {
     };
     const spStacks = culling.groupBursts(baseItems, burstEntries, burstMark, activeTaken, settings.burstFps);
     if (!activeTaken) return spStacks;
-    const others = sp ? baseItems.filter((i) => !sp.records[i]) : baseItems;
+    // 修后的版本和原片拍摄时间相同，但不是连拍里的一张。
+    // An edited version has its original's capture time, but is not a frame of the burst.
+    const originals = originalsOf(folder.entries);
+    const others = baseItems.filter((i) => !sp?.records[i] && originals[i] < 0);
     return [
       ...spStacks,
       ...detectBurstStacks(others, burstEntries, activeTaken, burstMark, {
@@ -1207,7 +1212,7 @@ export default function App() {
       countBurstControlItems(
         baseItems,
         (i) => !!sp?.records[i],
-        (i) => !!folder?.entries[i]?.isVideo,
+        (i) => !!folder && (folder.entries[i].isVideo || originalsOf(folder.entries)[i] >= 0),
       ),
     [baseItems, sp, folder],
   );
@@ -1239,10 +1244,15 @@ export default function App() {
 
   const stackedTiles = useMemo(
     () =>
-      settings.burstStackEnabled && burstStacks.length > 0
-        ? buildStackedTiles(baseItems, burstStacks, expandedStacks, culling.compare)
+      folder && settings.burstStackEnabled && burstStacks.length > 0
+        ? placeEdited(
+            buildStackedTiles(baseItems, burstStacks, expandedStacks, culling.compare),
+            (tile) => tile.index,
+            originalsOf(folder.entries),
+            (original) => stackByMember.get(original)?.coverIndex,
+          )
         : null,
-    [settings.burstStackEnabled, burstStacks, baseItems, expandedStacks, culling.compare],
+    [folder, settings.burstStackEnabled, burstStacks, baseItems, expandedStacks, culling.compare, stackByMember],
   );
 
   const items = useMemo(

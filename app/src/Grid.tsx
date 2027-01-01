@@ -1,3 +1,5 @@
+import { EditedTag } from "./EditedBadge";
+import { originalsOf } from "./edited";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -72,6 +74,7 @@ interface GridProps {
 
 export function Grid(props: GridProps) {
   const { generation, entries, items, cellSize, scrollRef, selected, selectedPos, selection } = props;
+  const originals = originalsOf(entries);
   // `marksVersion` is not read: as a prop it re-renders the grid on mark changes.
   const { onPick, onContext, onOpen, onColumns, onThumbLoaded, onFirstScreen } = props;
   const selectionRef = useRef(selection);
@@ -215,6 +218,7 @@ export function Grid(props: GridProps) {
               generation={generation}
               idx={idx}
               entry={entries[idx]}
+              original={originals[idx] >= 0 ? entries[originals[idx]].rel : null}
               size={cell}
               mark={getMark(idx)}
               selected={idx === selected}
@@ -248,6 +252,8 @@ interface ThumbProps {
   generation: number;
   idx: number;
   entry: Entry;
+  /** 修后的版本：原片的路径 / Edited version: its original's path. */
+  original: string | null;
   size: number;
   mark: Mark;
   selected: boolean;
@@ -415,7 +421,7 @@ export function SelectTick({ small = false }: { small?: boolean }) {
   );
 }
 
-const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected, checked, imgVer: _imgVer, sp, birdCrop, ae, stackTile, onToggleStack, inQuick, getDragIndices, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
+const Thumb = memo(function Thumb({ generation, idx, entry, original, size, mark, selected, checked, imgVer: _imgVer, sp, birdCrop, ae, stackTile, onToggleStack, inQuick, getDragIndices, onPick, onContext, onOpen, onLoaded }: ThumbProps) {
   const { t } = useTranslation();
   const name = entry.rel.slice(entry.rel.lastIndexOf("/") + 1);
   const stem = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : name;
@@ -554,6 +560,7 @@ const Thumb = memo(function Thumb({ generation, idx, entry, size, mark, selected
           )}
           {!entry.isVideo && mark.label && <span className={`label-dot label-${mark.label}`} />}
           <span className="name">{stem}</span>
+          {original && <EditedTag original={original} />}
           {entry.hasDop && (
             <span
               className="shrink-0 rounded bg-info/20 px-1 py-px text-2xs font-semibold leading-tight text-info"

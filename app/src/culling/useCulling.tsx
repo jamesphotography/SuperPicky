@@ -51,6 +51,7 @@ import { folderRoots } from "../review";
 import { announceCompletion, queueDeservesSound } from "../completionSound";
 import { engineConfigJobs } from "../engineConfigSaver";
 import { valuesOf } from "../engineSettings";
+import { originalsOf, recordOrOriginal } from "../edited";
 import { errorText } from "../errorText";
 import { entryPath } from "../entryPath";
 import { EbirdExportDialog, ReportExportDialog } from "../ExportDialogs";
@@ -266,9 +267,10 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
   const [dbNotice, setDbNotice] = useState<string | null>(null);
 
   const english = i18n.language === "en";
+  const originals = folder ? originalsOf(folder.entries) : undefined;
   const cullView = useMemo<CullingView>(
-    () => ({ sp, aesthetics, spFilter, aeFilter, english }),
-    [sp, aesthetics, spFilter, aeFilter, english],
+    () => ({ sp, aesthetics, spFilter, aeFilter, english, originals }),
+    [sp, aesthetics, spFilter, aeFilter, english, originals],
   );
   const matches = useCallback(
     (idx: number) => matchesCulling(cullView, idx, !!folder?.entries[idx]?.isVideo),
@@ -325,13 +327,15 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
         if (!current()) return;
         setSp(res);
         // Unrated files (no xmp:Rating) show SuperPicky's star from report.db.
-        setSuperPickyRatings(gen, res ? res.records.map((r) => r?.rating ?? 0) : null);
+        // 修后的版本没评过星时显示原片的 / An edited version without a rating shows its original's.
+        const from = originalsOf(opened.entries);
+        setSuperPickyRatings(gen, res ? res.records.map((_, i) => recordOrOriginal(res.records, from, i)?.rating ?? 0) : null);
         if ((applyDefaults ?? !refresh) && res) {
           const defaults = defaultSpViewState(res);
           setSpFilter(defaults.spFilter);
           // 一批里可能有还没选的一天，按星级筛会把那天整个藏起来。
           // One day of a batch may not be culled yet: a star filter would hide all of it.
-          const partly = !!opened.review && res.records.some((r, i) => !r && !opened.entries[i].isVideo);
+          const partly = !!opened.review && res.records.some((r, i) => !r && !opened.entries[i].isVideo && from[i] < 0);
           if (defaults.minRating > 0 && !partly) host.current.setMinRating(defaults.minRating);
         }
         if (res?.unreadable.length) dbProblem("error.superpickyDbUnreadable", res.unreadable.join(", "));
@@ -444,7 +448,8 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       const res = await loadSuperPicky(gen, cur.root, cur.entries.map((e) => e.rel));
       if (host.current.folder()?.generation !== gen) return;
       setSp(res);
-      setSuperPickyRatings(gen, res ? res.records.map((rec) => rec?.rating ?? 0) : null);
+      const from = originalsOf(cur.entries);
+      setSuperPickyRatings(gen, res ? res.records.map((_, i) => recordOrOriginal(res.records, from, i)?.rating ?? 0) : null);
     }
   };
   const ratingWriteback = useMemo(
@@ -1061,6 +1066,8 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
   };
   const entry = folder && selected !== null ? folder.entries[selected] : null;
   const record = sp && selected !== null ? (sp.records[selected] ?? null) : null;
+  /** 只用来显示：修后的版本显示原片的结果，改鸟种等写回仍只认 `record`。For display only: an edited version shows its original's results; write-backs go by `record`. */
+  const shownRecord = sp && selected !== null ? recordOrOriginal(sp.records, originals, selected) : null;
   /** 当前照片有选片记录时，识别结果可以直接写回 / With a record, the identified species can be written back. */
   const identifyPhoto = (path: string | null) =>
     setBirdIdDialog({ initialImage: path, confirmPath: path && record ? path : null });
@@ -1183,11 +1190,11 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
             setRecordCandidate({
               photoPath,
               fileName,
-              speciesEn: record?.speciesEn ?? null,
-              speciesCn: record?.speciesCn ?? null,
+              speciesEn: shownRecord?.speciesEn ?? null,
+              speciesCn: shownRecord?.speciesCn ?? null,
               birdBbox: null,
               shotAt: null,
-              isFlying: Boolean(record?.isFlying),
+              isFlying: Boolean(shownRecord?.isFlying),
             });
           }
         : undefined,
@@ -1202,7 +1209,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
         : // 记录还没读完先不说；收藏夹不读选片记录，说「没有」不准确。
           // Not while records load; a collection reads none, so "no record" would be untrue.
           folder && spReadyGen === folder.generation && !isCollectionRoot(folder.root)
-          ? { count: 0, current: "", onEdit: openSpeciesEditor }
+          ? { count: 0, current: "", edited: shownRecord !== null, onEdit: openSpeciesEditor }
           : undefined,
     stitchSelection: panoEnabled ? () => openPano(panoIndices) : undefined,
     requestPano: (mode) => {
@@ -1213,7 +1220,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     onStartupMode,
     pageView: statsOpen ? "stats" : null,
     infoProps: {
-      sp: record,
+      sp: shownRecord,
       aesthetics: aesthetics && selected !== null ? (aesthetics.records[selected] ?? null) : null,
       marksLocked,
       onMarksLocked: notifyMarksLocked,

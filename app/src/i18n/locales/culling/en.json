@@ -134,6 +134,8 @@
   },
   "spSpecies": {
     "noRecord": "Change species (no culling record)",
+    "edited": "Change species (on the original)",
+    "editedHint": "This is an edited version: its species follows the original",
     "noRecordHint": "Cull this photo first to change its species",
     "edit": "Change species…",
     "editSelected": "Change species of {{count}} photos…",

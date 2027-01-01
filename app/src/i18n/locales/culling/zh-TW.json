@@ -133,6 +133,8 @@
   },
   "spSpecies": {
     "noRecord": "改鳥種（這張沒有選片記錄）",
+    "edited": "修改鳥種（請在原片上改）",
+    "editedHint": "這是修後的版本，鳥種跟原片走",
     "noRecordHint": "選片後才能改鳥種",
     "edit": "改鳥種…",
     "editSelected": "改選取 {{count}} 張的鳥種…",
