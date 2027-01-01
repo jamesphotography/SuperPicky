@@ -527,7 +527,51 @@ def _is_superpicky_top_folder(path: str, name: str) -> bool:
     """
     if has_own_cull_record(path):
         return False
-    return _is_superpicky_folder(name) or _has_superpicky_children(path)
+    if _is_superpicky_folder(name):
+        return True
+    # 名字带数字的是日期之类的文件夹，鸟名里没有数字。它没有选片记录时（例如在 Lightroom 里
+    # 移动过）只剩星级子目录，和鸟种目录长得一样；认错了，重置上级就会把整个图库摊平。
+    # A name with a digit is a day folder or the like; species names have none. Without a
+    # record (e.g. moved in Lightroom) it looks just like a species folder, and resetting
+    # the parent would flatten the whole library.
+    return not any(c.isdigit() for c in name) and _has_superpicky_children(path)
+
+
+def unrecorded_cull_dirs(directory: str) -> List[str]:
+    """
+    没有选片记录时，靠文件夹名认出上次选片整理出的顶层目录。
+
+    比重置本身更谨慎：必须有装着文件的星级目录（顶层，或在鸟种目录里），并且每个会被摊平的目录都叫得
+    出名字。只按结构认出的（可能是图库里的一次次拍摄）有一个就整个不算，宁可不提议重置。
+
+    参数:
+    directory (str): 用户选中的目录
+
+    返回:
+    List[str]: 顶层目录路径；认不准时为空
+
+    Without a cull record, the top-level folders of an earlier cull, told by name. Stricter
+    than the reset itself: a rating folder (at the top or inside a species folder)
+    must hold files, and every folder that would be flattened needs a known name. One matched by
+    structure alone may be a shoot in a library, so then nothing is offered.
+    """
+    from constants import ALL_RATING_FOLDER_NAMES
+
+    try:
+        for entry in os.scandir(directory):
+            if (entry.is_dir(follow_symlinks=False) and not entry.name.startswith(".")
+                    and not _is_superpicky_folder(entry.name) and _has_superpicky_children(entry.path)):
+                return []
+    except OSError:
+        return []
+    dirs = _flatten_top_dirs(directory)
+    # 星级目录里要真有文件；空的星级目录说明不了什么 / An empty rating folder proves nothing.
+    ratings = set(ALL_RATING_FOLDER_NAMES) | set(_LEGACY_RATING_FOLDERS)
+    for top in dirs:
+        for src in _iter_flatten_files(top):
+            if ratings.intersection(os.path.relpath(os.path.dirname(src), directory).split(os.sep)):
+                return dirs
+    return []
 
 
 def is_ignorable_reset_residue(filename: str) -> bool:

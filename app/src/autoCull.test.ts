@@ -11,6 +11,7 @@ function plan(dir: string, over: Partial<SuperPickyPlan> = {}): SuperPickyPlan {
     removable: false,
     resumeAvailable: false,
     processed: null,
+    unrecorded: null,
     previousAestheticsWeight: null,
     olderRatingFormula: false,
     movesFiles: true,

@@ -228,6 +228,32 @@ def _organized_names(directory: str, db_paths: Dict[str, Tuple[str, str]]) -> Se
     return names
 
 
+def _unrecorded(directory: str, cfg: Any) -> Optional[Dict[str, Any]]:
+    """
+    整理过、但选片记录不在了的文件夹（例如在 Lightroom 里移动过，隐藏的记录没跟着走）：
+    重置会移回顶层的照片张数，以及会被拆开的子文件夹。
+
+    参数:
+    directory (str): 选片目录
+    cfg: AdvancedConfig 实例
+
+    返回:
+    Optional[Dict[str, Any]]: {"photos": 张数, "folders": [子文件夹名]}；不是这种情况时为 None
+
+    A folder organized before whose cull record is gone (as after a move in Lightroom, which
+    leaves hidden files behind): how many photos a reset moves back and which subfolders it
+    takes apart. None when this is not the case.
+    """
+    from tools.find_bird_util import list_flatten_files, unrecorded_cull_dirs
+
+    dirs = unrecorded_cull_dirs(directory)
+    if not dirs:
+        return None
+    names = {os.path.basename(p) for p in list_flatten_files(directory)}
+    total, _by_format, _skipped = _count_photos(directory, cfg.get_allowed_extensions(), names)
+    return {"photos": total, "folders": [os.path.basename(d) for d in dirs]} if total else None
+
+
 def _birdid_summary(settings: Any, cfg: Any, i18n: Any) -> Dict[str, Any]:
     """
     识鸟这一项的摘要：开没开、数据源、国家 / 省州代码和一句显示文字。
@@ -283,7 +309,7 @@ def build_plan(directory: str, settings: Any, *, organize: bool, cfg: Any,
 
     返回:
     Dict[str, Any]: dir / blocked / photos / subfolders_with_photos / removable /
-        resume_available / processed / moves_files / folders / settings / notes
+        resume_available / processed / unrecorded / moves_files / folders / settings / notes
 
     Build the pre-run summary (the plan event body). Read-only.
     """
@@ -301,7 +327,7 @@ def build_plan(directory: str, settings: Any, *, organize: bool, cfg: Any,
         "photos": {"total": 0, "by_format": {}, "filtered_out": 0},
         "subfolders_with_photos": 0, "subfolders": [], "subfolders_truncated": False,
         "removable": False, "resume_available": False,
-        "processed": None, "moves_files": False, "folders": [], "settings": {}, "notes": [],
+        "processed": None, "unrecorded": None, "moves_files": False, "folders": [], "settings": {}, "notes": [],
     }
 
     dangerous, reason = is_dangerous_root(directory)
@@ -336,8 +362,12 @@ def build_plan(directory: str, settings: Any, *, organize: bool, cfg: Any,
         )
         plan["subfolders"] = direct_subs[:MAX_PLAN_SUBFOLDERS]
         plan["subfolders_truncated"] = len(direct_subs) > MAX_PLAN_SUBFOLDERS
-        message = t("cli.plan_no_photos_root", directory=directory)
-        if subs:
+        plan["unrecorded"] = None if organized else _unrecorded(directory, cfg)
+        # 仍然算 blocked：不认识 unrecorded 的调用方不会直接开始。
+        # Still blocked, so callers unaware of `unrecorded` do not just start.
+        key = "cli.plan_unrecorded" if plan["unrecorded"] else "cli.plan_no_photos_root"
+        message = t(key, directory=directory)
+        if subs and not plan["unrecorded"]:
             message += "\n" + t("cli.plan_subfolders_hint", count=len(subs))
         plan["blocked"] = {"code": "no_photos", "message": message}
 

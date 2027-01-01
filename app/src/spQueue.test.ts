@@ -198,13 +198,23 @@ describe("planStart", () => {
       entry("/c"),
     ]);
     expect(plan.items.map((i) => i.action)).toEqual(["reprocess", "reprocess", "process"]);
-    expect(plan.confirm).toEqual({ folders: 2, photos: 20, manual: 6 });
+    expect(plan.confirm).toEqual({ folders: 2, photos: 20, manual: 6, unrecorded: [] });
+  });
+
+  it("resets folders without records first, and always asks", () => {
+    const plan = planStart([
+      entry("/a", { unrecorded: ["3星_优选", "2星_良好"] }),
+      entry("/b", { unrecorded: ["3星_优选"] }),
+      entry("/c"),
+    ]);
+    expect(plan.items.map((i) => i.action)).toEqual(["reprocess", "reprocess", "process"]);
+    expect(plan.confirm).toEqual({ folders: 2, photos: 20, manual: 0, unrecorded: ["3星_优选", "2星_良好"] });
   });
 
   it("offers a confirmed full rerun when every folder is already done", () => {
     const plan = planStart([entry("/a", { processed: culled(0, 1) })]);
     expect(plan.items).toEqual([{ dir: "/a", action: "reprocess", photos: 10 }]);
-    expect(plan.confirm).toEqual({ folders: 1, photos: 10, manual: 1 });
+    expect(plan.confirm).toEqual({ folders: 1, photos: 10, manual: 1, unrecorded: [] });
   });
 
   it("skips finished folders when others still have work", () => {
@@ -226,7 +236,7 @@ describe("planStart", () => {
       entry("/c", { resumable: true }),
     ]);
     expect(plan.items.map((i) => i.action)).toEqual(["reprocess", "reprocess", "resume"]);
-    expect(plan.confirm).toEqual({ folders: 2, photos: 20, manual: 2 });
+    expect(plan.confirm).toEqual({ folders: 2, photos: 20, manual: 2, unrecorded: [] });
   });
 });
 

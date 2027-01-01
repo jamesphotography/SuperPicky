@@ -1722,6 +1722,7 @@
     "gpu_crash_cpu_only": "SuperPicky quit unexpectedly last time while using the graphics card, so it is using the CPU this time, which is slower. To use the graphics card again, turn off \"Use CPU only\" in Settings → Advanced → Performance.",
     "help_plan": "Only print the pre-run summary (photo count, whether files move, notes); processes and writes nothing",
     "plan_no_photos_root": "No photos to process in this folder (subfolders are not included): {directory}",
+    "plan_unrecorded": "This folder was organized before, but has no usable culling records (moving photos in Lightroom leaves them behind). You can cull it again or just reset it: {directory}",
     "plan_subfolders_hint": "{count} subfolders contain photos; choose each of them instead.",
     "plan_note_processed": "This folder already has culling results for {existing} photos; {new} photos have not been culled yet.",
     "plan_note_formula": "This folder was culled with an older ranking formula; the current one also looks at how visible the eye and beak are. If you only process new photos, older photos keep their stars. Cull everything again to rate them all the same way.",

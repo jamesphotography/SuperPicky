@@ -472,6 +472,9 @@ export function SuperPickyWorkbench({
     () =>
       entries.filter((e) => {
         if (!e.plan) return !e.loading && !e.error;
+        // 没有记录的文件夹要用户点过「重新选片」才算；只有它一个时不必多点一次。
+        // Without records the user opts in on the badge, unless it is the only folder listed.
+        if (e.plan.unrecorded) return e.mode === "rerun" || entries.length === 1;
         return !e.plan.blocked;
       }),
     [entries],
@@ -482,7 +485,7 @@ export function SuperPickyWorkbench({
       runnableEntries.reduce((sum, e) => {
         if (!e.plan) return sum;
         if (e.plan.processed && !e.plan.resumeAvailable && e.mode === "incremental") return sum + e.plan.processed.new;
-        return sum + e.plan.photos.total;
+        return sum + (e.plan.unrecorded?.photos ?? e.plan.photos.total);
       }, 0),
     [runnableEntries],
   );
@@ -519,7 +522,8 @@ export function SuperPickyWorkbench({
       dir: e.dir,
       resumable: resumable(e),
       processed: e.plan?.processed ?? null,
-      total: e.plan?.photos.total ?? 0,
+      total: e.plan?.unrecorded?.photos ?? e.plan?.photos.total ?? 0,
+      unrecorded: e.plan?.unrecorded?.folders,
       rerun: e.mode === "rerun",
       previousShare: e.plan?.previousAestheticsWeight,
       olderFormula: e.plan?.olderRatingFormula,
@@ -564,9 +568,11 @@ export function SuperPickyWorkbench({
     });
   };
 
+  /** 选过片的，和整理过但没有记录的 / Culled, or organized without records. */
+  const canReset = (e: QueueEntry) => Boolean(e.plan?.processed || e.plan?.unrecorded);
   const handleResetClick = () => {
     if (running || resetting) return;
-    const processed = entries.find((e) => Boolean(e.plan?.processed));
+    const processed = entries.find(canReset);
     if (!processed) {
       setEntries([]);
       setPathInput("");
@@ -648,6 +654,9 @@ export function SuperPickyWorkbench({
       : entries.length === 1 && entries[0].plan?.processed
         ? entries[0].dir
         : null;
+
+  /** 正在确认重置的文件夹没有选片记录 / The folder about to be reset has no records. */
+  const resetUnrecorded = entries.find((e) => e.dir === resetConfirmDir)?.plan?.unrecorded ?? null;
 
   const engineMissing = probe && probe.status !== "ready";
   /** 常驻引擎状态，显示在控制台右上角。Resident engine state, shown at the console's top right. */
@@ -736,7 +745,28 @@ export function SuperPickyWorkbench({
                     ) : blocked ? (
                       <>
                         <AlertTriangle size={ICON.xs} />
-                        {subs.length > 0 && (
+                        {e.plan?.unrecorded && entries.length > 1 && (
+                          <button
+                            type="button"
+                            disabled={running}
+                            aria-pressed={e.mode === "rerun"}
+                            onClick={() =>
+                              setEntries((prev) =>
+                                prev.map((item) =>
+                                  item.dir === e.dir
+                                    ? { ...item, mode: item.mode === "rerun" ? "incremental" : "rerun" }
+                                    : item,
+                                ),
+                              )
+                            }
+                            className="rounded bg-warning/15 px-1.5 py-0.5 text-2xs text-warning hover:bg-warning/25"
+                          >
+                            {t(e.mode === "rerun" ? "workbench.unrecordedOn" : "workbench.unrecordedOff", {
+                              count: e.plan.unrecorded.photos,
+                            })}
+                          </button>
+                        )}
+                        {subs.length > 0 && !e.plan?.unrecorded && (
                           <button
                             type="button"
                             onClick={() => handleReplaceWithSubfolders(e.dir, subs)}
@@ -1120,7 +1150,7 @@ export function SuperPickyWorkbench({
               disabled={running || resetting}
               onClick={() => void handleResetClick()}
             >
-              {entries.some((e) => Boolean(e.plan?.processed))
+              {entries.some(canReset)
                 ? t("workbench.resetProcessed")
                 : t("workbench.clearList")}
             </Button>
@@ -1247,7 +1277,11 @@ export function SuperPickyWorkbench({
                 {t("workbench.rerunManual", { count: rerunConfirm.manual })}
               </p>
             )}
-            <p className="m-0 text-xs text-text-tertiary">{t("workbench.rerunKeeps")}</p>
+            {rerunConfirm.unrecorded.length > 0 ? (
+              <UnrecordedWarning folders={rerunConfirm.unrecorded} />
+            ) : (
+              <p className="m-0 text-xs text-text-tertiary">{t("workbench.rerunKeeps")}</p>
+            )}
             <div className="flex justify-end gap-2 pt-1">
               <Button variant="ghost" onClick={() => setRerunConfirm(null)}>
                 {t("common.cancel")}
@@ -1278,22 +1312,26 @@ export function SuperPickyWorkbench({
               <p className="m-0 text-xs break-all text-text-tertiary">{resetConfirmDir}</p>
             </div>
             <p className="m-0 leading-relaxed">{t("spRun.confirmResetOnly")}</p>
-            <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border-color bg-bg-primary/60 p-2.5">
-              <input
-                type="checkbox"
-                checked={clearLocksOnReset}
-                onChange={(e) => setClearLocksOnReset(e.target.checked)}
-                className="mt-0.5 accent-accent"
-              />
-              <span className="flex flex-col gap-0.5">
-                <span className="text-sm font-medium text-text-primary">
-                  {t("spRun.clearSpeciesLocks")}
+            {resetUnrecorded ? (
+              <UnrecordedWarning folders={resetUnrecorded.folders} />
+            ) : (
+              <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border-color bg-bg-primary/60 p-2.5">
+                <input
+                  type="checkbox"
+                  checked={clearLocksOnReset}
+                  onChange={(e) => setClearLocksOnReset(e.target.checked)}
+                  className="mt-0.5 accent-accent"
+                />
+                <span className="flex flex-col gap-0.5">
+                  <span className="text-sm font-medium text-text-primary">
+                    {t("spRun.clearSpeciesLocks")}
+                  </span>
+                  <span className="text-xs text-text-tertiary">
+                    {t("spRun.clearSpeciesLocksHint")}
+                  </span>
                 </span>
-                <span className="text-xs text-text-tertiary">
-                  {t("spRun.clearSpeciesLocksHint")}
-                </span>
-              </span>
-            </label>
+              </label>
+            )}
             <div className="flex justify-end gap-2 pt-1">
               <Button variant="ghost" onClick={() => setResetConfirmDir(null)}>
                 {t("common.cancel")}
@@ -1305,6 +1343,22 @@ export function SuperPickyWorkbench({
           </div>
         </DialogShell>
       )}
+    </div>
+  );
+}
+
+/** 没有选片记录时，重置会丢掉什么 / What a reset loses without records. */
+export function UnrecordedWarning({ folders }: { folders: string[] }) {
+  const { t } = useTranslation();
+  const shown = folders.slice(0, 6);
+  return (
+    <div className="space-y-1.5 rounded-md border border-warning/40 bg-warning/10 p-2.5 text-sm leading-relaxed">
+      <p className="m-0 font-medium text-warning">{t("workbench.unrecordedClears")}</p>
+      <p className="m-0">
+        {t("workbench.unrecordedFolders", { names: shown.join(", ") })}
+        {folders.length > shown.length && " …"}
+      </p>
+      <p className="m-0">{t("workbench.unrecordedLightroom")}</p>
     </div>
   );
 }

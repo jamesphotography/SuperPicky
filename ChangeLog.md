@@ -1,4 +1,4 @@
-# SuperPicky 5.1.0-beta2
+# SuperPicky 5.1.0-beta3
 
 **What's new since 5.0.9 (internal test build):**
 
@@ -7,10 +7,12 @@
 - **Changing a whole species** first shows how many photos and bursts change and which folders they move to
 - **To review** on the home screen is now off by default. Turn it on in Settings > General if you review photos after importing or culling
 - **Change species** stays in the right-click menu, greyed out with the reason, when a photo has no culling record. The results bar also says why when no record matches
+- **Folders without culling records** (for example after moving photos in Lightroom, which leaves the records behind) can now be culled again or reset. You are asked first, as all ratings are cleared
+- **Fixed**: resetting a parent folder could take apart day folders inside it that had no culling records
 
 ---
 
-# SuperPicky 5.1.0-beta2（中文）
+# SuperPicky 5.1.0-beta3（中文）
 
 **相比 5.0.9（内部测试版）：**
 
@@ -19,6 +21,8 @@
 - **整个鸟种一起改之前**，先列出会改多少张、多少个连拍组、照片会移到哪些文件夹
 - **首页的「待复核」**改为默认关闭，需要复核的人可以在「设置 → 通用」打开
 - **改鸟种**：照片没有选片记录时，右键菜单里显示为灰色并说明原因；一条记录都没对上时，选片结果栏也会说明
+- **没有选片记录的文件夹**（例如在 Lightroom 里移动过照片，记录不会跟着走）现在也能重新选片或重置。会先请你确认，因为星级会全部清除
+- **修复**：重置上级文件夹时，可能把里面没有选片记录的日期文件夹拆开
 
 ---
 

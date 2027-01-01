@@ -233,6 +233,8 @@ export interface SpStartEntry {
   processed: { existing: number; new: number; manual?: number } | null;
   /** 顶层照片总数。Photos at the folder's top level. */
   total: number;
+  /** 整理过但没有记录：只能重置后重选。Organized without records: only a reset and a full cull will do. */
+  unrecorded?: string[];
   /** 用户选了「全部重选」。The user chose a full rerun. */
   rerun: boolean;
   /** 旧照片定星用的美学占比（%），未知为空。Aesthetics share (%) behind the older stars, if known. */
@@ -259,6 +261,8 @@ export interface SpRerunConfirm {
   folders: number;
   photos: number;
   manual: number;
+  /** 没有记录的文件夹里会被拆开的子文件夹（去重）。Subfolders taken apart where there are no records. */
+  unrecorded: string[];
 }
 
 /**
@@ -277,7 +281,7 @@ export interface SpRerunConfirm {
 export function planStart(entries: SpStartEntry[]): { items: SpQueueItem[]; confirm: SpRerunConfirm | null } {
   let actions = entries.map((e) =>
     // A checkpoint resumes unless the user chose to start over.
-    e.resumable && e.rerun
+    e.unrecorded || (e.resumable && e.rerun)
       ? ("reprocess" as const)
       : folderAction(
           folderState({ hasReportDb: e.processed !== null, hasCheckpoint: e.resumable }),
@@ -299,6 +303,7 @@ export function planStart(entries: SpStartEntry[]): { items: SpQueueItem[]; conf
           folders: cleared.length,
           photos: cleared.reduce((n, e) => n + e.total, 0),
           manual: cleared.reduce((n, e) => n + (e.processed?.manual ?? 0), 0),
+          unrecorded: [...new Set(cleared.flatMap((e) => e.unrecorded ?? []))],
         };
   return { items, confirm };
 }

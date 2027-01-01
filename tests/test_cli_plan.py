@@ -434,3 +434,49 @@ def test_photos_a_reset_would_not_touch_stay_uncounted(tmp_path: Path) -> None:
     fresh = tmp_path / "fresh"
     _touch(fresh / "3星_优选", "a.NEF")
     assert _plan(fresh)["blocked"]["code"] == "no_photos"
+
+
+# ---------------------------------------------------------------------------
+# 整理过、但选片记录没跟过来（用 Lightroom 移动照片时就会这样）
+# Organized before, but the cull record did not come along (as when moved in Lightroom)
+# ---------------------------------------------------------------------------
+
+def test_organized_folder_without_record_can_be_culled_again(tmp_path: Path) -> None:
+    """仍报 blocked（旧外壳不会直接开始），另给出会移回的张数和文件夹 / Still blocked, plus what would move back."""
+    _touch(tmp_path / "2星_良好" / "家燕" / "burst_001", "a.NEF", "a.xmp", "b.NEF")
+    _touch(tmp_path / "3星_优选" / "其他鸟类", "c.NEF")
+    _touch(tmp_path / "袋鼠", "k.NEF")          # 用户自己的文件夹不算 / the user's own folder stays
+    before = _snapshot(tmp_path)
+    plan = _plan(tmp_path)
+    assert plan["blocked"]["code"] == "no_photos"
+    assert plan["unrecorded"] == {"photos": 3, "folders": ["2星_良好", "3星_优选"]}
+    assert plan["processed"] is None
+    assert _snapshot(tmp_path) == before
+
+
+def test_species_first_folders_without_record(tmp_path: Path) -> None:
+    _touch(tmp_path / "家燕" / "3星_优选", "a.NEF")
+    assert _plan(tmp_path)["unrecorded"] == {"photos": 1, "folders": ["家燕"]}
+
+
+@pytest.mark.parametrize("day", ["2026-12-31", "2026-10-22晚", "20260712-0719 3", "墨尔本"])
+def test_library_root_is_not_offered(tmp_path: Path, day: str) -> None:
+    """上级图库里是一个个选过片的文件夹，绝不能提议摊平 / A library of culled folders must never be offered."""
+    _touch(tmp_path / day / "3星_优选", "a.NEF")
+    _touch(tmp_path / "3星_优选", "b.NEF")
+    assert _plan(tmp_path)["unrecorded"] is None
+
+
+def test_unrecorded_needs_rating_folders_and_photos(tmp_path: Path) -> None:
+    """只按鸟名建的文件夹是用户自己整理的；空的星级文件夹没有可移回的 / Plain species folders are the user's own."""
+    _touch(tmp_path / "家燕", "a.NEF")
+    assert _plan(tmp_path)["unrecorded"] is None
+    (tmp_path / "3星_优选").mkdir()
+    assert _plan(tmp_path)["unrecorded"] is None
+
+
+def test_new_photos_at_the_top_are_culled_as_usual(tmp_path: Path) -> None:
+    _touch(tmp_path, "new.NEF")
+    _touch(tmp_path / "3星_优选", "a.NEF")
+    plan = _plan(tmp_path)
+    assert plan["blocked"] is None and plan["unrecorded"] is None and plan["photos"]["total"] == 1

@@ -952,6 +952,12 @@ export interface SuperPickyPlan {
   resumeAvailable: boolean;
   /** `manual`: photos whose rating was changed by hand (missing on older engines). */
   processed: { existing: number; new: number; manual?: number } | null;
+  /**
+   * 整理过、但没有可用的选片记录；`blocked` 同时有值。张数是重置会移回的照片，文件夹是会被拆开的子文件夹。
+   * Organized before, but without usable records; `blocked` is set too. The photos a reset moves back
+   * and the subfolders it takes apart. Null on older engines.
+   */
+  unrecorded: { photos: number; folders: string[] } | null;
   /** Aesthetics share (%) the older photos were rated with; null when unknown or on older engines. */
   previousAestheticsWeight: number | null;
   /** The older photos were rated with another ranking formula; false on engines that do not report it. */
@@ -981,6 +987,7 @@ export function toSuperPickyPlan(raw: Record<string, unknown>): SuperPickyPlan {
     removable: raw.removable === true,
     resumeAvailable: raw.resume_available === true,
     processed: (raw.processed as SuperPickyPlan["processed"]) ?? null,
+    unrecorded: (raw.unrecorded as SuperPickyPlan["unrecorded"]) ?? null,
     previousAestheticsWeight:
       typeof raw.previous_aesthetics_weight === "number" ? raw.previous_aesthetics_weight : null,
     olderRatingFormula: raw.older_rating_formula === true,
