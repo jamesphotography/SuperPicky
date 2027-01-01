@@ -10,7 +10,7 @@ used. All are 1440×900 (16:10). Photos that are not imported are not bundled.
 | 文件 / File | 版本 / Release | 简体 | 繁體 | English |
 |---|---|---|---|---|
 | `blue-sea-blossoms.webp` | 5.0.5 | 《碧海繁花》 · 澳大利亚 | 《碧海繁花》 · 澳洲 | Blue Sea Blossoms · Australia |
-| `sands-of-time.webp` |  | 《时间的流沙》 · 冰岛 | 《時間的流沙》 · 冰島 | Sands of Time · Iceland |
+| `sands-of-time.webp` | 5.1 | 《时间的流沙》 · 冰岛 | 《時間的流沙》 · 冰島 | Sands of Time · Iceland |
 | `golden-gate-dusk.webp` |  | 《太平洋入口的黄昏》 · 美国 | 《太平洋入口的黃昏》 · 美國 | Dusk at the Pacific Entrance · United States |
 | `calm-waterfall-in-the-storm.webp` |  | 《暴风雨中的宁静入海瀑布》 · 法罗群岛 | 《暴風雨中的寧靜入海瀑布》 · 法羅群島 | Calm Waterfall in the Storm · Faroe Islands |
 | `val-di-funes-sunset.webp` |  | 《富内斯山谷的夕阳》 · 意大利 | 《富內斯山谷的夕陽》 · 義大利 | Val di Funes Sunset · Italy |

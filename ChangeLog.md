@@ -1,3 +1,23 @@
+# SuperPicky 5.1.0-beta1
+
+**What's new since 5.0.9 (internal test build):**
+
+- **Folder tree**: select several folders (⌘ / Ctrl click, Shift click) and move them together by right-clicking or dragging
+- **Change species** is back in the photo's right-click menu: one photo, all selected photos, or every photo of a species
+- **Changing a whole species** first shows how many photos and bursts change and which folders they move to
+
+---
+
+# SuperPicky 5.1.0-beta1（中文）
+
+**相比 5.0.9（内部测试版）：**
+
+- **文件夹树**：可以多选文件夹（⌘ / Ctrl 点击、Shift 连选），右键或拖动一起移动
+- **改鸟种**回到照片右键菜单：可改一张、改选中的多张，或把整个鸟种一起改掉
+- **整个鸟种一起改之前**，先列出会改多少张、多少个连拍组、照片会移到哪些文件夹
+
+---
+
 # SuperPicky 5.0.9
 
 **What's new since 5.0.8:**

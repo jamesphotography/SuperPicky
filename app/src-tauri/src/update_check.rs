@@ -869,6 +869,8 @@ mod tests {
     #[test]
     fn compares_release_and_prerelease_versions() {
         assert!(is_newer_version("v5.0.0", "5.0.0-rc1"));
+        assert!(is_newer_version("v5.1.0", "5.1.0-beta1"));
+        assert!(!is_newer_version("v5.0.9", "5.1.0-beta1"));
         assert!(is_newer_version("5.0.0-rc2", "5.0.0-rc1"));
         assert!(is_newer_version("5.0.0RC2", "5.0.0-rc1"));
         assert!(is_newer_version("5.0.0-rc1", "4.6.9"));
