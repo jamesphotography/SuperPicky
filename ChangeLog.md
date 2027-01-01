@@ -1,3 +1,19 @@
+# SuperPicky 5.1.1
+
+**What's new since 5.1.0:**
+
+- **Shortcuts changed to match Lightroom Classic**: **S** now expands or collapses the burst of the current photo, in the grid and the single view. The slideshow, which used to be S, is now **⌘Enter** (Ctrl+Enter on Windows). ⌥S (Alt+S) still turns burst stacking on or off (#217, thanks to @realhamburger)
+
+---
+
+# SuperPicky 5.1.1（中文）
+
+**相比 5.1.0 的更新：**
+
+- **快捷键有变，和 Lightroom Classic 一致**：**S** 改为展开或折叠当前照片所在的连拍，网格和单图里都能用；幻灯片放映原来是 S，现在改为 **⌘Enter**（Windows 是 Ctrl+Enter）。⌥S（Alt+S）仍是连拍堆叠的总开关（#217，感谢 @realhamburger）
+
+---
+
 # SuperPicky 5.1.0
 
 **What's new since 5.0.9:**
