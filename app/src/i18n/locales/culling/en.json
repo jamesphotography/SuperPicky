@@ -132,6 +132,8 @@
   },
   "spSpecies": {
     "edit": "Change species…",
+    "editSelected": "Change species of {{count}} photos…",
+    "editWhole": "Change all \"{{name}}\" to…",
     "title_one": "Change species ({{count}} photo)",
     "title_other": "Change species ({{count}} photos)",
     "current": "Current species",

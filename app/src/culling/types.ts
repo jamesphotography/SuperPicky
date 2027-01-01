@@ -2,6 +2,7 @@
  * 主界面和选鸟部分之间的约定。主界面只认识这里的类型，看图版用空实现代替。
  * The contract between the app and its culling part. The viewer edition uses an empty implementation.
  */
+import type { SpeciesMenu } from "./PhotoMenu";
 import type { ReactNode, RefObject } from "react";
 import type { Opened, SuperPickyFolder } from "../api";
 import type { AutoCullResult } from "../autoCull";
@@ -180,6 +181,8 @@ export interface Culling {
   identifyPhoto(path: string | null): void;
   /** 选片页右键将当前照片收录为记录版 / Right-click record current photo to Bird Atlas. */
   recordToAtlas?: () => void;
+  /** 右键菜单的改鸟种；没有选片结果时为 undefined / Species items of the photo menu; undefined without results. */
+  speciesMenu?: SpeciesMenu;
   /** 接片所选照片；不能接片时为 undefined / Stitches the selection; undefined when it cannot. */
   stitchSelection?: () => void;
   requestPano(mode: "open" | "preview"): void;

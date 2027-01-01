@@ -3635,6 +3635,7 @@ export default function App() {
                   }
                 : undefined
             }
+            speciesMenu={culling.speciesMenu}
             burstStack={
               activeStack
                 ? {

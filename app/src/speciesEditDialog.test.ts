@@ -17,10 +17,11 @@ vi.mock("./customTags", () => ({
   removeCustomTag: () => {},
 }));
 
-const render = (count: number, cn: string) =>
+const render = (count: number, cn: string, initialWhole = false) =>
   renderToStaticMarkup(
     createElement(SpeciesEditDialog, {
       count,
+      initialWhole,
       current: { cn, en: "" },
       onSearch: async () => [],
       onApply: async () => {},
@@ -33,6 +34,13 @@ describe("改鸟种弹窗的整种合并项 / whole-species option", () => {
     const html = render(1, "暗绿柳莺");
     expect(html).toContain('type="checkbox"');
     expect(html).not.toContain("spSpecies.multiSelectHint");
+  });
+
+  it("从右键「把整个…改为」打开时已勾上 / is ticked when opened for the whole species", () => {
+    expect(render(1, "暗绿柳莺")).not.toContain("checked");
+    expect(render(1, "暗绿柳莺", true)).toContain("checked");
+    // 标题不能还写着选中的张数 / The title must not name the selected count.
+    expect(render(3, "暗绿柳莺", true)).not.toContain("spSpecies.title");
   });
 
   it("没鸟种且只选一张时给多选提示 / hints at multi-select for one unidentified photo", () => {

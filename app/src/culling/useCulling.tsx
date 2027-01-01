@@ -66,7 +66,7 @@ import { RecordConfirmDialog, type RecordCandidateInput } from "../atlas/RecordC
 import { SplashScreen } from "../SplashScreen";
 import { VideoAnalysisDialog } from "../VideoAnalysisDialog";
 import { SpeciesEditDialog } from "../SpeciesEditDialog";
-import { createRatingWriteback, type SpeciesName, type WritebackOutcome, type WritebackReport } from "../spWriteback";
+import { createRatingWriteback, speciesLabel, type SpeciesName, type WritebackOutcome, type WritebackReport } from "../spWriteback";
 import { folderWasTouched, runOptionsFor, runQueue, sharedOptionsFrom, type SpQueueItem, type SpSharedOptions } from "../spQueue";
 import { applyEngineValues, DEFAULT_PARAMS } from "../quickParams";
 import { appendLog } from "../spRunLog";
@@ -457,19 +457,24 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     [],
   );
   // Species editor (SuperPicky photos only): the targets are what star keys would change.
-  const [speciesDialog, setSpeciesDialog] = useState<{ generation: number; indices: number[]; ref: number } | null>(null);
-  const openSpeciesEditor = useCallback(() => {
+  const [speciesDialog, setSpeciesDialog] = useState<{ generation: number; indices: number[]; ref: number; whole: boolean } | null>(null);
+  /** 改鸟种会作用于哪些照片：网格里是选中的，单图里是当前这张。The photos a species change applies to. */
+  const speciesTargets = useCallback((cur: Opened | null, records: SuperPickyFolder | null) => {
+    if (!cur || selected === null) return [];
+    const raw = view === "grid" ? targets(sel) : [selected];
+    return raw.filter((i) => cur.entries[i] && !cur.entries[i].isVideo && records?.records[i]);
+  }, [selected, view, sel]);
+  const openSpeciesEditor = useCallback((whole = false) => {
     const cur = host.current.folder();
     if (!cur || selected === null) return;
     if (marksLocked) {
       notifyMarksLocked();
       return;
     }
-    const raw = view === "grid" ? targets(sel) : [selected];
-    const indices = raw.filter((i) => !cur.entries[i]?.isVideo && spRef.current?.records[i]);
+    const indices = speciesTargets(cur, spRef.current);
     if (indices.length === 0) return;
-    setSpeciesDialog({ generation: cur.generation, indices, ref: indices.includes(selected) ? selected : indices[0] });
-  }, [selected, view, sel, marksLocked, notifyMarksLocked]);
+    setSpeciesDialog({ generation: cur.generation, indices, ref: indices.includes(selected) ? selected : indices[0], whole });
+  }, [selected, speciesTargets, marksLocked, notifyMarksLocked]);
   const applySpecies = useCallback(
     async (species: SpeciesName | "noBird", whole: boolean) => {
       const cur = host.current.folder();
@@ -1171,6 +1176,14 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
             });
           }
         : undefined,
+    speciesMenu:
+      entry && !entry.isVideo && record
+        ? {
+            count: speciesTargets(folder, sp).length,
+            current: speciesLabel(i18n.language, record.speciesCn ?? "", record.speciesEn ?? ""),
+            onEdit: openSpeciesEditor,
+          }
+        : undefined,
     stitchSelection: panoEnabled ? () => openPano(panoIndices) : undefined,
     requestPano: (mode) => {
       pendingPano.current = mode;
@@ -1184,7 +1197,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       aesthetics: aesthetics && selected !== null ? (aesthetics.records[selected] ?? null) : null,
       marksLocked,
       onMarksLocked: notifyMarksLocked,
-      onEditSpecies: entry && !entry.isVideo && record ? openSpeciesEditor : undefined,
+      onEditSpecies: entry && !entry.isVideo && record ? () => openSpeciesEditor() : undefined,
       onIdentifyBird:
         canIdentify && folder && entry && !entry.isVideo
           ? () => identifyPhoto(fullPathOfEntry(folder.root, entry.rel))
@@ -1395,6 +1408,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       species: speciesDialog && folder && speciesDialog.generation === folder.generation && (
       <SpeciesEditDialog
         count={speciesDialog.indices.length}
+        initialWhole={speciesDialog.whole}
         current={{
           cn: sp?.records[speciesDialog.ref]?.speciesCn ?? "",
           en: sp?.records[speciesDialog.ref]?.speciesEn ?? "",

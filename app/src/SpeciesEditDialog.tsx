@@ -20,6 +20,8 @@ import { Button, ErrorBanner, ICON } from "./ui";
 interface Props {
   /** Photos the change applies to. */
   count: number;
+  /** 打开时就勾上「整种改掉」。Starts with "the whole species" ticked. */
+  initialWhole?: boolean;
   /** Species of the current photo (may be empty). */
   current: { cn: string; en: string };
   onSearch: (q: string) => Promise<SpeciesRefInfo[]>;
@@ -40,7 +42,7 @@ interface Choice extends SpeciesName {
   isCustom?: boolean;
 }
 
-export function SpeciesEditDialog({ count, current, onSearch, onReidentify, onApply, onMarkNoBird, onClose }: Props) {
+export function SpeciesEditDialog({ count, initialWhole = false, current, onSearch, onReidentify, onApply, onMarkNoBird, onClose }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const [query, setQuery] = useState("");
@@ -48,7 +50,7 @@ export function SpeciesEditDialog({ count, current, onSearch, onReidentify, onAp
   const [candidates, setCandidates] = useState<Choice[] | null>(null);
   const [reidBusy, setReidBusy] = useState(false);
   const [chosen, setChosen] = useState<Choice | null>(null);
-  const [whole, setWhole] = useState(false);
+  const [whole, setWhole] = useState(initialWhole);
   const [busy, setBusy] = useState(false);
   /** 「这不是鸟」点第一下只问，点第二下才写。 / The first click asks, the second one writes. */
   const [askNoBird, setAskNoBird] = useState(false);
@@ -162,7 +164,7 @@ export function SpeciesEditDialog({ count, current, onSearch, onReidentify, onAp
   );
 
   return (
-    <DialogShell title={t("spSpecies.title", { count })} onClose={busy ? () => {} : onClose} widthClass={DIALOG_WIDTH.form}>
+    <DialogShell title={whole ? t("spSpecies.editWhole", { name: currentLabel }) : t("spSpecies.title", { count })} onClose={busy ? () => {} : onClose} widthClass={DIALOG_WIDTH.form}>
       <div className="flex flex-col gap-3 text-sm">
         <p className="m-0 text-text-secondary">
           {t("spSpecies.current")}: <span className="font-semibold text-text-primary">{currentLabel || "—"}</span>

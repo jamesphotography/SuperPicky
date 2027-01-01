@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bookmark, BookmarkCheck, BookmarkMinus, CheckSquare, ChevronRight, Columns2, Copy, FolderInput, FolderOpen, ImageDown, ImagePlus, Layers, Pencil, RotateCcw, RotateCw, Send, Tag, Trash2, XCircle } from "lucide-react";
 import clsx from "clsx";
-import { AnimationMenuItem, CullingPhotoMenu } from "@culling";
+import { AnimationMenuItem, CullingPhotoMenu, SpeciesMenuItems } from "@culling";
+import type { Culling } from "./culling/types";
 import { existingApps, reveal, type Editor } from "./api";
 import { ContextMenu, Kbd, ICON } from "./ui";
 
@@ -107,6 +108,7 @@ export function SendContextMenu({
   identifyDisabled = false,
   identifyTooltip,
   burstStack,
+  speciesMenu,
   collectionMenu,
   onClose,
 }: {
@@ -149,6 +151,8 @@ export function SendContextMenu({
     onCompare: () => void;
     onKeepCoverRejectOthers?: () => void;
   };
+  /** Change species; only for photos with culling results. */
+  speciesMenu?: Culling["speciesMenu"];
   /** Collection actions (Quick Collection toggle, add to named collections, remove from current collection). */
   collectionMenu?: {
     inQuick: boolean;
@@ -225,6 +229,7 @@ export function SendContextMenu({
           <div className="my-1 border-t border-border-color" />
         </>
       )}
+      <SpeciesMenuItems species={speciesMenu} onClose={onClose} />
       {collectionMenu && (
         <>
           <button

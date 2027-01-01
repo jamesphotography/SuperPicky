@@ -1,8 +1,43 @@
 import { useTranslation } from "react-i18next";
-import { Bird, PanelsLeftRight, TreePine } from "lucide-react";
+import { Bird, Feather, PanelsLeftRight, TreePine } from "lucide-react";
 import clsx from "clsx";
 import { IS_MAC } from "../platform";
 import { ICON, Kbd } from "../ui";
+
+/** 右键菜单里的改鸟种：`current` 是这张照片现在的鸟种，没认出时为空。Species items of the photo menu. */
+export interface SpeciesMenu {
+  /** 会改几张。How many photos the change applies to. */
+  count: number;
+  current: string;
+  /** `whole` = 这个鸟种的照片全部改掉。`whole` retags every photo of the current species. */
+  onEdit: (whole: boolean) => void;
+}
+
+/** 改鸟种、批量改、整种改（4.x 右键菜单里就有）/ Change species: one, several, or the whole species. */
+export function SpeciesMenuItems({ species, onClose }: { species?: SpeciesMenu; onClose: () => void }) {
+  const { t } = useTranslation();
+  if (!species) return null;
+  const item = (whole: boolean, label: string) => (
+    <button
+      type="button"
+      onClick={() => {
+        onClose();
+        species.onEdit(whole);
+      }}
+      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+    >
+      <Feather size={ICON.sm} className="shrink-0 text-select" />
+      <span>{label}</span>
+    </button>
+  );
+  return (
+    <>
+      {item(false, species.count > 1 ? t("spSpecies.editSelected", { count: species.count }) : t("spSpecies.edit"))}
+      {species.current && item(true, t("spSpecies.editWhole", { name: species.current }))}
+      <div className="my-1 border-t border-border-color" />
+    </>
+  );
+}
 
 /** 照片右键菜单里的接片、识鸟与收录到生命之树 / Panorama, bird ID and atlas record in a photo's context menu. */
 export function CullingPhotoMenu({
