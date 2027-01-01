@@ -3,6 +3,7 @@
 
 Usage:
     python3 -I scripts/build_species_ref.py [--src DIR] [--out FILE]
+    python3 -I scripts/build_species_ref.py --codes-only   # 只更新四字母代码 / banding codes only
 """
 
 from __future__ import annotations
@@ -84,7 +85,8 @@ CREATE TABLE species(
     zh_tw TEXT,
     sci TEXT,
     ebird_code TEXT,
-    pinyin TEXT
+    pinyin TEXT,
+    alpha4 TEXT
 );
 CREATE TABLE species_alias(
     alias TEXT NOT NULL,
@@ -217,6 +219,75 @@ def build_species(src: sqlite3.Connection, dst: sqlite3.Connection) -> None:
             for row in rows
         ],
     )
+
+
+def build_alpha4(birdname: sqlite3.Connection, dst: sqlite3.Connection) -> int:
+    """
+    从引擎的 `ioc/birdname.db` 写入北美四字母代码（SEOW = Short-eared Owl）。
+
+    先按 eBird 代码对应，对不上再按学名。已有的代码会先清空，所以可以重复运行。
+
+    参数:
+    birdname (sqlite3.Connection): 引擎鸟名库
+    dst (sqlite3.Connection): species_ref.sqlite
+
+    返回:
+    int: 写入的鸟种数
+
+    Write North American banding codes from the engine's `ioc/birdname.db`, matched by
+    eBird code, then by scientific name. Existing codes are cleared first, so it can be rerun.
+
+    Parameters:
+    birdname (sqlite3.Connection): the engine's bird name database
+    dst (sqlite3.Connection): species_ref.sqlite
+
+    Return:
+    int: number of species that got a code
+    """
+    by_ebird: dict[str, int] = {}
+    by_sci: dict[str, int] = {}
+    for cid, sci, ebird in dst.execute("SELECT class_id, sci, ebird_code FROM species ORDER BY class_id"):
+        if ebird:
+            by_ebird.setdefault(ebird.lower(), cid)
+        if sci:
+            by_sci.setdefault(sci.lower(), cid)
+
+    codes: dict[int, str] = {}
+    for sci, ebird, alpha4 in birdname.execute(
+        "SELECT latin_name, ebird_code, alpha4 FROM birds WHERE alpha4 IS NOT NULL AND alpha4 <> '' LIMIT ?",
+        (MAX_SPECIES_ROWS,),
+    ):
+        cid = by_ebird.get((ebird or "").lower()) or by_sci.get((sci or "").lower())
+        if cid is None:
+            print(f"WARNING: no species for banding code {alpha4}", file=sys.stderr)
+            continue
+        codes[cid] = alpha4
+
+    dst.execute("UPDATE species SET alpha4 = NULL")
+    dst.executemany("UPDATE species SET alpha4 = ? WHERE class_id = ?", [(a, c) for c, a in codes.items()])
+    return len(codes)
+
+
+def update_codes(out_path: Path, birdname_path: Path) -> None:
+    """
+    只更新现有 species_ref.sqlite 的四字母代码，其余数据不动。
+
+    Update only the banding codes of an existing species_ref.sqlite.
+    """
+    for required in (out_path, birdname_path):
+        if not required.exists():
+            sys.exit(f"ERROR: database not found: {required}")
+    birdname = _open_ro(birdname_path)
+    dst = sqlite3.connect(str(out_path))
+    try:
+        if "alpha4" not in {row[1] for row in dst.execute("PRAGMA table_info(species)")}:
+            dst.execute("ALTER TABLE species ADD COLUMN alpha4 TEXT")
+        count = build_alpha4(birdname, dst)
+        dst.commit()
+    finally:
+        dst.close()
+        birdname.close()
+    print(f"Updated {count} banding codes in {out_path}.")
 
 
 def build_species_alias(src: sqlite3.Connection, dst: sqlite3.Connection) -> None:
@@ -498,8 +569,8 @@ def build_meta(ebird_meta: sqlite3.Connection | None, dst: sqlite3.Connection) -
 # Main
 # ---------------------------------------------------------------------------
 
-def build(src_dir: Path, out_path: Path) -> None:
-    """Run the full build pipeline."""
+def build(src_dir: Path, out_path: Path, birdname_path: Path | None = None) -> None:
+    """Run the full build pipeline. Without `birdname_path` no banding codes are written."""
     # Locate source databases
     bird_ref_path = src_dir / "bird_reference.sqlite"
     region_freq_path = src_dir / "region_freq.db"
@@ -554,6 +625,8 @@ def build(src_dir: Path, out_path: Path) -> None:
             ebird_regions.close()
 
     print(f"Built {out_path} successfully.")
+    if birdname_path is not None:
+        update_codes(out_path, birdname_path)
 
 
 def main() -> None:
@@ -568,9 +641,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Build species_ref.sqlite")
     parser.add_argument("--src", type=Path, default=default_src, help="Source Resources directory")
     parser.add_argument("--out", type=Path, default=default_out, help="Output sqlite path")
+    parser.add_argument("--birdname", type=Path, default=repo_root.parent / "ioc" / "birdname.db", help="Engine bird name database (banding codes)")
+    parser.add_argument("--codes-only", action="store_true", help="Only update the banding codes of --out")
     args = parser.parse_args()
 
-    build(args.src, args.out)
+    if args.codes_only:
+        update_codes(args.out, args.birdname)
+    else:
+        build(args.src, args.out, args.birdname)
 
 
 if __name__ == "__main__":

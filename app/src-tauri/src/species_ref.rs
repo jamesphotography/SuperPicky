@@ -45,7 +45,7 @@ pub struct RegionInfo {
 pub fn create_ref_schema(conn: &Connection, schema: &str) -> rusqlite::Result<()> {
     let s = schema;
     conn.execute_batch(&format!(
-        "CREATE TABLE IF NOT EXISTS {s}.species(class_id INTEGER PRIMARY KEY, en TEXT NOT NULL, zh TEXT, zh_tw TEXT, sci TEXT, ebird_code TEXT, pinyin TEXT);
+        "CREATE TABLE IF NOT EXISTS {s}.species(class_id INTEGER PRIMARY KEY, en TEXT NOT NULL, zh TEXT, zh_tw TEXT, sci TEXT, ebird_code TEXT, pinyin TEXT, alpha4 TEXT);
          CREATE TABLE IF NOT EXISTS {s}.species_alias(alias TEXT NOT NULL, class_id INTEGER NOT NULL, PRIMARY KEY(alias, class_id));
          CREATE TABLE IF NOT EXISTS {s}.taxon(class_id INTEGER PRIMARY KEY, order_sci TEXT, order_zh TEXT, family_sci TEXT, family_en TEXT, family_zh TEXT, genus TEXT, genus_zh TEXT, ioc_sort INTEGER);
          CREATE TABLE IF NOT EXISTS {s}.rarity(class_id INTEGER PRIMARY KEY, iucn TEXT, gbif_rarity_100 REAL, china_protection TEXT);
@@ -180,6 +180,11 @@ fn escape_like(s: &str) -> String {
 
 /// Search species by partial match on `en`, `zh`, `zh_tw`, `pinyin`, or `sci`.
 ///
+/// 也认北美四字母代码（`SEOW`，须完整）和 eBird 代码（`sheowl`，四个字母起按开头匹配），
+/// 代码排在名字完全相同的之后、其余之前（issue #215）。
+/// Also takes North American banding codes (whole) and eBird codes (by prefix, from four
+/// letters on). A code ranks below an exact name and above every partial one.
+///
 /// `first` 里的鸟种排在最前。必须在 SQL 里排：取回来再排的话，搜「莺」这类宽泛的字时，
 /// 它们可能已经被 `limit` 截掉了。
 /// Species in `first` come ahead of the rest. Sorted in SQL, since a broad query could
@@ -195,6 +200,8 @@ pub fn search(conn: &Connection, q: &str, limit: usize, first: &[i64]) -> Vec<Sp
     let contains = format!("%{escaped}%");
     let prefix = format!("{}%", escape_like(&lower));
 
+    let ebird_prefix = if lower.chars().count() >= 4 { prefix.as_str() } else { "" };
+
     let first = first.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
 
     let mut stmt = match conn.prepare(&format!(
@@ -208,13 +215,16 @@ pub fn search(conn: &Connection, q: &str, limit: usize, first: &[i64]) -> Vec<Sp
                     OR lower(COALESCE(s.pinyin, '')) = ?2
                     OR lower(COALESCE(s.sci, '')) = ?2
                     THEN 0
+                  WHEN lower(COALESCE(s.alpha4, '')) = ?2
+                    OR lower(COALESCE(s.ebird_code, '')) = ?2
+                    THEN 1
                   WHEN lower(s.en) LIKE ?3 ESCAPE '\\'
                     OR lower(COALESCE(s.zh, '')) LIKE ?3 ESCAPE '\\'
                     OR lower(COALESCE(s.zh_tw, '')) LIKE ?3 ESCAPE '\\'
                     OR lower(COALESCE(s.pinyin, '')) LIKE ?3 ESCAPE '\\'
                     OR lower(COALESCE(s.sci, '')) LIKE ?3 ESCAPE '\\'
-                    THEN 1
-                  ELSE 2
+                    THEN 2
+                  ELSE 3
                 END AS rank
          FROM ref.species s
          LEFT JOIN ref.taxon t ON t.class_id = s.class_id
@@ -224,6 +234,8 @@ pub fn search(conn: &Connection, q: &str, limit: usize, first: &[i64]) -> Vec<Sp
             OR COALESCE(s.zh_tw, '') LIKE ?1 ESCAPE '\\'
             OR COALESCE(s.pinyin, '') LIKE ?1 ESCAPE '\\'
             OR COALESCE(s.sci, '') LIKE ?1 ESCAPE '\\'
+            OR lower(COALESCE(s.alpha4, '')) = ?2
+            OR (?5 <> '' AND lower(COALESCE(s.ebird_code, '')) LIKE ?5 ESCAPE '\\')
          ORDER BY s.class_id IN ({first}) DESC, rank ASC, s.class_id ASC
          LIMIT ?4",
     )) {
@@ -231,7 +243,7 @@ pub fn search(conn: &Connection, q: &str, limit: usize, first: &[i64]) -> Vec<Sp
         Err(_) => return Vec::new(),
     };
 
-    stmt.query_map(rusqlite::params![contains, lower, prefix, limit as i64], row_to_species)
+    stmt.query_map(rusqlite::params![contains, lower, prefix, limit as i64, ebird_prefix], row_to_species)
         .map(|rows| rows.filter_map(Result::ok).collect())
         .unwrap_or_default()
 }
@@ -352,6 +364,30 @@ mod tests {
         assert_eq!(ids(&[103]), [103]);
         // 搜不到的不会硬塞进来 / One that does not match is not forced in.
         assert!(search(&conn, "zzz", 5, &[103]).is_empty());
+    }
+
+    /// 用随包数据库查：代码是数据，光测查询语句会漏掉「库里没有」（issue #215）。
+    /// Against the shipped file, since a code missing from the data would pass a fixture test.
+    #[test]
+    fn banding_and_ebird_codes_find_the_species() {
+        let conn = Connection::open_in_memory().unwrap();
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/resources/species_ref.sqlite");
+        conn.execute("ATTACH DATABASE ?1 AS ref", [file]).unwrap();
+        let top = |q: &str| search(&conn, q, 20, &[]).first().map(|s| s.en.clone());
+        for (q, en) in [
+            ("SEOW", "Short-eared Owl"),
+            ("seow", "Short-eared Owl"),
+            ("NOHA", "Northern Harrier"),
+            ("GWTE", "Green-winged Teal"),
+            ("sheowl", "Short-eared Owl"),
+            ("norhar2", "Northern Harrier"),
+            ("Short-eared Owl", "Short-eared Owl"),
+        ] {
+            assert_eq!(top(q).as_deref(), Some(en), "{q}");
+        }
+        // 三个字母还在打字途中，不按代码匹配 / Three letters are not treated as a code.
+        assert!(search(&conn, "sheo", 50, &[]).iter().any(|s| s.en == "Short-eared Owl"));
+        assert!(!search(&conn, "she", 50, &[]).iter().any(|s| s.en == "Short-eared Owl"));
     }
 
     #[test]

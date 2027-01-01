@@ -148,7 +148,7 @@
     "wholeApply": "確認改 {{count}} 張",
     "title_other": "改鳥種（{{count}} 張）",
     "current": "目前鳥種",
-    "searchPlaceholder": "搜尋鳥名，或直接輸入自訂標籤（如赤狐、松鼠）…",
+    "searchPlaceholder": "搜尋鳥名或代碼（如 SEOW），或直接輸入自訂標籤（如赤狐）…",
     "reidentify": "重新辨識",
     "confirm": "確認",
     "confirmHint": "設為目前照片與同連拍組的最終鳥種（重設時保留）",
