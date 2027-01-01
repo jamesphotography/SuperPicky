@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "resources/species_ref.sqlite": "resources/species_ref.sqlite",
+      "engine/SuperPickyEngine/": "engine/SuperPickyEngine/"
+    }
+  }
+}

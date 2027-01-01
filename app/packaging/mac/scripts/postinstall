@@ -1,0 +1,115 @@
+#!/bin/bash
+# 安装后做两件事，都以当前登录用户的身份进行（更新 Lightroom 程序包里的旧插件时用该目录所有者的身份）；任何失败都不影响安装：
+#   1. 有 Lightroom Classic 时安装插件（已装过的直接更新，没装过的先询问）；
+#   2. 运行一次引擎体检：引擎启动时会把随包模型复制到用户目录（core/model_paths.py），
+#      这样还没选过片，以后也能用不含模型的轻量更新包升级。
+#
+# After install, as the logged-in user (an old plug-in copy inside the Lightroom app
+# is refreshed as that folder's owner); no failure here fails the install:
+#   1. With Lightroom Classic present, install the plug-in (update it silently when already
+#      there, otherwise ask first).
+#   2. Run the engine's health check once: on startup the engine copies the bundled models to
+#      the user folder (core/model_paths.py), so later light updates (which ship no models)
+#      work even before the first cull.
+
+RESOURCES="${3%/}/Applications/SuperPicky.app/Contents/Resources"
+ENGINE="$RESOURCES/engine/SuperPickyEngine/SuperPickyEngine"
+PLUGIN="SuperBirdIDPlugin.lrplugin"
+
+CONSOLE_USER="$(stat -f '%Su' /dev/console 2>/dev/null)"
+case "$CONSOLE_USER" in
+    ''|root|loginwindow|_mbsetupuser) exit 0 ;;
+esac
+CONSOLE_UID="$(id -u "$CONSOLE_USER")" || exit 0
+as_user() { launchctl asuser "$CONSOLE_UID" sudo -u "$CONSOLE_USER" -H "$@"; }
+
+# 后台运行，最多等 $1 秒，超时结束 / Run in the background for at most $1 seconds.
+with_timeout() {
+    local limit="$1"; shift
+    "$@" </dev/null &
+    local pid=$!
+    for _ in $(seq "$limit"); do
+        kill -0 "$pid" 2>/dev/null || { wait "$pid"; return $?; }
+        sleep 1
+    done
+    kill "$pid" 2>/dev/null
+    return 1
+}
+
+ask_plugin() {
+    local title text yes no
+    case "$(as_user defaults read -g AppleLanguages 2>/dev/null | sed -n 2p)" in
+        *zh-Hant*|*zh-TW*|*zh-HK*)
+            title="SuperPicky"; yes="安裝"; no="不安裝"
+            text="偵測到 Lightroom Classic。要安裝 SuperPicky 外掛程式嗎？裝好後可以在 Lightroom 裡直接識別鳥種。以後也可以在 SuperPicky 的設定中安裝。" ;;
+        *zh*)
+            title="慧眼选鸟 SuperPicky"; yes="安装"; no="不安装"
+            text="检测到 Lightroom Classic。要安装 SuperPicky 插件吗？装好后可以在 Lightroom 里直接识别鸟种。以后也可以在 SuperPicky 的设置中安装。" ;;
+        *)
+            title="SuperPicky"; yes="Install"; no="Don't Install"
+            text="Lightroom Classic was found. Install the SuperPicky plug-in to identify birds from inside Lightroom? You can also do this later in SuperPicky's settings." ;;
+    esac
+    as_user osascript -e 'on run argv' \
+        -e 'set r to display dialog (item 2 of argv) with title (item 1 of argv) buttons {item 4 of argv, item 3 of argv} default button 2 giving up after 120' \
+        -e 'if gave up of r then return "no"' \
+        -e 'if button returned of r is (item 3 of argv) then return "yes"' \
+        -e 'return "no"' \
+        -e 'end run' "$title" "$text" "$yes" "$no" 2>/dev/null
+}
+
+# 先删旧的语言文件：Mac 不分大小写，直接覆盖会留下 Lightroom 认不出的旧名字 zh_CN。
+# Remove old language files first: on a case-insensitive disk, copying over them would keep
+# the old zh_CN name, which Lightroom does not recognise.
+copy_plugin() {
+    local to="$1"; shift
+    "$@" rm -f "$to"/TranslatedStrings_*.txt
+    "$@" cp -R "$RESOURCES/$PLUGIN/." "$to/"
+}
+
+# 在子 shell 里调用。/Applications 是管理员组可写的，路径随时可能被换掉，所以先进入目录把它固定住，
+# 之后只用相对路径：确认是我们的插件、没有符号链接和硬链接，并只用目录所有者的权限写；属于 root 的目录
+# 还必须别人都改不了，检查过的内容才不会再变。
+# Call in a subshell. /Applications is writable by the admin group, so the path can be swapped at
+# any time: enter the folder first to pin it, then use relative paths only. It must be our plug-in
+# and hold no symlinks or hard links, and is written with its owner's rights; a root-owned folder must also be
+# writable by nobody else, so what was checked cannot change afterwards.
+update_in_app() {
+    local owner
+    cd -P "$1" || return 1
+    owner="$(stat -f %u .)" || return 1
+    if [ "$owner" = 0 ]; then
+        # 普通权限之外，ACL 也能让别人可写 / ACLs can grant write access beyond the mode bits
+        [ -z "$(find . \( -perm +022 -o -acl \) -print -quit)" ] || return 1
+    fi
+    [ -z "$(find . \( -type l -o -type f -links +1 \) -print -quit)" ] || return 1
+    grep -Eq "com\.(superpicky\.birdid|superbirdid)\.lightroom" Info.lua || return 1
+    copy_plugin . sudo -u "#$owner"
+}
+
+install_plugin() {
+    local home lightroom target presets inside in_app=""
+    [ -d "$RESOURCES/$PLUGIN" ] || return 0
+    # 4.x 可以把插件装进 Lightroom 程序包，那份也要更新 / 4.x could install into the Lightroom app itself.
+    for inside in "${RESOURCES%/SuperPicky.app/*}"/Adobe\ Lightroom*/Adobe\ Lightroom*.app/Contents/PlugIns/"$PLUGIN"; do
+        [ -d "$inside" ] && (update_in_app "$inside") && in_app=1
+    done
+    home="$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | sed 's/^NFSHomeDirectory: //')"
+    lightroom="$home/Library/Application Support/Adobe/Lightroom"
+    [ -n "$home" ] && [ -d "$lightroom" ] || return 0
+    target="$lightroom/Modules/$PLUGIN"
+    [ -L "$target" ] && return 0
+    if [ ! -d "$target" ]; then
+        [ -z "$in_app" ] || return 0
+        [ "$(ask_plugin)" = "yes" ] || return 0
+    fi
+    presets="$lightroom/Export Presets/User Presets"
+    as_user mkdir -p "$target" "$presets"
+    copy_plugin "$target" as_user
+    as_user cp "$RESOURCES/$PLUGIN/SuperPicky.lrtemplate" "$presets/"
+}
+
+install_plugin
+if [ -x "$ENGINE" ]; then
+    with_timeout 90 as_user "$ENGINE" doctor --jsonl >/dev/null 2>&1
+fi
+exit 0

@@ -8,24 +8,8 @@ local LrFileUtils = import 'LrFileUtils'
 local LrView = import 'LrView'
 local LrBinding = import 'LrBinding'
 local LrFunctionContext = import 'LrFunctionContext'
-local LrL10n
-local LOC
-
--- 安全导入 LrL10n（某些 Lightroom 环境可能不支持）
-local status, result = pcall(import, 'LrL10n')
-if status then
-    LrL10n = result
-    LOC = LrL10n.loc
-else
-    -- 降级：从 key 中提取默认文本
-    LOC = function(key, ...)
-        if type(key) == "string" then
-            local val = key:match("=(.*)")
-            if val then return val end
-        end
-        return key
-    end
-end
+-- LOC 是 Lightroom 自带的全局函数，按界面语言读 TranslatedStrings_<语言>.txt；不要重新定义它。
+-- LOC is Lightroom's own global and reads TranslatedStrings_<lang>.txt; do not redefine it.
 
 -- 版本信息
 local VERSION = "v4.0.2"
@@ -524,7 +508,7 @@ function exportServiceProvider.processRenderedPhotos( functionContext, exportCon
 
     if not healthCheck or string.find(healthCheck, '"status"%s*:%s*"ok"') == nil then
         LrDialogs.message(PLUGIN_NAME,
-            LOC "$$$/SuperBirdID/Message/ApiError=Cannot connect to SuperPicky API Service\n\nPlease ensure:\n1. SuperPicky App is running\n2. BirdID API Service is started",
+            LOC "$$$/SuperBirdID/Message/ApiError=Cannot connect to SuperPicky\n\nPlease open SuperPicky and try again.",
             "error")
         return
     end

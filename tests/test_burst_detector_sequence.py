@@ -124,3 +124,78 @@ def test_gap_stats_no_hint_when_gaps_are_far_apart():
     d = detector()
     stats = d.gap_stats(frames([i * 900 for i in range(12)], [None] * 12, camera="X|Y|1"))
     assert stats["slow_pairs"] == 0 and not stats["suggest_slower"]
+
+
+def _reader(monkeypatch, make: str, serial: str = "9"):
+    """
+    用假 ExifTool 代替真的，记下每次调用 / Replace ExifTool and record each call.
+    快速读取拿不到厂商私有数据里的序号 / a fast read has no sequence number.
+    """
+    calls = []
+
+    def run(self, paths, fast):
+        calls.append((len(paths), fast))
+        rows = []
+        for p in paths:
+            row = {"SourceFile": p, "Make": make, "DateTimeOriginal": "2026:12:25 10:00:00"}
+            if serial or not fast:
+                row["SerialNumber"] = serial or "body"
+            if not fast:
+                row["SequenceNumber"] = 3
+            rows.append(row)
+        return rows
+
+    monkeypatch.setattr(BurstDetector, "_run_exiftool", run)
+    return calls
+
+
+def test_reading_in_chunks_keeps_order_and_reports_progress(monkeypatch):
+    """分块并行读取：顺序与输入一致，进度走到总数；尼康只需快速读取。"""
+    calls = _reader(monkeypatch, "NIKON CORPORATION")
+    names = [f"/p/{i:04d}.NEF" for i in range(1234)]
+    seen = []
+    photos = detector().read_timestamps(names, progress=lambda d, t: seen.append((d, t)))
+    import os
+    assert [p.filepath for p in photos] == [os.path.normpath(os.path.abspath(n)) for n in names]
+    assert seen[-1] == (1234, 1234) and [d for d, _ in seen] == sorted(d for d, _ in seen)
+    assert len(seen) > 5 and all(fast for _, fast in calls)
+
+
+def test_makers_needing_maker_notes_are_read_in_full(monkeypatch):
+    """索尼要连拍序号、奥林巴斯缺机身序列号：都要完整读取，且一整批只读一遍。"""
+    for make, serial in (("SONY", "9"), ("OLYMPUS CORPORATION", "")):
+        calls = _reader(monkeypatch, make, serial)
+        photos = detector().read_timestamps([f"/p/{i}.RAW" for i in range(300)])
+        assert len(photos) == 300 and all(p.camera.split("|")[2] for p in photos)
+        assert calls[0] == (1, True) and not any(fast for _, fast in calls[1:])
+        assert sum(n for n, _ in calls[1:]) == 300
+        assert all(p.sequence == (3 if make == "SONY" else None) for p in photos)
+
+
+def test_small_mixed_batch_rereads_only_what_needs_it(monkeypatch):
+    """尼康在前、索尼混在后面：只补读索尼那几张。"""
+    calls = []
+
+    def run(self, paths, fast):
+        calls.append((list(paths), fast))
+        return [{"SourceFile": p, "Make": "SONY" if "s" in p.rsplit("x", 1)[1] else "NIKON", "SerialNumber": "1",
+                 **({} if fast else {"SequenceNumber": 2})} for p in paths]
+
+    monkeypatch.setattr(BurstDetector, "_run_exiftool", run)
+    photos = detector().read_timestamps(["/p/x1", "/p/xs2", "/p/x3"])
+    assert [p.sequence for p in photos] == [None, 2, None]
+    assert [(len(p), f) for p, f in calls] == [(3, True), (1, False)]
+
+
+def test_reading_stops_when_asked(monkeypatch):
+    """点停止后不再读后面的块 / No further chunks once stopping is requested."""
+    calls = _reader(monkeypatch, "NIKON")
+    monkeypatch.setattr(BurstDetector, "READ_WORKERS", 1)
+    photos = detector().read_timestamps([f"/p/{i}.NEF" for i in range(1000)], should_stop=lambda: True)
+    assert len(photos) < 1000
+
+
+def test_names_with_line_breaks_are_not_passed_on(monkeypatch):
+    """含换行的文件名会被 ExifTool 当成多个参数，跳过。"""
+    _reader(monkeypatch, "NIKON")
+    assert len(detector().read_timestamps(["/p/a.NEF", "/p/b\n-execute.NEF"])) == 1

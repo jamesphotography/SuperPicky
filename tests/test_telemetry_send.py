@@ -116,7 +116,6 @@ def test_on_ready_fires_even_when_telemetry_disabled(monkeypatch) -> None:
         def bootstrap(self) -> None:
             violations.append("bootstrap() 被调用")
 
-    monkeypatch.setattr(tm, "_schedule_on_qt_event_loop", lambda fn: False)
     monkeypatch.setitem(__import__("sys").modules, "advanced_config",
                         type("M", (), {"AdvancedConfig": lambda: _Off()}))
     monkeypatch.setattr(tm, "_BOOTSTRAPPED", False)
@@ -155,7 +154,6 @@ def test_on_ready_fires_when_telemetry_enabled(monkeypatch) -> None:
         def bootstrap(self) -> None:
             pass
 
-    monkeypatch.setattr(tm, "_schedule_on_qt_event_loop", lambda fn: False)
     monkeypatch.setattr(tm, "_TelemetryClient", _StubClient)
     monkeypatch.setitem(__import__("sys").modules, "advanced_config",
                         type("M", (), {"AdvancedConfig": lambda: _On()}))
@@ -186,7 +184,6 @@ def test_on_ready_fires_when_reading_the_switch_raises(monkeypatch) -> None:
         def __init__(self) -> None:
             raise RuntimeError("config read failed")
 
-    monkeypatch.setattr(tm, "_schedule_on_qt_event_loop", lambda fn: False)
     monkeypatch.setitem(__import__("sys").modules, "advanced_config",
                         type("M", (), {"AdvancedConfig": _Boom}))
     monkeypatch.setattr(tm, "_BOOTSTRAPPED", False)

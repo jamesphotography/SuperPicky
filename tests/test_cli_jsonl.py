@@ -78,7 +78,7 @@ def test_stdin_cancel_listener_on_cancel_and_eof() -> None:
 def test_version_json_cli_and_main_dispatch() -> None:
     """`main.py --cli version --json` 输出合法 JSON 且 api==1 / Dispatch version --json."""
     proc = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "main.py"), "--cli", "version", "--json"],
+        [sys.executable, str(REPO_ROOT / "engine_main.py"), "--cli", "version", "--json"],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -182,7 +182,8 @@ def test_process_jsonl_always_emits_done_on_ok_paused_and_exception(tmp_path: Pa
             def request_stop(self) -> None:
                 pass
 
-            def process(self, organize_files: bool = True, cleanup_temp: bool = True, *, resume: bool = False) -> Dict[str, Any]:
+            def process(self, organize_files: bool = True, cleanup_temp: bool = True, *, resume: bool = False,
+                        incremental: bool = False) -> Dict[str, Any]:
                 if self._emitter is not None:
                     self._emitter.emit_start("4.6.5", str(tmp_path), 2)
                     self._emitter.emit_progress(1, 2, "A.NEF", "detect", force=True)
@@ -204,7 +205,11 @@ def test_process_jsonl_always_emits_done_on_ok_paused_and_exception(tmp_path: Pa
     assert ev_ok[0]["event"] == "start"
     assert ev_ok[-1]["event"] == "done"
     assert ev_ok[-1]["status"] == "ok"
-    assert ev_ok[-1]["summary"] == {"total": 2, "picked": 1, "rejected": 1, "failed": 0}
+    # 原有四项不变；12-18 起还有 stars / no_bird / flying / bursts / elapsed_sec（见 test_cli_log_events）
+    # The original four fields are unchanged; the breakdown fields were added on 2026-12-18.
+    summary = ev_ok[-1]["summary"]
+    assert {k: summary[k] for k in ("total", "picked", "rejected", "failed")} == \
+        {"total": 2, "picked": 1, "rejected": 1, "failed": 0}
 
     code_paused, ev_paused = _run_with_side_effect(CLIProcessingPaused(checkpoint_available=True))
     assert code_paused == 130

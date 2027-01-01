@@ -1,0 +1,65 @@
+{
+  "app": {
+    "name": "SuperPicky 攝影版",
+    "brandTitle": "SuperPicky 攝影版"
+  },
+  "empty": {
+    "title": "開啟一個資料夾開始看圖"
+  },
+  "error": {
+    "exiftoolUnavailable": "ExifTool 無法啟動，請重新安裝 SuperPicky 攝影版"
+  },
+  "info": {
+    "addTagPlaceholder": "輸入標籤（Enter）…"
+  },
+  "fileops": {
+    "moveNotice": "移動後，Lightroom / DxO 中指向原路徑的記錄會顯示找不到檔案。"
+  },
+  "exifEditor": {
+    "tabGeneral": "通用",
+    "titlePlaceholder": "輸入照片標題…",
+    "clearGpsHint": "將移除 XMP 中的經緯度、海拔及國家/省/市/地點欄位，保護位置隱私。RAW 原檔不會被修改。",
+    "exiftoolMissingDesc": "完整 EXIF / MakerNotes 由 SuperPicky 攝影版 內建的 ExifTool 讀取，但它沒能啟動，可能被安全軟體攔截。請重新安裝 SuperPicky 攝影版 後再試。"
+  },
+  "batchRename": {
+    "managedBySuperpicky": "這些照片用 SuperPicky 完整版選過片，請到完整版裡改名，否則選片結果會對不上。"
+  },
+  "quickExport": {
+    "metaStripGps": "清除 GPS（隱藏位置）",
+    "wmTextLabel": "浮水印範本（支援多行與下方 EXIF 變數，點選插入）"
+  },
+  "metaFilter": {
+    "searchPlaceholder": "搜尋檔名、標題、關鍵字、機身或鏡頭…",
+    "dim": {
+      "species": "標題"
+    }
+  },
+  "help": {
+    "trackBrowseTitle": "三步上手",
+    "trackBrowseSub": "風景、人像、運動、空拍都適用",
+    "proTip1": "右側資訊欄裡的說明、相機、鏡頭、參數均支援雙擊直接複製到剪貼簿。",
+    "proTip2": "想要更簡潔的首頁，可在「設定 → 一般」關閉首頁小貼士。",
+    "featBrowseDesc": "秒開 RAW / HEIF / 影片，支援懸停 12 格速覽與極速縮圖快取。",
+    "featBrowseDescNoSkim": "秒開 RAW / HEIF / 影片資料夾，搭配極速縮圖快取。",
+    "scGroupCulling": "評級與旗標",
+    "trackBrowseStep3": "選取多張照片可批次改 EXIF/重新命名或快速匯出。",
+    "proTip3": "想看有沒有新版本，點擊下方「檢查更新」。"
+  },
+  "tips": {
+    "fastBrowser": "小貼士：點左側任意目錄，馬上就能瀏覽裡面的 RAW",
+    "doubleClickCopy": "小貼士：右側資訊欄的相機、鏡頭、曝光參數，雙擊即可複製到剪貼簿"
+  },
+  "about": {
+    "tagline": "本機極速 RAW 看圖軟體",
+    "communityThanks": "特別感謝所有在 GitHub 回報 Issue、提供測試樣片、翻譯建議與贊助支持本專案的攝影師與社群成員。",
+    "creditsTitle": "技術與致謝",
+    "techStack": "核心技術棧：Rust + Tauri + React · ExifTool · FFmpeg"
+  },
+  "update": {
+    "packageSize": "安裝包 {{size}}",
+    "lightweightHint": "更新會保留全部設定。Mac 上請先結束本軟體，再把新版拖進「應用程式」並選擇「取代」。",
+    "downloadUpdatePkg": "下載更新",
+    "downloadReady": "更新已下載並驗證通過，點擊下方按鈕開啟：",
+    "manualFallbackHint": "已下載的部分會保留，點「重試下載」會接著下載。如果一直失敗，請點擊「開啟官網」下載 SuperPicky 攝影版，覆蓋安裝後設定會保留。"
+  }
+}

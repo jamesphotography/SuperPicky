@@ -25,6 +25,7 @@ from collections import Counter, deque
 import numpy as np
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import partial
 from typing import Any, Dict, List, Optional, Callable, Set, Tuple
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -32,13 +33,17 @@ from datetime import datetime
 # 现有模块
 from tools.find_bird_util import raw_to_jpeg
 from ai_model import load_yolo_model, detect_and_draw_birds, read_image_bgr
-from tools.report_db import ReportDB
+from core.rating_quota import RATING_FORMULA, W_TOPIQ, picked_indices
+from tools.report_db import ReportDB, format_bird_head
 from tools.exiftool_manager import get_exiftool_manager
 from tools.file_utils import ensure_hidden_directory, clear_readonly_attribute
 from tools.resume_state import ResumeStateManager
 from advanced_config import get_advanced_config
 from core.rating_engine import RatingEngine, create_rating_engine_from_config
 from core.keypoint_detector import KeypointDetector, get_keypoint_detector
+from core.metadata_batch import merge_items_by_file
+from core.metadata_fields import metadata_output_state
+from core.photo_companions import FolderFiles, companion_files, is_dop, photo_stem
 from core.rating_caption import CaptionFacts, build_caption, outcome_from_reason_key
 from core.iso_sharpness import ISO_BASE, ISO_MIN_FACTOR, ISO_PENALTY_FACTOR, iso_sharpness_factor
 from core.ordered_decode import OrderedDecodeGate
@@ -60,6 +65,7 @@ from core.focus_point_detector import (
     invalidate_exif_cache,
     verify_focus_in_bbox,
     arbitrate_focus_weights,
+    weights_without_focus_point,
 )
 from core.burst_species import BirdIdOutcome, reconcile_burst_species
 from core.incremental_cull import (
@@ -112,8 +118,8 @@ def compute_organize_db_updates(files_to_move: List[Dict]) -> Dict[str, Dict[str
         if not filename:
             continue
         lower = filename.lower()
-        # XMP 侧车不参与任何路径字段 / sidecars own neither field
-        if lower.endswith('.xmp'):
+        # 边车和 .dop 不参与任何路径字段 / sidecars own neither field
+        if lower.endswith('.xmp') or is_dop(filename):
             continue
 
         prefix = os.path.splitext(filename)[0]
@@ -192,6 +198,53 @@ def build_path_update_data(yolo_item: Dict[str, Any], dir_path: str) -> Dict[str
     return data
 
 
+def burst_candidates(raw_dict: Dict[str, str], jpg_dict: Dict[str, str]) -> Dict[str, str]:
+    """
+    连拍检测的照片表：RAW（含按 RAW 处理的 HEIF）加上没有同名 RAW 的 JPG。
+    只拍 JPG 的机身/设置也能分出连拍组；RAW+JPG 同名的一对只算一张（取 RAW）。
+
+    参数:
+    raw_dict (Dict[str, str]): {前缀: RAW 扩展名}
+    jpg_dict (Dict[str, str]): {前缀: JPG 扩展名}（含与 RAW 同名的 JPG）
+
+    返回:
+    Dict[str, str]: {前缀: 扩展名}
+
+    Photos for burst detection: RAW (incl. HEIF processed as RAW) plus JPGs
+    without a same-name RAW, so JPG-only shooting gets burst groups too; a
+    RAW+JPG pair counts once, as its RAW.
+    """
+    return {**{p: e for p, e in (jpg_dict or {}).items() if p not in raw_dict}, **raw_dict}
+
+
+def burst_db_updates(burst_map: Dict[str, int],
+                     burst_positions: Dict[str, int]) -> Dict[str, Tuple[int, int]]:
+    """
+    把引擎的连拍分组换成 report.db 的批量更新表。
+
+    burst_map 里组号 0 表示不属于连拍组，跳过；键换成 report.db 的 filename
+    （去扩展名的文件名前缀），值为 (burst_id, burst_position)。位置缺失时按 0 记。
+
+    参数:
+    burst_map (Dict[str, int]): {照片绝对路径: 组号}，0 = 非连拍
+    burst_positions (Dict[str, int]): {照片绝对路径: 组内按时间的位置（从 1 起）}
+
+    返回:
+    Dict[str, Tuple[int, int]]: {filename 前缀: (burst_id, burst_position)}
+
+    Turn the engine's burst groups into a report.db bulk-update map. Group id 0
+    (not a burst) is skipped; keys are report.db filenames (prefix without
+    extension); values are (burst_id, burst_position), position 0 if missing.
+    """
+    updates: Dict[str, Tuple[int, int]] = {}
+    for filepath, gid in (burst_map or {}).items():
+        if not gid or gid <= 0:
+            continue
+        prefix = os.path.splitext(os.path.basename(filepath))[0]
+        updates[prefix] = (int(gid), int((burst_positions or {}).get(filepath, 0)))
+    return updates
+
+
 def confirmed_species_db_fields(cn_name: str, en_name: str, confidence: float,
                                 burst_source: Optional[str]) -> Dict[str, Any]:
     """
@@ -239,8 +292,8 @@ class ProcessingSettings:
     detect_burst: bool = True        # V4.0: 连拍检测开关（默认开启）
     # BirdID 自动识别设置
     auto_identify: bool = False       # 选片时自动识别鸟种（默认关闭）
-    # 启用 eBird 区域过滤：GPS 定位到的省州（中澳美）或国家清单，无 GPS 用手选 /
-    # Enable eBird region filtering: GPS-located state/province (CN/AU/US) or country list, else the manual selection.
+    # 启用 eBird 区域过滤：GPS 定位到的省州（中澳美加）或国家清单，无 GPS 用手选 /
+    # Enable eBird region filtering: GPS-located state/province (CN/AU/US/CA) or country list, else the manual selection.
     birdid_use_geo_filter: bool = True
     birdid_country_code: str = None   # 手选国家代码（无 GPS 时用）
     birdid_region_code: str = None    # 手选地区代码（无 GPS 时用）
@@ -386,12 +439,18 @@ class PhotoProcessor:
         self.temp_converted_jpegs = set()  # V4.0: Track temp-converted JPEGs to avoid deleting user originals
         self.file_bird_species = {}  # V4.0: Track bird species per file: {'cn_name': '...', 'en_name': '...'}
         self.burst_map = {}  # V4.0.4: Track burst group IDs: {filepath: group_id}, 0 = not a burst
+        # 组内按拍摄时间的位置（从 1 起），与 burst_map 一起在处理结束时写进 report.db
+        # Position within the burst by capture time (from 1); written to report.db
+        # together with burst_map at the end of the run.
+        self.burst_positions: Dict[str, int] = {}
         # SQLite 报告数据库（替代 CSV 缓存）
         self.report_db = None  # 在 _run_ai_detection 中初始化
         self.resume_state = ResumeStateManager(dir_path)
         self._stop_requested = False
         self._incremental_mode = False
         self._historical_v2_ctx: Optional[HistoricalV2Context] = None
+        # 本批采用的美学占比（0–1），见 _aesthetics_weight / aesthetics share of this batch
+        self._run_aes_weight: Optional[float] = None
         
         # 性能日志开关（支持 settings 和环境变量）
         env_perf = os.getenv("SUPERPICKY_PERF_LOG", "").strip().lower() in {"1", "true", "yes", "on"}
@@ -424,6 +483,30 @@ class PhotoProcessor:
         if self.callbacks.log:
             self.callbacks.log(msg, level)
     
+    def _log_inference_backends(self) -> None:
+        """
+        在处理日志里写一行各模型实际用的推理后端，退回 CPU 的模型另起一行写原因。
+        Log one line with the backend each model actually used, plus a line per CPU fallback.
+
+        打包版（Mac 双击启动、Windows 安装版）没有控制台，core.onnx_runtime 建会话时的 print 看不到；
+        写进界面日志与 superpicky.log 后，用户反馈时日志里就能直接看出有没有用上显卡（DirectML / CoreML）。
+        没走 ONNX（旧 torch 路径）时没有记录，不写。写日志失败不影响处理结果。
+        Packaged apps have no console, so the session prints are invisible; putting this into the
+        on-screen log and superpicky.log shows whether the GPU was used. Nothing is logged on the
+        legacy torch path; a failure here never affects the result.
+        """
+        try:
+            from core.onnx_runtime import backend_report  # noqa: PLC0415
+
+            summary, fallbacks = backend_report()
+            if not summary:
+                return
+            self._log(self.i18n.t("logs.inference_backends", backends=summary))
+            for line in fallbacks:
+                self._log(self.i18n.t("logs.inference_backend_fallback", detail=line), "warning")
+        except Exception:  # noqa: BLE001 — 只是诊断信息 / diagnostics only
+            pass
+
     def _progress(self, percent: int):
         """内部进度更新"""
         if self.callbacks.progress:
@@ -431,7 +514,7 @@ class PhotoProcessor:
 
     def _status(self, key: str, **kwargs) -> None:
         """
-        收尾阶段状态（只显示在状态条，不进日志）；回调出错不影响处理。
+        开头与收尾阶段的状态（只显示在状态条，不进日志）；回调出错不影响处理。
         Stage status for the banner only (not logged); callback errors are ignored.
         """
         if self.callbacks.stage:
@@ -459,8 +542,22 @@ class PhotoProcessor:
         except Exception:
             return False
 
+    def _is_cancelled(self) -> bool:
+        """
+        检查处理任务是否已请求取消（纯布尔查询，不抛出异常）。
+
+        返回:
+        bool: 若已收到取消请求返回 True，否则返回 False。
+
+        Check whether processing cancellation has been requested without raising.
+
+        Return:
+        bool: True if cancellation was requested, False otherwise.
+        """
+        return self._should_stop()
+
     def _check_cancelled(self) -> None:
-        if self._should_stop():
+        if self._is_cancelled():
             raise ProcessingCancelled("Processing cancelled")
     
     def _perf_add_stage(self, stage: str, ms: float):
@@ -731,6 +828,71 @@ class PhotoProcessor:
     def _sort_processing_files(self, files_tbr: List[str]) -> List[str]:
         return sorted(files_tbr, key=lambda item: self._resume_prefix(item).lower())
     
+    def _log_run_options(self, organize_files: bool) -> None:
+        """
+        在日志开头写明这次有没有开自动识鸟、照片怎么分文件夹；用户反馈「没识鸟 / 没分文件夹」时
+        直接看日志就知道引擎收到的是什么。
+
+        参数:
+        organize_files (bool): 这次是否真的搬文件
+
+        State at the top of the log whether Bird ID is on and how photos are
+        sorted, so a user's log shows what the engine was actually asked to do.
+
+        Parameters:
+        organize_files (bool): Whether this run really moves files.
+        """
+        from core.folder_layout import LAYOUT_FLAT, normalize_layout
+        layout = normalize_layout(getattr(self.config, "folder_layout", None)) if organize_files else LAYOUT_FLAT
+        self._log(self.i18n.t(
+            "logs.run_options",
+            birdid=self.i18n.t("cli.yes" if self.settings.auto_identify else "cli.no"),
+            layout=self.i18n.t("advanced_settings.folder_layout_" + layout.replace("-", "_")),
+        ))
+
+    def _log_metadata_output(self, state: str) -> None:
+        """
+        星级不会写进照片时，在日志开头提醒：SuperPicky 自己照样显示星级（来自数据库），
+        用户要到 Lightroom / Bridge 里筛不出来才发现。
+
+        参数:
+        state (str): metadata_output_state 的结果
+
+        Warn at the top of the log when stars will not reach the photos: SuperPicky
+        still shows them (from its database), so users only notice in Lightroom or Bridge.
+
+        Parameters:
+        state (str): result of metadata_output_state
+        """
+        key = {"none": "logs.metadata_not_written", "no_rating": "logs.metadata_no_rating"}.get(state)
+        if key:
+            self._log(self.i18n.t(key), "warning")
+
+    def _organizes(self, requested: bool) -> bool:
+        """
+        这次选片是否真的搬文件：「组织方式」设为平铺时，调用方要求整理也不搬
+        （否则连拍组仍会被收进 burst_ 子目录）。
+
+        参数:
+        requested (bool): 调用方是否要求整理
+
+        返回:
+        bool: 是否整理
+
+        Whether this run really moves files: with the "flat" layout nothing is
+        moved even when the caller asks to organize (burst groups would
+        otherwise still go into burst_ subfolders).
+
+        Parameters:
+        requested (bool): Whether the caller asked to organize
+
+        Return:
+        bool: Whether files are organized
+        """
+        from core.folder_layout import LAYOUT_FLAT, normalize_layout
+        layout = normalize_layout(getattr(self.config, "folder_layout", None))
+        return bool(requested) and layout != LAYOUT_FLAT
+
     def process(
         self,
         organize_files: bool = True,
@@ -759,6 +921,9 @@ class PhotoProcessor:
         exiftool_session_opened = False
         advanced_config = get_advanced_config()
         metadata_write_mode = str(advanced_config.get_metadata_write_mode()).strip().lower()
+        organize_files = self._organizes(organize_files)
+        self._log_run_options(organize_files)
+        self._log_metadata_output(metadata_output_state(advanced_config))
 
         try:
             # 继续处理 = 整批重做：上一轮停止前处理过的照片也要重新进批（见 _scan_files）
@@ -792,7 +957,7 @@ class PhotoProcessor:
             
             # 阶段1.5: V4.0.4 早期连拍检测（只基于时间戳）
             if self.settings.detect_burst:
-                self.burst_map = self._detect_bursts_early(raw_dict)
+                self.burst_map = self._detect_bursts_early(burst_candidates(raw_dict, jpg_dict))
                 if self._incremental_mode and self.burst_map:
                     burst_offset = find_max_burst_id(self.dir_path)
                     if burst_offset > 0:
@@ -810,44 +975,86 @@ class PhotoProcessor:
             display_start = 1
             display_total = len(files_tbr)
             ordered_prefixes = [self._resume_prefix(item) for item in files_tbr]
-            # 继续处理不再只跑「没跑完的」：V2 批内相对评星、写星级、按星级整理都在批末
-            # 统一完成，停止前处理过的照片若被跳过就永远拿不到最终星级、也不会被整理
-            # （2026-12 实测本该 2★ 的变成 0★ 并留在根目录）。整批重做，已提取的 RAW
-            # 预览缓存照常复用；增量模式下这一批已由 _scan_files 加回。
-            # Resume no longer runs only the unfinished photos: rating, metadata and
-            # organizing happen at batch end, so skipped photos never got their final
-            # rating. The whole batch is redone; extracted RAW previews are reused.
-            # get_resume_plan 仍作「这一批还有可处理的照片」的检查：CLI 的检查点在一张都
-            # 不在场时直接拒绝（no_pending），绝不悄悄改成处理目录里的新照片。
-            # get_resume_plan still checks the batch is still processable; the CLI
-            # checkpoint refuses (no_pending) instead of silently running new photos.
+            # 真·断点续跑：中断前已分析并写入 report.db 的照片跳过 AI 推理，
+            # 仅跑剩余 pending_prefixes；批末 V2 相对评星前从 report.db 回填已完成
+            # 照片的指标参与统一评星、写 XMP 与整理，既不重复推理又不丢最终星级。
+            # True checkpoint resume: skip AI inference for photos already saved in
+            # report.db, running only pending_prefixes; hydrate completed photos from
+            # report.db before the V2 post-pass so batch-relative rating and XMP
+            # writes cover the entire batch accurately.
             plan = self.resume_state.get_resume_plan(ordered_prefixes) if resume else None
+            resumed_completed: List[str] = []
             if plan:
-                if not self._incremental_mode and resume_batch:
-                    # 常规模式只重做上一轮那一批，停止后才放进来的照片不并入
-                    # Regular mode redoes only that batch, not photos added after the stop
-                    files_tbr = [item for item in files_tbr
-                                 if self._resume_prefix(item) in resume_batch]
-                    ordered_prefixes = [self._resume_prefix(item) for item in files_tbr]
-                    display_total = len(files_tbr)
-                self._log(self.i18n.t("logs.resume_reprocess_batch",
-                                      count=len(files_tbr)), "info")
-            resume_started = self.resume_state.start(ordered_prefixes)
-            if not resume_started:
-                # 进度文件被占用（#156）：只影响中断后能否接着处理，选片照常进行
-                # Progress file locked (#156): only affects resuming; carry on.
-                self._log(self.i18n.t("logs.resume_state_write_failed",
-                                      error=self.resume_state.last_error), "warning")
+                pending_set = set(plan["pending_prefixes"])
+                batch_scope = (
+                    [item for item in files_tbr if self._resume_prefix(item) in resume_batch]
+                    if (not self._incremental_mode and resume_batch)
+                    else list(files_tbr)
+                )
+                db_prefixes: Set[str] = set()
+                db_path = os.path.join(self.dir_path, ".superpicky", "report.db")
+                if os.path.exists(db_path):
+                    try:
+                        probe_db = ReportDB(self.dir_path)
+                        try:
+                            db_prefixes = {
+                                str(r.get("filename"))
+                                for r in probe_db.get_all_photos()
+                                if r.get("filename")
+                            }
+                        finally:
+                            probe_db.close()
+                    except Exception:
+                        db_prefixes = set()
+
+                pending_items = []
+                for item in batch_scope:
+                    pfx = self._resume_prefix(item)
+                    if pfx not in pending_set and pfx in db_prefixes:
+                        resumed_completed.append(pfx)
+                    else:
+                        pending_items.append(item)
+
+                files_tbr = pending_items
+                display_start = len(resumed_completed) + 1
+                display_total = len(resumed_completed) + len(files_tbr)
+                self._log(
+                    f"♻️ 断点续跑：跳过已分析的 {len(resumed_completed)} 张，继续处理剩余 {len(files_tbr)} 张（总计 {display_total} 张）",
+                    "info",
+                )
+            else:
+                resume_started = self.resume_state.start(ordered_prefixes)
+                if not resume_started:
+                    # 进度文件被占用（#156）：只影响中断后能否接着处理，选片照常进行
+                    # Progress file locked (#156): only affects resuming; carry on.
+                    self._log(self.i18n.t("logs.resume_state_write_failed",
+                                          error=self.resume_state.last_error), "warning")
 
             self._check_cancelled()
             
             # 阶段3: AI检测与评分
-            self._process_images(files_tbr, raw_dict, display_start=display_start, display_total=display_total)
+            self._resumed_completed_prefixes = resumed_completed
+            self._process_images(
+                files_tbr,
+                raw_dict,
+                display_start=display_start,
+                display_total=display_total,
+            )
             
             # 阶段4: 精选旗标计算（metadata_write_mode=none 时跳过）
             if metadata_write_mode != "none":
                 self._calculate_picked_flags()
             
+            # 阶段4.5: 把连拍分组写进 report.db（整不整理都写，所有检测到的组都写）。
+            # 分组只由引擎决定（评星的连拍组内三星封顶用的就是这一份），
+            # Birdsville 与旧浏览器只读，不再各自重算。
+            # Stage 4.5: persist burst groups to report.db, organized or not, every
+            # detected group. The engine alone decides groups (the per-burst 3-star
+            # cap uses this same map); viewers only read them.
+            # 连拍检测关闭时 burst_map 为空：整批重跑只清掉旧分组
+            # With burst detection off burst_map is empty: a full run just clears
+            self._persist_burst_groups()
+
             # 阶段5: 文件组织
             if organize_files:
                 self._move_files_to_rating_folders(raw_dict)
@@ -869,6 +1076,13 @@ class PhotoProcessor:
             # rating / burst_ folders, so user-made empty folders are untouched.
             if organize_files:
                 self._prune_empty_folders()
+
+            # 阶段 6.8: 主流程联动视频处理（与 4.6x WorkerThread._process_videos 一致，
+            # 由「设置 → 选片」中的 video_auto_process_in_main 开关控制）。
+            # Stage 6.8: optional in-run video processing stage (mirrors 4.6x
+            # WorkerThread._process_videos, gated by video_auto_process_in_main).
+            if not self._is_cancelled():
+                self._process_directory_videos(organize_files=organize_files)
             
             # 阶段7: 临时文件处理
             if cleanup_temp:
@@ -916,6 +1130,8 @@ class PhotoProcessor:
                                 names=shown, more=more),
                     "warning"
                 )
+
+            self._log_inference_backends()
 
             self.resume_state.clear()
             
@@ -1024,7 +1240,7 @@ class PhotoProcessor:
         只基于时间戳检测连拍组，与有没有鸟、是什么鸟无关
         
         Args:
-            raw_dict: RAW 文件字典 {prefix: extension}
+            raw_dict: 待检测照片 {prefix: extension}（见 burst_candidates）
             
         Returns:
             burst_map: {filepath: group_id}，0 表示不属于连拍组
@@ -1034,7 +1250,7 @@ class PhotoProcessor:
         
         from core.burst_detector import BurstDetector
         
-        # 收集所有 RAW 文件路径
+        # 收集待检测照片路径 / Collect candidate photo paths
         raw_filepaths = []
         for prefix, ext in raw_dict.items():
             filepath = os.path.join(self.dir_path, prefix + ext)
@@ -1045,20 +1261,30 @@ class PhotoProcessor:
             return {}
         
         self._log(self.i18n.t("logs.burst_early_detecting", count=len(raw_filepaths)))
+        self._status("labels.stage_burst_scan", done=0, total=len(raw_filepaths))
         
         detector = BurstDetector(use_phash=False)  # 早期检测不用 pHash，后期再验证
         
         # 读取时间戳
-        photos = detector.read_timestamps(raw_filepaths)
+        photos = detector.read_timestamps(
+            raw_filepaths,
+            progress=lambda done, total: self._status("labels.stage_burst_scan", done=done, total=total),
+            should_stop=self._should_stop,
+        )
+        self._check_cancelled()
         
         # 纯时间戳检测（不过滤星级）
         groups = detector.detect_groups_by_time_only(photos)
         
         # 构建映射
         burst_map = {}
+        self.burst_positions = {}
         for group in groups:
-            for photo in group.photos:
+            # group.photos 已按拍摄时间排序（检测器先排序再切组）
+            # group.photos is already in capture-time order (sorted before splitting)
+            for pos, photo in enumerate(group.photos, 1):
                 burst_map[photo.filepath] = group.group_id
+                self.burst_positions[photo.filepath] = pos
         
         if groups:
             total_burst_photos = sum(len(g.photos) for g in groups)
@@ -1080,6 +1306,42 @@ class PhotoProcessor:
 
         return burst_map
     
+    def _persist_burst_groups(self) -> None:
+        """
+        处理结束时把连拍分组写进 report.db，并记录检测到的组数。
+
+        整批处理先清空库里旧的分组，避免上一轮的残组留下；增量选片只追加新组
+        （新组号已在检测后按库内最大组号续编）。写库失败只记日志，不影响选片结果。
+        stats['burst_detected'] 为检测到的组数（命令行完成摘要的 bursts 用它）；
+        stats['burst_groups'] 仍只数整理时建了 burst_NNN 目录的组，主窗口口径不变。
+
+        返回:
+        None
+
+        Persist burst groups to report.db at the end of a run and count them.
+        A full run clears stale groups first; incremental culling only appends
+        (new ids already continue from the database maximum). A write failure
+        is logged and never affects culling results. stats['burst_detected'] is
+        the detected group count (used by the CLI done summary); stats
+        ['burst_groups'] still counts only groups filed into burst_NNN folders.
+        """
+        updates = burst_db_updates(self.burst_map, getattr(self, "burst_positions", {}))
+        self.stats['burst_detected'] = len({gid for gid, _pos in updates.values()})
+        db = getattr(self, "report_db", None)
+        if not db:
+            return
+        try:
+            if not self._incremental_mode:
+                db.clear_burst_ids()
+            if updates:
+                db.update_burst_ids(updates)
+        except Exception as e:
+            # 写库失败不影响选片；Birdsville 退回按时间间隔堆叠
+            # A failed write never affects culling; Birdsville falls back to gap stacking
+            log = getattr(self, "_log", None)
+            if callable(log):
+                log(f"[Burst] report.db write failed: {e}", "warning")
+
     def _consolidate_burst_groups(self, raw_dict: Dict[str, str]) -> Dict[str, int]:
         """
         V4.0.4: 后期连拍合并（跨目录）
@@ -1251,15 +1513,15 @@ class PhotoProcessor:
                             except Exception as db_e:
                                 self._log(self.i18n.t("logs.db_path_update_failed", error=db_e), "warning")
 
-                        # 移动 sidecar 文件
-                        file_base = os.path.splitext(f['path'])[0]
-                        for sidecar_ext in ['.xmp', '.jpg', '.JPG']:
-                            sidecar = file_base + sidecar_ext
-                            if os.path.exists(sidecar):
-                                try:
-                                    shutil.move(sidecar, os.path.join(burst_dir, os.path.basename(sidecar)))
-                                except:
-                                    pass
+                        # 边车、同名 JPG、.dop 跟着走 / the sidecar, JPG and .dop follow
+                        for companion in companion_files(f['path']):
+                            target_file = os.path.join(burst_dir, os.path.basename(companion))
+                            if os.path.exists(target_file):
+                                continue
+                            try:
+                                shutil.move(companion, target_file)
+                            except OSError as move_e:
+                                self._log(self.i18n.t("logs.move_failed_simple", error=move_e), "warning")
                 except Exception as e:
                     self._log(self.i18n.t("logs.move_failed_simple", error=e), "warning")
 
@@ -1390,6 +1652,7 @@ class PhotoProcessor:
                             "logs.raw_conversion_progress",
                             done=done, total=total, rate=rate, eta=eta,
                         ))
+                        self._status("labels.stage_raw_convert", done=done, total=total)
 
                     # 阶段内响应「停止」：否则 1000 张要全部提取完才会检查取消，
                     # 用户点停止像没反应。cancel_futures 掐掉排队任务，运行中的
@@ -1417,7 +1680,13 @@ class PhotoProcessor:
         time_str = f"{raw_time:.1f}s" if raw_time >= 1 else f"{raw_time*1000:.0f}ms"
         self._log(self.i18n.t("logs.raw_conversion_time", time_str=time_str, avg=avg_time))
     
-    def _process_images(self, files_tbr, raw_dict, display_start: int = 1, display_total: int = None):
+    def _process_images(
+        self,
+        files_tbr,
+        raw_dict,
+        display_start: int = 1,
+        display_total: int = None,
+    ):
         """处理所有图片 - AI检测、关键点检测与评分"""
         advanced_config = get_advanced_config()
         detail_metadata_for_rejected = advanced_config.get_detail_metadata_for_rejected()
@@ -1527,7 +1796,13 @@ class PhotoProcessor:
         # batch on a slow external drive sat at 0 for ages (#150). Proprietary
         # RAWs are written one sidecar at a time anyway, so this costs little.
         exif_final_batch_size = min(metadata_batch_size, 16)
-        metadata_batch_limit = [metadata_batch_size]
+        # 收尾阶段的写入先攒在这里，全部备齐后按文件合并再写；None 表示还在评分阶段
+        # Final-phase writes collect here, then get merged per file; None while scoring
+        final_metadata: Optional[List[Dict]] = None
+        # 等着预读的照片；预读失败一次就不再试（写入时会照旧逐张读）
+        # Photos waiting for a batched pre-read; given up after one failure
+        prefetch_files: List[str] = []
+        prefetch_enabled = [True]
         
         metadata_async_enabled = os.getenv("SUPERPICKY_EXIF_ASYNC", "1").strip().lower() not in {"0", "false", "no", "off"}
         metadata_queue_max_batches = 6
@@ -1588,6 +1863,18 @@ class PhotoProcessor:
                     if batch is None:
                         metadata_queue.task_done()
                         break
+                    if isinstance(batch, tuple):
+                        # 预读请求：趁评分时写入线程空着，先读好收尾要看的内容
+                        # Pre-read request, served while the writer is idle during scoring
+                        try:
+                            if prefetch_enabled[0] and not exiftool_mgr.prefetch_write_reads(batch):
+                                prefetch_enabled[0] = False
+                        except Exception as e:
+                            prefetch_enabled[0] = False
+                            metadata_writer_errors.append(e)
+                        finally:
+                            metadata_queue.task_done()
+                        continue
                     exif_start = time.time()
                     try:
                         write_metadata_batch(batch)
@@ -1618,6 +1905,13 @@ class PhotoProcessor:
             batch = metadata_batch.copy()
             metadata_batch.clear()
             exif_guard.add_queued(len(batch), [it.get('file') for it in batch])
+            submit_metadata_batch(batch)
+
+        def submit_metadata_batch(batch: List[Dict]) -> None:
+            """
+            把已记账的一批交给写入线程；没有写入线程时当场写。
+            Hand an already-registered batch to the writer thread, or write it now.
+            """
             if metadata_async_enabled and metadata_queue is not None:
                 enqueue_start = time.time()
                 metadata_queue.put(batch)  # 队列满时会背压，避免内存无限增长
@@ -1634,9 +1928,28 @@ class PhotoProcessor:
         def queue_metadata(item: Dict):
             if not item or not item.get('file'):
                 return
+            if final_metadata is not None:
+                final_metadata.append(item)
+                return
             metadata_batch.append(item)
-            if len(metadata_batch) >= metadata_batch_limit[0]:
+            if len(metadata_batch) >= metadata_batch_size:
                 flush_metadata_batch()
+
+        def request_write_prefetch(path: str) -> None:
+            """
+            记下一张收尾才写的照片，攒够一批就请写入线程预读；队列忙时跳过，不拖慢评分。
+            Note a photo written only at the end and ask the writer thread to pre-read
+            each full batch; skipped when the queue is busy so scoring never waits.
+            """
+            if not metadata_async_enabled or not prefetch_enabled[0]:
+                return
+            prefetch_files.append(path)
+            if len(prefetch_files) >= exif_final_batch_size:
+                try:
+                    metadata_queue.put_nowait(tuple(prefetch_files))
+                except queue.Full:
+                    pass
+                prefetch_files.clear()
 
         def queue_star_metadata(item: Dict, original_prefix: str, in_pool: bool):
             """
@@ -1649,6 +1962,8 @@ class PhotoProcessor:
             """
             if in_pool and original_prefix in v2_pending:
                 v2_pending[original_prefix]['items'].append(item)
+                if item and item.get('file'):
+                    request_write_prefetch(item['file'])
             else:
                 if original_prefix in v2_gated and item:
                     # 留副本:写入队列可能改动条目 / keep a copy; the writer may mutate it
@@ -1696,6 +2011,39 @@ class PhotoProcessor:
         bird_prefixes: Set[str] = set()                  # 检测到鸟的照片 / photos with a detected bird
         species_caption_jobs: List[Tuple[str, str]] = [] # 待写入的鸟种说明前缀 / pending caption prefixes
         unconfirmed_title_jobs: List[Tuple[str, List[str], str, str]] = []  # 待确定标题 / unconfirmed titles
+        # 人工确认锁定的鸟种（.superpicky_locks.json）：重跑选鸟时直接沿用、跳过模型识鸟
+        # User-confirmed locked species (.superpicky_locks.json): reused directly, skipping BirdID model.
+        from core.species_locks import load_species_locks, lookup_species_lock
+        species_locks = load_species_locks(self.dir_path)
+        locked_prefixes: Set[str] = set()
+        _locked_extras_cache: Dict[str, Dict[str, Any]] = {}
+
+        def apply_locked_species(prefix: str, targets: List[str], source_display: str) -> bool:
+            """若照片有人工确认锁定的鸟种，则直接注入 birdid_outcomes 并跳过模型识鸟。"""
+            lock_rec = lookup_species_lock(species_locks, prefix)
+            if not lock_rec:
+                return False
+            latin = lock_rec.get("latin") or ""
+            if latin not in _locked_extras_cache:
+                try:
+                    from core.species_extras import lookup_species_extras
+                    _locked_extras_cache[latin] = lookup_species_extras(latin)
+                except Exception:
+                    _locked_extras_cache[latin] = {}
+            extras = _locked_extras_cache[latin]
+            species_title_targets.setdefault(prefix, list(targets))
+            bird_prefixes.add(prefix)
+            birdid_sources[prefix] = source_display
+            birdid_outcomes[prefix] = BirdIdOutcome(
+                cn_name=lock_rec.get("cn") or "",
+                en_name=lock_rec.get("en") or "",
+                confidence=100.0,
+                iucn_category=extras.get("iucn_category"),
+                gbif_rarity_100=extras.get("gbif_rarity_100"),
+                aesthetic_index=extras.get("aesthetic_index"),
+            )
+            locked_prefixes.add(prefix)
+            return True
 
         # V4.5: 统一工作单元进度——照片与识鸟任务同权重计入一个分数，
         # 使循环结束后的 BirdID 收尾阶段进度条持续前进，而非停在 100%。
@@ -1703,7 +2051,7 @@ class PhotoProcessor:
         # fraction so the bar keeps advancing during the post-loop BirdID
         # drain instead of sitting at 100%.
         progress_state = {
-            'photos_done': 0,       # 已处理照片数（display 口径，兼容续跑）/ photos done (display scale)
+            'photos_done': max(0, display_start - 1),  # 已处理照片数（display 口径，兼容续跑）/ photos done (display scale)
             'birdid_submitted': 0,  # 已提交识鸟任务数 / BirdID tasks submitted
             'birdid_done': 0,       # 已完成识鸟任务数 / BirdID tasks finished
             'last_percent': 0,      # 单调钳位：进度只增不减 / monotonic clamp
@@ -1749,10 +2097,14 @@ class PhotoProcessor:
             get_quota2_for_skill,
             MIN_SHARPNESS as V2_MIN_SHARPNESS,
             MIN_TOPIQ as V2_MIN_TOPIQ,
-            W_SHARP as V2_W_SHARP,
-            W_TOPIQ as V2_W_TOPIQ,
             needs_focus_check as needs_focus_check_v2,
         )
+        # 本批的美学占比只在这里取一次：中途改设置不影响本批，门槛、定星、题注、精选口径一致
+        # Read the aesthetics share once per batch, so gates, stars, captions and
+        # picked flags agree even if the setting changes while this batch runs
+        aes_weight = self._run_aes_weight = self._aesthetics_weight()
+        gate_photo_v2 = partial(gate_photo_v2, aes_weight=aes_weight)
+        needs_focus_check_v2 = partial(needs_focus_check_v2, aes_weight=aes_weight)
         v2_enabled = self.config.rating_algorithm == "v2"
         v2_pending: Dict[str, Dict] = {}
         # 被 V2 硬门槛淘汰、但检测到鸟的照片:星级与 EXIF 当场定稿,这里留一份
@@ -1761,6 +2113,14 @@ class PhotoProcessor:
         # their metrics and written star items are kept so the species floor in
         # the post-pass can raise and rewrite them.
         v2_gated: Dict[str, Dict] = {}
+
+        if display_start > 1 and total_files > 0:
+            if self.callbacks.item_progress:
+                try:
+                    self.callbacks.item_progress(display_start - 1, total_files, "", "detect")
+                except Exception:
+                    pass
+            update_unit_progress()
 
         if self.settings.auto_identify:
             try:
@@ -2450,6 +2810,7 @@ class PhotoProcessor:
             # V3.9: 头部区域信息（用于对焦验证）
             head_center_orig = None
             head_radius_val = None
+            bird_head = None  # 鸟头位置文本，见 report_db.format_bird_head / head position text
 
             # V3.9.4: 原图尺寸和裁剪偏移（用于对焦点坐标转换）
             # 这些变量必须在循环开始时初始化，确保后续代码可用
@@ -2577,6 +2938,14 @@ class PhotoProcessor:
                                 else:
                                     eye_px = None
 
+                                # 头部位置写进 report.db，外壳的保头裁剪用 / head position for the shell's crops
+                                bird_head = format_bird_head(
+                                    None if eye_px is None else (eye_px[0] + x_orig, eye_px[1] + y_orig),
+                                    (kp_result.beak[0] * cw + x_orig, kp_result.beak[1] * ch + y_orig)
+                                    if has_visible_beak else None,
+                                    w_orig, h_orig,
+                                )
+
                                 if eye_px is not None:
                                     # 转换到原图坐标
                                     head_center_orig = (eye_px[0] + x_orig, eye_px[1] + y_orig)
@@ -2661,6 +3030,7 @@ class PhotoProcessor:
                 'beak_vis': beak_vis,
                 'head_center_orig': head_center_orig,
                 'head_radius_val': head_radius_val,
+                'bird_head': bird_head,
                 'w_orig': w_orig,
                 'h_orig': h_orig,
                 'x_orig': x_orig,
@@ -2694,8 +3064,14 @@ class PhotoProcessor:
         _YOLO_MPS_RELOAD_INTERVAL = 300
 
         def _reload_yolo_if_mps():
-            """在 yolo_infer_lock 保护下重载 YOLO，完整释放旧模型的 MPS 状态。"""
+            """在 yolo_infer_lock 保护下重载 YOLO，完整释放旧模型的 MPS 状态。
+            只针对 PyTorch MPS 的显存累积问题；YOLO 走 ONNX Runtime 时不重载（重建会话白花时间）。
+            Reload YOLO under yolo_infer_lock to drop accumulated MPS state. PyTorch-MPS only;
+            skipped when YOLO runs on ONNX Runtime (rebuilding sessions would only waste time)."""
             if not mps_available:
+                return
+            from core.yolo_onnx import OnnxYolo  # noqa: PLC0415
+            if isinstance(_yolo_model_box[0], OnnxYolo):
                 return
             with yolo_infer_lock:
                 old_model = _yolo_model_box[0]
@@ -3294,7 +3670,8 @@ class PhotoProcessor:
                     # Store the caption with the path fields so the browser note matches LR
                     if self.report_db:
                         self.report_db.update_photo(
-                            original_prefix, {**(path_update_data or {}), 'caption': early_caption})
+                            original_prefix,
+                            {**(path_update_data or {}), 'caption': early_caption, 'overall_score': None})
 
                     if detail_metadata_for_rejected and self.report_db:
                         rejected_detail = {
@@ -3583,35 +3960,14 @@ class PhotoProcessor:
                     elif raw_ext is not None:
                         # V3.9.3: 支持对焦检测的 RAW 文件但无法获取对焦点数据
                         if raw_ext.lower() in focus_supported_raw_exts and raw_path is not None:
-                            # 检查是否是手动对焦模式。
-                            # 走常驻 ExifTool 读进程而非每张 spawn 子进程:
-                            # 子进程冷启动 Mac ~30-80ms、Windows 100-300ms
-                            # (进程创建 + Defender 扫描),对焦点缺失的批次每张都付一次。
-                            # Check for manual-focus mode via the persistent
-                            # ExifTool read process instead of spawning a
-                            # subprocess per photo (~30-80ms on Mac, 100-300ms
-                            # on Windows with process creation + Defender).
-                            # FocusMode 已包含在合并读取超集内，这里走检测器缓存，
-                            # 不再额外开一次 exiftool 往返。
-                            # FocusMode is part of the merged superset, so reuse the
-                            # detector cache instead of a fourth round-trip.
-                            is_manual_focus = False
+                            # 手动对焦不扣分，自动对焦却没有对焦点则轻微扣分。
+                            # No penalty for manual focus; a mild one when autofocus left no point.
                             try:
-                                _fm_meta = get_focus_detector().read_exif(
-                                    raw_path, ['FocusMode'])
-                                focus_mode = str(
-                                    (_fm_meta or {}).get('FocusMode', '')).strip().lower()
-                                if 'manual' in focus_mode or focus_mode == 'mf' or focus_mode == 'm':
-                                    is_manual_focus = True
-                            except Exception:
-                                pass
-                        
-                            if is_manual_focus:
-                                focus_sharpness_weight = 1.0
-                                focus_topiq_weight = 1.0
-                            else:
-                                focus_sharpness_weight = 0.7
-                                focus_topiq_weight = 0.9
+                                focus_sharpness_weight, focus_topiq_weight = (
+                                    weights_without_focus_point(get_focus_detector(), raw_path))
+                            except Exception as e:
+                                self._log(f"  ⚠️ Focus: FocusMode read failed: {e}", "warning")
+                                focus_sharpness_weight, focus_topiq_weight = 0.7, 0.9
                     # V4.7(issue#107): 锐度仲裁——BAD/WORST(权重<0.9)且鸟头实测锐度
                     # 达标(≥用户阈值,与评星硬门槛同源)时升为GOOD(0.9/1.0)。
                     # 像素证据优先于EXIF对焦点元数据;真糊照片锐度不达标维持原判。
@@ -3936,7 +4292,12 @@ class PhotoProcessor:
                         if detected:
                             species_title_targets.setdefault(original_prefix, list(birdid_title_targets))
                             bird_prefixes.add(original_prefix)
-                        if self.settings.auto_identify and (
+                        _has_locked_sp = apply_locked_species(
+                            original_prefix,
+                            birdid_title_targets,
+                            os.path.basename(target_file_path),
+                        )
+                        if not _has_locked_sp and self.settings.auto_identify and (
                             rating_value >= 2 or (
                                 detected
                                 and confidence >= 0.5
@@ -3990,7 +4351,12 @@ class PhotoProcessor:
                         if detected:
                             species_title_targets.setdefault(original_prefix, [target_file_path])
                             bird_prefixes.add(original_prefix)
-                        if self.settings.auto_identify and (
+                        _has_locked_sp = apply_locked_species(
+                            original_prefix,
+                            [target_file_path],
+                            os.path.basename(target_file_path),
+                        )
+                        if not _has_locked_sp and self.settings.auto_identify and (
                             rating_value >= 2 or (
                                 detected
                                 and confidence >= 0.5
@@ -4049,6 +4415,7 @@ class PhotoProcessor:
                         prefetched_exif,  # V2: EXIF 元数据
                         caption,  # V4.1: 评分说明
                         path_update_data,  # 合并路径字段，减少一次 DB update
+                        bird_head=yolo_item.get('bird_head'),
                     )
                     add_photo_stage('csv_update', (time.time() - csv_update_start) * 1000)
                 
@@ -4128,7 +4495,10 @@ class PhotoProcessor:
         # 收尾开始：进度条此后停在 99%，状态条逐步说明在做什么
         # Post-processing starts: the bar stays at 99%, the banner names each step
         self._status("labels.stage_finalize_birdid")
-        metadata_batch_limit[0] = exif_final_batch_size
+        # 评分阶段没凑满一批的条目一并留到最后，和同一文件的其他条目合并
+        # Items short of a full batch wait too, to merge with others for the same file
+        final_metadata = metadata_batch.copy()
+        metadata_batch.clear()
 
         if yolo_prefetch_thread is not None:
             try:
@@ -4190,6 +4560,11 @@ class PhotoProcessor:
                     final_outcomes[prefix],
                     unified_source.get(prefix),
                 )
+                if prefix in locked_prefixes and self.report_db is not None:
+                    try:
+                        self.report_db.update_photo(prefix, {"species_locked": 1, "has_bird": 1})
+                    except Exception:
+                        pass
         
         if birdid_executor is not None:
             try:
@@ -4207,6 +4582,22 @@ class PhotoProcessor:
         # V4.6 (rating-v2/T3b): post-pass star assignment — quota-rank the pool,
         # then back-fill parked EXIF items (rating + caption head line), rating
         # records, stats, and the report DB.
+        # 真·断点续跑回填：把中断前已分析并入库的照片指标回填到 v2_pending / v2_gated
+        # 与内存状态，让批末 V2 相对评星、XMP 写入和整理覆盖完整批次。
+        # True checkpoint resume hydration: restore metrics of pre-stop analyzed
+        # photos from report.db so batch-end V2 rating & EXIF writes cover all photos.
+        resumed_completed_prefixes = getattr(self, "_resumed_completed_prefixes", None)
+        if resumed_completed_prefixes and self.report_db is not None:
+            self._hydrate_resumed_photos(
+                resumed_completed_prefixes=resumed_completed_prefixes,
+                raw_dict=raw_dict,
+                v2_enabled=v2_enabled,
+                v2_pending=v2_pending,
+                v2_gated=v2_gated,
+                gate_photo_v2=gate_photo_v2,
+                photo_metrics_cls=PhotoMetricsV2,
+            )
+
         if v2_enabled and (v2_pending or v2_gated):
             self._status("labels.stage_rating", count=len(v2_pending))
             # V4.6(rating-v2): 识鸟结果此刻已全部就绪(collect wait=True 在前),
@@ -4244,6 +4635,7 @@ class PhotoProcessor:
                 min_confidence=self.settings.ai_confidence / 100.0,
                 reference_photos=ref_photos,
                 existing_floor_species=existing_floor_species,
+                aes_weight=aes_weight,
             )
             v2_changed = 0
             for prefix, pend in v2_pending.items():
@@ -4273,8 +4665,8 @@ class PhotoProcessor:
                     facts.quota2 = ra.get('quota2')
                     facts.sharp_floor3 = ra.get('sharp_floor3')
                     facts.burst_cap = ra.get('burst_cap')
-                    facts.weight_sharp = V2_W_SHARP
-                    facts.weight_topiq = V2_W_TOPIQ
+                    facts.weight_sharp = 1 - aes_weight
+                    facts.weight_topiq = aes_weight
                     self._fill_species_floor_facts(facts, prefix, ra)
                     # 鸟种识别信息：识鸟结果此刻已全部就绪。低置信度候选不写入鸟种、
                     # 不分目录，但上面分组时仍按候选鸟种排名——题注如实说明。
@@ -4299,11 +4691,13 @@ class PhotoProcessor:
                 self.file_ratings[prefix] = final_rating
                 self._update_stats(final_rating, pend['is_flying'],
                                    pend['has_exposure_issue'], pend['is_focus_precise'])
-                if (final_rating == 3 and pend.get('adj_topiq') is not None
-                        and pend.get('target_file')):
+                # 只看锐度时，没有美学分的 3★ 也参加精选
+                # Ranking by sharpness only: a 3★ photo without an aesthetics score also competes
+                if (final_rating == 3 and pend.get('target_file')
+                        and (pend.get('adj_topiq') is not None or aes_weight == 0)):
                     self.star_3_photos.append({
                         'file': pend['target_file'],
-                        'nima': pend['adj_topiq'],
+                        'nima': pend['adj_topiq'] if pend.get('adj_topiq') is not None else 0.0,
                         'sharpness': pend['adj_sharpness'],
                     })
                 if self.report_db:
@@ -4312,7 +4706,7 @@ class PhotoProcessor:
                         # V1 措辞(与浏览器 rating 不符,即「选片备注/星级」错位 bug)。
                         # V2 must sync both rating and caption to the DB, else the
                         # caption keeps the stale V1 head and disagrees with rating.
-                        db_update = {'rating': final_rating}
+                        db_update = {'rating': final_rating, 'overall_score': res.q_score}
                         if final_caption is not None:
                             db_update['caption'] = final_caption
                         self.report_db.update_photo(prefix, db_update)
@@ -4353,6 +4747,18 @@ class PhotoProcessor:
                         self.report_db.update_photo(prefix, db_update)
                     except Exception as e:
                         self._log(f"[Rating] species floor DB update failed: {prefix}: {e}", "warning")
+            # 记下这批用的占比和排名算法版本，下次选片前可提示变了。补跑新照片时旧星级没重排，不改记录；
+            # 只用于提示，写不进去不影响选片
+            # Record the share and the formula version for the next run's notice. Culling only new photos leaves the
+            # older stars as they were, so the record stays; a failed write never stops the run
+            keeps_older = getattr(self, "_incremental_mode", False) and bool(
+                self._historical_v2_ctx and self._historical_v2_ctx.photo_count)
+            if self.report_db is not None and not keeps_older:
+                try:
+                    self.report_db.set_meta("v2_aesthetics_weight", str(round(aes_weight * 100)))
+                    self.report_db.set_meta("v2_rating_formula", str(RATING_FORMULA))
+                except Exception as e:
+                    self._log(f"[Rating] aesthetics share / formula not recorded: {e}", "warning")
             # 每个保底提级记一行日志 / one log line per species-floor raise
             for prefix, res in v2_results.items():
                 if res.reason_key == "rating_v2.species_floor":
@@ -4431,16 +4837,21 @@ class PhotoProcessor:
                     queue_metadata({'file': title_file, 'title': unconfirmed_title})
 
         # 批量落盘 EXIF 队列（避免每张图一次写入）
-        if metadata_batch:
-            pending_with_caption = sum(1 for it in metadata_batch if it.get('caption'))
+        final_metadata = merge_items_by_file(final_metadata)
+        if final_metadata:
+            pending_with_caption = sum(1 for it in final_metadata if it.get('caption'))
             self._log(self.i18n.t("logs.exif_batch_submit",
-                count=len(metadata_batch), caption_count=pending_with_caption))
+                count=len(final_metadata), caption_count=pending_with_caption))
+        exif_write_start = time.time()
+        # 先把总数记全再开写，进度的分母才不会边写边涨
+        # Register every item up front so the progress total does not grow mid-way
+        exif_guard.add_queued(len(final_metadata), [it['file'] for it in final_metadata])
         exif_final_phase.set()
         if exif_guard.total:
             self._status("labels.stage_exif_write", done=exif_guard.photos_done,
                          total=exif_guard.photos_total)
-        exif_write_start = time.time()
-        flush_metadata_batch()
+        for start in range(0, len(final_metadata), exif_final_batch_size):
+            submit_metadata_batch(final_metadata[start:start + exif_final_batch_size])
         if metadata_async_enabled and metadata_queue is not None:
             pending_batches = metadata_queue.qsize()
             if pending_batches > 0:
@@ -4463,7 +4874,9 @@ class PhotoProcessor:
                 self._log(self.i18n.t("logs.exif_writer_errors", count=len(metadata_writer_errors)), "warning")
         # 汇总一行进日志（带时间戳），便于从 superpicky.log 看出收尾写入花了多久
         # One summary line in superpicky.log showing how long the final writes took
-        if exif_guard.total:
+        # 「不写入」模式下写入器直接返回成功，什么都没写，不能报「写入完成」
+        # In "don't write" mode the writer returns success without writing anything
+        if exif_guard.total and metadata_output_state(get_advanced_config()) != "none":
             # 按张汇报；失败数是条目数，封顶到张数，免得出现「写了 86 张、失败 100 张」
             # Reported per photo; failures are item counts, capped at the photo count.
             self._log(self.i18n.t("logs.exif_write_summary", done=exif_guard.photos_done,
@@ -4836,6 +5249,146 @@ class PhotoProcessor:
 
     _STAT_KEY_BY_RATING = {3: 'star_3', 2: 'star_2', 1: 'star_1', 0: 'star_0'}
 
+    def _hydrate_resumed_photos(
+        self,
+        *,
+        resumed_completed_prefixes: List[str],
+        raw_dict: Dict[str, str],
+        v2_enabled: bool,
+        v2_pending: Dict[str, Dict],
+        v2_gated: Dict[str, Dict],
+        gate_photo_v2: Callable[..., Any],
+        photo_metrics_cls: Any,
+    ) -> None:
+        """
+        断点续跑收尾前，从 report.db 回填中断前已分析照片的指标、鸟种、星级与
+        EXIF 写入目标，确保 V2 批内相对评星与元数据写入覆盖整批照片。
+
+        参数:
+        resumed_completed_prefixes (List[str]): 跳过推理的已完成照片前缀列表
+        raw_dict (Dict[str, str]): 目录内 RAW 扩展名映射 {prefix: ext}
+        v2_enabled (bool): 是否启用 V2 批内配额评星
+        v2_pending (Dict[str, Dict]): V2 排序池待定星字典（原地回填）
+        v2_gated (Dict[str, Dict]): V2 硬门槛淘汰字典（原地回填）
+        gate_photo_v2: V2 硬门槛判定函数
+        photo_metrics_cls: PhotoMetricsV2 数据类
+
+        Hydrate metrics, species, ratings, and EXIF write targets from report.db
+        for photos completed before a pause, so V2 batch-relative rating and
+        metadata writes cover the whole batch without re-running AI inference.
+        """
+        from core.incremental_cull import display_aesthetic, display_head_sharpness
+
+        try:
+            all_rows = self.report_db.get_all_photos()
+        except Exception:
+            return
+        by_name = {str(r.get("filename")): r for r in all_rows if r.get("filename")}
+        min_conf = self.settings.ai_confidence / 100.0
+
+        for prefix in resumed_completed_prefixes:
+            if prefix in v2_pending or prefix in v2_gated:
+                continue
+            row = by_name.get(prefix)
+            if not row:
+                continue
+
+            cn = (row.get("bird_species_cn") or "").strip()
+            en = (row.get("bird_species_en") or "").strip()
+            if cn or en:
+                self.file_bird_species[prefix] = {
+                    "cn_name": cn,
+                    "en_name": en,
+                    "confidence": float(row.get("bird_species_confidence") or 1.0),
+                    "low_confidence": False,
+                }
+
+            # 定位实际目标文件（RAW 及/或伴随 JPG），供 V2 终评后写 XMP 星级
+            # Resolve target file(s) in dir_path for post-V2 XMP rating writes.
+            target_paths: List[str] = []
+            raw_ext = raw_dict.get(prefix)
+            if raw_ext:
+                p = os.path.join(self.dir_path, f"{prefix}{raw_ext}")
+                if os.path.exists(p):
+                    target_paths.append(p)
+            orig_rel = row.get("current_path") or row.get("original_path") or ""
+            if orig_rel:
+                orig_abs = (
+                    orig_rel
+                    if os.path.isabs(orig_rel)
+                    else os.path.join(self.dir_path, orig_rel)
+                )
+                if os.path.exists(orig_abs) and orig_abs not in target_paths:
+                    target_paths.append(orig_abs)
+            primary_target = target_paths[0] if target_paths else None
+
+            has_bird = bool(row.get("has_bird"))
+            is_flying = bool(row.get("is_flying"))
+            exp_status = str(row.get("exposure_status") or "").strip().lower()
+            has_exp = exp_status not in ("", "normal", "ok", "none")
+            focus_status = str(row.get("focus_status") or "")
+            is_focus_precise = "BEST" in focus_status.upper() or "精焦" in focus_status
+
+            if v2_enabled and has_bird and row.get("head_sharp") is not None:
+                norm_sharp = display_head_sharpness(row)
+                if norm_sharp is not None:
+                    topiq = display_aesthetic(row)
+                    best_eye = max(
+                        float(row.get("left_eye") or 0.0),
+                        float(row.get("right_eye") or 0.0),
+                    )
+                    beak_vis = float(row.get("beak") or 0.0)
+                    species_key = en or cn or None
+                    metrics = photo_metrics_cls(
+                        key=prefix,
+                        detected=True,
+                        confidence=float(row.get("confidence") or 0.0),
+                        norm_sharpness=float(norm_sharp),
+                        topiq=topiq,
+                        best_eye=best_eye,
+                        beak_vis=beak_vis,
+                        is_flying=is_flying,
+                        focus_status=focus_status,
+                        has_exposure_issue=has_exp,
+                        burst_id=row.get("burst_id") or None,
+                        species=species_key,
+                        species_confirmed=bool(species_key),
+                    )
+                    gated_res = gate_photo_v2(metrics, min_confidence=min_conf)
+                    items = [{"file": p, "rating": 0} for p in target_paths]
+                    if gated_res is None:
+                        v2_pending[prefix] = {
+                            "metrics": metrics,
+                            "items": items,
+                            "v1_rating": int(row.get("rating") or 0),
+                            "is_flying": is_flying,
+                            "has_exposure_issue": has_exp,
+                            "is_focus_precise": is_focus_precise,
+                            "adj_topiq": row.get("adj_topiq") if row.get("adj_topiq") is not None else topiq,
+                            "adj_sharpness": row.get("adj_sharpness") if row.get("adj_sharpness") is not None else norm_sharp,
+                            "target_file": primary_target,
+                        }
+                        continue
+                    gated_rating = int(gated_res.rating)
+                    v2_gated[prefix] = {
+                        "metrics": metrics,
+                        "items": items,
+                        "rating": gated_rating,
+                    }
+                    self.file_ratings[prefix] = gated_rating
+                    self._update_stats(gated_rating, is_flying, has_exp, is_focus_precise)
+                    continue
+
+            saved_rating = int(row.get("rating") or 0)
+            self.file_ratings[prefix] = saved_rating
+            self._update_stats(saved_rating, is_flying, has_exp, is_focus_precise)
+            if saved_rating == 3 and primary_target:
+                self.star_3_photos.append({
+                    "file": primary_target,
+                    "nima": row.get("adj_topiq") or row.get("nima_score") or 0.0,
+                    "sharpness": row.get("adj_sharpness") or row.get("head_sharp") or 0.0,
+                })
+
     def _move_stats_rating(self, old: int, new: int) -> None:
         """
         把一张照片在星级统计里从 old 挪到 new(鸟种保底提级用;总数与飞鸟等不变)。
@@ -4899,6 +5452,7 @@ class PhotoProcessor:
             exif_data: dict = None,  # V2: EXIF 元数据
             caption: str = None,  # V4.1: 评分说明
             extra_data: Optional[Dict] = None,
+            bird_head: Optional[str] = None,  # 鸟头位置 / head position (format_bird_head)
     ):
         """更新报告数据库中的关键点数据和评分（SQLite 版本）"""
         if self.report_db is None:
@@ -4918,6 +5472,9 @@ class PhotoProcessor:
             'focus_y': focus_y,
             'adj_sharpness': adj_sharpness,
             'adj_topiq': adj_topiq,
+            'bird_head': bird_head,
+            # 批末排名后才有；先清掉上次选片留下的 / Set after ranking; clears one from an earlier cull
+            'overall_score': None,
         }
 
         # V2: 合并 EXIF 元数据（先合并，再覆盖 caption，避免 exif_data 里的空值覆盖评分说明）
@@ -4936,8 +5493,27 @@ class PhotoProcessor:
     # _load_csv_cache 和 _flush_csv_cache 已被 SQLite (ReportDB) 替代
     # 详见 tools/report_db.py
     
+    def _aesthetics_weight(self) -> float:
+        """
+        排名里美学分的占比：V2 用用户设置，V1 不用占比、固定为默认值（精选仍取两项交集）。
+
+        返回:
+        float: 0–1，其余归锐度
+
+        Aesthetics share of the ranking (0-1): the user's setting under V2; V1
+        has no share, so the default keeps its picked flags an intersection.
+        """
+        if self.config.rating_algorithm == "v2":
+            return self.config.v2_aesthetics_weight / 100
+        return W_TOPIQ
+
     def _calculate_picked_flags(self):
-        """Calculate picked flags - intersection of aesthetics + sharpness rankings among 3-star photos"""
+        """
+        在 3★ 照片里标出精选：美学与锐度都靠前；占比为 0% / 100% 时只看锐度 / 美学。
+
+        Flag picked photos among the 3-star ones: top in both aesthetics and
+        sharpness, or in the only one that counts at 0% / 100%.
+        """
         if len(self.star_3_photos) == 0:
             self._log(self.i18n.t("logs.no_three_star_skip_picked"))
             return
@@ -4966,28 +5542,24 @@ class PhotoProcessor:
                     for n_val, s_val in hist_ctx.existing_star_3_scores
                 )
 
+        aes_weight = getattr(self, "_run_aes_weight", None)
+        if aes_weight is None:
+            aes_weight = self._aesthetics_weight()
         top_count = max(1, int(len(picked_pool) * top_percent))
-        
-        # 美学排序（用列表索引避免历史记录 file=None 在集合里折叠成 1 条）
-        sorted_by_nima = sorted(range(len(picked_pool)), key=lambda idx: picked_pool[idx]['nima'], reverse=True)
-        nima_top_indices = set(sorted_by_nima[:top_count])
-        
-        # 锐度排序
-        sorted_by_sharpness = sorted(range(len(picked_pool)), key=lambda idx: picked_pool[idx]['sharpness'], reverse=True)
-        sharpness_top_indices = set(sorted_by_sharpness[:top_count])
-        
-        # 交集后过滤掉历史参考项，仅留本次新照片
-        picked_indices = nima_top_indices & sharpness_top_indices
+        # 过滤掉历史参考项，仅留本次新照片 / drop historical references, keep this run's photos
         picked_files = {
             picked_pool[idx]['file']
-            for idx in picked_indices
+            for idx in picked_indices(picked_pool, top_percent, aes_weight)
             if picked_pool[idx]['file'] is not None
         }
         
         if len(picked_files) > 0:
-            self._log(self.i18n.t("logs.picked_aesthetic_top", percent=self.config.picked_top_percentage, count=len(nima_top_indices)))
-            self._log(self.i18n.t("logs.picked_sharpness_top", percent=self.config.picked_top_percentage, count=len(sharpness_top_indices)))
-            self._log(self.i18n.t("logs.picked_intersection", count=len(picked_files)))
+            if aes_weight > 0:
+                self._log(self.i18n.t("logs.picked_aesthetic_top", percent=self.config.picked_top_percentage, count=top_count))
+            if aes_weight < 1:
+                self._log(self.i18n.t("logs.picked_sharpness_top", percent=self.config.picked_top_percentage, count=top_count))
+            if 0 < aes_weight < 1:
+                self._log(self.i18n.t("logs.picked_intersection", count=len(picked_files)))
             
             # Debug: show picked file paths
             for file_path in picked_files:
@@ -5047,6 +5619,81 @@ class PhotoProcessor:
             self._log(self.i18n.t("logs.picked_no_intersection"))
             self.stats['picked'] = 0
     
+    def _process_directory_videos(self, organize_files: bool = True) -> None:
+        """
+        主选片流程收尾的视频自动联动阶段（移植自 4.6x WorkerThread._process_videos）。
+
+        扫描当前目录首层视频文件；当设置中启用 `video_auto_process_in_main` 且非扁平布局、
+        开启文件整理时，调用 `VideoBatchEngine` 串行识别并按鸟种归类视频，统计并入 `self.stats`。
+
+        参数:
+        organize_files (bool): 本次选片是否启用文件整理（未启用整理时跳过视频移动归类）
+
+        Optional end-of-run video processing stage inside PhotoProcessor, controlled by
+        the `video_auto_process_in_main` setting in Settings.
+        """
+        from constants import VIDEO_EXTENSIONS
+
+        video_exts = {ext.lower() for ext in VIDEO_EXTENSIONS}
+        video_paths: List[str] = []
+        try:
+            with os.scandir(self.dir_path) as entries:
+                for entry in entries:
+                    if entry.name.startswith("."):
+                        continue
+                    if entry.is_file(follow_symlinks=False):
+                        ext = os.path.splitext(entry.name)[1].lower()
+                        if ext in video_exts:
+                            video_paths.append(os.path.join(self.dir_path, entry.name))
+        except OSError:
+            return
+
+        if not video_paths:
+            return
+        video_paths.sort()
+
+        if not getattr(self.config, "video_auto_process_in_main", False):
+            self._log(
+                self.i18n.t("logs.video_skipped_disabled", count=len(video_paths)),
+                "info",
+            )
+            return
+
+        from core.folder_layout import LAYOUT_FLAT
+        if (not organize_files) or getattr(self.config, "folder_layout", None) == LAYOUT_FLAT:
+            self._log(self.i18n.t("logs.video_skip_flat"), "info")
+            return
+
+        from core.video_batch_engine import VideoBatchEngine
+        cfg_map = getattr(self.config, "config", {}) or {}
+        engine = VideoBatchEngine(
+            max_frames=int(cfg_map.get("video_max_frames") or 60),
+            yolo_threshold=float(cfg_map.get("video_yolo_threshold") or 0.5),
+            min_segment_frames=int(cfg_map.get("video_min_segment_frames") or 2),
+            species_mode=str(cfg_map.get("video_species_mode") or "instant"),
+            enable_species=bool(cfg_map.get("video_enable_species_id", True)),
+            enable_flight=bool(cfg_map.get("video_enable_flight", True)),
+        )
+
+        def _log_cb(msg: str, level: str) -> None:
+            self._log(msg, level)
+
+        def _progress_cb(cur: int, total: int) -> None:
+            self._status("labels.stage_video", done=cur, total=total)
+
+        stats = engine.process(
+            video_paths=video_paths,
+            log_cb=_log_cb,
+            progress_cb=_progress_cb,
+            stop_cb=self._is_cancelled,
+        )
+
+        self.stats["video_total"] = stats.total
+        self.stats["video_organized"] = stats.organized
+        self.stats["video_failed"] = stats.failed
+        self.stats["video_species_counts"] = dict(stats.species_counts)
+        self.stats["video_total_time"] = stats.total_wall_ms / 1000.0
+
     def _prune_empty_folders(self) -> None:
         """
         处理收尾时删掉被搬空的整理目录（鸟种 / 星级 / burst_），失败只记日志不中断。
@@ -5069,6 +5716,7 @@ class PhotoProcessor:
         from core.folder_layout import compute_target_folder
         other_birds = self.i18n.t("logs.folder_other_birds")
         layout = self.config.folder_layout
+        disk = FolderFiles(self.dir_path)
 
         # 筛选需要移动的文件（包括所有星级，确保原目录为空）
         files_to_move = []
@@ -5103,39 +5751,22 @@ class PhotoProcessor:
                             'bird_species': self.file_bird_species.get(prefix, '')  # V4.0: 记录鸟种用于 manifest
                         })
 
-                    # 若存在 XMP 侧车文件，随 RAW 一并移动
-                    xmp_path = os.path.join(self.dir_path, prefix + '.xmp')
-                    if os.path.exists(xmp_path):
+                    # 边车、同名 JPEG 和 DxO 的 .dop 随 RAW 一并移动
+                    # The sidecar, same-name JPEG and DxO .dop files move with the RAW
+                    names = [disk.xmp(prefix), disk.dop(prefix + raw_ext)]
+                else:
+                    names = []  # V3.4: 纯 JPEG 文件 / JPEG only
+                jpeg = disk.jpeg(prefix)
+                if jpeg:
+                    names += [jpeg, disk.dop(jpeg)]
+                for name in names:
+                    if name:
                         files_to_move.append({
-                            'filename': prefix + '.xmp',
+                            'filename': name,
                             'rating': rating,
                             'folder': folder,
                             'bird_species': self.file_bird_species.get(prefix, '')
                         })
-                    
-                    # V4.0: 同时移动同名 JPEG（如果存在）
-                    for jpg_ext in ['.jpg', '.jpeg', '.JPG', '.JPEG']:
-                        jpg_path = os.path.join(self.dir_path, prefix + jpg_ext)
-                        if os.path.exists(jpg_path):
-                            files_to_move.append({
-                                'filename': prefix + jpg_ext,
-                                'rating': rating,
-                                'folder': folder,
-                                'bird_species': self.file_bird_species.get(prefix, '')
-                            })
-                            break  # 只找一个 JPEG
-                else:
-                    # V3.4: 纯 JPEG 文件
-                    for jpg_ext in ['.jpg', '.jpeg', '.JPG', '.JPEG']:
-                        jpg_path = os.path.join(self.dir_path, prefix + jpg_ext)
-                        if os.path.exists(jpg_path):
-                            files_to_move.append({
-                                'filename': prefix + jpg_ext,
-                                'rating': rating,
-                                'folder': folder,
-                                'bird_species': self.file_bird_species.get(prefix, '')
-                            })
-                            break  # 找到就跳出
         
         if not files_to_move:
             self._log(self.i18n.t("logs.no_files_to_move"))
@@ -5147,7 +5778,10 @@ class PhotoProcessor:
         # V4.3.0: Progress feedback for the file-organizing stage. The main bar is
         # already at 100% after AI analysis; moving thousands of files (especially on
         # a memory card) is slow, so keep reporting progress and warn against closing.
-        total_to_move = len(files_to_move)
+        # 张数按照片算：同一张的 RAW、XMP、同名 JPG、.dop 只算一张（主名相同且相邻）。
+        # Counted in photos: a photo's RAW, XMP, JPG and .dop share a stem, sit together and count once.
+        stems = [photo_stem(f['filename']) for f in files_to_move]
+        total_to_move = len(set(stems))
         self._log("\n" + self.i18n.t("logs.organizing_start", count=total_to_move), "info")
 
         # 创建文件夹（使用实际的目录名，支持多层）
@@ -5159,26 +5793,31 @@ class PhotoProcessor:
 
         # 移动文件
         moved_count = 0
-        for idx, file_info in enumerate(files_to_move, 1):
+        moved_photos: Set[str] = set()
+        done_photos = 0
+        for idx, file_info in enumerate(files_to_move):
             src_path = os.path.join(self.dir_path, file_info['filename'])
             dst_folder = os.path.join(self.dir_path, file_info['folder'])
             dst_path = os.path.join(dst_folder, file_info['filename'])
 
             try:
-                if os.path.exists(dst_path):
-                    continue
-                shutil.move(src_path, dst_path)
-                moved_count += 1
+                if not os.path.exists(dst_path):
+                    shutil.move(src_path, dst_path)
+                    moved_count += 1
+                    moved_photos.add(stems[idx])
             except Exception as e:
                 self._log(self.i18n.t("logs.move_failed", filename=file_info['filename'], error=str(e)), "warning")
 
             # 每 50 张或最后一张上报一次，让用户看到「100% 之后仍在整理文件」
-            if idx % 50 == 0 or idx == total_to_move:
-                self._log(self.i18n.t("logs.organizing_progress", done=idx, total=total_to_move), "info")
-            if idx % 10 == 0 or idx == total_to_move:
-                self._status("labels.stage_organizing", done=idx, total=total_to_move)
+            if idx + 1 < len(stems) and stems[idx + 1] == stems[idx]:
+                continue  # 这张照片还有文件没搬完 / this photo still has files to move
+            done_photos += 1
+            if done_photos % 50 == 0 or done_photos == total_to_move:
+                self._log(self.i18n.t("logs.organizing_progress", done=done_photos, total=total_to_move), "info")
+            if done_photos % 10 == 0 or done_photos == total_to_move:
+                self._status("labels.stage_organizing", done=done_photos, total=total_to_move)
 
-        self._log(self.i18n.t("logs.organizing_complete", moved=moved_count), "info")
+        self._log(self.i18n.t("logs.organizing_complete", moved=len(moved_photos)), "info")
         
         # V4.0.5: 更正 current_path - 更新数据库中所有移动文件的位置
         # 这确保 current_path 指向最新的原始文件位置 (如 3star_excellent/Bird/DSC_1234.NEF)

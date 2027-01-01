@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Crisp bright warm-ivory to cool-mist studio background -->
+    <linearGradient id="bg3b" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#F3F6FA"/>
+      <stop offset="100%" stop-color="#E4ECF4"/>
+    </linearGradient>
+
+    <linearGradient id="crown3b" x1="0%" y1="0%" x2="100%" y2="80%">
+      <stop offset="0%" stop-color="#C026D3"/>
+      <stop offset="55%" stop-color="#9333EA"/>
+      <stop offset="100%" stop-color="#7E22CE"/>
+    </linearGradient>
+    <linearGradient id="tail3b" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0EA5E9"/>
+      <stop offset="48%" stop-color="#0284C7"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="chest3b" x1="20%" y1="15%" x2="80%" y2="95%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="52%" stop-color="#FEF6E4"/>
+      <stop offset="100%" stop-color="#F2B84B"/>
+    </linearGradient>
+    <linearGradient id="belly3b" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E89B35"/>
+      <stop offset="100%" stop-color="#C7731E"/>
+    </linearGradient>
+    <linearGradient id="wing3b" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#9E794E"/>
+      <stop offset="100%" stop-color="#614223"/>
+    </linearGradient>
+
+    <filter id="shadow3b" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#1E293B" flood-opacity="0.20"/>
+    </filter>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#bg3b)"/>
+
+  <!-- Bold, full-bleed camera dial ring filling the tile confidently -->
+  <circle cx="512" cy="512" r="448" fill="#FFFFFF" fill-opacity="0.72" stroke="#1E293B" stroke-width="18" opacity="0.90"/>
+  <circle cx="512" cy="512" r="418" fill="none" stroke="#94A3B8" stroke-width="3.5" opacity="0.55"/>
+
+  <!-- Crisp dial ticks -->
+  <g stroke="#475569" stroke-width="8" stroke-linecap="round" opacity="0.70">
+    <line x1="512" y1="28" x2="512" y2="54"/>
+    <line x1="512" y1="970" x2="512" y2="996"/>
+    <line x1="28" y1="512" x2="54" y2="512"/>
+    <line x1="970" y1="512" x2="996" y2="512"/>
+  </g>
+  <!-- Leica / camera red index dot -->
+  <circle cx="512" cy="96" r="12" fill="#DC2626"/>
+
+  <!-- Larger, bolder Purple-crowned Fairywren centered optically inside the ring -->
+  <g filter="url(#shadow3b)" transform="translate(512, 526) scale(1.26) translate(-520, -504)">
+    <!-- Cobalt-blue cocked tail -->
+    <path d="M 434 590 L 194 242 C 186 228 198 206 218 210 L 266 220 C 278 222 288 230 296 242 L 502 548 Z"
+          fill="url(#tail3b)"/>
+    <path d="M 236 226 L 474 562" stroke="#7DD3FC" stroke-width="5" stroke-linecap="round" opacity="0.55"/>
+
+    <!-- Plump body -->
+    <path d="M 422 570
+             C 404 684, 490 762, 594 746
+             C 694 730, 756 638, 742 522
+             C 732 438, 684 384, 620 376
+             C 516 364, 438 464, 422 570 Z"
+          fill="url(#chest3b)" stroke="#E2C799" stroke-width="3"/>
+
+    <!-- Golden-buff flank crescent -->
+    <path d="M 428 606
+             C 426 700, 502 760, 598 744
+             C 666 732, 716 686, 732 624
+             C 672 680, 582 696, 508 668
+             C 466 652, 440 630, 428 606 Z"
+          fill="url(#belly3b)" opacity="0.74"/>
+
+    <!-- Layered geometric wing -->
+    <path d="M 446 534
+             C 412 586, 404 652, 438 674
+             C 476 698, 550 644, 586 584
+             C 608 546, 592 504, 546 498
+             C 502 492, 468 504, 446 534 Z"
+          fill="url(#wing3b)"/>
+    <path d="M 440 642 C 482 626, 526 592, 560 546" fill="none" stroke="#DEC29B" stroke-width="6" stroke-linecap="round" opacity="0.6"/>
+
+    <!-- Sharp dark beak + velvet black eye mask -->
+    <path d="M 728 400 L 842 418 L 730 442 Z" fill="#0F172A"/>
+    <path d="M 496 422
+             C 508 348, 574 306, 648 316
+             C 706 324, 744 366, 750 422
+             C 724 448, 680 462, 628 462
+             C 568 462, 524 448, 496 422 Z"
+          fill="#0F172A"/>
+
+    <!-- Refined Purple Crown -->
+    <path d="M 512 372
+             C 534 300, 608 274, 678 296
+             C 720 310, 744 342, 748 378
+             C 708 358, 654 348, 600 354
+             C 558 358, 530 364, 512 372 Z"
+          fill="url(#crown3b)"/>
+    <path d="M 544 328 C 584 298, 646 296, 692 318 C 646 308, 586 312, 544 328 Z" fill="#E879F9" opacity="0.55"/>
+
+    <!-- Crisp gleaming eye -->
+    <circle cx="676" cy="400" r="24" fill="#020617" stroke="#64748B" stroke-width="3.5"/>
+    <circle cx="684" cy="392" r="8.5" fill="#FFFFFF"/>
+    <circle cx="669" cy="408" r="3" fill="#CBD5E1" opacity="0.7"/>
+  </g>
+</svg>

@@ -104,6 +104,8 @@ DEBUG_VERSION_README.md
 distribution.xml
 welcome.html
 conclusion.html
+# 5.0 安装器的模板要入库 / the 5.0 installer templates are tracked
+!app/packaging/mac/**
 pkg_components.plist
 pkg_scripts/
 entitlements.plist
@@ -146,6 +148,8 @@ advanced_config.json
 *.wav
 *.mp4
 *.mp3
+# 外壳的完成提示音要入库 / the shell's completion sound is tracked
+!app/src-tauri/resources/sounds/*.wav
 
 # Project specific
 promo_video/
@@ -154,6 +158,8 @@ pkg_root/
 # Models and Data downloaded from Hugging Face
 models/*.pth
 models/*.onnx
+# 下载脚本的分段临时文件（如 xxx.onnx.part.part00）/ Download chunk files of scripts/download_models.py
+models/*.part*
 models/*.safetensors
 birdid/data/avonet.db
 
@@ -184,3 +190,5 @@ docs/Promotion/
 # iRateBird 原始 figshare CSV（未随仓库分发，需开发者手动下载）
 # iRateBird raw figshare CSVs (not distributed with the repo; download manually)
 scripts_dev/data_sources/
+# tests/test_cli_plan.py 的临时目录（测试结束即删）/ temp folders of test_cli_plan
+tests/_tmp_*/

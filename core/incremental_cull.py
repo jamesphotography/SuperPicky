@@ -14,13 +14,14 @@ import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 from constants import HEIF_EXTENSIONS, JPG_EXTENSIONS, RAW_EXTENSIONS
 from core.folder_layout import LAYOUT_FLAT
 from core.iso_sharpness import display_aesthetic, display_head_sharpness
 from core.processed_lookup import _with_read_connection
-from core.rating_quota import PhotoMetricsV2, SPECIES_FLOOR_RATING
+from core.rating_caption import MANUAL_MARK
+from core.rating_quota import PhotoMetricsV2, RATING_FORMULA, SPECIES_FLOOR_RATING, W_TOPIQ
 from tools.resume_state import ResumeStateManager
 
 _BURST_DIR_RE = re.compile(r"^burst_(\d+)$")
@@ -54,6 +55,18 @@ class IncrementalDelta:
     has_valid_db: bool = False
     existing_count: int = 0
     existing_prefixes: Set[str] = field(default_factory=set)
+    # 每张已入库照片的 (original_path, current_path) / Paths of every recorded photo
+    db_paths: Dict[str, Tuple[str, str]] = field(default_factory=dict)
+    # 手动改过星级的张数（题注首行带手动标记）/ Photos whose rating was changed by hand
+    manual_count: int = 0
+    # 旧照片定星用的美学占比（%）：旧版选的没有记录，按默认；第一次选片中途停下时未知
+    # Aesthetics share behind the older stars: the default for results of older versions,
+    # None when the first cull was stopped before rating
+    aesthetics_weight: Optional[int] = round(W_TOPIQ * 100)
+    # 旧照片的星级是不是用别的排名算法排的：没有记录就是旧版选的；第一次选片中途停下时不算
+    # Whether the older stars came from another ranking formula: no record means an older
+    # version; a first cull stopped before rating does not count
+    older_formula: bool = False
     new_raw_dict: Dict[str, str] = field(default_factory=dict)
     new_jpg_dict: Dict[str, str] = field(default_factory=dict)
     new_files_tbr: List[str] = field(default_factory=list)
@@ -78,6 +91,8 @@ class HistoricalV2Context:
     incremental rating, species floor, and picked calculation.
     """
 
+    # 本批之外已入库的照片数 / Photos on record besides this batch
+    photo_count: int = 0
     reference_photos: List[PhotoMetricsV2] = field(default_factory=list)
     existing_floor_species: Set[str] = field(default_factory=set)
     existing_star_3_scores: List[Tuple[float, float]] = field(default_factory=list)
@@ -100,28 +115,44 @@ def scan_root_photos(
     Scan top-level photo files under ``dir_path``, applying the #126 format
     filter and camera-native RAW precedence.
     """
-    result = RootScanResult()
     if not dir_path or not os.path.isdir(dir_path):
-        return result
-
-    heif_dict: Dict[str, str] = {}
-    raw_candidates: Dict[str, List[str]] = {}
-
+        return RootScanResult()
     try:
         entries = os.listdir(dir_path)
     except OSError:
-        return result
+        return RootScanResult()
+    return classify_photo_names(
+        (n for n in entries if os.path.isfile(os.path.join(dir_path, n))), allowed_exts)
 
-    for filename in entries:
+
+def classify_photo_names(
+    names: Iterable[str],
+    allowed_exts: Optional[FrozenSet[str]] = None,
+) -> RootScanResult:
+    """
+    把同一目录里的一组文件名归类（scan_root_photos 的规则部分，不碰磁盘）。
+
+    参数:
+        names (Iterable[str]): 文件名（不含目录，调用方保证都是文件）
+        allowed_exts (Optional[FrozenSet[str]]): 允许的小写扩展名集合；None 表示全部允许
+
+    返回:
+        RootScanResult: 归类与筛选结果
+
+    Classify file names that share one folder: the rules of scan_root_photos
+    without touching the disk.
+    """
+    result = RootScanResult()
+    heif_dict: Dict[str, str] = {}
+    raw_candidates: Dict[str, List[str]] = {}
+
+    for filename in names:
         if filename.startswith("."):
             continue
         lower_name = filename.lower()
         if lower_name.startswith(("tmp_", "temp_")):
             continue
         if lower_name in ("desktop.ini", "thumbs.db"):
-            continue
-        full_path = os.path.join(dir_path, filename)
-        if not os.path.isfile(full_path):
             continue
 
         file_prefix, file_ext = os.path.splitext(filename)
@@ -231,17 +262,23 @@ def inspect_directory_delta(
             if video_auto_process is None:
                 video_auto_process = False
 
-    db_rows_by_prefix: Dict[str, Tuple[str, str]] = {}
+    db_rows_by_prefix = delta.db_paths
     if delta.has_report_db:
         def _query_existing(conn: sqlite3.Connection):
+            # 旧库可能没有 caption 列 / Older databases may lack the caption column
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(photos)")}
+            caption = "caption" if "caption" in columns else "NULL AS caption"
             return conn.execute(
-                "SELECT filename, original_path, current_path FROM photos"
+                f"SELECT filename, original_path, current_path, {caption} FROM photos"
             ).fetchall()
 
         fetched = _with_read_connection(db_path, _query_existing)
         if fetched is not None:
             delta.has_valid_db = True
             delta.existing_count = len(fetched)
+            delta.manual_count = sum(
+                1 for row in fetched if str(row["caption"] or "").startswith(MANUAL_MARK)
+            )
             for row in fetched:
                 stem = row["filename"]
                 if stem:
@@ -250,6 +287,21 @@ def inspect_directory_delta(
                         row["original_path"] or "",
                         row["current_path"] or "",
                     )
+            share = _with_read_connection(db_path, lambda conn: conn.execute(
+                "SELECT value FROM meta WHERE key = 'v2_aesthetics_weight'").fetchone())
+            if share is not None:
+                try:
+                    delta.aesthetics_weight = int(share[0])
+                except (TypeError, ValueError):
+                    pass
+            elif delta.has_resume_state:
+                delta.aesthetics_weight = None
+            formula = _with_read_connection(db_path, lambda conn: conn.execute(
+                "SELECT value FROM meta WHERE key = 'v2_rating_formula'").fetchone())
+            if formula is not None:
+                delta.older_formula = str(formula[0]) != str(RATING_FORMULA)
+            else:
+                delta.older_formula = delta.existing_count > 0 and not delta.has_resume_state
 
     scan = scan_root_photos(dir_path, allowed_exts=allowed_exts)
     all_stems = set(scan.raw_dict) | set(scan.jpg_dict)
@@ -393,6 +445,7 @@ def load_historical_v2_context(
         prefix = row.get("filename")
         if not prefix or prefix in excluded:
             continue
+        ctx.photo_count += 1
 
         species_key = (
             (row.get("bird_species_en") or row.get("bird_species_cn") or "").strip()

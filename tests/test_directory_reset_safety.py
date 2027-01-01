@@ -139,3 +139,52 @@ def test_symlinked_rating_folder_untouched(tmp_path, i18n):
 
     assert (out / "OUT1.NEF").read_bytes() == b"outside photo"
     assert not (root / "OUT1.NEF").exists()
+
+
+def _tree(folder):
+    """文件夹里全部文件的相对路径与内容 / Every file in the folder with its content."""
+    return {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("record", [".superpicky/report.db", ".superpicky_manifest.json"])
+@pytest.mark.parametrize("place", ["3星_优选/猴子", "3星_优选/灰头吸蜜鸟/外拍", "2星_良好_锐度/猴子"])
+def test_separately_culled_subfolder_in_rating_folder_untouched(tmp_path, i18n, place, record):
+    """
+    星级目录里单独选过片的子目录（自带选片记录）：重置上级时一个文件都不动，旁边的照片照常移回。
+    A subfolder culled on its own inside a rating folder is left exactly as it was;
+    the photos next to it still go back.
+    """
+    own = tmp_path / place
+    _touch(own / record, b"{}")
+    _touch(own / "2星_良好" / "其他鸟类" / "M1.NEF", b"monkey")
+    _touch(own / "M2.NEF", b"loose")
+    _touch(tmp_path / "3星_优选" / "burst_001" / "A1.NEF", b"mine")
+    before = _tree(own)
+
+    _reset(tmp_path, i18n)
+
+    assert _tree(own) == before
+    assert (tmp_path / "A1.NEF").read_bytes() == b"mine"
+    assert sorted(p.name for p in tmp_path.glob("*.*") if p.is_file()) == ["A1.NEF"]
+
+
+def test_separately_culled_rating_folder_keeps_its_own_files(tmp_path, i18n):
+    """
+    星级目录本身又被单独选过片：上级清单里记着的照片仍移回，它自己整理过的和它的记录不动。
+    A rating folder that was culled again on its own: photos the parent has on record go
+    back, what it organized itself and its record stay.
+    """
+    import json
+
+    top = tmp_path / "3星_优选"
+    _touch(top / ".superpicky" / "report.db", b"own")
+    _touch(top / "2星_良好" / "B1.NEF", b"re-culled")
+    _touch(top / "A1.NEF", b"on record")
+    (tmp_path / ".superpicky_manifest.json").write_text(json.dumps(
+        {"files": [{"filename": "A1.NEF", "folder": "3星_优选"}]}), encoding="utf-8")
+
+    _reset(tmp_path, i18n)
+
+    assert (tmp_path / "A1.NEF").read_bytes() == b"on record"
+    assert _tree(top) == {os.path.join(".superpicky", "report.db"): b"own",
+                          os.path.join("2星_良好", "B1.NEF"): b"re-culled"}

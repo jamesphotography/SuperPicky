@@ -1,0 +1,12 @@
+body { font: 13px/1.6 -apple-system, "PingFang SC", "PingFang TC", sans-serif; color: #1a1a1a; background: transparent; }
+h1 { font-size: 20px; margin: 0 0 2px; }
+h2 { font-size: 14px; margin: 18px 0 4px; }
+.version { color: #6b7280; margin: 0 0 14px; }
+ul { margin: 4px 0; padding-left: 20px; }
+li { margin: 5px 0; }
+a { color: #0f766e; }
+@media (prefers-color-scheme: dark) {
+  body { color: #e5e7eb; }
+  .version { color: #9ca3af; }
+  a { color: #5eead4; }
+}

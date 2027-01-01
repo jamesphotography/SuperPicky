@@ -213,3 +213,14 @@ The following specifications must be met when using Python:
   To reach the repo root from a test use `Path(__file__).resolve().parent.parent`; `Path(__file__).parent` is `tests/` itself, and a scan-the-repo test would silently pass.
 - 在仓库根目录运行 `python3 -m pytest`（`pytest.ini` 的 `testpaths = tests`）；共享夹具与全局防线在根目录 `conftest.py`。
   Run `python3 -m pytest` from the repo root (`pytest.ini` sets `testpaths = tests`); shared fixtures live in the root `conftest.py`.
+
+## 5.0 外壳 `app/` / 5.0 Shell `app/`
+
+- `app/` 是 SuperPicky 5.0 的外壳（Rust + Tauri + React），2026-12 从 Birdsville 并入，保留历史；外壳自己的约定见 `app/CLAUDE.md`。
+  `app/` is the SuperPicky 5.0 desktop shell (Rust + Tauri + React), merged from Birdsville in 2026-12 with full history; see `app/CLAUDE.md` for shell-specific conventions.
+- 外壳的命令都在 `app/` 里运行：`pnpm install`、`pnpm test`、`pnpm build`、`cargo test`、`pnpm tauri build --debug --bundles app`。
+  Run shell commands inside `app/`: `pnpm install`, `pnpm test`, `pnpm build`, `cargo test`, `pnpm tauri build --debug --bundles app`.
+- Python 测试的扫描类代码必须排除 `app/`。
+  Repo-scanning Python tests must exclude `app/`.
+- Birdsville 原仓库不再同步。
+  The original Birdsville repository is no longer synced with this repo.

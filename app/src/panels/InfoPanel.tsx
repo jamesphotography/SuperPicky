@@ -1,0 +1,908 @@
+import { errorText } from "../errorText";
+import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Check, ChevronDown, ChevronRight, Copy, Flag as FlagIcon, MapPin, Plus, SlidersHorizontal, Tag, X } from "lucide-react";
+import clsx from "clsx";
+import { CullingInfo, FillFromRecordButton, KeywordSuggestions } from "@culling";
+import {
+  fileInfo,
+  metaApplyXmp,
+  metaReadBatch,
+  openInMaps,
+  type AestheticsRecord,
+  type BatchMetaSummary,
+  type EditorPatch,
+  type Entry,
+  type FileInfo,
+  type SuperPickyRecord,
+} from "../api";
+import { Histogram, type ClippingHover } from "../HistogramPanel";
+import { parseKeywordsInput } from "../exifEditor";
+import { LABELS, toggleLabel, updateMark, type Mark } from "../marks";
+import { ICON } from "../ui";
+
+export interface InfoPanelProps {
+  generation: number;
+  idx: number | null;
+  entry: Entry | null;
+  mark: Mark;
+  sp?: SuperPickyRecord | null;
+  aesthetics?: AestheticsRecord | null;
+  rotVersion?: number;
+  marksLocked?: boolean;
+  onMarksLocked?: () => void;
+  onOpenExifEditor?: () => void;
+  clippingEnabled?: boolean;
+  onToggleClipping?: () => void;
+  onHoverClipping?: (mode: ClippingHover) => void;
+  /** Opens the SuperPicky species editor; omitted when it is not available. */
+  onEditSpecies?: () => void;
+  /** Opens the BirdID panel pre-loaded with the current photo. */
+  onIdentifyBird?: () => void;
+}
+
+/** Wait this long after the selection settles before reading EXIF. */
+const INFO_DELAY_MS = 60;
+const MORE_EXIF_KEY = "bv.infoMoreExif";
+const HISTOGRAM_OPEN_KEY = "bv.infoHistogram";
+const META_OPEN_KEY = "bv.infoMetadata";
+
+function formatFileSize(bytes: number | null | undefined): string | null {
+  if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return null;
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+function formatEv(ev: number | null | undefined): string | null {
+  if (ev == null || !Number.isFinite(ev)) return null;
+  const rounded = Math.round(ev * 10) / 10;
+  if (rounded === 0) return "0 EV";
+  return `${rounded > 0 ? "+" : ""}${rounded.toFixed(1)} EV`;
+}
+
+export function InfoPanel({
+  generation,
+  idx,
+  entry,
+  mark,
+  sp,
+  aesthetics,
+  rotVersion = 0,
+  marksLocked = false,
+  onMarksLocked,
+  onOpenExifEditor,
+  clippingEnabled = false,
+  onToggleClipping,
+  onHoverClipping,
+  onEditSpecies,
+  onIdentifyBird,
+}: InfoPanelProps) {
+  const { t } = useTranslation();
+  const [info, setInfo] = useState<FileInfo | null>(null);
+  const [gpsCopied, setGpsCopied] = useState(false);
+  const [copiedText, setCopiedText] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+  const copyField = (text: string | null | undefined) => {
+    const val = text?.trim();
+    if (!val) return;
+    void navigator.clipboard
+      .writeText(val)
+      .then(() => {
+        setCopiedText(val);
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopiedText(null);
+          copyTimerRef.current = null;
+        }, 1500);
+      })
+      .catch(() => {});
+  };
+  const copyableCls = "cursor-pointer rounded px-1 -mx-1 hover:bg-surface/80 transition-colors";
+  const copyTitle = (val: string | null | undefined) =>
+    val ? `${val} · ${t("info.doubleClickCopy")}` : undefined;
+  const [moreExifOpen, setMoreExifOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(MORE_EXIF_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [histogramOpen, setHistogramOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(HISTOGRAM_OPEN_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleMoreExif = () => {
+    setMoreExifOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(MORE_EXIF_KEY, next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+  const toggleHistogram = () => {
+    setHistogramOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(HISTOGRAM_OPEN_KEY, next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    setInfo(null);
+    if (idx === null) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void fileInfo(generation, idx)
+        .then((i) => live && setInfo(i))
+        .catch(() => {});
+    }, INFO_DELAY_MS);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [generation, idx, rotVersion]);
+
+  if (idx === null || !entry) {
+    return <div className="flex h-full items-center justify-center p-6 text-center text-sm text-text-tertiary">{t("info.none")}</div>;
+  }
+
+  const name = entry.rel.slice(entry.rel.lastIndexOf("/") + 1);
+  const sizeText = formatFileSize(info?.fileSize ?? entry.size);
+  const formatText = [entry.ext, ...entry.sidecars].map((e) => e.toUpperCase()).join(" + ");
+  const camera = [info?.make && !info.model?.startsWith(info.make.split(" ")[0]) ? info.make.split(" ")[0] : null, info?.model]
+    .filter(Boolean)
+    .join(" ");
+  const focalText = info?.focalLength
+    ? (() => {
+        const fl = Math.round(info.focalLength);
+        return info.focal35mm && info.focal35mm !== fl
+          ? `${fl} mm (${t("info.eq35", { mm: info.focal35mm })})`
+          : `${fl} mm`;
+      })()
+    : null;
+  const evText = formatEv(info?.exposureBias);
+  const exposure = [
+    info?.exposure && `${info.exposure} s`,
+    info?.fNumber && `f/${+info.fNumber.toFixed(1)}`,
+    info?.iso && `ISO ${info.iso}`,
+    evText,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const dimsText =
+    info?.width && info?.height
+      ? `${info.width} × ${info.height} (${((info.width * info.height) / 1_000_000).toFixed(1)} MP)`
+      : null;
+
+  const expProgramMap: Record<number, string> = {
+    1: t("info.expProg.manual"),
+    2: t("info.expProg.program"),
+    3: t("info.expProg.aperture"),
+    4: t("info.expProg.shutter"),
+    5: t("info.expProg.creative"),
+    6: t("info.expProg.action"),
+    7: t("info.expProg.portrait"),
+    8: t("info.expProg.landscape"),
+  };
+  const meteringMap: Record<number, string> = {
+    1: t("info.metering.average"),
+    2: t("info.metering.center"),
+    3: t("info.metering.spot"),
+    4: t("info.metering.multiSpot"),
+    5: t("info.metering.pattern"),
+    6: t("info.metering.partial"),
+  };
+  const expProgramText =
+    info?.exposureProgram != null ? expProgramMap[info.exposureProgram] ?? null : null;
+  const meteringText =
+    info?.meteringMode != null ? meteringMap[info.meteringMode] ?? null : null;
+  const shootingModeText = [expProgramText, meteringText].filter(Boolean).join(" · ") || null;
+
+  const rows: [string, string | null | undefined][] = [
+    [t("info.camera"), camera],
+    [t("info.lens"), info?.lens],
+    [t("info.focal"), focalText],
+    [t("info.exposure"), exposure],
+  ];
+
+  const colorSpaceText =
+    info?.colorSpace === 1
+      ? "sRGB"
+      : info?.colorSpace === 2
+        ? "Adobe RGB"
+        : info?.colorSpace === 65535
+        ? t("info.colorUncalibrated")
+        : null;
+  const extraRows: [string, string][] = [];
+  if (shootingModeText) {
+    extraRows.push([t("info.expProgramLabel"), shootingModeText]);
+  }
+  if (info?.taken) {
+    extraRows.push([t("info.taken"), info.taken]);
+  }
+  if (info?.whiteBalance === 0 || info?.whiteBalance === 1) {
+    extraRows.push([
+      t("info.wbLabel"),
+      info.whiteBalance === 0 ? t("info.wbAuto") : t("info.wbManual"),
+    ]);
+  }
+  if (info?.flashFired !== null && info?.flashFired !== undefined) {
+    extraRows.push([
+      t("info.flashLabel"),
+      info.flashFired ? t("info.flashFired") : t("info.flashOff"),
+    ]);
+  }
+  if (colorSpaceText) {
+    extraRows.push([t("info.colorSpaceLabel"), colorSpaceText]);
+  }
+  if (info?.bodySerial) {
+    extraRows.push([t("info.bodySerialLabel"), info.bodySerial]);
+  }
+
+  const hasGps = info?.gpsLat != null && info?.gpsLon != null;
+  const gpsDisplay = hasGps
+    ? `${Math.abs(info.gpsLat!).toFixed(4)}° ${info.gpsLat! >= 0 ? "N" : "S"}, ${Math.abs(info.gpsLon!).toFixed(4)}° ${info.gpsLon! >= 0 ? "E" : "W"}`
+    : null;
+  const gpsAltText = info?.gpsAlt != null ? `${Math.round(info.gpsAlt)} m` : null;
+  const gpsCopyText = hasGps ? `${info.gpsLat!.toFixed(6)}, ${info.gpsLon!.toFixed(6)}` : "";
+
+  const copyGps = () => {
+    if (!gpsCopyText) return;
+    void navigator.clipboard.writeText(gpsCopyText).then(() => {
+      setGpsCopied(true);
+      window.setTimeout(() => setGpsCopied(false), 1500);
+    });
+  };
+
+  return (
+    <div className="flex h-full flex-col gap-3 overflow-y-auto p-3">
+      {!entry.isVideo && (
+        <div className="flex flex-col gap-1.5">
+          <button
+            type="button"
+            onClick={toggleHistogram}
+            aria-expanded={histogramOpen}
+            className="flex items-center gap-1 self-start text-xs text-text-tertiary hover:text-text-primary transition-colors"
+          >
+            {histogramOpen ? <ChevronDown size={ICON.xs} /> : <ChevronRight size={ICON.xs} />}
+            <span>{t("info.histogram")}</span>
+          </button>
+          {histogramOpen && (
+            <Histogram
+              generation={generation}
+              idx={idx}
+              rotVersion={rotVersion}
+              clippingEnabled={clippingEnabled}
+              onToggleClipping={onToggleClipping ?? (() => {})}
+              onHoverClipping={onHoverClipping}
+            />
+          )}
+        </div>
+      )}
+
+      <div className="min-w-0 space-y-1">
+        <div
+          onDoubleClick={() => copyField(name)}
+          className={clsx("truncate text-md font-semibold", copyableCls)}
+          title={copyTitle(entry.rel)}
+        >
+          {name}
+        </div>
+        <div
+          onDoubleClick={() => copyField([dimsText, sizeText, formatText].filter(Boolean).join(" · "))}
+          title={copyTitle([dimsText, sizeText, formatText].filter(Boolean).join(" · "))}
+          className={clsx("flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-text-secondary tabular", copyableCls)}
+        >
+          {dimsText && <span>{dimsText}</span>}
+          {sizeText && <span>{sizeText}</span>}
+          <span className="text-text-tertiary">{formatText}</span>
+        </div>
+        {entry.rel.includes("/") && (
+          <div
+            onDoubleClick={() => copyField(entry.rel.slice(0, entry.rel.lastIndexOf("/")))}
+            className={clsx("truncate text-2xs text-text-tertiary", copyableCls)}
+            title={copyTitle(entry.rel)}
+          >
+            {entry.rel.slice(0, entry.rel.lastIndexOf("/"))}
+          </div>
+        )}
+      </div>
+
+      {!entry.isVideo && (
+        <>
+          <div className="flex items-center gap-2">
+            <div className="flex" role="radiogroup" aria-label={t("info.rating")}>
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  aria-label={t("info.stars", { count: n })}
+                  className={clsx("px-0.5 text-lg leading-none", n <= mark.rating ? "text-star" : "text-text-tertiary/40 hover:text-text-tertiary")}
+                  onClick={() => {
+                    if (marksLocked) {
+                      onMarksLocked?.();
+                      return;
+                    }
+                    updateMark(idx, { rating: mark.rating === n ? 0 : n });
+                  }}
+                >
+                  ★
+                </button>
+              ))}
+            </div>
+            <div className="ml-auto flex gap-1">
+              <button
+                type="button"
+                title={`${t("info.pick")} (P)`}
+                aria-pressed={mark.flag === "pick"}
+                className={clsx("flex h-7 items-center gap-1 rounded-md px-2 text-sm", mark.flag === "pick" ? "bg-pick/15 text-pick" : "text-text-secondary hover:bg-card-active")}
+                onClick={() => {
+                  if (marksLocked) {
+                    onMarksLocked?.();
+                    return;
+                  }
+                  updateMark(idx, { flag: mark.flag === "pick" ? null : "pick" });
+                }}
+              >
+                <FlagIcon size={ICON.sm} className={mark.flag === "pick" ? "fill-pick" : undefined} />
+                {t("info.pick")}
+              </button>
+              <button
+                type="button"
+                title={`${t("info.reject")} (X)`}
+                aria-pressed={mark.flag === "reject"}
+                className={clsx("flex h-7 items-center gap-1 rounded-md px-2 text-sm", mark.flag === "reject" ? "bg-reject/15 text-reject" : "text-text-secondary hover:bg-card-active")}
+                onClick={() => {
+                  if (marksLocked) {
+                    onMarksLocked?.();
+                    return;
+                  }
+                  updateMark(idx, { flag: mark.flag === "reject" ? null : "reject" });
+                }}
+              >
+                <X size={ICON.sm} />
+                {t("info.reject")}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex gap-1.5" role="group" aria-label={t("info.label")}>
+            {LABELS.map((l, i) => (
+              <button
+                key={l}
+                type="button"
+                title={`${t(`labels.${l}`)}${i < 4 ? ` (${i + 6})` : ""}`}
+                aria-pressed={mark.label === l}
+                className={clsx(
+                  `label-${l} h-2.5 flex-1 rounded-sm transition-opacity`,
+                  mark.label === l ? "opacity-100 ring-2 ring-accent ring-offset-2 ring-offset-bg-secondary" : "opacity-35 hover:opacity-70",
+                )}
+                onClick={() => {
+                  if (marksLocked) {
+                    onMarksLocked?.();
+                    return;
+                  }
+                  toggleLabel(idx, l);
+                }}
+              />
+            ))}
+          </div>
+        </>
+      )}
+
+      <CullingInfo
+        sp={sp}
+        aesthetics={aesthetics}
+        onEditSpecies={onEditSpecies}
+        onIdentifyBird={onIdentifyBird}
+        onCopy={copyField}
+      />
+
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-2 gap-y-1.5 text-sm">
+        {rows.map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="whitespace-nowrap text-text-tertiary">{k}</dt>
+            <dd
+              onDoubleClick={v ? () => copyField(v) : undefined}
+              className={clsx("m-0 min-w-0 truncate", v && copyableCls)}
+              title={copyTitle(v)}
+            >
+              {v || <span className="text-text-tertiary">—</span>}
+            </dd>
+          </div>
+        ))}
+        {hasGps && gpsDisplay && (
+          <div className="contents">
+            <dt className="whitespace-nowrap text-text-tertiary">{t("info.gps")}</dt>
+            <dd className="m-0 flex min-w-0 items-center gap-1">
+              <button
+                type="button"
+                title={t("info.openInMaps")}
+                onClick={() => void openInMaps(info!.gpsLat!, info!.gpsLon!, name)}
+                className="flex min-w-0 flex-1 items-center gap-1 truncate text-left text-select hover:underline"
+              >
+                <MapPin size={ICON.sm} className="shrink-0" />
+                <span className="truncate tabular">
+                  {gpsDisplay}
+                  {gpsAltText ? ` · ${gpsAltText}` : ""}
+                </span>
+              </button>
+              <button
+                type="button"
+                title={gpsCopied ? t("send.copied") : t("info.copyGps")}
+                onClick={copyGps}
+                className="shrink-0 rounded p-0.5 text-text-tertiary hover:bg-surface hover:text-text-primary"
+              >
+                {gpsCopied ? <Check size={ICON.sm} className="text-success" /> : <Copy size={ICON.sm} />}
+              </button>
+            </dd>
+          </div>
+        )}
+      </dl>
+
+      {!entry.isVideo && extraRows.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <button
+            type="button"
+            onClick={toggleMoreExif}
+            aria-expanded={moreExifOpen}
+            className="flex items-center gap-1 self-start text-xs text-text-tertiary hover:text-text-primary transition-colors"
+          >
+            {moreExifOpen ? <ChevronDown size={ICON.xs} /> : <ChevronRight size={ICON.xs} />}
+            <span>{t("info.moreExif")}</span>
+          </button>
+          {moreExifOpen && (
+            <dl className="grid grid-cols-[max-content_1fr] gap-x-2 gap-y-1.5 rounded-md bg-bg-primary/60 px-2.5 py-2 text-xs">
+              {extraRows.map(([k, v]) => (
+                <div key={k} className="contents">
+                  <dt className="whitespace-nowrap text-text-tertiary">{k}</dt>
+                  <dd
+                    onDoubleClick={() => copyField(v)}
+                    className={clsx("m-0 min-w-0 truncate text-text-secondary", copyableCls)}
+                    title={copyTitle(v)}
+                  >
+                    {v}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </div>
+      )}
+
+      {!entry.isVideo && (
+        <InlineMetaEditor
+          generation={generation}
+          idx={idx}
+          sp={sp ?? null}
+          rotVersion={rotVersion}
+          onOpenExifEditor={onOpenExifEditor}
+        />
+      )}
+
+      {copiedText && (
+        <div className="pointer-events-none sticky bottom-1 z-20 mx-auto flex max-w-full items-center gap-1.5 rounded-full border border-border-color bg-bg-primary/95 px-2.5 py-1 text-xs text-text-primary shadow-lg">
+          <Check size={ICON.xs} className="shrink-0 text-success" />
+          <span className="shrink-0 font-medium">{t("send.copied")}</span>
+          <span className="truncate text-text-tertiary">{copiedText}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Compact read-only metadata block in InfoPanel; double-click any field to edit inline. */
+function InlineMetaEditor({
+  generation,
+  idx,
+  sp,
+  rotVersion,
+  onOpenExifEditor,
+}: {
+  generation: number;
+  idx: number;
+  sp: SuperPickyRecord | null;
+  rotVersion: number;
+  onOpenExifEditor?: () => void;
+}) {
+  const { t } = useTranslation();
+  const [metaOpen, setMetaOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(META_OPEN_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleMetaOpen = () => {
+    setMetaOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(META_OPEN_KEY, next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+  const [meta, setMeta] = useState<BatchMetaSummary | null>(null);
+  const [editing, setEditing] = useState<"title" | "description" | "keywords" | null>(null);
+  const [titleDraft, setTitleDraft] = useState("");
+  const [descDraft, setDescDraft] = useState("");
+  const [keywords, setKeywords] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState("");
+  const [savedFlash, setSavedFlash] = useState(false);
+  const [saveErr, setSaveErr] = useState<string | null>(null);
+  const flashTimer = useRef<number | null>(null);
+
+  const flashSaved = () => {
+    setSaveErr(null);
+    setSavedFlash(true);
+    if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => {
+      setSavedFlash(false);
+      flashTimer.current = null;
+    }, 1400);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    setEditing(null);
+    setSaveErr(null);
+    setTagInput("");
+    const timer = window.setTimeout(() => {
+      void metaReadBatch(generation, [idx])
+        .then((res) => {
+          if (!live) return;
+          setMeta(res);
+          setTitleDraft(res.title ?? "");
+          setDescDraft(res.description ?? "");
+          setKeywords(res.keywordsCommon);
+        })
+        .catch(() => {});
+    }, INFO_DELAY_MS);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [generation, idx, rotVersion]);
+
+  const applyOne = async (patch: Parameters<typeof metaApplyXmp>[0]["patch"]) => {
+    try {
+      const res = await metaApplyXmp({ generation, indices: [idx], patch });
+      if (res.failed.length > 0) {
+        setSaveErr(res.failed[0].message);
+      } else {
+        flashSaved();
+      }
+    } catch (e) {
+      setSaveErr(errorText(e));
+    }
+  };
+
+  const commitTitle = () => {
+    const next = titleDraft.trim();
+    const prev = (meta?.title ?? "").trim();
+    setEditing(null);
+    if (next === prev) return;
+    setMeta((m) => (m ? { ...m, title: next || null } : m));
+    void applyOne({ title: next });
+  };
+
+  const commitDescription = () => {
+    const next = descDraft.trim();
+    const prev = (meta?.description ?? "").trim();
+    setEditing(null);
+    if (next === prev) return;
+    setMeta((m) => (m ? { ...m, description: next || null } : m));
+    void applyOne({ description: next });
+  };
+
+  const addTags = (raw: string) => {
+    const items = parseKeywordsInput(raw).filter((k) => !keywords.includes(k));
+    setTagInput("");
+    if (items.length === 0) return;
+    setKeywords((cur) => [...cur, ...items]);
+    void applyOne({ keywords: { mode: "append", items } });
+  };
+
+  const removeTag = (kw: string) => {
+    setKeywords((cur) => cur.filter((k) => k !== kw));
+    void applyOne({ keywords: { mode: "remove", items: [kw] } });
+  };
+
+  /** 采用一条联想：补上关键词，没有标题时一并填上 / Takes a suggestion: adds its keywords, and its title when there is none. */
+  const pickSuggestion = (suggestion: { title: string; keywords: string[] }) => {
+    const add = suggestion.keywords.filter((k) => !keywords.includes(k));
+    const curTitle = (meta?.title ?? "").trim();
+    const nextTitle = curTitle ? undefined : suggestion.title;
+    setTagInput("");
+    if (add.length > 0) setKeywords((cur) => [...cur, ...add]);
+    if (nextTitle) {
+      setTitleDraft(nextTitle);
+      setMeta((m) => (m ? { ...m, title: nextTitle } : m));
+    }
+    if (add.length > 0 || nextTitle) {
+      void applyOne({
+        ...(nextTitle ? { title: nextTitle } : {}),
+        ...(add.length > 0 ? { keywords: { mode: "append", items: add } } : {}),
+      });
+    }
+  };
+
+  /** 一次写入多项：先更新显示，再存盘 / Writes several fields at once: shows them, then saves. */
+  const applyPatch = (patch: EditorPatch) => {
+    if (patch.title) {
+      setTitleDraft(patch.title);
+      setMeta((m) => (m ? { ...m, title: patch.title ?? null } : m));
+    }
+    const added = patch.keywords?.items ?? [];
+    if (added.length > 0) setKeywords((cur) => [...new Set([...cur, ...added])]);
+    void applyOne(patch);
+  };
+
+  const inputCls =
+    "w-full rounded border border-accent bg-bg-primary px-2 py-1 text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none";
+  const editableCellCls =
+    "m-0 min-w-0 cursor-text rounded px-1 -mx-1 hover:bg-surface/80 transition-colors";
+
+  const authorText = [meta?.creator, meta?.rights].filter(Boolean).join(" · ");
+  const locationParts = [meta?.country, meta?.state, meta?.city, meta?.location]
+    .map((s) => s?.trim())
+    .filter((s): s is string => Boolean(s));
+  const locationText = [...new Set(locationParts)].join(" · ");
+  const hasAnyMeta = Boolean(meta?.title || meta?.description || keywords.length > 0 || authorText || locationText);
+
+  return (
+    <div className="flex flex-col gap-2 border-t border-border-color pt-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={toggleMetaOpen}
+          aria-expanded={metaOpen}
+          className="flex items-center gap-1 text-xs font-medium text-text-secondary hover:text-text-primary transition-colors"
+        >
+          {metaOpen ? <ChevronDown size={ICON.xs} /> : <ChevronRight size={ICON.xs} />}
+          <Tag size={ICON.xs} />
+          <span>{t("info.metadata")}</span>
+          {!metaOpen && keywords.length > 0 && (
+            <span className="tabular text-2xs text-text-tertiary">({keywords.length})</span>
+          )}
+          {!metaOpen && keywords.length === 0 && hasAnyMeta && (
+            <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+          )}
+          {savedFlash && (
+            <span className="inline-flex items-center gap-0.5 text-success">
+              <Check size={ICON.xs} />
+              {t("info.metaSaved")}
+            </span>
+          )}
+        </button>
+        <div className="flex items-center gap-1">
+          <FillFromRecordButton sp={sp} onApply={applyPatch} />
+          {onOpenExifEditor && (
+            <button
+              type="button"
+              onClick={onOpenExifEditor}
+              title={t("exifEditor.toolbarBtn")}
+              className="rounded p-1 text-text-tertiary hover:bg-surface hover:text-text-primary transition-colors"
+            >
+              <SlidersHorizontal size={ICON.xs} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {metaOpen && (
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-2 gap-y-1.5 text-sm">
+        {/* Title */}
+        <dt className="whitespace-nowrap pt-0.5 text-text-tertiary">{t("info.metaTitle")}</dt>
+        {editing === "title" ? (
+          <dd className="m-0 min-w-0">
+            <input
+              type="text"
+              autoFocus
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={commitTitle}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitTitle();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  setTitleDraft(meta?.title ?? "");
+                  setEditing(null);
+                }
+              }}
+              placeholder={t("exifEditor.titlePlaceholder")}
+              className={inputCls}
+            />
+          </dd>
+        ) : (
+          <dd
+            onDoubleClick={() => {
+              setTitleDraft(meta?.title ?? "");
+              setEditing("title");
+            }}
+            title={t("info.doubleClickEdit")}
+            className={clsx(editableCellCls, "truncate")}
+          >
+            {meta?.title ? (
+              meta.title
+            ) : (
+              <span className="text-text-tertiary">—</span>
+            )}
+          </dd>
+        )}
+
+        {/* Description */}
+        <dt className="whitespace-nowrap pt-0.5 text-text-tertiary">{t("info.metaDesc")}</dt>
+        {editing === "description" ? (
+          <dd className="m-0 min-w-0">
+            <textarea
+              rows={2}
+              autoFocus
+              value={descDraft}
+              onChange={(e) => setDescDraft(e.target.value)}
+              onBlur={commitDescription}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                  e.preventDefault();
+                  commitDescription();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  setDescDraft(meta?.description ?? "");
+                  setEditing(null);
+                }
+              }}
+              placeholder={t("exifEditor.descriptionPlaceholder")}
+              className={clsx(inputCls, "resize-y")}
+            />
+          </dd>
+        ) : (
+          <dd
+            onDoubleClick={() => {
+              setDescDraft(meta?.description ?? "");
+              setEditing("description");
+            }}
+            title={t("info.doubleClickEdit")}
+            className={clsx(editableCellCls, "line-clamp-2 break-words")}
+          >
+            {meta?.description ? (
+              meta.description
+            ) : (
+              <span className="text-text-tertiary">—</span>
+            )}
+          </dd>
+        )}
+
+        {/* Keywords */}
+        <dt className="whitespace-nowrap pt-0.5 text-text-tertiary">{t("info.metaKeywords")}</dt>
+        {editing === "keywords" ? (
+          <dd className="m-0 min-w-0 space-y-1.5">
+            {keywords.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {keywords.map((kw) => (
+                  <span
+                    key={kw}
+                    className="inline-flex items-center gap-1 rounded border border-border-color bg-bg-primary px-1.5 py-0.5 text-xs text-text-primary"
+                  >
+                    <span className="max-w-32 truncate">{kw}</span>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => removeTag(kw)}
+                      className="text-text-tertiary hover:text-reject"
+                    >
+                      <X size={ICON.xs} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="relative">
+              <input
+                type="text"
+                autoFocus
+                value={tagInput}
+                onChange={(e) => setTagInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    if (tagInput.trim()) addTags(tagInput);
+                    else setEditing(null);
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setTagInput("");
+                    setEditing(null);
+                  }
+                }}
+                onBlur={() => {
+                  if (tagInput.trim()) addTags(tagInput);
+                  setEditing(null);
+                }}
+                placeholder={t("info.addTagPlaceholder")}
+                className={clsx(inputCls, "pr-7")}
+              />
+              {tagInput.trim() && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => addTags(tagInput)}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-text-secondary hover:bg-surface"
+                >
+                  <Plus size={ICON.xs} />
+                </button>
+              )}
+            </div>
+            <KeywordSuggestions query={tagInput} onPick={pickSuggestion} />
+          </dd>
+        ) : (
+          <dd
+            onDoubleClick={() => setEditing("keywords")}
+            title={t("info.doubleClickEdit")}
+            className={clsx(editableCellCls, "break-words")}
+          >
+            {keywords.length > 0 ? (
+              keywords.join(", ")
+            ) : (
+              <span className="text-text-tertiary">—</span>
+            )}
+          </dd>
+        )}
+
+        {/* Author / Location (read-only summary; double-click opens full editor) */}
+        {authorText && (
+          <>
+            <dt className="whitespace-nowrap text-text-tertiary">{t("info.metaAuthor")}</dt>
+            <dd
+              onDoubleClick={onOpenExifEditor}
+              title={authorText}
+              className={clsx(editableCellCls, "truncate")}
+            >
+              {authorText}
+            </dd>
+          </>
+        )}
+        {locationText && (
+          <>
+            <dt className="whitespace-nowrap text-text-tertiary">{t("info.metaLocation")}</dt>
+            <dd
+              onDoubleClick={onOpenExifEditor}
+              title={locationText}
+              className={clsx(editableCellCls, "truncate")}
+            >
+              {locationText}
+            </dd>
+          </>
+        )}
+      </dl>
+      )}
+
+      {saveErr && <div className="text-xs text-reject">{saveErr}</div>}
+    </div>
+  );
+}

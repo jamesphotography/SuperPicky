@@ -72,8 +72,17 @@ def resolve_processing_settings(args, config) -> ProcessingSettings:
     )
 
     # —— BirdID ——
+    # 数据源与国家 / 省州：未指定时跟随设置（与主窗口一致）。此前写死为 eBird + 自动（GPS），
+    # Birdsville 选片只传 -i，用户在设置里手选的国家 / 省州因此不起作用。
+    # Data source and country/region follow the settings when not given (as the
+    # main window does). They used to be hard-coded to eBird + auto (GPS), so the
+    # country/region chosen in Settings had no effect on Birdsville's culling.
     use_geo_filter = _arg(args, "ebird")
-    use_geo_filter = True if use_geo_filter is None else use_geo_filter
+    use_geo_filter = config.birdid_use_geo_filter if use_geo_filter is None else use_geo_filter
+    birdid_country = _arg(args, "birdid_country")
+    birdid_country = (config.birdid_country_code or "") if birdid_country is None else birdid_country
+    birdid_region = _arg(args, "birdid_region")
+    birdid_region = (config.birdid_region_code or "") if birdid_region is None else birdid_region
 
     birdid_threshold = _arg(args, "birdid_threshold")
     birdid_threshold = (
@@ -94,8 +103,8 @@ def resolve_processing_settings(args, config) -> ProcessingSettings:
         auto_identify=bool(_arg(args, "auto_identify") or False),
         save_crop=bool(_arg(args, "save_crop") or False),
         birdid_use_geo_filter=bool(use_geo_filter),
-        birdid_country_code=_arg(args, "birdid_country") or "",
-        birdid_region_code=_arg(args, "birdid_region") or "",
+        birdid_country_code=birdid_country,
+        birdid_region_code=birdid_region,
         birdid_confidence_threshold=float(birdid_threshold),
         name_format=name_format,
     )

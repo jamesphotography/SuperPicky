@@ -103,6 +103,10 @@ def test_system_info_reports_fallback(monkeypatch):
     monkeypatch.setattr(config, "_get_torch_module", lambda: fake)
     monkeypatch.setattr(config.platform, "system", lambda: "Windows")
     monkeypatch.setattr(config, "_CUDA_SUPPORT_CACHE", None, raising=False)
+    # 本用例测的是 torch/CUDA 旧路径：关掉 ONNX 推理后端的标签，否则设备行会写成
+    # 「ONNX Runtime (...)」。/ Legacy torch path: disable the ONNX backend label.
+    import core.onnx_runtime as onnx_runtime
+    monkeypatch.setattr(onnx_runtime, "inference_backend_label", lambda: None)
     info = system_logger.collect_system_info()
     assert info["ai_device"].startswith("CPU")
     assert "sm_120" in info["gpu_warning"]

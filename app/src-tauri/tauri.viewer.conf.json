@@ -1,0 +1,52 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "SuperPicky Photo",
+  "identifier": "com.jamesphotography.superpicky.photo",
+  "mainBinaryName": "superpicky-photo",
+  "build": {
+    "beforeBuildCommand": "pnpm build:viewer",
+    "frontendDist": "../dist-viewer"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "SuperPicky Photo",
+        "width": 1400,
+        "height": 900,
+        "visible": false,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "minWidth": 900,
+        "minHeight": 600,
+        "dragDropEnabled": false,
+        "trafficLightPosition": {
+          "x": 20,
+          "y": 26
+        }
+      }
+    ]
+  },
+  "bundle": {
+    "resources": {
+      "resources/species_ref.sqlite": null,
+      "resources/sounds/done.wav": null,
+      "../../SuperBirdIDPlugin.lrplugin/": null,
+      "resources/geo_ref.sqlite": "resources/geo_ref.sqlite",
+      "../THIRD_PARTY_NOTICES.txt": null,
+      "../THIRD_PARTY_NOTICES.viewer.txt": "THIRD_PARTY_NOTICES.txt"
+    },
+    "macOS": {
+      "infoPlist": "Info.viewer.plist",
+      "files": {
+        "Resources/en.lproj/InfoPlist.strings": "../packaging/mac-viewer/en.lproj/InfoPlist.strings",
+        "Resources/zh-Hans.lproj/InfoPlist.strings": "../packaging/mac-viewer/zh-Hans.lproj/InfoPlist.strings",
+        "Resources/zh-Hant.lproj/InfoPlist.strings": "../packaging/mac-viewer/zh-Hant.lproj/InfoPlist.strings"
+      }
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "../packaging/windows/viewer-hooks.nsh"
+      }
+    }
+  }
+}

@@ -217,3 +217,30 @@ class TestMergeBirdSpecies:
         assert result["moved"] == 1
         assert os.path.exists(second)
         assert db.species_of("B.NEF") == {}
+
+    def test_unorganized_burst_updates_every_member_without_moving(self, tmp_path):
+        """
+        平铺在根目录的连拍组（process --no-organize）：组内每张都改 DB 鸟名、
+        文件不动、计入 db_only，并全部登记给上层写元数据。
+        Burst frames lying in the root: every member's DB row changes, nothing moves.
+        """
+        root = str(tmp_path)
+        names = ["A.NEF", "B.NEF", "C.NEF"]
+        for name in names:
+            _touch(os.path.join(root, name))
+        photos = [_photo(root, n, 3, n, burst_id=7) for n in names]
+        db = FakeDB(burst_photos={7: [
+            {"filename": n, "current_path": n, "rating": 3} for n in names]})
+        changed: list = []
+
+        result = merge_bird_species(
+            root, photos, "中白鹭", "Intermediate Egret",
+            "species-first", db, _key, changed_files=changed,
+        )
+
+        assert (result["moved"], result["db_only"], result["failed"]) == (0, 3, [])
+        for name, photo in zip(names, photos):
+            assert db.species_of(name)["bird_species_cn"] == "中白鹭"
+            assert photo["bird_species_cn"] == "中白鹭"
+            assert os.path.exists(os.path.join(root, name))
+        assert sorted(changed) == [os.path.join(root, n) for n in names]

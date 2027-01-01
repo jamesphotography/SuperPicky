@@ -79,6 +79,8 @@ All user settings are managed by the unified Settings Center. Read these convent
 - **识鸟设置 / BirdID**：`birdid_*` 字段在 `advanced_config`；启动时 `migrate_birdid_dock_settings()` 从旧 `birdid_dock_settings.json` 幂等迁移（接线在 `main.py`）；区域数据加载用 `core/region_data.py`；识鸟面板 `birdid_dock` 只负责运行时 UI（选图/截图/结果）。
 - **实验室 / Labs**：设置中心「实验室」页（`PAGE_ORDER` 中 `labs`）放先锋功能与默认隐藏的功能。新增此类功能用 `lab_*` 开关（`DEFAULT_CONFIG` 默认 `False`），入口必须按开关隐藏（参考结果浏览器 `_refresh_lab_entries`）；`lab_*` 是用户设置，**不进** `PRESERVE_ON_RESET`。多目录选鸟的纯逻辑在 `core/folder_queue.py`，主窗口按列表顺序逐个复用单目录流程（`_prescan` / `_launch_worker`），不得对两个用户目录求 `relpath`。**例外**：视频处理放在实验室页，但直接绑定既有字段 `video_auto_process_in_main`，不新增 `lab_video`（该字段已守卫主流程，再加一个开关需迁移且两个字段必须同时判断）；首次视频提示与 `video_first_run_prompted` 已删除。
   The Settings Center "Labs" page (`labs` in `PAGE_ORDER`) hosts pioneer / hidden-by-default features. Add such a feature behind a `lab_*` switch (`False` in `DEFAULT_CONFIG`) and hide its entry points by that switch (see the results browser's `_refresh_lab_entries`); `lab_*` are user settings and MUST NOT go into `PRESERVE_ON_RESET`. Multi-folder culling keeps its pure logic in `core/folder_queue.py`; the main window runs folders one by one through the single-folder flow (`_prescan` / `_launch_worker`) and must never compute `relpath` between two user folders. **Exception**: video processing lives on the Labs page but binds to the existing `video_auto_process_in_main` field instead of a new `lab_video` (that field already guards the main flow; a second switch would need a migration and both fields checked together); the first-run video prompt and `video_first_run_prompted` were removed.
+- **对外设置表 / Public settings schema**：Birdsville 的设置窗口经 `--cli config get/set` 读写设置，字段表在 `core/settings_schema.py`（无 Qt）。**新增引擎会用到的设置（影响选片、元数据、整理、视频）时同时加进这张表**，范围与 setter clamp 一致（`tests/test_cli_config.py` 会逐项检查）；纯界面状态、一次性标记、`PRESERVE_ON_RESET` 里的字段不进表。档位联动与配额之和规则只在 `apply_changes` 里实现。一次改多项要用 `AdvancedConfig.hold_saves()` 暂停 setter 自带的存盘，全部成功后再 `save()`。
+  Birdsville's settings window reads/writes through `--cli config get/set`; the field table is `core/settings_schema.py`. Add every new engine-used setting there with the setter's clamp range (checked by `tests/test_cli_config.py`); UI state, one-time flags and `PRESERVE_ON_RESET` fields stay out. Use `AdvancedConfig.hold_saves()` for multi-field edits, then `save()` once.
 - **已删除 / Removed**：`ui/about_dialog.py`、`ui/advanced_settings_dialog.py`（内容并入设置中心）。`ui/skill_level_dialog.py` 仅保留被复用的 `SkillLevelCard`/`SkillLevelSelector`/`get_skill_level_thresholds`。
 - 设计与计划文档 / Design & plan docs：`docs/specs/2026-06-24-settings-center-design.md`、`docs/plans/2026-06-24-settings-center.md`。
 
@@ -204,3 +206,49 @@ All summary reports must meet the following specifications:
 * **避免 PowerShell**：跨平台项目中不要依赖 PowerShell；必须用时以
   `platform.system() == "Windows"` 守卫。
   Avoid PowerShell in cross-platform code; guard with `platform.system()` when unavoidable.
+
+## 5.0 外壳 `app/` / 5.0 Shell `app/`
+
+- `app/` 是 SuperPicky 5.0 的外壳（Rust + Tauri + React），2026-12 从 Birdsville 并入，保留历史；外壳自己的约定见 `app/CLAUDE.md`。
+  `app/` is the SuperPicky 5.0 desktop shell (Rust + Tauri + React), merged from Birdsville in 2026-12 with full history; see `app/CLAUDE.md` for shell-specific conventions.
+- 外壳的命令都在 `app/` 里运行：`pnpm install`、`pnpm test`、`pnpm build`、`cargo test`、`pnpm tauri build --debug --bundles app`。
+  Run shell commands inside `app/`: `pnpm install`, `pnpm test`, `pnpm build`, `cargo test`, `pnpm tauri build --debug --bundles app`.
+- Python 测试的扫描类代码必须排除 `app/`。
+  Repo-scanning Python tests must exclude `app/`.
+- Birdsville 原仓库 `jamesphotography/birdsville` 已于 2026-12-19 存档（只读，README 写明已并入本仓库 `app/`），不再同步。将来它可能重新独立发展为与选鸟无关的通用看图浏览器。外壳测试用的样张在 `app/samples/`（不入库，从原仓库本机目录复制而来）。
+  The original Birdsville repository was archived on 2026-12-19 (read-only; its README points here) and is no longer synced. It may one day continue as a standalone, non-birding image browser. Shell test samples live in `app/samples/` (untracked, copied from the old local checkout).
+
+## 5.0 发版与在线更新规范 / 5.0 Release & Online Update SOP
+
+SuperPicky 5.0 采用「**模型外置到用户数据目录 + 两种安装包（完整包 / 轻量更新包）**」的发布模式：
+
+1. **版本号同步**：发版前统一更新 `app/src-tauri/tauri.conf.json`、`app/src-tauri/Cargo.toml`、`app/package.json` 中的版本号（如 `5.0.0`），并确保 `app/engine.lock.json` 与引擎 `version --json` 能力列表一致。升到新的大小版本（5.1 → 5.2）时换一张启动画面：改 `app/src/splashPhoto.ts`，不换前端测试会失败；补丁版不换。
+2. **两种安装包都由 CI 打**（推 `v5.*` tag；测试打包推 `app-v*` tag，只打 Mac 和 Windows 完整包，不打轻量包和摄影版）：
+   - 摄影版（SuperPicky Photo，Mac 是 `.dmg`，Windows 是 NSIS）由 `build-viewer.yml` 同时打；仓库变量 `VIEWER_PUBLIC` 为 `true` 才进 Release 草稿，失败不影响完整版。
+   - Mac 是带引导页面的 `.pkg`（模板 `app/packaging/mac/`，用 Developer ID Installer 证书签），装完由 `postinstall` 以当前用户身份跑一次体检，把模型放进用户目录；Windows 是 NSIS 安装器。
+   - **完整安装包（Full，首次安装用，含 5 个 `.onnx` 模型）**：引擎第一次真正运行时，`engine_main.py` 会把随包模型同步到用户数据目录（macOS `~/Library/Application Support/SuperPicky/models/`、Windows `%LOCALAPPDATA%\SuperPicky\models\`）。
+   - **轻量更新包（Update，应用内升级用，不含模型）**：同一份代码以 `SUPERPICKY_BUNDLE_MODELS=0` 打引擎，外壳不重编。CI 会把它覆盖安装到完整包上再选一张片，验证能沿用用户目录里的模型。
+3. **Release 草稿**：`release-app.yml` 上传完整包、`SuperPicky-<版本>-update-arm64.pkg`、`SuperPicky-<版本>-update-x64.exe`、`SHA256SUMS.txt` 和 `update_packages.json`，不用手工算校验值。
+4. **更新官网发布清单 `https://superpicky.app/downloads_github.json`**：把 Release 附件 `update_packages.json` 的内容并进 `latest`，再改 `tag`、`notes`、`proxies`：
+   ```json
+   {
+     "latest": {
+       "tag": "v5.0.1",
+       "notes": "本次更新说明…",
+       "proxies": ["https://gh-proxy.com", "https://dl.superpicky.app"],
+       "update_packages": {
+         "macos_arm64": {
+           "filename": "SuperPicky-5.0.1-update-arm64.pkg",
+           "url": "https://github.com/jamesphotography/SuperPicky/releases/download/v5.0.1/SuperPicky-5.0.1-update-arm64.pkg",
+           "sha256": "<64位小写sha256>",
+           "size": 52428800,
+           "models": { "yolo11l-seg.onnx": "<sha256>", "...": "..." }
+         },
+         "windows_x64": { "...": "..." }
+       }
+     }
+   }
+   ```
+   - `models` 是新版要用的模型及 SHA-256。客户端逐个核对本机模型，全部一致才给轻量包；缺模型、模型换过、或清单缺校验值时，引导用户去官网下载完整包。**这一段不能省**，省了就没人能用轻量包。
+   - 客户端「检查更新」自动按「GitHub 直连 → `proxies` 依次（`https://dl.superpicky.app` Cloudflare 反代总在其中）」顺序下载并校验 SHA-256；断开、卡住或太慢会换下一条并接着已下载的部分继续（5.0.3 起）；全部失败时引导用户前往官网下载完整安装包覆盖安装；官网不放轻量更新包，它只走应用内下载。
+   - Cloudflare 下载反代脚本位于 `infra/cf-dl-proxy/worker.js`（仅白名单转发 `jamesphotography/SuperPicky` Release 下载）。

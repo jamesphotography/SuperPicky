@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 
 from advanced_config import get_advanced_config
 from constants import APP_VERSION
-from core.incremental_cull import scan_root_photos
+from core.incremental_cull import inspect_directory_delta, scan_root_photos
 from core.photo_processor import (
     PhotoProcessor,
     ProcessingCancelled,
@@ -28,6 +28,8 @@ from .utils import log_message
 
 # PhotoProcessor 状态键到 JSONL 简短英文阶段标识的映射 / Map status keys to short JSONL stages
 _STAGE_KEY_MAP: Dict[str, str] = {
+    "labels.stage_burst_scan": "prepare",
+    "labels.stage_raw_convert": "prepare",
     "labels.stage_finalize_birdid": "identify",
     "labels.stage_rating": "score",
     "labels.stage_exif_write": "write",
@@ -169,6 +171,8 @@ class CLIProcessor:
                 should_stop=lambda: self._stop_requested or self._cancel_requested,
                 item_progress=self._item_progress,
                 stage=self._on_stage,
+                status=self._on_status,
+                crop_preview=self._crop_preview if self._jsonl_emitter is not None else None,
             )
         )
         self._resume_state = _CLIResumeState(dir_path)
@@ -189,6 +193,16 @@ class CLIProcessor:
                 self._jsonl_emitter.emit_warning(msg)
             elif level == "error":
                 self._jsonl_emitter.emit_error(msg, fatal=False)
+            else:
+                # 普通 / 成功日志发 log 事件，Birdsville 的日志区与旧主窗口显示同样内容；
+                # 旧版 Birdsville 不认识 log 事件会直接忽略。
+                # Info / success lines become log events so Birdsville's log pane
+                # shows what the legacy main window showed; older Birdsville ignores them.
+                self._jsonl_emitter.emit_raw({
+                    "event": "log",
+                    "level": "success" if level == "success" else "info",
+                    "message": str(msg),
+                })
             if self.verbose:
                 print(msg, file=sys.stderr, flush=True)
             log_message(msg, self.dir_path, file_only=True)
@@ -230,20 +244,68 @@ class CLIProcessor:
         if self._jsonl_emitter is not None:
             self._jsonl_emitter.emit_progress(done, total, current, self._last_stage)
 
-    def _on_stage(self, stage_key: str) -> None:
-        """收尾阶段切换回调，映射为英文短标识 / Map post-processing stage key to short tag."""
-        mapped = _STAGE_KEY_MAP.get(stage_key, "")
-        if not mapped:
+    def _crop_preview(self, debug_img, focus_status=None, rating=None) -> None:
+        """
+        把 YOLO 裁剪出的鸟体图压缩为轻量 JPEG data URI 推送给 5.0 右侧实时监视窗。
+        Compress the YOLO bird crop to a tiny JPEG data URI for the 5.0 live monitor.
+        """
+        if self._jsonl_emitter is None or debug_img is None:
             return
-        self._last_stage = mapped
-        if self._jsonl_emitter is not None:
-            self._jsonl_emitter.emit_progress(
-                self._last_done,
-                self._last_total,
-                self._last_current,
-                mapped,
-                force=True,
+        try:
+            import base64
+            import cv2
+
+            h, w = debug_img.shape[:2]
+            if h <= 0 or w <= 0:
+                return
+            max_side = 240
+            if max(h, w) > max_side:
+                scale = max_side / float(max(h, w))
+                thumb = cv2.resize(
+                    debug_img,
+                    (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
+                    interpolation=cv2.INTER_AREA,
+                )
+            else:
+                thumb = debug_img
+            ok, buf = cv2.imencode(".jpg", thumb, [int(cv2.IMWRITE_JPEG_QUALITY), 72])
+            if not ok:
+                return
+            b64 = base64.b64encode(buf.tobytes()).decode("ascii")
+            self._jsonl_emitter.emit_preview(
+                f"data:image/jpeg;base64,{b64}",
+                focus=str(focus_status) if focus_status else None,
+                rating=int(rating) if rating is not None else None,
+                file=self._last_current or None,
             )
+        except Exception:
+            # 预览失败绝不影响主选片流程 / Preview failures must never disrupt culling.
+            pass
+
+    def _on_stage(self, stage_key: str) -> None:
+        """
+        收尾阶段切换：只记下英文短标识，事件由紧跟着的 _on_status 发出（带进度文字）。
+        在这里也发一条的话，界面会在文件名和进度文字之间来回跳。
+
+        Record the post-processing stage tag; _on_status, called right after with
+        the progress text, emits the event. Emitting here too made the app flicker
+        between the file name and the text.
+        """
+        mapped = _STAGE_KEY_MAP.get(stage_key, "")
+        if mapped:
+            self._last_stage = mapped
+
+    def _on_status(self, text: str) -> None:
+        """
+        收尾状态文字（如「正在把评分写入照片 120/600…」）放进 progress 的 current，
+        界面原样显示；此前一直停在最后一张的文件名上，看不出还在做什么。
+
+        Send the localized post-processing text as the progress event's current,
+        shown verbatim by the app, which used to stay on the last file name.
+        """
+        if self._jsonl_emitter is not None and self._last_stage in _STAGE_KEY_MAP.values():
+            self._jsonl_emitter.emit_progress(
+                self._last_done, self._last_total, text, self._last_stage, force=True)
 
     def _available_stems(self) -> List[str]:
         """按核心格式筛选检查 JPEG 和待提取 RAW / Find eligible JPEG and RAW stems."""
@@ -254,7 +316,8 @@ class CLIProcessor:
         return sorted(stems, key=lambda name: (name.lower(), name))
 
     def process(
-        self, organize_files: bool = True, cleanup_temp: bool = True, *, resume: bool = False
+        self, organize_files: bool = True, cleanup_temp: bool = True, *, resume: bool = False,
+        incremental: bool = False,
     ) -> Dict:
         """
         主处理流程
@@ -263,6 +326,11 @@ class CLIProcessor:
             organize_files: 是否移动文件到分类文件夹
             cleanup_temp: 是否清理临时JPG
             resume: 仅继续可用的已有进度 / Continue only an existing usable checkpoint
+            incremental: 只处理 report.db 里没有的新照片，已有结果不动。续跑时若停下的
+                那一批之外还有更早的结果，会自动按增量继续。
+                / Only cull photos missing from report.db and leave existing results
+                alone. A resume switches to this by itself when report.db holds
+                results from outside the interrupted batch.
             
         Returns:
             处理统计字典
@@ -278,7 +346,14 @@ class CLIProcessor:
             self._resume_state.validate(available)
             self._resume_state.active = True
 
-        self._last_total = len(available)
+        delta = inspect_directory_delta(self.dir_path) if resume or incremental else None
+        if delta is not None and resume and not incremental:
+            planned = set(self._resume_state.planned_prefixes() or [])
+            incremental = bool(planned and delta.existing_prefixes - planned)
+
+        self._last_total = (
+            delta.new_count if delta is not None and incremental and not resume else len(available)
+        )
         if self._jsonl_emitter is not None:
             self._jsonl_emitter.emit_start(
                 APP_VERSION,
@@ -304,6 +379,7 @@ class CLIProcessor:
                 organize_files=organize_files,
                 cleanup_temp=cleanup_temp,
                 resume=resume,
+                incremental=incremental,
             )
         except ProcessingCancelled as exc:
             # RAW 预览提取可能比核心写检查点更早停止。此时没有开始评分，
@@ -312,6 +388,11 @@ class CLIProcessor:
             # photos have been scored yet; record candidates without replacing old state.
             if not self._resume_state.active and not self._resume_state.exists():
                 pending = self._available_stems()
+                if incremental:
+                    # 已有结果的照片不进断点，否则续跑会重评它们
+                    # Culled photos must not enter the checkpoint: resuming would redo them
+                    culled = inspect_directory_delta(self.dir_path).existing_prefixes
+                    pending = [stem for stem in pending if stem not in culled]
                 if pending:
                     self._resume_state.start(pending)
             raise CLIProcessingPaused(self._resume_state.can_continue()) from exc
@@ -338,7 +419,10 @@ class CLIProcessor:
     
     def _print_summary(self, result: ProcessingResult):
         """打印完成摘要（使用共享格式化模块）"""
+        from advanced_config import get_advanced_config
+        from core.metadata_fields import metadata_output_state
         from core.stats_formatter import format_processing_summary, print_summary
         
-        lines = format_processing_summary(result.stats, include_time=True)
+        lines = format_processing_summary(result.stats, include_time=True,
+                                          metadata_state=metadata_output_state(get_advanced_config()))
         print_summary(lines, self._log)

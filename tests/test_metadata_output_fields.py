@@ -228,33 +228,3 @@ def test_batch_reset_all_off_is_a_noop(jpg):
 
 # ── 界面 / UI ───────────────────────────────────────────────────────────────
 
-def test_output_page_lean_and_select_all_buttons():
-    """「一键精简」恰好勾 5 项并保存；「全部勾选」恢复 12 项；「不写入」时整区置灰。"""
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication
-    _ = QApplication.instance() or QApplication([])
-
-    from advanced_config import get_advanced_config
-    from tools.i18n import get_i18n
-    from ui.settings_center import SettingsCenter
-
-    cfg = get_advanced_config()
-    w = SettingsCenter(get_i18n())
-    try:
-        w.show_page("output")
-        assert set(w._meta_field_checks) == set(FIELD_IDS)
-
-        w._on_metadata_fields_lean()
-        checked = {f for f, c in w._meta_field_checks.items() if c.isChecked()}
-        assert checked == LEAN_PRESET
-        assert cfg.enabled_metadata_fields() == LEAN_PRESET
-
-        w._on_metadata_fields_all()
-        assert cfg.enabled_metadata_fields() == ALL_FIELDS
-
-        w._xmp_none.setChecked(True)
-        assert w._meta_fields_box.isEnabled() is False
-        w._xmp_embedded.setChecked(True)
-        assert w._meta_fields_box.isEnabled() is True
-    finally:
-        w.close()

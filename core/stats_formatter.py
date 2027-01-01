@@ -10,7 +10,8 @@ from typing import Dict, List, Callable, Optional
 from tools.i18n import t
 
 
-def format_processing_summary(stats: Dict, include_time: bool = True) -> List[str]:
+def format_processing_summary(stats: Dict, include_time: bool = True,
+                              metadata_state: str = "written") -> List[str]:
     """
     格式化处理完成摘要
     
@@ -18,6 +19,8 @@ def format_processing_summary(stats: Dict, include_time: bool = True) -> List[st
         stats: 统计数据字典，包含 total, star_3, star_2, star_1, star_0, 
                no_bird, picked, flying, total_time, avg_time
         include_time: 是否包含时间统计
+        metadata_state: metadata_output_state 的结果，决定最后一行怎么说
+                        / result of metadata_output_state, for the last line
     
     Returns:
         格式化的行列表
@@ -51,7 +54,8 @@ def format_processing_summary(stats: Dict, include_time: bool = True) -> List[st
 
     lines.append("=" * 60)
     lines.append("")
-    lines.append(t("cli.summary_exif_done"))
+    lines.append(t({"none": "cli.summary_exif_none", "no_rating": "cli.summary_exif_no_rating"}
+                   .get(metadata_state, "cli.summary_exif_done")))
 
     return lines
 

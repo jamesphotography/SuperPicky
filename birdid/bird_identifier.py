@@ -10,7 +10,7 @@ and compatibility with offline resource paths.
 
 __version__ = "1.0.0"
 
-import torch
+import importlib.util
 import numpy as np
 from PIL import Image, ImageEnhance, ImageFilter
 from PIL.ExifTags import TAGS, GPSTAGS
@@ -29,7 +29,6 @@ from config import (
     get_runtime_meipass,
 )
 
-CLASSIFIER_DEVICE = torch.device(str(get_best_device()))
 
 RESAMPLING_LANCZOS = Image.Resampling.LANCZOS
 
@@ -83,18 +82,6 @@ def _locate_gps(lat: float, lon: float) -> Tuple[Optional[str], Optional[str]]:
     except Exception:  # noqa: BLE001
         return None, None
 
-try:
-    from ultralytics import YOLO
-
-    YOLO_AVAILABLE = True
-    # ultralytics 导入时会全局 cv2.setNumThreads(0)，立即恢复线程池
-    # ultralytics globally disables the cv2 thread pool at import; restore it
-    from config import ensure_cv2_thread_pool
-
-    ensure_cv2_thread_pool()
-except ImportError:
-    YOLO = cast(Any, None)
-    YOLO_AVAILABLE = False
 
 BIRDID_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -156,12 +143,22 @@ def get_project_path(relative_path: str) -> str:
     返回项目级资源路径。
     Return a project-level resource path.
 
-    这里统一兼容 Windows Lite 安装目录、普通 PyInstaller bundle 与源码目录，
-    避免各调用方再自行拼接 `_MEIPASS` 路径。
-    This helper centralizes path selection for Windows Lite installs, regular
-    PyInstaller bundles, and source checkouts so callers do not rebuild
-    `_MEIPASS`-based paths themselves.
+    对 `models/` 下的文件优先检查用户数据目录外置模型（支持无模型轻量更新包），
+    找不到再回退到安装目录 / PyInstaller bundle / 源码目录。
+    For `models/` files, checks the externalized user-data models dir first
+    (enabling lightweight no-model updates), then falls back to bundled/source paths.
     """
+    normalized_rel = relative_path.replace("\\", "/")
+    if normalized_rel.startswith("models/"):
+        try:
+            from core.model_paths import get_user_models_dir
+
+            model_name = normalized_rel.split("/", 1)[1]
+            user_candidate = get_user_models_dir() / model_name
+            if user_candidate.is_file() and user_candidate.stat().st_size > 0:
+                return str(user_candidate)
+        except Exception:
+            pass
     if getattr(sys, "frozen", False) and sys.platform == "win32":
         packaged_relative_path = None
         if relative_path.startswith("models/"):
@@ -187,6 +184,31 @@ def get_user_data_dir() -> str:
 DATABASE_PATH = get_birdid_path("data/bird_reference.sqlite")
 YOLO_MODEL_PATH = get_project_path("models/yolo11l-seg.pt")
 BIRDTRACE_WEIGHTS_PATH = get_project_path("models/birdtrace_fastvit_ma36_10k.safetensors")
+# SuperPicky 5：有这个文件且 onnxruntime 可用就走 ONNX（见 birdid.birdtrace_classifier.use_onnx）
+# SuperPicky 5: used instead of the safetensors when present and onnxruntime is usable.
+BIRDTRACE_ONNX_PATH = get_project_path("models/birdtrace_fastvit_ma36_10k_fp16w.onnx")
+
+
+def _yolo_available() -> bool:
+    """
+    YOLO 检测能不能用：同名 .onnx 可用（ONNX Runtime），或装了 ultralytics 且有 .pt。只查不导入。
+    Whether YOLO detection is usable: the sibling .onnx (ONNX Runtime), or ultralytics plus the .pt.
+    Checks only; nothing heavy is imported.
+
+    返回 / Returns:
+        bool
+    """
+    from core.onnx_runtime import onnx_model_usable  # noqa: PLC0415
+    from core.yolo_onnx import yolo_onnx_path  # noqa: PLC0415
+
+    if onnx_model_usable(yolo_onnx_path(YOLO_MODEL_PATH)):
+        return True
+    return os.path.exists(YOLO_MODEL_PATH) and importlib.util.find_spec("ultralytics") is not None
+
+
+# SuperPicky 5 前这里在导入时就 import ultralytics；现在只判断可用性，模型在 YOLOBirdDetector 里按需加载。
+# Before SuperPicky 5 this imported ultralytics at import time; now it only checks availability.
+YOLO_AVAILABLE = _yolo_available()
 BIRDTRACE_CLASS_MAP_PATH = get_birdid_path("data/birdtrace_class_map.json")
 
 
@@ -203,7 +225,7 @@ def get_classifier():
     """
     from birdid.birdtrace_classifier import get_birdtrace_classifier  # noqa: PLC0415  只在用到时加载 / lazy
 
-    return get_birdtrace_classifier(BIRDTRACE_WEIGHTS_PATH, BIRDTRACE_CLASS_MAP_PATH)
+    return get_birdtrace_classifier(BIRDTRACE_WEIGHTS_PATH, BIRDTRACE_CLASS_MAP_PATH, BIRDTRACE_ONNX_PATH)
 
 
 def get_bird_model():
@@ -244,16 +266,13 @@ def get_yolo_detector():
     registry = get_lazy_registry()
     return registry.get_or_create(
         "birdid.yolo_detector",
-        lambda: (
-            YOLOBirdDetector(YOLO_MODEL_PATH)
-            if os.path.exists(YOLO_MODEL_PATH)
-            else None
-        ),
+        lambda: YOLOBirdDetector(YOLO_MODEL_PATH),
     )
 
 
 class YOLOBirdDetector:
     def __init__(self, model_path: Optional[str] = None):
+        self.last_bbox: Optional[List[int]] = None
         if not YOLO_AVAILABLE:
             self.model = None
             return
@@ -262,13 +281,14 @@ class YOLOBirdDetector:
             model_path = YOLO_MODEL_PATH
 
         model_path = os.path.abspath(model_path)
-        if not os.path.exists(model_path):
-            self.model = None
-            return
-
         try:
-            self.model = YOLO(model_path)
-        except Exception as e:
+            # .onnx 可用走 ONNX Runtime，否则 ultralytics 加载 .pt；两种都没有抛 FileNotFoundError
+            # ONNX Runtime when the .onnx is usable, else ultralytics; FileNotFoundError when neither exists
+            from core.yolo_onnx import load_yolo  # noqa: PLC0415
+
+            self.model = load_yolo(model_path)
+        except Exception as e:  # noqa: BLE001
+            print(f"[YOLO] 识鸟用的检测模型加载失败 / detector load failed: {e}")
             self.model = None
 
     def detect_and_crop_bird(
@@ -300,8 +320,10 @@ class YOLOBirdDetector:
         fall back to the highest-confidence detection.
         """
         if self.model is None:
+            self.last_bbox = None
             return None, "YOLO模型未可用"
 
+        self.last_bbox = None
         try:
             if isinstance(image_input, str):
                 image = load_image(image_input)
@@ -326,24 +348,20 @@ class YOLOBirdDetector:
             # get_best_device() policy (e.g. Intel Mac forced to CPU) instead of
             # silently falling back to ultralytics' own default device selection,
             # which could diverge from the main picking pipeline.
-            results = self.model(img_array, conf=confidence_threshold, imgsz=1024, device=CLASSIFIER_DEVICE.type)
+            from core.yolo_onnx import run_yolo  # noqa: PLC0415
+
+            det = run_yolo(self.model, img_array, imgsz=1024, conf=confidence_threshold,
+                           device=get_best_device().type)
 
             detections = []
-            for result in results:
-                boxes = result.boxes
-                if boxes is not None:
-                    for box in boxes:
-                        x1, y1, x2, y2 = box.xyxy[0].cpu().numpy()
-                        confidence = box.conf[0].cpu().numpy()
-                        class_id = int(box.cls[0].cpu().numpy())
-
-                        if class_id == 14:
-                            detections.append(
-                                {
-                                    "bbox": [int(x1), int(y1), int(x2), int(y2)],
-                                    "confidence": float(confidence),
-                                }
-                            )
+            for (x1, y1, x2, y2), confidence, class_id in zip(det.xyxy, det.conf, det.cls):
+                if int(class_id) == 14:
+                    detections.append(
+                        {
+                            "bbox": [int(x1), int(y1), int(x2), int(y2)],
+                            "confidence": float(confidence),
+                        }
+                    )
 
             if not detections:
                 return None, "未检测到鸟类"
@@ -365,6 +383,7 @@ class YOLOBirdDetector:
                 best = max(detections, key=lambda x: x["confidence"])
 
             x1, y1, x2, y2 = best["bbox"]
+            self.last_bbox = [int(x1), int(y1), int(x2), int(y2)]
             bbox_width = x2 - x1
             bbox_height = y2 - y1
 
@@ -766,25 +785,49 @@ def birdtrace_ready() -> bool:
     """
     from birdid.birdtrace_classifier import birdtrace_available  # noqa: PLC0415
 
-    return birdtrace_available(BIRDTRACE_WEIGHTS_PATH, BIRDTRACE_CLASS_MAP_PATH)
+    return birdtrace_available(BIRDTRACE_WEIGHTS_PATH, BIRDTRACE_CLASS_MAP_PATH, BIRDTRACE_ONNX_PATH)
 
 
-def _class_probs(image: Image.Image, is_yolo_cropped: bool) -> torch.Tensor:
+def _class_probs(image: Image.Image, is_yolo_cropped: bool) -> np.ndarray:
     """
     BirdTrace 算出鸟种库类别上的概率 / BirdTrace probabilities over species-DB classes.
+
+    返回 numpy 数组而不是 torch 张量：ONNX 路径不装 torch 也能识鸟（SuperPicky 5）。
+    Returns a numpy array, not a torch tensor, so the ONNX path needs no torch (SuperPicky 5).
 
     参数 / Parameters:
         image (Image.Image): RGB 图 / RGB image.
         is_yolo_cropped (bool): 是否已是 YOLO 方形裁剪 / Whether already a YOLO square crop.
 
     返回 / Returns:
-        torch.Tensor: (10964,) 概率 / probabilities.
+        np.ndarray: (10964,) float32 概率 / probabilities.
     """
     if image.mode != "RGB":
         image = image.convert("RGB")
     clf = get_classifier()
     with _CLASSIFIER_INFER_LOCK:
-        return torch.from_numpy(clf.probs(image, is_yolo_cropped)).float()
+        return np.asarray(clf.probs(image, is_yolo_cropped), dtype=np.float32)
+
+
+def _top_k(probs: np.ndarray, k: int) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    取概率最大的 k 个（降序）。并列时固定让类别号小的在前（原先的 torch.topk 对并列不保证顺序）。
+    Top-k probabilities in descending order; ties put the lower class id first (torch.topk left ties unordered).
+
+    参数 / Parameters:
+        probs (np.ndarray): 一维概率 / 1-D probabilities.
+        k (int): 个数 / Count.
+
+    返回 / Returns:
+        Tuple[np.ndarray, np.ndarray]: (概率, 类别号) / (probabilities, class ids).
+    """
+    probs = np.asarray(probs).ravel()
+    k = max(0, min(int(k), probs.size))
+    if k == 0:
+        return probs[:0], np.zeros(0, dtype=np.int64)
+    # 稳定排序：并列时按下标升序 / stable sort keeps ascending ids among ties
+    order = np.argsort(-probs, kind="stable")[:k]
+    return probs[order], order
 
 
 def predict_bird(
@@ -794,7 +837,7 @@ def predict_bird(
     is_yolo_cropped: bool = False,
     name_format: Optional[str] = None,
     photo_country_code: Optional[str] = None,
-    probs: Optional[torch.Tensor] = None,
+    probs: Optional[np.ndarray] = None,
 ) -> List[Dict]:
     """
     单张图 → 前 K 个鸟种结果（可限定在地区候选集内）。
@@ -807,7 +850,7 @@ def predict_bird(
         is_yolo_cropped (bool): 是否已是 YOLO 方形裁剪 / Whether already a YOLO square crop.
         name_format (Optional[str]): 鸟名格式 / Bird name format.
         photo_country_code (Optional[str]): 拍摄国家，供罕见度 / Shooting country for rarity.
-        probs (Optional[torch.Tensor]): 已算好的类别概率（地区逐层放宽时复用，免得重复推理）/
+        probs (Optional[np.ndarray]): 已算好的类别概率（地区逐层放宽时复用，免得重复推理）/
             Precomputed probabilities, reused across region tiers to avoid re-running the model.
 
     返回 / Returns:
@@ -821,12 +864,12 @@ def predict_bird(
         best_probs = _class_probs(image, is_yolo_cropped)
 
     k = min(100 if species_class_ids else top_k, len(best_probs))
-    top_probs, top_indices = torch.topk(best_probs, k)
+    top_probs, top_indices = _top_k(best_probs, k)
 
     results = []
     for i in range(len(top_indices)):
-        class_id = top_indices[i].item()
-        confidence = top_probs[i].item() * 100
+        class_id = int(top_indices[i])
+        confidence = float(top_probs[i]) * 100
         min_confidence = 0.3 if species_class_ids else 1.0
         if confidence < min_confidence:
             continue
@@ -1052,6 +1095,8 @@ def identify_bird(
         "image_path": image_path,
         "results": [],
         "yolo_info": None,
+        "yolo_bbox": None,
+        "image_size": None,
         "gps_info": None,
         "geo_info": None,
         "error": None,
@@ -1063,8 +1108,12 @@ def identify_bird(
             image = preloaded_crop
             is_yolo_cropped = True
             result["yolo_info"] = {"preloaded": True}
+            size = getattr(image, "size", None)
+            if isinstance(size, (tuple, list)) and len(size) == 2:
+                result["image_size"] = [int(size[0]), int(size[1])]
         else:
             image = load_image(image_path)
+            result["image_size"] = [int(image.size[0]), int(image.size[1])]
 
         if preloaded_crop is None and use_yolo and YOLO_AVAILABLE:
             # 未显式传对焦点时，若输入是 RAW 则自动读取，用于多目标选框
@@ -1083,6 +1132,11 @@ def identify_bird(
                     if cropped:
                         image = cropped
                         result["yolo_info"] = info
+                        result["yolo_bbox"] = (
+                            list(detector.last_bbox)
+                            if getattr(detector, "last_bbox", None)
+                            else None
+                        )
                         result["cropped_image"] = cropped
                         is_yolo_cropped = True
                     else:

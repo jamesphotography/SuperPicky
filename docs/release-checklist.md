@@ -9,6 +9,35 @@ user-visible defect.
 
 ---
 
+## 0. SuperPicky 5.0（`v5.*` tag）/ SuperPicky 5.0 releases
+
+5.0 不走下面 4.x 的 `build-release.yml`（它只认 `v4.*.*`），而是 `.github/workflows/release-app.yml`：
+5.0 does not use the 4.x flow below (`build-release.yml` only takes `v4.*.*` tags); it uses `release-app.yml`:
+
+1. 改四处版本号，写法 `5.0.0-rc1` / `5.0.0`（小写 rc、带连字符）：`constants.py` 的 `APP_VERSION`、
+   `app/src-tauri/tauri.conf.json`、`app/package.json`、`app/engine.lock.json`。不一致时发布第一步就失败。
+   Bump the four version fields; the first job fails if they differ.
+2. 在 `ChangeLog.md` 顶部写 `# SuperPicky 5.0.0` + `# SuperPicky 5.0.0（中文）` 两段（截取规则同 4.x）。
+   再写发布页用的简短说明 `docs/release-notes/5.0.0.md`（中英文各几条；RC 与正式版共用；没写会退回 ChangeLog 全文并警告）。
+   Also write the short bilingual notes for the release page in `docs/release-notes/<version>.md`.
+   升级过 Rust 或前端依赖时，先重跑 `cd app && python3 scripts/build_third_party_notices.py` 更新第三方许可声明。
+   After upgrading Rust or frontend packages, regenerate the third-party notices with that script.
+3. 推 tag `v5.0.0-rc1`：校验版本 → Mac（签名+公证）与 Windows 打包 → 建 **Release 草稿**
+   （RC 标 prerelease；附件：完整版 `_Full_Mac_arm64.pkg`、`_Full_Windows_x64_setup.exe`，更新版 `_Update_Mac_arm64.pkg`、`_Update_Windows_x64.exe`，`SHA256SUMS.txt`、`update_packages.json`；正文开头自动加下载表格，含 gh-proxy 大陆加速）。
+   Push the tag: versions checked, both platforms built, a **draft** release created.
+4. 下载草稿附件核对（Mac：`stapler validate` + `spctl`；两边核 SHA-256），确认后在 GitHub 上点 Publish。
+   Verify the draft's assets, then publish by hand.
+5. 公开后再改官网（测试版方框）；RC 不改 `downloads_github.json` 的 `latest`。
+6. 只想打包测试、不发布：推 `app-v*` tag（只打 Mac 和 Windows 完整包，以 `-mac` 结尾的只打 Mac；轻量包和摄影版要到正式发布才打；产物只存为运行的 Artifact）。
+7. 摄影版（SuperPicky Photo）与完整版同一版本号、同一次发布，由 `build-viewer.yml` 同时打。仓库变量 `VIEWER_PUBLIC` 为 `true` 时才放进草稿；
+   没设、或摄影版打包失败时，草稿只有完整版，运行页会有一条警告。摄影版失败但仍想带上：修好后在同一次运行里点「Re-run failed jobs」，草稿会重建，
+   所以要先删掉已有的草稿（否则会报错，或多出一个重复的草稿）。
+   The viewer shares the version and release. It joins the draft only when it built and `VIEWER_PUBLIC` is `true`; it never holds up the full edition.
+8. Mac 任务没排到 GitHub 机器时，`retry-no-runner.yml` 会自动重跑，总共最多 5 次；真报错、手动取消、标签已重打时不重跑。
+   它只有在默认分支 master 上才生效，改动时 master 与 sp5 两份要一致。
+
+---
+
 ## 1. 发版前 / Before tagging
 
 ### 1.1 版本号
@@ -164,6 +193,9 @@ git push origin v4.6.0-rc1
 
 **不更新 = 所有用户点「检查更新」永远看到旧版本号**，这个功能等于没做。
 
+**5.0.1 之后的版本启动时会自动读这个文件，有新版就提示。** 清单一上线，用户打开软件就会看到，
+所以要等 Release 已公开、安装包都能下载之后，再部署清单。
+
 需要更新的字段：
 
 ```json
@@ -181,7 +213,7 @@ git push origin v4.6.0-rc1
 `win_cuda` 自 2026-09-10 起也进 Release，`files` 里可以直接填它的文件名。
 
 **自 4.6.3 正式版（2026-10-06）起不再放网盘**：`drive` / `baidu` 留空 `{}`，
-所有平台只走 GitHub 直链 + 首页的「大陆镜像」（`gh-proxy.com` 前缀，由
+所有平台只走 GitHub 直链 + 首页的「大陆加速」（`gh-proxy.com` 前缀，由
 `build-dl-map.mjs` 按 `files` 自动生成，无需手填）。当初放网盘只是因为误以为
 CUDA 包超出 GitHub 2 GiB 上限；该误判已澄清（见第 3 节），网盘的理由随之消失。
 只有在体积卡口触发、CUDA 包回退到 artifact 时，才需要临时为 `win_cuda` 恢复网盘。
@@ -212,6 +244,9 @@ CUDA 包超出 GitHub 2 GiB 上限；该误判已澄清（见第 3 节），网�
 node scripts/build-dl-map.mjs
 node scripts/build-dl-map.mjs --apply
 
+#    首页 site/index.html 的 SHA-256 列表和「已经装了 5.0」一行的更新包链接也换成新版（抄 Release 的 SHA256SUMS.txt）
+#    备用线路 dl.superpicky.app 的 -cfproxy 条目由脚本按大陆加速条目自动生成
+
 # 3. 跑测试（此时 tests/dl-map.test.mjs 的版本号绊线会红，这是对的）
 npx vitest run
 
@@ -222,7 +257,7 @@ npx vitest run
 **第 2 步是本节最容易漏、后果最安静的一步。** 首页的下载按钮是 JS 用
 `latest.tag` **现拼**出 `/dl/<platform>-<tag>-<channel>` 的，而映射表
 （`src/dl-map.json`）是**提前静态生成**的。只改 tag 不重跑脚本，首页就会拼出
-映射表里不存在的 id ——**四个平台的 GitHub 与大陆镜像下载按钮全部 404**，
+映射表里不存在的 id ——**四个平台的 GitHub 与大陆加速下载按钮全部 404**，
 而且线上没有任何东西会报警：JSON 合法、映射表自洽、页面照常渲染。
 
 关于第 1 步为什么要先填直链：脚本对 `drive` / `baidu` 的做法是「读当前值 →

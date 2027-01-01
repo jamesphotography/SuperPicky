@@ -15,6 +15,8 @@ import os
 import sys
 import unittest
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.rating_quota import (
@@ -229,37 +231,6 @@ class TestSkillQuota(unittest.TestCase):
         self.assertEqual(get_quota2_for_skill("intermediate"), DEFAULT_QUOTA2)
 
 
-class TestQuotaBarConstraints(unittest.TestCase):
-    """QuotaBar 约束求解(纯逻辑,不建 Qt 控件)/ QuotaBar clamp (pure logic)."""
-
-    def _clamp(self, q3, q2):
-        from ui.quota_bar import QuotaBar
-        return QuotaBar._clamp(q3, q2)
-
-    def test_valid_passthrough(self):
-        self.assertEqual(self._clamp(20, 25), (20, 25))
-
-    def test_q3_clamped_to_range(self):
-        self.assertEqual(self._clamp(2, 25), (5, 25))    # 3★ 下限
-        self.assertEqual(self._clamp(80, 10), (50, 10))  # 3★ 上限
-
-    def test_q2_lower_bound(self):
-        self.assertEqual(self._clamp(20, 1), (20, 5))    # 2★ 下限
-
-    def test_joint_leaves_1star_min(self):
-        """3★+2★ 不得超过 95(保留 1★≥5%)/ q3+q2 capped at 95 so 1★≥5."""
-        q3, q2 = self._clamp(50, 60)
-        self.assertEqual(q3, 50)
-        self.assertEqual(q2, 45)                          # 100-5-50
-        self.assertEqual(100 - q3 - q2, 5)                # 1★ 恰为下限
-
-    def test_sum_never_exceeds_100(self):
-        for q3 in range(5, 51, 5):
-            for q2 in range(5, 61, 5):
-                cq3, cq2 = self._clamp(q3, q2)
-                self.assertLessEqual(cq3 + cq2, 95)
-                self.assertGreaterEqual(cq3, 5)
-                self.assertGreaterEqual(cq2, 5)
 
 
 if __name__ == "__main__":
@@ -373,3 +344,139 @@ def test_focus_cap_keeps_species_floor():
     r = assign_ratings([_metrics(key="a", focus_status="WORST", species="X", species_confirmed=True)],
                        quota3=100, quota2=0)
     assert r["a"].rating == 2
+
+
+# ---- 美学占比（0–1）：锐度 / 美学各占多少 / aesthetics share of the ranking ----
+
+def _sharp_and_pretty():
+    # 头部更清晰（四项都更好）对美学更高 / clearer head on all four parts vs prettier
+    return [make_photo("sharp", sharp=800, topiq=4.0, best_eye=0.95, beak_vis=0.95, confidence=0.95),
+            make_photo("pretty", sharp=400, topiq=7.0)]
+
+
+@pytest.mark.parametrize("weight,best", [(0.0, "sharp"), (0.35, "sharp"), (0.75, "pretty"), (1.0, "pretty")])
+def test_aes_weight_decides_who_ranks_first(weight, best):
+    """占比决定谁排第一：偏清晰度时清晰的在前，偏美学时美的在前。"""
+    res = assign_ratings(_sharp_and_pretty(), quota3=50, quota2=50, species_floor=False, aes_weight=weight)
+    assert max(res, key=lambda k: res[k].q_score) == best
+
+
+def test_default_weight_is_35_percent():
+    """不传占比时按 35% 美学、65% 头部清晰度计算。"""
+    old = assign_ratings(_sharp_and_pretty())
+    new = assign_ratings(_sharp_and_pretty(), aes_weight=0.35)
+    assert {k: (r.rating, r.q_score) for k, r in old.items()} == {k: (r.rating, r.q_score) for k, r in new.items()}
+    assert old["sharp"].q_score == pytest.approx(0.65 * 0.5)
+    assert old["pretty"].q_score == pytest.approx(0.35 * 0.5)
+
+
+# ---- 头部清晰度：锐度、眼、喙、有鸟把握各占四分之一 / head clarity: four equal parts ----
+
+@pytest.mark.parametrize("better", [
+    {"sharp": 800}, {"best_eye": 0.99}, {"beak_vis": 0.99}, {"confidence": 0.99}])
+def test_each_clarity_part_counts_a_quarter(better):
+    """四项里任何一项更好，都让排名分多同样的四分之一。"""
+    res = assign_ratings([make_photo("good", **better), make_photo("plain")],
+                         species_floor=False, aes_weight=0.0)
+    assert res["good"].q_score == pytest.approx(0.5 / 4)
+    assert res["plain"].q_score == 0
+
+
+def test_visible_eye_beats_slightly_sharper_hidden_eye():
+    """眼、喙看得清的照片，排在只是更锐、但眼喙看不清的照片前面。"""
+    res = assign_ratings([make_photo("hidden", sharp=700, best_eye=0.55, beak_vis=0.4),
+                          make_photo("clear", sharp=600, best_eye=0.95, beak_vis=0.95)],
+                         quota3=50, quota2=50, species_floor=False)
+    assert res["clear"].rating == 3
+    assert res["hidden"].rating == 2
+
+
+def test_clarity_is_ignored_at_full_aesthetics():
+    """100% 只看美学时，眼、喙、把握都不影响排名分。"""
+    res = assign_ratings([make_photo("a", best_eye=0.99, beak_vis=0.99, confidence=0.99), make_photo("b")],
+                         species_floor=False, aes_weight=1.0)
+    assert res["a"].q_score == res["b"].q_score
+
+
+def test_reason_args_still_report_plain_sharpness_position():
+    """题注「头部锐度（本批前 X%）」仍按锐度本身算，不混入其他三项。"""
+    res = assign_ratings([make_photo("sharp", sharp=800, best_eye=0.6), make_photo("soft", sharp=400, best_eye=0.99)],
+                         species_floor=False)
+    assert res["sharp"].reason_args["pct_sharp"] == 0.5
+    assert res["soft"].reason_args["pct_sharp"] == 0.0
+
+
+def test_reference_photos_count_for_every_clarity_part():
+    """增量选片：历史照片的眼、喙、把握也参与新照片的百分位。"""
+    ref = make_photo("ref", best_eye=0.6, beak_vis=0.6, confidence=0.6)
+    res = assign_ratings([make_photo("new")], reference_photos=[ref], species_floor=False, aes_weight=0.0)
+    assert res["new"].q_score == pytest.approx(0.5 * 3 / 4)  # 锐度相同，其余三项更好
+
+
+def test_confidence_compares_at_stored_precision():
+    """report.db 的有鸟置信度只存两位小数：刚算出的照片与库里读回的历史照片按同一精度比。"""
+    res = assign_ratings([make_photo("new", confidence=0.9049)], reference_photos=[make_photo("old", confidence=0.90)],
+                         species_floor=False, aes_weight=0.0)
+    assert res["new"].q_score == 0
+
+
+@pytest.mark.parametrize("topiq", [None, 2.0])
+def test_zero_weight_turns_off_only_the_aesthetics_gate(topiq):
+    """0% 时美学分低或没有美学分都不淘汰；锐度门槛照旧。"""
+    assert gate_photo(make_photo("a", sharp=600, topiq=topiq), aes_weight=0.0) is None
+    assert gate_photo(make_photo("b", sharp=50, topiq=topiq), aes_weight=0.0).rating == 0
+
+
+def test_low_aesthetics_still_gated_above_zero():
+    assert gate_photo(make_photo("a", topiq=2.0), aes_weight=0.05).rating == 0
+
+
+def test_zero_weight_ranks_low_aesthetics_photos_and_checks_their_focus():
+    """0% 时低美学照片进入排名（含增量参考池），也照常检查对焦。"""
+    from core.rating_quota import needs_focus_check
+    ugly = make_photo("ugly", sharp=800, topiq=2.0)
+    res = assign_ratings([ugly, make_photo("soft", sharp=400, topiq=7.0)], quota3=50, quota2=50, aes_weight=0.0)
+    assert res["ugly"].rating == 3
+    res = assign_ratings([make_photo("new", sharp=400)], reference_photos=[ugly], quota3=50, quota2=50, aes_weight=0.0)
+    assert res["new"].reason_args["group_size"] == 2
+    assert needs_focus_check(0, True, ugly, aes_weight=0.0)
+    assert not needs_focus_check(0, True, ugly)
+
+
+def test_full_aesthetics_keeps_sharpness_limits():
+    """100% 时仍淘汰糊片，3★ 仍有锐度兜底。"""
+    assert gate_photo(make_photo("a", sharp=50, topiq=8.0), aes_weight=1.0).rating == 0
+    res = assign_ratings([make_photo("b", sharp=250, topiq=8.0)], quota3=100, quota2=0, aes_weight=1.0)
+    assert res["b"].rating == 2
+
+
+def test_picked_indices():
+    """精选：0% 只看锐度，100% 只看美学，中间取两者交集。"""
+    from core.rating_quota import picked_indices
+    pool = [{"nima": 9, "sharpness": 1}, {"nima": 1, "sharpness": 9},
+            {"nima": 8, "sharpness": 8}, {"nima": 2, "sharpness": 2}]
+    assert picked_indices(pool, 0.25, 0.0) == {1}
+    assert picked_indices(pool, 0.25, 1.0) == {0}
+    assert picked_indices(pool, 0.5, 0.35) == {2}
+    assert picked_indices(pool, 0.5) == {2}
+    assert picked_indices([], 0.25, 0.35) == set()
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("abc", 35), (float("nan"), 35), (float("inf"), 35), (None, 35), (500, 100), (-5, 0), (0, 0), (100, 100)])
+def test_aesthetics_weight_getter_survives_bad_values(tmp_path, raw, expected):
+    """手改配置文件写坏美学占比：回退默认或钳制到 0–100，不抛异常。"""
+    import json
+    from advanced_config import AdvancedConfig
+    path = tmp_path / "c.json"
+    path.write_text(json.dumps({"v2_aesthetics_weight": raw}), encoding="utf-8")
+    assert AdvancedConfig(config_file=str(path)).v2_aesthetics_weight == expected
+
+
+def test_aesthetics_weight_default_matches_rating_core(tmp_path):
+    """设置默认值与评星核心默认值一致，且「恢复默认设置」会还原它。"""
+    from advanced_config import AdvancedConfig
+    from core.rating_quota import W_TOPIQ
+    cfg = AdvancedConfig(config_file=str(tmp_path / "none.json"))
+    assert cfg.v2_aesthetics_weight / 100 == W_TOPIQ
+    assert "v2_aesthetics_weight" not in AdvancedConfig.PRESERVE_ON_RESET

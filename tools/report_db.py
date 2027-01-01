@@ -15,8 +15,9 @@ import os
 import sqlite3
 import time
 import threading
+import uuid
 from datetime import datetime, timezone
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from .file_utils import ensure_hidden_directory
 
 
@@ -124,6 +125,45 @@ PHOTO_COLUMNS = [
     # species is set any other way. Old databases get the column via
     # _reconcile_photo_columns, no versioned migration needed.
     ("burst_species_source", "TEXT", None),
+
+    # 批末排名用的综合分 Q（头部清晰度 + 美感 + 飞鸟 / 对焦 / 曝光加减，约 -0.12 ~ 1.10，越大越好），
+    # 题注里的「同种第几名」就是按它排的；外壳用它排序（issue #210）。只在同一次选片内可比；
+    # 没参加排名的照片（硬门槛淘汰、V1 评星）为 NULL。旧库由 _reconcile_photo_columns 补列。
+    # Composite score Q behind the caption's "#1 of 14", used by the shell to sort (issue #210).
+    # Comparable within one cull only; NULL for photos that were not ranked (gated out, or V1).
+    ("overall_score", "REAL", None),
+
+    # 鸟框：YOLO 选中那只鸟的框，文本 "x,y,w,h,W,H"：前四个按检测图宽高归一化（0-1，4 位
+    # 小数），W,H 是检测图像素尺寸（检测图可能是未按 EXIF 转正的内嵌预览，读方据此判断方向）。
+    # 见 format_bird_bbox。供外部程序（如 Birdsville）从原片裁出干净的鸟图；本程序不读。
+    # 无鸟时为 NULL。旧库由 _reconcile_photo_columns 补列。
+    # 坐标系 = cv2.imdecode 解出的检测图：cv2 5.x 会按该 JPEG 自带的 EXIF 方向转正，而 RAW
+    # 内嵌预览带不带方向标记因品牌而异，所以框可能在转正前或转正后的画面里。读方（Birdsville
+    # stats/bbox.rs）靠 W,H 的横竖判断 90° 转（方向 5-8）；方向 2/3/4（镜像、180°）宽高不变，
+    # 无法区分——拍鸟几乎不会出现，已知局限（2026-12-17 审查）。
+    # Frame = the detection image as cv2.imdecode decodes it (cv2 5.x applies that JPEG's EXIF
+    # orientation; whether a RAW's embedded preview carries one depends on the brand). Readers
+    # tell 90° turns (orientations 5-8) apart by the W,H shape; 2/3/4 (mirror, 180°) keep the
+    # shape and cannot be told apart: a known limit, reviewed 2026-12-17.
+    # Bird box: the chosen bird's YOLO box as text "x,y,w,h,W,H": the first four normalized
+    # to the detection image (0-1, 4 decimals), W,H its pixel size (that image may be the
+    # embedded preview before EXIF rotation; readers tell the orientation from it). See
+    # format_bird_bbox. For other apps (e.g. Birdsville) to crop a clean bird image; not
+    # read here. NULL when no bird.
+    ("bird_bbox", "TEXT", None),
+
+    # 鸟头位置：文本 "x,y"（眼；只看得见喙时为喙）或 "x,y,bx,by"（眼、喙，可判断朝向），与 bird_bbox
+    # 同一画面、归一化 0-1。见 format_bird_head。外壳网格的保头裁剪用它构图；本程序不读。没找到头时为 NULL。
+    # Head position: text "x,y" (the eye, or the beak when only that is visible) or "x,y,bx,by"
+    # (eye and beak, which gives the facing), normalized to the same frame as bird_bbox. See
+    # format_bird_head. The shell's grid crops are framed with it; not read here. NULL when unknown.
+    ("bird_head", "TEXT", None),
+
+    # 用户人工确认并锁定的鸟种标记（0=模型自动识别，1=用户确认锁定）：
+    # 锁定后的鸟种在常规重置目录和重跑选鸟时都会被保留，除非勾选「同时清除人工确认的鸟种」。
+    # User-confirmed species lock flag (0 = auto, 1 = user-confirmed & locked):
+    # preserved across normal resets and re-culls unless explicitly cleared.
+    ("species_locked", "INTEGER", 0),
 
     # 已停用：4.6.4 RC 期间识鸟对比模式（BirdTrace 识别、OSEA 验证）存的验证模型第一名。
     # OSEA 已删除、不再写入也不再读取；列保留不删，免得为旧库做迁移。
@@ -1207,6 +1247,52 @@ class ReportDB:
             self._safe_commit()
             return cursor.rowcount > 0
 
+    def rename_photos(
+        self,
+        renames: List[Tuple[str, str, Dict[str, Optional[str]]]],
+        drop: Tuple[str, ...] = (),
+    ) -> None:
+        """
+        照片改名后把记录换到新主键，单个事务，全成或全不成。支持互换（A↔B）与链式
+        （A→B、B→C）：filename 有唯一约束，先全部换成临时名，再换成目标名。
+
+        参数:
+            renames (List[Tuple[str, str, Dict[str, Optional[str]]]]):
+                (旧主键, 新主键, 要一并更新的路径字段)
+            drop (Tuple[str, ...]): 先删掉的失效记录（文件已不在、占着目标名）
+
+        异常:
+            sqlite3.Error: 目标名已被别的记录占用等，数据库保持原样
+
+        Move records to their photos' new names in one transaction (all or nothing).
+        Swaps and chains work: filename is UNIQUE, so every record first takes a
+        temporary name. `drop` lists dead records that hold a target name. Raises
+        sqlite3.Error (e.g. a target is taken) and leaves the database unchanged.
+        """
+        path_columns = ("original_path", "current_path", "temp_jpeg_path")
+        now = _now_iso()
+        token = uuid.uuid4().hex
+        with self._lock:
+            with self._conn:
+                for key in drop:
+                    self._conn.execute("DELETE FROM photos WHERE filename = ?", (key,))
+                for table in ("photos", "corrections"):
+                    self._conn.executemany(
+                        f"UPDATE {table} SET filename = ? WHERE filename = ?",
+                        [(f"{token}:{i}", old) for i, (old, _n, _p) in enumerate(renames)],
+                    )
+                for i, (_old, new, paths) in enumerate(renames):
+                    columns = [c for c in path_columns if c in paths]
+                    sets = "".join(f", {c} = ?" for c in columns)
+                    self._conn.execute(
+                        f"UPDATE photos SET filename = ?, updated_at = ?{sets} WHERE filename = ?",
+                        [new, now, *(paths[c] for c in columns), f"{token}:{i}"],
+                    )
+                    self._conn.execute(
+                        "UPDATE corrections SET filename = ? WHERE filename = ?",
+                        (new, f"{token}:{i}"),
+                    )
+
     def clear_cache_paths(self) -> int:
         """清空缓存相关路径字段（临时 JPG、调试裁切、YOLO 调试图）。"""
         with self._lock:
@@ -1363,6 +1449,12 @@ class ReportDB:
                     cleaned[key] = 1 if value else 0
                 continue
 
+            # 鸟框只收 format_bird_bbox 生成的文本，其他类型（如列表）存 NULL，免得写库报错
+            # bird_bbox only takes format_bird_bbox text; anything else (e.g. a list) becomes NULL
+            if key == "bird_bbox" and not isinstance(value, str):
+                cleaned[key] = None
+                continue
+
             # 处理 None 和占位符
             if value is None or value == "-" or value == "":
                 cleaned[key] = None
@@ -1411,6 +1503,59 @@ SPECIES_FILTER_OTHER = "__superpicky_other_birds__"
 # A species is "foldered" iff it has at least one 2★+ photo, mirroring the
 # rule in core/folder_layout.py.
 _FOLDERED_MIN_RATING = 2
+
+def format_bird_bbox(x, y, w, h, width, height):
+    """
+    像素框 → bird_bbox 文本 "x,y,w,h,W,H"（框按图像宽高归一化并裁到 0-1，W,H 为图像像素尺寸）。
+    Pixel box to bird_bbox text "x,y,w,h,W,H" (box normalized and clamped to 0-1, W,H the
+    image's pixel size).
+
+    返回 / Returns:
+        str | None: 输入无效（空值、非正宽高）时为 None / None for invalid input.
+    """
+    try:
+        x, y, w, h, width, height = (float(v) for v in (x, y, w, h, width, height))
+    except (TypeError, ValueError):
+        return None
+    if width <= 0 or height <= 0 or w <= 0 or h <= 0:
+        return None
+    x0 = min(max(x / width, 0.0), 1.0)
+    y0 = min(max(y / height, 0.0), 1.0)
+    x1 = min(max((x + w) / width, 0.0), 1.0)
+    y1 = min(max((y + h) / height, 0.0), 1.0)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return f"{x0:.4f},{y0:.4f},{x1 - x0:.4f},{y1 - y0:.4f},{int(width)},{int(height)}"
+
+
+def format_bird_head(
+    eye: Optional[Tuple[float, float]],
+    beak: Optional[Tuple[float, float]],
+    width: float,
+    height: float,
+) -> Optional[str]:
+    """
+    可见的眼、喙像素坐标 → bird_head 文本；看不见的点传 None。
+    Visible eye / beak pixel points to bird_head text; pass None for a hidden point.
+
+    参数 / Parameters:
+        eye: 眼的像素坐标 / eye point in pixels
+        beak: 喙的像素坐标 / beak point in pixels
+        width, height: 图像像素尺寸 / image size in pixels
+
+    返回 / Returns:
+        Optional[str]: "x,y" 或 "x,y,bx,by"；两点都没有或尺寸无效时为 None /
+                       None when neither point is known or the size is invalid
+    """
+    if not width or not height or width <= 0 or height <= 0:
+        return None
+    points = [p for p in (eye, beak) if p is not None]
+    if not points:
+        return None
+    return ",".join(
+        f"{min(max(v / size, 0.0), 1.0):.4f}" for p in points for v, size in zip(p, (width, height))
+    )
+
 
 def _now_iso() -> str:
     """返回当前 UTC 时间的 ISO 8601 字符串。"""

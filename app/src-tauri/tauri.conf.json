@@ -1,0 +1,54 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "SuperPicky",
+  "version": "5.1.0",
+  "identifier": "com.jamesphotography.superpicky",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "SuperPicky",
+        "width": 1400,
+        "height": 900,
+        "visible": false,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "minWidth": 900,
+        "minHeight": 600,
+        "dragDropEnabled": false,
+        "trafficLightPosition": {
+          "x": 20,
+          "y": 26
+        }
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost thumb: http://thumb.localhost https://thumb.localhost preview: http://preview.localhost https://preview.localhost birdthumb: http://birdthumb.localhost https://birdthumb.localhost pano: http://pano.localhost https://pano.localhost ingestthumb: http://ingestthumb.localhost https://ingestthumb.localhost https://tile.openstreetmap.org; media-src 'self' asset: http://asset.localhost https://asset.localhost blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://nominatim.openstreetmap.org"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "resources": {
+      "resources/species_ref.sqlite": "resources/species_ref.sqlite",
+      "resources/sounds/done.wav": "resources/sounds/done.wav",
+      "../THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt",
+      "../../SuperBirdIDPlugin.lrplugin/": "SuperBirdIDPlugin.lrplugin/"
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "15.0"
+    }
+  }
+}

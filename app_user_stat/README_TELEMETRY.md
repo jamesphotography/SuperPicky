@@ -17,7 +17,8 @@
 ## 开关 / Toggle
 
 由 `advanced_config` 的 `telemetry_enabled` 控制（默认 `True`），
-界面在设置中心「关于」页。**不要引入独立 json 存放这个开关**——
+界面在外壳「设置 → 关于」页，经引擎命令 `telemetry on|off|status` 读写；
+外壳每次启动（首次引导看完之后）调一次 `telemetry ping`，调试版外壳不发。**不要引入独立 json 存放这个开关**——
 设置的唯一存储是 `advanced_config`（见 `CLAUDE.md`）。
 
 ## 端点 / Endpoint

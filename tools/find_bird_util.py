@@ -9,6 +9,7 @@ from .utils import log_message
 from .exiftool_manager import get_exiftool_manager
 import glob
 import shutil
+from typing import Iterator, List
 
 from .file_utils import ensure_hidden_directory, clear_readonly_attribute
 
@@ -154,17 +155,20 @@ def _raw_to_jpeg_via_exiftool(raw_file_path, jpg_file_path, directory_path):
     )
     return None
 
-def reset(directory, log_callback=None, i18n=None):
+def reset(directory, log_callback=None, i18n=None, locked_stems=None):
     """
     重置工作目录：
     1. 清理临时文件和日志
-    2. 重置所有照片的EXIF元数据（Rating、Pick、Label）
+    2. 重置所有照片的EXIF元数据（Rating、Pick、Label）；对 locked_stems 中的照片保留人工确认的鸟种标题/关键词
 
     Args:
         directory: 工作目录
         log_callback: 日志回调函数（可选，用于UI显示）
         i18n: I18n instance for internationalization (optional)
+        locked_stems: 人工确认锁定鸟种的小写 stem 集合（可选）
     """
+    from core.species_locks import normalize_stem
+    locked_set = {normalize_stem(s) for s in (locked_stems or ())}
     # 没传 i18n 时取当前界面语言（命令行的高级重置就没传）；此前退回写死的中文，
     # 英文环境下也输出中文 / Fall back to the UI language instead of hard-coded Chinese
     if i18n is None:
@@ -254,22 +258,28 @@ def reset(directory, log_callback=None, i18n=None):
         if deleted_tmp > 0:
             log(i18n.t("logs.tmp_jpeg_done", count=deleted_tmp))
 
-    # 2. 删除所有XMP侧车文件（Lightroom会优先读取XMP）
+    # 2. 清理 XMP 边车：只有 SuperPicky 内容的删掉，里面有 Lightroom 修图等内容的保留。
+    #    只管这个文件夹，和下面第 3 步一致；用户自己建的子文件夹不动。
+    # 2. Sidecars: delete those holding only SuperPicky's fields, keep those with develop
+    #    settings and the like. This folder only, as in step 3; the user's subfolders stay.
     log("\n" + i18n.t("logs.delete_xmp"))
-    xmp_pattern = os.path.join(directory, "**/*.xmp")
-    xmp_files = glob.glob(xmp_pattern, recursive=True)
-    # 过滤掉隐藏文件
-    xmp_files = [f for f in xmp_files if not os.path.basename(f).startswith('.')]
+    xmp_files = sorted(
+        entry.path for entry in os.scandir(directory)
+        if entry.name.lower().endswith('.xmp') and not entry.name.startswith('.')
+        and entry.is_file(follow_symlinks=False)
+    )
     if xmp_files:
-        log(i18n.t("logs.xmp_found", count=len(xmp_files)))
-        deleted_xmp = 0
-        for xmp_file in xmp_files:
-            try:
-                os.remove(xmp_file)
-                deleted_xmp += 1
-            except Exception as e:
-                log(i18n.t("logs.delete_failed", filename=os.path.basename(xmp_file), error=e))
-        log(i18n.t("logs.xmp_deleted", count=deleted_xmp))
+        try:
+            done = get_exiftool_manager().reset_sidecars(
+                xmp_files, locked=[f for f in xmp_files if normalize_stem(f) in locked_set])
+        except Exception as e:
+            log(i18n.t("logs.exif_reset_failed", error=str(e)))
+            return False
+        log(i18n.t("logs.xmp_deleted", count=done['deleted']))
+        if done['kept']:
+            log(i18n.t("logs.xmp_kept", count=done['kept']))
+        if done['failed']:
+            log(i18n.t("logs.xmp_reset_failed", count=done['failed']))
     else:
         log(i18n.t("logs.xmp_not_found"))
 
@@ -296,9 +306,29 @@ def reset(directory, log_callback=None, i18n=None):
         log(i18n.t("logs.images_found", count=len(image_files)))
 
         try:
-            # 使用批量重置功能（传递log_callback和i18n）
+            # 使用批量重置功能（传递log_callback和i18n）；已锁定鸟种的照片保留鸟种 Title/Keywords
             manager = get_exiftool_manager()
-            stats = manager.batch_reset_metadata(image_files, log_callback=log_callback, i18n=i18n)
+            if locked_set:
+                normal_files = [f for f in image_files if normalize_stem(f) not in locked_set]
+                locked_files = [f for f in image_files if normalize_stem(f) in locked_set]
+            else:
+                normal_files = image_files
+                locked_files = []
+
+            stats = {'success': 0, 'skipped': 0, 'failed': 0}
+            if normal_files:
+                s1 = manager.batch_reset_metadata(normal_files, log_callback=log_callback, i18n=i18n)
+                stats['success'] += s1.get('success', 0)
+                stats['skipped'] += s1.get('skipped', 0)
+                stats['failed'] += s1.get('failed', 0)
+            if locked_files:
+                s2 = manager.batch_reset_metadata(
+                    locked_files, log_callback=log_callback, i18n=i18n, preserve_species=True
+                )
+                stats['success'] += s2.get('success', 0)
+                stats['skipped'] += s2.get('skipped', 0)
+                stats['failed'] += s2.get('failed', 0)
+                log(f"🔒 已保留 {len(locked_files)} 张人工确认的鸟种元数据 / Preserved {len(locked_files)} locked species metadata")
 
             log(i18n.t("logs.batch_complete", success=stats['success'], skipped=stats.get('skipped', 0), failed=stats['failed']))
 
@@ -464,15 +494,84 @@ def _has_superpicky_children(path: str) -> bool:
     return False
 
 
+def has_own_cull_record(path: str) -> bool:
+    """
+    目录自己有没有选片记录（.superpicky/report.db 或归类清单）。
+
+    有记录说明用户单独对它选过片，里面的星级目录属于它自己，重置上级目录时不能当成
+    鸟种目录摊平。只有缓存的 .superpicky 不算记录。
+
+    参数:
+    path (str): 子目录
+
+    返回:
+    bool: 有记录为 True
+
+    Whether the folder carries its own cull record (report.db or manifest): the
+    user culled it on its own, so resetting the parent must leave it alone. A
+    .superpicky folder holding only cache does not count.
+    """
+    return (os.path.isfile(os.path.join(path, ".superpicky", "report.db"))
+            or os.path.isfile(os.path.join(path, ".superpicky_manifest.json")))
+
+
 def _is_superpicky_top_folder(path: str, name: str) -> bool:
     """
     顶层目录是否由 SuperPicky 生成：名字认得出（_is_superpicky_folder），或结构认得出
-    （_has_superpicky_children，旧鸟名的鸟种目录）。
+    （_has_superpicky_children，旧鸟名的鸟种目录）。单独选过片的目录
+    （has_own_cull_record）不算。
 
     Whether a top-level folder was made by SuperPicky: a known name, or the
     species-folder structure (rating / burst_ sub-folders) for renamed species.
+    A folder culled on its own never counts.
     """
-    return _is_superpicky_folder(name) or _has_superpicky_children(path)
+    if has_own_cull_record(path):
+        return False
+    if _is_superpicky_folder(name):
+        return True
+    # 名字带数字的是日期之类的文件夹，鸟名里没有数字。它没有选片记录时（例如在 Lightroom 里
+    # 移动过）只剩星级子目录，和鸟种目录长得一样；认错了，重置上级就会把整个图库摊平。
+    # A name with a digit is a day folder or the like; species names have none. Without a
+    # record (e.g. moved in Lightroom) it looks just like a species folder, and resetting
+    # the parent would flatten the whole library.
+    return not any(c.isdigit() for c in name) and _has_superpicky_children(path)
+
+
+def unrecorded_cull_dirs(directory: str) -> List[str]:
+    """
+    没有选片记录时，靠文件夹名认出上次选片整理出的顶层目录。
+
+    比重置本身更谨慎：必须有装着文件的星级目录（顶层，或在鸟种目录里），并且每个会被摊平的目录都叫得
+    出名字。只按结构认出的（可能是图库里的一次次拍摄）有一个就整个不算，宁可不提议重置。
+
+    参数:
+    directory (str): 用户选中的目录
+
+    返回:
+    List[str]: 顶层目录路径；认不准时为空
+
+    Without a cull record, the top-level folders of an earlier cull, told by name. Stricter
+    than the reset itself: a rating folder (at the top or inside a species folder)
+    must hold files, and every folder that would be flattened needs a known name. One matched by
+    structure alone may be a shoot in a library, so then nothing is offered.
+    """
+    from constants import ALL_RATING_FOLDER_NAMES
+
+    try:
+        for entry in os.scandir(directory):
+            if (entry.is_dir(follow_symlinks=False) and not entry.name.startswith(".")
+                    and not _is_superpicky_folder(entry.name) and _has_superpicky_children(entry.path)):
+                return []
+    except OSError:
+        return []
+    dirs = _flatten_top_dirs(directory)
+    # 星级目录里要真有文件；空的星级目录说明不了什么 / An empty rating folder proves nothing.
+    ratings = set(ALL_RATING_FOLDER_NAMES) | set(_LEGACY_RATING_FOLDERS)
+    for top in dirs:
+        for src in _iter_flatten_files(top):
+            if ratings.intersection(os.path.relpath(os.path.dirname(src), directory).split(os.sep)):
+                return dirs
+    return []
 
 
 def is_ignorable_reset_residue(filename: str) -> bool:
@@ -536,13 +635,87 @@ def cleanup_ignorable_reset_residue(directory: str) -> int:
     return removed
 
 
+def _flatten_top_dirs(directory: str) -> List[str]:
+    """
+    重置时要摊平的顶层目录（绝对或相对路径随 directory），按名称排序。读不了时为空。
+
+    参数:
+    directory (str): 用户选中的根目录
+
+    返回:
+    List[str]: SuperPicky 生成的顶层目录
+
+    The top-level SuperPicky folders a reset flattens, sorted by name.
+    """
+    try:
+        entries = sorted(os.listdir(directory))
+    except OSError:
+        return []
+    matched: List[str] = []
+    for entry in entries:
+        entry_path = os.path.join(directory, entry)
+        # 符号链接不跟随：一个名字像评分目录、实际指向外部的链接，会让 os.walk 走进
+        # 外部文件夹，把那里的文件搬进照片目录 / never follow a symlinked folder
+        if not os.path.isdir(entry_path) or os.path.islink(entry_path):
+            continue
+        if entry.startswith("."):  # 隐藏 / .superpicky 等内部目录，跳过
+            continue
+        if _is_superpicky_top_folder(entry_path, entry):
+            matched.append(entry_path)
+    return matched
+
+
+def _iter_flatten_files(top_dir: str) -> Iterator[str]:
+    """
+    top_dir 里重置时要移回根目录的文件（任意深度）：跳过隐藏文件、符号链接和单独选过片的子目录。
+
+    参数:
+    top_dir (str): _flatten_top_dirs 返回的目录
+
+    返回:
+    Iterator[str]: 文件路径
+
+    The files under top_dir a reset moves back, at any depth; hidden files,
+    symlinks and subfolders culled on their own are left out.
+    """
+    for root, dirs, files in os.walk(top_dir):
+        dirs[:] = [d for d in dirs
+                   if not os.path.islink(os.path.join(root, d))
+                   and not has_own_cull_record(os.path.join(root, d))]
+        for fname in files:
+            if fname.startswith("."):  # ._* / .DS_Store 等
+                continue
+            src = os.path.join(root, fname)
+            if not os.path.islink(src):  # 只搬真实文件，不搬链接 / real files only
+                yield src
+
+
+def list_flatten_files(directory: str) -> List[str]:
+    """
+    只读：重置 directory 时会按目录结构移回根目录的全部文件。
+
+    选片前的摘要用它数照片，与 force_flatten_directory 是同一套规则，两边不会不一致。
+
+    参数:
+    directory (str): 用户选中的根目录
+
+    返回:
+    List[str]: 文件路径
+
+    Read-only: every file a reset of directory would move back by folder
+    structure. The pre-run plan counts with it, so both follow one rule.
+    """
+    return [src for top_dir in _flatten_top_dirs(directory) for src in _iter_flatten_files(top_dir)]
+
+
 def force_flatten_directory(directory, log_callback=None, i18n=None) -> dict:
     """
     高级重置核心：把「SuperPicky 生成的顶层目录」内的文件递归移回 directory 根。
 
     仅处理 SuperPicky 生成的顶层目录：名字匹配（鸟名 中+英 / 评分名 中+英 / 其他鸟类 /
     无鸟 / burst_），或结构匹配（直接子目录里有星级或 burst_ 目录——旧版鸟名、已改名的
-    鸟种目录靠这条认出），用户自建目录原样不动。同名文件跳过、不覆盖、只移动不删除；移完删除清空的目录。
+    鸟种目录靠这条认出），用户自建目录原样不动。单独选过片的子目录（自带 report.db 或
+    归类清单）无论在哪一层都不动。同名文件跳过、不覆盖、只移动不删除；移完删除清空的目录。
     隐藏文件 / AppleDouble(._*) / .superpicky 内部目录一律跳过（不污染根目录；
     .superpicky 由随后的 reset() 统一删除）。
 
@@ -555,7 +728,8 @@ def force_flatten_directory(directory, log_callback=None, i18n=None) -> dict:
         dict: {'moved': int, 'skipped': int, 'dirs_removed': int, 'folders_matched': int}
 
     Advanced-reset core: recursively move files out of SuperPicky-generated top-level
-    folders back to the root; user folders are left untouched. Conflicts are skipped
+    folders back to the root; user folders, and subfolders culled on their own, are
+    left untouched. Conflicts are skipped
     (never overwritten); nothing is deleted except now-empty matched folders.
     """
     # 没传 i18n 时取当前界面语言（命令行的高级重置就没传）；此前退回写死的中文，
@@ -576,45 +750,23 @@ def force_flatten_directory(directory, log_callback=None, i18n=None) -> dict:
 
     log(i18n.t("logs.adv_flatten_start"))
 
-    try:
-        top_entries = sorted(os.listdir(directory))
-    except Exception:
-        return stats
-
-    matched_dirs = []
-    for entry in top_entries:
-        entry_path = os.path.join(directory, entry)
-        # 符号链接不跟随：一个名字像评分目录、实际指向外部的链接，会让 os.walk 走进
-        # 外部文件夹，把那里的文件搬进照片目录 / never follow a symlinked folder
-        if not os.path.isdir(entry_path) or os.path.islink(entry_path):
-            continue
-        if entry.startswith("."):  # 隐藏 / .superpicky 等内部目录，跳过
-            continue
-        if _is_superpicky_top_folder(entry_path, entry):
-            matched_dirs.append(entry_path)
-
+    matched_dirs = _flatten_top_dirs(directory)
     stats["folders_matched"] = len(matched_dirs)
 
     for top_dir in matched_dirs:
         # 递归把该匹配目录内的所有文件移回根（任意深度）
-        for root, dirs, files in os.walk(top_dir):
-            dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(root, d))]
-            for fname in files:
-                if fname.startswith("."):  # ._* / .DS_Store 等
-                    continue
-                src = os.path.join(root, fname)
-                if os.path.islink(src):  # 只搬真实文件，不搬链接 / real files only
-                    continue
-                dst = os.path.join(directory, fname)
-                if os.path.exists(dst):
-                    stats["skipped"] += 1
-                    log(i18n.t("logs.restore_skipped_exists", filename=fname))
-                    continue
-                try:
-                    shutil.move(src, dst)
-                    stats["moved"] += 1
-                except Exception as e:
-                    log(i18n.t("logs.move_failed", filename=fname, error=e))
+        for src in _iter_flatten_files(top_dir):
+            fname = os.path.basename(src)
+            dst = os.path.join(directory, fname)
+            if os.path.exists(dst):
+                stats["skipped"] += 1
+                log(i18n.t("logs.restore_skipped_exists", filename=fname))
+                continue
+            try:
+                shutil.move(src, dst)
+                stats["moved"] += 1
+            except Exception as e:
+                log(i18n.t("logs.move_failed", filename=fname, error=e))
 
         # 删除清空的子目录与顶层匹配目录。上面移文件时刻意跳过了 ._* / .DS_Store，
         # 原先「目录里一样东西都没有才删」会被它们挡住——exFAT 盘上每个目录都有

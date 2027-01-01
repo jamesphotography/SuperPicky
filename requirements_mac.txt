@@ -1,13 +1,12 @@
-# SuperPicky macOS dependency set (Apple Silicon arm64 / Intel x86_64)
-# Uses standard PyPI torch (supports MPS/Metal on Apple Silicon)
+# SuperPicky macOS dependency set (Apple Silicon arm64 only, macOS 14+)
 
 -r requirements_base.txt
 
-torch==2.8.0
-torchvision
-# torchaudio 已移除：全项目零 import，PyInstaller 不会打包它，只是白装。
-# torchaudio removed: never imported, never bundled by PyInstaller.
+# SuperPicky 5：五个模型全部走 ONNX Runtime（CoreML），不再装 torch / torchvision / ultralytics / timm。
+# onnxruntime 1.24 起 macOS 轮子只有 arm64 且要求 macOS 14+；锁定本机验证过的版本。
+# SuperPicky 5: all five models run on ONNX Runtime (CoreML); no torch / torchvision / ultralytics / timm.
+# onnxruntime >= 1.24 ships arm64-only macOS wheels requiring macOS 14+; pinned to the validated version.
+onnxruntime==1.24.1
 
 pyinstaller
 huggingface_hub
-lap

@@ -1,3 +1,453 @@
+# SuperPicky 5.1.0
+
+**What's new since 5.0.9:**
+
+- **Portfolio & Atlas is now called Tree of Life.** It opens on the tree; your archived photos are under Portfolio. Nothing you have collected changes
+- **Tree of Life opening**: your photos fly in as a flock and land on the tree. It plays once a day when the page is first opened; click or press any key to skip, watch it again any time with Play animation at the top, or turn it off in Archive Settings. Right-click an artwork to make it the opening photo. While your tree is still empty, a demo with bundled photos plays once
+- **Export the animation as a video.** Export video at the top of Tree of Life makes an MP4 from your own photos, landscape or portrait, to share anywhere. Place and date, and the SuperPicky name at the end, can be turned off
+- **Tree of Life: Record from Culls.** Choose a culled folder, or a whole year, check the list of birds found and light them all at once. Unsure identifications are left unticked; **Record All** takes them too, and a batch can be undone. In the grid, select several photos and right-click to record just those. Past batches are listed next to the button and can be undone later
+- **Tree of Life** can show a single country or state
+- **Start page**: SuperPicky now opens with the Tree of Life. Choose Tree of Life, culling or the library (formerly Quick browse) when asked, or later in Settings > General, and your choice is kept; if you had set Quick browse, it stays
+- **Folder tree**: select several folders (⌘ / Ctrl click, Shift click) and move them together by right-clicking or dragging
+- **Change species** is back in the photo's right-click menu: one photo, all selected photos, or every photo of a species
+- **Changing a whole species** first shows how many photos and bursts change and which folders they move to
+- **To review** on the home screen is now off by default. Turn it on in Settings > General if you review photos after importing or culling
+- **Change species** stays in the right-click menu, greyed out with the reason, when a photo has no culling record. The results bar also says why when no record matches
+- **Folders without culling records** (for example after moving photos in Lightroom, which leaves the records behind) can now be culled again or reset. You are asked first, as all ratings are cleared
+- **Fixed**: resetting a parent folder could take apart day folders inside it that had no culling records
+- **Change species** now opens with the species found in this cull, most photographed first, and lists them first in searches; double-click to apply
+- Resetting a folder more than 2 levels deep now needs a second confirmation, and one holding several day folders is refused, so a parent folder picked by mistake is not mixed up
+- **Edited versions** such as `A_DxO.dng` saved next to the original now show right behind it with an "Edited" tag, and pass the same species and culling filters. They are not counted as culled photos
+- **Fixed**: species searches, including **Change species**, now find banding codes (SEOW, NOHA) and eBird codes (sheowl) (#215)
+- **New sort order, Overall score**: puts the best photos first, in the same order as the "#1 of 14 same-species" ranking. **Beauty** now uses it within a species too. Folders culled before 5.1 need a re-cull to get the score; until then they sort by stars and sharpness (#210)
+- **Fixed**: changing the species while importing a finished photo left the old species keywords in the archived copy
+
+---
+
+# SuperPicky 5.1.0（中文）
+
+**相比 5.0.9 的更新：**
+
+- **「作品图鉴」改名为「生命树」**：点进来先看到树图，归档的成片在「作品集」里。已经收录的照片都不变
+- **生命树开场动画**：您拍的照片像鸟群一样飞来，落到树上。每天第一次打开生命树时播放，点一下或按任意键跳过；想再看就点顶部的「播放动画」，也可以在「成片归档设置」里关掉。右键一张成片可以设为开场照片。还没有照片时，会用软件自带的照片演示一次
+- **导出动画视频**：点生命树顶部的「导出视频」，用您自己的照片生成 MP4，横屏竖屏都可以，直接发到社交平台。拍摄地点和日期、结尾的软件名都可以不显示
+- **生命树新增「从选片结果收录」**：选一个选过片的文件夹（也可以选整年），核对列出的鸟种后一次点亮。识别把握低的默认不勾，也可以按「全部收入」一起收；收完可以整批撤销。在照片网格里选中多张后右键，可以只收录这些照片。以前的批量收录列在按钮旁边，之后也能整批撤销
+- **生命树**可以只看一个国家或省州
+- **启动页**：启动后先打开生命树。可以在页面提示里或「设置 → 通用」选生命树、选鸟或图库（原来叫「快速看图」），选过就一直记住；以前设成快速看图的不变
+- **文件夹树**：可以多选文件夹（⌘ / Ctrl 点击、Shift 连选），右键或拖动一起移动
+- **改鸟种**回到照片右键菜单：可改一张、改选中的多张，或把整个鸟种一起改掉
+- **整个鸟种一起改之前**，先列出会改多少张、多少个连拍组、照片会移到哪些文件夹
+- **首页的「待复核」**改为默认关闭，需要复核的人可以在「设置 → 通用」打开
+- **改鸟种**：照片没有选片记录时，右键菜单里显示为灰色并说明原因；一条记录都没对上时，选片结果栏也会说明
+- **没有选片记录的文件夹**（例如在 Lightroom 里移动过照片，记录不会跟着走）现在也能重新选片或重置。会先请你确认，因为星级会全部清除
+- **修复**：重置上级文件夹时，可能把里面没有选片记录的日期文件夹拆开
+- **改鸟种**打开就列出这次拍到的鸟种，张数多的在前，搜索时也排在最前；双击直接改
+- 重置超过 2 层子文件夹的文件夹要再确认一次；里面有多个日期文件夹时不能一起重置，避免误选上级文件夹把照片混在一起
+- **修后的版本**：存在原片旁边的 `原名_DxO.dng` 等文件会紧跟在原片后面，带「已修」标记；按鸟种或选片结果筛选时和原片一起出现，不计入选片张数
+- **修复**：改鸟种等处搜索鸟种时，可以用北美四字母代码（SEOW、NOHA）和 eBird 代码（sheowl）查到（#215）
+- **新增「按综合分降序」排序**：最好的照片排在最前，只看一种鸟时和说明里的同种名次一致；按颜值排序时，同种照片也按综合分排。5.1 之前选过的文件夹要重新选片才有综合分，在那之前按星级和锐度排（#210）
+- **修复**：导入成片时改了鸟种，归档的文件里还留着旧鸟种的关键词
+
+---
+
+# SuperPicky 5.0.9
+
+**What's new since 5.0.8:**
+
+- **Portfolio & Atlas (Labs)** is now on by default: archive finished photos by species and light up the Tree of Life. A short introduction to Labs appears once after updating; you can turn it off in Settings > Labs
+- **Single photo view**: the zoom percentage no longer changes when you resize the window or go full screen
+- **Fixed**: on Windows, the photo could disappear after clicking to zoom
+- **Sort order** is remembered, instead of going back to sharpness every time you open a folder
+- **When culling fails**, the message now shows the actual error and exit code
+- **Fixed**: after renaming culled photos, culling them again wrongly said there were no photos to process
+- **Fixed**: resetting a folder no longer moves photos out of subfolders that were culled on their own
+- **Fixed**: changing the species of a burst could report success when nothing was changed. It now changes the photos it can and tells you which ones failed
+- **Culling start screen**: when a folder can't be added because it overlaps another one, it now says which. Folders that can't be culled no longer block their subfolders
+- **Fixed**: the update window could open behind Settings
+- **Easier to see**: the thumbnail size slider, and icons in the Grey theme
+
+---
+
+# SuperPicky 5.0.9（中文）
+
+**相比 5.0.8：**
+
+- **作品图鉴（实验室）**现在默认打开：按鸟种归档成片，点亮生命之树。更新后会出现一次实验室介绍；不需要可在「设置 → 实验室」关闭
+- **单图查看**：调整窗口大小或切换全屏时，缩放比例不再改变
+- **修复**：Windows 上点击缩放后照片可能消失
+- **排序方式**会记住，不再每次打开文件夹都回到按锐度排序
+- **选片失败时**会显示真实的错误和退出码
+- **修复**：选片后给照片改过名，再选片时误报「没有可处理的照片」
+- **修复**：重置文件夹时，不再把单独选过片的子文件夹里的照片搬出来
+- **修复**：给一组连拍改鸟种，有时没改成却显示成功。现在能改的照常改，没改成的会告诉你是哪几张
+- **选片首页**：文件夹因为互相包含而没加入时，会说明和哪个重叠；不能选片的文件夹不再挡住它的子文件夹
+- **修复**：更新窗口可能被设置窗口挡住
+- **更容易看清**：缩略图大小滑块，以及灰色主题下的图标
+
+---
+
+# SuperPicky 5.0.8
+
+**What's new since 5.0.7:**
+
+- **Burst animations**: turn a burst into a GIF or MP4, with optional watermark and focus box. Select the burst and press Ctrl/⌘ + Shift + G, or right-click
+- **Portfolio & Atlas (Labs)**: archive your finished photos by species and see which birds you have photographed. Drop photos or folders in, check the species, and archive. It replaces the Bird Stats & Lifers Dashboard; turn it on in Settings > Labs
+- **Import**: two new folder layouts that sort photos by day
+- **Several photos selected**: dragging in the grid now moves all of them
+- **Export folders** no longer show up among your photos; Settings can turn them back on
+- **Fixed**: parts of the picture could go missing while zooming a single photo
+- **Fixed**: on Windows, "Show in Explorer" now finds photos inside subfolders
+- **Fixed**: the Quick Export preview cut off the edges of the photo
+- **Culling start screen** now says why a folder cannot be culled
+
+---
+
+# SuperPicky 5.0.8（中文）
+
+**相比 5.0.7：**
+
+- **连拍动图**：把一组连拍导出成 GIF 或 MP4，可叠加水印和对焦框。选中连拍后按 Ctrl/⌘ + Shift + G，或用右键菜单
+- **作品图鉴（实验室）**：把修好的成片按鸟种归档，看看自己拍到了哪些鸟。拖入照片或文件夹，核对鸟种后归档。取代原来的「鸟类统计与生涯图鉴」，在「设置 → 实验室」打开
+- **从存储卡导入**：新增两种按天分文件夹的目录格式
+- **网格里多选后拖动**，会移动全部选中的照片
+- **导出目录**里的照片默认不再混进照片列表，设置里可以重新打开
+- **修复**：单张照片缩放时画面可能缺一块
+- **修复**：Windows 上「在资源管理器中显示」找不到子文件夹里的照片
+- **修复**：快速导出的预览会切掉照片边缘
+- **选片首页**会说明某个文件夹为什么不能选片
+
+---
+
+# SuperPicky 5.0.7
+
+**What's new since 5.0.6:**
+
+- **Fixed**: on some Chinese-language Windows PCs with older integrated graphics, starting a cull failed at once with "[Errno 22] Invalid argument"
+- **Bursts in single-photo view**: ←/→ stay inside the expanded burst or your selection, and the filmstrip shows which photos belong together
+- **Deleting a collapsed burst** now asks: only the cover, or the whole burst. Deleting a frame no longer splits the burst
+- **Rating filter**: choose ≥, = or ≤, or show only unrated photos
+- **Bird ID country** can be picked right on the culling start screen; the empty list of common countries is fixed
+- **"Other birds"** in the species filter shows birds that were not identified
+- **Quick Export**: choose the aspect ratio and padding for crop-to-bird, and optionally draw the camera's focus box
+- **Side panels** can be dragged to any width
+
+---
+
+# SuperPicky 5.0.7（中文）
+
+**相比 5.0.6：**
+
+- **修复**：部分中文 Windows 旧核显电脑点「开始选片」立即报「[Errno 22] Invalid argument」
+- **单图里看连拍**：←/→ 只在展开的连拍组或所选照片里走，胶片条能看出哪些是同一组
+- **删除收起的连拍**会先问：只删封面，还是整组；删掉中间一张不再把连拍拆成两组
+- **星级筛选**可选 ≥、=、≤，也可以只看未评星
+- **识鸟国家**可以直接在选片首页选择；修复常用国家列表是空的
+- 鸟种筛选新增**「其他鸟类」**，找出没认出鸟种的照片
+- **快速导出**：按鸟裁剪可选比例和留白，还可以叠加相机对焦框
+- **左右侧栏**可以拖动调整宽度
+
+---
+
+# SuperPicky 5.0.6
+
+**What's new since 5.0.5:**
+
+- **CPU-only option**: if an old graphics card or an unstable driver crashes during culling, turn on Settings → Advanced → Performance → "Use CPU only, not the graphics card". It is slower
+- **Automatic protection on Windows**: if SuperPicky quits unexpectedly while using the graphics card, the next run switches to the CPU and tells you. You can turn this off again in Settings
+- **Mark several photos in single-photo view**: select more than one there, and flags, stars and color labels apply to all of them
+- **Fixed**: folders with only JPGs had no burst groups. Cull the folder again to get them
+- **Fixed**: with photos left in place, changing the species of a burst skipped the selected photo
+- **Fixed**: returning to the grid from a photo moved it to the bottom row; the grid now stays where it was
+- **Fixed**: Space zoomed the photo behind an open dialog. Space or Enter now confirms moving to the Trash, and Esc cancels
+- **Narrower dialogs**: Settings, Change species and similar windows no longer stretch across large screens
+- **Mac**: SuperPicky and SuperPicky Photo now state that they need macOS 15 or later
+
+---
+
+# SuperPicky 5.0.6（中文）
+
+**相比 5.0.5：**
+
+- **可以只用 CPU**：显卡老旧或驱动不稳、选鸟时崩溃，可在设置 → 高级 → 性能打开「只用 CPU，不用显卡」，速度会变慢
+- **Windows 自动保护**：用显卡时程序异常退出，下次会自动改用 CPU 并提示你，可以在设置里关掉
+- **单图里可以一次标多张**：在单图模式选中多张后，旗标、星级和色标会标到全部选中的照片
+- **修复只拍 JPG 的文件夹分不出连拍组**，重新选一次片就能分组
+- **修复照片「留在原处」时给连拍组改鸟种**，被选中的那张没有改到
+- **修复从大图回到网格时照片跳到最后一行**，现在停在原来的位置
+- **修复弹窗打开时按空格会放大后面的照片**；移到废纸篓的确认框可以按空格或回车确认，按 Esc 取消
+- **弹窗不再过宽**：设置、改鸟种等窗口在大屏上不会拉得很长
+- **Mac**：完整版和摄影版都会标明需要 macOS 15 或更新的系统
+
+---
+
+# SuperPicky 5.0.5
+
+**What's new since 5.0.4:**
+
+- **Cull right after importing**: turn on "Cull after importing" in the import window (off by default). Folders culled before only get their new photos added; nothing is reset
+- **To review**: imported days and folders you have culled are listed at the top of the culling page as one batch. SuperPicky remembers which photos you have seen and opens at the first one you have not
+- **Finish a review**: after you confirm, the photos you rejected go to the Trash and everything else stays where it is. Picks and quick-collection photos can go straight to your editor or Quick Export
+- **No more double imports**: inserting the same card again skips photos already imported, even after they were sorted or renamed. Photos you deleted in SuperPicky are not brought back unless you ask
+- **Safer "ready to format"**: shown only after the files were actually checked. Unsupported files and file types you left out are pointed out
+- **Empty the card** after an import, once you confirm. This cannot be undone
+- **Your own completion sound**: choose a WAV, MP3, M4A or FLAC file in Settings → Culling, with preview. At most 10 seconds are played
+- **Smaller Mac update** (about 87 MB instead of 127 MB)
+- **New splash photo**: "Blue Sea Blossoms", Australia
+- **Fixed**: choosing where photos go after culling (such as leaving them in place) on the culling page failed with "Invalid value", and later changes there were not saved either
+- **Fixed on Windows**: culling results on a NAS or network share could not be read, so Statistics showed "databases could not be read" and stars were missing in folders opened by their network path
+
+---
+
+# SuperPicky 5.0.5（中文）
+
+**相比 5.0.4：**
+
+- **导入后可自动选鸟**：在导入窗口打开「导入后自动选鸟」（默认关闭）。选过的文件夹只补新照片，不会重置
+- **待复核**：导入的几天照片、选完鸟的文件夹会合成一批，列在选片台最上方。软件记住看过哪些，再次打开停在第一张没看的
+- **完成复核**：确认后把你排除的照片移入废纸篓，其余留在原位。留用和快速收藏的照片可以直接发送到编辑器或快速导出
+- **不再重复导入**：再插同一张存储卡会跳过导入过的照片，整理或改名后也认得。在软件里删掉的不会再导回来，除非你要求重新导入
+- **「可以格式化」更可靠**：文件真正核对过才显示。不支持的文件、没勾选的类型都会说明
+- **导入后可清空存储卡**：需要你确认，清空后无法恢复
+- **提示音可以换成自己的**：在设置 → 选片里选 WAV、MP3、M4A 或 FLAC 文件，可以试听，最多播放 10 秒
+- **Mac 更新包更小**：约 127 MB 减到 87 MB
+- **启动画面换新**：澳大利亚的《碧海繁花》
+- **修复选片台「选片后」选「留在原处」等选项时报「值不合法」**，之后改的其他参数也存不进去
+- **修复 Windows 上读不了 NAS（网络共享）里的选片结果**：统计页提示「数据库无法读取」，用网络路径打开的文件夹不显示星级
+
+---
+
+# SuperPicky 5.0.4
+
+**What's new since 5.0.3:**
+
+- **New: "Bird" zoom in the single view** (Shift+Z): fills the view with the bird and remembers your choice. Dark birds are brightened on screen while you look; hold L to see the original brightness, or turn it off in Settings so birds are brightened only while L is held. Photos are never changed
+- **Rarity is back**: the photo info and the bird name lookup show the level, colour and score again, as in 4.6.4
+- **Your own rarity index is back**: import it in Settings → Culling to see it next to the rarity
+- **Progress for batch work**: deleting, moving and copying many photos now shows a progress bar and the current file name
+- **Fixed on Windows**: changing the stars of hundreds of photos at once could fail with "the file name or extension is too long"
+- **Fixed on Windows**: dragging a folder into the app could fail with a WebView2 no-response error
+
+---
+
+# SuperPicky 5.0.4（中文）
+
+**相比 5.0.3：**
+
+- **单张视图新增「适合鸟」**（Shift+Z）：让鸟占满画面，并记住你的选择。暗处的鸟看的时候自动调亮，按住 L 看原亮度；也可以在设置里改为只在按住 L 时调亮。只影响显示，不改照片
+- **罕见度回来了**：照片信息和鸟名查询重新显示等级、颜色和分数，和 4.6.4 一样
+- **自定义罕见指数回来了**：在「设置 → 选片」导入后，显示在罕见度旁边
+- **批量操作显示进度**：删除、移动和复制很多照片时，现在有进度条和正在处理的文件名
+- **修复 Windows 上一次改几百张星级会失败**，提示「文件名或扩展名太长」
+- **修复 Windows 上拖入文件夹报 WebView2 无应答**
+
+---
+
+# SuperPicky 5.0.3
+
+**What's new since 5.0.2:**
+
+- **Fixed: manual focus shots marked as missed focus.** On Panasonic, Canon, Fujifilm, Sony and Olympus / OM System cameras, sharp photos taken with manual focus could get a red label and a lower star rating. **To update photos you have already culled, cull that folder again**
+- **Fixed: Panasonic RW2 photos were blank.** Thumbnails and the full view now show, and shooting data is complete
+- **Fixed**: with burst stacking or a filter on, pressing X to reject a photo could jump back to the first photo in the folder. It now stays where you were
+- **Fixed**: when comparing the photos of a collapsed burst, a second mark could land on a different photo from the one you were looking at
+- **Easier to see**: the buttons that hide the side panels are now always visible and wider, and the filmstrip's scroll bar is lighter and thicker
+- **Fixed: resetting or re-culling a folder deleted its `.xmp` files, including Lightroom edits.** Files holding edits from other apps, or places and keywords you added, are now kept, and only what SuperPicky wrote is cleared. `.xmp` files in subfolders you made yourself are no longer touched
+- **Fixed**: when sorting photos into folders, DxO PhotoLab `.dop` files were left behind and `.JPG` could be renamed to `.jpg`. The `.dop` files now move with their photos and file names stay as they were
+- **Clearer when stars are not written**: if Star rating or metadata writing is turned off in Settings, the culling page and the log now say that Lightroom and Bridge will not show the stars
+- **Sorting inside a burst**: with burst stacking on, an expanded burst now follows the chosen sort, such as sharpness or aesthetics, instead of always being in shooting order
+- **More reliable in-app updates**: an interrupted update download now continues where it stopped, and a server that stalls or is very slow is replaced by another one
+- **Colour labels in your language**: labels you add by hand now use the app's language, like the ones added by culling, so Lightroom in the same language can show their colours
+- **Fixed**: after culling several folders was stopped or failed part-way, the folder being culled still showed its old stars and photos
+- **Fixed**: a successful reset could report photos as "not found"
+
+---
+
+# SuperPicky 5.0.3（中文）
+
+**相比 5.0.2：**
+
+- **修复手动对焦的照片被误判为脱焦**：松下、佳能、富士、索尼和奥林巴斯 / OM System 相机用手动对焦拍的照片，即使清晰也可能被打上红标、星级偏低。**已经选过的照片，需要对那个文件夹重新选片才会更新**
+- **修复松下 RW2 照片没有画面**：缩略图和大图现在都能正常显示，拍摄参数也更完整
+- **修复按 X 排除照片后跳回第一张**：打开连拍堆叠或使用筛选时可能出现，现在会停在原来的位置
+- **修复对比时标记打错照片**：对比一组收起的连拍时，连续标记的第二下可能打到另一张照片上
+- **更容易看到的按钮和滑块**：两侧面板的折叠按钮现在一直可见，也更宽；底部胶片条的滑块颜色更浅、更粗
+- **修复重置或重新选片会删掉 `.xmp` 文件（包括 Lightroom 修图）**：里面有其他软件的修图，或你自己填的地点、关键字时，现在会保留文件，只清掉 SuperPicky 写的部分。你自己建的子文件夹里的 `.xmp` 也不再改动
+- **修复整理文件夹时漏掉 DxO 修图文件**：DxO PhotoLab 的 `.dop` 现在跟着照片一起搬，`.JPG` 也不会再被改成 `.jpg`
+- **星级没有写进照片时会提醒**：设置里关掉了「星级评分」或选了「不写入」时，选片页和日志会说明 Lightroom、Bridge 里看不到星级
+- **连拍组内也能排序**：打开连拍叠堆后，展开的一组现在跟随所选的排序（锐度、美学等），不再固定按拍摄顺序
+- **应用内更新更容易下完**：下载更新包中途断开后会接着下，不用从头来；线路卡住或太慢时会自动换一条
+- **手动打的色标跟随界面语言**：和选片自动打的一致，界面语言相同的 Lightroom 能正确显示颜色
+- **修复多文件夹选片中途停止后不刷新**：停止或失败的那个文件夹，现在会马上显示最新的星级和照片
+- **修复重置成功却提示「文件未找到」**
+
+---
+
+# SuperPicky 5.0.2
+
+**What's new since 5.0.1:**
+
+- **New: SuperPicky Photo**: a separate, small download for anyone who just wants to look through photos fast. It opens RAW files at once, with star ratings and filters, appears under "Open with" for photos, and has no bird culling or AI models. It can be installed next to SuperPicky
+- **Drop folders to start culling**: drag photo folders from Finder or File Explorer onto the culling page, several at a time if you like
+- **The last step of culling is much faster**: writing the scores of 600 RAW files went from 11.5 to 1.5 seconds in our test, and the progress is now shown
+- **Culling starts sooner**: reading the capture times of 1,585 Nikon RAW files went from 15 to 3 seconds in our test, and the progress is now shown from the start
+- **Update notice**: SuperPicky checks for a new version once at startup and only tells you when there is one. Nothing is downloaded by itself; you can turn it off in Settings → About
+- **Fixed**: "Organize by" had no effect in 5.0, so culled photos always stayed in one folder. Photos now go into species or rating folders again, as you set it. **Prefer them left where they are? Choose "Leave in place" on the culling page before you start**
+- **Fixed**: a change made in Settings, such as turning on automatic bird identification, could be missed when culling was started right after it. The log now also says whether bird identification was on
+- **Fixed**: a folder whose photos had already been sorted into subfolders, including by 4.x, was reported as having no photos and could not be culled again
+- **Fixed on Windows**: apps you added for editing no longer show as "not found"
+- **Fixed**: the temporary workspace listed ordinary folders as "damaged batches", and its location could then not be changed. Your photos were not affected
+- **Fixed**: scores were not written to some Nikon high-efficiency NEF files
+- **Fixed**: text in menus and toolbars overlapping or cut off in small windows or with large text; the info panel now hides by itself when the window is narrow
+- **Mac: macOS 15 or newer is now required.** Every Mac with Apple silicon can update to it for free
+
+---
+
+# SuperPicky 5.0.2（中文）
+
+**相比 5.0.1：**
+
+- **新增 SuperPicky 摄影版**：给只想快速看照片的人，单独下载，体积很小。RAW 点开就看，能打星、能筛选，也会出现在照片的「打开方式」里；不含选鸟功能和 AI 模型，可以和 SuperPicky 同时安装
+- **拖入文件夹就能开始选片**：从访达或文件资源管理器把照片文件夹拖到选片页面，可以一次拖多个
+- **选片最后一步快了很多**：实测 600 张 RAW 写入评分从 11.5 秒降到 1.5 秒，并且会显示进度
+- **选片开始得更快**：实测读取 1585 张尼康 RAW 的拍摄时间从 15 秒降到 3 秒，并且从一开始就显示进度
+- **新版本提示**：启动时检查一次，有新版本才提示，不会自动下载；可以在「设置 → 关于」里关闭
+- **修复「组织方式」设置不起作用**：5.0 里不管怎么选，选片后照片都平铺在原文件夹。现在会按设置分到鸟种或星级文件夹。**如果你习惯照片留在原处，请在开始前把选片页面的「选片后」改成「留在原处」**
+- **修复刚改完设置就开始选片时，可能仍按旧设置处理**：比如刚打开自动识鸟，却没有识别鸟种。日志开头现在会写明这次有没有开识鸟、照片怎么分文件夹
+- **修复已经分好文件夹的照片无法重选**：包括 4.x 整理过的文件夹，之前会提示没有照片
+- **修复 Windows 上添加的修图软件显示「找不到该应用」**
+- **修复临时工作区误报「损坏的批次」**：普通文件夹被当成了批次，还导致工作区位置改不了。照片没有受影响
+- **修复部分尼康高效压缩 NEF 没有写入评分**
+- **修复小窗口或大字号下菜单、工具栏文字重叠或显示不全**；窗口变窄时，右侧信息栏会自动收起
+- **Mac 版现在需要 macOS 15 或更新的系统**。所有苹果芯片的 Mac 都可以免费升级
+
+---
+
+# SuperPicky 5.0.1
+
+**What's new since 5.0.0:**
+
+- **Fixed on Windows**: on a Chinese-language system, culling a folder whose path contains Chinese characters found 0 photos or stopped with "unable to open database file". Bird ID had the same problem with such paths. If you ran into this, a folder with a garbled name may be left next to your photo folder; check that it holds no photos of yours, then delete it
+- **The window opens the way you left it**: SuperPicky remembers its size, position and whether it was maximized. If the display it was on is no longer connected, it opens on the main one
+
+---
+
+# SuperPicky 5.0.1（中文）
+
+**相比 5.0.0：**
+
+- **修复 Windows 上中文路径无法选片**：中文系统里，照片文件夹的路径含中文时，选片会显示 0 张照片，或者报错「unable to open database file」。识鸟遇到这类路径也有同样的问题，一并修好。如果遇到过，照片文件夹旁边可能多出一个名字是乱码的文件夹（例如「娴嬭瘯」），确认里面没有你的照片后可以直接删除
+- **记住窗口大小**：再次打开时，恢复上次的窗口大小、位置和最大化状态。原来的显示器没接上时，会在主显示器上打开
+
+---
+
+# SuperPicky 5.0.0
+
+**What's new since 4.6.5 — a new app:**
+
+- **A new, much faster photo browser**: SuperPicky 5.0 replaces the old window. Folders of thousands of RAW files open straight away from the camera's own previews; grid, single view and side-by-side compare; stars, pick / reject and colour labels are saved to XMP so Lightroom reads them
+- **Tuned to each drive**: SuperPicky measures how fast each drive reads. On slower drives such as hard disks and NAS, thumbnails you have seen are cached on your computer, so opening the folder again is much faster. Photos on very slow drives are copied to a local workspace before they open in your editor
+- **Smart bird crops**: in culled folders, grid thumbnails zoom in on the bird, always keeping the head and whole body. On by default and display only, photos are not changed; switch it with the toolbar button or Z. Quick Export can use the same crops
+- **True colours**: photos shot in Adobe RGB, RAW previews included, are shown in their real colours; Quick Export converts them to sRGB so they look right everywhere
+- **More picture formats**: TIFF, PNG and WebP files are shown next to your RAW files, and HEIC / HIF on Mac. An edited picture with the same name as a RAW stays separate, with its own stars
+- **Viewing**: hold the mouse button for a magnifier; slideshow (S); with dual monitors, show the current photo on the other one (D); photos added to the open folder appear by themselves; optionally go to the next photo after each star
+- **A culling home page**: add folders, set the star split, sharpness, aesthetics, flight, burst and Bird ID in one place, and watch the bird crops and the log while it runs. You can keep browsing during a cull; photos in the folders being culled are locked against moving, deleting, renaming and editing until it finishes
+- **Choose clarity or aesthetics**: a new slider in the culling settings sets how much each counts in the ranking, from head clarity only to aesthetics only
+- **Better picks when the eye is visible**: the clarity side of the ranking now looks at the eye, the beak and how sure the AI is of the bird as well as sharpness, so photos with a clearly visible head rank higher. Folders culled before keep their stars until you cull them again; SuperPicky tells you before culling only the new photos in them
+- **Results in the browser**: species, focus, head sharpness, aesthetics and burst groups become filters and sorts, bursts are stacked, and changing a rating or species is written back to SuperPicky's results
+- **Several folders in one go**: they are culled one after another. A stopped folder continues where it left off; a folder already culled only processes photos added since, so your own ratings stay. Culling everything again is one click away and asks first
+- **Identify a bird**: drop, choose or paste any photo, or take a screenshot. One click confirms the species for the photo and its burst
+- **Bird name lookup**: search by English, Chinese, pinyin or scientific name, eBird code or 4-letter code
+- **Custom tags**: a photo can be labelled with something other than a bird, such as a mammal or a landscape; tags you use often are one click away (#179)
+- **Not a bird**: when a photo was taken for a bird by mistake, mark it in the Change species window; its species is cleared and it moves to the low-rating folder. Culled folders can also be sorted by stars
+- **Batch rename**: templates with date, species, camera and sequence number, a live preview and undo. Ratings, species and bursts follow the new names
+- **More tools**: card import that can write a second backup copy at the same time, with a read-back check that tells you when the card is safe to format; send to your editor (Mac and Windows); quick export; on Mac, import to Apple Photos. Video thumbnails and hover previews are Mac only for now
+- **Labs** (**Settings → Labs**, all off by default): HTML report; eBird checklist (CSV, saved only on your computer); video analysis; bird statistics with your life list by year and region
+- **The new AI engine from 4.7**: all models run on ONNX Runtime instead of PyTorch, with the same ratings and species. Windows uses almost any graphics card through DirectML; Mac uses the Apple GPU through CoreML (the first cull after installing takes about 30–40 seconds longer while macOS prepares the models). The engine now stays loaded, so the next cull or Bird ID starts without waiting
+- **Lightroom Classic plug-in**: works as in 4.x — identify birds from inside Lightroom while SuperPicky is open. The menu item now also appears under File, and the plug-in's menus and messages follow Lightroom's language (Simplified and Traditional Chinese; before, they were always in English). An older plug-in keeps working; the Mac installer updates it, and on Windows you click Install in Settings to update. Install it from the Mac installer or, on both systems, from Settings
+- **The log is still there**: open a folder you culled before, with 5.0 or 4.x, and the console shows its processing log again
+- **A sound when a cull finishes**, now on Windows too; switch it off in the culling settings
+- **Anonymous usage statistics**, as in 4.6: app version, system, language and a random ID that changes daily, never photos or paths. Turn it off in **Settings → About**
+- **Your settings are kept**: 5.0 reads the settings of your current SuperPicky. On Mac it replaces 4.x
+- **Not in 5.0**: the old 4.x window with its crop workspace, and Intel Macs — Intel Macs stay on the 4.6 series
+- **Windows**: the installer is not code-signed yet; if SmartScreen warns, choose "More info → Run anyway"
+- **System requirements**: Mac with Apple silicon on **macOS 14 Sonoma or newer**; Windows 10/11 64-bit
+
+Thanks to @al-caughey for testing and suggestions.
+
+---
+
+# SuperPicky 5.0.0（中文）
+
+**相比 4.6.5：全新的应用**
+
+- **全新的看图浏览器，快得多**：SuperPicky 5.0 取代了原来的窗口。几千张 RAW 的文件夹直接用相机内嵌预览打开，不用等；网格、单张、并排对比；星级、留用 / 排除、色标写进 XMP，Lightroom 能直接读到
+- **针对不同硬盘自动优化**：自动测出每个硬盘的读取速度。机械盘、NAS 等慢盘会把看过的缩略图缓存在本机，再次打开快得多；特别慢的盘上的照片发送到修图软件时，会先复制到本机工作区再打开
+- **缩略图智能裁剪**：选过鸟的文件夹里，网格缩略图自动放大到鸟，保证鸟头和整只鸟完整。默认开启，只影响显示，不改照片；工具栏按钮或 Z 键切换。快速导出也可以用同样的裁剪
+- **颜色准确**：用 Adobe RGB 拍的照片（包括 RAW 预览）按真实颜色显示；快速导出会转成 sRGB，发到哪里颜色都正常
+- **支持更多图片格式**：TIFF、PNG、WebP 和 RAW 一起显示，Mac 上还支持 HEIC / HIF。修好的图即使和 RAW 同名也单独显示，星级互不影响
+- **看图更方便**：按住鼠标出现放大镜；幻灯片放映（S）；双显示器时，可在另一台显示器上全屏显示当前照片（D）；文件夹里新增的照片会自动出现；可以设置打星后自动跳到下一张
+- **选鸟首页**：添加文件夹，在一处调好星级配额、锐度、美学、飞行检测、连拍分组和自动识鸟，选片时能看到鸟的实时裁剪画面和日志。选片期间可以照常看图；正在选片的文件夹里，照片会锁定，结束前不能移动、删除、改名或修改
+- **更看重清晰还是美学，你来定**：选片设置里新增「美学占比」滑块，决定排名时美学分占多少，可以从只看头部清晰度一直调到只看美学
+- **眼睛看得清的照片排得更靠前**：清晰度这一侧除了锐度，现在还看眼睛、鸟喙是否清楚，以及 AI 认鸟的把握。以前选过的文件夹星级不变，重新选片后才会更新；只补选其中的新照片前，SuperPicky 会先提醒你
+- **结果直接在浏览器里用**：鸟种、对焦、头部锐度、美学分、连拍组都能用来筛选和排序，连拍自动堆叠；改星级、改鸟种会同步写回 SuperPicky 的结果
+- **一次选多个文件夹**：按顺序一个个选片。中途停过的接着上次继续；已选过的只处理后来加入的照片，你手动改的星级不受影响。想全部重选也只需点一下，开始前会先确认
+- **识鸟**：拖入、选择或粘贴任意照片，也可以直接截图。一键确认，这张照片和同一组连拍都会设为该鸟种
+- **鸟名查询**：可以用中文名、拼音、英文名、学名、eBird 代码或四字母代码查
+- **自定义标签**：拍到的不是鸟（兽类、风景等）也能标注，常用标签点一下就能用（#179）
+- **这不是鸟**：照片被误认成鸟时，在「更改鸟种」窗口里标一下，鸟名会清掉，照片移到低星文件夹。选过片的文件夹还可以按星级排序
+- **批量重命名**：模板支持日期、鸟种、机身、序号等，实时预览，可以撤销。星级、鸟种和连拍分组会跟着新文件名走
+- **更多工具**：存储卡导入（可同时多备份一份，并回读校验，核对无误才提示可以格式化）、发送到修图软件（Mac 和 Windows）、快速导出；Mac 上还能导入到 Apple Photos。视频封面和悬停预览目前仅限 Mac
+- **实验室**（「设置 → 实验室」，默认全部关闭）：HTML 报告、eBird 清单（CSV，只保存在本机）、视频分析、鸟类统计（按年份和地区的生涯鸟种）
+- **沿用 4.7 的新 AI 引擎**：所有模型改用 ONNX Runtime，不再使用 PyTorch，评星和识鸟结果不变。Windows 通过 DirectML 几乎任何显卡都能加速；Mac 通过 CoreML 使用苹果 GPU（安装后第一次选片会多花约 30–40 秒，系统在为这台 Mac 准备模型）。引擎加载后会一直待命，下一次选片或识鸟不用再等
+- **Lightroom Classic 插件**：和 4.x 一样，SuperPicky 开着时可以在 Lightroom 里直接识鸟。「文件」菜单里也加了入口；插件的菜单和提示跟随 Lightroom 的语言（简体、繁体中文；以前一直是英文）。旧插件可以继续用；Mac 安装时会自动更新，Windows 在设置里点「安装」即可更新。没装过的，Mac 安装时会询问，两个系统也都可以在设置里安装
+- **处理日志还能找回**：重新打开选过片的文件夹（5.0 或 4.x 选的都行），控制台会显示当时的处理日志
+- **选片完成提示音**：现在 Windows 也有，可在选片设置里关闭
+- **匿名使用统计**：与 4.6 相同，只含版本号、系统、语言和每日变更的随机编号，不含照片和路径，可在「设置 → 关于」关闭
+- **保留原有设置**：5.0 沿用你现在 SuperPicky 的设置。Mac 上安装后会替换 4.x
+- **5.0 不包含**：4.x 的旧窗口和裁剪工作区，也不支持 Intel Mac——Intel Mac 请继续使用 4.6 系列
+- **Windows**：安装包暂未代码签名，如果 SmartScreen 拦截，点「更多信息 → 仍要运行」
+- **系统要求**：Mac 需 Apple 芯片、**macOS 14 Sonoma 或更新**；Windows 10/11 64 位
+
+感谢 @al-caughey 参与测试并提出建议。
+
+---
+
+# SuperPicky 4.7.0
+
+**What's new since 4.6.5:**
+
+- **A new AI engine, PyTorch removed**: all five models (bird detection, eye, flight, aesthetics and Bird ID) now run on ONNX Runtime, with the same ratings and species as before
+- **Windows uses almost any graphics card**: DirectML speeds up NVIDIA, AMD and Intel graphics alike (DirectX 12); about 0.1 s per photo on an RTX 4090 laptop. Without a usable GPU it runs on the CPU automatically
+- **One Windows installer instead of three**: no more choosing between CPU, CUDA 11.8 and CUDA 13; the installer is about 730 MB instead of 2 GB. Install it over your current version
+- **Mac uses the Apple GPU through CoreML.** The first culling after installing takes about 30–40 seconds longer while macOS prepares the models for your Mac; after that it starts straight away
+- **More stable**: if the graphics card fails during culling, every model switches to the CPU and the batch finishes; the log now says which engine each model used, and a crash leaves a trace for diagnosis
+- **Bird ID**: eBird lists for Canada's 13 provinces and territories, so Canadian photos get a tighter species list (#178)
+- **Removed**: Smart Retouch (denoise and color) in the crop workspace
+- **Fixes**: captions written on Windows keep their line breaks; Bird ID no longer leaves a temporary JPG behind on Windows; a crash when closing the results browser while it was still working; faster startup on Mac
+- **System requirements**: Mac with Apple silicon on **macOS 14 Sonoma or newer**; Windows 10/11 64-bit. Intel Macs stay on the 4.6 series
+
+Thanks to @al-caughey for the Canadian province suggestion and testing.
+
+---
+
+# SuperPicky 4.7.0（中文）
+
+**相比 4.6.5：**
+
+- **换上新的 AI 引擎，不再使用 PyTorch**：鸟检测、鸟眼、飞鸟、美学、识鸟五个模型都改用 ONNX Runtime，评星和识鸟结果与之前一致
+- **Windows 几乎任何显卡都能加速**：DirectML 支持 NVIDIA、AMD、Intel 显卡（需 DirectX 12）；RTX 4090 笔记本约 0.1 秒一张。没有可用显卡时自动用 CPU
+- **Windows 只有一个安装包**：不用再在 CPU、CUDA 11.8、CUDA 13 之间选，安装包从 2 GB 降到约 730 MB，直接覆盖安装即可
+- **Mac 通过 CoreML 使用苹果 GPU**。安装后第一次选片会多花约 30–40 秒，系统在为这台 Mac 准备模型，之后直接开始
+- **更稳定**：选片中显卡出错时所有模型自动改用 CPU，把这一批跑完；日志里会写明每个模型用的是哪种引擎，程序崩溃也会留下排查记录
+- **识鸟**：新增加拿大 13 个省和地区的 eBird 名录，加拿大的照片候选鸟种更准（#178）
+- **下架**：裁剪工作区里的「智能修图」（降噪与调色）
+- **修复**：Windows 上写入的说明不再丢换行；Windows 上识鸟不再残留临时 JPG；结果浏览器仍在后台工作时关闭会崩溃；Mac 启动更快
+- **系统要求**：Mac 需 Apple 芯片、**macOS 14 Sonoma 或更新**；Windows 10/11 64 位。Intel Mac 请继续使用 4.6 系列
+
+感谢 @al-caughey 提出加拿大省级名录的建议并参与测试。
+
+---
+
 # SuperPicky 4.6.5
 
 **What's new since 4.6.4:**

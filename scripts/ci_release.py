@@ -542,7 +542,9 @@ def cmd_extract_notes(args: argparse.Namespace) -> int:
 DOWNLOAD_GROUPS: tuple[tuple[str, str], ...] = (
     ("_arm64_", "**Mac (Apple silicon) / Mac（M 系列芯片）**"),
     ("_x86_64_", "**Mac (Intel)**"),
-    ("_Setup_Full_Win64_", "**Windows, any PC / 任何电脑（CPU 版）**"),
+    # 4.7 起 Windows 只有这一个包：DirectML 显卡加速，没有可用显卡时用 CPU。
+    # Since 4.7 this is the only Windows installer: DirectML GPU acceleration, CPU fallback.
+    ("_Setup_Full_Win64_", "**Windows 10/11 (any PC; uses the graphics card when available) / 任何电脑（有显卡自动加速）**"),
     ("_Setup_FullCUDA_Win64_", "**Windows, NVIDIA GTX 9/10/16 · RTX 20/30/40 (CUDA 11.8)**"),
     ("_Setup_FullCUDA13_Win64_",
      "**Windows, NVIDIA RTX 50 (CUDA 13, driver 580+)** — download all 3 into one folder, "
@@ -615,21 +617,12 @@ def render_download_section(assets: list[dict], tag: str, repo: str) -> str:
         group = [a for a in installers if marker in a["name"] and a["name"] not in used]
         used.update(a["name"] for a in group)
         if not group:
-            is_test = infer_release_channel(tag) == "nightly"
             if marker == "_x86_64_":
-                missing = ("not provided for this test build / 本测试版不提供"
-                           if is_test else "coming soon / 稍后提供")
-                lines.append(f"- {label} — {missing}")
-            elif marker == "_Setup_FullCUDA13_Win64_" and is_test:
-                # 测试版不构建 CUDA 13（build-release.yml），写明原因与替代，
-                # 免得 RTX 50 用户以为漏传了。正式版缺它 = 构建失败，不列。
-                # Test builds skip CUDA 13 by design; say so and point RTX 50
-                # users at the alternatives. On a stable release it is omitted.
-                lines.append(
-                    "- **Windows, NVIDIA RTX 50 (CUDA 13)** — not provided for this test build; "
-                    "use the CPU or CUDA 11.8 installer (on RTX 50 it runs on the CPU) / "
-                    "本测试版不提供，请用 CPU 版或 CUDA 11.8 版（在 RTX 50 上会用 CPU 运行）"
-                )
+                # 4.7 起 onnxruntime 只有 Apple 芯片版本，不再出 Intel Mac 包，Intel 用户留在 4.6 系列。
+                # Since 4.7 onnxruntime ships Apple silicon wheels only, so Intel Macs stay on 4.6.
+                lines.append(f"- {label} — not available from 4.7 on; please keep using 4.6 / "
+                             "4.7 起不再提供，请继续使用 4.6 系列")
+            # CUDA 包 4.7 起不再构建，缺了就不列 / CUDA installers are gone since 4.7; omit them.
             continue
         if len(group) == 1:
             lines.append(f"- {label} — {link(group[0])}")

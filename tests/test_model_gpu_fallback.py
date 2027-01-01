@@ -36,8 +36,11 @@ def test_cpu_target_unchanged():
     assert device.type == "cpu" and use_half is False
 
 
-def test_keypoint_detector_survives_unusable_gpu():
-    """关键点模型目标设备是不可用的 CUDA 时仍能加载并推理（端到端）。"""
+def test_keypoint_detector_survives_unusable_gpu(monkeypatch):
+    """关键点模型目标设备是不可用的 CUDA 时仍能加载并推理（端到端）。
+    测的是 PyTorch 路径的回退，旁边有 .onnx 时也强制走 PyTorch（ONNX 的回退见 test_onnx_runtime）。
+    Tests the PyTorch path's fallback; forces PyTorch even when an .onnx is present."""
+    monkeypatch.setenv("SUPERPICKY_BACKEND", "torch")
     path = os.path.join(_ROOT, "models", "cub200_keypoint_resnet50_slim.pth")
     if not os.path.exists(path):
         pytest.skip("关键点模型文件不在本机")

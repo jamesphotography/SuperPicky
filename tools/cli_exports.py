@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import sqlite3
 import sys
@@ -25,15 +26,32 @@ def _load_photos(directory: Path) -> list[dict]:
     db_path = directory / SUPERPICKY_DIRNAME / ReportDB.DB_FILENAME
     if not db_path.is_file():
         raise ValueError(t("cli.export_no_db", path=db_path))
-    try:
-        # 保留 SQLite 的 WAL 读取能力；immutable 会忽略正在使用的日志。
-        # Keep WAL reads enabled; immutable mode is not safe for a live database.
-        with closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)) as db:
+
+    def _read_rows(uri: str) -> list[dict]:
+        with closing(sqlite3.connect(uri, uri=True)) as db:
             db.row_factory = sqlite3.Row
-            rows = [
+            return [
                 dict(row)
                 for row in db.execute("SELECT * FROM photos ORDER BY filename")
             ]
+
+    try:
+        # 保留 SQLite 的 WAL 读取能力；immutable 会忽略正在使用的日志。
+        # Keep WAL reads enabled; immutable mode is not safe for a live database.
+        rows = _read_rows(f"{db_path.as_uri()}?mode=ro")
+    except sqlite3.OperationalError as exc:
+        # 只读卷/无权限创建 -shm 文件时，WAL 数据库以 mode=ro 打开会报错，回退到 immutable=1。
+        # On read-only volumes where SQLite cannot create -shm for WAL, fall back to immutable=1.
+        msg = str(exc).lower()
+        if "readonly" in msg or "unable to open" in msg or "attempt to write" in msg:
+            try:
+                rows = _read_rows(f"{db_path.as_uri()}?mode=ro&immutable=1")
+            except sqlite3.Error as fallback_exc:
+                raise ValueError(
+                    t("cli.export_db_unreadable", path=db_path, error=fallback_exc)
+                ) from fallback_exc
+        else:
+            raise ValueError(t("cli.export_db_unreadable", path=db_path, error=exc)) from exc
     except sqlite3.Error as exc:
         raise ValueError(t("cli.export_db_unreadable", path=db_path, error=exc)) from exc
     if not rows:
@@ -70,6 +88,27 @@ def _publish(output: Path, force: bool, write: Callable[[str], None]) -> None:
                 os.link(temporary, output)
         except FileExistsError as exc:
             raise ValueError(t("cli.export_exists", path=output)) from exc
+        except OSError as exc:
+            # ExFAT / FAT32 等文件系统不支持硬链接（ENOTSUP/EPERM/EXDEV/EOPNOTSUPP），
+            # 降级为存在检查 + os.replace。
+            # Filesystems without hardlink support (ExFAT/FAT32) raise ENOTSUP/EPERM/EXDEV;
+            # fall back to existence check + os.replace.
+            fallback_errnos = {
+                code
+                for code in (
+                    getattr(errno, "ENOTSUP", None),
+                    getattr(errno, "EOPNOTSUPP", None),
+                    getattr(errno, "EPERM", None),
+                    getattr(errno, "EXDEV", None),
+                )
+                if code is not None
+            }
+            if exc.errno in fallback_errnos:
+                if os.path.lexists(output):
+                    raise ValueError(t("cli.export_exists", path=output)) from exc
+                os.replace(temporary, output)
+            else:
+                raise
 
 
 def _report_paths(directory: Path, photos: list[dict]) -> None:

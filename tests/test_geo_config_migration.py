@@ -144,57 +144,5 @@ def _isolate_advanced_config(monkeypatch):
     return cfg
 
 
-def test_settings_center_shows_gps_scope_hint(monkeypatch):
-    """
-    识鸟页必须展示「手选地区仅无 GPS 时生效」的提示。
-
-    有 GPS 的照片按拍摄地自动判断省州/国家、手选不参与，这一点若不明说，用户会
-    以为选了没生效。
-    """
-    import os
-
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication, QLabel
-
-    app = QApplication.instance() or QApplication([])
-    from tools.i18n import get_i18n
-    from ui.settings_center import SettingsCenter
-
-    _isolate_advanced_config(monkeypatch)
-    i18n = get_i18n()
-    expected = i18n.t("settings.birdid_region_hint")
-    assert expected and not expected.startswith("settings."), "提示文案键缺失"
-
-    w = SettingsCenter(i18n)
-    w.show_page("birdid")
-    texts = [lbl.text() for lbl in w.findChildren(QLabel)]
-    assert expected in texts, f"识鸟页未展示 GPS 生效提示；现有标签: {texts[:12]}"
-    w.close()
 
 
-def test_about_page_shows_ebird_attribution(monkeypatch):
-    """
-    关于页展示 eBird 与 Natural Earth 署名，且带真实获取日期。
-
-    获取日期从 ebird_regions.db 的 meta 表动态读取，不能并入静态 about.content。
-    """
-    import os
-
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication, QLabel
-
-    app = QApplication.instance() or QApplication([])
-    from tools.i18n import get_i18n
-    from ui.settings_center import SettingsCenter
-
-    _isolate_advanced_config(monkeypatch)
-    w = SettingsCenter(get_i18n())
-    attr = w._geo_attribution_text()
-    assert attr, "署名文本为空（ebird_regions.db 应可用）"
-    assert "eBird" in attr and "Natural Earth" in attr, f"署名不完整: {attr}"
-    assert "GBIF" not in attr, f"地理数据已不来自 GBIF: {attr}"
-
-    w.show_page("about")
-    texts = [lbl.text() for lbl in w.findChildren(QLabel)]
-    assert attr in texts, "关于页未展示署名行"
-    w.close()

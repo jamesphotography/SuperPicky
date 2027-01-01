@@ -37,7 +37,7 @@ from __future__ import annotations
 import os
 import re
 from collections import deque
-from typing import Iterable, Iterator, List, NamedTuple, Optional
+from typing import Callable, Iterable, Iterator, List, NamedTuple, Optional, Tuple
 
 # 日志文件名（与 tools/utils.log_message 写入的名字一致）
 # Log file name (matches what tools/utils.log_message writes).
@@ -429,3 +429,61 @@ def parse_session_summary(path: str) -> Optional[dict]:
 
     stats["bird_species"] = species
     return stats
+
+
+# 回放标签 → 引擎日志事件的级别；其余一律 info，与选片时实时日志的着色一致
+# Replay tag -> log event level; anything else is info, matching the live log.
+_EVENT_LEVELS = {"success": "success", "warning": "warning", "error": "error"}
+
+
+def console_replay(directory: str, translate: Callable[..., str]) -> List[Tuple[str, str]]:
+    """
+    组装控制台要显示的历史日志：来源说明 + 首尾日志行（中间省略多少行会写明）+ 结束说明。
+
+    参数 / Parameters:
+        directory (str): 选过片的目录 / A culled folder.
+        translate (Callable[..., str]): 按界面语言取文案 / Localized text lookup.
+
+    返回 / Returns:
+        List[Tuple[str, str]]: ``(级别, 文字)``；没有日志或日志为空时为空列表 /
+            ``(level, text)`` pairs; empty when there is no log.
+
+    异常 / Raises:
+        OSError: 日志存在但读不了 / The log exists but cannot be read.
+
+    Build the previous log as console lines: source header, first and last lines (saying
+    how many were left out), the last completed run's summary when there is one, footer.
+    """
+    path = find_log_file(directory)
+    if not path:
+        return []
+    result = read_log_lines(path)
+    if result.total == 0:
+        return []
+
+    def row(line: LogLine) -> Tuple[str, str]:
+        text = f"{line.time_text} {line.message}" if line.time_text else line.message
+        return _EVENT_LEVELS.get(line.tag, "info"), text
+
+    rows = [("info", translate("logs.replay_header", file=path))]
+    rows.extend(row(line) for line in result.head)
+    if result.skipped:
+        rows.append(("info", translate("logs.replay_omitted", count=result.skipped, file=path)))
+    rows.extend(row(line) for line in result.tail)
+    # 4.x 写在日志里的英文汇总块不原样显示，换成一行当前语言的摘要；5.0 的日志没有这一块
+    # 4.x logs end in an English summary block; show one localized line instead.
+    stats = parse_session_summary(path)
+    if stats:
+        rows.append(("success", translate(
+            "logs.replay_summary",
+            total=stats.get("total", 0),
+            s3=stats.get("star_3", 0),
+            picked=stats.get("picked", 0),
+            s2=stats.get("star_2", 0),
+            s1=stats.get("star_1", 0),
+            s0=stats.get("star_0", 0),
+            no_bird=stats.get("no_bird", 0),
+            minutes=f"{stats.get('total_time', 0.0) / 60:.1f}",
+        )))
+    rows.append(("info", translate("logs.replay_footer", total=result.total)))
+    return rows

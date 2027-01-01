@@ -161,99 +161,79 @@ class DownloadSegment:
         """返回分段字节数 / Return the segment size in bytes."""
         return self.end - self.start + 1
 
+# SuperPicky 5 起五个模型全部走 ONNX Runtime，只下载 .onnx（由 scripts_dev/export_onnx.py 从原 torch
+# 权重导出，元数据带 CACHE_KEY）。注意：HuggingFace 仓库里若存有早期 ONNX 测试版的同名文件，
+# 内容与此不同，sha256 校验会拒收，不会静默用错模型。
+# Since SuperPicky 5 all five models run on ONNX Runtime, so only the .onnx files are fetched
+# (exported by scripts_dev/export_onnx.py from the original torch weights, CACHE_KEY in metadata).
+# Same-named files from the early ONNX test in the HF repo differ and are rejected by sha256.
+# 2026-12-17 起 BirdTrace、鸟眼、飞鸟、TOPIQ 改用权重 FP16 存储、FP32 计算的 `*_fp16w.onnx`（体积约减半，
+# 1000 张 NEF A/B 星级只有 2 张平手互换，见 scripts_dev/export_onnx.py 第 5 条）；YOLO 仍是 FP32。
+# HF 上旧的 FP32 同名文件保留不动：已发布版本（如 4.7.0-rc2）的 tag 重新打包还要用它们。
+# Since 2026-12-17 BirdTrace, keypoint, flight and TOPIQ ship as `*_fp16w.onnx` (FP16-stored weights,
+# FP32 compute, about half the size); YOLO stays FP32. The old FP32 files stay on HF for released tags.
 MODELS_TO_DOWNLOAD = [
     {
-        # BirdTrace FastViT-MA36（作者 Warden，CC BY-NC 4.0），镜像自
-        # https://huggingface.co/warden123/BirdTrace-FastViT-MA36-10K 的 model.safetensors（逐字节相同）。
-        # Mirror of BirdTrace's model.safetensors (by Warden, CC BY-NC 4.0), byte-identical.
+        # BirdTrace FastViT-MA36（作者 Warden，CC BY-NC 4.0）的 ONNX 导出；原权重来自
+        # https://huggingface.co/warden123/BirdTrace-FastViT-MA36-10K 的 model.safetensors。
+        # ONNX export of BirdTrace (by Warden, CC BY-NC 4.0) from its model.safetensors.
         "resource_id": "birdtrace_model",
         "category": "Classification",
         "repo_id": "jamesphotography/SuperPicky-models",
-        "filename": "birdtrace_fastvit_ma36_10k.safetensors",
+        "filename": "birdtrace_fastvit_ma36_10k_fp16w.onnx",
         "dest_dir": "models",
         "packaged_dest_dir": "models",
         "feature_tags": ["core_detection", "birdid"],
         "required": True,
-        "sha256": "81d698a8457a9c40d67e6d20d18ebe24f9d164b7083717b9f18a08a99f9f0ca6",
+        "sha256": "86ebdcefd7e831bcf9bda0687f1d976d17cfb8190acea248e931ebb23c00791f",
     },
     {
         "resource_id": "flight_model",
         "category": "Flight Detection",
         "repo_id": "jamesphotography/SuperPicky-models",
-        "filename": "superFlier_efficientnet.pth",
+        "filename": "superFlier_efficientnet_fp16w.onnx",
         "dest_dir": "models",
         "packaged_dest_dir": "models",
         "feature_tags": ["flight"],
         "required": False,
-        "sha256": "cf2d5bd10fff0af83fbf57fe365221339152aedd712c4bbbb5b757f2838451a7",
+        "sha256": "b000de6f17bf832cea3ecfd5b5d287b3dafd07cedf628e0f281a51554be5f786",
     },
     {
         "resource_id": "keypoint_model",
         "category": "Keypoint Detection",
         "repo_id": "jamesphotography/SuperPicky-models",
-        "filename": "cub200_keypoint_resnet50_slim.pth",
+        "filename": "cub200_keypoint_resnet50_slim_fp16w.onnx",
         "dest_dir": "models",
         "packaged_dest_dir": "models",
         "feature_tags": ["keypoint"],
         "required": False,
-        "sha256": "25bee11a4846e9065185bf22512e0ce4f81a62da79aece8f1683209f375904a6",
+        "sha256": "712c06457c35d88fc8d22e2a80a71460cdfdf8a657a4ec51c808b6e155c7b5e9",
     },
     {
-        # TOPIQ 美学权重的半精度存储版（体积减半，为 Windows CUDA 包腾出 2 GiB 上限内的空间）。
-        # 由 chaofengc/IQA-PyTorch-Weights 的 cfanet_iaa_ava_res50-3cd62bb3.pth 经
-        # scripts_dev/convert_weights_fp16.py 转换；GPU 上推理本来就是 .half()，分数逐位一致。
-        # fp16-stored TOPIQ aesthetic weights (half the size, keeps the Windows CUDA installer
-        # under GitHub's 2 GiB limit), converted from chaofengc/IQA-PyTorch-Weights'
-        # cfanet_iaa_ava_res50-3cd62bb3.pth via scripts_dev/convert_weights_fp16.py.
+        # TOPIQ 美学（chaofengc/IQA-PyTorch-Weights 的 cfanet_iaa_ava_res50）的 ONNX 导出，权重 FP16 存储、FP32 计算。
+        # TOPIQ aesthetic (cfanet_iaa_ava_res50 from chaofengc/IQA-PyTorch-Weights), FP16-stored weights, FP32 compute.
         "resource_id": "quality_model",
         "category": "Quality Assessment",
         "repo_id": "jamesphotography/SuperPicky-models",
-        "filename": "cfanet_iaa_ava_res50_fp16.pth",
+        "filename": "cfanet_iaa_ava_res50_fp16w.onnx",
         "dest_dir": "models",
         "packaged_dest_dir": "models",
         "feature_tags": ["quality"],
         "required": False,
-        "sha256": "db9a31eae686b3cd82200d5e2e2b040252c102c225bf18ff22c83f00cfe9b885",
+        "sha256": "04192ff03c48eb58fb5ef79475d3c35cdf79378ac093df6304103879600267cb",
     },
     {
-        # yolo11l-seg.pt 不在 jamesphotography/SuperPicky-models 中（该 repo 只放 .onnx 权重），
-        # 改用 Ultralytics 官方公开仓库 Ultralytics/YOLO11，其中含完整 .pt 文件。
-        # yolo11l-seg.pt is not hosted in jamesphotography/SuperPicky-models (that repo
-        # only ships .onnx weights), so we point at Ultralytics' official public HF repo
-        # Ultralytics/YOLO11 which provides the .pt file.
+        # Ultralytics YOLO11l-seg 的 ONNX 导出（动态输入尺寸，运行时按尺寸固化）。
+        # ONNX export of Ultralytics YOLO11l-seg (dynamic input size, fixed per size at runtime).
         "resource_id": "yolo_segmentation",
         "category": "Segmentation",
-        "repo_id": "Ultralytics/YOLO11",
-        "filename": "yolo11l-seg.pt",
+        "repo_id": "jamesphotography/SuperPicky-models",
+        "filename": "yolo11l-seg.onnx",
         "dest_dir": "models",
         "packaged_dest_dir": "models",
         "feature_tags": ["core_detection"],
         "required": True,
-        "sha256": "cabe90049795dfc9a370b7934d6dec7f6b9e44a20e573b0ff81b7e205512c872",
-    },
-    {
-        # SVDLUT 空间感知调色权重(自动修图) / SVDLUT color weight (auto-enhance)。
-        "resource_id": "color_model",
-        "category": "Enhance",
-        "repo_id": "jamesphotography/SuperPicky-models",
-        "filename": "svdlut.pth",
-        "dest_dir": "models",
-        "packaged_dest_dir": "models",
-        "feature_tags": ["enhance"],
-        "required": False,
-        "sha256": "d4db6c5db125c271c71592c629375da92e4d6c975dbc5b8d637a3c66091bb6b1",
-    },
-    {
-        # SCUNet 盲降噪权重(自动修图) / SCUNet denoise weight (auto-enhance)。
-        "resource_id": "denoise_model",
-        "category": "Enhance",
-        "repo_id": "jamesphotography/SuperPicky-models",
-        "filename": "scunet_color_real.pth",
-        "dest_dir": "models",
-        "packaged_dest_dir": "models",
-        "feature_tags": ["enhance"],
-        "required": False,
-        "sha256": "fa78899ba2caec9d235a900e91d96c689da71c42029230c2028b00f09f809c2e",
+        "sha256": "c6b7b0a786de614bcfa2231f848369a03ef0ddaa9b416074fc9df8f82dfa0632",
     },
 ]
 
@@ -2164,22 +2144,15 @@ def main():
     os.chdir(project_root)
     logging.info("Working directory set to: %s", project_root)
 
-    # ExtremeSimple: 「enhance」(SVDLUT 调色 + SCUNet 降噪) 已从此打包下载集合剥离。
-    # FULL_FEATURE_SET(core/initialization_manager.py、welcome_onboarding_dialog.py)
-    # 本就不含 "enhance"，运行时从不需要这两个权重；但打包时 build_release_*.py
-    # 会先调这个 main() 把模型下载到本地 models/，再被 .spec 的整目录打包规则
-    # (os.path.join(base_path, 'models'), 'models') 原样带进 Mac/Windows Full 安装包。
-    # 去掉 "enhance" 后打包机器不会再下载 svdlut.pth/scunet_color_real.pth，
-    # 安装包也就不会再带上这约 73MB 的死重。未来要恢复 Enhance 功能时把
-    # "enhance" 加回这个集合即可。
-    # ExtremeSimple: "enhance" (SVDLUT color + SCUNet denoise) is stripped from
-    # this packaging download set. FULL_FEATURE_SET already excludes "enhance",
-    # so runtime never needs these weights; but build_release_*.py calls this
-    # main() to populate the local models/ dir before PyInstaller runs, and the
-    # .spec files' whole-directory bundling rule sweeps whatever is there into
-    # the Mac/Windows Full installers. Dropping "enhance" here stops the build
-    # machine from fetching svdlut.pth/scunet_color_real.pth, so the ~73MB of
-    # dead weight no longer ships. Re-add "enhance" to restore it.
+    # 打包下载集合 / Packaging download set.
+    # build_release_*.py 先调这个 main() 把模型下到本地 models/；Mac 的 SuperPicky.spec
+    # 只按 MODELS_TO_DOWNLOAD 清单逐个打包这些文件（models/ 里其余开发用权重不进包）。
+    # 智能修图（SVDLUT 调色 + SCUNet 降噪）2026-12-16 已彻底放弃，代码与两条下载条目
+    # 都已删除，本集合不再有 "enhance"。
+    # build_release_*.py calls this main() to fill the local models/ dir; the Mac
+    # SuperPicky.spec bundles only the files listed in MODELS_TO_DOWNLOAD (other dev-only
+    # weights in models/ stay out). Smart enhance (SVDLUT color + SCUNet denoise) was
+    # dropped on 2026-12-16: its code and both download entries are gone.
     plan = resolve_download_plan(
         {"core_detection", "quality", "keypoint", "flight", "birdid"},
         include_optional_local=False,

@@ -106,30 +106,3 @@ def test_reopening_a_database_repairs_cache_current_paths(tmp_path):
 
 # ── 3. 浏览器端到端 / Browser end to end ────────────────────────────────────
 
-def test_browser_actions_target_the_raw_for_an_old_flat_batch(tmp_path):
-    """
-    旧平铺批次（库里 current_path 是预览图）用浏览器打开后，改星级写入、删除、
-    复制路径用的都是 CR3 / Rating writes and deletes hit the CR3, not the preview.
-    """
-    from test_species_change_regression import _make_jpeg, _settle_grid, _pin_chinese_locale  # noqa: F401
-    import ui.results_browser_window as rbw
-
-    root = str(tmp_path)
-    (tmp_path / "_T3A8951.CR3").write_bytes(b"raw")
-    preview = os.path.join(".superpicky", "cache", "temp_preview", "_T3A8951.jpg")
-    _make_jpeg(os.path.join(root, preview))
-    db = ReportDB(root)
-    db.insert_photo({"filename": "_T3A8951", "current_path": preview,
-                     "original_path": "_T3A8951.CR3", "temp_jpeg_path": preview,
-                     "rating": 3, "has_bird": 1})
-    db.close()
-
-    win = rbw.ResultsBrowserWindow()
-    try:
-        win.open_directory(root)
-        _settle_grid(win)
-        photo = next(p for p in win._filtered_photos if p["filename"] == "_T3A8951")
-        assert photo["current_path"] == os.path.join(root, "_T3A8951.CR3")
-        assert win._get_photo_file_path(photo) == os.path.join(root, "_T3A8951.CR3")
-    finally:
-        win.close()

@@ -5,12 +5,14 @@ ExifTool管理器
 用于设置照片评分和锐度值到EXIF/IPTC元数据
 """
 
+import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import shutil
-from typing import Any, Callable, Optional, List, Dict, Tuple
+from typing import Any, Callable, Iterable, Optional, List, Dict, Set, Tuple
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from constants import ALL_RATING_FOLDER_NAMES, SIDECAR_RAW_EXTENSIONS
@@ -51,6 +53,57 @@ def merge_keyword_lists(existing: List[str], additions: List[str]) -> Optional[L
             merged.append(kw)
             seen.add(kw)
     return merged if len(merged) != len(existing) else None
+
+
+#: exiftool 处理多个文件后的统计行，如「    3 image files read」。它走 stderr，结果超过约 8 KB 时
+#: 会插到 JSON 中间。JSON 字符串里不会有裸换行，去掉它不会误伤内容。
+#: exiftool's summary lines ("    3 image files read") go to stderr and land inside the JSON
+#: once the output passes about 8 KB. A JSON string never holds a bare newline, so removing
+#: them cannot touch the content.
+_SUMMARY_LINE = re.compile(rb' {2,}\d+ (?:image |output )?(?:files|directories) [a-z ()]+\r?\n')
+
+
+def parse_exiftool_json(output: bytes) -> Optional[List[Dict[str, Any]]]:
+    """
+    从常驻进程的输出里取出 ``-json`` 结果；前后的警告行和 {ready} 忽略。
+
+    stderr 并进了 stdout，警告里常有方括号（``Warning: [minor] …``），所以不能取
+    「第一个 [ 到最后一个 ]」，要从 ``[{`` 处按 JSON 语法解析出完整的一段。
+
+    参数:
+    output (bytes): exiftool 输出
+
+    返回:
+    Optional[List[Dict[str, Any]]]: 每个文件一个字典；没有 JSON 时为 None
+
+    Extract the ``-json`` result from resident-process output, ignoring warning
+    lines and {ready}. stderr is merged into stdout and warnings carry brackets
+    ("[minor]"), so parse a real JSON array starting at "[{" instead of slicing
+    from the first "[" to the last "]". Returns None when there is no JSON.
+    """
+    output = _SUMMARY_LINE.sub(b'', output)
+    decoder = json.JSONDecoder()
+    for encoding in ('utf-8', 'gbk', 'gb2312', 'latin-1'):
+        try:
+            text = output.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+        for match in re.finditer(r'\[\s*\{', text):
+            try:
+                return decoder.raw_decode(text, match.start())[0]
+            except ValueError:
+                continue
+    return None
+
+
+def has_line_break(text: str) -> bool:
+    """
+    文本里是否有换行。常驻进程按行读参数，带换行的文件名会被拆成额外的参数。
+
+    Whether the text holds a line break. The resident process reads one argument
+    per line, so such a file name would be split into extra arguments.
+    """
+    return '\n' in text or '\r' in text
 
 
 def replace_keyword_in_list(
@@ -573,6 +626,8 @@ class _ExifToolProcess:
         its output. On failure: log, stop the process (auto-restart on next
         call), and re-raise.
         """
+        if any(has_line_break(arg) for arg in args):
+            raise ValueError(f"ExifTool argument contains a line break ({self.role})")
         with self.lock:
             self.start()
             if not self.process:
@@ -686,11 +741,53 @@ RESET_ARG_FIELDS = {
     '-IPTC:Country-PrimaryLocationName=': 'focus',
     '-XMP-iptcCore:IntellectualGenre=': 'iucn',
     '-XMP-iptcExt:Event=': 'rarity',
+    '-XMP-iptcExt:AdditionalModelInformation=': 'beauty',
 }
+
+# 只由 SuperPicky 写的边车里会有的字段（exiftool -G1 的名字）。出现别的字段，就说明里面有
+# Lightroom 的修图参数、用户转过的方向等，重置时不能整个删掉。
+# The only fields in a sidecar SuperPicky alone wrote (names as in exiftool -G1). Anything
+# else means develop settings, a rotation and so on, so a reset must not delete the file.
+OWN_SIDECAR_TAGS = frozenset({
+    'SourceFile', 'XMP-x:XMPToolkit', 'XMP-rdf:About',
+    'XMP-xmp:Rating', 'XMP-xmp:Label', 'XMP-xmpDM:Pick', 'XMP-xmpDM:Good',
+    'XMP-photoshop:City', 'XMP-photoshop:State', 'XMP-photoshop:Country',
+    'XMP-dc:Title', 'XMP-dc:Description', 'XMP-dc:Subject',
+    'XMP-iptcCore:IntellectualGenre', 'XMP-iptcExt:Event', 'XMP-iptcExt:AdditionalModelInformation',
+})
+
+
+def is_own_sidecar(tags: Dict[str, Any]) -> bool:
+    """
+    边车里是不是只有 SuperPicky 写的内容。
+
+    真实地名、鸟种名以外的关键字算用户的内容。
+
+    参数:
+    tags (Dict[str, Any]): ``-G1 -XMP:all -json`` 读出的一条记录
+
+    返回:
+    bool: 只有 SuperPicky 的内容为 True
+
+    Whether a sidecar holds nothing but what SuperPicky writes. A real place name and
+    keywords other than the species name count as the user's.
+    """
+    if any(k not in OWN_SIDECAR_TAGS for k in tags):
+        return False
+    if group_is_real(groups_from_exiftool_json(tags)[0]):
+        return False
+    subject = tags.get('XMP-dc:Subject') or []
+    keywords = subject if isinstance(subject, list) else [subject]
+    title = str(tags.get('XMP-dc:Title') or '')
+    return all(str(k) == title for k in keywords)
 
 # 批量写入的空闲超时：两个文件结果之间最多等多少秒（慢不算卡，真卡才放弃）
 # Batch-write idle timeout: max seconds between two file results
 BATCH_IDLE_TIMEOUT = 60.0
+
+# 写入前预读缓存的条数上限（照片 + 边车）；要装得下一次选片的全部照片，否则预读白做
+# Cap on the pre-write read cache (photos + sidecars); must hold a whole run
+WRITE_READ_CACHE_MAX = 100_000
 
 
 class ExifToolManager:
@@ -818,91 +915,10 @@ class ExifToolManager:
             pass
 
     def _get_exiftool_path(self) -> str:
-        """获取exiftool可执行文件路径"""
-        # V3.9.4: 处理 Windows 平台的可执行文件后缀
-        is_windows = sys.platform.startswith('win')
-        exe_name = 'exiftool.exe' if is_windows else 'exiftool'
+        """ExifTool 路径，见 core.exiftool_locator / ExifTool path, see core.exiftool_locator."""
+        from core.exiftool_locator import find_exiftool
 
-        if hasattr(sys, '_MEIPASS'):
-            # PyInstaller打包后的路径
-            base_path = sys._MEIPASS
-            print(f"🔍 PyInstaller environment detected")
-            print(f"   base_path (sys._MEIPASS): {base_path}")
-
-            # 使用新的目录结构：exiftools_mac 或 exiftools_win
-            if is_windows:
-                exiftool_dir = 'exiftools_win'
-            else:
-                exiftool_dir = 'exiftools_mac'
-            
-            exiftool_path = os.path.join(base_path, exiftool_dir, exe_name)
-            abs_path = os.path.abspath(exiftool_path)
-
-            print(f"   Checking {exe_name}...")
-            print(f"   Path: {abs_path}")
-            print(f"   Exists: {os.path.exists(abs_path)}")
-            
-            if os.path.exists(abs_path):
-                print(f"   ✅ Found {exe_name}")
-                return abs_path
-            else:
-                # Try path without extension (fallback)
-                fallback_path = os.path.join(base_path, exiftool_dir, 'exiftool')
-                if os.path.exists(fallback_path):
-                    print(f"   ✅ Found exiftool (fallback)")
-                    return fallback_path
-                
-                print(f"   ⚠️  {exe_name} not found")
-                return abs_path
-        else:
-            # 开发环境路径
-            # V3.9.3: 优先使用系统 exiftool（解决 ARM64/Intel 不兼容问题）
-            import shutil
-            system_exiftool = shutil.which('exiftool')
-            if system_exiftool:
-                print(f"🔍 Using system ExifTool: {system_exiftool}")
-                return system_exiftool
-            
-            # 回退到项目目录下的 exiftool
-            # 优先使用 main.py 注入的真实 app 根目录（补丁覆盖层兼容）
-            project_parent = getattr(sys, '_SUPERPICKY_APP_ROOT',
-                                     os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            project_root = os.path.join(project_parent, 'tools')
-            print(f"🔍 Development environment detected")
-            print(f"   project_root: {project_root}")
-            print(f"   project_parent: {project_parent}")
-            print(f"   is_windows: {is_windows}")
-            print(f"   exe_name: {exe_name}")
-            
-            # 使用新的目录结构
-            if is_windows:
-                exiftool_dir = 'exiftools_win'
-                # 尝试在项目根目录（父目录）中查找
-                exiftool_path = os.path.join(project_parent, exiftool_dir, exe_name)
-                print(f"   Windows path: {exiftool_path}")
-                print(f"   Exists: {os.path.exists(exiftool_path)}")
-            else:
-                exiftool_dir = 'exiftools_mac'
-                exiftool_path = os.path.join(project_parent, exiftool_dir, exe_name)
-                print(f"   macOS path: {exiftool_path}")
-                print(f"   Exists: {os.path.exists(exiftool_path)}")
-            
-            if os.path.exists(exiftool_path):
-                print(f"   ✅ Found {exe_name} at {exiftool_path}")
-                return exiftool_path
-            
-            # 如果新路径不存在，尝试旧路径（兼容性）
-            if is_windows:
-                win_path = os.path.join(project_parent, 'exiftool.exe')
-                print(f"   Trying old Windows path: {win_path}")
-                print(f"   Exists: {os.path.exists(win_path)}")
-                if os.path.exists(win_path):
-                    return win_path
-            
-            fallback_path = os.path.join(project_parent, 'exiftool')
-            print(f"   Final fallback path: {fallback_path}")
-            print(f"   Exists: {os.path.exists(fallback_path)}")
-            return fallback_path
+        return find_exiftool()
 
 
     def _verify_exiftool(self) -> bool:
@@ -1046,6 +1062,10 @@ class ExifToolManager:
             # 通过 exiftool 的实际更新计数判断成功，避免路径名含"Error"或
             # 同时出现 Warning+Error 时的误判
             if '1 image files updated' in decoded or '1 image files created' in decoded:
+                return True
+            # 要写的值与现有的一样（或要删的标签本来就没有）：没有错误，算成功
+            # Nothing to change (same value, or the tag to delete is absent): not an error
+            if '1 image files unchanged' in decoded and "weren't updated due to errors" not in decoded:
                 return True
             if '0 image files updated' in decoded or '0 image files created' in decoded:
                 return False
@@ -1230,6 +1250,7 @@ class ExifToolManager:
             state['_location_protected_lock'] = threading.Lock()
             state.setdefault('_location_protected_paths', [])
             state.setdefault('_location_cache', {})
+            state.setdefault('_subject_cache', {})
         return state['_location_protected_lock'], state['_location_cache'], state['_location_protected_paths']
 
     def _read_location_groups(self, path: str) -> Optional[List[Tuple[str, str, str]]]:
@@ -1251,10 +1272,8 @@ class ExifToolManager:
         """
         if not path or not os.path.exists(path):
             return []
-        try:
-            st = os.stat(path)
-            key = (os.path.abspath(path), st.st_mtime_ns, st.st_size)
-        except OSError:
+        key = self._file_version_key(path)
+        if key is None:
             return None
         lock, cache, _ = self._location_state()
         with lock:
@@ -1266,10 +1285,82 @@ class ExifToolManager:
             return None
         groups = groups_from_exiftool_json(data)
         with lock:
-            if len(cache) > 4096:
+            if len(cache) > WRITE_READ_CACHE_MAX:
                 cache.clear()
             cache[key] = groups
         return groups
+
+    @staticmethod
+    def _file_version_key(path: str) -> Optional[Tuple[str, int, int]]:
+        """
+        文件当前版本的缓存键（绝对路径, 修改时间, 大小）；文件一改键就变。取不到为 None。
+
+        Cache key for the file's current version (absolute path, mtime, size);
+        None when the file cannot be stat'ed.
+        """
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        return os.path.abspath(path), st.st_mtime_ns, st.st_size
+
+    def prefetch_write_reads(self, photo_paths: Iterable[str]) -> bool:
+        """
+        用一条命令读好这些照片写入前要看的内容（现有地点与关键字），放进缓存。
+
+        写入前逐张读两次曾占收尾写入的八成以上时间。这里整批一次读完，并用 -fast2 跳过
+        厂商私有数据（地点、关键字不在里面）。走 write 进程：评分时它闲着，不挡对焦点读取。
+        缓存按文件版本记，之后文件被改过会自动重读；这里没读到的文件，写入时照旧单独读。
+
+        参数:
+        photo_paths (Iterable[str]): 照片路径；旁边的 .xmp 边车会一起读
+
+        返回:
+        bool: 读取成功（或本来就都读过）为 True；ExifTool 出错或超时为 False
+
+        Read what a write needs to know first (existing place and keywords) for
+        many photos with one command, into the caches. Two reads per photo used
+        to take over 80% of the final write pass. -fast2 skips maker notes, which
+        hold neither. Runs on the write process, idle while photos are scored.
+        Entries are keyed by file version; anything missed is read singly later.
+        Returns False when ExifTool failed or timed out.
+        """
+        lock, cache, _ = self._location_state()
+        subjects = self.__dict__.setdefault('_subject_cache', {})
+        wanted: Dict[str, Tuple[str, int, int]] = {}
+        for photo in dict.fromkeys(photo_paths):
+            for source in self._photo_location_sources(photo):
+                key = self._file_version_key(source)
+                # 带换行的文件名跳过，别让它拖累整批 / skip, so it cannot fail the batch
+                if key is None or has_line_break(key[0]):
+                    continue
+                with lock:
+                    known = key in cache and key in subjects
+                if not known:
+                    wanted[os.path.normcase(key[0])] = key
+        if not wanted:
+            return True
+        args = ['-json', '-fast2', *LOCATION_READ_ARGS, '-XMP-dc:Subject',
+                *(key[0] for key in wanted.values())]
+        try:
+            rows = parse_exiftool_json(
+                self._write_proc.send_command(args, timeout=BATCH_IDLE_TIMEOUT))
+        except Exception as e:
+            print(f"⚠️ [ExifTool] batch read before writing failed, reading one by one: {e}")
+            return False
+        for row in rows or []:
+            key = wanted.get(os.path.normcase(os.path.abspath(str(row.get('SourceFile', '')))))
+            if key is None:
+                continue
+            subject = row.get('XMP-dc:Subject')
+            values = [] if subject is None else subject if isinstance(subject, list) else [subject]
+            with lock:
+                if len(cache) > WRITE_READ_CACHE_MAX:
+                    cache.clear()
+                    subjects.clear()
+                cache[key] = groups_from_exiftool_json(row)
+                subjects[key] = [str(v) for v in values]
+        return True
 
     def _photo_location_sources(self, photo_path: str) -> List[str]:
         """
@@ -1489,25 +1580,7 @@ class ExifToolManager:
         the first file's dict; None when there is no output or no JSON. Raises
         on process or JSON errors so the caller can log its own component name.
         """
-        import json
-        import re
-        output_bytes = self._send_command(args, timeout=10)
-        if not output_bytes.strip():
-            return None
-        # 解码并提取 JSON 数组部分 [...]（去掉 {ready}）
-        # Decode and keep only the JSON array (drop the {ready} marker)
-        decoded = None
-        for encoding in ['utf-8', 'gbk', 'gb2312', 'latin-1']:
-            try:
-                match = re.search(r'\[.*\]', output_bytes.decode(encoding), re.DOTALL)
-            except UnicodeDecodeError:
-                continue
-            if match:
-                decoded = match.group(0)
-                break
-        if decoded is None:
-            return None
-        data = json.loads(decoded)
+        data = parse_exiftool_json(self._send_command(args, timeout=10))
         return data[0] if data else None
 
     @staticmethod
@@ -1608,7 +1681,7 @@ class ExifToolManager:
         if title is not None:
             try:
                 fd, title_tmp_path = tempfile.mkstemp(suffix='.txt', prefix='sp_title_')
-                with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                     f.write(str(title))
                 temp_files.append(title_tmp_path)
                 args.append(f'-XMP:Title<={title_tmp_path}')
@@ -1619,7 +1692,7 @@ class ExifToolManager:
         if caption is not None:
             try:
                 fd, caption_tmp_path = tempfile.mkstemp(suffix='.txt', prefix='sp_caption_')
-                with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                     f.write(caption)
                 temp_files.append(caption_tmp_path)
                 args.append(f'-XMP:Description<={caption_tmp_path}')
@@ -1662,6 +1735,9 @@ class ExifToolManager:
         """
         if not file_path or not os.path.exists(file_path):
             return []
+        cached = self.__dict__.get('_subject_cache', {}).get(self._file_version_key(file_path))
+        if cached is not None:
+            return list(cached)
         try:
             data = self.read_metadata(file_path, extra_args=['-XMP-dc:Subject']) or {}
         except Exception:
@@ -1697,7 +1773,7 @@ class ExifToolManager:
             return []
         try:
             fd, tmp_path = tempfile.mkstemp(suffix='.txt', prefix='sp_keywords_')
-            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                 f.write(';;'.join(merged))
             temp_files.append(tmp_path)
             return ['-sep', ';;', f'-XMP-dc:Subject<={tmp_path}']
@@ -1762,7 +1838,7 @@ class ExifToolManager:
         if title is not None:
             try:
                 fd, title_tmp_path = tempfile.mkstemp(suffix='.txt', prefix='sp_title_')
-                with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                     f.write(str(title))
                 temp_files.append(title_tmp_path)
                 args.append(f'-XMP:Title<={title_tmp_path}')
@@ -1773,7 +1849,7 @@ class ExifToolManager:
         if caption is not None:
             try:
                 fd, caption_tmp_path = tempfile.mkstemp(suffix='.txt', prefix='sp_caption_')
-                with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                     f.write(caption)
                 temp_files.append(caption_tmp_path)
                 args.append(f'-XMP:Description<={caption_tmp_path}')
@@ -1846,7 +1922,7 @@ class ExifToolManager:
         '-IPTC:City', '-IPTC:Province-State', '-IPTC:Country-PrimaryLocationName',
     )
 
-    def _reset_raw_body(self, file_path: str) -> bool:
+    def _reset_raw_body(self, file_path: str, preserve_species: bool = False) -> bool:
         """
         清除专有 RAW 本体里的评分相关字段（仅「同时写入专有 RAW 本体」打开时调用）。
 
@@ -1868,8 +1944,12 @@ class ExifToolManager:
         Goes through _verified_raw_inplace; skips files that carry none of
         these fields so untouched RAWs are not copied for nothing.
         """
+        base_args = [
+            a for a in self._BODY_RESET_ARGS
+            if not (preserve_species and a == '-XMP:Title=')
+        ]
         clear_args = self._drop_location_reset_args(
-            self._filter_reset_args(list(self._BODY_RESET_ARGS)), file_path)
+            self._filter_reset_args(base_args), file_path)
         if not clear_args:
             return True
         try:
@@ -1906,15 +1986,34 @@ class ExifToolManager:
         self._notify_metadata_cache_invalidator([file_path])
         return True
 
-    def _reset_xmp_sidecar(self, file_path: str) -> bool:
+    def _reset_xmp_sidecar(self, file_path: str, preserve_species: bool = False) -> bool:
         """清理 XMP 侧车中的评分相关字段 (V4.0.6: 使用常驻进程)"""
         xmp_path = os.path.splitext(file_path)[0] + '.xmp'
         self._cleanup_sidecar_tmp(xmp_path)
         if not os.path.exists(xmp_path):
             return True
 
-        # #153 只清开着的字段 / clear enabled fields only
-        clear_args = self._filter_reset_args([
+        ok = self._clear_sidecar(xmp_path, preserve_species)
+        if ok:
+            self._notify_metadata_cache_invalidator([file_path])
+        return ok
+
+    def _clear_sidecar(self, xmp_path: str, preserve_species: bool = False) -> bool:
+        """
+        清掉一个边车里 SuperPicky 写的字段，别的内容不动。
+
+        参数:
+        xmp_path (str): 边车路径
+        preserve_species (bool): 保留用户确认过的鸟种标题
+
+        返回:
+        bool: 已清除或本来就没有为 True
+
+        Clear what SuperPicky wrote in one sidecar and leave the rest alone.
+        """
+        # #153 只清开着的字段；preserve_species=True 时保留用户确认锁定的鸟种标题
+        # #153 clear enabled fields only; keep XMP:Title when preserve_species=True
+        raw_clear_args = [
             '-XMP:Rating=',
             *PICK_FLAG_CLEAR_ARGS,
             '-XMP:Label=',
@@ -1922,10 +2021,13 @@ class ExifToolManager:
             '-XMP:State=',
             '-XMP:Country=',
             '-XMP:Description=',
-            '-XMP:Title=',
             '-XMP-iptcCore:IntellectualGenre=',
             '-XMP-iptcExt:Event=',
-        ])
+            '-XMP-iptcExt:AdditionalModelInformation=',
+        ]
+        if not preserve_species:
+            raw_clear_args.append('-XMP:Title=')
+        clear_args = self._filter_reset_args(raw_clear_args)
         # 清的是边车：按边车自己的地点组判断（终审 I1）/ the sidecar is the target
         clear_args = self._drop_location_reset_args(clear_args, xmp_path)
         if not clear_args:
@@ -1936,13 +2038,89 @@ class ExifToolManager:
             xmp_path
         ]
         try:
-            ok = self._send_to_process(args, timeout=30)
-            if ok:
-                self._notify_metadata_cache_invalidator([file_path])
-            return ok
+            return self._send_to_process(args, timeout=30)
         except Exception as e:
             print(f"❌ XMP sidecar reset error: {e}")
             return False
+
+    def _read_sidecars(self, xmp_paths: List[str], batch_size: int = 100) -> Dict[str, Dict[str, Any]]:
+        """
+        成批读取边车的全部 XMP 字段。读不了的（损坏、空文件）不在结果里。
+
+        参数:
+        xmp_paths (List[str]): 边车绝对路径
+        batch_size (int): 每次交给 exiftool 的文件数
+
+        返回:
+        Dict[str, Dict[str, Any]]: 路径 → 字段
+
+        Read every XMP field of the sidecars in batches; unreadable files are left out.
+        """
+        wanted = {os.path.normcase(os.path.normpath(p)): p for p in xmp_paths}
+        found: Dict[str, Dict[str, Any]] = {}
+
+        def read(paths: List[str]) -> List[Dict[str, Any]]:
+            args = ['-json', '-G1', '-XMP:all', '-Error', '-Warning', *paths]
+            try:
+                records = parse_exiftool_json(self._send_command(args, timeout=60))
+            except Exception as e:
+                print(f"⚠️ [ExifTool] sidecar read failed: {e}")
+                return []
+            if records is None and len(paths) > 1:
+                # 警告行也可能插进结果里：逐个再读，不让一个坏文件连累整批
+                # A warning line can land inside too: read one by one, so one bad file
+                # does not cost the whole batch
+                return [tags for path in paths for tags in read([path])]
+            return records or []
+
+        for start in range(0, len(xmp_paths), batch_size):
+            records = read(xmp_paths[start:start + batch_size])
+            for tags in records:
+                path = wanted.get(os.path.normcase(os.path.normpath(str(tags.get('SourceFile', '')))))
+                if path and len(tags) > 1 and not any(k.endswith((':Error', ':Warning')) for k in tags):
+                    found[path] = tags
+        return found
+
+    def reset_sidecars(self, xmp_paths: List[str], locked: Iterable[str] = ()) -> Dict[str, int]:
+        """
+        重置边车：只有 SuperPicky 内容的删掉；还有别的内容的（Lightroom 修图参数、用户填的
+        地点等）保留文件，只清 SuperPicky 写的字段。读不了的不动。
+
+        参数:
+        xmp_paths (List[str]): 边车路径
+        locked (Iterable[str]): 其中鸟种由用户确认过的，保留文件和鸟种标题
+
+        返回:
+        Dict[str, int]: deleted 删除数、kept 保留数、failed 失败数
+
+        Reset sidecars: delete the ones holding only SuperPicky's fields; keep files with
+        anything else (develop settings, a place the user typed in) and clear only our
+        fields there. Unreadable files are left alone. Locked ones keep the file and title.
+        """
+        stats = {'deleted': 0, 'kept': 0, 'failed': 0}
+        # 文件名带换行的不能交给常驻进程 / names with line breaks are unsafe for the resident process
+        paths = [os.path.abspath(p) for p in xmp_paths if not has_line_break(p)]
+        stats['failed'] = len(xmp_paths) - len(paths)
+        locked_paths = {os.path.abspath(p) for p in locked}
+        tags = self._read_sidecars(paths)
+        for path in paths:
+            if path not in tags:
+                print(f"⚠️ [ExifTool] unreadable sidecar left alone: {os.path.basename(path)}")
+                stats['failed'] += 1
+                continue
+            self._cleanup_sidecar_tmp(path)
+            if path not in locked_paths and is_own_sidecar(tags[path]):
+                try:
+                    os.remove(path)
+                    stats['deleted'] += 1
+                except OSError as e:
+                    print(f"❌ [ExifTool] sidecar delete failed: {os.path.basename(path)} - {e}")
+                    stats['failed'] += 1
+            elif self._clear_sidecar(path, preserve_species=path in locked_paths):
+                stats['kept'] += 1
+            else:
+                stats['failed'] += 1
+        return stats
 
     def _write_metadata_arw(self, item: Dict[str, Any]) -> bool:
         """ARW 写入策略（embedded / inplace / sidecar / auto）；ARW 格式强制走 sidecar（XMP）"""
@@ -2380,8 +2558,15 @@ class ExifToolManager:
                     text = ';;'.join(str(v) for v in value)
                 else:
                     text = str(value)
+                if not text:
+                    # 空值 = 删除标签。经临时文件写空内容会在边车里留下空标签
+                    # （Lightroom 里多一个空白关键字），必须用 -TAG=
+                    # Empty = delete the tag; redirecting an empty file would leave an
+                    # empty tag in a sidecar (a blank keyword in Lightroom)
+                    args.append(f'-{tag_name}=')
+                    continue
                 fd, tmp_path = tempfile.mkstemp(suffix='.txt', prefix='sp_tag_')
-                with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                     f.write(text)
                 temp_files.append(tmp_path)
                 args.append(f'-{tag_name}<={tmp_path}')
@@ -2409,6 +2594,8 @@ class ExifToolManager:
             sidecar_args = build_args(True)
             if not sidecar_args:
                 return False
+            if not temp_files and not os.path.exists(sidecar_path):
+                return True  # 只删标签而边车还没有 / only deletions, and no sidecar yet
             ok = self._send_to_process(
                 sidecar_args + ['-overwrite_original_in_place', sidecar_path], timeout=30)
             if ok:
@@ -2538,6 +2725,12 @@ class ExifToolManager:
         if not files_metadata:
             return stats
 
+        # 写入前要看的内容整批读一次；读不成就由下面逐张读，结果一样只是慢
+        # Read what the writes need in one go; on failure each write reads its own
+        self.prefetch_write_reads(
+            it['file'] for it in files_metadata
+            if it.get('file') and (it.get('keywords') or any(it.get(k) is not None for k in SCORE_ITEM_KEYS)))
+
         if global_mode == "sidecar":
             from tools.i18n import t as _t
             print(_t("logs.exif_sidecar_mode", count=len(files_metadata)))
@@ -2596,7 +2789,7 @@ class ExifToolManager:
         
         for item in other_items:
             file_path = item['file']
-            if not os.path.exists(file_path):
+            if not os.path.exists(file_path) or has_line_break(file_path):
                 other_missing += 1
                 continue
                 
@@ -2653,7 +2846,7 @@ class ExifToolManager:
             if item.get('title') is not None:
                 try:
                     fd, tmp_path = tempfile.mkstemp(suffix='.txt', prefix='sp_title_')
-                    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                    with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                         f.write(item['title'])
                     caption_temp_files.append(tmp_path)
                     args_list.append(f'-XMP:Title<={tmp_path}')
@@ -2666,7 +2859,7 @@ class ExifToolManager:
             if caption is not None:
                 try:
                     fd, tmp_path = tempfile.mkstemp(suffix='.txt', prefix='sp_caption_')
-                    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                    with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                         f.write(caption)
                     caption_temp_files.append(tmp_path)
                     args_list.append(f'-XMP:Description<={tmp_path}')
@@ -2852,28 +3045,7 @@ class ExifToolManager:
             args = ['-json'] + extra_args + [file_path]
 
         try:
-            output_bytes = self._send_command(args, timeout=15)
-            if not output_bytes.strip():
-                return None
-            
-            import json
-            # 解码并提取 JSON 内容
-            decoded = None
-            for encoding in ['utf-8', 'gbk', 'gb2312', 'latin-1']:
-                try:
-                    raw_decoded = output_bytes.decode(encoding)
-                    import re
-                    match = re.search(r'\[.*\]', raw_decoded, re.DOTALL)
-                    if match:
-                        decoded = match.group(0)
-                        break
-                except UnicodeDecodeError:
-                    continue
-            
-            if decoded is None:
-                return None
-                
-            data = json.loads(decoded)
+            data = parse_exiftool_json(self._send_command(args, timeout=15))
             return data[0] if data else None
 
         except Exception as e:
@@ -2994,7 +3166,14 @@ class ExifToolManager:
             print(f"❌ ExifTool error: {e}")
             return False
 
-    def batch_reset_metadata(self, file_paths: List[str], batch_size: int = 50, log_callback=None, i18n=None) -> Dict[str, int]:
+    def batch_reset_metadata(
+        self,
+        file_paths: List[str],
+        batch_size: int = 50,
+        log_callback=None,
+        i18n=None,
+        preserve_species: bool = False,
+    ) -> Dict[str, int]:
         """
         批量重置元数据（强制清除所有EXIF评分字段）
 
@@ -3029,8 +3208,9 @@ class ExifToolManager:
             batch_end = min(batch_start + batch_size, total)
             batch_files = file_paths[batch_start:batch_end]
 
-            # 过滤不存在的文件
-            valid_files = [f for f in batch_files if os.path.exists(f)]
+            # 过滤不存在的文件，以及文件名带换行、不能安全交给常驻进程的
+            # Drop missing files and names with line breaks (unsafe for the resident process)
+            valid_files = [f for f in batch_files if os.path.exists(f) and not has_line_break(f)]
             stats['failed'] += len(batch_files) - len(valid_files)
 
             if not valid_files:
@@ -3044,9 +3224,9 @@ class ExifToolManager:
             arw_files = [f for f in valid_files if self._is_sidecar_raw(f)]
             if arw_files:
                 for f in arw_files:
-                    ok = self._reset_xmp_sidecar(f)
+                    ok = self._reset_xmp_sidecar(f, preserve_species=preserve_species)
                     if self._raw_body_writable(f):
-                        ok = self._reset_raw_body(f) and ok
+                        ok = self._reset_raw_body(f, preserve_species=preserve_species) and ok
                     if ok:
                         stats['success'] += 1
                     else:
@@ -3063,7 +3243,11 @@ class ExifToolManager:
             # Flags are listed once; all file paths follow; one -execute at the end.
             # #153 只清开着的字段；全部关掉时这批不用动，直接算成功
             # #153 clear enabled fields only; with all off, the batch is a no-op
-            batch_args = self._filter_reset_args(list(self._BODY_RESET_ARGS))
+            base_body_args = [
+                a for a in self._BODY_RESET_ARGS
+                if not (preserve_species and a == '-XMP:Title=')
+            ]
+            batch_args = self._filter_reset_args(base_body_args)
             if not batch_args:
                 stats['success'] += len(valid_files)
                 continue
@@ -3173,6 +3357,7 @@ class ExifToolManager:
         stats = {'restored': 0, 'failed': 0, 'not_found': 0}
         manifest_path = os.path.join(dir_path, ".superpicky_manifest.json")
         folders_to_check = set()
+        missing: Set[str] = set()  # 不在清单所记位置的文件 / files not where the manifest says
         
         # 第一步：从 manifest 恢复文件（如果存在）
         if os.path.exists(manifest_path):
@@ -3203,7 +3388,7 @@ class ExifToolManager:
                             folders_to_check.add(os.path.join(dir_path, parts[0]))
 
                         if not os.path.exists(src_path):
-                            stats['not_found'] += 1
+                            missing.add(filename)
                             continue
 
                         # 只恢复照片目录里的真实文件：符号链接、解析后在目录外的一律不动
@@ -3281,6 +3466,9 @@ class ExifToolManager:
         # Scan rating folders of all UI languages (previously Simplified only).
         all_folders = sorted(ALL_RATING_FOLDER_NAMES) + legacy_folders
         
+        # 函数内导入：find_bird_util 会导入本模块 / imported here: that module imports this one
+        from tools.find_bird_util import has_own_cull_record
+
         def restore_from_folder(folder_path: str, relative_path: str = ""):
             """递归恢复文件夹中的文件"""
             nonlocal stats
@@ -3290,6 +3478,10 @@ class ExifToolManager:
             # Never follow or move symlinks: a link to an outside folder would make
             # this recurse into it and pull its files into the photo folder
             if not os.path.exists(folder_path) or os.path.islink(folder_path):
+                return
+            # 单独选过片的目录（自带选片记录）不属于这次重置
+            # A folder culled on its own is not part of this reset
+            if has_own_cull_record(folder_path):
                 return
             
             for entry in os.listdir(folder_path):
@@ -3340,6 +3532,16 @@ class ExifToolManager:
                 except Exception as e:
                     log(t("logs.folder_delete_failed", error=e))
         
+        # 清单里的位置可能已过期（连拍、改星级后又搬过，或上一步已摊平）：文件夹里哪儿都
+        # 找不到的才算丢失，免得成功了还报「未找到」
+        # The manifest may be stale (moved again by bursts or a new star, or flattened by the
+        # step before): only a file that is nowhere in the folder is really missing
+        if missing:
+            for _root, dirs, names in os.walk(dir_path):
+                dirs[:] = [d for d in dirs if d != ".superpicky"]
+                missing.difference_update(names)
+            stats['not_found'] += len(missing)
+
         log(t("logs.restore_complete", count=stats['restored']))
         if stats['not_found'] > 0:
             log(t("logs.restore_not_found", count=stats['not_found']))

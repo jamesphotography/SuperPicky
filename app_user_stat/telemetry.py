@@ -81,12 +81,31 @@ def bootstrap_telemetry(parent: Any = None, on_ready: Optional[Callable[[], None
 
     try:
         runner = _TelemetryBootstrap(on_ready=on_ready)
-        if _schedule_on_qt_event_loop(runner.run):
-            return
         runner.run()
     except Exception as exc:
         _debug_log(f"bootstrap failed: {exc}")
         _invoke_callback(on_ready)
+
+
+def report_launch() -> bool:
+    """
+    投递一次启动上报并等待结果，供命令行 `telemetry ping` 使用。
+
+    命令行进程发完就退出，守护线程会被一起结束，所以这里同步发送（超时 1.5 秒）。
+    是否允许上报由调用方先看 advanced_config.telemetry_enabled。任何异常都吞掉。
+
+    返回:
+    bool: 是否送达
+
+    Deliver one launch report and wait for it, for the CLI's `telemetry ping`: that
+    process exits right away, which would kill a daemon thread. The caller checks the
+    switch first. Never raises; returns whether it was delivered.
+    """
+    try:
+        return _TelemetryClient().send_blocking_for_self_test()
+    except Exception as exc:
+        _debug_log(f"launch report failed: {exc}")
+        return False
 
 
 class _TelemetryBootstrap:
@@ -395,19 +414,6 @@ def _build_common_fields() -> Dict[str, str]:
         "python_version": platform.python_version(),
         "locale": _detect_locale(),
     }
-
-
-def _schedule_on_qt_event_loop(callback: Callable[[], None]) -> bool:
-    try:
-        from PySide6.QtCore import QTimer
-        from PySide6.QtWidgets import QApplication
-
-        if QApplication.instance() is None:
-            return False
-        QTimer.singleShot(0, callback)
-        return True
-    except Exception:
-        return False
 
 
 def _invoke_callback(callback: Optional[Callable[[], None]]) -> None:

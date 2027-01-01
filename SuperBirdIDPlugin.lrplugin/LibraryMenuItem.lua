@@ -1,6 +1,6 @@
 --[[
     慧眼选鸟 - Library Menu Item
-    通过 图库 → 增效工具 菜单快速识别当前选中的照片
+    通过「图库」或「文件」→ 增效工具额外信息 菜单识别当前选中的照片
 ]]
 
 local LrApplication = import 'LrApplication'
@@ -14,24 +14,8 @@ local LrColor = import 'LrColor'
 local LrFileUtils = import 'LrFileUtils'
 local LrProgressScope = import 'LrProgressScope'
 
-local LrL10n
-local LOC
-
--- 安全导入 LrL10n（某些 Lightroom 环境可能不支持）
-local status, result = pcall(import, 'LrL10n')
-if status then
-    LrL10n = result
-    LOC = LrL10n.loc
-else
-    -- 降级：从 key 中提取默认文本
-    LOC = function(key, ...)
-        if type(key) == "string" then
-            local val = key:match("=(.*)")
-            if val then return val end
-        end
-        return key
-    end
-end
+-- LOC 是 Lightroom 自带的全局函数，按界面语言读 TranslatedStrings_<语言>.txt；不要重新定义它。
+-- LOC is Lightroom's own global and reads TranslatedStrings_<lang>.txt; do not redefine it.
 
 -- 插件名称
 local PLUGIN_NAME = LOC "$$$/SuperBirdID/PluginName=SuperPicky BirdID"
@@ -340,7 +324,7 @@ LrTasks.startAsyncTask(function()
 
     if not healthCheck or string.find(healthCheck, '"status"%s*:%s*"ok"') == nil then
         LrDialogs.message(PLUGIN_NAME,
-            LOC "$$$/SuperBirdID/Message/ApiError=Cannot connect to SuperPicky API Service\n\nPlease ensure:\n1. SuperPicky App is running\n2. BirdID API Service is started",
+            LOC "$$$/SuperBirdID/Message/ApiError=Cannot connect to SuperPicky\n\nPlease open SuperPicky and try again.",
             "error")
         return
     end
@@ -380,7 +364,7 @@ LrTasks.startAsyncTask(function()
         
         progressScope:done()
         
-        local msg = string.format("Batch processing completed.\nTotal: %d\nSuccess: %d\nFailed: %d", total, successCount, failCount)
+        local msg = LOC("$$$/SuperBirdID/Message/BatchDone=Batch processing completed.\nTotal: ^1\nSuccess: ^2\nFailed: ^3", total, successCount, failCount)
         LrDialogs.message(PLUGIN_NAME, msg, "info")
         return
     end
@@ -414,7 +398,7 @@ LrTasks.startAsyncTask(function()
             -- success=true 但 results=[] 表示 YOLO 未检测到鸟
             errorMsg = LOC "$$$/SuperBirdID/Dialog/NoBirdDetected=No bird detected in this photo"
         else
-            errorMsg = LOC "$$$/SuperBirdID/Dialog/Unknown=Unknown error"
+            errorMsg = LOC "$$$/SuperBirdID/Error/Unknown=Unknown error"
         end
 
         local failMsg = LOC("$$$/SuperBirdID/Message/IdentifyFail=Cannot identify bird in this photo\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n\nError:\n^1\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n\nPossible reasons:\n• No bird or bird unclear\n• File corrupted or unsupported\n• Model not loaded", errorMsg)

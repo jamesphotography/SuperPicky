@@ -56,12 +56,12 @@ def _get_birdid_data_path(relative_path: str) -> str:
 
 def load_regions_data() -> dict[str, Any]:
     """
-    从 `birdid/data/ebird_regions.db` 生成国家与中澳美省州列表。
+    从 `birdid/data/ebird_regions.db` 生成国家与中澳美加省州列表。
 
     国家与省州都来自 eBird 区域清单（与过滤用的是同一份数据），列表中出现的每个区域
     都保证有候选物种；只有中国、澳洲、美国带省州。
 
-    Build the country list, with subnational units for CN/AU/US, from
+    Build the country list, with subnational units for CN/AU/US/CA, from
     ebird_regions.db. Both come from the same eBird region lists the filter
     uses, so every listed region has candidate species.
 
@@ -78,6 +78,7 @@ def load_regions_data() -> dict[str, Any]:
     import sqlite3
 
     from birdid.geo_filter import default_db_path
+    from birdid.readonly_db import connect_bundled_readonly
 
     db_path = default_db_path()
     if not os.path.exists(db_path):
@@ -85,7 +86,7 @@ def load_regions_data() -> dict[str, Any]:
         return {"countries": []}
 
     try:
-        conn = sqlite3.connect(db_path)
+        conn = connect_bundled_readonly(db_path)
         try:
             countries_rows = conn.execute(
                 "SELECT code, name_en, name_zh, species_count FROM regions "
@@ -140,3 +141,37 @@ def load_regions_data() -> dict[str, Any]:
             }
         )
     return {"countries": countries}
+
+
+def country_index(regions_data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """
+    国家代码 → 国家条目（含 `regions` 省州列表），便于按代码查。
+
+    参数:
+    regions_data (dict): load_regions_data() 的结果
+
+    返回:
+    dict[str, dict]: 国家代码 → 国家条目
+
+    Map country code → country entry (with its `regions` list).
+    """
+    return {str(c.get("code")): c for c in regions_data.get("countries", [])}
+
+
+def region_display_name(region: dict[str, Any], is_english: bool) -> str:
+    """
+    省州显示名：英文界面用英文名，中文界面用中文名（繁体界面已在加载时转换）。
+
+    参数:
+    region (dict): 省州条目（code / name / name_cn）
+    is_english (bool): 是否英文界面
+
+    返回:
+    str: 显示名
+
+    A subregion's display name: English in the English UI, Chinese otherwise
+    (already converted for zh_TW when loaded).
+    """
+    if is_english:
+        return str(region.get("name") or region.get("code"))
+    return str(region.get("name_cn") or region.get("name") or region.get("code"))

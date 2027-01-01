@@ -70,7 +70,7 @@ DirectML 的风险：微软已经把它标为"旧方案"，新功能转到了 Wi
 | 飞行 | `superFlier_efficientnet.pth` | `core/flight_detector.py` | 已有 `detect_batch` |
 | TOPIQ 美学 | `cfanet_iaa_ava_res50_fp16.pth` | `topiq_model.py` | |
 | BirdTrace 识鸟 | `birdtrace_fastvit_ma36_10k.safetensors` | `birdid/birdtrace_classifier.py` | timm FastViT；导出前可能要先做结构重参数化，导出时验证 |
-| 降噪/调色 | `scunet_color_real.pth`、`svdlut.pth` | `core/enhance/` | Crop Studio 在用；或者确认后下架 |
+| 降噪/调色 | `scunet_color_real.pth`、`svdlut.pth` | ~~`core/enhance/`~~ | 2026-12-16 用户拍板放弃，代码已从 sp5 删除，不迁 ONNX |
 
 其他用到 torch 的地方要一起清理（2026-12-12 grep 结果）：`birdid/bird_identifier.py`、`core/photo_processor.py`、`core/runtime_bootstrap.py`、`core/initialization_manager.py`（CUDA 初始化下载流程）、`tools/memory_monitor.py`、`tools/system_logger.py`、`config.py`（延迟加载 torch，负责设备选择和 MPS/CUDA 判断）、`core/memory_budget.py`（按 mps/cuda/cpu 设备类型选解码线程数）、`iqa_scorer.py`，以及界面里的 `ui/main_window.py`、`ui/crop_studio.py`、`ui/birdname_search_widget.py`，还有打包 spec。训练脚本（`tools/train/`）和 `scripts*/` 不进安装包，可以继续用 torch。
 
@@ -121,16 +121,18 @@ DirectML 的风险：微软已经把它标为"旧方案"，新功能转到了 Wi
 
 ### 4.3 功能对齐清单（删除旧浏览器前必须逐项定）
 
-| SuperPicky 浏览器功能 | 在 Birdsville 重做 / 不要 / 改为别处入口 |
-|---|---|
-| 改星级（含连拍组换目录） | 待定 |
-| 改鸟种、多选重新识别 | 待定 |
-| 把整个鸟种改为另一种、连拍统一鸟种 | 待定 |
-| 删除照片、鸟种保底 | 待定 |
-| Crop Studio 裁剪导出（含降噪/调色） | 待定 |
-| 报告导出、分享 HTML、eBird 导出（命令行已有 `report`、`export-ebird`） | 待定 |
-| 文件名搜索、文件名/光圈信息行（#166） | 待定 |
-| 实验室入口（报告、eBird） | 待定 |
+2026-12-17 更新：「现状」是核对代码后的事实；「建议」是 Claude 的建议，**每一项仍待拍板**。
+
+| SuperPicky 浏览器功能 | 现状（2026-12-17） | 建议（待拍板） |
+|---|---|---|
+| 改星级（含连拍组换目录） | **已在 Birdsville 重做**：改星经 `set-rating` 写回 report.db、题注、星级目录，连拍组整组搬（#173）；不碰旗标。未在真窗口实测 | 重做（已做），实测后定稿 |
+| 改鸟种、多选重新识别 | **改鸟种已在 Birdsville 重做**（搜鸟种参考库 / 重新识别当前张取候选，作用于选中项，`set-species`）。#163 的「多选逐张识别、每张各自结果、同连拍组选不同鸟种时拦截」**没做** | 改鸟种：重做（已做）。逐张识别：先不做，看用户是否真的需要再说；旧浏览器在阶段 C 前一直保留，这期间用户仍能用 |
+| 把整个鸟种改为另一种、连拍统一鸟种 | 整种合并**已做**（改鸟种对话框的勾选项，`merge-species`）。连拍统一鸟种是**选片流程**里的规则（#162），改鸟种时 SuperPicky 本来就整组改，不需要浏览器入口 | 不需要再做 |
+| 删除照片、鸟种保底 | Birdsville 有回收站 / 永久删除，但**不删 report.db 里的记录**（旧浏览器会删），报告和 eBird 导出会继续把已删照片算进去。「鸟种保底」是选片时的评星规则（`core/rating_quota.apply_species_floor`），与浏览器无关 | 删除：补一个写回命令（如 `forget`：删掉文件已不存在的记录），Birdsville 删除后调用。保底：不涉及 |
+| Crop Studio 裁剪导出（降噪/调色已于 12-16 删除） | Birdsville 有「快速导出」（缩放、去 GPS、水印）和「发送到编辑器」，没有裁剪 | 不在 Birdsville 重做；裁剪交给 Lightroom / Photoshop（发送到编辑器）。如有用户强烈反馈再议 |
+| 报告导出、分享 HTML、eBird 导出（命令行已有 `report`、`export-ebird`） | Birdsville 有鸟类统计页，没有导出 HTML 报告 / eBird 清单 | 改为 SuperPicky 主窗口的入口（菜单「导出报告 / eBird 清单」，直接复用 `core/report_export` 与现有导出逻辑，不依赖浏览器） |
+| 文件名搜索、文件名/光圈信息行（#166） | Birdsville 的元数据筛选可搜「文件名、鸟种、关键词、机身、镜头」，信息面板显示光圈等 EXIF | 已有，不需要再做（请 Al 试用后确认） |
+| 实验室入口（报告、eBird） | 跟随上一项 | 随报告 / eBird 入口移到主窗口，仍按 `lab_*` 开关隐藏 |
 
 ### 4.4 分阶段上线
 
@@ -156,6 +158,6 @@ DirectML 的风险：微软已经把它标为"旧方案"，新功能转到了 Wi
 
 1. 功能对齐清单（4.3）每一项的去留。
 2. ONNX 迁移的放行标准（允许多少照片星级漂移）。
-3. 降噪/调色（`core/enhance/`）是迁到 ONNX，还是随 Crop Studio 的去留一起定。
+3. ~~降噪/调色（`core/enhance/`）是迁到 ONNX，还是随 Crop Studio 的去留一起定。~~ 已定（2026-12-16）：放弃，sp5 已删除。
 4. 只想用 SuperPicky、不想要 Birdsville 的用户怎么办：允许安装时不勾选吗？
 5. Birdsville 的自动更新（Tauri updater）和 SuperPicky"不做在线更新"的策略怎么统一。

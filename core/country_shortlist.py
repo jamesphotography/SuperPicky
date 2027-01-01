@@ -139,9 +139,15 @@ def system_country_code() -> Optional[str]:
     The country code from the OS region setting (e.g. AU, CN); None if unknown. No network.
     """
     try:
-        from PySide6.QtCore import QLocale
-        locale = QLocale.system()
-        code = QLocale.territoryToCode(locale.territory())
-        return code.upper() if code and len(code) == 2 else None
+        import locale as _locale
+        loc, _ = _locale.getlocale()
+        if not loc:
+            return None
+        # 格式如 zh_CN、en_AU、en-GB / Format like zh_CN, en_AU, en-GB
+        parts = loc.replace("-", "_").split("_")
+        if len(parts) >= 2:
+            code = parts[1].split(".")[0].split("@")[0]
+            return code.upper() if len(code) == 2 and code.isalpha() else None
+        return None
     except Exception:
         return None

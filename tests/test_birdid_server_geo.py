@@ -9,7 +9,7 @@ from birdid.geo_filter import TIER_COUNTRY, TIER_NONE, TIER_SUBNATIONAL
 
 def test_warning_rules():
     """
-    告警条件：未过滤；或中澳美照片只落到国家级（说明省州层没用上）。
+    告警条件：未过滤；或带省州名录的国家（中澳美加）照片只落到国家级（说明省州层没用上）。
     其他国家的国家级是正常层级，不告警。
     """
     from birdid_server import geo_filter_warning
@@ -17,6 +17,8 @@ def test_warning_rules():
     assert geo_filter_warning({"tier": TIER_SUBNATIONAL, "region_code": "AU-NSW", "species_count": 600}) is None
     assert geo_filter_warning({"tier": TIER_COUNTRY, "region_code": "IS", "species_count": 400}) is None
     assert geo_filter_warning({"tier": TIER_COUNTRY, "region_code": "AU", "species_count": 900})
+    # #178：加拿大有省级名录后，只落到国家级同样告警 / Canada now has provinces, so it warns too
+    assert geo_filter_warning({"tier": TIER_COUNTRY, "region_code": "CA", "species_count": 797})
     assert geo_filter_warning({"tier": TIER_NONE, "region_code": None, "species_count": None})
     assert geo_filter_warning(None)
 

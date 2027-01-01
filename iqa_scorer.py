@@ -11,14 +11,17 @@ V3.7: 切换到 TOPIQ 模型，更好的鸟类摄影美学评估
 """
 
 import os
-import torch
 from typing import Tuple, Optional
 import numpy as np
 from PIL import Image
-import torchvision.transforms as T
 
-# 使用 TOPIQ 模型
-from topiq_model import CFANet, load_topiq_weights, get_topiq_weight_path
+# 使用 TOPIQ 模型。SuperPicky 5：有 models/cfanet_iaa_ava_res50_fp16w.onnx 且 onnxruntime 可用时走 ONNX Runtime
+# （FP32），否则走 PyTorch（MPS/CUDA 上 FP16）；SUPERPICKY_BACKEND=torch 强制旧路径。
+# TOPIQ model. SuperPicky 5: ONNX Runtime (FP32) when the .onnx is present and usable, otherwise PyTorch
+# (FP16 on MPS/CUDA); SUPERPICKY_BACKEND=torch forces the old path.
+# 只导入不依赖 torch 的路径查找；CFANet 等 PyTorch 代码在走旧路径时才导入。
+# Only the torch-free path lookup is imported here; CFANet is imported on the PyTorch path only.
+from topiq_paths import get_topiq_weight_path, get_topiq_onnx_path
 from tools.i18n import t as _t
 
 from config import get_best_device, get_lazy_registry
@@ -95,13 +98,18 @@ class IQAScorer:
             device: 计算设备 ('mps', 'cuda', 'cpu')
         """
         self.device = get_best_device()
-        print(_t("logs.iqa_init", device=self.device))
+        from core.onnx_runtime import inference_backend_label  # noqa: PLC0415
 
-        # 延迟加载模型（第一次使用时才加载）
+        # 走 ONNX 时显示实际后端；没装 torch 时 self.device 总是 cpu，不代表实际在用 CPU
+        # Show the real backend on the ONNX path (without torch self.device always reads cpu)
+        onnx_label = inference_backend_label() if get_topiq_onnx_path() else None
+        print(_t("logs.iqa_init", device=onnx_label or self.device))
+
+        # 延迟加载模型（第一次使用时才加载）；ONNX 路径下 _topiq_model 是 ORT 会话
+        # Loaded lazily; on the ONNX path _topiq_model holds the ORT session.
         self._topiq_model = None
-
-        # V4.0.5: 复用 transform 实例，避免每次调用新建
-        self._transform = T.ToTensor()
+        self._session = None
+        self._use_fp16 = False
 
         print(_t("logs.iqa_ready"))
 
@@ -109,6 +117,18 @@ class IQAScorer:
         """延迟加载 TOPIQ 模型"""
         if self._topiq_model is None:
             print(_t("logs.topiq_loading"))
+            from core.onnx_runtime import create_session, onnx_model_usable  # noqa: PLC0415
+
+            onnx_path = get_topiq_onnx_path()
+            if onnx_model_usable(onnx_path):
+                warmup = np.zeros((1, 3, _TOPIQ_INPUT_SIZE, _TOPIQ_INPUT_SIZE), dtype=np.float32)
+                try:
+                    self._session, _provider = create_session(onnx_path, "TOPIQ", warmup)
+                except Exception as e:
+                    raise RuntimeError(f"[TOPIQ] 模型加载失败 / model load failed: {e}")
+                self._topiq_model = self._session
+                print(_t("logs.topiq_model_loaded"))
+                return self._topiq_model
             try:
                 # 获取权重路径
                 weight_path = get_topiq_weight_path()
@@ -119,6 +139,7 @@ class IQAScorer:
                 # assigned only on success.
                 import torch
                 from config import move_model_to_device
+                from topiq_model import CFANet, load_topiq_weights
                 model = CFANet()
                 load_topiq_weights(model, weight_path, torch.device("cpu"))
 
@@ -186,7 +207,7 @@ class IQAScorer:
         Return:
         float: Aesthetic score clamped to [1, 10].
         """
-        topiq_model = self._load_topiq()
+        self._load_topiq()  # 先加载：模型出错在缩放前就报 / load first so model errors surface early
 
         # 零拷贝判断：只有大图才转 numpy 走 cv2 INTER_AREA 预降
         # Zero-copy check: only large images take the numpy/cv2 pre-shrink
@@ -194,21 +215,39 @@ class IQAScorer:
             img = Image.fromarray(_preshrink_if_large(np.array(img)))
         img = img.resize((_TOPIQ_INPUT_SIZE, _TOPIQ_INPUT_SIZE), Image.LANCZOS)
 
-        # 转为张量（复用实例变量）
-        img_tensor = self._transform(img).unsqueeze(0).to(self.device)
+        # 分数范围 [1, 10] / Scores are clamped to [1, 10]
+        return max(1.0, min(10.0, self._infer(img)))
 
+    def _infer(self, img: Image.Image) -> float:
+        """
+        对已缩放到 384×384 的 RGB 图跑一次 TOPIQ，返回未 clamp 的分数。两种后端共用同一份输入：
+        0-1 的 RGB 像素（与原 torchvision ToTensor 逐位一致；ImageNet 归一化在模型内部做）。
+        Run TOPIQ once on a 384x384 RGB image and return the unclamped score. Both backends share the
+        same input: RGB pixels in 0-1 (bit-identical to torchvision's ToTensor; the model normalises).
+
+        参数 / Parameters:
+            img (Image.Image): 384×384 RGB 图 / 384x384 RGB image.
+
+        返回 / Returns:
+            float: 原始 MOS 分数 / Raw MOS score.
+        """
+        topiq_model = self._load_topiq()
+        x = np.ascontiguousarray(
+            (np.asarray(img, dtype=np.float32) / 255.0).transpose(2, 0, 1)[None])
+
+        if self._session is not None:
+            out = self._session.run(None, {self._session.get_inputs()[0].name: x})[0]
+            return float(np.asarray(out).ravel()[0])
+
+        import torch  # noqa: PLC0415
+
+        img_tensor = torch.from_numpy(x).to(self.device)
         # V4.0.5: 使用 FP16 和 inference_mode 优化推理
-        if hasattr(self, '_use_fp16') and self._use_fp16:
+        if self._use_fp16:
             img_tensor = img_tensor.half()
-
         with torch.inference_mode():
             score = topiq_model(img_tensor, return_mos=True)
-
-        if isinstance(score, torch.Tensor):
-            score = score.item()
-
-        # 分数范围 [1, 10]
-        return max(1.0, min(10.0, float(score)))
+        return float(score.item() if isinstance(score, torch.Tensor) else score)
 
     def calculate_aesthetic(self, image_path: str) -> Optional[float]:
         """

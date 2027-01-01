@@ -2,8 +2,9 @@
 
 -r requirements_base.txt
 
-torch==2.8.0
-torchvision
-torchaudio
-lap
+# SuperPicky 5：五个模型全部走 ONNX Runtime（CoreML），不再装 torch / torchvision / ultralytics / timm。
+# onnxruntime 1.24 起 macOS 轮子只有 arm64 且要求 macOS 14+；锁定本机验证过的版本。
+# SuperPicky 5: all five models run on ONNX Runtime (CoreML); no torch / torchvision / ultralytics / timm.
+# onnxruntime >= 1.24 ships arm64-only macOS wheels requiring macOS 14+; pinned to the validated version.
+onnxruntime==1.24.1
 huggingface_hub

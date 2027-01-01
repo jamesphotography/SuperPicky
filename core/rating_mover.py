@@ -13,6 +13,7 @@ import shutil
 import threading
 from typing import Optional
 
+from core.directory_reset import _inside, lies_inside
 from core.folder_layout import compute_target_folder, normalize_layout
 
 # Manifest 并发写保护 / concurrent-write guard for manifest JSON
@@ -56,6 +57,22 @@ def _is_in_root(rel_path: str) -> bool:
     return os.path.dirname(os.path.normpath(rel_path)) in ("", ".")
 
 
+def _dop_files(*images: Optional[str]) -> list[tuple[str, str]]:
+    """
+    这些图片的 DxO 修图文件（A.NEF.dop），搬照片时跟着走。
+
+    参数:
+    images (Optional[str]): 图片路径，None 忽略
+
+    返回:
+    list[tuple[str, str]]: [("dop", 路径)]，只含存在的
+
+    The DxO edit files of these images, which move with the photo.
+    """
+    paths = [p + ".dop" for p in images if p]
+    return [("dop", p) for p in paths if os.path.exists(p)]
+
+
 def move_photo_on_metadata_change(
     dir_path: str,
     photo: dict,
@@ -93,6 +110,10 @@ def move_photo_on_metadata_change(
         _ensure_current_path(dir_path, photo, report_db, db_key)
     current_abs = photo.get("current_path") or photo.get("original_path") or ""
     if not current_abs or not os.path.exists(current_abs):
+        return False
+    # 路径来自 report.db，指到照片文件夹外的绝不搬
+    # The path comes from report.db: never move a file outside the photo folder
+    if not lies_inside(current_abs, dir_path):
         return False
 
     # 2. 计算相对路径（用于 burst / root 检测）
@@ -139,7 +160,7 @@ def move_photo_on_metadata_change(
     # 纯 JPEG 照片的 temp_jpeg_path 就是它自己，不能再搬第二次，issue #171）
     # Companion JPEG only; never relocate the internal cache preview, and
     # never move a JPEG-only photo twice (issue #171).
-    jpeg_abs, jpeg_is_body = _companion_jpeg(current_abs, photo)
+    jpeg_abs, jpeg_is_body = _companion_jpeg(current_abs, photo, dir_path)
     if jpeg_abs:
         files_to_move.append(("jpeg", jpeg_abs))
 
@@ -147,9 +168,12 @@ def move_photo_on_metadata_change(
     xmp_abs = os.path.join(os.path.dirname(current_abs), raw_stem + ".xmp")
     if os.path.exists(xmp_abs):
         files_to_move.append(("xmp", xmp_abs))
+    files_to_move += _dop_files(current_abs, jpeg_abs)
 
     # 8. 执行移动
     new_abs_folder = os.path.join(dir_path, new_rel_folder)
+    if not _inside(new_abs_folder, dir_path):
+        return False  # 库里的鸟名带路径 / a stored species name that is a path
     os.makedirs(new_abs_folder, exist_ok=True)
 
     moved_raw_rel: Optional[str] = None
@@ -332,6 +356,8 @@ def _move_burst_on_rating_change(
 
     new_parent_abs = os.path.join(dir_path, new_parent_rel)
     new_burst_abs = os.path.join(new_parent_abs, burst_folder_name)
+    if not _inside(new_burst_abs, dir_path):
+        return False  # 库里的鸟名带路径 / a stored species name that is a path
     if os.path.exists(new_burst_abs):
         from tools.utils import log_message
         log_message(f"[rating_mover] burst move skipped, target exists: {new_burst_abs}")
@@ -400,6 +426,8 @@ def change_bird_species(
     failures: Optional[list] = None,
     changed_files: Optional[list] = None,
     species_extras: Optional[dict] = None,
+    group: Optional[list] = None,
+    outcomes: Optional[dict] = None,
 ) -> bool:
     """
     因鸟种变化，将照片（含连拍组整体）移动到新鸟种目录，并更新 DB 的双语鸟名字段。
@@ -427,23 +455,152 @@ def change_bird_species(
                      None 的键，用于清掉上一个鸟种的残值。
                      Optional species-level attributes written alongside the
                      names; None values are written too, clearing stale ones.
+        group:       可选；调用方手里同一连拍组的 photo 字典（含 photo 自己），
+                     逐张处理时就地更新它们的路径与鸟名。
+                     Optional photo dicts of the same burst held by the caller.
+        outcomes:    可选字典；登记每张真正改成功的照片 {filename: 是否搬了文件}，
+                     连拍组含组内未被点名的成员。没登记的就是没改成。
+                     Optional dict filled with {filename: file moved?} for every
+                     photo that really changed, unnamed burst members included.
 
     返回 / Returns:
-        True 表示执行了更新（含仅 DB 更新），False 表示完全跳过或移动失败
+        True 表示执行了更新（含仅 DB 更新），False 表示完全跳过或移动失败；
+        连拍组逐张处理时，只要有一张改成功就是 True，逐张结果看 outcomes
     """
     if not _ensure_current_path(dir_path, photo, report_db, db_key, failures):
         return False
+    # 路径来自 report.db，指到照片文件夹外的既不搬也不写
+    # The path comes from report.db: a photo outside the folder is neither moved nor written
+    current_abs = photo.get("current_path") or photo.get("original_path") or ""
+    if not lies_inside(current_abs, dir_path):
+        _record_failure(failures, os.path.basename(current_abs), "outside_folder")
+        return False
 
-    burst_id = photo.get("burst_id")
-    if burst_id:
-        return _change_bird_species_burst(
-            dir_path, photo, new_bird_cn, new_bird_en, layout, report_db, failures,
-            changed_files, species_extras,
+    if photo.get("burst_id"):
+        # 有 burst_id 不等于有 burst_xxx 目录：不整理、关掉连拍子目录、不足 4 张或
+        # 整组低星时都没建，那就逐张处理，不能指望整组搬目录。
+        # A burst_id does not imply a burst_xxx folder (no organizing, burst folders
+        # off, under 4 frames, all low-star): such frames are handled one by one.
+        if _in_burst_folder(dir_path, current_abs):
+            return _change_bird_species_burst(
+                dir_path, photo, new_bird_cn, new_bird_en, layout, report_db, failures,
+                changed_files, species_extras, group, outcomes,
+            )
+        return _change_bird_species_loose_burst(
+            dir_path, photo, new_bird_cn, new_bird_en, layout, report_db, db_key,
+            failures, changed_files, species_extras, group, outcomes,
         )
-    return _change_bird_species_single(
+    ok = _change_bird_species_single(
         dir_path, photo, new_bird_cn, new_bird_en, layout, report_db, db_key, failures,
         changed_files, species_extras,
     )
+    if ok and outcomes is not None:
+        outcomes[photo.get("filename")] = photo.get("current_path") != current_abs
+    return ok
+
+
+def _in_burst_folder(dir_path: str, path: str) -> bool:
+    """
+    照片直接所在的文件夹是不是批次目录里的 burst_xxx（批次根目录自己叫这个名字不算）。
+
+    参数 / Args:
+        dir_path (str): 批处理根目录（绝对路径）/ batch root
+        path (str):     照片绝对路径 / absolute photo path
+
+    返回 / Returns:
+        bool: True 表示在 burst_xxx 目录里 / True when inside a burst_xxx folder
+
+    Whether the photo sits directly in a burst_xxx folder below the batch root;
+    the root's own name does not count.
+    """
+    try:
+        rel_dir = os.path.dirname(os.path.relpath(path, dir_path))
+    except ValueError:  # Windows 跨盘符 / different drives
+        return False
+    return os.path.basename(rel_dir).startswith("burst_")
+
+
+def _change_bird_species_loose_burst(
+    dir_path: str,
+    photo: dict,
+    new_bird_cn: str,
+    new_bird_en: str,
+    layout: str,
+    report_db,
+    db_key,
+    failures: Optional[list] = None,
+    changed_files: Optional[list] = None,
+    species_extras: Optional[dict] = None,
+    group: Optional[list] = None,
+    outcomes: Optional[dict] = None,
+) -> bool:
+    """
+    没有归进 burst_xxx 目录的连拍组改鸟种：组内每张按单张规则处理。
+
+    根目录下的只改 DB，已按星级/鸟种归档的逐张搬到新鸟种目录；一张失败不影响
+    其余。与整组搬目录时一样，组内没被点名的成员也一起改。
+
+    参数 / Args:
+        见 change_bird_species / see change_bird_species
+
+    返回 / Returns:
+        bool: 至少一张改成功为 True / True when at least one frame changed
+
+    Change the species of a burst that was never filed into a burst_xxx folder:
+    each member follows the single-photo rules (DB only in the root, moved on its
+    own when organized), and one failure does not stop the others.
+    """
+    held = {p.get("filename"): p for p in (group or [])}
+    held[photo.get("filename")] = photo
+    is_merged = hasattr(report_db, "root_dir")
+    rows = {r["filename"]: r
+            for r in _burst_members(report_db, photo.get("burst_id"), dir_path)}
+
+    changed = False
+    for name in [*held, *(n for n in rows if n not in held)]:
+        row = rows.get(name) or {}
+        if name == photo.get("filename"):
+            key = db_key
+        else:
+            key = (row.get("source_dir", ""), name) if is_merged else name
+
+        member = held.get(name)
+        if member is None:
+            member = dict(row)
+            for path_key in ("current_path", "original_path", "temp_jpeg_path"):
+                if row.get(path_key):  # 绝对路径原样保留 / absolute stays as is
+                    member[path_key] = os.path.join(dir_path, row[path_key])
+            path = member.get("current_path") or member.get("original_path") or ""
+            if not os.path.exists(path):
+                # 没点名的成员文件已被删：记录跟着整组走，不算这次操作的失败
+                # An unnamed member whose file is gone: keep its row in step with
+                # the group; it is no failure of this edit
+                report_db.update_photo(key, _species_update_fields(
+                    new_bird_cn, new_bird_en, species_extras))
+                if outcomes is not None:
+                    outcomes[name] = False
+                changed = True
+                continue
+
+        if not _ensure_current_path(dir_path, member, report_db, key, failures):
+            continue
+        before = member.get("current_path") or member.get("original_path") or ""
+        if not lies_inside(before, dir_path):
+            _record_failure(failures, os.path.basename(before), "outside_folder")
+            continue
+        if _in_burst_folder(dir_path, before):
+            # 同组一部分在 burst_ 目录、一部分不在：单独抽走会拆散目录
+            # Half-filed group: pulling this frame out would break up its folder
+            _record_failure(failures, os.path.basename(before), "unexpected_layout")
+            continue
+        if _change_bird_species_single(
+                dir_path, member, new_bird_cn, new_bird_en, layout, report_db, key,
+                failures, changed_files, species_extras):
+            changed = True
+            if outcomes is not None:
+                after = member.get("current_path") or before
+                outcomes[name] = after != before
+    return changed
 
 
 def _db_current_path(dir_path: str, report_db, db_key) -> str:
@@ -586,7 +743,7 @@ def _same_file(a: str, b: str) -> bool:
     return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
 
 
-def _companion_jpeg(current_abs: str, photo: dict) -> tuple[str, bool]:
+def _companion_jpeg(current_abs: str, photo: dict, dir_path: str) -> tuple[str, bool]:
     """
     找出需要跟原图一起搬的「真配套 JPEG」。
 
@@ -599,6 +756,7 @@ def _companion_jpeg(current_abs: str, photo: dict) -> tuple[str, bool]:
     参数 / Args:
         current_abs: 原图本体的绝对路径 / absolute path of the image body
         photo:       照片记录（读取 temp_jpeg_path）/ the photo record
+        dir_path:    批次根目录；指到它外面的 JPEG 不搬 / batch root; a JPEG outside it stays put
 
     返回 / Returns:
         tuple[str, bool]: (要单独搬的配套 JPEG 路径，没有则为空串;
@@ -613,7 +771,10 @@ def _companion_jpeg(current_abs: str, photo: dict) -> tuple[str, bool]:
         return "", False
     if _same_file(jpeg_abs, current_abs):
         return "", True
-    if not os.path.exists(jpeg_abs):
+    # 路径来自 report.db（文件夹可能是别人给的）：绝不搬走批次目录之外的文件
+    # The path comes from report.db, which may be someone else's: never move a file
+    # that lies outside the batch folder
+    if not os.path.exists(jpeg_abs) or not lies_inside(jpeg_abs, dir_path):
         return "", False
     return jpeg_abs, False
 
@@ -633,8 +794,8 @@ def _collect_changed(changed_files: Optional[list], path: str) -> None:
 
 def _record_failure(failures: Optional[list], basename: str, reason: str) -> None:
     """
-    记录一条移动失败。reason 是稳定的原因代码（target_exists / move_error），
-    由 UI 层翻译成本地化文案，避免把中文写进 core。
+    记录一条移动失败。reason 是稳定的原因代码（target_exists / move_error /
+    source_missing / outside_folder / unexpected_layout），由 UI 层翻译成本地化文案，避免把中文写进 core。
 
     Append one failure as a stable reason code; the UI localizes it.
     """
@@ -770,15 +931,19 @@ def _change_bird_species_single(
         # internal cache preview, and relocating that corrupts the library.
         # 纯 JPEG 照片的 temp_jpeg_path 就是它自己，只搬一次（issue #171）。
         # A JPEG-only photo's temp_jpeg_path is the body: move it once (#171).
-        jpeg_abs, jpeg_is_body = _companion_jpeg(current_abs, photo)
+        jpeg_abs, jpeg_is_body = _companion_jpeg(current_abs, photo, dir_path)
         if jpeg_abs:
             files_to_move.append(("jpeg", jpeg_abs))
 
         xmp_abs = os.path.join(os.path.dirname(current_abs), raw_stem + ".xmp")
         if os.path.exists(xmp_abs):
             files_to_move.append(("xmp", xmp_abs))
+        files_to_move += _dop_files(current_abs, jpeg_abs)
 
         new_abs_folder = os.path.join(dir_path, new_rel_folder)
+        if not _inside(new_abs_folder, dir_path):
+            _record_failure(failures, os.path.basename(current_abs), "outside_folder")
+            return False
         os.makedirs(new_abs_folder, exist_ok=True)
 
         raw_moved = False
@@ -849,6 +1014,8 @@ def _change_bird_species_burst(
     failures: Optional[list] = None,
     changed_files: Optional[list] = None,
     species_extras: Optional[dict] = None,
+    group: Optional[list] = None,
+    outcomes: Optional[dict] = None,
 ) -> bool:
     """
     连拍组的鸟名变更：整组文件夹整体移动，批量更新组内所有照片的 DB 记录。
@@ -862,25 +1029,37 @@ def _change_bird_species_burst(
     整组更新，只写代表图会让组内其余照片留着错误鸟名。
 
     目录变换规则：只替换鸟名父目录，星等子目录保持不变。
+
+    整组要么都改要么都不改：失败以这张照片的文件名回报，由 merge_bird_species
+    摊到组内每张；成功时把组内每张登记进 outcomes（见 change_bird_species）。
+    All or nothing: a failure is recorded under this photo's name and spread over
+    the group by merge_bird_species; on success outcomes lists every member.
     """
     current_abs = photo.get("current_path") or photo.get("original_path") or ""
     if not current_abs or not os.path.exists(current_abs):
         return False
 
+    photo_name = os.path.basename(current_abs)
     burst_folder_abs = os.path.dirname(current_abs)
     burst_folder_name = os.path.basename(burst_folder_abs)
     if not burst_folder_name.startswith("burst_"):
+        # burst 目录下又套了子目录 / a sub-folder nested inside the burst folder
+        _record_failure(failures, photo_name, "unexpected_layout")
         return False
 
     rating_folder_abs = os.path.dirname(burst_folder_abs)
     try:
         rating_folder_rel = os.path.relpath(rating_folder_abs, dir_path)
-    except ValueError:
+    except ValueError:  # Windows 跨盘符 / different drives
+        _record_failure(failures, photo_name, "outside_folder")
         return False
 
     parts = os.path.normpath(rating_folder_rel).split(os.sep)
     if len(parts) != 2:
-        return False  # 非预期目录层级
+        # 不是「鸟种/星级」两层，认不出哪一段是鸟名，不能乱搬
+        # Not the two-level species/rating layout: no telling which part is the species
+        _record_failure(failures, photo_name, "unexpected_layout")
+        return False
 
     layout_norm = normalize_layout(layout)
     folder_name = _folder_bird_name(new_bird_cn, new_bird_en)
@@ -896,11 +1075,14 @@ def _change_bird_species_burst(
     moved = False
     if os.path.normpath(new_rating_folder_rel) != os.path.normpath(rating_folder_rel):
         new_burst_parent_abs = os.path.join(dir_path, new_rating_folder_rel)
+        if not _inside(new_burst_parent_abs, dir_path):
+            _record_failure(failures, photo_name, "outside_folder")
+            return False
         os.makedirs(new_burst_parent_abs, exist_ok=True)
         new_burst_abs = os.path.join(new_burst_parent_abs, burst_folder_name)
         if os.path.exists(new_burst_abs):
             # 目标已有同名连拍文件夹：整组不动，回报失败
-            _record_failure(failures, burst_folder_name, "target_exists")
+            _record_failure(failures, photo_name, "target_exists")
             return False
         try:
             shutil.move(burst_folder_abs, new_burst_parent_abs)
@@ -909,7 +1091,7 @@ def _change_bird_species_burst(
             _cleanup_empty_dirs(dir_path, rating_folder_abs)
         except Exception as exc:
             _record_failure(
-                failures, burst_folder_name, f"move_error:{exc.__class__.__name__}"
+                failures, photo_name, f"move_error:{exc.__class__.__name__}"
             )
             return False
 
@@ -937,9 +1119,9 @@ def _change_bird_species_burst(
                     new_rating_folder_rel, burst_folder_name, bp_basename
                 )
                 update["current_path"] = new_cur_rel
-                _collect_changed(
-                    changed_files, os.path.join(dir_path, new_cur_rel)
-                )
+                bp_abs = os.path.join(dir_path, new_cur_rel)
+                if lies_inside(bp_abs, dir_path):
+                    _collect_changed(changed_files, bp_abs)
                 _update_manifest(
                     dir_path, bp_basename,
                     os.path.join(new_rating_folder_rel, burst_folder_name),
@@ -950,11 +1132,9 @@ def _change_bird_species_burst(
         if not moved and bp_cur_path:
             # 目录没变（同名鸟种目录）也要更新元数据
             # Folder unchanged, but the species did change — still retag.
-            _collect_changed(
-                changed_files,
-                bp_cur_path if os.path.isabs(bp_cur_path)
-                else os.path.join(dir_path, bp_cur_path),
-            )
+            bp_abs = os.path.join(dir_path, bp_cur_path)  # 绝对路径原样保留 / absolute stays as is
+            if lies_inside(bp_abs, dir_path):
+                _collect_changed(changed_files, bp_abs)
 
         if is_merged:
             bp_key = (bp.get("source_dir", ""), bp_filename)
@@ -967,6 +1147,9 @@ def _change_bird_species_burst(
         if bp_filename == photo.get("filename"):
             _apply_species_to_photo(photo, new_bird_cn, new_bird_en, species_extras)
 
+    if outcomes is not None:
+        for member in [photo, *(group or []), *burst_photos]:
+            outcomes[member.get("filename")] = moved
     return True
 
 
@@ -1032,7 +1215,8 @@ def merge_bird_species(
         {
             "moved":     实际移动了文件的照片数,
             "db_only":   只更新了 DB 鸟名、未移动文件的照片数（未整理的根目录照片）,
-            "failed":    [(文件名, 原因代码)],
+            "failed":    [(文件名, 原因代码)]，传入的照片凡是没改成的都在里面,
+            "changed":   真正改成功的 filename 列表，含连拍组里没传进来的成员,
             "cancelled": 是否被用户中途取消,
         }
 
@@ -1041,29 +1225,46 @@ def merge_bird_species(
     moved = 0
     db_only = 0
     failed: list = []
+    changed: list = []
     total = len(photos)
     done = 0
     cancelled = False
 
-    for leader, members in _group_by_burst(photos):
+    for first, members in _group_by_burst(photos):
+        # 代表图的文件若已不在，换一张还在的，免得它一张拖累整组
+        # Lead with a frame that still exists, so one deleted file cannot fail the group
+        leader = next((m for m in members
+                       if os.path.exists(m.get("current_path") or "")), first)
         group_failures: list = []
-        path_before = leader.get("current_path")
-        ok = change_bird_species(
+        outcomes: dict = {}
+        paths = {id(m): m.get("current_path") or m.get("original_path") or ""
+                 for m in members}
+        change_bird_species(
             dir_path, leader, new_bird_cn, new_bird_en, layout,
             report_db, db_key_of(leader), group_failures, changed_files,
-            species_extras,
+            species_extras, members, outcomes,
         )
-        failed.extend(group_failures)
-        if ok:
-            # 路径没变 = 未整理的根目录照片，只改了 DB 鸟名
-            if leader.get("current_path") == path_before:
-                db_only += len(members)
-            else:
-                # 连拍组由 change_bird_species 整组处理，组内每张都算搬成功
-                moved += len(members)
-            for member in members[1:]:
+        changed.extend(outcomes)
+        reported = {name for name, _reason in group_failures}
+        for member in members:
+            name = member.get("filename")
+            if name in outcomes:
+                if outcomes[name]:
+                    moved += 1
+                else:
+                    db_only += 1
                 _apply_species_to_photo(
                     member, new_bird_cn, new_bird_en, species_extras)
+                continue
+            # 没改成的每张都要有交代：整组失败时只记了代表图，这里补齐其余成员
+            # Every unchanged photo is accounted for: a whole-group failure was
+            # recorded for the leader only
+            basename = os.path.basename(paths[id(member)]) or str(name or "?")
+            if basename not in reported:
+                reason = group_failures[0][1] if group_failures else "unexpected_layout"
+                _record_failure(group_failures, basename, reason)
+                reported.add(basename)
+        failed.extend(group_failures)
         done += len(members)
         if progress_cb is not None:
             if progress_cb(done, total, leader.get("filename", "")) is False:
@@ -1074,14 +1275,62 @@ def merge_bird_species(
         "moved": moved,
         "db_only": db_only,
         "failed": failed,
+        "changed": changed,
         "cancelled": cancelled,
+    }
+
+
+def plan_species_merge(dir_path: str, photos: list, new_bird_cn: str, new_bird_en: str,
+                       layout: str) -> dict:
+    """
+    整种合并的预览：会改几张、几个连拍组、照片会到哪些文件夹。只读，不动文件和库。
+
+    目录算法与 merge_bird_species 实际搬动时一致：已归进 burst_xxx 的整组只换鸟种那一级，
+    其余按星级和布局计算；直接在根目录下的照片不搬，不计入文件夹。
+
+    参数 / Args:
+        dir_path (str):    批处理根目录（绝对路径）/ batch root
+        photos (list):     待改的 photo 字典，current_path 已是绝对路径 / photos, absolute paths
+        new_bird_cn (str): 新中文鸟名 / new Chinese name
+        new_bird_en (str): 新英文鸟名 / new English name
+        layout (str):      目录布局 / folder layout
+
+    返回 / Returns:
+        dict: {"photos": 张数, "bursts": 连拍组数, "folders": [相对目录]}；目录用 "/" 分隔，
+            空串表示批次根目录 / folders use "/", and "" is the batch root
+
+    Preview of a whole-species merge (read-only). Folders follow the rules the real
+    move uses; photos sitting directly in the root do not move and add no folder.
+    """
+    layout = normalize_layout(layout)
+    name = _folder_bird_name(new_bird_cn, new_bird_en)
+    folders: set = set()
+    for photo in photos:
+        current = photo.get("current_path") or photo.get("original_path") or ""
+        if not current or not lies_inside(current, dir_path):
+            continue
+        rel = os.path.relpath(current, dir_path)
+        if _is_in_root(rel):
+            continue
+        parts = os.path.normpath(os.path.dirname(rel)).split(os.sep)
+        if photo.get("burst_id") and _in_burst_folder(dir_path, current) and len(parts) == 3:
+            species_at = 0 if layout == "species-first" else 1
+            parts[species_at] = name or parts[species_at]
+            folders.add("/".join(parts[:2]))
+        else:
+            folders.add(compute_target_folder(
+                photo.get("rating") or 0, name or None, layout).replace(os.sep, "/"))
+    return {
+        "photos": len(photos),
+        "bursts": len({p.get("burst_id") for p in photos if p.get("burst_id")}),
+        "folders": sorted(folders),
     }
 
 
 def _group_by_burst(photos: list) -> list:
     """
     把照片按 burst_id 分组：同一连拍组只保留一个代表用于调用移动逻辑，
-    因为 change_bird_species 会整组搬迁——重复调用时第二张的 current_path
+    因为 change_bird_species 会整组处理——重复调用时第二张的 current_path
     已失效，会被误判为失败。
 
     返回 / Returns:

@@ -5,6 +5,7 @@ SuperPicky V3.2 - 高级配置管理
 用于管理所有可配置的硬编码参数
 """
 
+import contextlib
 import copy
 import json
 import os
@@ -12,9 +13,10 @@ import shutil
 import time
 from pathlib import Path
 import sys
-from typing import Dict, List, Optional
+from typing import Dict, Iterator, List, Optional
 from tools.i18n import t as _t
 from core.rating_quota import FOCUS_ARBITRATION_SHARPNESS as _V2_FOCUS_ARB_DEFAULT
+from core.rating_quota import W_TOPIQ as _V2_AES_WEIGHT_DEFAULT
 from config import get_app_config_dir, get_lazy_registry
 
 
@@ -67,6 +69,9 @@ class AdvancedConfig:
         # Custom mode starts from the strictest preset (master); users loosen from there.
         "custom_quota3": 20,            # 自选模式下的 3★ 配额百分比 (5-50)
         "custom_quota2": 30,            # 自选模式下的 2★ 配额百分比 (5-60,且 3★+2★≤95)
+        # V2 排名里美学分占多少(0-100%),其余归锐度;不属于档位
+        # Aesthetics share of the V2 ranking (0-100%), the rest is sharpness; not part of a preset
+        "v2_aesthetics_weight": round(_V2_AES_WEIGHT_DEFAULT * 100),
 
         # ARW 写入策略:
         #   sidecar: 只写 XMP 侧车，不修改 ARW（最安全，推荐）
@@ -109,6 +114,10 @@ class AdvancedConfig:
         
         # 临时文件管理 V4.1
         "keep_temp_files": True,        # 保留临时预览图片（统一控制 tmp JPG + debug crops）
+        # 只用 CPU，不用显卡（老显卡 / 驱动不稳时打开）。上次用显卡时异常退出会自动打开，
+        # 见 core/gpu_guard.py。
+        # CPU only, for old or unstable GPUs; core/gpu_guard.py turns it on after a crash.
+        "cpu_only": False,
         "completion_sound_enabled": True,  # 处理完成提示音 / Completion sound after processing
 
         # 鸟种英文名显示格式 V4.x (AviList mapping)
@@ -266,6 +275,10 @@ class AdvancedConfig:
 
         # 纠错样本提交：首次是否已弹过「自愿说明」/ Correction submission first-run consent
         "correction_consent_shown": False,
+
+        # 「查看结果」时 Birdsville 未安装 / 太旧的下载提示，用户勾了「不再提示」后为 True
+        # True once the user ticks "Don't ask again" on the Birdsville download prompt
+        "birdsville_prompt_dismissed": False,
     }
 
     def __init__(self, config_file: Optional[str] = None) -> None:
@@ -353,14 +366,85 @@ class AdvancedConfig:
         返回 / Returns:
             bool: 写入成功为 True / True when written.
         """
+        if getattr(self, "_saves_held", 0) > 0:
+            # hold_saves() 期间不写盘，由调用方在全部改完后统一保存
+            # Inside hold_saves(): the caller saves once when everything is applied.
+            return True
         try:
-            with open(self.config_file, 'w', encoding='utf-8') as f:
-                json.dump(self.config, f, indent=2, ensure_ascii=False)
+            text = json.dumps(self.config, indent=2, ensure_ascii=False)
+            # 先写同目录临时文件再整体替换：写到一半崩溃或断电时，原文件仍完整。
+            # Write a temp file in the same folder, then replace: a crash or power
+            # loss mid-write never leaves a truncated config behind.
+            tmp_path = f"{self.config_file}.tmp-{os.getpid()}"
+            with open(tmp_path, 'w', encoding='utf-8') as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            try:
+                os.replace(tmp_path, self.config_file)
+            except PermissionError:
+                # Windows 上目标文件正被别的进程打开时替换会被拒：退回直接覆盖写
+                # On Windows, replacing a file another process holds open is refused:
+                # fall back to overwriting it in place.
+                os.remove(tmp_path)
+                with open(self.config_file, 'w', encoding='utf-8') as f:
+                    f.write(text)
             print(_t("logs.config_saved", path=self.config_file))
             return True
         except Exception as e:
             print(_t("logs.config_save_failed", e=e))
             return False
+
+    def reload(self) -> bool:
+        """
+        丢弃内存里的设置，换成磁盘上的最新内容（对象本身不变，各处持有的引用继续有效）。
+
+        常驻引擎每次任务前调用：设置由另一个进程（`config set`）写盘，不重读就会一直用
+        启动时的旧值；同时清掉上一次任务只改内存的命令行覆盖。文件损坏或读不出时保留
+        当前设置，不退回默认值。
+
+        返回:
+        bool: 已换成磁盘内容为 True；文件读不出、保留原设置为 False
+
+        Replace the in-memory settings with what is on disk, keeping this object. The
+        resident engine calls it before every job: settings are written by another
+        process (`config set`), and command-line overrides of the previous job only
+        live in memory. An unreadable file keeps the current settings.
+
+        Return:
+        bool: True when reloaded, False when the file could not be read
+        """
+        if os.path.exists(self.config_file):
+            try:
+                with open(self.config_file, 'r', encoding='utf-8') as f:
+                    if not isinstance(json.load(f), dict):
+                        raise ValueError("not a JSON object")
+            except (OSError, ValueError) as e:
+                print(_t("logs.config_load_failed", e=e))
+                return False
+        self.config = AdvancedConfig(config_file=self.config_file).config
+        return True
+
+    @contextlib.contextmanager
+    def hold_saves(self) -> Iterator[None]:
+        """
+        在 with 块内暂停写盘：块内所有 setter 自带的 save() 都不落盘。
+
+        用于「一次改多项、要么全生效要么全不生效」的场景（命令行 `config set`）：
+        有些 setter 会自己调用 save()，不暂停的话改到一半出错时，前面几项已经写进
+        文件。块结束后**不会**自动保存，由调用方确认无误后再调用 save()。
+        可以嵌套。
+
+        Suspend saving inside the with-block: setters that call save() write
+        nothing. Used by `config set` so a batch of edits is all-or-nothing.
+        Nothing is saved on exit; the caller calls save() when the batch is
+        good. Nestable.
+        """
+        self._saves_held = getattr(self, "_saves_held", 0) + 1
+        try:
+            yield
+        finally:
+            self._saves_held -= 1
 
     # 「恢复默认设置」时保留的字段：它们不是用户偏好，而是运行状态、一次性标记或
     # 个人选择（用户 2026-11-07 拍板）。新增此类字段时**必须**加进来，否则恢复默认会：
@@ -375,7 +459,7 @@ class AdvancedConfig:
         # 个人选择 / personal choices
         "language", "telemetry_enabled",
         # 一次性标记与迁移标记 / one-time and migration flags
-        "is_first_run", "correction_consent_shown",
+        "is_first_run", "correction_consent_shown", "birdsville_prompt_dismissed",
         "birdid_dock_settings_migrated",
         # 安装初始化与运行库状态 / installation and runtime state
         "initialization_completed", "initialization_manifest_version",
@@ -528,6 +612,38 @@ class AdvancedConfig:
         self.save()
 
     @property
+    def v2_aesthetics_weight(self) -> int:
+        """
+        V2 排名里美学分的占比 (0-100%),其余归锐度。
+        读取时钳制;手改配置文件的无效值回退默认值。
+
+        返回:
+        int: 百分比
+
+        Aesthetics share of the V2 ranking in percent (0-100), the rest is
+        sharpness. Clamped on read; an invalid hand-edited value falls back to
+        the default.
+        """
+        default = self.DEFAULT_CONFIG["v2_aesthetics_weight"]
+        try:
+            value = round(float(self.config.get("v2_aesthetics_weight", default)))
+        except (TypeError, ValueError, OverflowError):  # 含 NaN / inf
+            return default
+        return max(0, min(100, value))
+
+    def set_v2_aesthetics_weight(self, value: float) -> None:
+        """
+        设置 V2 排名里美学分的占比，取值范围 0–100（超出即截断）。
+
+        参数:
+        value (float): 百分比
+
+        Set the aesthetics share of the V2 ranking in percent, clamped to 0-100.
+        """
+        self.config["v2_aesthetics_weight"] = max(0, min(100, int(value)))
+        self.save()
+
+    @property
     def picked_top_percentage(self) -> int:
         """返回精选旗标Top百分比 - 3星照片中美学+锐度双排名在此百分比内的设为精选。"""
         return self.config["picked_top_percentage"]
@@ -577,6 +693,14 @@ class AdvancedConfig:
     def correction_consent_shown(self) -> bool:
         """纠错样本提交的首次自愿说明是否已展示过。"""
         return bool(self.config.get("correction_consent_shown", False))
+
+    @property
+    def birdsville_prompt_dismissed(self) -> bool:
+        """
+        用户是否已勾选「不再提示」下载 Birdsville（勾选后「查看结果」直接走旧方式）。
+        Whether the user ticked "Don't ask again" on the Birdsville download prompt.
+        """
+        return bool(self.config.get("birdsville_prompt_dismissed", False))
 
     @property
     def v2_focus_arbitration_sharpness(self) -> float:
@@ -646,6 +770,17 @@ class AdvancedConfig:
     def set_correction_consent_shown(self, value: bool) -> None:
         """设置纠错样本提交首次说明已展示，并持久化。"""
         self.config["correction_consent_shown"] = bool(value)
+        self.save()
+
+    def set_birdsville_prompt_dismissed(self, value: bool) -> None:
+        """
+        记下用户对 Birdsville 下载提示的「不再提示」选择，并持久化。
+        Record the "Don't ask again" choice for the Birdsville prompt and save.
+
+        参数 / Parameters:
+        value (bool): True 为不再提示 / True to stop asking.
+        """
+        self.config["birdsville_prompt_dismissed"] = bool(value)
         self.save()
 
     def set_v2_focus_arbitration_sharpness(self, value: float) -> None:
@@ -899,6 +1034,15 @@ class AdvancedConfig:
     def set_keep_temp_files(self, value: bool) -> None:
         """设置保留临时预览图片（统一控制 tmp JPG + debug crops）。"""
         self.config["keep_temp_files"] = bool(value)
+
+    @property
+    def cpu_only(self) -> bool:
+        """是否只用 CPU、不用显卡加速。/ Whether to run models on the CPU only."""
+        return bool(self.config.get("cpu_only", False))
+
+    def set_cpu_only(self, value: bool) -> None:
+        """设置是否只用 CPU（不自动存盘）。/ Set CPU-only mode (does not save)."""
+        self.config["cpu_only"] = bool(value)
 
     @property
     def completion_sound_enabled(self) -> bool:
@@ -1518,7 +1662,7 @@ class AdvancedConfig:
     @property
     def birdid_use_geo_filter(self) -> bool:
         """
-        获取是否启用 eBird 区域过滤：有 GPS 时按定位到的省州（仅中澳美）或国家的
+        获取是否启用 eBird 区域过滤：有 GPS 时按定位到的省州（仅中澳美加）或国家的
         eBird 清单过滤，否则按手选的国家/省州过滤。
 
         该开关控制整个地理过滤链路，而非仅某个数据源；旧键 `birdid_use_ebird`
@@ -1528,7 +1672,7 @@ class AdvancedConfig:
         bool: 是否启用（默认 True）
 
         Get whether eBird region filtering is enabled: with GPS, candidates come
-        from the eBird list of the located state/province (CN/AU/US only) or
+        from the eBird list of the located state/province (CN/AU/US/CA only) or
         country; otherwise from the manually selected country/province.
         The switch governs the whole geo-filter pipeline, not one data source;
         migration from the legacy `birdid_use_ebird` key happens in `load()`.
@@ -1643,6 +1787,76 @@ class AdvancedConfig:
         """
         self.config["video_auto_process_in_main"] = bool(value)
         self.save()
+
+    # 视频分析选项（设置中心「实验室」页；范围与该页控件一致）
+    # Video analysis options (Labs page; ranges match its widgets)
+    VIDEO_SPECIES_MODES = ("instant", "fast", "full")
+
+    @property
+    def video_species_mode(self) -> str:
+        """视频鸟种识别模式：instant / fast / full。/ Video species-ID mode."""
+        value = self.config.get("video_species_mode", "instant")
+        return value if value in self.VIDEO_SPECIES_MODES else "instant"
+
+    def set_video_species_mode(self, value: str) -> None:
+        """
+        设置视频鸟种识别模式；不认识的值忽略。
+
+        参数:
+        value (str): instant（极速）/ fast（标准）/ full（完整）
+
+        Set the video species-ID mode; unknown values are ignored.
+        """
+        if value in self.VIDEO_SPECIES_MODES:
+            self.config["video_species_mode"] = value
+
+    @property
+    def video_max_frames(self) -> int:
+        """单个视频抽帧上限 (30-240)。/ Max frames sampled per video (30-240)."""
+        return int(self.config.get("video_max_frames", 60))
+
+    def set_video_max_frames(self, value: int) -> None:
+        """设置抽帧上限，限制在 30-240（与实验室页控件一致）。/ Clamp to 30-240."""
+        self.config["video_max_frames"] = max(30, min(240, int(value)))
+
+    @property
+    def video_yolo_threshold(self) -> float:
+        """视频鸟类检测置信度 (0.3-0.9)。/ Video bird-detection confidence (0.3-0.9)."""
+        return float(self.config.get("video_yolo_threshold", 0.5))
+
+    def set_video_yolo_threshold(self, value: float) -> None:
+        """设置视频鸟类检测置信度，限制在 0.3-0.9（实验室页 30-90）。/ Clamp to 0.3-0.9."""
+        self.config["video_yolo_threshold"] = max(0.3, min(0.9, float(value)))
+
+    @property
+    def video_enable_species_id(self) -> bool:
+        """视频是否识别鸟种。/ Whether videos get species ID."""
+        return bool(self.config.get("video_enable_species_id", True))
+
+    def set_video_enable_species_id(self, value: bool) -> None:
+        """设置视频是否识别鸟种。/ Set whether videos get species ID."""
+        self.config["video_enable_species_id"] = bool(value)
+
+    @property
+    def video_enable_flight(self) -> bool:
+        """视频是否做飞行 / 停栖检测。/ Whether videos get flight detection."""
+        return bool(self.config.get("video_enable_flight", True))
+
+    def set_video_enable_flight(self, value: bool) -> None:
+        """设置视频是否做飞行 / 停栖检测。/ Set whether videos get flight detection."""
+        self.config["video_enable_flight"] = bool(value)
+
+    def set_birdid_use_geo_filter(self, value: bool) -> None:
+        """
+        只改识鸟数据源（eBird 区域过滤 / 全球），国家与省州不动。
+
+        参数:
+        value (bool): True = eBird 区域过滤；False = 全球不限地区
+
+        Change only the Bird ID data source (eBird regional filter vs global),
+        leaving the country and region alone.
+        """
+        self.config["birdid_use_geo_filter"] = bool(value)
 
     def set_birdid_region(
         self,
