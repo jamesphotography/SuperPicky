@@ -356,7 +356,7 @@ export default function App() {
     }
   }, []);
   const [zoom, setZoom] = useState<Zoom>("fit");
-  /** Slideshow (S): full screen, next photo every few seconds. */
+  /** Slideshow (⌘Enter): full screen, next photo every few seconds. */
   const [slideshow, setSlideshow] = useState(false);
   const slideshowRef = useRef(false);
   slideshowRef.current = slideshow;
@@ -2543,6 +2543,12 @@ export default function App() {
           return;
         }
       }
+      // ⌘Enter 幻灯片放映（同 Lightroom）/ ⌘Enter toggles the slideshow, as in Lightroom.
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && folder && items.length > 0 && key === "enter") {
+        e.preventDefault();
+        if (!e.repeat) toggleSlideshow();
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (key === "tab") {
         e.preventDefault();
@@ -2580,9 +2586,11 @@ export default function App() {
         }
         return;
       }
-      if (key === "s" && !e.shiftKey) {
+      // S 展开 / 折叠当前照片所在的连拍（同 Lightroom）/ S expands or collapses the burst of the current photo, as in Lightroom.
+      if (key === "s" && !e.shiftKey && view !== "compare") {
         e.preventDefault();
-        if (!e.repeat) toggleSlideshow();
+        const st = selected === null ? undefined : stackByMember.get(selected);
+        if (st && !e.repeat && !fileOpBusy.current) toggleStack(st.id);
         return;
       }
       if (key === "d" && !e.shiftKey) {
@@ -2740,7 +2748,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, reachItems, reachPos, openLoupe, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestOpen, fileOpDialog, exifDialog, renameDialog, exportDialog, animationDialog, animationAvailable, applePhotosDialog, culling.keysBlocked, appDialogOpen, openQuickExport, openAnimation, marksLocked, notifyMarksLocked, toMark, announceMarks, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
+  }, [items, reachItems, reachPos, openLoupe, stackByMember, toggleStack, selectedPos, selected, sel, setSelected, pick, view, cmp, step, applyCmp, enterCompare, folder, recent, openRecent, openVideoExternal, handleSend, handleRotate, ingestOpen, fileOpDialog, exifDialog, renameDialog, exportDialog, animationDialog, animationAvailable, applePhotosDialog, culling.keysBlocked, appDialogOpen, openQuickExport, openAnimation, marksLocked, notifyMarksLocked, toMark, announceMarks, home, statsOpen, settingsPage, sp, toggleSlideshow, toggleSecondScreen]);
 
   // Remember the left/right panel state (not focus mode, which is temporary).
   useEffect(() => {
@@ -2919,7 +2927,7 @@ export default function App() {
                 active={fullscreen}
                 onClick={() => (fullscreen ? exitFullscreen() : enterFullscreen(view, selected ?? items[0] ?? null))}
               />
-              <IconButton icon={Play} className="group-data-[fit~=4]/bar:hidden" label={`${t("keys.slideshow")} (S)`} onClick={toggleSlideshow} />
+              <IconButton icon={Play} className="group-data-[fit~=4]/bar:hidden" label={t("menu.slideshow")} onClick={toggleSlideshow} />
               <IconButton
                 icon={MonitorUp}
                 className="group-data-[fit~=4]/bar:hidden"
@@ -3589,6 +3597,7 @@ export default function App() {
           hasFolder={folder !== null}
           hasBirdCrops={culling.hasBirdCrops}
           canAnimate={animationAvailable && photoItemsCount >= 2}
+          hasStacks={burstStacks.length > 0}
         />
       )}
       {ctxMenu && folder && (() => {

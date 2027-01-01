@@ -2316,7 +2316,7 @@ pub fn run() {
             let toggle_focus_point_item = MenuItemBuilder::with_id("toggle-focus-point", "Focus Point Overlay (A)").build(app)?;
             let toggle_info_overlay_item = MenuItemBuilder::with_id("toggle-info-overlay", "Info Overlay (I)").build(app)?;
             let toggle_clipping_item = MenuItemBuilder::with_id("toggle-clipping", "Highlight/Shadow Clipping").build(app)?;
-            let slideshow_item = MenuItemBuilder::with_id("slideshow", "Slideshow (S)").enabled(false).build(app)?;
+            let slideshow_item = MenuItemBuilder::with_id("slideshow", "Slideshow").enabled(false).build(app)?;
             let second_screen_item = MenuItemBuilder::with_id("second-screen", "Show on Other Display (D)").enabled(false).build(app)?;
             let burst_stack_item = MenuItemBuilder::with_id("burst-stack", "Burst Stacking").enabled(false).build(app)?;
             #[cfg(feature = "culling")]

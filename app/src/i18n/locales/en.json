@@ -345,6 +345,7 @@
     "twoFinger": "Two-finger swipe",
     "zoomFree": "Zoom",
     "slideshow": "Slideshow",
+    "toggleStack": "Expand / collapse burst",
     "secondScreen": "Dual monitors: show photo on the other monitor",
     "animation": "Animation"
   },
@@ -378,7 +379,7 @@
     "remove": "Remove from Favorites"
   },
   "menu": {
-    "slideshow": "Slideshow (S)",
+    "slideshow": "Slideshow (⌘Enter)",
     "secondScreen": "Show on Other Display (D)",
     "burstStack": "Burst Stacking (⌥S)",
     "file": "File",
