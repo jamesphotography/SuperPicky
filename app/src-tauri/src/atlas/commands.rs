@@ -20,6 +20,7 @@ use super::archive::{
 use super::culled::CulledShots;
 use super::db::{AtlasConfig, AtlasDb, load_config, save_config, save_settings};
 use super::ingest::{self, InboxSummary, IngestProgress, Prepared};
+use super::record_batch::{self, BatchProgress, BatchRecordItem, BatchRecordResult, RecordPlan};
 use super::record_import::{self, AddFieldRecordRequest, AddFieldRecordResult, SpeciesArchiveDetail};
 use super::region_map::{self, MapRegionPolygon, RegionMapStats};
 use super::region_needs::{self, RegionNeedsSnapshot};
@@ -35,6 +36,7 @@ pub struct AtlasEngine {
 pub struct AtlasState {
     /// 每次取消加一 / Bumped by each cancel.
     prepare_runs: RunMarks,
+    record_runs: RunMarks,
     pub engine: Result<Arc<AtlasEngine>, String>,
 }
 
@@ -50,7 +52,7 @@ impl AtlasState {
                 eprintln!("atlas: database unavailable: {e}");
                 "atlas_unavailable".to_string()
             });
-        AtlasState { engine, prepare_runs: RunMarks::default() }
+        AtlasState { engine, prepare_runs: RunMarks::default(), record_runs: RunMarks::default() }
     }
 
     fn engine(&self) -> Result<Arc<AtlasEngine>, String> {
@@ -214,6 +216,53 @@ pub async fn atlas_add_field_record(
     state: State<'_, AtlasState>,
 ) -> Result<AddFieldRecordResult, String> {
     blocking(&state, move |e| record_import::add_field_record(&e.db, &e.geo, request)).await
+}
+
+/// 列出可以批量收录的照片；取消时返回 null。给了 `folder` 就看整个文件夹，否则看 `paths`。
+/// Lists photos for a batch of records, null once cancelled: of `folder` if given, else of `paths`.
+#[tauri::command]
+pub async fn atlas_plan_records(
+    folder: Option<String>,
+    paths: Vec<String>,
+    state: State<'_, AtlasState>,
+) -> Result<Option<RecordPlan>, String> {
+    let mark = state.record_runs.replace();
+    blocking(&state, move |e| {
+        let source = match folder {
+            Some(f) => record_batch::Source::Folder(f.into()),
+            None => record_batch::Source::Photos(paths.into_iter().map(PathBuf::from).collect()),
+        };
+        record_batch::plan_records(&e.db, &e.geo, source, &|| !mark.cancelled())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn atlas_commit_records(
+    items: Vec<BatchRecordItem>,
+    app: AppHandle,
+    state: State<'_, AtlasState>,
+) -> Result<BatchRecordResult, String> {
+    let mark = state.record_runs.replace();
+    blocking(&state, move |e| {
+        Ok(record_batch::commit_records(&e.db, &e.geo, items, &|p: BatchProgress| {
+            let _ = app.emit("atlas-record-progress", p);
+            !mark.cancelled()
+        }))
+    })
+    .await
+}
+
+/// 停止列清单或收录；已收录的保留 / Stops listing or recording; what is recorded stays.
+#[tauri::command]
+pub async fn atlas_cancel_records(state: State<'_, AtlasState>) -> Result<(), String> {
+    state.record_runs.cancel();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn atlas_undo_record_batch(batch_id: String, state: State<'_, AtlasState>) -> Result<usize, String> {
+    blocking(&state, move |e| record_batch::undo_batch(&e.db, &batch_id)).await
 }
 
 #[tauri::command]

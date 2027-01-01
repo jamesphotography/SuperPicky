@@ -34,6 +34,7 @@ import {
 import { useFolderDrop } from "../folderDrop";
 import { AtlasSettingsModal } from "./AtlasSettingsModal";
 import { IngestReviewModal } from "./IngestReviewModal";
+import { RecordBatchDialog, type RecordSource } from "./RecordBatchDialog";
 import { PortfolioView } from "./PortfolioView";
 import { RegionNeedsView } from "./RegionNeedsView";
 import { SpeciesArchiveDetail } from "./SpeciesArchiveDetail";
@@ -60,6 +61,7 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
   const [reviewCandidates, setReviewCandidates] = useState<IngestCandidate[] | null>(null);
   const [reviewDupes, setReviewDupes] = useState(0);
   const [reviewRest, setReviewRest] = useState(0);
+  const [recordSource, setRecordSource] = useState<RecordSource | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
@@ -157,6 +159,11 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
     await startIngest(paths);
   };
 
+  const recordFromCull = async () => {
+    const folder = await pickDialog({ directory: true, title: t("atlas.batch.pickFolder") });
+    if (typeof folder === "string") setRecordSource({ folder });
+  };
+
   const handleCommitted = (res: CommitResult) => {
     setDataVersion((v) => v + 1);
     void refresh();
@@ -174,7 +181,7 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
   // 从访达 / 资源管理器拖成片或文件夹进来，等同「导入成片」。分析中和核对中不接收。
   // Dropping photos or folders is the same as Import; refused while preparing or reviewing.
   const drop = useFolderDrop(
-    preparing || reviewCandidates !== null,
+    preparing || reviewCandidates !== null || recordSource !== null,
     (paths) => void startIngest(paths),
     (e) => setError(atlasErrorText(e, t)),
     true,
@@ -206,6 +213,9 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
           ]}
         />
         <div className="flex-1" />
+        <Button size="sm" variant="secondary" icon={TreePine} disabled={preparing} onClick={() => void recordFromCull()}>
+          {t("atlas.batch.btn")}
+        </Button>
         <Button size="sm" variant="secondary" icon={ImagePlus} disabled={preparing} onClick={() => void importFiles()}>
           {t("atlas.importBtn")}
         </Button>
@@ -296,7 +306,11 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
             }}
           />
         ) : tab === "tree" ? (
-          <TreeOfLifeView dataVersion={dataVersion} onSpecies={setDetailClassId} />
+          <TreeOfLifeView
+            dataVersion={dataVersion}
+            onSpecies={setDetailClassId}
+            onRecordFromCull={() => void recordFromCull()}
+          />
         ) : (
           <RegionNeedsView
             dataVersion={dataVersion}
@@ -317,6 +331,14 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
             void refresh();
           }}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {recordSource && (
+        <RecordBatchDialog
+          source={recordSource}
+          onChanged={() => setDataVersion((v) => v + 1)}
+          onClose={() => setRecordSource(null)}
         />
       )}
 

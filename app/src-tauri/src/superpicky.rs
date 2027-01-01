@@ -56,6 +56,11 @@ pub struct SuperPickyRecord {
     /// Where SuperPicky last knew the photo, relative to the culled folder. Untrusted.
     #[serde(skip)]
     current_path: Option<String>,
+    /// 拍摄时间（EXIF 写法）和 GPS，批量收录到图鉴用 / Capture time as in EXIF and GPS, for the atlas.
+    #[serde(skip)]
+    pub taken: Option<String>,
+    #[serde(skip)]
+    pub gps: Option<(f64, f64)>,
 }
 
 /// Where the bird is, for the grid's crops.
@@ -131,6 +136,9 @@ const WANTED_COLS: &[&str] = &[
     "yolo_debug_path",
     "current_path",
     "overall_score",
+    "date_time_original",
+    "gps_latitude",
+    "gps_longitude",
 ];
 
 /// Whether a path from the (untrusted) database is plainly relative: no absolute, drive,
@@ -220,6 +228,8 @@ fn read_table(conn: &Connection, dir: &Path) -> Option<HashMap<String, SuperPick
                 bird_crop: bird.as_ref().map(|b| format!("{:016x}", b.token())),
                 bird,
                 current_path: get_opt_str(r, 27),
+                taken: get_opt_str(r, 29),
+                gps: get_opt_f64(r, 30).zip(get_opt_f64(r, 31)),
             };
             Ok((filename, rec))
         })

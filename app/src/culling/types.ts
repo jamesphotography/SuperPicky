@@ -179,8 +179,8 @@ export interface Culling {
   canIdentify: boolean;
   /** 打开识鸟面板 / Opens the BirdID panel. */
   identifyPhoto(path: string | null): void;
-  /** 选片页右键将当前照片收录为记录版 / Right-click record current photo to Bird Atlas. */
-  recordToAtlas?: () => void;
+  /** 选片页右键收录为记录版：一张打开单张窗口，多张打开清单 / Records photos in the Bird Atlas: a form for one, a list for several. */
+  recordToAtlas?: (paths: string[]) => void;
   /** 右键菜单的改鸟种；没有选片结果时为 undefined / Species items of the photo menu; undefined without results. */
   speciesMenu?: SpeciesMenu;
   /** 接片所选照片；不能接片时为 undefined / Stitches the selection; undefined when it cannot. */

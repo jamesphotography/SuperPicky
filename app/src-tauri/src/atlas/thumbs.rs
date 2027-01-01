@@ -6,6 +6,8 @@
 //! - `birdthumb://localhost/r-<record_id>-s`: 800px bird-cropped record thumbnail from `atlas_records/`.
 //! - `birdthumb://localhost/src-<base64url_path>`: on-demand 480px preview for unarchived inbox files
 //!   inside the 5-second ingest review modal.
+//! - `birdthumb://localhost/bird-<base64url_path>`: 800px crop around the bird of a culled photo,
+//!   for the batch record list.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -37,14 +39,20 @@ pub enum Target {
     Artwork(i64, Size),
     Record(i64),
     SourceFile(String),
+    SourceBird(String),
 }
 
 pub fn parse_url(path: &str) -> Option<Target> {
     let clean = path.split(['?', '#']).next().unwrap_or("").trim_start_matches('/');
-    if let Some(b64) = clean.strip_prefix("src-") {
+    let decode = |b64: &str| {
         let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b64).ok()?;
-        let s = String::from_utf8(bytes).ok()?;
-        return (!s.is_empty()).then_some(Target::SourceFile(s));
+        String::from_utf8(bytes).ok().filter(|s| !s.is_empty())
+    };
+    if let Some(b64) = clean.strip_prefix("src-") {
+        return decode(b64).map(Target::SourceFile);
+    }
+    if let Some(b64) = clean.strip_prefix("bird-") {
+        return decode(b64).map(Target::SourceBird);
     }
     let parts: Vec<&str> = clean.split('-').collect();
     match parts.as_slice() {
@@ -144,6 +152,13 @@ impl AtlasThumbs {
                 let bytes = crate::thumbs::make_sized(path, SMALL_EDGE, None)?;
                 Some((bytes, false))
             }
+            Target::SourceBird(p) => {
+                let path = Path::new(p);
+                let bytes = super::record_import::culled_record(path)
+                    .and_then(|r| crate::thumbs::crop_to_bird(path, None, &r.bird?, MEDIUM_EDGE, 84))
+                    .or_else(|| crate::thumbs::make_sized(path, MEDIUM_EDGE, None))?;
+                Some((bytes, false))
+            }
         }
     }
 
@@ -225,6 +240,7 @@ mod tests {
         assert_eq!(parse_url("/r-9-s"), Some(Target::Record(9)));
         let enc = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("/tmp/鸟.jpg");
         assert_eq!(parse_url(&format!("/src-{enc}")), Some(Target::SourceFile("/tmp/鸟.jpg".into())));
+        assert_eq!(parse_url(&format!("/bird-{enc}")), Some(Target::SourceBird("/tmp/鸟.jpg".into())));
         assert_eq!(parse_url("/bad"), None);
     }
 }

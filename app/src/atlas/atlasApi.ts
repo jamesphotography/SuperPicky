@@ -264,6 +264,47 @@ export interface AddFieldRecordRequest {
   isFlying: boolean;
 }
 
+/** 批量收录清单里的一张 / One photo of the batch record list. */
+export interface RecordCandidate {
+  photoPath: string;
+  fileName: string;
+  species: SpeciesInfo;
+  confidence: number | null;
+  rating: number;
+  shotAt: string | null;
+  country: string | null;
+  region: string | null;
+  isFlying: boolean;
+  photos: number;
+  alreadyRecorded: boolean;
+}
+
+export interface RecordPlan {
+  folders: number;
+  items: RecordCandidate[];
+  litClassIds: number[];
+  skippedPhotos: number;
+  unknownNames: string[];
+  unreadable: string[];
+}
+
+export interface BatchRecordItem {
+  photoPath: string;
+  classId: number;
+  country: string | null;
+  region: string | null;
+  isFlying: boolean;
+}
+
+export interface BatchRecordResult {
+  batchId: string;
+  recorded: number;
+  alreadyExisted: number;
+  newSpecies: number;
+  cancelled: boolean;
+  errors: string[];
+}
+
 export interface AddFieldRecordResult {
   record: FieldRecordItem;
   alreadyExisted: boolean;
@@ -457,6 +498,11 @@ export function sourcePreviewUrl(sourcePath: string): string {
   return `${BIRDTHUMB_ORIGIN}/src-${toBase64Url(sourcePath)}`;
 }
 
+/** 选过片的照片，裁到鸟周围 / A culled photo cropped to its bird. */
+export function culledBirdUrl(photoPath: string): string {
+  return `${BIRDTHUMB_ORIGIN}/bird-${toBase64Url(photoPath)}`;
+}
+
 /**
  * 这张高清版要替换掉的作品；所选鸟种和那件作品不同、或用户要两张都留时为 null，按新作品入库。
  * The artwork a sharper export replaces; null when another species is chosen or both are kept,
@@ -615,6 +661,14 @@ export const atlasDeleteArtwork = (artworkId: number, trashFile: boolean) =>
   changingThumbs<void>("atlas_delete_artwork", { artworkId, trashFile });
 export const atlasAddFieldRecord = (request: AddFieldRecordRequest) =>
   changingThumbs<AddFieldRecordResult>("atlas_add_field_record", { request });
+/** 取消时返回 null / Null once cancelled. */
+export const atlasPlanRecords = (folder: string | null, paths: string[]) =>
+  invoke<RecordPlan | null>("atlas_plan_records", { folder, paths });
+export const atlasCommitRecords = (items: BatchRecordItem[]) =>
+  changingThumbs<BatchRecordResult>("atlas_commit_records", { items });
+export const atlasCancelRecords = () => invoke<void>("atlas_cancel_records");
+export const atlasUndoRecordBatch = (batchId: string) =>
+  changingThumbs<number>("atlas_undo_record_batch", { batchId });
 export const atlasDeleteFieldRecord = (recordId: number) => changingThumbs<void>("atlas_delete_field_record", { recordId });
 export const atlasSpeciesDetail = (classId: number) => invoke<SpeciesArchiveDetail>("atlas_species_detail", { classId });
 export const atlasTreeOverview = (scope: TreeScope, regionCode: string | null) =>

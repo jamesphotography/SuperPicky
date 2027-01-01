@@ -3694,7 +3694,9 @@ export default function App() {
                 : undefined
             }
             onRecordToAtlas={
-              activePath && sendable.length > 0 ? culling.recordToAtlas : undefined
+              activePath && sendable.length > 0 && culling.recordToAtlas
+                ? () => culling.recordToAtlas?.(sendable.map(fullOf))
+                : undefined
             }
             identifyDisabled={!culling.canIdentify}
             identifyTooltip={t("birdid.engineUnsupported")}

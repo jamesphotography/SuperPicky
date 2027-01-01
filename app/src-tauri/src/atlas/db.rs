@@ -73,7 +73,8 @@ CREATE TABLE IF NOT EXISTS field_record(
     focal_mm REAL,
     is_flying INTEGER NOT NULL DEFAULT 0,
     source TEXT NOT NULL DEFAULT 'culling_right_click',
-    external_id TEXT
+    external_id TEXT,
+    rating INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS inbox_seen(
@@ -278,6 +279,11 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
              COMMIT;",
         )?;
     }
+    // 不提高库版本：5.0.9 看到更高的版本会拒绝打开，而多出的一列不影响它。
+    // The version stays: 5.0.9 refuses a newer one, while an extra column does not bother it.
+    if conn.prepare("SELECT rating FROM main.field_record LIMIT 0").is_err() {
+        conn.execute_batch("ALTER TABLE main.field_record ADD COLUMN rating INTEGER")?;
+    }
     Ok(())
 }
 
@@ -409,6 +415,26 @@ mod tests {
         assert_eq!(normalize_exif_datetime("2026-10-26"), Some("2026-10-26".into()));
         assert_eq!(normalize_exif_datetime("0000:00:00 00:00:00"), None);
         assert_eq!(normalize_exif_datetime("bad"), None);
+    }
+
+    /// 旧库补上星级列，版本号不变，5.0.9 仍能打开 / An older database gains the stars column and keeps
+    /// its version, so 5.0.9 still opens it.
+    #[test]
+    fn an_older_database_gains_the_rating_column() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&SCHEMA_SQL.replace("external_id TEXT,\n    rating INTEGER", "external_id TEXT")).unwrap();
+        conn.execute_batch(
+            "PRAGMA user_version = 2;
+             INSERT INTO field_record(record_key, class_id, recorded_at, thumb_rel) VALUES ('k', 1, '2026-01-01', 'k.jpg');",
+        )
+        .unwrap();
+        assert!(conn.prepare("SELECT rating FROM field_record").is_err());
+        for _ in 0..2 {
+            migrate(&conn).unwrap();
+        }
+        let row = conn.query_row("SELECT rating FROM field_record", [], |r| r.get::<_, Option<i64>>(0));
+        assert_eq!(row.unwrap(), None);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
     }
 
     /// 归档目录建不出来（盘没接上），其他设置仍要能存 / Other settings save while the archive is unreachable.

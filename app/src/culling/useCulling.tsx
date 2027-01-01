@@ -64,6 +64,7 @@ import { setSavedRecursive } from "../recursivePrefs";
 import { targets } from "../selection";
 import { getSettings, updateSettings, useSettings } from "../settings";
 import { AtlasPage } from "../atlas/AtlasPage";
+import { RecordBatchDialog, type RecordSource } from "../atlas/RecordBatchDialog";
 import { RecordConfirmDialog, type RecordCandidateInput } from "../atlas/RecordConfirmDialog";
 import { SplashScreen } from "../SplashScreen";
 import { VideoAnalysisDialog } from "../VideoAnalysisDialog";
@@ -150,6 +151,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
   const [spExportDialog, setSpExportDialog] = useState<{ kind: ExportKind; dir: string } | null>(null);
   /** Bird statistics page shown in the main area; opening any folder leaves it. */
   const [statsOpen, setStatsOpen] = useState(false);
+  const [recordBatch, setRecordBatch] = useState<RecordSource | null>(null);
   const [recordCandidate, setRecordCandidate] = useState<RecordCandidateInput | null>(null);
   const [workerStatus, setWorkerStatus] = useState<SuperPickyWorkerStatus | null>(null);
 
@@ -1110,7 +1112,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     }
   };
   const keysBlocked =
-    panoDialog !== null || spExportDialog !== null || speciesDialog !== null || recordCandidate !== null;
+    panoDialog !== null || spExportDialog !== null || speciesDialog !== null || recordCandidate !== null || recordBatch !== null;
 
   const culling: Culling = {
     records: sp,
@@ -1184,7 +1186,11 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     identifyPhoto,
     recordToAtlas:
       settings.labBirdStats && folder && entry && !entry.isVideo
-        ? () => {
+        ? (paths) => {
+            if (paths.length > 1) {
+              setRecordBatch({ paths });
+              return;
+            }
             const photoPath = fullPathOfEntry(folder.root, entry.rel);
             const fileName = entry.rel.split(/[\\/]/).pop() ?? entry.rel;
             setRecordCandidate({
@@ -1404,6 +1410,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
           }}
         />
       )}
+      {recordBatch && <RecordBatchDialog source={recordBatch} onClose={() => setRecordBatch(null)} />}
       <RecordConfirmDialog
         candidate={recordCandidate}
         onRecorded={(msg) => host.current.notify(msg)}

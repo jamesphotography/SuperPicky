@@ -2808,6 +2808,14 @@ pub fn run() {
             #[cfg(feature = "culling")]
             atlas::commands::atlas_add_field_record,
             #[cfg(feature = "culling")]
+            atlas::commands::atlas_plan_records,
+            #[cfg(feature = "culling")]
+            atlas::commands::atlas_commit_records,
+            #[cfg(feature = "culling")]
+            atlas::commands::atlas_cancel_records,
+            #[cfg(feature = "culling")]
+            atlas::commands::atlas_undo_record_batch,
+            #[cfg(feature = "culling")]
             atlas::commands::atlas_delete_field_record,
             #[cfg(feature = "culling")]
             atlas::commands::atlas_species_detail,

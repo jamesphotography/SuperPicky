@@ -53,13 +53,14 @@ interface Camera {
 interface Props {
   dataVersion: number;
   onSpecies: (classId: number) => void;
+  onRecordFromCull: () => void;
 }
 
 function easeOutCubic(t: number): number {
   return 1 - Math.pow(1 - t, 3);
 }
 
-export function TreeOfLifeView({ dataVersion, onSpecies }: Props) {
+export function TreeOfLifeView({ dataVersion, onSpecies, onRecordFromCull }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
 
@@ -502,6 +503,16 @@ export function TreeOfLifeView({ dataVersion, onSpecies }: Props) {
       {error && (
         <div className="absolute top-16 left-3 z-30 max-w-md">
           <ErrorBanner message={error} onDismiss={() => setError(null)} />
+        </div>
+      )}
+
+      {/* 一种都没点亮时，先指路 / Nothing lit yet: show where to start */}
+      {overview && scope === "all" && overview.masteredSpecies + overview.recordOnlySpecies === 0 && (
+        <div className="absolute inset-x-0 bottom-6 z-20 mx-auto flex w-fit max-w-[90%] flex-wrap items-center gap-3 rounded-xl border border-accent/50 bg-bg-secondary/95 px-4 py-3 text-sm text-text-primary">
+          <span>{t("atlas.batch.emptyTree")}</span>
+          <Button size="sm" variant="primary" icon={TreePine} onClick={onRecordFromCull}>
+            {t("atlas.batch.btn")}
+          </Button>
         </div>
       )}
 

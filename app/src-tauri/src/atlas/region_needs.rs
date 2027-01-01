@@ -145,9 +145,9 @@ pub fn compute_region_needs(db: &AtlasDb, region_code: &str) -> Result<RegionNee
         "SELECT id, class_id FROM artwork WHERE country = ?1 ORDER BY rating DESC, COALESCE(shot_at, archived_at) DESC, id DESC"
     };
     let rec_sql = if is_subnational {
-        "SELECT id, class_id FROM field_record WHERE region = ?1 ORDER BY COALESCE(shot_at, recorded_at) DESC, id DESC"
+        "SELECT id, class_id FROM field_record WHERE region = ?1 ORDER BY COALESCE(rating, 0) DESC, COALESCE(shot_at, recorded_at) DESC, id DESC"
     } else {
-        "SELECT id, class_id FROM field_record WHERE country = ?1 ORDER BY COALESCE(shot_at, recorded_at) DESC, id DESC"
+        "SELECT id, class_id FROM field_record WHERE country = ?1 ORDER BY COALESCE(rating, 0) DESC, COALESCE(shot_at, recorded_at) DESC, id DESC"
     };
 
     {

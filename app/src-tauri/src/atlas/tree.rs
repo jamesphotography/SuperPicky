@@ -150,17 +150,17 @@ fn load_status_map(conn: &Connection, region_code: Option<&str>) -> Result<HashM
     let (art_sql, rec_sql, filter_param): (&str, &str, Option<&str>) = match region_code.filter(|s| !s.is_empty()) {
         Some(code) if code.contains('-') => (
             "SELECT id, class_id, shot_at, is_flying FROM artwork WHERE region = ?1 ORDER BY rating DESC, COALESCE(shot_at, archived_at) DESC, id DESC",
-            "SELECT id, class_id, shot_at, is_flying FROM field_record WHERE region = ?1 ORDER BY COALESCE(shot_at, recorded_at) DESC, id DESC",
+            "SELECT id, class_id, shot_at, is_flying FROM field_record WHERE region = ?1 ORDER BY COALESCE(rating, 0) DESC, COALESCE(shot_at, recorded_at) DESC, id DESC",
             Some(code),
         ),
         Some(code) => (
             "SELECT id, class_id, shot_at, is_flying FROM artwork WHERE country = ?1 ORDER BY rating DESC, COALESCE(shot_at, archived_at) DESC, id DESC",
-            "SELECT id, class_id, shot_at, is_flying FROM field_record WHERE country = ?1 ORDER BY COALESCE(shot_at, recorded_at) DESC, id DESC",
+            "SELECT id, class_id, shot_at, is_flying FROM field_record WHERE country = ?1 ORDER BY COALESCE(rating, 0) DESC, COALESCE(shot_at, recorded_at) DESC, id DESC",
             Some(code),
         ),
         None => (
             "SELECT id, class_id, shot_at, is_flying FROM artwork ORDER BY rating DESC, COALESCE(shot_at, archived_at) DESC, id DESC",
-            "SELECT id, class_id, shot_at, is_flying FROM field_record ORDER BY COALESCE(shot_at, recorded_at) DESC, id DESC",
+            "SELECT id, class_id, shot_at, is_flying FROM field_record ORDER BY COALESCE(rating, 0) DESC, COALESCE(shot_at, recorded_at) DESC, id DESC",
             None,
         ),
     };

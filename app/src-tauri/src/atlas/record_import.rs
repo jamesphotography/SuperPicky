@@ -11,7 +11,7 @@ use xxhash_rust::xxh3::xxh3_64;
 use crate::bird_crop::{crop_bird_jpeg, parse_bbox};
 use crate::geo::Geo;
 use crate::species_ref::{SpeciesInfo, country_of, species};
-use crate::superpicky::{self, BirdHint};
+use crate::superpicky::{self, SuperPickyRecord};
 
 use super::archive::{ArtworkFilter, ArtworkItem, list_artworks};
 use super::db::{AtlasDb, normalize_exif_datetime};
@@ -72,11 +72,10 @@ pub struct SpeciesArchiveDetail {
     pub regions: Vec<String>,
 }
 
-/// 选片结果（只读）里这张照片的鸟框。
-/// Where the cull (read-only) found the bird in this photo.
-fn culled_bird(path: &Path) -> Option<BirdHint> {
+/// 这张照片的选片结果（只读）：鸟框、星级 / This photo's culling record (read-only): bird box and stars.
+pub(super) fn culled_record(path: &Path) -> Option<SuperPickyRecord> {
     let name = path.file_name()?.to_string_lossy().into_owned();
-    superpicky::load_for_folder(path.parent()?, &[name])?.records.into_iter().next()??.bird
+    superpicky::load_for_folder(path.parent()?, &[name])?.records.into_iter().next()?
 }
 
 /// 国家和省州必须属于同一个地方：用户选了就以用户为准，只有 GPS 在同一个国家时才补上省州。
@@ -102,6 +101,17 @@ fn place_of(
 /// Captures an 800px bird-cropped thumbnail from a RAW/JPG photo and stores a frozen
 /// record-only sighting in `field_record` without modifying or copying the original file.
 pub fn add_field_record(db: &AtlasDb, geo: &Geo, req: AddFieldRecordRequest) -> Result<AddFieldRecordResult, String> {
+    add_record(db, geo, req, None)
+}
+
+/// `batch`：批量收录的批次号。这时地区是给没有 GPS 的照片统一选的，照片自己有 GPS 就以 GPS 为准。
+/// `batch`: id of a batch. Its region was chosen for the photos without GPS, so a photo's own GPS wins.
+pub(super) fn add_record(
+    db: &AtlasDb,
+    geo: &Geo,
+    req: AddFieldRecordRequest,
+    batch: Option<&str>,
+) -> Result<AddFieldRecordResult, String> {
     let path = Path::new(&req.photo_path);
     if !path.is_file() {
         return Err(format!("{}: file not found", req.photo_path));
@@ -138,7 +148,11 @@ pub fn add_field_record(db: &AtlasDb, geo: &Geo, req: AddFieldRecordRequest) -> 
         }
         _ => (None, None),
     };
-    let (country, region) = place_of(req.country, req.region, gps_country, gps_region);
+    let (country, region) = if batch.is_some() && gps_country.is_some() {
+        (gps_country, gps_region)
+    } else {
+        place_of(req.country, req.region, gps_country, gps_region)
+    };
 
     let source_folder = path.parent().map(|p| p.to_string_lossy().into_owned());
     let source_filename = path.file_name().map(|n| n.to_string_lossy().into_owned());
@@ -165,6 +179,8 @@ pub fn add_field_record(db: &AtlasDb, geo: &Geo, req: AddFieldRecordRequest) -> 
         }
     }
 
+    let culled = culled_record(path);
+    let rating = culled.as_ref().map(|r| r.rating);
     // Generate 800px bird-cropped preview (fallback to whole-frame thumbnail).
     let thumb_bytes = req
         .bird_bbox
@@ -172,7 +188,7 @@ pub fn add_field_record(db: &AtlasDb, geo: &Geo, req: AddFieldRecordRequest) -> 
         .and_then(parse_bbox)
         .and_then(|b| crop_bird_jpeg(path, &b, RECORD_THUMB_EDGE, RECORD_THUMB_QUALITY))
         .or_else(|| {
-            let hint = culled_bird(path)?;
+            let hint = culled?.bird?;
             crate::thumbs::crop_to_bird(path, None, &hint, RECORD_THUMB_EDGE, RECORD_THUMB_QUALITY)
         })
         .or_else(|| crate::thumbs::make_sized(path, RECORD_THUMB_EDGE, None))
@@ -197,10 +213,11 @@ pub fn add_field_record(db: &AtlasDb, geo: &Geo, req: AddFieldRecordRequest) -> 
         conn.execute(
             "INSERT INTO field_record(
                 record_key, class_id, shot_at, recorded_at, lat, lon, country, region, place_note,
-                source_folder, source_filename, thumb_rel, camera, lens, focal_mm, is_flying
+                source_folder, source_filename, thumb_rel, camera, lens, focal_mm, is_flying,
+                rating, source, external_id
              ) VALUES (
                 ?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%SZ','now'), ?4, ?5, ?6, ?7, ?8,
-                ?9, ?10, ?11, ?12, ?13, ?14, ?15
+                ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18
              )",
             params![
                 record_key,
@@ -218,6 +235,9 @@ pub fn add_field_record(db: &AtlasDb, geo: &Geo, req: AddFieldRecordRequest) -> 
                 lens,
                 focal_mm,
                 i64::from(req.is_flying),
+                rating,
+                if batch.is_some() { super::record_batch::SOURCE } else { "culling_right_click" },
+                batch,
             ],
         )
         .map_err(|e| e.to_string())?;
