@@ -1,7 +1,7 @@
 /**
- * 开场动画的画面。每一帧只由时间 t 决定，任意时刻都能单独重画，以后导出视频也靠这一点。
+ * 开场动画的画面。每一帧只由时间 t 决定，任意时刻都能单独重画，导出视频靠的就是这一点。
  *
- * Draws the opening. Every frame depends on t alone, so any moment can be redrawn; a later video
+ * Draws the opening. Every frame depends on t alone, so any moment can be redrawn; the video
  * export relies on this.
  */
 import type { FamilyNode, OpeningPhoto, OrderNode } from "./atlasApi";
@@ -95,6 +95,8 @@ export class OpeningScene {
   private s = 1;
   /** 树的比例 / Tree scale. */
   private m = 1;
+  /** 树心的高度；竖屏时上移，给下面的数字让位 / Height of the tree's centre; raised in portrait to clear the numbers. */
+  private cy = 0;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -103,6 +105,8 @@ export class OpeningScene {
     private readonly families: readonly FamilyNode[],
     private readonly orderName: (sci: string, zh: string | null) => string,
     private readonly font: string,
+    /** 目名的字号 / Size of the order names. */
+    private readonly label = 13,
   ) {
     const g = canvas.getContext("2d");
     if (!g) throw new Error("no 2d canvas");
@@ -117,14 +121,21 @@ export class OpeningScene {
     this.w = Math.max(1, width);
     this.h = Math.max(1, height);
     this.d = Math.min(density, 2, Math.sqrt(MAX_PIXELS / (this.w * this.h)));
-    this.s = Math.min(this.w / 1600, this.h / 1000) * 1.08;
+    const portrait = this.w < this.h * 0.8;
+    this.s = Math.min(this.w / (portrait ? 1150 : 1600), this.h / 1000) * 1.08;
     this.canvas.width = Math.round(this.w * this.d);
     this.canvas.height = Math.round(this.h * this.d);
     this.tree = buildOpeningTree(this.photos, this.orders, this.families, this.w / this.h);
+    this.cy = this.h * (portrait ? 0.43 : 0.5);
     const flock = buildFlock(this.photos, this.tree);
     this.birds = flock.birds;
     this.end = flock.end;
-    this.m = Math.min(this.w / 2 / this.tree.halfWidth, this.h / 2 / this.tree.halfHeight);
+    this.m = Math.min(this.w / 2 / this.tree.halfWidth, (this.h * (portrait ? 0.37 : 0.5)) / this.tree.halfHeight);
+  }
+
+  /** 实际的画布像素比 / The pixel ratio in use. */
+  density(): number {
+    return this.d;
   }
 
   setPicture(photo: OpeningPhoto, img: HTMLImageElement) {
@@ -222,7 +233,7 @@ export class OpeningScene {
 
   private place(s: Spot, t: number) {
     const m = this.treeScale(t);
-    return { x: this.w / 2 + s.x * m, y: this.h / 2 + s.y * m, r: this.tree.r * m };
+    return { x: this.w / 2 + s.x * m, y: this.cy + s.y * m, r: this.tree.r * m };
   }
 
   private flight(b: Bird, t: number) {
@@ -451,12 +462,12 @@ export class OpeningScene {
   private branches(t: number) {
     const on = seg(t, 4, 1.3);
     if (!on) return;
-    const { g, w, h, tree } = this;
+    const { g, w, cy, tree } = this;
     const m = this.treeScale(t);
     const tips: Pt[] = [];
     const root: Pt = [0, 0];
     g.save();
-    g.translate(w / 2, h / 2);
+    g.translate(w / 2, cy);
     g.scale(m, m);
     g.lineCap = "round";
     g.strokeStyle = `rgba(160,190,178,${0.085 * on})`;
@@ -485,13 +496,13 @@ export class OpeningScene {
     g.fill();
     this.orderNames(t);
     g.restore();
-    this.light(w / 2, h / 2, 150 * m, 0.55 * core * (1 + 0.5 * Math.sin(Math.PI * seg(t, 4.2, 1.2))));
-    for (const [x, y] of tips) this.light(w / 2 + x * m, h / 2 + y * m, 26 * m, 0.9);
+    this.light(w / 2, cy, 150 * m, 0.55 * core * (1 + 0.5 * Math.sin(Math.PI * seg(t, 4.2, 1.2))));
+    for (const [x, y] of tips) this.light(w / 2 + x * m, cy + y * m, 26 * m, 0.9);
   }
 
   private orderNames(t: number) {
     const { g } = this;
-    g.font = `13px ${this.font}`;
+    g.font = `${this.label}px ${this.font}`;
     g.textAlign = "center";
     const named: { p: Pt; half: number }[] = [];
     for (const o of this.tree.orders) {
@@ -506,10 +517,10 @@ export class OpeningScene {
       const text = this.orderName(o.sci, o.zh);
       const half = g.measureText(text).width / 2;
       // 名字会和已经放下的重叠就不写 / A name that would overlap one already written is left out.
-      if (named.some((n) => Math.abs(n.p[0] - o.p[0]) < n.half + half + 6 && Math.abs(n.p[1] - o.p[1]) < 18)) continue;
+      if (named.some((n) => Math.abs(n.p[0] - o.p[0]) < n.half + half + 6 && Math.abs(n.p[1] - o.p[1]) < this.label * 1.4)) continue;
       named.push({ p: o.p, half });
       g.globalAlpha = b * 0.75 * seg(t, 7.2, 0.8);
-      g.fillText(text, o.p[0], o.p[1] + (o.p[1] > 0 ? 22 : -12));
+      g.fillText(text, o.p[0], o.p[1] + (o.p[1] > 0 ? this.label + 9 : -12));
     }
     g.globalAlpha = 1;
   }

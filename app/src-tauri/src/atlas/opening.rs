@@ -3,6 +3,7 @@
 //! Photos for the opening animation: a selection of artworks and records, one of every species first.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use rusqlite::{Connection, params};
 use serde::Serialize;
@@ -174,9 +175,45 @@ fn select(rows: &[Row], hero: usize, is_new: &impl Fn(i64) -> bool) -> Vec<usize
     std::iter::once(hero).chain(ranked.into_iter().map(|r| r.3)).take(MAX_PHOTOS).collect()
 }
 
+/// 只写 MP4，写完整了才换上去，返回实际路径。
+/// Writes an MP4 and nothing else, in place only once complete; returns the path written.
+pub fn save_video(path: &str, video: &[u8]) -> Result<String, String> {
+    let mut path = PathBuf::from(path);
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) {
+        // 用户删掉了扩展名：补上；同名的已经存在就不覆盖，对话框没有问过 / The dialog never asked about this name.
+        path.as_mut_os_string().push(".mp4");
+        if path.exists() {
+            return Err(format!("file exists: {}", path.display()));
+        }
+    }
+    if !path.is_absolute() || video.get(4..8) != Some(b"ftyp".as_slice()) {
+        return Err("bad_request".into());
+    }
+    crate::quick_export::write_atomic(&path, video).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_video_is_saved_whole_and_only_as_mp4() {
+        let dir = TempDir::new("atlas-video");
+        let at = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        let video = b"\0\0\0\x20ftypisom-rest";
+        let saved = save_video(&at("生命树.mp4"), video).unwrap();
+        assert_eq!(std::fs::read(&saved).unwrap(), video);
+        // 对话框已经问过要不要替换 / The dialog has asked about replacing.
+        save_video(&at("生命树.mp4"), b"\0\0\0\x20ftypnew").unwrap();
+        assert_eq!(std::fs::read(&saved).unwrap(), b"\0\0\0\x20ftypnew");
+        // 补上扩展名后撞上已有文件，不覆盖 / An added extension never replaces a file.
+        assert!(save_video(&at("生命树"), video).is_err());
+        assert!(save_video(&at("b"), video).unwrap().ends_with("b.mp4"));
+        assert!(save_video(&at("c.mp4"), b"not a video").is_err());
+        assert!(save_video("relative.mp4", video).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
     use crate::testutil::TempDir;
 
     fn artwork(db: &AtlasDb, id: i64, class_id: i64, shot: &str, added: &str, w: i64, h: i64) {

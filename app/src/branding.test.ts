@@ -41,6 +41,7 @@ describe("SuperPicky branding", () => {
     "applePhotos.folderHint",
     "applePhotos.permBody",
     "lightroom.desc",
+    "atlas.video.credit",
     "about.telemetryDesc",
     "onboarding.telemetryNotice",
     "error.exiftoolUnavailable",

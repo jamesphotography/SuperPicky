@@ -1,13 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ImagePlus, RotateCcw, TreePine } from "lucide-react";
+import { Film, ImagePlus, RotateCcw, TreePine } from "lucide-react";
 import type { Language } from "../i18n";
 import { Button } from "../ui";
 import {
-  atlasThumbUrl,
-  formatShortDate,
-  orderDisplayName,
-  regionDisplayName,
   speciesName,
   type FamilyNode,
   type Opening,
@@ -17,7 +13,9 @@ import {
 } from "./atlasApi";
 import { useEscape } from "./escLayers";
 import { countUp, HOLD_AT, outC, seg, TIME, type Bird } from "./openingPlan";
+import { loadImage, photoUrl } from "./openingPictures";
 import { OpeningScene } from "./openingScene";
+import { freshText, openingOrderName, photoDetails, totalsText } from "./openingText";
 
 export interface OpeningData {
   opening: Opening;
@@ -34,29 +32,19 @@ interface Props {
   onClose: () => void;
   onEnterTree: () => void;
   onSpecies: (classId: number) => void;
+  onExport: () => void;
   /** 有它就是演示：不进鸟种页，结尾引导用户收进自己的照片。
    *  Present for the demo: no species pages, and the end invites the user to add their own photos. */
   demo?: { onImport: () => void; onRecord: () => void; onHide: () => void };
 }
-
-const photoUrl = (p: OpeningPhoto, size: "s" | "l") =>
-  p.demo ? (p.demo[size] ?? p.demo.s) : atlasThumbUrl(p.kind, p.id, size);
 
 /** 照片最多等这么久，没读到的不上场 / Photos still missing after this many seconds sit this one out. */
 const WAIT_SECONDS = 6;
 const SLOW_FRAME = 0.026;
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock"]);
 
-const loadImage = (src: string) =>
-  new Promise<HTMLImageElement>((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = reject;
-    img.src = src;
-  });
-
 /** 开场动画「群鸟归树」，盖住整个窗口 / The opening animation, over the whole window. */
-export function AtlasOpening({ data, regions, still, onClose, onEnterTree, onSpecies, demo }: Props) {
+export function AtlasOpening({ data, regions, still, onClose, onEnterTree, onSpecies, onExport, demo }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const { opening, orders, families } = data;
@@ -72,15 +60,8 @@ export function AtlasOpening({ data, regions, still, onClose, onEnterTree, onSpe
   const [leaving, setLeaving] = useState(false);
   const [hover, setHover] = useState<{ bird: Bird; x: number; y: number } | null>(null);
 
-  const place = (p: OpeningPhoto) => regionDisplayName(p.region ?? p.country, regions, lang);
-  const details = (p: OpeningPhoto) => [place(p), formatShortDate(p.shotAt)].filter(Boolean).join(" · ");
   const lead = opening.photos[0];
-  const freshNames = useMemo(() => {
-    const names = new Map(
-      opening.photos.filter((p) => p.isNew).map((p) => [p.species.classId, speciesName(p.species, lang)]),
-    );
-    return [...names.values()];
-  }, [opening, lang]);
+  const fresh = useMemo(() => freshText(opening, lang, t), [opening, lang, t]);
 
   // 淡出后再离开 / Fade out, then leave.
   const leave = (then: () => void) => {
@@ -95,10 +76,7 @@ export function AtlasOpening({ data, regions, still, onClose, onEnterTree, onSpe
   latest.current = { ended, close };
 
   // 语言在播放中不会变，只用打开时的 / The language does not change while this plays.
-  const orderName = useRef((sci: string, zh: string | null) => {
-    const name = orderDisplayName(sci, zh, lang);
-    return lang === "en" ? name.charAt(0) + name.slice(1).toLowerCase() : name;
-  });
+  const orderName = useRef((sci: string, zh: string | null) => openingOrderName(sci, zh, lang));
 
   useEffect(() => {
     const el = canvas.current;
@@ -124,13 +102,7 @@ export function AtlasOpening({ data, regions, still, onClose, onEnterTree, onSpe
       const n = s.landed(at);
       if (count.current) count.current.textContent = countUp(opening.species, n.spots, n.allSpots).toLocaleString();
       if (totals.current) {
-        const all = s.birds.length;
-        const parts: string[] = [];
-        if (opening.artworks) parts.push(t("atlas.opening.artworks", { count: countUp(opening.artworks, n.birds, all) }));
-        if (opening.records) parts.push(t("atlas.opening.records", { count: countUp(opening.records, n.birds, all) }));
-        if (opening.places) parts.push(t("atlas.opening.places", { count: countUp(opening.places, n.birds, all) }));
-        parts.push(t("atlas.opening.families", { count: countUp(opening.families, n.birds, all) }));
-        totals.current.textContent = parts.join(" · ");
+        totals.current.textContent = totalsText(opening, n.birds, s.birds.length, t);
       }
     };
     const paint = () => {
@@ -248,7 +220,7 @@ export function AtlasOpening({ data, regions, still, onClose, onEnterTree, onSpe
 
       <div ref={caption} className="pointer-events-none absolute bottom-[8vh] left-[5vw] opacity-0 drop-shadow-lg">
         <div className="text-[clamp(1.75rem,3.6vw,3.75rem)] font-semibold">{speciesName(lead.species, lang)}</div>
-        <div className="text-[clamp(0.875rem,1.15vw,1.25rem)] opacity-85">{details(lead)}</div>
+        <div className="text-[clamp(0.875rem,1.15vw,1.25rem)] opacity-85">{photoDetails(lead, regions, lang)}</div>
       </div>
 
       <div ref={stat} className="pointer-events-none absolute bottom-[6vh] left-[4vw] opacity-0 drop-shadow-lg">
@@ -260,14 +232,12 @@ export function AtlasOpening({ data, regions, still, onClose, onEnterTree, onSpe
         </div>
         <div ref={totals} className="mt-3 text-[clamp(0.875rem,1.15vw,1.2rem)] tabular opacity-70" />
         {/* 位置先占好，播完浮现时数字不会跳 / Its place is kept, so the numbers do not jump when it appears. */}
-        {opening.newSpecies > 0 && (
+        {fresh && (
           <div
             className="mt-2 max-w-[28vw] text-sm text-star transition-opacity duration-500"
             style={{ opacity: ended ? 1 : 0 }}
           >
-            {t("atlas.opening.newSpecies", { count: opening.newSpecies })}
-            {freshNames.slice(0, 6).join(lang === "en" ? ", " : "、")}
-            {opening.newSpecies > 6 && "…"}
+            {fresh}
           </div>
         )}
       </div>
@@ -309,7 +279,7 @@ export function AtlasOpening({ data, regions, still, onClose, onEnterTree, onSpe
           />
           <div className="px-3 py-2">
             <div className="text-sm font-medium">{speciesName(hover.bird.photo.species, lang)}</div>
-            <div className="text-xs opacity-70">{details(hover.bird.photo)}</div>
+            <div className="text-xs opacity-70">{photoDetails(hover.bird.photo, regions, lang)}</div>
           </div>
         </div>
       )}
@@ -335,9 +305,14 @@ export function AtlasOpening({ data, regions, still, onClose, onEnterTree, onSpe
               </Button>
             </>
           ) : (
-            <Button size="sm" variant="primary" icon={TreePine} onClick={() => leave(onEnterTree)}>
-              {t("atlas.opening.enterTree")}
-            </Button>
+            <>
+              <Button size="sm" variant="secondary" icon={Film} onClick={() => leave(onExport)}>
+                {t("atlas.video.export")}
+              </Button>
+              <Button size="sm" variant="primary" icon={TreePine} onClick={() => leave(onEnterTree)}>
+                {t("atlas.opening.enterTree")}
+              </Button>
+            </>
           )}
         </div>
       )}

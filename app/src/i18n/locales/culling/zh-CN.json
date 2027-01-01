@@ -1278,6 +1278,21 @@
       "keep": "就用这个",
       "saved": "以后启动时先打开「{{page}}」。"
     },
+    "video": {
+      "export": "导出视频",
+      "title": "导出动画视频",
+      "desc": "用您自己的照片生成 MP4 视频，可以发到社交平台。没有声音，可以在平台上配乐。",
+      "loading": "正在读取照片…",
+      "landscape": "横屏",
+      "portrait": "竖屏",
+      "details": "显示拍摄地点和日期",
+      "credit": "结尾显示「慧眼选鸟 SuperPicky」",
+      "start": "导出视频…",
+      "progress": "正在导出 {{percent}}%",
+      "saved": "已保存 {{name}}",
+      "empty": "还没有自己的照片。收进来几张后就能导出视频。",
+      "noEncoder": "这台电脑的系统不支持生成 H.264 视频，暂时无法导出。"
+    },
     "opening": {
       "title": "生命树开场",
       "play": "播放动画",

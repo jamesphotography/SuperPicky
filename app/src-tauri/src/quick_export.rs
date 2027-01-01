@@ -440,7 +440,7 @@ pub fn resolve_export_path(
     None
 }
 
-fn write_atomic(dst: &Path, data: &[u8]) -> io::Result<()> {
+pub(crate) fn write_atomic(dst: &Path, data: &[u8]) -> io::Result<()> {
     let parent = dst.parent().ok_or_else(|| io::Error::other("no parent dir"))?;
     let seq = EXPORT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = parent.join(format!(".bv-exp-{}-{seq}.tmp", std::process::id()));

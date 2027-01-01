@@ -42,17 +42,19 @@ pub enum Target {
     SourceBird(String),
 }
 
+/// 地址和请求头里的文件路径 / A file path as carried in URLs and headers.
+pub fn decode_path(b64: &str) -> Option<String> {
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b64).ok()?;
+    String::from_utf8(bytes).ok().filter(|s| !s.is_empty())
+}
+
 pub fn parse_url(path: &str) -> Option<Target> {
     let clean = path.split(['?', '#']).next().unwrap_or("").trim_start_matches('/');
-    let decode = |b64: &str| {
-        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b64).ok()?;
-        String::from_utf8(bytes).ok().filter(|s| !s.is_empty())
-    };
     if let Some(b64) = clean.strip_prefix("src-") {
-        return decode(b64).map(Target::SourceFile);
+        return decode_path(b64).map(Target::SourceFile);
     }
     if let Some(b64) = clean.strip_prefix("bird-") {
-        return decode(b64).map(Target::SourceBird);
+        return decode_path(b64).map(Target::SourceBird);
     }
     let parts: Vec<&str> = clean.split('-').collect();
     match parts.as_slice() {

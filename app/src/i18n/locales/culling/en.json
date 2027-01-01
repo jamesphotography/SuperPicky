@@ -1301,6 +1301,21 @@
       "keep": "Keep this",
       "saved": "From now on “{{page}}” opens at startup."
     },
+    "video": {
+      "export": "Export video",
+      "title": "Export the animation as a video",
+      "desc": "Makes an MP4 from your own photos, ready to share. It has no sound; add music where you post it.",
+      "loading": "Reading photos…",
+      "landscape": "Landscape",
+      "portrait": "Portrait",
+      "details": "Show place and date",
+      "credit": "End with the SuperPicky name",
+      "start": "Export video…",
+      "progress": "Exporting {{percent}}%",
+      "saved": "Saved {{name}}",
+      "empty": "There are no photos of your own yet. Add a few and you can export a video.",
+      "noEncoder": "This computer's system cannot create H.264 video, so the export is not available."
+    },
     "opening": {
       "title": "Tree of Life opening",
       "play": "Play animation",

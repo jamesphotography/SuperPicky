@@ -2818,6 +2818,8 @@ pub fn run() {
             #[cfg(feature = "culling")]
             atlas::commands::atlas_demo_species,
             #[cfg(feature = "culling")]
+            atlas::commands::atlas_save_video,
+            #[cfg(feature = "culling")]
             atlas::commands::atlas_opening_photo,
             #[cfg(feature = "culling")]
             atlas::commands::atlas_set_opening_photo,

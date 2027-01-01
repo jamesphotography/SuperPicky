@@ -23,6 +23,7 @@
     "i18next": "^27.2.11",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.88.0",
+    "mediabunny": "^1.66.8",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-i18next": "^18.0.3",

@@ -96,7 +96,8 @@ export function buildOpeningTree(
   families: readonly FamilyNode[],
   aspect: number,
 ): OpeningTree {
-  const stretch = clamp(aspect * 0.82, 1, 1.42);
+  // 竖屏视频里树是竖着的椭圆 / In a portrait video the tree is a tall ellipse.
+  const stretch = aspect < 0.8 ? 0.8 : clamp(aspect * 0.82, 1, 1.42);
   const at = (a: number, r: number): Pt => [Math.cos(a) * r * stretch, Math.sin(a) * r];
   // 键要带上目：有些科在「未归目」下也有一份 / The order is part of the key: some families are also listed without one.
   const speciesOf = new Map<string, OpeningPhoto[]>();

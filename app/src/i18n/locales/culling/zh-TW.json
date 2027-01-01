@@ -1278,6 +1278,21 @@
       "keep": "就用這個",
       "saved": "以後啟動時先開啟「{{page}}」。"
     },
+    "video": {
+      "export": "匯出影片",
+      "title": "匯出動畫影片",
+      "desc": "用您自己的照片產生 MP4 影片，可以發到社群平台。沒有聲音，可以在平台上配樂。",
+      "loading": "正在讀取照片…",
+      "landscape": "橫向",
+      "portrait": "直向",
+      "details": "顯示拍攝地點和日期",
+      "credit": "結尾顯示「慧眼選鳥 SuperPicky」",
+      "start": "匯出影片…",
+      "progress": "正在匯出 {{percent}}%",
+      "saved": "已儲存 {{name}}",
+      "empty": "還沒有自己的照片。收進來幾張後就能匯出影片。",
+      "noEncoder": "這台電腦的系統不支援產生 H.264 影片，暫時無法匯出。"
+    },
     "opening": {
       "title": "生命樹開場",
       "play": "播放動畫",

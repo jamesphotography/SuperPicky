@@ -730,6 +730,9 @@ export const atlasCommitRecords = (items: BatchRecordItem[]) =>
 export const atlasCancelRecords = () => invoke<void>("atlas_cancel_records");
 export const atlasOpening = (since: string | null) => invoke<Opening>("atlas_opening", { since });
 export const atlasDemoSpecies = (classIds: number[]) => invoke<SpeciesInfo[]>("atlas_demo_species", { classIds });
+/** 视频按原始字节送过去，不转 base64；路径放在请求头里 / The bytes go as they are; the path travels in a header. */
+export const atlasSaveVideo = (path: string, video: ArrayBuffer) =>
+  invoke<string>("atlas_save_video", video, { headers: { "x-path": toBase64Url(path) } });
 export const atlasOpeningPhoto = () => invoke<number | null>("atlas_opening_photo");
 export const atlasSetOpeningPhoto = (artworkId: number | null) =>
   invoke<void>("atlas_set_opening_photo", { artworkId });

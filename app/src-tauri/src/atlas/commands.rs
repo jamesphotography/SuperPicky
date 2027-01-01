@@ -272,6 +272,21 @@ pub async fn atlas_demo_species(class_ids: Vec<i64>, state: State<'_, AtlasState
     blocking(&state, move |e| Ok(opening::demo_species(&e.db, &class_ids))).await
 }
 
+/// 保存界面编好的开场视频：内容是原始字节，路径以 base64url 放在 `x-path` 头里。
+/// Saves the opening video the front end encoded: raw bytes, with the path as base64url in `x-path`.
+#[tauri::command]
+pub async fn atlas_save_video(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let path = request
+        .headers()
+        .get("x-path")
+        .and_then(|v| v.to_str().ok())
+        .and_then(super::thumbs::decode_path)
+        .ok_or("bad_request")?;
+    let tauri::ipc::InvokeBody::Raw(video) = request.body() else { return Err("bad_request".into()) };
+    let video = video.clone();
+    tauri::async_runtime::spawn_blocking(move || opening::save_video(&path, &video)).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn atlas_opening_photo(state: State<'_, AtlasState>) -> Result<Option<i64>, String> {
     blocking(&state, |e| Ok(opening::opening_photo(&e.db))).await

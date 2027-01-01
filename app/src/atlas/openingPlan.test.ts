@@ -25,6 +25,15 @@ const photo = (id: number, classId: number, isNew = false): OpeningPhoto => ({
   region: null,
   isNew,
 });
+// 竖屏视频靠它 / The portrait video relies on this.
+it("grows a tall tree for a portrait picture and a wide one otherwise", () => {
+  const photos = Array.from({ length: 60 }, (_, i) => photo(i, i));
+  const tall = buildOpeningTree(photos, orders, families, 9 / 16);
+  const wide = buildOpeningTree(photos, orders, families, 16 / 9);
+  expect(tall.halfHeight).toBeGreaterThan(tall.halfWidth);
+  expect(wide.halfWidth).toBeGreaterThan(wide.halfHeight);
+});
+
 const scene = (photos: OpeningPhoto[]) => {
   const tree = buildOpeningTree(photos, orders, families, 1.6);
   return { tree, ...buildFlock(photos, tree) };

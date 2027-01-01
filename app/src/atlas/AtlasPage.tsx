@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Play,
   Compass,
+  Film,
   FolderOpen,
   History,
   ImagePlus,
@@ -54,6 +55,7 @@ import { PortfolioView } from "./PortfolioView";
 import { RegionNeedsView } from "./RegionNeedsView";
 import { SpeciesArchiveDetail } from "./SpeciesArchiveDetail";
 import { TreeOfLifeView } from "./TreeOfLifeView";
+import { VideoExportDialog } from "./VideoExportDialog";
 
 type Tab = "tree" | "portfolio" | "needs";
 
@@ -62,6 +64,15 @@ interface Props {
   held?: boolean;
   onOpenPhoto?: (folder: string, fileName: string) => void;
   onClose: () => void;
+}
+
+async function readOpening(since: string | null): Promise<OpeningData> {
+  const [opening, tree, families] = await Promise.all([
+    atlasOpening(since),
+    atlasTreeOverview("all", null),
+    atlasTreeFamilies(null, "all", null),
+  ]);
+  return { opening, orders: tree.orders, families };
 }
 
 export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
@@ -88,6 +99,7 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
   const [openingData, setOpeningData] = useState<(OpeningData & { demo: boolean }) | null>(null);
+  const [videoData, setVideoData] = useState<OpeningData | null>(null);
   // 今天还没播过：数据读好前先不显示页面，免得闪一下 / Due today: the page stays hidden until it starts, so nothing flashes.
   const [openingDue, setOpeningDue] = useState(() =>
     autoPlays(getSettings().atlasOpening, reducedMotion(), readSeen(), new Date()),
@@ -95,12 +107,7 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
 
   const loadOpening = useCallback(async (replay: boolean) => {
     const since = sinceFor(replay);
-    const [own, tree, families] = await Promise.all([
-      atlasOpening(since),
-      atlasTreeOverview("all", null),
-      atlasTreeFamilies(null, "all", null),
-    ]);
-    const trees = { orders: tree.orders, families };
+    const { opening: own, ...trees } = await readOpening(since);
     if (own.photos.length) {
       return () => {
         markSeen(since);
@@ -129,6 +136,13 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
       alive = false;
     };
   }, [openingDue, held, loadOpening]);
+
+  // 导出的是用户自己的照片，演示不导出 / The video is made of the user's own photos, never of the demo.
+  const exportVideo = () => {
+    readOpening(sinceFor(true))
+      .then((own) => (own.opening.photos.length ? setVideoData(own) : setNotice(t("atlas.video.empty"))))
+      .catch((e) => setError(atlasErrorText(e, t)));
+  };
 
   const replayOpening = () => {
     loadOpening(true)
@@ -263,7 +277,7 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   // 从访达 / 资源管理器拖成片或文件夹进来，等同「导入成片」。分析中和核对中不接收。
   // Dropping photos or folders is the same as Import; refused while preparing or reviewing.
   const drop = useFolderDrop(
-    preparing || reviewCandidates !== null || recordSource !== null || historyOpen || openingData !== null,
+    preparing || reviewCandidates !== null || recordSource !== null || historyOpen || openingData !== null || videoData !== null,
     (paths) => void startIngest(paths),
     (e) => setError(atlasErrorText(e, t)),
     true,
@@ -299,6 +313,9 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
             The opening plays by itself once a day, so the way to watch it again is labelled and stands out. */}
         <Button size="sm" variant="primary" icon={Play} onClick={replayOpening}>
           {t("atlas.opening.play")}
+        </Button>
+        <Button size="sm" variant="secondary" icon={Film} onClick={exportVideo}>
+          {t("atlas.video.export")}
         </Button>
         <div className="flex-1" />
         <Button size="sm" variant="secondary" icon={TreePine} disabled={preparing} onClick={() => void recordFromCull()}>
@@ -465,6 +482,10 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
             setTab("tree");
             setDetailClassId(classId);
           }}
+          onExport={() => {
+            setVideoData(openingData);
+            setOpeningData(null);
+          }}
           demo={
             openingData.demo
               ? {
@@ -486,6 +507,8 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
           }
         />
       )}
+
+      {videoData && <VideoExportDialog data={videoData} regions={regions} onClose={() => setVideoData(null)} />}
 
       {historyOpen && (
         <RecordHistoryDialog
