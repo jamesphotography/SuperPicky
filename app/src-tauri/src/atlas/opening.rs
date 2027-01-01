@@ -110,6 +110,13 @@ pub fn opening(db: &AtlasDb, since: Option<&str>) -> Result<Opening, String> {
     Ok(out)
 }
 
+/// 演示照片的鸟名和分类：只查自带的鸟种库，不碰用户的图鉴。
+/// Names and families for the demo photos, from the bundled reference only; the user's atlas is not touched.
+pub fn demo_species(db: &AtlasDb, class_ids: &[i64]) -> Vec<SpeciesInfo> {
+    let conn = db.lock();
+    class_ids.iter().take(MAX_PHOTOS).filter_map(|id| species_ref::species(&conn, *id)).collect()
+}
+
 /// 选哪张照片开场；`None` 恢复自动 / Chooses the first photo; `None` goes back to automatic.
 pub fn set_opening_photo(db: &AtlasDb, artwork_id: Option<i64>) -> Result<(), String> {
     let id = artwork_id.map(|id| id.to_string());
@@ -242,6 +249,44 @@ mod tests {
         assert_eq!(new(Some("2026-08-01T00:00:00.000Z")), HashSet::from([103]));
         assert!(new(Some("2026-10-01T00:00:00.000Z")).is_empty());
         assert!(new(None).is_empty());
+    }
+
+    /// 每张演示照片的编号都要能在真正的鸟种库里查到目和科，否则那只鸟没有枝头可落。
+    /// Every demo photo must resolve to an order and family in the real reference, or its bird has no branch.
+    #[test]
+    fn every_demo_photo_has_a_branch() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let reference = rusqlite::Connection::open_with_flags(
+            root.join("resources/species_ref.sqlite"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let (mut photos, mut leads) = (0, 0);
+        for entry in std::fs::read_dir(root.join("../src/assets/openingDemo")).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            let Some(stem) = name.strip_suffix(".webp") else { continue };
+            let id = match stem.strip_prefix("lead-") {
+                Some(id) => {
+                    leads += 1;
+                    id
+                }
+                None => {
+                    photos += 1;
+                    stem.split_once('-').unwrap().0
+                }
+            };
+            let known: i64 = reference
+                .query_row(
+                    "SELECT COUNT(*) FROM species s JOIN taxon t ON t.class_id = s.class_id
+                     WHERE s.class_id = ?1 AND t.order_sci IS NOT NULL AND t.family_sci IS NOT NULL",
+                    [id.parse::<i64>().unwrap()],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(known, 1, "{name}");
+        }
+        assert_eq!(leads, 1);
+        assert!((8..=MAX_PHOTOS).contains(&photos));
     }
 
     #[test]

@@ -1311,7 +1311,14 @@
       "photoSet": "Set as the opening photo. It leads the next showing.",
       "photoAuto": "Back to automatic: the newest landscape photo leads.",
       "setting": "Play the opening once a day",
-      "settingDesc": "Takes effect at once. Click or press any key to skip. It does not play by itself when the system asks for reduced motion."
+      "settingDesc": "Takes effect at once. Click or press any key to skip. It does not play by itself when the system asks for reduced motion.",
+      "demo": "Demo",
+      "demoHint": "This is a demo. Add your own photos and the birds will be yours.",
+      "demoHide": "Don’t show the demo",
+      "demoImport": "Import my photos",
+      "demoHidden": "The demo is off. You can turn it back on in the atlas settings.",
+      "demoSetting": "Play a demo while there are no photos",
+      "demoSettingDesc": "Uses bundled photos while your atlas is empty. It plays by itself only once and adds nothing to your atlas."
     },
     "batch": {
       "history": "Recorded from Culls",

@@ -324,6 +324,8 @@ export interface OpeningPhoto {
   country: string | null;
   region: string | null;
   isNew: boolean;
+  /** 只有演示照片有：随软件带的图片 / Demo photos only: the bundled pictures. */
+  demo?: { s: string; l?: string };
 }
 
 /** 照片最多 150 张，数字是全部的 / At most 150 photos; the numbers cover everything. */
@@ -727,6 +729,7 @@ export const atlasCommitRecords = (items: BatchRecordItem[]) =>
   changingThumbs<BatchRecordResult>("atlas_commit_records", { items });
 export const atlasCancelRecords = () => invoke<void>("atlas_cancel_records");
 export const atlasOpening = (since: string | null) => invoke<Opening>("atlas_opening", { since });
+export const atlasDemoSpecies = (classIds: number[]) => invoke<SpeciesInfo[]>("atlas_demo_species", { classIds });
 export const atlasOpeningPhoto = () => invoke<number | null>("atlas_opening_photo");
 export const atlasSetOpeningPhoto = (artworkId: number | null) =>
   invoke<void>("atlas_set_opening_photo", { artworkId });

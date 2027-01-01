@@ -87,6 +87,8 @@ export interface Settings {
   labBirdStats: boolean;
   /** 每天第一次打开作品图鉴时播放开场动画 / Plays the atlas opening once a day (default on). */
   atlasOpening: boolean;
+  /** 图鉴还空着时用自带照片演示开场 / Shows the opening with bundled photos while the atlas is empty (default on). */
+  atlasOpeningDemo: boolean;
   /** Version number tapped 7 times: Labs shows the hidden features (see advancedFeatures.ts). */
   advancedUnlocked: boolean;
   /** Panorama stitching (hidden, default off). Ask `panoramaOn()`, not this field. */
@@ -154,6 +156,7 @@ const DEFAULTS: Settings = {
   labVideoAnalysis: false,
   labBirdStats: HAS_CULLING,
   atlasOpening: true,
+  atlasOpeningDemo: true,
   advancedUnlocked: false,
   labPanorama: false,
   labAesthetics: false,

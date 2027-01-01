@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RotateCcw, TreePine } from "lucide-react";
+import { ImagePlus, RotateCcw, TreePine } from "lucide-react";
 import type { Language } from "../i18n";
 import { Button } from "../ui";
 import {
@@ -34,7 +34,13 @@ interface Props {
   onClose: () => void;
   onEnterTree: () => void;
   onSpecies: (classId: number) => void;
+  /** 有它就是演示：不进鸟种页，结尾引导用户收进自己的照片。
+   *  Present for the demo: no species pages, and the end invites the user to add their own photos. */
+  demo?: { onImport: () => void; onRecord: () => void; onHide: () => void };
 }
+
+const photoUrl = (p: OpeningPhoto, size: "s" | "l") =>
+  p.demo ? (p.demo[size] ?? p.demo.s) : atlasThumbUrl(p.kind, p.id, size);
 
 /** 照片最多等这么久，没读到的不上场 / Photos still missing after this many seconds sit this one out. */
 const WAIT_SECONDS = 6;
@@ -50,7 +56,7 @@ const loadImage = (src: string) =>
   });
 
 /** 开场动画「群鸟归树」，盖住整个窗口 / The opening animation, over the whole window. */
-export function AtlasOpening({ data, regions, still, onClose, onEnterTree, onSpecies }: Props) {
+export function AtlasOpening({ data, regions, still, onClose, onEnterTree, onSpecies, demo }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const { opening, orders, families } = data;
@@ -154,7 +160,7 @@ export function AtlasOpening({ data, regions, still, onClose, onEnterTree, onSpe
       const [first, ...rest] = opening.photos;
       for (const size of ["l", "s"] as const) {
         try {
-          const img = await loadImage(atlasThumbUrl(first.kind, first.id, size));
+          const img = await loadImage(photoUrl(first, size));
           if (!alive) return;
           s.setLead(img);
           break;
@@ -163,7 +169,7 @@ export function AtlasOpening({ data, regions, still, onClose, onEnterTree, onSpe
         }
       }
       const load = (p: OpeningPhoto) =>
-        loadImage(atlasThumbUrl(p.kind, p.id, "s"))
+        loadImage(photoUrl(p, "s"))
           .then((img) => alive && s.setPicture(p, img))
           .catch(() => {})
           .finally(arrived);
@@ -228,7 +234,7 @@ export function AtlasOpening({ data, regions, still, onClose, onEnterTree, onSpe
       style={{ opacity: leaving ? 0 : 1 }}
       onContextMenu={(e) => e.preventDefault()}
       onClick={(e) => {
-        if (!ended) return close();
+        if (!ended || demo) return close();
         const bird = scene.current?.hit(e.clientX, e.clientY);
         leave(bird ? () => onSpecies(bird.photo.species.classId) : onEnterTree);
       }}
@@ -266,6 +272,28 @@ export function AtlasOpening({ data, regions, still, onClose, onEnterTree, onSpe
         )}
       </div>
 
+      {demo && (
+        <div className="absolute top-[4vh] right-[3vw] flex max-w-64 flex-col items-end gap-2 text-sm">
+          <span className="rounded-full border border-white/30 bg-black/50 px-3 py-1">{t("atlas.opening.demo")}</span>
+          {/* 放在右上角，小窗口里也不压住照片 / In the corner, clear of the photos even in a small window. */}
+          {ended && (
+            <>
+              <p className="text-right opacity-85">{t("atlas.opening.demoHint")}</p>
+              <button
+                type="button"
+                className="underline underline-offset-4 opacity-70 hover:opacity-100"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  leave(demo.onHide);
+                }}
+              >
+                {t("atlas.opening.demoHide")}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
       {hover && ended && (
         <div
           className="pointer-events-none absolute w-72 overflow-hidden rounded-lg border border-white/20 bg-black/85 shadow-2xl"
@@ -275,7 +303,7 @@ export function AtlasOpening({ data, regions, still, onClose, onEnterTree, onSpe
           }}
         >
           <img
-            src={atlasThumbUrl(hover.bird.photo.kind, hover.bird.photo.id, "s")}
+            src={photoUrl(hover.bird.photo, "s")}
             alt=""
             className="h-48 w-full object-cover"
           />
@@ -297,9 +325,20 @@ export function AtlasOpening({ data, regions, still, onClose, onEnterTree, onSpe
               {t("atlas.opening.again")}
             </Button>
           )}
-          <Button size="sm" variant="primary" icon={TreePine} onClick={() => leave(onEnterTree)}>
-            {t("atlas.opening.enterTree")}
-          </Button>
+          {demo ? (
+            <>
+              <Button size="sm" variant="secondary" icon={TreePine} onClick={() => leave(demo.onRecord)}>
+                {t("atlas.batch.btn")}
+              </Button>
+              <Button size="sm" variant="primary" icon={ImagePlus} onClick={() => leave(demo.onImport)}>
+                {t("atlas.opening.demoImport")}
+              </Button>
+            </>
+          ) : (
+            <Button size="sm" variant="primary" icon={TreePine} onClick={() => leave(onEnterTree)}>
+              {t("atlas.opening.enterTree")}
+            </Button>
+          )}
         </div>
       )}
     </div>

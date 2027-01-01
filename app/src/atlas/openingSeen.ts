@@ -26,4 +26,10 @@ export function markSeen(since: string | null, now = new Date()) {
   localStorage.setItem(KEY, JSON.stringify({ day: localDay(now), at: now.toISOString() }));
 }
 
+/** 演示只自动播一次；它不算「播放过」，收进照片当天照样放用户自己的。
+ *  The demo plays by itself only once. It does not count as a showing, so the user's own can play the same day. */
+const DEMO_KEY = "bv.atlasOpeningDemo";
+export const demoSeen = () => localStorage.getItem(DEMO_KEY) !== null;
+export const markDemoSeen = () => localStorage.setItem(DEMO_KEY, "1");
+
 export const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;

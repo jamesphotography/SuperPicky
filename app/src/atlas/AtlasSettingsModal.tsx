@@ -27,7 +27,7 @@ interface Props {
 
 export function AtlasSettingsModal({ open, config, onSaved, onClose }: Props) {
   const { t } = useTranslation();
-  const { atlasOpening } = useSettings();
+  const { atlasOpening, atlasOpeningDemo } = useSettings();
   const [draft, setDraft] = useState<AtlasConfig>(config);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -189,6 +189,12 @@ export function AtlasSettingsModal({ open, config, onSaved, onClose }: Props) {
             label={t("atlas.opening.setting")}
           />
           <span className="pl-9 text-xs text-text-tertiary">{t("atlas.opening.settingDesc")}</span>
+          <Switch
+            checked={atlasOpeningDemo}
+            onChange={(v) => updateSettings({ atlasOpeningDemo: v })}
+            label={t("atlas.opening.demoSetting")}
+          />
+          <span className="pl-9 text-xs text-text-tertiary">{t("atlas.opening.demoSettingDesc")}</span>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-color pt-3">

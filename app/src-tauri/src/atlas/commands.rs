@@ -268,6 +268,11 @@ pub async fn atlas_opening(since: Option<String>, state: State<'_, AtlasState>) 
 }
 
 #[tauri::command]
+pub async fn atlas_demo_species(class_ids: Vec<i64>, state: State<'_, AtlasState>) -> Result<Vec<SpeciesInfo>, String> {
+    blocking(&state, move |e| Ok(opening::demo_species(&e.db, &class_ids))).await
+}
+
+#[tauri::command]
 pub async fn atlas_opening_photo(state: State<'_, AtlasState>) -> Result<Option<i64>, String> {
     blocking(&state, |e| Ok(opening::opening_photo(&e.db))).await
 }

@@ -18,9 +18,10 @@ import {
 } from "lucide-react";
 import { getSuperPickyConfig } from "../superpickyRunner";
 import { recentPaths } from "../recent";
-import { getSettings } from "../settings";
+import { getSettings, updateSettings } from "../settings";
 import { Button, ErrorBanner, IconButton, SegmentedControl, ICON } from "../ui";
 import {
+  atlasDemoSpecies,
   atlasErrorText,
   atlasGetConfig,
   atlasOpening,
@@ -45,8 +46,9 @@ import { AtlasSettingsModal } from "./AtlasSettingsModal";
 import { IngestReviewModal } from "./IngestReviewModal";
 import { RecordBatchDialog, type RecordSource } from "./RecordBatchDialog";
 import { RecordHistoryDialog } from "./RecordHistoryDialog";
+import { buildDemo, demoFiles } from "./openingDemo";
 import { autoPlays } from "./openingPlan";
-import { markSeen, readSeen, reducedMotion, sinceFor } from "./openingSeen";
+import { demoSeen, markDemoSeen, markSeen, readSeen, reducedMotion, sinceFor } from "./openingSeen";
 import { PortfolioView } from "./PortfolioView";
 import { RegionNeedsView } from "./RegionNeedsView";
 import { SpeciesArchiveDetail } from "./SpeciesArchiveDetail";
@@ -81,7 +83,7 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
-  const [openingData, setOpeningData] = useState<OpeningData | null>(null);
+  const [openingData, setOpeningData] = useState<(OpeningData & { demo: boolean }) | null>(null);
   // 今天还没播过：数据读好前先不显示页面，免得闪一下 / Due today: the page stays hidden until it starts, so nothing flashes.
   const [openingDue, setOpeningDue] = useState(() =>
     autoPlays(getSettings().atlasOpening, reducedMotion(), readSeen(), new Date()),
@@ -89,23 +91,33 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
 
   const loadOpening = useCallback(async (replay: boolean) => {
     const since = sinceFor(replay);
-    const [opening, tree, families] = await Promise.all([
+    const [own, tree, families] = await Promise.all([
       atlasOpening(since),
       atlasTreeOverview("all", null),
       atlasTreeFamilies(null, "all", null),
     ]);
-    return opening.photos.length ? { since, data: { opening, orders: tree.orders, families } } : null;
+    const trees = { orders: tree.orders, families };
+    if (own.photos.length) {
+      return () => {
+        markSeen(since);
+        setOpeningData({ opening: own, ...trees, demo: false });
+      };
+    }
+    // 图鉴还空着：用自带的照片演示，自动播只有一次 / Still empty: the bundled photos, by itself only once.
+    if (!getSettings().atlasOpeningDemo || (!replay && demoSeen())) return null;
+    const files = demoFiles();
+    const demo = buildDemo(files, await atlasDemoSpecies([...new Set(files.map((f) => f.classId))]));
+    return () => {
+      markDemoSeen();
+      setOpeningData({ opening: demo, ...trees, demo: true });
+    };
   }, []);
 
   useEffect(() => {
     if (!openingDue) return;
     let alive = true;
     loadOpening(false)
-      .then((res) => {
-        if (!alive || !res) return;
-        markSeen(res.since);
-        setOpeningData(res.data);
-      })
+      .then((play) => alive && play?.())
       // 开场放不出来不影响图鉴本身 / The atlas works without its opening.
       .catch((e) => console.error("atlas opening", e))
       .finally(() => alive && setOpeningDue(false));
@@ -116,11 +128,7 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
 
   const replayOpening = () => {
     loadOpening(true)
-      .then((res) => {
-        if (!res) return setNotice(t("atlas.opening.empty"));
-        markSeen(res.since);
-        setOpeningData(res.data);
-      })
+      .then((play) => (play ? play() : setNotice(t("atlas.opening.empty"))))
       .catch((e) => setError(atlasErrorText(e, t)));
   };
 
@@ -218,6 +226,8 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
   );
 
   const importFiles = async () => {
+    // 先设归档目录，免得挑完照片才被拦下 / The archive folder comes first, not after the photos are picked.
+    if (config && !config.archiveRoot) return setSettingsOpen(true);
     const picked = await pickDialog({
       multiple: true,
       filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp", "tif", "tiff", "heic", "heif"] }],
@@ -428,6 +438,25 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
             setTab("tree");
             setDetailClassId(classId);
           }}
+          demo={
+            openingData.demo
+              ? {
+                  onImport: () => {
+                    setOpeningData(null);
+                    void importFiles();
+                  },
+                  onRecord: () => {
+                    setOpeningData(null);
+                    void recordFromCull();
+                  },
+                  onHide: () => {
+                    setOpeningData(null);
+                    updateSettings({ atlasOpeningDemo: false });
+                    setNotice(t("atlas.opening.demoHidden"));
+                  },
+                }
+              : undefined
+          }
         />
       )}
 
