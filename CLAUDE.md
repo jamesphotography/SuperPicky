@@ -207,6 +207,17 @@ All summary reports must meet the following specifications:
   `platform.system() == "Windows"` 守卫。
   Avoid PowerShell in cross-platform code; guard with `platform.system()` when unavoidable.
 
+## 分支规则 / Branches
+
+- `dev`：日常开发，外部 PR 也提到这里。
+  `dev`: day-to-day development; external PRs target it.
+- `master`：默认分支，只放已发布的版本；每次发版后从 `dev` 用普通合并（保留历史）合入。
+  `master`: the default branch, released versions only; merge `dev` into it (merge commit) after each release.
+- `4.6.x`：从 `v4.6.5` 建立，只给仍用 4.6.x 的 Intel Mac 用户修问题，不与 `dev` 互相合并。
+  `4.6.x`: branched from `v4.6.5`, fixes for Intel Mac users only; never merged with `dev`.
+- `sp5` 与 `nightly` 已于 2027-01-02 并入 `dev` 并删除，不要重建；旧文档里的 `sp5` 即现在的 `dev`。
+  `sp5` and `nightly` were folded into `dev` and deleted on 2027-01-02; do not recreate them. `sp5` in older docs means today's `dev`.
+
 ## 5.0 外壳 `app/` / 5.0 Shell `app/`
 
 - `app/` 是 SuperPicky 5.0 的外壳（Rust + Tauri + React），2026-12 从 Birdsville 并入，保留历史；外壳自己的约定见 `app/CLAUDE.md`。
