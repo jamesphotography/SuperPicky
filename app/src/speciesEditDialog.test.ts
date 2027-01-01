@@ -24,6 +24,7 @@ const render = (count: number, cn: string, initialWhole = false) =>
       initialWhole,
       current: { cn, en: "" },
       onSearch: async () => [],
+      onSessionSpecies: async () => [],
       onApply: async () => {},
       onPlanWhole: async () => ({ photos: 0, bursts: 0, folders: [] }),
       onClose: () => {},

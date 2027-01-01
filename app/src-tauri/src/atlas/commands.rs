@@ -291,8 +291,59 @@ pub async fn atlas_region_needs(region_code: String, state: State<'_, AtlasState
 }
 
 #[tauri::command]
-pub async fn atlas_search_species(query: String, state: State<'_, AtlasState>) -> Result<Vec<SpeciesInfo>, String> {
-    blocking(&state, move |e| Ok(species_ref::search(&e.db.lock(), &query, 30))).await
+pub async fn atlas_search_species(
+    query: String,
+    first: Option<Vec<i64>>,
+    state: State<'_, AtlasState>,
+) -> Result<Vec<SpeciesInfo>, String> {
+    blocking(&state, move |e| {
+        Ok(species_ref::search(&e.db.lock(), &query, 30, &first.unwrap_or_default()))
+    })
+    .await
+}
+
+/// 这次选片拍到的一种鸟 / One species photographed in this cull.
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSpecies {
+    pub species: SpeciesInfo,
+    pub photos: usize,
+    /// 选片记录里的写法 / As written in the cull records.
+    pub names: Vec<String>,
+}
+
+/// 这次选片拍到的鸟种，张数多的在前；鸟名库里查不到的不列，因为选中的名字会写进照片。
+/// The species of this cull, most photographed first. Names the reference does not know are
+/// left out, as the chosen name gets written to the photos.
+#[tauri::command]
+pub async fn superpicky_session_species(
+    root: String,
+    rels: Vec<String>,
+    state: State<'_, AtlasState>,
+) -> Result<Vec<SessionSpecies>, String> {
+    blocking(&state, move |e| {
+        let counted = crate::superpicky::species_counts(Path::new(&root), &rels);
+        Ok(resolve_session_species(&e.db.lock(), counted))
+    })
+    .await
+}
+
+fn resolve_session_species(conn: &rusqlite::Connection, counted: Vec<crate::superpicky::SpeciesCount>) -> Vec<SessionSpecies> {
+    let mut out: Vec<SessionSpecies> = Vec::new();
+    for c in counted {
+        let found = [&c.en, &c.cn].into_iter().find_map(|n| species_ref::class_id_for_name(conn, n));
+        let Some(species) = found.and_then(|id| species_ref::species(conn, id)) else { continue };
+        let names = [c.cn, c.en].into_iter().filter(|n| !n.is_empty());
+        match out.iter_mut().find(|s| s.species.class_id == species.class_id) {
+            Some(s) => {
+                s.photos += c.photos;
+                s.names.extend(names);
+            }
+            None => out.push(SessionSpecies { species, photos: c.photos, names: names.collect() }),
+        }
+    }
+    out.sort_by(|a, b| b.photos.cmp(&a.photos).then(a.species.class_id.cmp(&b.species.class_id)));
+    out
 }
 
 #[tauri::command]

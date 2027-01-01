@@ -316,6 +316,33 @@ fn is_exported_copy(rec: &SuperPickyRecord, culled: &Path, dir: &Path, rel: &str
     at.parent() != Some(dir) && at.is_file()
 }
 
+/// 一种鸟在选片记录里有几张 / How many photos the cull records hold of a species.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpeciesCount {
+    pub cn: String,
+    pub en: String,
+    pub photos: usize,
+}
+
+/// 统计这些照片所属的整次选片，不只是打开的文件夹：打开某个鸟种的子文件夹时，
+/// 里面只有一种鸟，而改鸟种要选的正是其他几种。
+///
+/// Counts over the whole culls these photos belong to, not just the open folder: a species
+/// subfolder holds one species, while a correction needs the others.
+pub fn species_counts(root: &Path, rels: &[String]) -> Vec<SpeciesCount> {
+    let dirs: HashSet<PathBuf> =
+        rels.iter().map(|rel| root.join(Path::new(rel).parent().unwrap_or(Path::new("")))).collect();
+    let dbs: HashSet<PathBuf> = dirs.iter().filter_map(|d| find_db(d)).collect();
+    let mut counts: HashMap<(String, String), usize> = HashMap::new();
+    for rec in dbs.iter().filter_map(|db| load_from_db(db)).flat_map(HashMap::into_values) {
+        let key = (rec.species_cn.unwrap_or_default(), rec.species_en.unwrap_or_default());
+        if rec.has_bird && key != Default::default() {
+            *counts.entry(key).or_default() += 1;
+        }
+    }
+    counts.into_iter().map(|((cn, en), photos)| SpeciesCount { cn, en, photos }).collect()
+}
+
 pub fn load_for_folder(root: &Path, rels: &[String]) -> Option<SuperPickyFolder> {
     let mut dir_to_db: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
     let mut db_cache: HashMap<PathBuf, Option<HashMap<String, SuperPickyRecord>>> = HashMap::new();
@@ -496,6 +523,25 @@ mod tests {
         assert_eq!(folder.matched, 0);
         assert_eq!(folder.unreadable, vec![db.to_string_lossy().into_owned()]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 只打开一个鸟种的子文件夹，也要统计整次选片 / A species subfolder still counts the whole cull.
+    #[test]
+    fn species_counts_cover_the_whole_cull() {
+        let dir = crate::testutil::TempDir::new("sp-session");
+        fs::create_dir_all(dir.path().join(".superpicky")).unwrap();
+        let sub = dir.path().join("2星_良好").join("甲");
+        fs::create_dir_all(&sub).unwrap();
+        let conn = Connection::open(dir.path().join(".superpicky").join("report.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE photos (filename TEXT, has_bird INTEGER, rating INTEGER, bird_species_cn TEXT, bird_species_en TEXT);
+             INSERT INTO photos VALUES ('A',1,2,'甲','Aa'),('B',1,2,'乙','Bb'),('C',1,0,'乙','Bb'),('D',1,1,'',''),('E',0,0,'丙','Cc');",
+        )
+        .unwrap();
+        let mut got = species_counts(&sub, &["A.NEF".to_string()]);
+        got.sort_by_key(|c| c.photos);
+        let want = |cn: &str, en: &str, photos| SpeciesCount { cn: cn.into(), en: en.into(), photos };
+        assert_eq!(got, [want("甲", "Aa", 1), want("乙", "Bb", 2)]);
     }
 
     /// 一张都没对上时，能分出「记录是空的」和「名字对不上」/ No match: empty records or other names.

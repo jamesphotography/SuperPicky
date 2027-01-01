@@ -179,7 +179,12 @@ fn escape_like(s: &str) -> String {
 }
 
 /// Search species by partial match on `en`, `zh`, `zh_tw`, `pinyin`, or `sci`.
-pub fn search(conn: &Connection, q: &str, limit: usize) -> Vec<SpeciesInfo> {
+///
+/// `first` 里的鸟种排在最前。必须在 SQL 里排：取回来再排的话，搜「莺」这类宽泛的字时，
+/// 它们可能已经被 `limit` 截掉了。
+/// Species in `first` come ahead of the rest. Sorted in SQL, since a broad query could
+/// otherwise lose them to `limit` before any later sorting.
+pub fn search(conn: &Connection, q: &str, limit: usize, first: &[i64]) -> Vec<SpeciesInfo> {
     let trimmed = q.trim();
     if trimmed.is_empty() {
         return Vec::new();
@@ -190,7 +195,9 @@ pub fn search(conn: &Connection, q: &str, limit: usize) -> Vec<SpeciesInfo> {
     let contains = format!("%{escaped}%");
     let prefix = format!("{}%", escape_like(&lower));
 
-    let mut stmt = match conn.prepare(
+    let first = first.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+
+    let mut stmt = match conn.prepare(&format!(
         "SELECT s.class_id, s.en, s.zh, s.zh_tw, s.sci,
                 t.order_sci, t.order_zh, t.family_sci, t.family_zh, t.family_en, t.genus, t.genus_zh, t.ioc_sort,
                 r.iucn, r.gbif_rarity_100, r.china_protection,
@@ -217,9 +224,9 @@ pub fn search(conn: &Connection, q: &str, limit: usize) -> Vec<SpeciesInfo> {
             OR COALESCE(s.zh_tw, '') LIKE ?1 ESCAPE '\\'
             OR COALESCE(s.pinyin, '') LIKE ?1 ESCAPE '\\'
             OR COALESCE(s.sci, '') LIKE ?1 ESCAPE '\\'
-         ORDER BY rank ASC, s.class_id ASC
+         ORDER BY s.class_id IN ({first}) DESC, rank ASC, s.class_id ASC
          LIMIT ?4",
-    ) {
+    )) {
         Ok(s) => s,
         Err(_) => return Vec::new(),
     };
@@ -335,6 +342,16 @@ mod tests {
         assert_eq!(class_id_for_name(&conn, "月斑澳蜜鳥"), Some(101));
         assert_eq!(class_id_for_name(&conn, "Dacelo novaeguineae"), Some(102));
         assert_eq!(class_id_for_name(&conn, "Kookaburra"), Some(102));
+    }
+
+    #[test]
+    fn species_of_this_shoot_survive_the_limit() {
+        let conn = test_conn();
+        let ids = |first: &[i64]| search(&conn, "a", 1, first).iter().map(|s| s.class_id).collect::<Vec<_>>();
+        assert_eq!(ids(&[]), [101]);
+        assert_eq!(ids(&[103]), [103]);
+        // 搜不到的不会硬塞进来 / One that does not match is not forced in.
+        assert!(search(&conn, "zzz", 5, &[103]).is_empty());
     }
 
     #[test]

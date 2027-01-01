@@ -1654,8 +1654,21 @@ export interface SpeciesRefInfo {
   gbifRarity: number | null;
 }
 
-export const searchSpeciesRef = (q: string) =>
-  invoke<SpeciesRefInfo[]>("atlas_search_species", { query: q });
+/** `first`：这些鸟种（classId）排在最前 / Species (classId) to list ahead of the rest. */
+export const searchSpeciesRef = (q: string, first: number[] = []) =>
+  invoke<SpeciesRefInfo[]>("atlas_search_species", { query: q, first });
+
+/** 这次选片拍到的一种鸟 / One species photographed in this cull. */
+export interface SessionSpecies {
+  species: SpeciesRefInfo;
+  photos: number;
+  /** 选片记录里的写法 / As written in the cull records. */
+  names: string[];
+}
+
+/** 这些照片所属的整次选片里有哪些鸟种，张数多的在前 / Species of the whole culls these photos belong to, most first. */
+export const superpickySessionSpecies = (root: string, rels: string[]) =>
+  invoke<SessionSpecies[]>("superpicky_session_species", { root, rels });
 
 /** 用户导入的罕见指数（0–10）；没有时为 null / The user's own rarity index (0–10); null without one. */
 export const customRarityLookup = (cn: string | null, en: string | null) =>

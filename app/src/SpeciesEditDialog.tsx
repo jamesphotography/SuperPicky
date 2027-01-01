@@ -7,11 +7,11 @@
  * changes as a group.
  */
 import { errorText } from "./errorText";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pencil, Plus, ScanSearch, Tag, X } from "lucide-react";
 import clsx from "clsx";
-import type { MergePlan, SpeciesRefInfo } from "./api";
+import type { MergePlan, SessionSpecies, SpeciesRefInfo } from "./api";
 import { recordCustomTag, removeCustomTag, useCustomTags } from "./customTags";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { speciesLabel, type ReidOutcome, type SpeciesCandidate, type SpeciesName } from "./spWriteback";
@@ -24,7 +24,11 @@ interface Props {
   initialWhole?: boolean;
   /** Species of the current photo (may be empty). */
   current: { cn: string; en: string };
-  onSearch: (q: string) => Promise<SpeciesRefInfo[]>;
+  onSearch: (q: string, first: number[]) => Promise<SpeciesRefInfo[]>;
+  /** 这次选片拍到的鸟种，打开时先列出来 / Species of this cull, listed on opening. */
+  onSessionSpecies: () => Promise<SessionSpecies[]>;
+  /** 选中的照片不止一种鸟：当前这种也可能是要改成的 / Several species selected: the current one may be the target too. */
+  mixed?: boolean;
   /** Re-identifies the current photo; omitted when SuperPicky cannot. */
   onReidentify?: () => Promise<ReidOutcome>;
   /** Writes the change; rejects with a message to show. */
@@ -40,15 +44,23 @@ interface Choice extends SpeciesName {
   /** Shown in the list and the apply button. */
   label: string;
   confidence?: number | null;
+  /** 这次拍到几张；没拍到为空 / Photos of it in this cull, if any. */
+  photos?: number;
   /** True when entered as a free-text custom (e.g. non-bird) tag rather than from the avian checklist. */
   isCustom?: boolean;
 }
 
-export function SpeciesEditDialog({ count, initialWhole = false, current, onSearch, onReidentify, onApply, onPlanWhole, onMarkNoBird, onClose }: Props) {
+function refChoice(lang: string, s: SpeciesRefInfo, photos?: number): Choice {
+  return { cn: s.zh ?? "", en: s.en, latin: s.sci ?? "", label: speciesLabel(lang, s.zh ?? "", s.en, s.zhTw), photos };
+}
+
+export function SpeciesEditDialog({ count, initialWhole = false, current, onSearch, onSessionSpecies, mixed = false, onReidentify, onApply, onPlanWhole, onMarkNoBird, onClose }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Choice[]>([]);
+  /** 这次拍到的鸟种；读不到时就是空的，照样能搜 / Species of this cull; empty if unreadable, searching still works. */
+  const [session, setSession] = useState<SessionSpecies[]>([]);
   const [candidates, setCandidates] = useState<Choice[] | null>(null);
   const [reidBusy, setReidBusy] = useState(false);
   const [chosen, setChosen] = useState<Choice | null>(null);
@@ -69,6 +81,29 @@ export function SpeciesEditDialog({ count, initialWhole = false, current, onSear
     : null;
 
   useEffect(() => {
+    let live = true;
+    void onSessionSpecies()
+      .then((list) => live && setSession(list))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [onSessionSpecies]);
+
+  /** 改成自己没有意义 / Changing a species to itself does nothing. */
+  const isCurrent = useCallback(
+    (names: (string | null)[]) => !mixed && names.some((n) => n && (n === current.cn || n === current.en)),
+    [mixed, current.cn, current.en],
+  );
+  const sessionChoices = useMemo(
+    () =>
+      session
+        .filter((s) => !isCurrent([...s.names, s.species.zh, s.species.en]))
+        .map((s) => refChoice(lang, s.species, s.photos)),
+    [session, isCurrent, lang],
+  );
+
+  useEffect(() => {
     const q = query.trim();
     const seq = ++searchSeq.current;
     if (!q) {
@@ -76,22 +111,20 @@ export function SpeciesEditDialog({ count, initialWhole = false, current, onSear
       return;
     }
     const timer = window.setTimeout(() => {
-      void onSearch(q)
+      void onSearch(q, session.map((s) => s.species.classId))
         .then((list) => {
           if (seq !== searchSeq.current) return;
           setResults(
-            list.slice(0, 30).map((s) => ({
-              cn: s.zh ?? "",
-              en: s.en,
-              latin: s.sci ?? "",
-              label: speciesLabel(lang, s.zh ?? "", s.en, s.zhTw),
-            })),
+            list
+              .filter((s) => !isCurrent([s.zh, s.en]))
+              .slice(0, 30)
+              .map((s) => refChoice(lang, s, session.find((x) => x.species.classId === s.classId)?.photos)),
           );
         })
         .catch(() => seq === searchSeq.current && setResults([]));
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [query, onSearch, lang]);
+  }, [query, onSearch, lang, session, isCurrent]);
 
   const reidentify = async () => {
     if (!onReidentify) return;
@@ -115,20 +148,20 @@ export function SpeciesEditDialog({ count, initialWhole = false, current, onSear
     }
   };
 
-  const apply = async () => {
-    if (!chosen) return;
+  const apply = async (choice = chosen) => {
+    if (!choice) return;
     setBusy(true);
     setError(null);
     try {
-      const species = { cn: chosen.cn, en: chosen.en, latin: chosen.latin };
+      const species = { cn: choice.cn, en: choice.en, latin: choice.latin };
       if (whole && !plan) {
         setPlan(await onPlanWhole(species));
         setBusy(false);
         return;
       }
       await onApply(species, whole);
-      if (chosen.isCustom) {
-        recordCustomTag(chosen.label);
+      if (choice.isCustom) {
+        recordCustomTag(choice.label);
       }
     } catch (e) {
       setError(errorText(e));
@@ -162,6 +195,8 @@ export function SpeciesEditDialog({ count, initialWhole = false, current, onSear
           chosen && chosen.latin === c.latin && chosen.en === c.en && "bg-accent/20 text-text-primary",
         )}
         onClick={() => setChosen(c)}
+        // 双击直接改；整种改的确认已经显示时，必须点按钮 / Double-click applies, but never past the whole-species preview.
+        onDoubleClick={() => !busy && !plan && void apply(c)}
       >
         <span className="truncate">
           {c.label}
@@ -169,6 +204,12 @@ export function SpeciesEditDialog({ count, initialWhole = false, current, onSear
         </span>
         {c.confidence != null && (
           <span className="tabular shrink-0 text-xs text-text-tertiary">{Math.round(c.confidence)}%</span>
+        )}
+        {c.photos != null && (
+          <span className="tabular shrink-0 text-xs text-text-tertiary">
+            {trimmedQuery && `${t("spSpecies.thisShoot")} · `}
+            {t("spSpecies.photoCount", { count: c.photos })}
+          </span>
         )}
       </button>
     </li>
@@ -258,6 +299,16 @@ export function SpeciesEditDialog({ count, initialWhole = false, current, onSear
             ) : (
               <ul className="m-0 list-none p-0">{candidates.map((c, i) => row(c, `c${i}`))}</ul>
             )}
+          </div>
+        )}
+        {!trimmedQuery && sessionChoices.length > 0 && (
+          <div className="flex flex-col gap-1">
+            <span className="text-2xs font-semibold tracking-wider text-text-tertiary uppercase">
+              {t("spSpecies.session")}
+            </span>
+            <ul className="m-0 max-h-56 list-none overflow-y-auto rounded-md border border-border-color bg-bg-primary/60 p-1">
+              {sessionChoices.map((c, i) => row(c, `s${i}`))}
+            </ul>
           </div>
         )}
         {(results.length > 0 || customChoice) && (

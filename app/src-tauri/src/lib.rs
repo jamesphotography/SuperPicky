@@ -2828,6 +2828,8 @@ pub fn run() {
             #[cfg(feature = "culling")]
             atlas::commands::atlas_search_species,
             #[cfg(feature = "culling")]
+            atlas::commands::superpicky_session_species,
+            #[cfg(feature = "culling")]
             atlas::commands::atlas_match_species_name,
             #[cfg(feature = "culling")]
             atlas::commands::atlas_ref_meta,

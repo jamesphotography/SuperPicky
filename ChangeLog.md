@@ -9,6 +9,7 @@
 - **Change species** stays in the right-click menu, greyed out with the reason, when a photo has no culling record. The results bar also says why when no record matches
 - **Folders without culling records** (for example after moving photos in Lightroom, which leaves the records behind) can now be culled again or reset. You are asked first, as all ratings are cleared
 - **Fixed**: resetting a parent folder could take apart day folders inside it that had no culling records
+- **Change species** now opens with the species found in this cull, most photographed first, and lists them first in searches; double-click to apply
 - Resetting a folder more than 2 levels deep now needs a second confirmation, and one holding several day folders is refused, so a parent folder picked by mistake is not mixed up
 
 ---
@@ -24,6 +25,7 @@
 - **改鸟种**：照片没有选片记录时，右键菜单里显示为灰色并说明原因；一条记录都没对上时，选片结果栏也会说明
 - **没有选片记录的文件夹**（例如在 Lightroom 里移动过照片，记录不会跟着走）现在也能重新选片或重置。会先请你确认，因为星级会全部清除
 - **修复**：重置上级文件夹时，可能把里面没有选片记录的日期文件夹拆开
+- **改鸟种**打开就列出这次拍到的鸟种，张数多的在前，搜索时也排在最前；双击直接改
 - 重置超过 2 层子文件夹的文件夹要再确认一次；里面有多个日期文件夹时不能一起重置，避免误选上级文件夹把照片混在一起
 
 ---

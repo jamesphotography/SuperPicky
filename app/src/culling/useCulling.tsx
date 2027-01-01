@@ -11,6 +11,7 @@ import {
   loadSuperPicky,
   panoProbe,
   searchSpeciesRef,
+  superpickySessionSpecies,
   setPanoMenuVisible,
   setStatsMenuEnabled,
   setBirdidMenuEnabled,
@@ -525,6 +526,11 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     },
     [speciesDialog, t],
   );
+  const sessionSpecies = useCallback(async () => {
+    const cur = host.current.folder();
+    if (!cur || speciesDialog?.generation !== cur.generation) return [];
+    return superpickySessionSpecies(cur.root, cur.entries.map((e) => e.rel));
+  }, [speciesDialog]);
   const reidentifyRef = useCallback(() => {
     const cur = host.current.folder();
     const path = cur && speciesDialog ? entryPath(cur, speciesDialog.ref) : null;
@@ -1428,6 +1434,8 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
           en: sp?.records[speciesDialog.ref]?.speciesEn ?? "",
         }}
         onSearch={searchSpeciesRef}
+        onSessionSpecies={sessionSpecies}
+        mixed={!speciesDialog.whole && new Set(speciesDialog.indices.map((i) => sp?.records[i]?.speciesCn ?? "")).size > 1}
         onReidentify={reidentifyRef}
         onApply={applySpecies}
         onPlanWhole={planSpecies}
