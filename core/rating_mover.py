@@ -1280,6 +1280,53 @@ def merge_bird_species(
     }
 
 
+def plan_species_merge(dir_path: str, photos: list, new_bird_cn: str, new_bird_en: str,
+                       layout: str) -> dict:
+    """
+    整种合并的预览：会改几张、几个连拍组、照片会到哪些文件夹。只读，不动文件和库。
+
+    目录算法与 merge_bird_species 实际搬动时一致：已归进 burst_xxx 的整组只换鸟种那一级，
+    其余按星级和布局计算；直接在根目录下的照片不搬，不计入文件夹。
+
+    参数 / Args:
+        dir_path (str):    批处理根目录（绝对路径）/ batch root
+        photos (list):     待改的 photo 字典，current_path 已是绝对路径 / photos, absolute paths
+        new_bird_cn (str): 新中文鸟名 / new Chinese name
+        new_bird_en (str): 新英文鸟名 / new English name
+        layout (str):      目录布局 / folder layout
+
+    返回 / Returns:
+        dict: {"photos": 张数, "bursts": 连拍组数, "folders": [相对目录]}；目录用 "/" 分隔，
+            空串表示批次根目录 / folders use "/", and "" is the batch root
+
+    Preview of a whole-species merge (read-only). Folders follow the rules the real
+    move uses; photos sitting directly in the root do not move and add no folder.
+    """
+    layout = normalize_layout(layout)
+    name = _folder_bird_name(new_bird_cn, new_bird_en)
+    folders: set = set()
+    for photo in photos:
+        current = photo.get("current_path") or photo.get("original_path") or ""
+        if not current or not lies_inside(current, dir_path):
+            continue
+        rel = os.path.relpath(current, dir_path)
+        if _is_in_root(rel):
+            continue
+        parts = os.path.normpath(os.path.dirname(rel)).split(os.sep)
+        if photo.get("burst_id") and _in_burst_folder(dir_path, current) and len(parts) == 3:
+            species_at = 0 if layout == "species-first" else 1
+            parts[species_at] = name or parts[species_at]
+            folders.add("/".join(parts[:2]))
+        else:
+            folders.add(compute_target_folder(
+                photo.get("rating") or 0, name or None, layout).replace(os.sep, "/"))
+    return {
+        "photos": len(photos),
+        "bursts": len({p.get("burst_id") for p in photos if p.get("burst_id")}),
+        "folders": sorted(folders),
+    }
+
+
 def _group_by_burst(photos: list) -> list:
     """
     把照片按 burst_id 分组：同一连拍组只保留一个代表用于调用移动逻辑，

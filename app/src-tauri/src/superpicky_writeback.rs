@@ -319,6 +319,7 @@ pub struct ReidOutcome {
 
 pub const CAP_SET_SPECIES: &str = "set-species";
 pub const CAP_MERGE_SPECIES: &str = "merge-species";
+pub const CAP_MERGE_SPECIES_PLAN: &str = "merge-species-plan";
 pub const CAP_MARK_NO_BIRD: &str = "mark-no-bird";
 pub const CAP_REIDENTIFY: &str = "reidentify";
 pub const CAP_FORGET_MISSING: &str = "forget-missing";
@@ -630,16 +631,52 @@ pub fn merge_species(
         cfg,
         CAP_MERGE_SPECIES,
         &[any_file.to_path_buf()],
-        |root, _files| {
-            let mut args: Vec<OsString> =
-                vec!["merge-species".into(), root.as_os_str().to_os_string()];
-            args.extend(species_args("from-", from));
-            args.extend(species_args("", to));
-            args.push("--latin".into());
-            args.push(to.latin.clone().into());
-            args
-        },
+        |root, _files| merge_args(root, from, to),
     )
+}
+
+/// 整种合并的预览 / What a whole-species merge would change.
+#[derive(Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct MergePlan {
+    pub photos: u32,
+    pub bursts: u32,
+    /// 相对批次根目录，空串是根目录本身 / Relative to the batch; empty means the batch itself.
+    pub folders: Vec<String>,
+}
+
+/// Asks the engine what `merge_species` with the same arguments would change; changes nothing.
+pub fn merge_species_plan(
+    state: &WritebackState,
+    cfg: &SuperPickyConfig,
+    any_file: &Path,
+    from: &SpeciesName,
+    to: &SpeciesName,
+) -> Result<MergePlan, String> {
+    require(state, cfg, CAP_MERGE_SPECIES_PLAN)?;
+    let (groups, _) = group_by_batch(&[any_file.to_path_buf()]);
+    let Some((root, _)) = groups.into_iter().next() else {
+        return Ok(MergePlan::default());
+    };
+    let mut args = merge_args(&root, from, to);
+    args.push("--dry-run".into());
+    args.push("--jsonl".into());
+    let _serial = state.run.lock().unwrap_or_else(|e| e.into_inner());
+    let (stdout, stderr) = run_cli(cfg, &args, writeback_timeout(1))?;
+    let plan = stdout
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l.trim()).ok())
+        .find(|v| v["event"] == "merge_plan")
+        .and_then(|v| serde_json::from_value(v).ok());
+    plan.ok_or_else(|| parse_output(&stdout).2.unwrap_or_else(|| tail(&stderr, 20)))
+}
+
+fn merge_args(root: &Path, from: &SpeciesName, to: &SpeciesName) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec!["merge-species".into(), root.as_os_str().to_os_string()];
+    args.extend(species_args("from-", from));
+    args.extend(species_args("", to));
+    args.push("--latin".into());
+    args.push(to.latin.clone().into());
+    args
 }
 
 fn stem_lower(path: &Path) -> String {
@@ -1186,8 +1223,9 @@ mod tests {
         fs::write(
             &script,
             format!(
-                "#!/bin/sh\nif [ \"$1\" = version ]; then echo '{{\"version\":\"4.7\",\"api\":1,\"capabilities\":[\"set-species\",\"merge-species\",\"mark-no-bird\"]}}'; exit 0; fi\n\
+                "#!/bin/sh\nif [ \"$1\" = version ]; then echo '{{\"version\":\"4.7\",\"api\":1,\"capabilities\":[\"set-species\",\"merge-species\",\"merge-species-plan\",\"mark-no-bird\"]}}'; exit 0; fi\n\
                  printf '%s\\n' \"$@\" >> '{}'\n\
+                 echo '{{\"event\":\"merge_plan\",\"photos\":3,\"bursts\":1,\"folders\":[\"a/b\"]}}'\n\
                  echo '{{\"event\":\"result\",\"file\":\"x\",\"ok\":true,\"moved\":true,\"path\":\"/n/x.NEF\"}}'\n\
                  echo '{{\"event\":\"done\",\"status\":\"ok\"}}'\n",
                 args_log.display()
@@ -1216,6 +1254,10 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(merge_species(&state, &cfg, &file, &from, &to).status, "ok");
+        let plan = merge_species_plan(&state, &cfg, &file, &from, &to).unwrap();
+        assert_eq!(plan, MergePlan { photos: 3, bursts: 1, folders: vec!["a/b".into()] });
+        let asked = fs::read_to_string(&args_log).unwrap();
+        assert!(asked.trim_end().ends_with("--dry-run\n--jsonl"), "a preview must never run the real merge");
         assert_eq!(mark_no_bird(&state, &cfg, std::slice::from_ref(&file)).status, "ok");
         let logged = fs::read_to_string(&args_log).unwrap();
         let lines: Vec<&str> = logged.lines().collect();
@@ -1238,7 +1280,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            &lines[10..lines.len() - 4],
+            &lines[10..23], // the preview follows, checked above
             &[
                 "merge-species",
                 &root_s,

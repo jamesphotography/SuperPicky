@@ -25,6 +25,7 @@ const render = (count: number, cn: string, initialWhole = false) =>
       current: { cn, en: "" },
       onSearch: async () => [],
       onApply: async () => {},
+      onPlanWhole: async () => ({ photos: 0, bursts: 0, folders: [] }),
       onClose: () => {},
     }),
   );

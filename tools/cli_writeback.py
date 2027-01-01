@@ -71,6 +71,7 @@ def add_writeback_commands(subparsers: argparse._SubParsersAction) -> None:
     p_merge.add_argument('--from-cn', default='', help=t('cli.help_wb_from_cn'))
     p_merge.add_argument('--from-en', default='', help=t('cli.help_wb_from_en'))
     _species_target(p_merge)
+    p_merge.add_argument('--dry-run', action='store_true', help=t('cli.help_wb_dry_run'))
 
     p_no_bird = subparsers.add_parser('mark-no-bird', help=t('cli.cmd_mark_no_bird'))
     _common(p_no_bird)
@@ -407,6 +408,33 @@ def cmd_set_species(args: argparse.Namespace, *, out: Optional[TextIO] = None) -
         db.close()
 
 
+def _preview_merge(args: argparse.Namespace, o: _Output, photos: List[Dict[str, Any]]) -> int:
+    """
+    merge-species --dry-run：只报告会改几张、几个连拍组、搬到哪些文件夹，什么都不改。
+
+    参数 / Parameters:
+        args (argparse.Namespace): directory / cn / en / latin
+        o (_Output): 输出 / Output.
+        photos (List[Dict[str, Any]]): 源鸟种的全部照片 / Every photo of the source species.
+
+    返回 / Returns:
+        int: 退出码 / Exit code.
+
+    Reports what a whole-species merge would change, without changing anything.
+    """
+    from advanced_config import get_advanced_config
+    from core.rating_mover import plan_species_merge
+
+    cn, en, _latin = _resolve_species(args.cn, args.en, args.latin)
+    if not (cn or en):
+        return o.fatal(t('cli.wb_no_species'))
+    o.start(args.directory, len(photos))
+    plan = plan_species_merge(
+        args.directory, photos, cn, en, get_advanced_config().folder_layout)
+    o.event({"event": "merge_plan", **plan}, json.dumps(plan, ensure_ascii=False))
+    return o.done(0, {"total": len(photos)}, "")
+
+
 def cmd_merge_species(args: argparse.Namespace, *, out: Optional[TextIO] = None) -> int:
     """
     merge-species：把某个鸟种的全部照片改为另一个鸟种（整种合并）。
@@ -431,6 +459,8 @@ def cmd_merge_species(args: argparse.Namespace, *, out: Optional[TextIO] = None)
     try:
         rows = photos_of_species(db.get_all_photos(), args.from_cn, args.from_en)
         photos = [resolve_photo_paths(r, args.directory) for r in rows]
+        if getattr(args, "dry_run", False):
+            return _preview_merge(args, o, photos)
         return _run_species_change(args, o, db, photos, [])
     finally:
         db.close()

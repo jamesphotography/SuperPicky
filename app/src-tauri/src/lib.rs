@@ -2753,6 +2753,8 @@ pub fn run() {
             #[cfg(feature = "culling")]
             culling::superpicky_merge_species,
             #[cfg(feature = "culling")]
+            culling::superpicky_merge_species_plan,
+            #[cfg(feature = "culling")]
             culling::superpicky_reidentify,
             #[cfg(feature = "culling")]
             culling::superpicky_forget_missing,

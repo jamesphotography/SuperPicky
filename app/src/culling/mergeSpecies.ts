@@ -3,7 +3,7 @@
  * Changes a whole species. The engine handles one culled folder at a time, while a batch to review
  * spans several days, so each day gets its own call.
  */
-import { superpickyMergeSpecies, type Opened, type SuperPickyFolder, type SuperPickyRecord } from "../api";
+import { superpickyMergeSpecies, superpickyMergeSpeciesPlan, type MergePlan, type Opened, type SuperPickyFolder, type SuperPickyRecord } from "../api";
 import { entryPath } from "../entryPath";
 import { errorText } from "../errorText";
 import type { SpeciesName, WritebackOutcome } from "../spWriteback";
@@ -33,6 +33,28 @@ export function joinOutcomes(all: readonly WritebackOutcome[]): WritebackOutcome
     unmanaged: all.flatMap((o) => o.unmanaged),
     detail: all.find((o) => o.detail)?.detail ?? null,
   };
+}
+
+/** 整种改会改几张、到哪些文件夹；待复核的一批跨几天，各天合计。What changing the whole species would do, all days together. */
+export async function planWholeSpecies(
+  cur: Opened,
+  sp: SuperPickyFolder,
+  ref: number,
+  to: SpeciesName,
+  cfg: ReturnType<typeof getSuperPickyConfig>,
+): Promise<MergePlan> {
+  const rec = sp.records[ref];
+  const from = { cn: rec?.speciesCn ?? "", en: rec?.speciesEn ?? "", latin: "" };
+  const sum: MergePlan = { photos: 0, bursts: 0, folders: [] };
+  for (const i of cur.review ? onePerFolder(sp.records, ref) : [ref]) {
+    const path = entryPath(cur, i);
+    if (!path) continue;
+    const p = await superpickyMergeSpeciesPlan(path, from, to, cfg);
+    sum.photos += p.photos;
+    sum.bursts += p.bursts;
+    sum.folders = [...new Set([...sum.folders, ...p.folders])];
+  }
+  return sum;
 }
 
 export async function mergeWholeSpecies(

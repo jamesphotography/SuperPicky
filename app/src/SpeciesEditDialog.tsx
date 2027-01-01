@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pencil, Plus, ScanSearch, Tag, X } from "lucide-react";
 import clsx from "clsx";
-import type { SpeciesRefInfo } from "./api";
+import type { MergePlan, SpeciesRefInfo } from "./api";
 import { recordCustomTag, removeCustomTag, useCustomTags } from "./customTags";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
 import { speciesLabel, type ReidOutcome, type SpeciesCandidate, type SpeciesName } from "./spWriteback";
@@ -29,6 +29,8 @@ interface Props {
   onReidentify?: () => Promise<ReidOutcome>;
   /** Writes the change; rejects with a message to show. */
   onApply: (species: SpeciesName, wholeSpecies: boolean) => Promise<void>;
+  /** 整种改之前先问引擎会改什么。Asks what changing the whole species would do, before doing it. */
+  onPlanWhole: (species: SpeciesName) => Promise<MergePlan>;
   /** Marks the photos as not a bird; omitted when the engine cannot. */
   onMarkNoBird?: () => Promise<void>;
   onClose: () => void;
@@ -42,7 +44,7 @@ interface Choice extends SpeciesName {
   isCustom?: boolean;
 }
 
-export function SpeciesEditDialog({ count, initialWhole = false, current, onSearch, onReidentify, onApply, onMarkNoBird, onClose }: Props) {
+export function SpeciesEditDialog({ count, initialWhole = false, current, onSearch, onReidentify, onApply, onPlanWhole, onMarkNoBird, onClose }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const [query, setQuery] = useState("");
@@ -52,6 +54,9 @@ export function SpeciesEditDialog({ count, initialWhole = false, current, onSear
   const [chosen, setChosen] = useState<Choice | null>(null);
   const [whole, setWhole] = useState(initialWhole);
   const [busy, setBusy] = useState(false);
+  /** 整种改的确认内容；换了鸟种或取消勾选就作废。The preview to confirm; dropped when the choice changes. */
+  const [plan, setPlan] = useState<MergePlan | null>(null);
+  useEffect(() => setPlan(null), [chosen, whole]);
   /** 「这不是鸟」点第一下只问，点第二下才写。 / The first click asks, the second one writes. */
   const [askNoBird, setAskNoBird] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -115,7 +120,13 @@ export function SpeciesEditDialog({ count, initialWhole = false, current, onSear
     setBusy(true);
     setError(null);
     try {
-      await onApply({ cn: chosen.cn, en: chosen.en, latin: chosen.latin }, whole);
+      const species = { cn: chosen.cn, en: chosen.en, latin: chosen.latin };
+      if (whole && !plan) {
+        setPlan(await onPlanWhole(species));
+        setBusy(false);
+        return;
+      }
+      await onApply(species, whole);
       if (chosen.isCustom) {
         recordCustomTag(chosen.label);
       }
@@ -288,6 +299,26 @@ export function SpeciesEditDialog({ count, initialWhole = false, current, onSear
           count === 1 && <p className="m-0 text-text-secondary">{t("spSpecies.multiSelectHint")}</p>
         )}
         <p className="m-0 text-xs text-text-tertiary">{t("spSpecies.note")}</p>
+        {plan && chosen && (
+          <div className="flex flex-col gap-1.5 rounded-md border border-warning/35 bg-warning/10 p-2.5 text-xs" role="alert">
+            <span className="font-medium text-warning">
+              {t("spSpecies.wholeConfirm", { count: plan.photos, from: currentLabel, to: chosen.label })}
+            </span>
+            {plan.bursts > 0 && <span>{t("spSpecies.wholeBursts", { count: plan.bursts })}</span>}
+            {plan.folders.length > 0 ? (
+              <>
+                <span className="text-text-secondary">{t("spSpecies.wholeFolders")}</span>
+                <ul className="m-0 flex max-h-32 list-none flex-col gap-0.5 overflow-y-auto p-0 font-mono">
+                  {plan.folders.map((f) => (
+                    <li key={f} className="break-all">{f || t("spSpecies.wholeRoot")}</li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <span className="text-text-secondary">{t("spSpecies.wholeNoMove")}</span>
+            )}
+          </div>
+        )}
         {askNoBird && <p className="m-0 text-xs text-warning">{t("spSpecies.noBirdNote")}</p>}
         {error && <ErrorBanner copyText={error}>{error}</ErrorBanner>}
         <div className="flex justify-end gap-2 pt-1">
@@ -299,9 +330,13 @@ export function SpeciesEditDialog({ count, initialWhole = false, current, onSear
           <Button variant="ghost" onClick={onClose} disabled={busy}>
             {t("batches.cancel")}
           </Button>
-          <Button variant="primary" icon={Pencil} onClick={() => void apply()} disabled={!chosen || busy}>
+          <Button variant="primary" icon={Pencil} onClick={() => void apply()} disabled={!chosen || busy || plan?.photos === 0}>
             {busy
-              ? t("spSpecies.applying")
+              ? whole && !plan
+                ? t("spSpecies.wholeChecking")
+                : t("spSpecies.applying")
+              : plan
+                ? t("spSpecies.wholeApply", { count: plan.photos })
               : chosen
                 ? t("spSpecies.apply", { name: chosen.label })
                 : t("spSpecies.pick")}

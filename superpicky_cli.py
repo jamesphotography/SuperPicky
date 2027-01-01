@@ -169,7 +169,9 @@ def cmd_version(args: argparse.Namespace, *, out: Optional[Any] = None) -> int:
                              "set-rating-pick",
                              # 按照片操作的写回命令接受 --files-from
                              # Per-photo write-back commands take --files-from
-                             "files-from"],
+                             "files-from",
+                             # merge-species 接受 --dry-run / merge-species takes --dry-run
+                             "merge-species-plan"],
         }
         target.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         target.flush()

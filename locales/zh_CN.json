@@ -1683,6 +1683,7 @@
     "wb_reidentify_done": "重新识别完成：{total} 张，失败 {failed} 张",
     "cmd_forget_missing": "删掉文件已不在的照片记录（外部浏览器删除照片后用）",
     "cmd_rename_photos": "照片改名后，让选片结果跟着换到新文件名",
+    "help_wb_dry_run": "只报告会改哪些照片，不实际修改",
     "help_wb_map": "列出改名文件的 JSON 文件：[{\"from\": 旧路径, \"to\": 新路径}]",
     "wb_bad_map": "读不出改名清单：{error}",
     "help_wb_files_from": "列出照片的 JSON 文件：[\"路径\", ...]（照片太多、命令行放不下时用）",

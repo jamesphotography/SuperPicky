@@ -91,7 +91,7 @@ import {
   type CullingView,
   type SpFilter,
 } from "./filter";
-import { mergeWholeSpecies } from "./mergeSpecies";
+import { mergeWholeSpecies, planWholeSpecies } from "./mergeSpecies";
 import type { Culling, CullingHostRef, CullingState, FolderOpenedOptions } from "./types";
 
 /**
@@ -515,6 +515,15 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     },
     // refreshAfterWriteback and host are refs.
     [speciesDialog, ratingWriteback, t],
+  );
+  const planSpecies = useCallback(
+    (species: SpeciesName) => {
+      const cur = host.current.folder();
+      if (!cur || !speciesDialog || speciesDialog.generation !== cur.generation || !spRef.current)
+        return Promise.reject(new Error(t("spSpecies.folderChanged")));
+      return planWholeSpecies(cur, spRef.current, speciesDialog.ref, species, getSuperPickyConfig());
+    },
+    [speciesDialog, t],
   );
   const reidentifyRef = useCallback(() => {
     const cur = host.current.folder();
@@ -1416,6 +1425,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
         onSearch={searchSpeciesRef}
         onReidentify={reidentifyRef}
         onApply={applySpecies}
+        onPlanWhole={planSpecies}
         onMarkNoBird={engineCaps.has("mark-no-bird") ? () => applySpecies("noBird", false) : undefined}
         onClose={() => setSpeciesDialog(null)}
       />

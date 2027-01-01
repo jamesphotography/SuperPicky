@@ -897,6 +897,24 @@ pub(crate) async fn superpicky_merge_species(
     .map_err(|e| e.to_string())
 }
 
+/// 整种合并前的预览，不改任何东西 / Preview of a whole-species merge; changes nothing.
+#[tauri::command]
+pub(crate) async fn superpicky_merge_species_plan(
+    path: String,
+    from: superpicky_writeback::SpeciesName,
+    to: superpicky_writeback::SpeciesName,
+    config: Option<superpicky_run::SuperPickyConfig>,
+    state: State<'_, Arc<superpicky_writeback::WritebackState>>,
+) -> Result<superpicky_writeback::MergePlan, String> {
+    let cfg = superpicky_run::resolve_config(config);
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        superpicky_writeback::merge_species_plan(&state, &cfg, std::path::Path::new(&path), &from, &to)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Re-identifies `paths` with SuperPicky (read-only) and returns candidate species.
 #[tauri::command]
 pub(crate) async fn superpicky_reidentify(

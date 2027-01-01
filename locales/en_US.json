@@ -1683,6 +1683,7 @@
     "wb_reidentify_done": "Re-identify done: {total} photos, {failed} failed",
     "cmd_forget_missing": "Forget the records of photos whose file is gone (after an external browser deleted them)",
     "cmd_rename_photos": "Move culling results to the new names after photos were renamed",
+    "help_wb_dry_run": "Only report what would change; change nothing",
     "help_wb_map": "JSON file listing the renamed files: [{\"from\": old path, \"to\": new path}]",
     "wb_bad_map": "Cannot read the rename list: {error}",
     "help_wb_files_from": "JSON file listing the photos: [\"path\", ...] (for more photos than a command line can hold)",

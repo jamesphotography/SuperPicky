@@ -312,6 +312,45 @@ def test_merge_species_retags_every_photo_of_the_species(tmp_path, writer):
     assert _events(buf)[-1]["summary"]["total"] == 2
 
 
+@pytest.mark.parametrize("burst", [None, 7])
+def test_merge_preview_names_the_folders_the_merge_then_uses(tmp_path, writer, burst):
+    """预览只读；它报的文件夹必须就是随后真正合并用到的文件夹。"""
+    from tools.cli_writeback import cmd_merge_species
+    _make_batch(tmp_path, [("IMG_1", 3, "家燕", "Barn Swallow", burst),
+                           ("IMG_2", 3, "家燕", "Barn Swallow", burst),
+                           ("IMG_3", 2, "家燕", "Barn Swallow", None),
+                           ("IMG_4", 3, "白鹡鸰", "White Wagtail", None)])
+    names = dict(directory=str(tmp_path), from_cn="家燕", from_en="",
+                 cn="金腰燕", en="Red-rumped Swallow")
+    before = _rows(tmp_path)
+
+    buf = io.StringIO()
+    assert cmd_merge_species(_args(dry_run=True, **names), out=buf) == 0
+    plan = [e for e in _events(buf) if e["event"] == "merge_plan"][0]
+    assert (plan["photos"], plan["bursts"]) == (3, 1 if burst else 0)
+    assert _rows(tmp_path) == before and not writer.species
+    assert all((tmp_path / r["current_path"]).exists() for r in before.values())
+
+    assert cmd_merge_species(_args(**names), out=io.StringIO()) == 0
+    used = set()
+    for name, row in _rows(tmp_path).items():
+        if name != "IMG_4":
+            folder = Path(row["current_path"]).parent
+            used.add((folder.parent if folder.name.startswith("burst_") else folder).as_posix())
+    assert set(plan["folders"]) == used
+
+
+def test_merge_preview_lists_no_folder_for_photos_left_in_place(tmp_path, writer):
+    """照片留在原处（都在根目录）时不列文件夹。"""
+    from tools.cli_writeback import cmd_merge_species
+    _make_loose_burst(tmp_path)
+    buf = io.StringIO()
+    cmd_merge_species(_args(directory=str(tmp_path), from_cn="家燕", from_en="", cn="金腰燕",
+                            en="Red-rumped Swallow", dry_run=True), out=buf)
+    plan = [e for e in _events(buf) if e["event"] == "merge_plan"][0]
+    assert (plan["photos"], plan["folders"]) == (4, [])
+
+
 # ------------------------------------------------------------------ reidentify
 
 def test_reidentify_lists_candidates_and_writes_nothing(tmp_path, writer, monkeypatch):

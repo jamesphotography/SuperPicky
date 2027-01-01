@@ -1456,6 +1456,18 @@ export const superpickyMergeSpecies = (
   to: SpeciesName,
   config?: SuperPickyConfig | null,
 ) => invoke<WritebackOutcome>("superpicky_merge_species", { path, from, to, config: config ?? null });
+/** 整种合并会改什么；folders 相对批次，空串是批次根目录。What a whole-species merge would change. */
+export interface MergePlan {
+  photos: number;
+  bursts: number;
+  folders: string[];
+}
+export const superpickyMergeSpeciesPlan = (
+  path: string,
+  from: SpeciesName,
+  to: SpeciesName,
+  config?: SuperPickyConfig | null,
+) => invoke<MergePlan>("superpicky_merge_species_plan", { path, from, to, config: config ?? null });
 /** Re-identifies `paths` with SuperPicky (read-only); returns candidate species. */
 export const superpickyReidentify = (paths: string[], top: number, config?: SuperPickyConfig | null) =>
   invoke<ReidOutcome>("superpicky_reidentify", { paths, top, config: config ?? null });
