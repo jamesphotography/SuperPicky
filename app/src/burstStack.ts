@@ -384,3 +384,15 @@ export function countBurstControlItems(
   }
   return { culled, others };
 }
+
+/**
+ * 按 S 时要展开 / 折叠的连拍组：当前照片所在的那一组。放映时没有，否则放映会被限制在这一组里。
+ * The burst that S expands or collapses: that of the current photo. None during a slideshow, which would otherwise be limited to that burst.
+ */
+export function burstForKey(
+  selected: number | null,
+  stackByMember: ReadonlyMap<number, BurstStack>,
+  slideshow: boolean,
+): BurstStack | undefined {
+  return slideshow || selected === null ? undefined : stackByMember.get(selected);
+}

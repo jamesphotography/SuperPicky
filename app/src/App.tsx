@@ -136,6 +136,7 @@ import { originalsOf, placeEdited, recordOrOriginal } from "./edited";
 import { buildTimeKeys, compareEntryIndices, loadSortOrder, saveSortOrder, type SortOrder } from "./sortOrder";
 import {
   buildStackedTiles,
+  burstForKey,
   countBurstControlItems,
   detectBurstStacks,
   pickStackCompareIndices,
@@ -2589,7 +2590,7 @@ export default function App() {
       // S 展开 / 折叠当前照片所在的连拍（同 Lightroom）/ S expands or collapses the burst of the current photo, as in Lightroom.
       if (key === "s" && !e.shiftKey && view !== "compare") {
         e.preventDefault();
-        const st = selected === null ? undefined : stackByMember.get(selected);
+        const st = burstForKey(selected, stackByMember, slideshowRef.current);
         if (st && !e.repeat && !fileOpBusy.current) toggleStack(st.id);
         return;
       }

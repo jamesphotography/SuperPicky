@@ -4,12 +4,14 @@ import {
   buildStackedTiles,
   stackDisplayOrder,
   burstControlMode,
+  burstForKey,
   burstGapThresholdMs,
   countBurstControlItems,
   detectBurstStacks,
   pickStackCompareIndices,
   type BurstEntry,
   type BurstMark,
+  type BurstStack,
 } from "./burstStack";
 import { parseTaken } from "./sortOrder";
 
@@ -309,5 +311,20 @@ describe("countBurstControlItems", () => {
     const counts = countBurstControlItems(items, () => false, (i) => videos.has(i));
     expect(counts).toEqual({ culled: 0, others: 2 });
     expect(burstControlMode(counts.culled, counts.others)).toBe("normal");
+  });
+});
+
+describe("burstForKey", () => {
+  const st = { id: "b1", members: [3, 4], coverIndex: 3 } as unknown as BurstStack;
+  const byMember = new Map([[3, st], [4, st]]);
+
+  it("is the burst of the current photo", () => {
+    expect(burstForKey(4, byMember, false)).toBe(st);
+    expect(burstForKey(9, byMember, false)).toBeUndefined();
+    expect(burstForKey(null, byMember, false)).toBeUndefined();
+  });
+
+  it("is none during a slideshow, which would otherwise be limited to that burst", () => {
+    expect(burstForKey(4, byMember, true)).toBeUndefined();
   });
 });
