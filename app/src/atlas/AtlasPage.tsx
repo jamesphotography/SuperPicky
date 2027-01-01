@@ -5,7 +5,7 @@ import { open as pickDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import {
   CheckCircle2,
-  Clapperboard,
+  Play,
   Compass,
   FolderOpen,
   History,
@@ -18,7 +18,8 @@ import {
 } from "lucide-react";
 import { getSuperPickyConfig } from "../superpickyRunner";
 import { recentPaths } from "../recent";
-import { getSettings, updateSettings } from "../settings";
+import { getSettings, updateSettings, useSettings } from "../settings";
+import { startPageName, startPageOptions } from "../startPages";
 import { Button, ErrorBanner, IconButton, SegmentedControl, ICON } from "../ui";
 import {
   atlasDemoSpecies,
@@ -54,16 +55,19 @@ import { RegionNeedsView } from "./RegionNeedsView";
 import { SpeciesArchiveDetail } from "./SpeciesArchiveDetail";
 import { TreeOfLifeView } from "./TreeOfLifeView";
 
-type Tab = "portfolio" | "tree" | "needs";
+type Tab = "tree" | "portfolio" | "needs";
 
 interface Props {
+  /** 启动画面还在：开场等它走了再播 / The splash is still up: the opening waits for it. */
+  held?: boolean;
   onOpenPhoto?: (folder: string, fileName: string) => void;
   onClose: () => void;
 }
 
-export function AtlasPage({ onOpenPhoto, onClose }: Props) {
+export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   const { t } = useTranslation();
-  const [tab, setTab] = useState<Tab>("portfolio");
+  const { startupMode, startPageChosen } = useSettings();
+  const [tab, setTab] = useState<Tab>("tree");
   const [config, setConfig] = useState<AtlasConfig | null>(null);
   const [regions, setRegions] = useState<RegionInfo[]>([]);
   const [inbox, setInbox] = useState<InboxSummary | null>(null);
@@ -114,7 +118,7 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
   }, []);
 
   useEffect(() => {
-    if (!openingDue) return;
+    if (!openingDue || held) return;
     let alive = true;
     loadOpening(false)
       .then((play) => alive && play?.())
@@ -124,7 +128,7 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
     return () => {
       alive = false;
     };
-  }, [openingDue, loadOpening]);
+  }, [openingDue, held, loadOpening]);
 
   const replayOpening = () => {
     loadOpening(true)
@@ -286,11 +290,16 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
             setTab(v);
           }}
           options={[
-            { id: "portfolio", label: t("atlas.tabs.portfolio"), icon: Images },
             { id: "tree", label: t("atlas.tabs.tree"), icon: TreePine },
+            { id: "portfolio", label: t("atlas.tabs.portfolio"), icon: Images },
             { id: "needs", label: t("atlas.tabs.needs"), icon: Compass },
           ]}
         />
+        {/* 开场每天只自动播一次：随时重看的入口要一眼看到，所以带文字、用强调色
+            The opening plays by itself once a day, so the way to watch it again is labelled and stands out. */}
+        <Button size="sm" variant="primary" icon={Play} onClick={replayOpening}>
+          {t("atlas.opening.play")}
+        </Button>
         <div className="flex-1" />
         <Button size="sm" variant="secondary" icon={TreePine} disabled={preparing} onClick={() => void recordFromCull()}>
           {t("atlas.batch.btn")}
@@ -301,11 +310,29 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
         <Button size="sm" variant="secondary" icon={ImagePlus} disabled={preparing} onClick={() => void importFiles()}>
           {t("atlas.importBtn")}
         </Button>
-        <IconButton icon={Clapperboard} label={t("atlas.opening.play")} onClick={replayOpening} />
         <IconButton icon={RefreshCw} label={t("atlas.refreshInbox")} disabled={preparing} onClick={() => void refresh()} />
         <IconButton icon={Settings2} label={t("atlas.settings.title")} onClick={() => setSettingsOpen(true)} />
         <IconButton icon={X} label={t("atlas.close")} onClick={onClose} />
       </div>
+
+      {/* 启动页改成了图鉴：让用户当场选 / The atlas is the new start page: let the user choose right here. */}
+      {!startPageChosen && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg bg-bg-secondary px-3.5 py-2 text-sm">
+          <span className="font-medium text-text-primary">{t("atlas.startPage.question")}</span>
+          <SegmentedControl
+            value={startupMode}
+            onChange={(mode) => {
+              updateSettings({ startupMode: mode, startPageChosen: true });
+              setNotice(t("atlas.startPage.saved", { page: startPageName(mode, t) }));
+            }}
+            options={startPageOptions(true, t)}
+          />
+          <span className="flex-1 text-xs text-text-tertiary">{t("atlas.startPage.hint")}</span>
+          <Button size="sm" variant="primary" onClick={() => updateSettings({ startPageChosen: true })}>
+            {t("atlas.startPage.keep")}
+          </Button>
+        </div>
+      )}
 
       {/* First-time setup banner */}
       {needsSetup && (

@@ -4,7 +4,7 @@ import { HAS_CULLING } from "./edition";
 import { DEFAULT_LEFT_REM, DEFAULT_RIGHT_REM, parseStoredPanelWidth } from "./panelLayout";
 
 export type Theme = "dark" | "grey";
-export type StartupMode = "cull" | "browse";
+export type StartupMode = "atlas" | "cull" | "browse";
 export type UiSize = "standard" | "large" | "xlarge";
 export const UI_SCALE: Record<UiSize, number> = { standard: 1, large: 1.125, xlarge: 1.25 };
 export type StagingMode = "auto" | "always" | "never";
@@ -18,8 +18,10 @@ export function cycleInfoOverlay(mode: InfoOverlayMode): InfoOverlayMode {
 
 export interface Settings {
   theme: Theme;
-  /** Default Home mode on startup: "cull" (4.x-style bird culling workbench) or "browse" (quick browse). */
+  /** 启动先打开哪一页，默认作品图鉴；读取用 `startPage()` / The page to start with, the atlas by default; read it with `startPage()`. */
   startupMode: StartupMode;
+  /** 用户选过（或关掉过）启动页提示 / The user has answered, or closed, the question about the start page. */
+  startPageChosen: boolean;
   /** Show the PS/LR-style photography splash card on app launch (can be disabled for instant entry). */
   showSplash: boolean;
   /** Whether the first-launch lightweight onboarding guide has been completed/dismissed. */
@@ -120,7 +122,8 @@ const KEY = "bv.settings";
 const DEFAULTS: Settings = {
   theme: "dark",
   // 看图版没有选片首页、启动画面、新手引导和鸟的裁剪 / The viewer has no culling home, splash, guide or bird crops.
-  startupMode: HAS_CULLING ? "cull" : "browse",
+  startupMode: HAS_CULLING ? "atlas" : "browse",
+  startPageChosen: !HAS_CULLING,
   showSplash: HAS_CULLING,
   onboardingCompleted: !HAS_CULLING,
   labsIntroSeen: !HAS_CULLING,
@@ -192,6 +195,10 @@ export function loadSettings(): Settings {
     // Up to 5.0.8 the atlas switch was saved as false even if never touched, so turn it on once.
     // Any later save writes labsIntroSeen, so switching it off again sticks.
     if (!("labsIntroSeen" in rest)) delete rest.labBirdStats;
+    // 5.1 之前默认是选鸟，没动过也会存下来：改用新默认一次。当时特意选了快速看图的不动。
+    // Before 5.1 culling was the default and saved even if untouched: move to the new default once.
+    // Quick browse was a deliberate choice and stays.
+    if (!("startPageChosen" in rest) && rest.startupMode === "cull") delete rest.startupMode;
     return {
       ...DEFAULTS,
       ...rest,
@@ -216,6 +223,10 @@ function applyDom() {
   document.documentElement.style.fontSize = `${16 * uiScaleOf(current.uiSize)}px`;
 }
 applyDom();
+
+/** 启动先打开哪一页；作品图鉴在实验室里关掉时退回选鸟 / The start page; culling while the atlas is switched off in Labs. */
+export const startPage = (s: Pick<Settings, "startupMode" | "labBirdStats">): StartupMode =>
+  s.startupMode === "atlas" && !s.labBirdStats ? "cull" : s.startupMode;
 
 export const getSettings = (): Settings => current;
 

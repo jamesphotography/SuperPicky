@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { UI_SCALE, getSettings, loadSettings, uiScale, uiScaleOf, updateSettings } from "./settings";
+import { UI_SCALE, getSettings, loadSettings, uiScale, uiScaleOf, updateSettings, startPage } from "./settings";
 
 describe("uiSize", () => {
   it("has the three scales", () => {
@@ -87,9 +87,25 @@ describe("loadSettings", () => {
     expect(load({ ...updated, labsIntroSeen: true, labBirdStats: false }).labBirdStats).toBe(false);
   });
 
-  it("starts in the culling view by default", () => {
-    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
-    expect(loadSettings().startupMode).toBe("cull");
+  it.each(["atlas", "cull", "browse"] as const)("remembers the start page the user chose (%s)", (startupMode) => {
+    let stored: string | null = null;
+    vi.stubGlobal("localStorage", { getItem: () => stored, setItem: (_: string, v: string) => (stored = v) });
+    updateSettings({ startupMode, startPageChosen: true });
+    expect(loadSettings()).toMatchObject({ startupMode, startPageChosen: true });
+  });
+
+  // 5.1 之前默认选鸟，没动过也会存下来 / Before 5.1 culling was the default, saved even if never touched.
+  it("starts with the atlas, unless the user chose another page", () => {
+    const load = (stored: object | null) => {
+      vi.stubGlobal("localStorage", { getItem: () => stored && JSON.stringify(stored), setItem: () => {} });
+      return loadSettings();
+    };
+    expect(load(null).startupMode).toBe("atlas");
+    const updated = load({ startupMode: "cull" });
+    expect([updated.startupMode, updated.startPageChosen]).toEqual(["atlas", false]);
+    expect(load({ startupMode: "browse" }).startupMode).toBe("browse");
+    expect(load({ startupMode: "cull", startPageChosen: true }).startupMode).toBe("cull");
+    expect(startPage({ ...updated, labBirdStats: false })).toBe("cull");
   });
 
   it("defaults labReportExport and labEbirdExport to false when missing from stored settings", () => {

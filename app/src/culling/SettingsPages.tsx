@@ -13,7 +13,8 @@ import { errorText } from "../errorText";
 import { LabsSettingsPage } from "../LabsSettingsPage";
 import { LightroomSettings } from "../LightroomSettings";
 import { SettingRow } from "../SettingRow";
-import { updateSettings, useSettings, type Settings } from "../settings";
+import { updateSettings, useSettings, type Settings, startPage } from "../settings";
+import { startPageOptions } from "../startPages";
 import { getSuperPickyConfig } from "../superpickyRunner";
 import { SegmentedControl, Switch } from "../ui";
 import { CustomRaritySetting } from "./Rarity";
@@ -40,20 +41,17 @@ export const cullingSettingsPages: {
   { id: "labs", icon: FlaskConical, render: (props) => <LabsSettingsPage {...props} /> },
 ];
 
-/** 启动时先显示选鸟首页还是看图首页 / Which home page to start with. */
+/** 启动时先打开哪一页 / Which page to start with. */
 export function StartupModeSetting({ onChange }: { onChange: (mode: Settings["startupMode"]) => void }) {
   const { t } = useTranslation();
   const settings = useSettings();
   return (
     <SettingRow label={t("settings.startupMode")}>
       <SegmentedControl
-        options={[
-          { id: "cull", label: t("workbench.modeCull") },
-          { id: "browse", label: t("workbench.modeBrowse") },
-        ]}
-        value={settings.startupMode}
+        options={startPageOptions(settings.labBirdStats, t)}
+        value={startPage(settings)}
         onChange={(startupMode) => {
-          updateSettings({ startupMode });
+          updateSettings({ startupMode, startPageChosen: true });
           onChange(startupMode);
         }}
       />

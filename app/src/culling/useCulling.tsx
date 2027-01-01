@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bird, Images, PanelsLeftRight, Sparkles, TreePine } from "lucide-react";
+import { PanelsLeftRight, Sparkles, TreePine } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { aestheticsOn, labExports, panoramaOn, visibleAesthetics } from "../advancedFeatures";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "../AestheticsDialog";
@@ -62,7 +62,8 @@ import { PanoramaDialog } from "../PanoramaDialog";
 import { assertPhotosFree, cullingDirs, photosLockedMessage, setPhotoLocks } from "../photoLocks";
 import { setSavedRecursive } from "../recursivePrefs";
 import { targets } from "../selection";
-import { getSettings, updateSettings, useSettings } from "../settings";
+import { getSettings, startPage, updateSettings, useSettings, type StartupMode } from "../settings";
+import { startPageOptions } from "../startPages";
 import { AtlasPage } from "../atlas/AtlasPage";
 import { RecordBatchDialog, type RecordSource } from "../atlas/RecordBatchDialog";
 import { RecordConfirmDialog, type RecordCandidateInput } from "../atlas/RecordConfirmDialog";
@@ -139,7 +140,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
   setPhotoLocks({ culling: cullingDirs(spRun), aesthetics: aeRun?.running ? aeRun.dir : null });
 
   // ---- 选鸟首页和统计页 / Culling home and statistics page ----
-  const [homeMode, setHomeMode] = useState<HomeViewMode>(() => settings.startupMode);
+  const [homeMode, setHomeMode] = useState<HomeViewMode>(() => (settings.startupMode === "browse" ? "browse" : "cull"));
   const [spSeed, setSpSeed] = useState<string[] | null>(null);
   const clearSpSeed = useCallback(() => setSpSeed(null), []);
   /** Folders listed on the culling page; kept here so leaving the page does not lose them. */
@@ -150,7 +151,9 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
   /** 报告 / eBird 导出对话框状态。Report / eBird export dialog state. */
   const [spExportDialog, setSpExportDialog] = useState<{ kind: ExportKind; dir: string } | null>(null);
   /** Bird statistics page shown in the main area; opening any folder leaves it. */
-  const [statsOpen, setStatsOpen] = useState(false);
+  // 有引导要看时先停在首页，引导指的都是那里的东西，看完再进图鉴。
+  // With a guide to show, start on the home page it points at; the atlas opens afterwards.
+  const [statsOpen, setStatsOpen] = useState(() => startPage(settings) === "atlas" && startupSteps(settings) === null);
   const [recordBatch, setRecordBatch] = useState<RecordSource | null>(null);
   const [recordCandidate, setRecordCandidate] = useState<RecordCandidateInput | null>(null);
   const [workerStatus, setWorkerStatus] = useState<SuperPickyWorkerStatus | null>(null);
@@ -168,11 +171,11 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
   // Lazily warm culling ONNX models in the background as soon as the user is on Culling Home
   // (never spawned when starting in pure Fast Photo Browser mode).
   useEffect(() => {
-    if ((home || !folder) && homeMode === "cull") {
+    if (!statsOpen && (home || !folder) && homeMode === "cull") {
       const targets = settings.superpickyAutoIdentify ? ["cull", "birdid"] : ["cull"];
       void superpickyWarmup(targets, getSuperPickyConfig(i18n.language)).catch(() => {});
     }
-  }, [home, folder, homeMode, settings.superpickyAutoIdentify, i18n.language]);
+  }, [statsOpen, home, folder, homeMode, settings.superpickyAutoIdentify, i18n.language]);
 
   // ---- 识鸟、鸟名查询、视频、接片、首次引导 / BirdID, name lookup, video, panorama, first launch ----
   /** 单张识鸟面板状态。Single-photo BirdID dialog state. */
@@ -1052,13 +1055,19 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
   const closeStats = () => setStatsOpen(false);
   const openStats = settings.labBirdStats ? () => setStatsOpen(true) : undefined;
   const openVideo = () => setVideoAnalysisOpen(true);
-  const onStartupMode = (mode: HomeViewMode) => {
-    if (home || !folder) setHomeMode(mode);
+  const onStartupMode = (mode: StartupMode) => {
+    if (mode !== "atlas" && (home || !folder)) setHomeMode(mode);
   };
   const showHomeMode = (mode: HomeViewMode) => {
     setStatsOpen(false);
     host.current.setHome(true);
     setHomeMode(mode);
+  };
+  const showPage = (page: StartupMode) => {
+    if (page !== "atlas") return showHomeMode(page);
+    host.current.exitFullscreen();
+    host.current.exitFocus();
+    setStatsOpen(true);
   };
   const openOnboarding = () => {
     setStatsOpen(false);
@@ -1157,7 +1166,9 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     keysBlocked,
     onGoHome: () => {
       setStatsOpen(false);
-      setHomeMode(spRun?.running ? "cull" : settings.startupMode);
+      // 启动页是图鉴时，主页停在上次用的那个 / With the atlas as start page, Home keeps the page last used.
+      if (spRun?.running) setHomeMode("cull");
+      else if (settings.startupMode !== "atlas") setHomeMode(settings.startupMode);
     },
     gridProps: {
       sp,
@@ -1266,30 +1277,17 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     },
     toolbarModes: (
       <>
-        {onHome && (
+        {(onHome || statsOpen) && (
           <div data-tour="mode-toggle" className="shrink-0">
-            <SegmentedControl
-              iconOnly
-              value={homeMode}
-              onChange={setHomeMode}
-              options={[
-                { id: "cull", label: t("workbench.modeCull"), icon: Bird },
-                { id: "browse", label: t("workbench.modeBrowse"), icon: Images },
-              ]}
+            <SegmentedControl<StartupMode>
+              value={statsOpen ? "atlas" : homeMode}
+              onChange={showPage}
+              options={startPageOptions(settings.labBirdStats, t)}
             />
           </div>
         )}
-        {settings.labBirdStats && (
-          <IconButton
-            icon={TreePine}
-            label={t("toolbar.stats")}
-            active={statsOpen}
-            onClick={() => {
-              host.current.exitFullscreen();
-              host.current.exitFocus();
-              setStatsOpen((v) => !v);
-            }}
-          />
+        {settings.labBirdStats && photosShown && (
+          <IconButton icon={TreePine} label={t("toolbar.stats")} onClick={() => showPage("atlas")} />
         )}
       </>
     ),
@@ -1304,6 +1302,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     renderPage: () =>
       statsOpen ? (
         <AtlasPage
+          held={splashVisible}
           onOpenPhoto={(dir, fileName) => host.current.openPhoto(dir, fileName)}
           onClose={closeStats}
         />
@@ -1424,14 +1423,18 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       {tourSteps && (
         <OnboardingDialog
           steps={tourSteps}
-          startupMode={settings.startupMode}
+          startupMode={startPage(settings)}
+          withAtlas={settings.labBirdStats}
           onSelectMode={(startupMode) => {
-            updateSettings({ startupMode });
+            updateSettings({ startupMode, startPageChosen: true });
             onStartupMode(startupMode);
           }}
           onFinish={() => {
+            // 启动时的引导看完才进图鉴；从帮助里重看的不跳走 / Only the guide at startup leads on to the atlas.
+            const atStartup = startupSteps(getSettings()) !== null;
             updateSettings({ onboardingCompleted: true, labsIntroSeen: true });
             setTourSteps(null);
+            if (atStartup && !folder && startPage(getSettings()) === "atlas") setStatsOpen(true);
           }}
           onOpenHelp={() => host.current.openHelp()}
         />

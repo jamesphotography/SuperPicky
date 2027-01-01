@@ -390,7 +390,8 @@
     "skillMaster": "大师",
     "skillCustom": "自选",
     "modeCull": "选鸟",
-    "modeBrowse": "快速看图",
+    "modeBrowse": "图库",
+    "modeAtlas": "生命树",
     "dirPlaceholder": "输入照片文件夹路径，或把文件夹拖到这里…",
     "dropTitle": "把照片文件夹拖到这里",
     "dropHint": "也可以点这里选择，一次可加多个文件夹",
@@ -773,7 +774,7 @@
     "step1Body": "左侧目录树面向所有摄影题材（风光 / 航拍 / 星空 / 人像），无需运行任何选鸟模型，点开目录即可享受最快的本地看图体验。",
     "step2Badge": "默认模式",
     "step2Title": "自由切换你的默认启动模式",
-    "step2Body": "在这里可随时切换「极速看图」或「智能选鸟」。现在就可以直接点选下方按钮作为你的默认启动模式：",
+    "step2Body": "在这里可随时切换生命树、选鸟和图库。现在就选好启动时先打开哪一页：",
     "step3Badge": "智能选鸟",
     "step3Title": "全自动拍鸟选片工作台",
     "step3Body": "把拍鸟目录拖进来，或点「添加文件夹…」选好，就能自动评估对焦、锐度、美学与飞版；看图时按 C 并排对比。",
@@ -784,8 +785,8 @@
     "step5Title": "准备就绪！默认模式：{{mode}}",
     "step5Body": "底部小贴士每次启动都会提醒一个实用技巧（如信息栏双击即复制）。按 ? 或 ⌘/ 随时打开完整指南；若追求极致精简秒开，可在「设置 → 通用」关闭启动图。",
     "labsBadge": "实验室",
-    "labsTitle": "作品图鉴与生命之树已打开",
-    "labsBody": "把修好的成片按鸟种归档，拍到过的鸟会在生命之树上点亮，还能查看各地区还缺哪些鸟。从首页「快捷工具」的「作品图鉴」进入。下面这些可在「设置 → 实验室」打开：",
+    "labsTitle": "生命树已打开（原作品图鉴）",
+    "labsBody": "把修好的成片按鸟种归档，拍到过的鸟会在树上点亮，还能查看各地区还缺哪些鸟。从顶部的「生命树」进入。下面这些可在「设置 → 实验室」打开：",
     "labsPoint1": "独立视频分析：从拍鸟视频里找鸟、识鸟并按鸟种归类",
     "labsPoint2": "导出报告：鸟种、星级统计和照片预览",
     "labsPoint3": "导出 eBird 清单：生成 eBird 可导入的 CSV",
@@ -816,7 +817,7 @@
     "exportBusy": "正在选片，完成后再导出"
   },
   "toolbar": {
-    "stats": "作品图鉴"
+    "stats": "生命树"
   },
   "settings": {
     "advancedLabs": "高级（需自行安装组件）",
@@ -827,7 +828,7 @@
     "labAestheticsDesc": "用本机的 oMLX 给照片打美感和画质分，和选鸟的美学分无关。",
     "labAestheticsRunning": "正在打分，请先取消任务再关闭。",
     "startupMode": "启动默认页",
-    "labsIntro": "这里是还在完善的功能。作品图鉴默认打开，其余默认关闭。",
+    "labsIntro": "这里是还在完善的功能。生命树默认打开，其余默认关闭。",
     "labReportExport": "导出报告",
     "labReportExportDesc": "选过的文件夹可以导出一份 HTML 报告：鸟种、星级统计和照片预览",
     "labEbirdExport": "导出 eBird 清单",
@@ -835,9 +836,9 @@
     "labVideoAnalysis": "独立视频分析",
     "labVideoAnalysisDesc": "开启后可在实验室或首页快捷工具中对拍鸟视频抽帧找鸟、识鸟并按鸟种归类",
     "labsEngineTooOld": "当前选片引擎不支持，请更新",
-    "labBirdStats": "作品图鉴与成片归档",
-    "labBirdStatsDesc": "管理精修成片归档，点亮生命之树并查看各地区缺鸟清单（支持选片页右键收录记录版）。",
-    "labBirdStatsOpen": "打开作品图鉴",
+    "labBirdStats": "生命树与成片归档",
+    "labBirdStatsDesc": "原「作品图鉴」。归档精修成片，点亮树上的鸟种，查看各地区缺鸟清单（支持选片页右键收录记录版）。",
+    "labBirdStatsOpen": "打开生命树",
     "gridBirdCrop": "网格按鸟裁剪显示",
     "gridBirdCropDesc": "在选过鸟的文件夹里，网格缩略图自动裁到鸟的位置，保证鸟头和整只鸟完整。只影响网格显示，不改照片；双击打开仍是完整画面。也可以用网格工具栏的裁剪按钮或 Z 键切换。",
     "gridBirdCropSpeed": "开启后，生成缩略图的时间是原来的 4–8 倍，快速滚动时可能要等一下；看过的会缓存。",
@@ -905,13 +906,13 @@
     "trackCullSub": "自动评星、飞版识别与鸟种整理",
     "trackCullStep1": "在选鸟工作台拖入或添加一个或多个拍鸟目录，确认参数与星级配额后点「开始选片」。",
     "trackCullStep2": "完成后默认按锐度排序并聚焦 2 星以上好片；随时可用一键识鸟并点击「确认」锁定鸟种。",
-    "trackCullStep3": "在「作品图鉴」归档成片，点亮生命之树。",
+    "trackCullStep3": "在「生命树」归档成片，点亮拍到的鸟种。",
     "featCullTitle": "智能选鸟工作台",
     "featCullDesc": "批量评估对焦、锐度、美学与飞版，支持多目录队列、暂停断点续传与连拍分组。",
     "featBirdIdTitle": "一键识鸟 & 确认锁定",
     "featBirdIdDesc": "支持截图识鸟或识别当前照片，确认后自动锁定同组连拍且在普通重置时保留。",
-    "featStatsTitle": "作品图鉴与生命之树",
-    "featStatsDesc": "按鸟种归档成片，点亮生命之树，查看各地区还缺哪些鸟。",
+    "featStatsTitle": "生命树",
+    "featStatsDesc": "按鸟种归档成片，点亮树上的鸟种，查看各地区还缺哪些鸟。",
     "featPanoTitle": "内置全景接片 (⌘⇧P)",
     "featPanoDesc": "在网格中选中多张连续风光/航拍照片，按 ⌘⇧P 直接预览并拼接高分辨率全景图。",
     "scPano": "全景接片",
@@ -941,7 +942,7 @@
     "birdCrop": "网格按鸟裁剪显示 (Z)",
     "tools": "工具",
     "openWorkbench": "智能选鸟工作台",
-    "openStats": "作品图鉴",
+    "openStats": "生命树",
     "birdid": "识鸟…",
     "speciesLookup": "鸟名查询…",
     "panoStitch": "全景拼接…",
@@ -1086,13 +1087,13 @@
       "save": "保存"
     },
     "remove": {
-      "artworkTitle": "从图鉴中移除这张作品？",
+      "artworkTitle": "从作品集移除这张作品？",
       "artworkBody": "备注、评级和标签会一起删掉，归档文件夹里的照片保留。",
       "recordTitle": "删除这条记录版？",
       "recordBody": "缩略图和拍摄信息会删掉，原照片不受影响。",
       "confirm": "移除"
     },
-    "title": "作品图鉴",
+    "title": "生命树",
     "close": "关闭",
     "cancel": "取消",
     "save": "保存",
@@ -1106,8 +1107,8 @@
     "badgeRecordOnly": "仅记录版",
     "placePlaceholder": "地点备注（可选，例如：云南百花岭）",
     "tabs": {
-      "portfolio": "成片库",
-      "tree": "生命之树",
+      "portfolio": "作品集",
+      "tree": "树图",
       "needs": "地区缺鸟"
     },
     "setup": {
@@ -1130,7 +1131,7 @@
       "archiveRoot": "成片归档根目录",
       "archiveRootDesc": "确认后的精修成片将按所选规则整理到此目录。",
       "inboxDir": "固定成片导出文件夹（收件箱）",
-      "inboxDirDesc": "每次打开作品图鉴会自动检查这里的新成片（可与归档目录相同）。",
+      "inboxDirDesc": "每次打开生命树会自动检查这里的新成片（可与归档目录相同）。",
       "notSelected": "未选择",
       "browse": "浏览…",
       "clear": "清除",
@@ -1203,10 +1204,10 @@
       "empty": "还没有归档的精修成片",
       "emptyHint": "点击右上角「导入成片」，或在设置中指定你的固定成片导出文件夹。",
       "cover": "封面",
-      "setCover": "设为该鸟种图鉴封面",
+      "setCover": "设为该鸟种封面",
       "reassignSpecies": "修改鸟种（自动整理文件）",
       "reveal": "在文件夹中显示",
-      "remove": "从成片库移除（不删文件）"
+      "remove": "从作品集移除（不删文件）"
     },
     "tree": {
       "region": "地区",
@@ -1271,11 +1272,17 @@
       "openSource": "跳回原片文件夹",
       "deleteRecord": "删除该记录版"
     },
+    "startPage": {
+      "question": "启动时先打开哪一页？",
+      "hint": "以后可以在「设置 → 通用」里改",
+      "keep": "就用这个",
+      "saved": "以后启动时先打开「{{page}}」。"
+    },
     "opening": {
-      "title": "作品图鉴开场",
-      "play": "播放开场动画",
+      "title": "生命树开场",
+      "play": "播放动画",
       "again": "重播",
-      "enterTree": "进入生命之树",
+      "enterTree": "进入生命树",
       "empty": "还没有成片或收录记录，收进来几张后就能播放。",
       "species": "种鸟",
       "artworks": "{{count}} 张成片",
@@ -1293,9 +1300,9 @@
       "demoHint": "这是演示。收进您自己的照片后，飞来的就是您拍的鸟。",
       "demoHide": "不再显示演示",
       "demoImport": "导入我的成片",
-      "demoHidden": "已关闭演示，可以在图鉴设置里重新打开。",
+      "demoHidden": "已关闭演示，可以在「成片归档设置」里重新打开。",
       "demoSetting": "还没有照片时播放演示",
-      "demoSettingDesc": "图鉴里还没有照片时，用软件自带的照片演示开场。自动播放只有一次，不会写进您的图鉴。"
+      "demoSettingDesc": "生命树里还没有照片时，用软件自带的照片演示开场。自动播放只有一次，不会写进您的生命树。"
     },
     "batch": {
       "history": "批量收录记录",
@@ -1304,7 +1311,7 @@
       "historyRow": "{{photos}} 张、{{species}} 种",
       "undoShort": "撤销",
       "undoConfirm": "确定移除 {{count}} 条记录",
-      "title": "从选片结果收录到生命之树",
+      "title": "从选片结果收录到生命树",
       "desc": "只保存裁到鸟的缩略图、时间和地点，不复制也不修改原片。",
       "btn": "从选片结果收录",
       "pickFolder": "选择选过片的文件夹，也可以选整年的上级文件夹",
@@ -1341,9 +1348,9 @@
       "finish": "完成"
     },
     "record": {
-      "menuItem": "收录到生命之树（记录版）…",
-      "dialogTitle": "收录到生命之树（记录版）",
-      "dialogDesc": "仅保存鸟裁剪缩略图与时间地点，不复制原片 RAW，也不污染精修成片库。",
+      "menuItem": "收录到生命树（记录版）…",
+      "dialogTitle": "收录到生命树（记录版）",
+      "dialogDesc": "仅保存鸟裁剪缩略图与时间地点，不复制原片 RAW，也不会混进作品集。",
       "chooseSpecies": "点击选择鸟种…",
       "regionOptional": "拍摄地区（留空则自动读取照片 GPS）",
       "autoFromGps": "自动从 GPS 识别",
@@ -1355,7 +1362,7 @@
     "errors": {
       "archiveRootNotSet": "请先在设置中选择成片归档根目录。",
       "archiveRootOffline": "成片归档根目录当前不可访问（外接盘可能未连接）。",
-      "unavailable": "作品图鉴数据库不可用。",
+      "unavailable": "生命树数据库不可用。",
       "fileNotFound": "找不到这张照片，可能已被移动或删除：{{path}}",
       "trashFailed": "这个文件没能移入废纸篓，请手动处理：{{path}}",
       "xmpFailed": "鸟种已改，但没能写进照片文件，其他软件里看到的仍是旧鸟种。"

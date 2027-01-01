@@ -410,7 +410,8 @@
     "skillMaster": "Master",
     "skillCustom": "Custom",
     "modeCull": "Bird culling",
-    "modeBrowse": "Quick browse",
+    "modeBrowse": "Library",
+    "modeAtlas": "Tree of Life",
     "dirPlaceholder": "Enter a photo folder path, or drop a folder here…",
     "dropTitle": "Drop photo folders here",
     "dropHint": "or click to choose; you can add several at once",
@@ -793,7 +794,7 @@
     "step1Body": "The folder tree works for every genre (landscape, aerial, astro, portraits) with zero AI overhead — click any folder for ultra-fast local browsing.",
     "step2Badge": "Startup Mode",
     "step2Title": "Pick Your Default Startup Mode",
-    "step2Body": "Switch between Fast Photo Browser and Smart Bird Culling anytime. Choose your default right now:",
+    "step2Body": "Switch between the Tree of Life, culling and the library here anytime. Choose which one opens at startup:",
     "step3Badge": "Smart Culling",
     "step3Title": "Automated Bird Culling Workbench",
     "step3Body": "Drop your birding folders in, or click “Add folder…”, to score focus, sharpness, aesthetics & flight automatically. Press C to compare RAWs.",
@@ -804,8 +805,8 @@
     "step5Title": "All Set! Default Mode: {{mode}}",
     "step5Body": "The tips strip rotates a useful shortcut on each launch (like double-clicking Info fields to copy). Press ? or ⌘/ anytime for the full Guide, or disable the Splash Screen in Settings → General.",
     "labsBadge": "Labs",
-    "labsTitle": "Portfolio & Atlas is now on",
-    "labsBody": "Archive your finished photos by species, light up the birds you have photographed on the Tree of Life, and see which ones you still need in each region. Open it from Portfolio & Atlas under Quick Tools on the start screen. You can turn these on in Settings → Labs:",
+    "labsTitle": "Tree of Life (formerly Portfolio & Atlas) is on",
+    "labsBody": "Archive your finished photos by species, light up the birds you have photographed on the tree, and see which ones you still need in each region. Open it with Tree of Life at the top. You can turn these on in Settings → Labs:",
     "labsPoint1": "Standalone video analysis: find, identify and sort birds in your videos",
     "labsPoint2": "Export report: species, star counts and photo previews",
     "labsPoint3": "Export eBird checklist: a CSV you can import into eBird",
@@ -836,7 +837,7 @@
     "exportBusy": "Culling in progress — export once finished"
   },
   "toolbar": {
-    "stats": "Portfolio & Atlas"
+    "stats": "Tree of Life"
   },
   "settings": {
     "advancedLabs": "Advanced (needs components you install yourself)",
@@ -847,7 +848,7 @@
     "labAestheticsDesc": "Scores photos for aesthetics and image quality with oMLX on this computer. Separate from the aesthetics score used for culling birds.",
     "labAestheticsRunning": "Scoring is running. Cancel it before turning this off.",
     "startupMode": "Startup view",
-    "labsIntro": "Features still in progress. Portfolio & Atlas is on by default; the others are off.",
+    "labsIntro": "Features still in progress. Tree of Life is on by default; the others are off.",
     "labReportExport": "Export report",
     "labReportExportDesc": "Export an HTML report with species, star stats and photo previews for culled folders",
     "labEbirdExport": "Export eBird checklist",
@@ -855,9 +856,9 @@
     "labVideoAnalysis": "Standalone video analysis",
     "labVideoAnalysisDesc": "Enable smart bird detection and species identification for wildlife videos in Labs and Home quick tools",
     "labsEngineTooOld": "Current culling engine does not support this — please update",
-    "labBirdStats": "Bird Portfolio & Atlas",
-    "labBirdStatsDesc": "Archive finished bird photos, illuminate the Tree of Life, and track missing regional species.",
-    "labBirdStatsOpen": "Open Portfolio & Atlas",
+    "labBirdStats": "Tree of Life and photo archive",
+    "labBirdStatsDesc": "Formerly Portfolio & Atlas. Archive finished bird photos, light up species on the tree, and track missing regional species.",
+    "labBirdStatsOpen": "Open Tree of Life",
     "gridBirdCrop": "Crop grid thumbnails to the bird",
     "gridBirdCropDesc": "In culled folders, grid thumbnails zoom in on the bird, always keeping its head and whole body. Display only: photos are not changed, and a double-click still opens the full frame. You can also switch it with the crop button in the grid toolbar or the Z key.",
     "gridBirdCropSpeed": "Thumbnails take 4–8 times as long to generate, so fast scrolling may have to wait; ones already shown are cached.",
@@ -925,13 +926,13 @@
     "trackCullSub": "Automated ratings, flight detection & species organization",
     "trackCullStep1": "Add one or more folders in the Culling Workbench, check your star quotas, and click Start Culling.",
     "trackCullStep2": "Results default to sharpness sort showing 2★+ keepers; use 1-click BirdID and Confirm to lock species.",
-    "trackCullStep3": "Archive finished photos in Portfolio & Atlas and light up the Tree of Life.",
+    "trackCullStep3": "Archive finished photos in Tree of Life and light up the birds you have photographed.",
     "featCullTitle": "Smart Culling Workbench",
     "featCullDesc": "Score focus, sharpness, aesthetics, and flight across multi-folder queues with resumable runs.",
     "featBirdIdTitle": "1-Click BirdID & Confirm Lock",
     "featBirdIdDesc": "Identify from the current photo or a screenshot, then lock species across the burst group.",
-    "featStatsTitle": "Portfolio & Tree of Life",
-    "featStatsDesc": "Archive finished photos by species, light up the Tree of Life, and see which birds you still need in each region.",
+    "featStatsTitle": "Tree of Life",
+    "featStatsDesc": "Archive finished photos by species, light up birds on the tree, and see which ones you still need in each region.",
     "featPanoTitle": "Built-in Panorama Stitch (⌘⇧P)",
     "featPanoDesc": "Select overlapping landscape or aerial frames in Grid and press ⌘⇧P to stitch.",
     "scPano": "Panorama stitch",
@@ -961,7 +962,7 @@
     "birdCrop": "Crop Grid to Birds (Z)",
     "tools": "Tools",
     "openWorkbench": "Smart Culling Workbench",
-    "openStats": "Portfolio & Atlas",
+    "openStats": "Tree of Life",
     "birdid": "Identify Bird…",
     "speciesLookup": "Bird Name Lookup…",
     "panoStitch": "Panorama Stitch…",
@@ -1109,13 +1110,13 @@
       "save": "Save"
     },
     "remove": {
-      "artworkTitle": "Remove this photo from the atlas?",
+      "artworkTitle": "Remove this photo from the portfolio?",
       "artworkBody": "Its notes, rating and tags are deleted. The file stays in the archive folder.",
       "recordTitle": "Delete this field record?",
       "recordBody": "The thumbnail and shooting details are deleted. The original photo is not touched.",
       "confirm": "Remove"
     },
-    "title": "Bird Portfolio & Atlas",
+    "title": "Tree of Life",
     "close": "Close",
     "cancel": "Cancel",
     "save": "Save",
@@ -1130,7 +1131,7 @@
     "placePlaceholder": "Location note (optional, e.g. Werribee WTP)",
     "tabs": {
       "portfolio": "Portfolio",
-      "tree": "Tree of Life",
+      "tree": "Tree",
       "needs": "Regional Needs"
     },
     "setup": {
@@ -1149,11 +1150,11 @@
       "noResults": "No matching species"
     },
     "settings": {
-      "title": "Atlas Archive Settings",
+      "title": "Archive Settings",
       "archiveRoot": "Archive Root Folder",
       "archiveRootDesc": "Confirmed finished artworks are organized inside this folder.",
       "inboxDir": "Fixed Export Folder (Inbox)",
-      "inboxDirDesc": "Automatically checked for new exports when opening the Atlas (can be the same folder as the archive root).",
+      "inboxDirDesc": "Automatically checked for new exports when opening the Tree of Life (can be the same folder as the archive root).",
       "notSelected": "Not selected",
       "browse": "Browse…",
       "clear": "Clear",
@@ -1294,9 +1295,15 @@
       "openSource": "Open source folder",
       "deleteRecord": "Delete record"
     },
+    "startPage": {
+      "question": "Which page should open at startup?",
+      "hint": "You can change this later in Settings → General",
+      "keep": "Keep this",
+      "saved": "From now on “{{page}}” opens at startup."
+    },
     "opening": {
-      "title": "Portfolio opening",
-      "play": "Play the opening",
+      "title": "Tree of Life opening",
+      "play": "Play animation",
       "again": "Replay",
       "enterTree": "Enter the Tree of Life",
       "empty": "No artworks or records yet. Add a few photos and the opening can play.",
@@ -1316,9 +1323,9 @@
       "demoHint": "This is a demo. Add your own photos and the birds will be yours.",
       "demoHide": "Don’t show the demo",
       "demoImport": "Import my photos",
-      "demoHidden": "The demo is off. You can turn it back on in the atlas settings.",
+      "demoHidden": "The demo is off. You can turn it back on in Archive Settings.",
       "demoSetting": "Play a demo while there are no photos",
-      "demoSettingDesc": "Uses bundled photos while your atlas is empty. It plays by itself only once and adds nothing to your atlas."
+      "demoSettingDesc": "Uses bundled photos while your tree is empty. It plays by itself only once and adds nothing to your tree."
     },
     "batch": {
       "history": "Recorded from Culls",
@@ -1376,9 +1383,9 @@
       "saved": "Added field record for \"{{species}}\""
     },
     "errors": {
-      "archiveRootNotSet": "Please choose an archive root folder in Atlas settings first.",
+      "archiveRootNotSet": "Please choose an archive root folder in the Tree of Life settings first.",
       "archiveRootOffline": "The archive root folder is currently offline or inaccessible.",
-      "unavailable": "Bird Atlas database is unavailable.",
+      "unavailable": "The Tree of Life database is unavailable.",
       "fileNotFound": "This photo is no longer there. It may have been moved or deleted: {{path}}",
       "trashFailed": "This file could not be moved to the Trash. Please handle it yourself: {{path}}",
       "xmpFailed": "The species changed, but it could not be written into the photo file. Other apps still show the old species."

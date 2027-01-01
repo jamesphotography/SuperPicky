@@ -96,7 +96,13 @@ export function TreeOfLifeView({ dataVersion, regions, region, onRegion, onSpeci
   const [error, setError] = useState<string | null>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState({ width: 1100, height: 680 });
+  /** 顶部工具栏占掉的高度，窄窗口里会折成两排 / Height taken by the bar on top, which wraps in a narrow window. */
+  const [topInset, setTopInset] = useState(0);
+  /** 镜头还是自动对好的；用户缩放、拖动或点开分支后不再跟着窗口变。
+   *  The camera is still the automatic one; once the user zooms, drags or opens a branch it is left alone. */
+  const autoCam = useRef(true);
   const [cam, setCam] = useState<Camera>({ tx: 550, ty: 340, scale: 0.72 });
   const camRef = useRef(cam);
   camRef.current = cam;
@@ -113,13 +119,15 @@ export function TreeOfLifeView({ dataVersion, regions, region, onRegion, onSpeci
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const ro = new ResizeObserver((entries) => {
-      const rect = entries[0]?.contentRect;
-      if (rect && rect.width > 100 && rect.height > 100) {
-        setViewport({ width: rect.width, height: rect.height });
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth > 100 && el.clientHeight > 100) {
+        setViewport({ width: el.clientWidth, height: el.clientHeight });
       }
+      const bar = barRef.current;
+      if (bar) setTopInset(bar.offsetTop + bar.offsetHeight);
     });
     ro.observe(el);
+    if (barRef.current) ro.observe(barRef.current);
     return () => ro.disconnect();
   }, []);
 
@@ -260,19 +268,21 @@ export function TreeOfLifeView({ dataVersion, regions, region, onRegion, onSpeci
       const bw = Math.max(200, maxX - minX);
       const bh = Math.max(200, maxY - minY);
       const padW = viewport.width * 0.94;
-      const padH = viewport.height * 0.88;
+      const free = viewport.height - topInset;
+      const padH = free * 0.92;
       const scale = Math.max(0.35, Math.min(1.6, Math.min(padW / bw, padH / bh)));
       const cx = (minX + maxX) / 2;
       const cy = (minY + maxY) / 2;
       const target: Camera = {
         tx: viewport.width / 2 - cx * scale,
-        ty: viewport.height / 2 - cy * scale + 10,
+        ty: topInset + free / 2 - cy * scale,
         scale,
       };
+      autoCam.current = true;
       if (animate) animateCamera(target, 520);
       else setCam(target);
     },
-    [layout.bounds, viewport.width, viewport.height, animateCamera],
+    [layout.bounds, viewport.width, viewport.height, topInset, animateCamera],
   );
 
   const initializedRef = useRef(false);
@@ -282,8 +292,14 @@ export function TreeOfLifeView({ dataVersion, regions, region, onRegion, onSpeci
     initializedRef.current = true;
   }, [style, litOnly, layout.orders.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 窗口或工具栏大小变了，树跟着重新放好 / The tree is fitted again when the window or the bar changes size.
+  useEffect(() => {
+    if (initializedRef.current && autoCam.current) fitCamera(false);
+  }, [viewport.width, viewport.height, topInset]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const focusPoint = useCallback(
     (x: number, y: number, targetScale: number, shiftLeftForDrawer = false) => {
+      autoCam.current = false;
       const centerX = shiftLeftForDrawer ? viewport.width * 0.37 : viewport.width * 0.5;
       const centerY = viewport.height * 0.5;
       animateCamera({
@@ -352,6 +368,7 @@ export function TreeOfLifeView({ dataVersion, regions, region, onRegion, onSpeci
 
   const onWheel = (e: React.WheelEvent<SVGSVGElement>) => {
     e.preventDefault();
+    autoCam.current = false;
     if (animRef.current !== null) {
       cancelAnimationFrame(animRef.current);
       animRef.current = null;
@@ -391,7 +408,10 @@ export function TreeOfLifeView({ dataVersion, regions, region, onRegion, onSpeci
     if (!dragRef.current.active) return;
     const dx = e.clientX - dragRef.current.sx;
     const dy = e.clientY - dragRef.current.sy;
-    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragRef.current.moved = true;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+      dragRef.current.moved = true;
+      autoCam.current = false;
+    }
     setCam((c) => ({ ...c, tx: dragRef.current.ox + dx, ty: dragRef.current.oy + dy }));
   };
 
@@ -480,10 +500,10 @@ export function TreeOfLifeView({ dataVersion, regions, region, onRegion, onSpeci
   return (
     <div
       ref={containerRef}
-      className="relative h-full min-h-[32rem] w-full overflow-hidden rounded-xl border border-border-color bg-bg-primary"
+      className="relative h-full min-h-[20rem] w-full overflow-hidden rounded-xl border border-border-color bg-bg-primary"
     >
       {/* Floating top control bar */}
-      <div className="pointer-events-none absolute top-3 right-3 left-3 z-20 flex flex-wrap items-center justify-between gap-2">
+      <div ref={barRef} className="pointer-events-none absolute top-3 right-3 left-3 z-20 flex flex-wrap items-center justify-between gap-2">
         <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-border-color bg-bg-secondary/90 px-3 py-1.5 backdrop-blur-md">
           <TreePine size={ICON.md} className="text-pick" />
           {overview && (
@@ -606,7 +626,7 @@ export function TreeOfLifeView({ dataVersion, regions, region, onRegion, onSpeci
 
         <rect width="100%" height="100%" fill="url(#atlasTreeAmbient)" />
 
-        <g transform={`translate(${cam.tx}, ${cam.ty}) scale(${cam.scale})`}>
+        <g visibility={overview ? undefined : "hidden"} transform={`translate(${cam.tx}, ${cam.ty}) scale(${cam.scale})`}>
           {style === "radial" ? (
             <g opacity={hasSelection ? 0.14 : 0.35}>
               <ellipse
@@ -800,7 +820,7 @@ export function TreeOfLifeView({ dataVersion, regions, region, onRegion, onSpeci
                         title: speciesName(ps.node.species, lang),
                         subtitle:
                           ps.node.state === "mastered"
-                            ? `${ps.node.artworkCount} ${t("atlas.tabs.portfolio")}`
+                            ? t("atlas.opening.artworks", { count: ps.node.artworkCount })
                             : ps.node.state === "record_only"
                               ? t("atlas.badgeRecordOnly")
                               : t("atlas.tree.unlit"),

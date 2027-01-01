@@ -18,12 +18,15 @@ import {
   Zap,
 } from "lucide-react";
 import type { Settings, StartupMode } from "./settings";
+import { startPageName, startPageOptions } from "./startPages";
 import { Button, ICON } from "./ui";
 
 interface Props {
   /** 要显示的步骤，默认完整引导 / Steps to show; the whole guide by default. */
   steps?: readonly TourStep[];
   startupMode: StartupMode;
+  /** 实验室里关掉图鉴时不列出 / Left out while the atlas is switched off in Labs. */
+  withAtlas: boolean;
   onSelectMode: (mode: StartupMode) => void;
   onFinish: () => void;
   onOpenHelp: () => void;
@@ -137,7 +140,7 @@ export function tourStepText(
   startupMode: StartupMode,
   t: TFunction,
 ): { title: string; body: string } {
-  const vars = { mode: t(startupMode === "browse" ? "workbench.modeBrowse" : "workbench.modeCull") };
+  const vars = { mode: startPageName(startupMode, t) };
   return { title: t(step.titleKey, vars), body: t(step.bodyKey, vars) };
 }
 
@@ -242,7 +245,7 @@ function computeBubblePosition(
  * Interactive spotlight coachmark tour that highlights live UI regions with a
  * dimmed backdrop and an anchored popover bubble with directional arrow.
  */
-export function OnboardingDialog({ steps = STEPS, startupMode, onSelectMode, onFinish, onOpenHelp }: Props) {
+export function OnboardingDialog({ steps = STEPS, startupMode, withAtlas, onSelectMode, onFinish, onOpenHelp }: Props) {
   const { t } = useTranslation();
   const [stepIdx, setStepIdx] = useState(0);
   const [targetRect, setTargetRect] = useState<Rect | null>(null);
@@ -423,39 +426,26 @@ export function OnboardingDialog({ steps = STEPS, startupMode, onSelectMode, onF
 
         {/* Inline startup mode picker on Step 2 */}
         {step.showModePicker && (
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => onSelectMode("browse")}
-              className={clsx(
-                "flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors",
-                startupMode === "browse"
-                  ? "border-accent bg-accent/15 font-medium text-text-primary"
-                  : "border-border-color bg-bg-primary/60 text-text-secondary hover:bg-surface",
-              )}
-            >
-              <span className="flex items-center gap-1.5">
-                <Zap size={ICON.xs} className="text-accent" />
-                {t("workbench.modeBrowse")}
-              </span>
-              {startupMode === "browse" && <Check size={ICON.xs} className="text-accent" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectMode("cull")}
-              className={clsx(
-                "flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors",
-                startupMode === "cull"
-                  ? "border-accent bg-accent/15 font-medium text-text-primary"
-                  : "border-border-color bg-bg-primary/60 text-text-secondary hover:bg-surface",
-              )}
-            >
-              <span className="flex items-center gap-1.5">
-                <Bird size={ICON.xs} className="text-text-secondary" />
-                {t("workbench.modeCull")}
-              </span>
-              {startupMode === "cull" && <Check size={ICON.xs} className="text-accent" />}
-            </button>
+          <div className="flex flex-col gap-1.5">
+            {startPageOptions(withAtlas, t).map(({ id, label, icon: ModeIcon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => onSelectMode(id)}
+                className={clsx(
+                  "flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors",
+                  startupMode === id
+                    ? "border-accent bg-accent/15 font-medium text-text-primary"
+                    : "border-border-color bg-bg-primary/60 text-text-secondary hover:bg-surface",
+                )}
+              >
+                <span className="flex items-center gap-1.5">
+                  <ModeIcon size={ICON.xs} className="text-accent" />
+                  {label}
+                </span>
+                {startupMode === id && <Check size={ICON.xs} className="text-accent" />}
+              </button>
+            ))}
           </div>
         )}
 

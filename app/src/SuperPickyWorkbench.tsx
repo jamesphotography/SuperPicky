@@ -136,7 +136,7 @@ function ErrorWithDetail({ message, detail }: { message: string; detail: string 
  * 5.0 首页内联「选鸟工作台」：1:1 承接 4.x 主窗口的极简结构与双向配置同步
  * （目录/多目录队列 + 选片参数（水平 + 三开关）与星级配额条 + CONSOLE 日志框 +
  * 4px 进度条 + 重置 / 查看结果 / 开始选片），全局唯一入口、取代旧弹窗。
- * 品牌名和「选鸟 / 快速看图」切换在顶栏（App.tsx），这里不再重复，把高度留给控制台。
+ * 品牌名和「作品图鉴 / 选鸟 / 图库」切换在顶栏（App.tsx），这里不再重复，把高度留给控制台。
  *
  * Inline 4.x-faithful Culling Workbench for the 5.0 Home view (replaces the
  * modal SuperPickyDialog globally). The brand and the Culling / Browse switch live
