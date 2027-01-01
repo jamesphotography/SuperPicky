@@ -3,6 +3,10 @@
 **What's new since 5.1.0:**
 
 - **Shortcuts changed to match Lightroom Classic**: **S** now expands or collapses the burst of the current photo, in the grid and the single view. The slideshow, which used to be S, is now **⌘Enter** (Ctrl+Enter on Windows). ⌥S (Alt+S) still turns burst stacking on or off (#217, thanks to @realhamburger)
+- **Fixed**: on Windows, a memory card in a card reader could be listed twice when importing, so every photo was copied twice (#218)
+- **Fixed**: Empty Card refused cards from recent Canon cameras because of their XFVC video folder (#219)
+- **After an import**, Open Destination opens the day folder the photos went into instead of the top folder; with several days, the latest one (#220)
+- **Culling page**: once every listed folder is culled, the button says **Cull again** instead of Start culling, and View results is highlighted (#221)
 
 ---
 
@@ -11,6 +15,10 @@
 **相比 5.1.0 的更新：**
 
 - **快捷键有变，和 Lightroom Classic 一致**：**S** 改为展开或折叠当前照片所在的连拍，网格和单图里都能用；幻灯片放映原来是 S，现在改为 **⌘Enter**（Windows 是 Ctrl+Enter）。⌥S（Alt+S）仍是连拍堆叠的总开关（#217，感谢 @realhamburger）
+- **修复**：Windows 上用读卡器导入时，同一张存储卡可能列出两次，每张照片都被复制两份（#218）
+- **修复**：新款佳能相机的卡上有 XFVC 视频文件夹，导入后「清空存储卡」被拒绝（#219）
+- **导入之后**，「打开目标文件夹」直接打开照片所在的日期文件夹，不再停在最上层；有几天的照片时打开最近一天（#220）
+- **选片页**：列表里的文件夹都选过之后，按钮改为「重新选片」，并突出显示「查看结果」（#221）
 
 ---
 

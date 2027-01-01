@@ -165,7 +165,10 @@ pub mod wpd_util {
     /// `ingest::detect_cards`), rather than an MTP/PTP camera.
     pub fn is_mass_storage_pnp_id(pnp_id: &str) -> bool {
         let low = pnp_id.to_ascii_lowercase();
-        low.contains("wpdbusenumroot")
+        // 带文件系统的卷都挂在 wpdbusenum 总线下（旧系统叫 wpdbusenumroot），MTP/PTP 相机不在
+        // Volumes with a file system sit on the wpdbusenum bus (wpdbusenumroot on older Windows);
+        // MTP/PTP cameras do not
+        low.contains("wpdbusenum")
             || low.contains("storage#volume")
             || low.contains("usbstor#")
             || low.contains("sdbus#")
@@ -264,6 +267,11 @@ mod tests {
             r"\\?\wpdbusenumroot#umb#2&37c186b&0&storage#volume#_??_usbstor#disk"
         ));
         assert!(is_mass_storage_pnp_id(r"\\?\usbstor#disk&ven_sandisk"));
+        // Windows 10/11 上读卡器里的卡：只有卷的 GUID，没有 usbstor 字样（#218）
+        // A card in a reader on Windows 10/11: just the volume's GUID, no "usbstor" (#218)
+        assert!(is_mass_storage_pnp_id(
+            r"\\?\swd#wpdbusenum#{0c5e8e3a-1f2b-11ee-9c55-806e6f6e6963}#0000000000100000#{6ac27878-a6fa-4155-ba85-f98f491d4f33}"
+        ));
         assert!(!is_mass_storage_pnp_id(
             r"\\?\usb#vid_2672&pid_0059&mi_00#7&1a2b3c4d&0&0000#{6ac27878-a6fa-4155-ba85-f98f491d4f33}"
         ));
