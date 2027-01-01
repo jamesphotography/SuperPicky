@@ -1209,6 +1209,8 @@
       "remove": "从成片库移除（不删文件）"
     },
     "tree": {
+      "region": "地区",
+      "allRegions": "全部地区",
       "summary": "已珍藏 {{mastered}} 种精修（另有 {{recordOnly}} 种记录版）· 跨越 {{families}} 科 / {{orders}} 目",
       "litOnly": "只看已点亮",
       "scopeAll": "含记录版",
@@ -1270,6 +1272,12 @@
       "deleteRecord": "删除该记录版"
     },
     "batch": {
+      "history": "批量收录记录",
+      "historyDesc": "撤销会移除那一次加进来的记录和缩略图，原片不受影响。",
+      "historyEmpty": "没有可以撤销的收录。",
+      "historyRow": "{{photos}} 张、{{species}} 种",
+      "undoShort": "撤销",
+      "undoConfirm": "确定移除 {{count}} 条记录",
       "title": "从选片结果收录到生命之树",
       "desc": "只保存裁到鸟的缩略图、时间和地点，不复制也不修改原片。",
       "btn": "从选片结果收录",

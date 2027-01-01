@@ -1209,6 +1209,8 @@
       "remove": "從成片庫移除（不刪檔案）"
     },
     "tree": {
+      "region": "地區",
+      "allRegions": "全部地區",
       "summary": "已珍藏 {{mastered}} 種精修（另有 {{recordOnly}} 種紀錄版）· 跨越 {{families}} 科 / {{orders}} 目",
       "litOnly": "只看已點亮",
       "scopeAll": "含紀錄版",
@@ -1270,6 +1272,12 @@
       "deleteRecord": "刪除該紀錄版"
     },
     "batch": {
+      "history": "批量收錄記錄",
+      "historyDesc": "撤銷會移除那一次加進來的記錄和縮圖，原片不受影響。",
+      "historyEmpty": "沒有可以撤銷的收錄。",
+      "historyRow": "{{photos}} 張、{{species}} 種",
+      "undoShort": "撤銷",
+      "undoConfirm": "確定移除 {{count}} 筆記錄",
       "title": "從選片結果收錄到生命之樹",
       "desc": "只保存裁到鳥的縮圖、時間和地點，不複製也不修改原片。",
       "btn": "從選片結果收錄",

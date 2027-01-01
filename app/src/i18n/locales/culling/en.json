@@ -1232,6 +1232,8 @@
       "remove": "Remove from portfolio (keeps file)"
     },
     "tree": {
+      "region": "Region",
+      "allRegions": "All regions",
       "summary": "{{mastered}} artwork species (+ {{recordOnly}} records) across {{families}} families & {{orders}} orders",
       "litOnly": "Illuminated only",
       "scopeAll": "Include records",
@@ -1293,6 +1295,12 @@
       "deleteRecord": "Delete record"
     },
     "batch": {
+      "history": "Recorded from Culls",
+      "historyDesc": "Undoing removes the records and thumbnails a batch added. Original photos are not touched.",
+      "historyEmpty": "No batches to undo.",
+      "historyRow": "{{photos}} photos, {{species}} species",
+      "undoShort": "Undo",
+      "undoConfirm": "Remove {{count}} Records",
       "title": "Record Culled Birds in the Tree of Life",
       "desc": "Saves only a bird-cropped thumbnail, date and place. Originals are never copied or changed.",
       "btn": "Record from Culls",

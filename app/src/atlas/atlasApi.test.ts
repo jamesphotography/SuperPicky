@@ -6,6 +6,8 @@ import {
   pageAfterReassign,
   atlasErrorText,
   keepsBothByDefault,
+  litRegions,
+  replacedSpecies,
   upgradeTarget,
   atlasThumbUrl,
   atlasDeleteArtwork,
@@ -163,5 +165,30 @@ describe("species found while culling", () => {
     expect(culledConfidence(0.899)).toBe(" 90%");
     expect(culledConfidence(1)).toBe("");
     expect(culledConfidence(null)).toBe("");
+  });
+});
+
+describe("species changed while importing", () => {
+  const suggestedSpecies = { classId: 102 } as never;
+  it("only what the file itself names is taken out", () => {
+    expect(replacedSpecies({ guessSource: "xmp", suggestedSpecies }, 101)).toBe(102);
+    expect(replacedSpecies({ guessSource: "xmp", suggestedSpecies }, 102)).toBeNull();
+    expect(replacedSpecies({ guessSource: "ai", suggestedSpecies }, 101)).toBeNull();
+    expect(replacedSpecies({ guessSource: "none", suggestedSpecies: null }, 101)).toBeNull();
+  });
+});
+
+describe("regions of the tree", () => {
+  const region = (code: string, parent: string | null = null): RegionInfo => ({ code, parent, nameEn: code, nameZh: code, hasChecklist: true });
+  const count = (code: string, masteredSpecies: number, recordOnlySpecies: number) => ({ code, masteredSpecies, recordOnlySpecies, artworkCount: 0 });
+  const all = [region("AU"), region("AU-VIC", "AU"), region("CN"), region("US")];
+  const counts = [count("AU-VIC", 0, 3), count("AU", 2, 5), count("US", 0, 0)];
+  const shown = (scope: "all" | "artwork_only", current = "") =>
+    litRegions(all, counts, scope, current).map((r) => [r.region.code, r.species]);
+
+  it("lists those with birds, and the current one", () => {
+    expect(shown("all")).toEqual([["AU", 7], ["AU-VIC", 3]]);
+    expect(shown("artwork_only")).toEqual([["AU", 2]]);
+    expect(shown("artwork_only", "AU-VIC")).toEqual([["AU", 2], ["AU-VIC", 0]]);
   });
 });

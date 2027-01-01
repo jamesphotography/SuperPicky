@@ -20,7 +20,7 @@ use super::archive::{
 use super::culled::CulledShots;
 use super::db::{AtlasConfig, AtlasDb, load_config, save_config, save_settings};
 use super::ingest::{self, InboxSummary, IngestProgress, Prepared};
-use super::record_batch::{self, BatchProgress, BatchRecordItem, BatchRecordResult, RecordPlan};
+use super::record_batch::{self, BatchProgress, BatchRecordItem, BatchRecordResult, RecordBatch, RecordPlan};
 use super::record_import::{self, AddFieldRecordRequest, AddFieldRecordResult, SpeciesArchiveDetail};
 use super::region_map::{self, MapRegionPolygon, RegionMapStats};
 use super::region_needs::{self, RegionNeedsSnapshot};
@@ -258,6 +258,11 @@ pub async fn atlas_commit_records(
 pub async fn atlas_cancel_records(state: State<'_, AtlasState>) -> Result<(), String> {
     state.record_runs.cancel();
     Ok(())
+}
+
+#[tauri::command]
+pub async fn atlas_record_batches(state: State<'_, AtlasState>) -> Result<Vec<RecordBatch>, String> {
+    blocking(&state, |e| record_batch::list_batches(&e.db)).await
 }
 
 #[tauri::command]

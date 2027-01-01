@@ -21,6 +21,8 @@ import {
   atlasTreeFamilies,
   atlasTreeFamilySpecies,
   atlasTreeOverview,
+  atlasRegionMapStats,
+  litRegions,
   familyDisplayName,
   formatShortDate,
   orderDisplayName,
@@ -31,6 +33,8 @@ import {
   type SpeciesInfo,
   type TreeOverview,
   type TreeScope,
+  type RegionCount,
+  type RegionInfo,
 } from "./atlasApi";
 import { SpeciesPicker } from "./SpeciesPicker";
 import { classifyQuality } from "./quality";
@@ -52,6 +56,10 @@ interface Camera {
 
 interface Props {
   dataVersion: number;
+  regions: readonly RegionInfo[];
+  /** 只看这个地区；空表示全部 / Only this region; empty for all. */
+  region: string;
+  onRegion: (code: string) => void;
   onSpecies: (classId: number) => void;
   onRecordFromCull: () => void;
 }
@@ -60,7 +68,7 @@ function easeOutCubic(t: number): number {
   return 1 - Math.pow(1 - t, 3);
 }
 
-export function TreeOfLifeView({ dataVersion, onSpecies, onRecordFromCull }: Props) {
+export function TreeOfLifeView({ dataVersion, regions, region, onRegion, onSpecies, onRecordFromCull }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
 
@@ -117,7 +125,7 @@ export function TreeOfLifeView({ dataVersion, onSpecies, onRecordFromCull }: Pro
 
   useEffect(() => {
     let alive = true;
-    void Promise.all([atlasTreeOverview(scope, null), atlasTreeFamilies(null, scope, null)])
+    void Promise.all([atlasTreeOverview(scope, region || null), atlasTreeFamilies(null, scope, region || null)])
       .then(([ov, fams]) => {
         if (!alive) return;
         setOverview(ov);
@@ -128,7 +136,22 @@ export function TreeOfLifeView({ dataVersion, onSpecies, onRecordFromCull }: Pro
     return () => {
       alive = false;
     };
-  }, [scope, dataVersion, t]);
+  }, [scope, region, dataVersion, t]);
+
+  const [regionCounts, setRegionCounts] = useState<RegionCount[]>([]);
+  useEffect(() => {
+    let alive = true;
+    atlasRegionMapStats()
+      .then((s) => alive && setRegionCounts(s.regions))
+      .catch((e) => alive && setError(atlasErrorText(e, t)));
+    return () => {
+      alive = false;
+    };
+  }, [dataVersion, t]);
+  const regionOptions = useMemo(
+    () => litRegions(regions, regionCounts, scope, region),
+    [regions, regionCounts, scope, region],
+  );
 
   useEffect(() => {
     if (!selectedFamilySci) {
@@ -136,13 +159,13 @@ export function TreeOfLifeView({ dataVersion, onSpecies, onRecordFromCull }: Pro
       return;
     }
     let alive = true;
-    void atlasTreeFamilySpecies(selectedFamilySci, scope, null)
+    void atlasTreeFamilySpecies(selectedFamilySci, scope, region || null)
       .then((res) => alive && setFamilyGenera(res))
       .catch((e) => alive && setError(atlasErrorText(e, t)));
     return () => {
       alive = false;
     };
-  }, [selectedFamilySci, scope, dataVersion, t]);
+  }, [selectedFamilySci, scope, region, dataVersion, t]);
 
   // Load full photo details for the focused species so user can enjoy their photos right inside the tree!
   useEffect(() => {
@@ -479,6 +502,21 @@ export function TreeOfLifeView({ dataVersion, onSpecies, onRecordFromCull }: Pro
           <Button size="sm" variant="secondary" icon={Search} onClick={() => setPickerOpen(true)}>
             {t("atlas.tree.tracePlaceholder")}
           </Button>
+          {regionOptions.length > 0 && (
+            <select
+              aria-label={t("atlas.tree.region")}
+              value={region}
+              onChange={(e) => onRegion(e.target.value)}
+              className="h-7 max-w-[11rem] rounded-lg border border-border-color bg-bg-primary pl-2 text-xs text-text-primary"
+            >
+              <option value="">{t("atlas.tree.allRegions")}</option>
+              {regionOptions.map(({ region: r, species }) => (
+                <option key={r.code} value={r.code}>
+                  {`${r.parent ? "  ↳ " : ""}${lang === "en" ? r.nameEn : r.nameZh} (${species})`}
+                </option>
+              ))}
+            </select>
+          )}
           <SegmentedControl<TreeVisualStyle>
             value={style}
             onChange={setStyle}
@@ -507,7 +545,7 @@ export function TreeOfLifeView({ dataVersion, onSpecies, onRecordFromCull }: Pro
       )}
 
       {/* 一种都没点亮时，先指路 / Nothing lit yet: show where to start */}
-      {overview && scope === "all" && overview.masteredSpecies + overview.recordOnlySpecies === 0 && (
+      {overview && scope === "all" && !region && overview.masteredSpecies + overview.recordOnlySpecies === 0 && (
         <div className="absolute inset-x-0 bottom-6 z-20 mx-auto flex w-fit max-w-[90%] flex-wrap items-center gap-3 rounded-xl border border-accent/50 bg-bg-secondary/95 px-4 py-3 text-sm text-text-primary">
           <span>{t("atlas.batch.emptyTree")}</span>
           <Button size="sm" variant="primary" icon={TreePine} onClick={onRecordFromCull}>

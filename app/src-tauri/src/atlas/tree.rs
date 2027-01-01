@@ -586,4 +586,35 @@ mod tests {
         assert_eq!(genera[0].species[0].state, LightState::Mastered);
         assert_eq!(genera[1].species[0].state, LightState::RecordOnly);
     }
+
+    /// 只看一个地区：三层数据都只算那里的，且与地图给出的各地区鸟种数一致。
+    /// One region only: all three levels count its birds alone and agree with the map's numbers.
+    #[test]
+    fn a_region_counts_its_own_birds_only() {
+        let dir = TempDir::new("atlas-tree-region");
+        let db = AtlasDb::open_test(dir.path().join("rec"));
+        for (key, id, country, region) in
+            [("a", 102, "AU", Some("AU-VIC")), ("b", 102, "AU", Some("AU-NSW")), ("c", 103, "AU", Some("AU-NSW")), ("d", 104, "AU", None)]
+        {
+            db.lock()
+                .execute(
+                    "INSERT INTO field_record(record_key, class_id, recorded_at, thumb_rel, country, region)
+                     VALUES (?1, ?2, '2026-10-26T00:00:00Z', ?1, ?3, ?4)",
+                    rusqlite::params![key, id, country, region],
+                )
+                .unwrap();
+        }
+        let lit = |code| tree_overview(&db, TreeScope::All, Some(code)).unwrap().record_only_species;
+        assert_eq!([lit("AU"), lit("AU-VIC"), lit("AU-NSW"), lit("CN")], [3, 1, 2, 0]);
+        let map = super::super::region_map::compute_map_stats(&db).unwrap();
+        for r in map.regions.iter().filter(|r| r.record_only_species > 0) {
+            assert_eq!(lit(&r.code), r.record_only_species, "{}", r.code);
+        }
+
+        let fams = tree_families(&db, None, TreeScope::All, Some("AU-VIC")).unwrap();
+        assert_eq!(fams.iter().map(|f| f.record_only_species).sum::<usize>(), 1);
+        let genera = tree_family_species(&db, "Alcedinidae", TreeScope::All, Some("AU-VIC")).unwrap();
+        let states: Vec<_> = genera.iter().flat_map(|g| &g.species).map(|s| s.state).collect();
+        assert_eq!(states, [LightState::RecordOnly, LightState::Unlit]);
+    }
 }

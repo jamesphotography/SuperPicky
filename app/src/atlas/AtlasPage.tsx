@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Compass,
   FolderOpen,
+  History,
   ImagePlus,
   Images,
   RefreshCw,
@@ -21,6 +22,7 @@ import {
   atlasErrorText,
   atlasGetConfig,
   atlasPrepareFiles,
+  atlasRecordBatches,
   atlasCancelPrepare,
   atlasRegionList,
   atlasScanInbox,
@@ -29,12 +31,14 @@ import {
   type InboxSummary,
   type IngestCandidate,
   type IngestProgress,
+  type RecordBatch,
   type RegionInfo,
 } from "./atlasApi";
 import { useFolderDrop } from "../folderDrop";
 import { AtlasSettingsModal } from "./AtlasSettingsModal";
 import { IngestReviewModal } from "./IngestReviewModal";
 import { RecordBatchDialog, type RecordSource } from "./RecordBatchDialog";
+import { RecordHistoryDialog } from "./RecordHistoryDialog";
 import { PortfolioView } from "./PortfolioView";
 import { RegionNeedsView } from "./RegionNeedsView";
 import { SpeciesArchiveDetail } from "./SpeciesArchiveDetail";
@@ -54,6 +58,8 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
   const [regions, setRegions] = useState<RegionInfo[]>([]);
   const [inbox, setInbox] = useState<InboxSummary | null>(null);
   const [detailClassId, setDetailClassId] = useState<number | null>(null);
+  // 看完鸟种返回时树会重新打开，地区记在这里 / The tree reopens after a species page, so its region is kept here.
+  const [treeRegion, setTreeRegion] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const prepareRun = useRef(0);
@@ -62,6 +68,8 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
   const [reviewDupes, setReviewDupes] = useState(0);
   const [reviewRest, setReviewRest] = useState(0);
   const [recordSource, setRecordSource] = useState<RecordSource | null>(null);
+  const [batches, setBatches] = useState<RecordBatch[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
@@ -86,6 +94,16 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
       void un.then((f) => f());
     };
   }, [refresh]);
+
+  useEffect(() => {
+    let alive = true;
+    atlasRecordBatches()
+      .then((list) => alive && setBatches(list))
+      .catch((e) => alive && setError(atlasErrorText(e, t)));
+    return () => {
+      alive = false;
+    };
+  }, [dataVersion, t]);
 
   // 看完鸟种返回时，地区页会重新打开：记住刚才的地区 / The region page reopens after a species page.
   const rememberRegion = useCallback(
@@ -181,7 +199,7 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
   // 从访达 / 资源管理器拖成片或文件夹进来，等同「导入成片」。分析中和核对中不接收。
   // Dropping photos or folders is the same as Import; refused while preparing or reviewing.
   const drop = useFolderDrop(
-    preparing || reviewCandidates !== null || recordSource !== null,
+    preparing || reviewCandidates !== null || recordSource !== null || historyOpen,
     (paths) => void startIngest(paths),
     (e) => setError(atlasErrorText(e, t)),
     true,
@@ -216,6 +234,9 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
         <Button size="sm" variant="secondary" icon={TreePine} disabled={preparing} onClick={() => void recordFromCull()}>
           {t("atlas.batch.btn")}
         </Button>
+        {batches.length > 0 && (
+          <IconButton icon={History} label={t("atlas.batch.history")} onClick={() => setHistoryOpen(true)} />
+        )}
         <Button size="sm" variant="secondary" icon={ImagePlus} disabled={preparing} onClick={() => void importFiles()}>
           {t("atlas.importBtn")}
         </Button>
@@ -308,6 +329,9 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
         ) : tab === "tree" ? (
           <TreeOfLifeView
             dataVersion={dataVersion}
+            regions={regions}
+            region={treeRegion}
+            onRegion={setTreeRegion}
             onSpecies={setDetailClassId}
             onRecordFromCull={() => void recordFromCull()}
           />
@@ -331,6 +355,14 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
             void refresh();
           }}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {historyOpen && (
+        <RecordHistoryDialog
+          batches={batches}
+          onChanged={() => setDataVersion((v) => v + 1)}
+          onClose={() => setHistoryOpen(false)}
         />
       )}
 

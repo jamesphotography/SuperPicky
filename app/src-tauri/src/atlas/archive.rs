@@ -26,6 +26,10 @@ pub struct CommitItem {
     pub dhash: Option<String>,
     #[serde(default)]
     pub replace_artwork_id: Option<i64>,
+    /// 文件里原来写着、但用户改掉的鸟种；它的关键词要从归档的文件里去掉。
+    /// The species named in the file that the user changed; its keywords leave the archived copy.
+    #[serde(default)]
+    pub replaces_class_id: Option<i64>,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
     pub country: Option<String>,
@@ -623,10 +627,11 @@ pub fn commit_ingest(db: &AtlasDb, items: Vec<CommitItem>) -> Result<CommitResul
         // Non-destructively embed UTF-8 species XMP into archived JPEG copy.
         if cfg.write_xmp && (file_ext == "jpg" || file_ext == "jpeg") {
             let conn = db.lock();
+            let replaces = item.replaces_class_id.filter(|id| *id != item.class_id).and_then(|id| species(&conn, id));
             if let Err(e) = write_species_xmp_jpeg(
                 &dst_abs,
                 &sp,
-                None,
+                replaces.as_ref(),
                 item.country.as_deref(),
                 item.region.as_deref(),
                 item.place_note.as_deref(),
@@ -1128,6 +1133,7 @@ mod tests {
                 subsec_original: Some("25".into()),
                 dhash: Some("0123456789abcdef".into()),
                 replace_artwork_id: None,
+                replaces_class_id: None,
                 lat: Some(-37.81),
                 lon: Some(144.96),
                 country: Some("AU".into()),
@@ -1189,6 +1195,7 @@ mod tests {
                 subsec_original: Some("25".into()),
                 dhash: Some("0123456789abcdef".into()),
                 replace_artwork_id: Some(list[0].id),
+                replaces_class_id: None,
                 lat: None,
                 lon: None,
                 country: None,
@@ -1293,6 +1300,37 @@ mod tests {
         for want in ["墨尔本", "Crescent Honeyeater", "月斑澳蜜鸟", "吸蜜鸟科"] {
             assert!(kw.iter().any(|k| k == want), "{want} missing from {kw:?}");
         }
+    }
+
+    /// 核对时改了文件里原有的鸟种，归档的文件不能留着旧鸟种；原文件不动。
+    /// A species changed in the review leaves no trace in the archived copy; the source is untouched.
+    #[test]
+    fn a_species_changed_on_import_loses_its_keywords() {
+        let dir = TempDir::new("atlas-kw-import");
+        let (db, _) = archive_db(&dir);
+        let src = dir.path().join("a.jpg");
+        make_valid_jpeg(&src);
+        let labels = ["Laughing Kookaburra", "笑翠鸟", "Dacelo novaeguineae", "翠鸟科", "墨尔本"];
+        let patch = EditorPatch {
+            title: Some("笑翠鸟".into()),
+            keywords: Some(KeywordsPatch::Append(labels.map(String::from).to_vec())),
+            ..Default::default()
+        };
+        let packet = apply_editor_patch(None, &patch).unwrap();
+        fs::write(&src, bv_xmp::embed_in_jpeg(&fs::read(&src).unwrap(), &packet).unwrap()).unwrap();
+        let before = fs::read(&src).unwrap();
+
+        let mut changed = item(&src, 101);
+        changed.replaces_class_id = Some(102);
+        commit_ingest(&db, vec![changed]).unwrap();
+
+        let art = list_artworks(&db, &ArtworkFilter::default()).unwrap().remove(0);
+        let mut kw = keywords(art.abs_path.as_ref().unwrap());
+        kw.sort();
+        let mut want = ["墨尔本", "Crescent Honeyeater", "月斑澳蜜鸟", "Phylidonyris pyrrhopterus", "吸蜜鸟科"];
+        want.sort();
+        assert_eq!(kw, want);
+        assert_eq!(fs::read(&src).unwrap(), before);
     }
 
     /// Archives a low-res `a.jpg` as 102, then commits `b.jpg` as its replacement under `class_id`.

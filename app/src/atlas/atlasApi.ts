@@ -137,6 +137,7 @@ export interface CommitItem {
   subsecOriginal?: string | null;
   dhash?: string | null;
   replaceArtworkId?: number | null;
+  replacesClassId?: number | null;
   lat: number | null;
   lon: number | null;
   country: string | null;
@@ -303,6 +304,15 @@ export interface BatchRecordResult {
   newSpecies: number;
   cancelled: boolean;
   errors: string[];
+}
+
+/** 以前的一次批量收录 / A past batch of records. */
+export interface RecordBatch {
+  batchId: string;
+  recordedAt: string;
+  records: number;
+  species: number;
+  folder: string | null;
 }
 
 export interface AddFieldRecordResult {
@@ -518,6 +528,19 @@ export function upgradeTarget(
 }
 
 /**
+ * 文件自己写着、却被用户改掉的鸟种，它的关键词要从归档文件里去掉；其他来源的猜测没写在文件里。
+ * The species the file itself names and the user changed, whose keywords have to go. Guesses from
+ * elsewhere are not written in the file.
+ */
+export function replacedSpecies(
+  guess: Pick<IngestCandidate, "guessSource" | "suggestedSpecies">,
+  classId: number,
+): number | null {
+  const named = guess.guessSource === "xmp" ? (guess.suggestedSpecies?.classId ?? null) : null;
+  return named === classId ? null : named;
+}
+
+/**
  * 只是画面像、证明不了是同一次曝光（可能是连拍的另一张）时，默认两张都留。
  * Photos that only look alike may be two burst frames, so both are kept unless the user replaces one.
  */
@@ -607,6 +630,20 @@ export function atlasErrorText(err: unknown, t: TFunction): string {
 
 export const TOP_COUNTRY_CODES = ["CN", "AU", "US", "JP", "TW", "HK", "GB", "MY", "SG", "ID", "BR"] as const;
 
+/** 生命之树能选的地区：只列拍到过鸟的，正在看的总在其中。
+ *  Regions offered in the tree: those with birds, and always the current one. */
+export function litRegions(
+  regions: readonly RegionInfo[],
+  counts: readonly RegionCount[],
+  scope: TreeScope,
+  current: string,
+): { region: RegionInfo; species: number }[] {
+  const lit = new Map(counts.map((c) => [c.code, c.masteredSpecies + (scope === "all" ? c.recordOnlySpecies : 0)]));
+  return regions
+    .map((region) => ({ region, species: lit.get(region.code) ?? 0 }))
+    .filter((r) => r.species > 0 || r.region.code === current);
+}
+
 /** 批量补选地区：只填没有地区的行，以及上一次批量填的行。
  *  Batch region: fills rows without a region and rows filled by an earlier batch choice. */
 export function batchRegionRows<T extends { country: string | null; region: string | null; batchRegion?: boolean }>(
@@ -667,6 +704,7 @@ export const atlasPlanRecords = (folder: string | null, paths: string[]) =>
 export const atlasCommitRecords = (items: BatchRecordItem[]) =>
   changingThumbs<BatchRecordResult>("atlas_commit_records", { items });
 export const atlasCancelRecords = () => invoke<void>("atlas_cancel_records");
+export const atlasRecordBatches = () => invoke<RecordBatch[]>("atlas_record_batches");
 export const atlasUndoRecordBatch = (batchId: string) =>
   changingThumbs<number>("atlas_undo_record_batch", { batchId });
 export const atlasDeleteFieldRecord = (recordId: number) => changingThumbs<void>("atlas_delete_field_record", { recordId });

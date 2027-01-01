@@ -367,6 +367,62 @@ fn new_batch_id() -> String {
     format!("{:x}", now.as_nanos())
 }
 
+/// 一次批量收录还留着的部分 / What is left of one batch.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordBatch {
+    pub batch_id: String,
+    pub recorded_at: String,
+    pub records: usize,
+    pub species: usize,
+    /// 这些照片共同所在的文件夹 / The folder all of its photos are in.
+    pub folder: Option<String>,
+}
+
+/// 以前的批量收录，最近的在前 / Past batches, latest first.
+pub fn list_batches(db: &AtlasDb) -> Result<Vec<RecordBatch>, String> {
+    let conn = db.lock();
+    let mut stmt = conn
+        .prepare(
+            "SELECT external_id, recorded_at, class_id, source_folder FROM field_record
+             WHERE source = ?1 AND external_id IS NOT NULL ORDER BY recorded_at, id",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([SOURCE], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, Option<String>>(3)?))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out: Vec<(RecordBatch, HashSet<i64>, Option<PathBuf>)> = Vec::new();
+    for row in rows {
+        let (id, recorded_at, class_id, folder) = row.map_err(|e| e.to_string())?;
+        let folder = folder.map(PathBuf::from);
+        let at = out.iter().position(|(b, ..)| b.batch_id == id).unwrap_or_else(|| {
+            let batch = RecordBatch { batch_id: id, recorded_at, records: 0, species: 0, folder: None };
+            out.push((batch, HashSet::new(), folder.clone()));
+            out.len() - 1
+        });
+        let (batch, species, common) = &mut out[at];
+        batch.records += 1;
+        species.insert(class_id);
+        *common = common.take().zip(folder).and_then(|(a, b)| common_folder(&a, &b));
+    }
+    Ok(out
+        .into_iter()
+        .rev()
+        .map(|(batch, species, folder)| RecordBatch {
+            species: species.len(),
+            folder: folder.map(|f| f.to_string_lossy().into_owned()),
+            ..batch
+        })
+        .collect())
+}
+
+/// 只剩根目录时等于没有 / Sharing only the root counts as nothing.
+fn common_folder(a: &Path, b: &Path) -> Option<PathBuf> {
+    a.ancestors().find(|dir| b.starts_with(dir)).filter(|dir| dir.parent().is_some()).map(Path::to_path_buf)
+}
+
 /// 撤销一批：只删这一批加进去的记录和缩略图 / Undoes a batch: only the records it added, with their thumbnails.
 pub fn undo_batch(db: &AtlasDb, batch_id: &str) -> Result<usize, String> {
     let ids: Vec<i64> = {
@@ -534,8 +590,15 @@ mod tests {
         let forced = commit(&db, &again);
         assert_eq!((forced.recorded, forced.already_existed), (0, 3));
 
+        // 什么都没加进去的那次不列 / A batch that added nothing is not listed.
+        let listed = list_batches(&db).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!((listed[0].batch_id.as_str(), listed[0].records, listed[0].species), (done.batch_id.as_str(), 3, 2));
+        assert_eq!(listed[0].folder.as_deref(), Some(&*dir.path().to_string_lossy()));
+
         assert_eq!(undo_batch(&db, &forced.batch_id).unwrap(), 0);
         assert_eq!(undo_batch(&db, &done.batch_id).unwrap(), 3);
+        assert_eq!(list_batches(&db).unwrap(), []);
         assert_eq!(fs::read_dir(&db.records_dir).unwrap().count(), 0, "thumbnails are removed");
         assert_eq!(fs::read(&report).unwrap(), before);
     }
