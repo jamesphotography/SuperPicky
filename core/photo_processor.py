@@ -3670,7 +3670,8 @@ class PhotoProcessor:
                     # Store the caption with the path fields so the browser note matches LR
                     if self.report_db:
                         self.report_db.update_photo(
-                            original_prefix, {**(path_update_data or {}), 'caption': early_caption})
+                            original_prefix,
+                            {**(path_update_data or {}), 'caption': early_caption, 'overall_score': None})
 
                     if detail_metadata_for_rejected and self.report_db:
                         rejected_detail = {
@@ -4705,7 +4706,7 @@ class PhotoProcessor:
                         # V1 措辞(与浏览器 rating 不符,即「选片备注/星级」错位 bug)。
                         # V2 must sync both rating and caption to the DB, else the
                         # caption keeps the stale V1 head and disagrees with rating.
-                        db_update = {'rating': final_rating}
+                        db_update = {'rating': final_rating, 'overall_score': res.q_score}
                         if final_caption is not None:
                             db_update['caption'] = final_caption
                         self.report_db.update_photo(prefix, db_update)
@@ -5472,6 +5473,8 @@ class PhotoProcessor:
             'adj_sharpness': adj_sharpness,
             'adj_topiq': adj_topiq,
             'bird_head': bird_head,
+            # 批末排名后才有；先清掉上次选片留下的 / Set after ranking; clears one from an earlier cull
+            'overall_score': None,
         }
 
         # V2: 合并 EXIF 元数据（先合并，再覆盖 caption，避免 exif_data 里的空值覆盖评分说明）

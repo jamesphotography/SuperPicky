@@ -9,7 +9,7 @@ import { compareSp, type SpSortKey } from "../spSort";
 export type SpFocusFilter = "all" | "BEST" | "GOOD" | "BAD";
 export type SpFlyingFilter = "all" | "flying" | "perched";
 export type SpBirdFilter = "all" | "bird" | "nobird";
-export type SpSort = "name" | "rating" | "sharpness" | "aesthetic" | "rarity" | "beauty";
+export type SpSort = "name" | "overall" | "rating" | "sharpness" | "aesthetic" | "rarity" | "beauty";
 
 export interface SpFilter {
   species: string | null;
@@ -39,7 +39,7 @@ export function isSpFiltering(s: SpFilter) {
 
 export const SP_SORT_KEY = "bv.spSort";
 
-const SP_SORTS: readonly SpSort[] = ["name", "rating", "sharpness", "aesthetic", "rarity", "beauty"];
+const SP_SORTS: readonly SpSort[] = ["name", "overall", "rating", "sharpness", "aesthetic", "rarity", "beauty"];
 
 type SortStorage = Pick<Storage, "getItem" | "setItem">;
 

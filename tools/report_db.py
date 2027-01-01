@@ -126,6 +126,13 @@ PHOTO_COLUMNS = [
     # _reconcile_photo_columns, no versioned migration needed.
     ("burst_species_source", "TEXT", None),
 
+    # 批末排名用的综合分 Q（头部清晰度 + 美感 + 飞鸟 / 对焦 / 曝光加减，约 -0.12 ~ 1.10，越大越好），
+    # 题注里的「同种第几名」就是按它排的；外壳用它排序（issue #210）。只在同一次选片内可比；
+    # 没参加排名的照片（硬门槛淘汰、V1 评星）为 NULL。旧库由 _reconcile_photo_columns 补列。
+    # Composite score Q behind the caption's "#1 of 14", used by the shell to sort (issue #210).
+    # Comparable within one cull only; NULL for photos that were not ranked (gated out, or V1).
+    ("overall_score", "REAL", None),
+
     # 鸟框：YOLO 选中那只鸟的框，文本 "x,y,w,h,W,H"：前四个按检测图宽高归一化（0-1，4 位
     # 小数），W,H 是检测图像素尺寸（检测图可能是未按 EXIF 转正的内嵌预览，读方据此判断方向）。
     # 见 format_bird_bbox。供外部程序（如 Birdsville）从原片裁出干净的鸟图；本程序不读。

@@ -150,6 +150,7 @@ export function CullingSortSelect({
       title={t("sort.label")}
       className="h-6 rounded bg-bg-primary px-1.5 text-xs text-text-primary outline-none ring-1 ring-border-color focus:ring-accent"
     >
+      <option value="sp:overall">{t("sp.sortOverall")}</option>
       <option value="sp:rating">{t("sp.sortRating")}</option>
       <option value="sp:sharpness">{t("sp.sortSharpness")}</option>
       <option value="sp:aesthetic">{t("sp.sortAesthetic")}</option>

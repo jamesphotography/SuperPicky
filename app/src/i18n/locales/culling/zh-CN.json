@@ -31,6 +31,7 @@
     "sectionTitle": "选片结果",
     "focusLabel": "对焦状态",
     "birdLabel": "画面主体",
+    "sortOverall": "按综合分降序",
     "sortRating": "按星级降序",
     "rarityCustom": "自定义指数",
     "rarityScoreHint": "全球罕见度 {{score}}（0–100，越大越罕见）",

@@ -450,6 +450,8 @@ export interface SuperPickyRecord {
   iucn: string | null;
   rarity: number | null;
   aestheticIndex: number | null;
+  /** 选片排名用的综合分；旧结果没有 / The score photos were ranked by; absent from older results. */
+  overallScore?: number | null;
   exposureStatus: string | null;
   burstId: number | null;
   burstPos: number | null;

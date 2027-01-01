@@ -35,6 +35,9 @@ pub struct SuperPickyRecord {
     pub iucn: Option<String>,
     pub rarity: Option<f64>,
     pub aesthetic_index: Option<f64>,
+    /// 选片排名用的综合分，只在同一次选片内可比；旧结果没有。
+    /// The score photos were ranked by, comparable within one cull; absent from older results.
+    pub overall_score: Option<f64>,
     pub exposure_status: Option<String>,
     pub burst_id: Option<i64>,
     pub burst_pos: Option<i64>,
@@ -127,6 +130,7 @@ const WANTED_COLS: &[&str] = &[
     "bird_head",
     "yolo_debug_path",
     "current_path",
+    "overall_score",
 ];
 
 /// Whether a path from the (untrusted) database is plainly relative: no absolute, drive,
@@ -206,6 +210,7 @@ fn read_table(conn: &Connection, dir: &Path) -> Option<HashMap<String, SuperPick
                 iucn: get_opt_str(r, 16),
                 rarity: get_opt_f64(r, 17),
                 aesthetic_index: get_opt_f64(r, 18),
+                overall_score: get_opt_f64(r, 28),
                 exposure_status: get_opt_str(r, 19),
                 burst_id: get_opt_i64(r, 20),
                 burst_pos: get_opt_i64(r, 21),
@@ -586,13 +591,14 @@ mod tests {
                 focus_status TEXT,
                 head_sharp REAL,
                 bird_species_cn TEXT,
-                bird_species_en TEXT
+                bird_species_en TEXT,
+                overall_score REAL
             )",
             [],
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO photos VALUES ('DSC_001', 1, 3, 1, 1, 'BEST', 88.5, '红胁蓝尾鸲', 'Red-flanked Bluetail')",
+            "INSERT INTO photos VALUES ('DSC_001', 1, 3, 1, 1, 'BEST', 88.5, '红胁蓝尾鸲', 'Red-flanked Bluetail', 0.87)",
             [],
         )
         .unwrap();
@@ -605,6 +611,7 @@ mod tests {
         assert!(r0.has_bird && r0.picked && r0.is_flying);
         assert_eq!(r0.focus_status.as_deref(), Some("BEST"));
         assert_eq!(r0.species_cn.as_deref(), Some("红胁蓝尾鸲"));
+        assert_eq!(r0.overall_score, Some(0.87));
         assert!(res.records[1].is_none());
 
         // 2. Opening the parent year folder recursively finds the child day's report.db.

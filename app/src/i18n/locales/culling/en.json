@@ -31,6 +31,7 @@
     "sectionTitle": "Culling",
     "focusLabel": "Focus",
     "birdLabel": "Subject",
+    "sortOverall": "Overall score ↓",
     "sortRating": "Stars ↓",
     "rarityCustom": "Custom index",
     "rarityScoreHint": "Global rarity {{score}} (0–100, higher is rarer)",

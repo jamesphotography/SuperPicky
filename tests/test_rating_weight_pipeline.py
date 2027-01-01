@@ -131,3 +131,33 @@ def test_failing_to_record_the_share_does_not_lose_the_stars(tmp_path, monkeypat
     monkeypatch.setattr(ReportDB, "set_meta", locked)
     out = _finish_batch(tmp_path, monkeypatch, 0)
     assert out["stars"] == {"SHARP": 3, "NOTOPIQ": 3, "PRETTY": 2}
+
+
+def _overall_scores(folder: Path) -> Dict[str, float]:
+    with sqlite3.connect(folder / ".superpicky" / "report.db") as con:
+        return dict(con.execute("SELECT filename, overall_score FROM photos"))
+
+
+def test_overall_score_is_saved_for_ranked_photos_only(tmp_path, monkeypatch):
+    """
+    批末排名用的综合分写进 report.db，外壳按它排序（issue #210）；没参加排名的照片为空。
+
+    The score behind "#1 of 14" is saved so the shell can sort by it; photos that
+    were gated out never got one.
+    """
+    out = _finish_batch(tmp_path, monkeypatch, 35)
+    scores = _overall_scores(tmp_path)
+    assert scores["SHARP"] is None  # 美学分低于门槛 / below the aesthetics gate
+    assert scores["PRETTY"] is not None and scores["NOTOPIQ"] is not None
+    best, other = sorted(("PRETTY", "NOTOPIQ"), key=lambda k: -scores[k])
+    assert out["stars"][best] > out["stars"][other]
+
+
+def test_a_new_cull_clears_the_old_overall_score(tmp_path, monkeypatch):
+    """重新选片时先清掉旧分数，没进排名的照片不会留着上次的。"""
+    proc = _processor(tmp_path, monkeypatch, "v2", 35)
+    proc.report_db = ReportDB(str(tmp_path))
+    proc.report_db.insert_photo({"filename": "A", "overall_score": 0.9})
+    proc._update_csv_keypoint_data("A", 80.0, True, True, 0.9, 0.9, 0.9, 5.0, 0)
+    proc.report_db.close()
+    assert _overall_scores(tmp_path) == {"A": None}
