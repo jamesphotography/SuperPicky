@@ -348,6 +348,7 @@ pub(crate) async fn superpicky_folder_status(dir: String) -> Result<superpicky_r
 pub(crate) async fn superpicky_reset(
     dir: String,
     clear_species_locks: Option<bool>,
+    allow_deep: Option<bool>,
     config: Option<superpicky_run::SuperPickyConfig>,
     runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>,
 ) -> Result<(), String> {
@@ -355,7 +356,7 @@ pub(crate) async fn superpicky_reset(
     let runner = Arc::clone(&runner);
     let clear_locks = clear_species_locks.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        runner.reset(&cfg, std::path::Path::new(&dir), clear_locks)
+        runner.reset(&cfg, std::path::Path::new(&dir), clear_locks, allow_deep.unwrap_or(false))
     })
     .await
     .map_err(|e| e.to_string())?

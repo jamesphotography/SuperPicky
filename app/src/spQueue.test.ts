@@ -291,6 +291,12 @@ describe("shareChange", () => {
 describe("runOptionsFor", () => {
   const shared = { organize: true, autoIdentify: false, flight: true };
 
+  it("passes the deep-folder confirmation only to a reset", () => {
+    expect(runOptionsFor("reprocess", shared, true)?.allowDeepReset).toBe(true);
+    expect(runOptionsFor("reprocess", shared)).not.toHaveProperty("allowDeepReset");
+    expect(runOptionsFor("process", shared, true)).not.toHaveProperty("allowDeepReset");
+  });
+
   it("returns null for skip", () => {
     expect(runOptionsFor("skip", shared)).toBeNull();
   });

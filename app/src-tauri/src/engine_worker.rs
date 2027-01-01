@@ -798,7 +798,7 @@ impl EngineWorker {
                 current: String::new(),
                 stage: Some("reset".into()),
             });
-            SuperPickyRunner::run_reset_inner(cfg, dir, false)?;
+            SuperPickyRunner::run_reset_inner(cfg, dir, false, opts.allow_deep_reset)?;
             if self.slot.cancel_requested() {
                 return Ok(Some(paused_before_start(&mut on_event)));
             }
@@ -1205,7 +1205,7 @@ done
         let mut refused = None;
         w.run_process(&cfg, &photos, &RunOptions::default(), |ev| {
             if matches!(ev, Event::Start { .. }) {
-                refused = Some(runner.reset(&cfg, &photos, false));
+                refused = Some(runner.reset(&cfg, &photos, false, false));
             }
         })
         .unwrap()
@@ -1214,7 +1214,7 @@ done
         w.shutdown_on_exit();
         // The worker cannot start any more: `None`, and the one-shot path is not blocked.
         assert!(w.run_process(&cfg, &photos, &RunOptions::default(), |_| {}).unwrap().is_none());
-        assert!(runner.reset(&cfg, &photos, false).is_ok());
+        assert!(runner.reset(&cfg, &photos, false, false).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

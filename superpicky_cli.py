@@ -608,7 +608,18 @@ def cmd_reset(args):
     
     print_banner()
     print(t("cli.reset_dir", directory=args.directory))
-    
+
+    # 误选上级文件夹时，照片会混到一起，很难恢复 / A parent picked by mistake mixes up its photos.
+    from core.reset_scope import inspect_reset_scope
+    scope = inspect_reset_scope(args.directory)
+    if scope["days"]:
+        print(t("cli.reset_library_refused", count=len(scope["days"]), names=", ".join(scope["days"][:5])),
+              file=sys.stderr)
+        return 1
+    if scope["deep"] and not getattr(args, "allow_deep", False):
+        print(t("cli.reset_deep_refused", depth=scope["depth"], names=", ".join(scope["deepest"])), file=sys.stderr)
+        return 1
+
     if not args.yes:
         confirm = input(t("cli.reset_confirm"))
         if confirm.lower() not in ['y', 'yes']:
@@ -1184,6 +1195,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help=t("cli.help_yes"))
     p_reset.add_argument('--clear-species-locks', action='store_true',
                         help='Also clear user-confirmed locked bird species')
+    p_reset.add_argument('--allow-deep', action='store_true', help=t("cli.help_reset_allow_deep"))
     
     # ===== info 命令 =====
     p_info = subparsers.add_parser('info', help=t("cli.cmd_info"))

@@ -345,9 +345,14 @@ export function shareChange(entries: SpStartEntry[], now: number | null): SpShar
  *
  * @param action - 文件夹动作 / Folder action.
  * @param shared - 共用选项 / Options shared by all folders.
+ * @param allowDeep - 用户确认过要重置层数较深的文件夹 / The user confirmed resetting a deep folder.
  * @returns 运行选项，skip 为 null / Run options, or null for skip.
  */
-export function runOptionsFor(action: SpFolderAction, shared: SpSharedOptions): SuperPickyRunOptions | null {
+export function runOptionsFor(
+  action: SpFolderAction,
+  shared: SpSharedOptions,
+  allowDeep = false,
+): SuperPickyRunOptions | null {
   switch (action) {
     case "skip":
       return null;
@@ -356,7 +361,7 @@ export function runOptionsFor(action: SpFolderAction, shared: SpSharedOptions): 
     case "incremental":
       return { ...shared, resume: false, incremental: true };
     case "reprocess":
-      return { ...shared, resume: false, resetFirst: true };
+      return { ...shared, resume: false, resetFirst: true, ...(allowDeep && { allowDeepReset: true }) };
     case "process":
       return { ...shared, resume: false };
   }
@@ -387,6 +392,8 @@ export interface SpQueueItem {
   action: SpFolderAction;
   /** 这个文件夹要处理的照片数（来自 plan 的 photos.total；skip 的填 0）。Photos this folder will process (plan's photos.total; 0 for skip). */
   photos: number;
+  /** 用户确认过要重置层数较深的文件夹 / The user confirmed resetting a deep folder. */
+  allowDeep?: boolean;
   result?: SpFolderResult;
   outcome?: SuperPickyRunOutcome;
   error?: string;
@@ -496,7 +503,7 @@ export async function runQueue(
     deps.onItem(i, { ...entry });
 
     try {
-      const outcome = await deps.start(entry.dir, runOptionsFor(entry.action, shared)!);
+      const outcome = await deps.start(entry.dir, runOptionsFor(entry.action, shared, entry.allowDeep)!);
 
       // 用户取消过：当前项一律记「已停止」（强制结束时 outcome 可能是 failed），之后全部未开始。
       // Cancelled: the current entry is always stopped (a force-killed outcome may read failed); the rest are not started.

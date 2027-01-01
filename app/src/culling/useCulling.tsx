@@ -946,7 +946,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
   );
 
   const handleResetSuperPicky = useCallback(
-    async (dir: string, clearSpeciesLocks = false) => {
+    async (dir: string, clearSpeciesLocks = false, allowDeep = false) => {
       await flushMarks();
       setSpRun({
         dir,
@@ -971,7 +971,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
         outcome: null,
         launchError: null,
       });
-      await superpickyReset(dir, getSuperPickyConfig(), clearSpeciesLocks);
+      await superpickyReset(dir, getSuperPickyConfig(), clearSpeciesLocks, allowDeep);
       await followMovedPhotos();
       host.current.treeChanged();
       setSpRun((prev) =>

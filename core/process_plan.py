@@ -309,7 +309,7 @@ def build_plan(directory: str, settings: Any, *, organize: bool, cfg: Any,
 
     返回:
     Dict[str, Any]: dir / blocked / photos / subfolders_with_photos / removable /
-        resume_available / processed / unrecorded / moves_files / folders / settings / notes
+        resume_available / processed / unrecorded / reset_scope / moves_files / folders / settings / notes
 
     Build the pre-run summary (the plan event body). Read-only.
     """
@@ -327,7 +327,7 @@ def build_plan(directory: str, settings: Any, *, organize: bool, cfg: Any,
         "photos": {"total": 0, "by_format": {}, "filtered_out": 0},
         "subfolders_with_photos": 0, "subfolders": [], "subfolders_truncated": False,
         "removable": False, "resume_available": False,
-        "processed": None, "unrecorded": None, "moves_files": False, "folders": [], "settings": {}, "notes": [],
+        "processed": None, "unrecorded": None, "reset_scope": None, "moves_files": False, "folders": [], "settings": {}, "notes": [],
     }
 
     dangerous, reason = is_dangerous_root(directory)
@@ -381,6 +381,10 @@ def build_plan(directory: str, settings: Any, *, organize: bool, cfg: Any,
                              "manual": int(delta.manual_count)}
         plan["previous_aesthetics_weight"] = delta.aesthetics_weight
         plan["older_rating_formula"] = delta.older_formula
+
+    if plan["processed"] or plan["unrecorded"]:
+        from core.reset_scope import inspect_reset_scope
+        plan["reset_scope"] = inspect_reset_scope(directory)
 
     layout = normalize_layout(cfg.folder_layout)
     birdid = _birdid_summary(settings, cfg, i18n)

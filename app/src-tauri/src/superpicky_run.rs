@@ -89,6 +89,9 @@ pub struct RunOptions {
     /// Run `reset <dir> --yes` before `process` to clear previous SuperPicky results and re-cull.
     #[serde(default)]
     pub reset_first: bool,
+    /// The user confirmed resetting a folder deeper than one day's photos (`reset --allow-deep`).
+    #[serde(default)]
+    pub allow_deep_reset: bool,
 }
 
 /// 导出类型：HTML 报告或 eBird CSV 清单。
@@ -827,6 +830,7 @@ impl SuperPickyRunner {
         cfg: &SuperPickyConfig,
         dir: &Path,
         clear_species_locks: bool,
+        allow_deep: bool,
     ) -> Result<(), String> {
         if !dir.is_dir() {
             return Err(format!("folder does not exist: {}", dir.display()));
@@ -840,6 +844,9 @@ impl SuperPickyRunner {
             .arg("--yes");
         if clear_species_locks {
             cmd.arg("--clear-species-locks");
+        }
+        if allow_deep {
+            cmd.arg("--allow-deep");
         }
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -867,9 +874,10 @@ impl SuperPickyRunner {
         cfg: &SuperPickyConfig,
         dir: &Path,
         clear_species_locks: bool,
+        allow_deep: bool,
     ) -> Result<(), String> {
         let _guard = self.begin()?;
-        Self::run_reset_inner(cfg, dir, clear_species_locks)
+        Self::run_reset_inner(cfg, dir, clear_species_locks, allow_deep)
     }
 
     /// 同步调用引擎导出报告（`report`）或 eBird 清单（`export-ebird`）；不占用选片运行锁。
@@ -935,7 +943,7 @@ impl SuperPickyRunner {
                 current: String::new(),
                 stage: Some("reset".into()),
             });
-            Self::run_reset_inner(cfg, dir, false)?;
+            Self::run_reset_inner(cfg, dir, false, opts.allow_deep_reset)?;
         }
         if self.slot.cancel_requested() {
             return Ok(paused_before_start(&mut on_event));

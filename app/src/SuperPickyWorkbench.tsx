@@ -29,6 +29,7 @@ import {
   type EngineCountryList,
   type EngineRegionList,
   type ExportKind,
+  type ResetScope,
   type SuperPickyPlan,
   type SuperPickyProbeStatus,
   type SuperPickyRunOptions,
@@ -91,7 +92,7 @@ interface Props {
   runState: SuperPickyRunState | null;
   onStart: (dir: string, options: SuperPickyRunOptions) => void;
   onStartQueue: (items: SpQueueItem[], shared: SpSharedOptions) => void;
-  onReset: (dir: string, clearSpeciesLocks?: boolean) => Promise<void>;
+  onReset: (dir: string, clearSpeciesLocks?: boolean, allowDeep?: boolean) => Promise<void>;
   onCancel: () => void;
   onOpenSettings: () => void;
   onViewResults: (dir: string, organized: boolean) => void;
@@ -176,6 +177,8 @@ export function SuperPickyWorkbench({
   const [resetting, setResetting] = useState(false);
   const [resetConfirmDir, setResetConfirmDir] = useState<string | null>(null);
   /** A start that clears existing results, waiting for the user's OK. */
+  /** 在确认窗口里勾了「我确认要重置整个文件夹」/ Ticked "reset this whole folder" in the dialog. */
+  const [deepOk, setDeepOk] = useState(false);
   const [rerunConfirm, setRerunConfirm] = useState<(SpRerunConfirm & { items: SpQueueItem[] }) | null>(null);
   /** Only new photos would be culled, with another aesthetics share or formula than the older ones. */
   const [shareConfirm, setShareConfirm] = useState<(SpShareChange & { entries: SpStartEntry[] }) | null>(null);
@@ -541,6 +544,7 @@ export function SuperPickyWorkbench({
   const startEntriesOrConfirm = (startEntries: SpStartEntry[]) => {
     const { items, confirm } = planStart(startEntries);
     if (confirm) {
+      setDeepOk(false);
       setRerunConfirm({ items, ...confirm });
       return;
     }
@@ -550,7 +554,7 @@ export function SuperPickyWorkbench({
   const startItems = (items: SpQueueItem[]) => {
     const shared = sharedOptionsFrom(paramsRef.current);
     if (items.length === 1) {
-      const options = runOptionsFor(items[0].action, shared);
+      const options = runOptionsFor(items[0].action, shared, items[0].allowDeep);
       if (options) onStart(items[0].dir, options);
       return;
     }
@@ -579,6 +583,7 @@ export function SuperPickyWorkbench({
       return;
     }
     setClearLocksOnReset(false);
+    setDeepOk(false);
     setResetConfirmDir(processed.dir);
   };
 
@@ -590,7 +595,7 @@ export function SuperPickyWorkbench({
     setResetting(true);
     setActionError(null);
     try {
-      await onReset(targetDir, shouldClearLocks);
+      await onReset(targetDir, shouldClearLocks, deepOk);
       fetchPlanFor(targetDir);
     } catch (e) {
       setActionError(errorText(e));
@@ -657,6 +662,20 @@ export function SuperPickyWorkbench({
 
   /** 正在确认重置的文件夹没有选片记录 / The folder about to be reset has no records. */
   const resetUnrecorded = entries.find((e) => e.dir === resetConfirmDir)?.plan?.unrecorded ?? null;
+
+  /** 这次会重置的文件夹里，范围可疑的那些 / Those about to be reset whose scope looks wrong. */
+  const resetDirs = rerunConfirm
+    ? rerunConfirm.items.filter((i) => i.action === "reprocess").map((i) => i.dir)
+    : [resetConfirmDir];
+  const riskyScopes = entries.flatMap((e) => {
+    const scope = resetDirs.includes(e.dir) ? e.plan?.resetScope : null;
+    return scope && (scope.deep || scope.days.length > 0) ? [{ dir: e.dir, scope }] : [];
+  });
+  const hasDays = riskyScopes.some((r) => r.scope.days.length > 0);
+  const scopeWarning = riskyScopes.length > 0 && (
+    <ResetScopeWarning risky={riskyScopes} checked={deepOk} onCheck={setDeepOk} />
+  );
+  const resetBlocked = hasDays || (riskyScopes.length > 0 && !deepOk);
 
   const engineMissing = probe && probe.status !== "ready";
   /** 常驻引擎状态，显示在控制台右上角。Resident engine state, shown at the console's top right. */
@@ -1282,15 +1301,17 @@ export function SuperPickyWorkbench({
             ) : (
               <p className="m-0 text-xs text-text-tertiary">{t("workbench.rerunKeeps")}</p>
             )}
+            {scopeWarning}
             <div className="flex justify-end gap-2 pt-1">
-              <Button variant="ghost" onClick={() => setRerunConfirm(null)}>
+              <Button variant="ghost" autoFocus onClick={() => setRerunConfirm(null)}>
                 {t("common.cancel")}
               </Button>
               <Button
                 variant="primary"
+                disabled={resetBlocked}
                 onClick={() => {
                   setRerunConfirm(null);
-                  startItems(rerunConfirm.items);
+                  startItems(rerunConfirm.items.map((i) => ({ ...i, allowDeep: deepOk })));
                 }}
               >
                 {t("workbench.rerunBtn")}
@@ -1332,11 +1353,12 @@ export function SuperPickyWorkbench({
                 </span>
               </label>
             )}
+            {scopeWarning}
             <div className="flex justify-end gap-2 pt-1">
-              <Button variant="ghost" onClick={() => setResetConfirmDir(null)}>
+              <Button variant="ghost" autoFocus onClick={() => setResetConfirmDir(null)}>
                 {t("common.cancel")}
               </Button>
-              <Button variant="primary" onClick={() => void confirmReset()}>
+              <Button variant="primary" disabled={resetBlocked} onClick={() => void confirmReset()}>
                 {t("spRun.resetOnlyBtn")}
               </Button>
             </div>
@@ -1359,6 +1381,58 @@ export function UnrecordedWarning({ folders }: { folders: string[] }) {
         {folders.length > shown.length && " …"}
       </p>
       <p className="m-0">{t("workbench.unrecordedLightroom")}</p>
+    </div>
+  );
+}
+
+/**
+ * 重置范围提醒：层数太深要勾选确认；里面有多个日期文件夹时只说明原因，不能继续。
+ * Warns about what a reset would reach: a deep folder needs a tick, several day folders rule it out.
+ */
+export function ResetScopeWarning({
+  risky,
+  checked,
+  onCheck,
+}: {
+  risky: { dir: string; scope: ResetScope }[];
+  checked: boolean;
+  onCheck: (v: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div role="alert" className="space-y-2 rounded-md border border-danger/50 bg-danger/10 p-2.5 text-sm leading-relaxed">
+      {risky.map(({ dir, scope }) => {
+        const days = scope.days.length > 0;
+        const names = days ? scope.days : scope.deepest;
+        return (
+          <div key={dir} className="space-y-1">
+            <p className="m-0 font-medium text-danger">
+              {risky.length > 1 && `${baseName(dir)}: `}
+              {days
+                ? t("workbench.daysTitle", { count: scope.days.length })
+                : t("workbench.deepTitle", { depth: scope.depth })}
+            </p>
+            <p className="m-0">{t(days ? "workbench.daysBody" : "workbench.deepBody")}</p>
+            <ul className="m-0 list-none p-0 text-xs text-text-tertiary wrap-anywhere">
+              {names.slice(0, 5).map((n) => (
+                <li key={n}>{n}</li>
+              ))}
+              {names.length > 5 && <li>…</li>}
+            </ul>
+          </div>
+        );
+      })}
+      {risky.every((r) => r.scope.days.length === 0) && (
+        <label className="flex cursor-pointer items-center gap-2 text-text-primary">
+          <input
+            type="checkbox"
+            className="accent-accent"
+            checked={checked}
+            onChange={(e) => onCheck(e.target.checked)}
+          />
+          {t("workbench.deepConfirm")}
+        </label>
+      )}
     </div>
   );
 }

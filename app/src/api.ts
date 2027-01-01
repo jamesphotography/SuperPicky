@@ -892,6 +892,8 @@ export interface SuperPickyRunOptions {
   /** Cull only photos without results yet; existing results stay as they are. */
   incremental?: boolean;
   resetFirst?: boolean;
+  /** 用户确认过要重置层数较深的文件夹 / The user confirmed resetting a deep folder. */
+  allowDeepReset?: boolean;
 }
 
 export interface SuperPickyFolderStatus {
@@ -938,6 +940,16 @@ export interface SuperPickyPlanFolder {
 }
 
 /** The engine's pre-run summary (`process DIR --plan`); see the engine's core/process_plan.py. */
+/** 引擎 core/reset_scope.py 的结果 / From the engine's core/reset_scope.py. */
+export interface ResetScope {
+  depth: number;
+  /** 超过鸟种、星级两层，要再确认一次 / Deeper than species and rating: ask again. */
+  deep: boolean;
+  deepest: string[];
+  /** 里面的日期文件夹（两个以上才有）：引擎一律拒绝重置 / Day folders inside (two or more): never reset. */
+  days: string[];
+}
+
 export interface SuperPickyPlan {
   dir: string;
   /** Why the run cannot start: a protected folder or no photos at the folder's top level. */
@@ -958,6 +970,8 @@ export interface SuperPickyPlan {
    * and the subfolders it takes apart. Null on older engines.
    */
   unrecorded: { photos: number; folders: string[] } | null;
+  /** 能重置时，这个文件夹像不像一天的照片 / When it can be reset: does it look like one day of photos. */
+  resetScope: ResetScope | null;
   /** Aesthetics share (%) the older photos were rated with; null when unknown or on older engines. */
   previousAestheticsWeight: number | null;
   /** The older photos were rated with another ranking formula; false on engines that do not report it. */
@@ -988,6 +1002,7 @@ export function toSuperPickyPlan(raw: Record<string, unknown>): SuperPickyPlan {
     resumeAvailable: raw.resume_available === true,
     processed: (raw.processed as SuperPickyPlan["processed"]) ?? null,
     unrecorded: (raw.unrecorded as SuperPickyPlan["unrecorded"]) ?? null,
+    resetScope: (raw.reset_scope as ResetScope | undefined) ?? null,
     previousAestheticsWeight:
       typeof raw.previous_aesthetics_weight === "number" ? raw.previous_aesthetics_weight : null,
     olderRatingFormula: raw.older_rating_formula === true,
@@ -1342,10 +1357,12 @@ export const superpickyReset = (
   dir: string,
   config?: SuperPickyConfig | null,
   clearSpeciesLocks = false,
+  allowDeep = false,
 ) =>
   invoke<void>("superpicky_reset", {
     dir,
     clearSpeciesLocks,
+    allowDeep,
     config: config ?? null,
   });
 
