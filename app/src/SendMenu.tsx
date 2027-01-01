@@ -179,14 +179,17 @@ export function SendContextMenu({
               onClose();
               burstStack.onToggleExpand();
             }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
+            className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm text-text-primary hover:bg-bg-tertiary"
           >
-            <Layers size={ICON.sm} className="text-select" />
-            <span>
-              {burstStack.expanded
-                ? t("burstStack.menuCollapse", { count: burstStack.count })
-                : t("burstStack.menuExpand", { count: burstStack.count })}
+            <span className="flex items-center gap-2">
+              <Layers size={ICON.sm} className="text-select" />
+              <span>
+                {burstStack.expanded
+                  ? t("burstStack.menuCollapse", { count: burstStack.count })
+                  : t("burstStack.menuExpand", { count: burstStack.count })}
+              </span>
             </span>
+            <Kbd>S</Kbd>
           </button>
           <button
             type="button"

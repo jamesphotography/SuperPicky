@@ -333,6 +333,7 @@
     "twoFinger": "雙指滑動",
     "zoomFree": "縮放",
     "slideshow": "投影片放映",
+    "toggleStack": "展開/摺疊連拍",
     "secondScreen": "雙顯示器：在另一台顯示器上顯示目前照片",
     "animation": "動圖"
   },
@@ -366,7 +367,7 @@
     "remove": "移出喜好項目"
   },
   "menu": {
-    "slideshow": "幻燈片放映 (S)",
+    "slideshow": "幻燈片放映 (⌘Enter)",
     "secondScreen": "在另一台顯示器上顯示 (D)",
     "burstStack": "連拍堆疊 (⌥S)",
     "file": "檔案",
