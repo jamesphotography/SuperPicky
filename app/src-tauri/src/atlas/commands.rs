@@ -20,6 +20,7 @@ use super::archive::{
 use super::culled::CulledShots;
 use super::db::{AtlasConfig, AtlasDb, load_config, save_config, save_settings};
 use super::ingest::{self, InboxSummary, IngestProgress, Prepared};
+use super::opening::{self, Opening};
 use super::record_batch::{self, BatchProgress, BatchRecordItem, BatchRecordResult, RecordBatch, RecordPlan};
 use super::record_import::{self, AddFieldRecordRequest, AddFieldRecordResult, SpeciesArchiveDetail};
 use super::region_map::{self, MapRegionPolygon, RegionMapStats};
@@ -258,6 +259,22 @@ pub async fn atlas_commit_records(
 pub async fn atlas_cancel_records(state: State<'_, AtlasState>) -> Result<(), String> {
     state.record_runs.cancel();
     Ok(())
+}
+
+/// `since`：上次播放开场的时间 / When the opening was last shown.
+#[tauri::command]
+pub async fn atlas_opening(since: Option<String>, state: State<'_, AtlasState>) -> Result<Opening, String> {
+    blocking(&state, move |e| opening::opening(&e.db, since.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn atlas_opening_photo(state: State<'_, AtlasState>) -> Result<Option<i64>, String> {
+    blocking(&state, |e| Ok(opening::opening_photo(&e.db))).await
+}
+
+#[tauri::command]
+pub async fn atlas_set_opening_photo(artwork_id: Option<i64>, state: State<'_, AtlasState>) -> Result<(), String> {
+    blocking(&state, move |e| opening::set_opening_photo(&e.db, artwork_id)).await
 }
 
 #[tauri::command]

@@ -22,6 +22,7 @@ import {
   type RegionInfo,
 } from "./atlasApi";
 import { classifyQuality } from "./quality";
+import { useOpeningPhotoMenu } from "./OpeningPhotoMenu";
 import { SpeciesPicker } from "./SpeciesPicker";
 import { useEscape } from "./escLayers";
 
@@ -36,9 +37,10 @@ interface Props {
   onChanged: () => void;
   /** 已完成但要提醒用户的事，显示在页面顶部 / Done, with something the user should know. */
   onWarning: (message: string) => void;
+  onNotice: (message: string) => void;
 }
 
-export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWarning }: Props) {
+export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWarning, onNotice }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const [mode, setMode] = useState<Mode>("species");
@@ -52,6 +54,7 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
   const [error, setError] = useState<string | null>(null);
   const [reassignId, setReassignId] = useState<number | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const { openMenu, menu } = useOpeningPhotoMenu(onNotice, setError);
   useEscape(lightboxUrl !== null, () => setLightboxUrl(null));
 
   // 打字时等一下再查；先发后到的旧结果不要 / Wait for a pause in typing, and drop late answers.
@@ -215,6 +218,7 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
                 key={cover.classId}
                 type="button"
                 onClick={() => onSpecies(cover.classId)}
+                onContextMenu={(e) => openMenu(e, cover.id)}
                 className="group flex flex-col overflow-hidden rounded-lg border border-border-color bg-bg-secondary text-left transition-colors hover:border-accent"
               >
                 <div className="relative aspect-[4/3] w-full overflow-hidden bg-bg-primary">
@@ -268,6 +272,7 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
             return (
               <div
                 key={a.id}
+                onContextMenu={(e) => openMenu(e, a.id)}
                 className="flex flex-col overflow-hidden rounded-lg border border-border-color bg-bg-secondary"
               >
                 <button
@@ -352,6 +357,8 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
           <img src={lightboxUrl} alt="" className="max-h-full max-w-full rounded-lg object-contain shadow-2xl" />
         </div>
       )}
+
+      {menu}
 
       <SpeciesPicker
         open={reassignId !== null}

@@ -892,6 +892,10 @@ pub fn delete_artwork(db: &AtlasDb, artwork_id: i64, trash_file: bool) -> Result
         }
     }
     db.lock().execute("DELETE FROM artwork WHERE id = ?1", [artwork_id]).map_err(|e| e.to_string())?;
+    // 删掉的编号会给新照片用，开场照片不能跟过去 / Ids are reused, and the opening must not follow one to another photo.
+    if super::opening::opening_photo(db) == Some(artwork_id) {
+        super::opening::set_opening_photo(db, None)?;
+    }
     Ok(())
 }
 

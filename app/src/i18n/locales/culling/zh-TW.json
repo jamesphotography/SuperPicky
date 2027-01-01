@@ -1271,6 +1271,25 @@
       "openSource": "跳回原片資料夾",
       "deleteRecord": "刪除該紀錄版"
     },
+    "opening": {
+      "title": "作品圖鑑開場",
+      "play": "播放開場動畫",
+      "again": "重播",
+      "enterTree": "進入生命之樹",
+      "empty": "還沒有成片或收錄紀錄，收進來幾張後就能播放。",
+      "species": "種鳥",
+      "artworks": "{{count}} 張成片",
+      "records": "{{count}} 張紀錄",
+      "places": "{{count}} 個地區",
+      "families": "{{count}} 科",
+      "newSpecies": "新增 {{count}} 種：",
+      "usePhoto": "設為開場照片",
+      "useAuto": "恢復自動選擇開場照片",
+      "photoSet": "已設為開場照片，下次播放時用它開場。",
+      "photoAuto": "已恢復自動選擇：用最新的一張橫圖開場。",
+      "setting": "每天第一次開啟時播放開場動畫",
+      "settingDesc": "立即生效。播放中點一下或按任意鍵可以跳過；系統開了「減弱動態效果」時不自動播放。"
+    },
     "batch": {
       "history": "批量收錄記錄",
       "historyDesc": "撤銷會移除那一次加進來的記錄和縮圖，原片不受影響。",

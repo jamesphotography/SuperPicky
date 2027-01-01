@@ -85,6 +85,8 @@ export interface Settings {
   labVideoAnalysis: boolean;
   /** Portfolio & Atlas with the Tree of Life (Labs, default on since 5.0.9). */
   labBirdStats: boolean;
+  /** 每天第一次打开作品图鉴时播放开场动画 / Plays the atlas opening once a day (default on). */
+  atlasOpening: boolean;
   /** Version number tapped 7 times: Labs shows the hidden features (see advancedFeatures.ts). */
   advancedUnlocked: boolean;
   /** Panorama stitching (hidden, default off). Ask `panoramaOn()`, not this field. */
@@ -151,6 +153,7 @@ const DEFAULTS: Settings = {
   labEbirdExport: false,
   labVideoAnalysis: false,
   labBirdStats: HAS_CULLING,
+  atlasOpening: true,
   advancedUnlocked: false,
   labPanorama: false,
   labAesthetics: false,

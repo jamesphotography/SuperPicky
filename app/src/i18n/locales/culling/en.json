@@ -1294,6 +1294,25 @@
       "openSource": "Open source folder",
       "deleteRecord": "Delete record"
     },
+    "opening": {
+      "title": "Portfolio opening",
+      "play": "Play the opening",
+      "again": "Replay",
+      "enterTree": "Enter the Tree of Life",
+      "empty": "No artworks or records yet. Add a few photos and the opening can play.",
+      "species": "species",
+      "artworks": "{{count}} artworks",
+      "records": "{{count}} records",
+      "places": "{{count}} places",
+      "families": "{{count}} families",
+      "newSpecies": "{{count}} new: ",
+      "usePhoto": "Use as opening photo",
+      "useAuto": "Choose the opening photo automatically",
+      "photoSet": "Set as the opening photo. It leads the next showing.",
+      "photoAuto": "Back to automatic: the newest landscape photo leads.",
+      "setting": "Play the opening once a day",
+      "settingDesc": "Takes effect at once. Click or press any key to skip. It does not play by itself when the system asks for reduced motion."
+    },
     "batch": {
       "history": "Recorded from Culls",
       "historyDesc": "Undoing removes the records and thumbnails a batch added. Original photos are not touched.",

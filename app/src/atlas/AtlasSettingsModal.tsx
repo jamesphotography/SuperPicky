@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, Trash2, X } from "lucide-react";
 import { formatBytes } from "../ingest";
+import { updateSettings, useSettings } from "../settings";
 import { Button, ErrorBanner, IconButton, SegmentedControl, Switch } from "../ui";
 import {
   atlasClearThumbCache,
@@ -26,6 +27,7 @@ interface Props {
 
 export function AtlasSettingsModal({ open, config, onSaved, onClose }: Props) {
   const { t } = useTranslation();
+  const { atlasOpening } = useSettings();
   const [draft, setDraft] = useState<AtlasConfig>(config);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -177,6 +179,16 @@ export function AtlasSettingsModal({ open, config, onSaved, onClose }: Props) {
             label={t("atlas.settings.writeXmp")}
           />
           <span className="pl-9 text-xs text-text-tertiary">{t("atlas.settings.writeXmpDesc")}</span>
+        </div>
+
+        {/* 立即生效：没设归档目录时也能关 / Takes effect at once, so it works without an archive folder too */}
+        <div className="flex flex-col gap-1 rounded-md border border-border-color bg-bg-primary/40 p-3">
+          <Switch
+            checked={atlasOpening}
+            onChange={(v) => updateSettings({ atlasOpening: v })}
+            label={t("atlas.opening.setting")}
+          />
+          <span className="pl-9 text-xs text-text-tertiary">{t("atlas.opening.settingDesc")}</span>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-color pt-3">

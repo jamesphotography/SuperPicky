@@ -1271,6 +1271,25 @@
       "openSource": "跳回原片文件夹",
       "deleteRecord": "删除该记录版"
     },
+    "opening": {
+      "title": "作品图鉴开场",
+      "play": "播放开场动画",
+      "again": "重播",
+      "enterTree": "进入生命之树",
+      "empty": "还没有成片或收录记录，收进来几张后就能播放。",
+      "species": "种鸟",
+      "artworks": "{{count}} 张成片",
+      "records": "{{count}} 张记录",
+      "places": "{{count}} 个地区",
+      "families": "{{count}} 科",
+      "newSpecies": "新增 {{count}} 种：",
+      "usePhoto": "设为开场照片",
+      "useAuto": "恢复自动选择开场照片",
+      "photoSet": "已设为开场照片，下次播放时用它开场。",
+      "photoAuto": "已恢复自动选择：用最新的一张横图开场。",
+      "setting": "每天第一次打开时播放开场动画",
+      "settingDesc": "立即生效。播放中点一下或按任意键可以跳过；系统开了「减弱动态效果」时不自动播放。"
+    },
     "batch": {
       "history": "批量收录记录",
       "historyDesc": "撤销会移除那一次加进来的记录和缩略图，原片不受影响。",

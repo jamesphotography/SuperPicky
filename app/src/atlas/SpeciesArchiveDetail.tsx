@@ -27,6 +27,7 @@ import { SpeciesPicker } from "./SpeciesPicker";
 import { useEscape } from "./escLayers";
 import { ConfirmRemoveDialog } from "./ConfirmRemoveDialog";
 import { EditArtworkDialog } from "./EditArtworkDialog";
+import { useOpeningPhotoMenu } from "./OpeningPhotoMenu";
 
 interface Props {
   classId: number;
@@ -35,17 +36,28 @@ interface Props {
   onChanged: () => void;
   /** 已完成但要提醒用户的事，显示在页面顶部 / Done, with something the user should know. */
   onWarning: (message: string) => void;
+  onNotice: (message: string) => void;
   onOpenPhoto?: (folder: string, fileName: string) => void;
   onSpecies: (classId: number) => void;
 }
 
-export function SpeciesArchiveDetail({ classId, regions, onBack, onChanged, onOpenPhoto, onSpecies, onWarning }: Props) {
+export function SpeciesArchiveDetail({
+  classId,
+  regions,
+  onBack,
+  onChanged,
+  onOpenPhoto,
+  onSpecies,
+  onWarning,
+  onNotice,
+}: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const [data, setData] = useState<DetailData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reassignId, setReassignId] = useState<number | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const { openMenu, menu } = useOpeningPhotoMenu(onNotice, setError);
   useEscape(true, onBack);
   useEscape(lightboxUrl !== null, () => setLightboxUrl(null));
   const [editing, setEditing] = useState<number | null>(null);
@@ -158,6 +170,7 @@ export function SpeciesArchiveDetail({ classId, regions, onBack, onChanged, onOp
                   return (
                   <div
                     key={a.id}
+                    onContextMenu={(e) => openMenu(e, a.id)}
                     className="flex flex-col overflow-hidden rounded-lg border border-border-color bg-bg-secondary"
                   >
                     <button
@@ -382,6 +395,8 @@ export function SpeciesArchiveDetail({ classId, regions, onBack, onChanged, onOp
           }}
         />
       )}
+
+      {menu}
 
       <SpeciesPicker
         open={reassignId !== null}

@@ -5,6 +5,7 @@ import { open as pickDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import {
   CheckCircle2,
+  Clapperboard,
   Compass,
   FolderOpen,
   History,
@@ -17,15 +18,19 @@ import {
 } from "lucide-react";
 import { getSuperPickyConfig } from "../superpickyRunner";
 import { recentPaths } from "../recent";
+import { getSettings } from "../settings";
 import { Button, ErrorBanner, IconButton, SegmentedControl, ICON } from "../ui";
 import {
   atlasErrorText,
   atlasGetConfig,
+  atlasOpening,
   atlasPrepareFiles,
   atlasRecordBatches,
   atlasCancelPrepare,
   atlasRegionList,
   atlasScanInbox,
+  atlasTreeFamilies,
+  atlasTreeOverview,
   type AtlasConfig,
   type CommitResult,
   type InboxSummary,
@@ -35,10 +40,13 @@ import {
   type RegionInfo,
 } from "./atlasApi";
 import { useFolderDrop } from "../folderDrop";
+import { AtlasOpening, type OpeningData } from "./AtlasOpening";
 import { AtlasSettingsModal } from "./AtlasSettingsModal";
 import { IngestReviewModal } from "./IngestReviewModal";
 import { RecordBatchDialog, type RecordSource } from "./RecordBatchDialog";
 import { RecordHistoryDialog } from "./RecordHistoryDialog";
+import { autoPlays } from "./openingPlan";
+import { markSeen, readSeen, reducedMotion, sinceFor } from "./openingSeen";
 import { PortfolioView } from "./PortfolioView";
 import { RegionNeedsView } from "./RegionNeedsView";
 import { SpeciesArchiveDetail } from "./SpeciesArchiveDetail";
@@ -73,6 +81,48 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
+  const [openingData, setOpeningData] = useState<OpeningData | null>(null);
+  // 今天还没播过：数据读好前先不显示页面，免得闪一下 / Due today: the page stays hidden until it starts, so nothing flashes.
+  const [openingDue, setOpeningDue] = useState(() =>
+    autoPlays(getSettings().atlasOpening, reducedMotion(), readSeen(), new Date()),
+  );
+
+  const loadOpening = useCallback(async (replay: boolean) => {
+    const since = sinceFor(replay);
+    const [opening, tree, families] = await Promise.all([
+      atlasOpening(since),
+      atlasTreeOverview("all", null),
+      atlasTreeFamilies(null, "all", null),
+    ]);
+    return opening.photos.length ? { since, data: { opening, orders: tree.orders, families } } : null;
+  }, []);
+
+  useEffect(() => {
+    if (!openingDue) return;
+    let alive = true;
+    loadOpening(false)
+      .then((res) => {
+        if (!alive || !res) return;
+        markSeen(res.since);
+        setOpeningData(res.data);
+      })
+      // 开场放不出来不影响图鉴本身 / The atlas works without its opening.
+      .catch((e) => console.error("atlas opening", e))
+      .finally(() => alive && setOpeningDue(false));
+    return () => {
+      alive = false;
+    };
+  }, [openingDue, loadOpening]);
+
+  const replayOpening = () => {
+    loadOpening(true)
+      .then((res) => {
+        if (!res) return setNotice(t("atlas.opening.empty"));
+        markSeen(res.since);
+        setOpeningData(res.data);
+      })
+      .catch((e) => setError(atlasErrorText(e, t)));
+  };
 
   const refresh = useCallback(async () => {
     try {
@@ -199,7 +249,7 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
   // 从访达 / 资源管理器拖成片或文件夹进来，等同「导入成片」。分析中和核对中不接收。
   // Dropping photos or folders is the same as Import; refused while preparing or reviewing.
   const drop = useFolderDrop(
-    preparing || reviewCandidates !== null || recordSource !== null || historyOpen,
+    preparing || reviewCandidates !== null || recordSource !== null || historyOpen || openingData !== null,
     (paths) => void startIngest(paths),
     (e) => setError(atlasErrorText(e, t)),
     true,
@@ -214,6 +264,7 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
         "flex h-full flex-col gap-3 rounded-lg bg-bg-primary p-4",
         detailClassId === null && (tab === "tree" || tab === "needs") ? "overflow-hidden" : "overflow-y-auto",
         drop.over && "ring-2 ring-accent ring-inset",
+        openingDue && "invisible",
       )}
     >
       <div className="flex flex-wrap items-center gap-2">
@@ -240,6 +291,7 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
         <Button size="sm" variant="secondary" icon={ImagePlus} disabled={preparing} onClick={() => void importFiles()}>
           {t("atlas.importBtn")}
         </Button>
+        <IconButton icon={Clapperboard} label={t("atlas.opening.play")} onClick={replayOpening} />
         <IconButton icon={RefreshCw} label={t("atlas.refreshInbox")} disabled={preparing} onClick={() => void refresh()} />
         <IconButton icon={Settings2} label={t("atlas.settings.title")} onClick={() => setSettingsOpen(true)} />
         <IconButton icon={X} label={t("atlas.close")} onClick={onClose} />
@@ -314,6 +366,7 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
             onOpenPhoto={onOpenPhoto}
             onSpecies={setDetailClassId}
             onWarning={setError}
+            onNotice={setNotice}
           />
         ) : tab === "portfolio" ? (
           <PortfolioView
@@ -321,6 +374,7 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
             regions={regions}
             onSpecies={setDetailClassId}
             onWarning={setError}
+            onNotice={setNotice}
             onChanged={() => {
               setDataVersion((v) => v + 1);
               void refresh();
@@ -355,6 +409,25 @@ export function AtlasPage({ onOpenPhoto, onClose }: Props) {
             void refresh();
           }}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {openingData && (
+        <AtlasOpening
+          data={openingData}
+          regions={regions}
+          still={reducedMotion()}
+          onClose={() => setOpeningData(null)}
+          onEnterTree={() => {
+            setOpeningData(null);
+            setDetailClassId(null);
+            setTab("tree");
+          }}
+          onSpecies={(classId) => {
+            setOpeningData(null);
+            setTab("tree");
+            setDetailClassId(classId);
+          }}
         />
       )}
 

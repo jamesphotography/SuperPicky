@@ -303,7 +303,7 @@ pub fn save_settings(db: &AtlasDb, mut config: AtlasConfig) -> Result<AtlasConfi
     Ok(load_config(&conn))
 }
 
-fn get_kv(conn: &Connection, key: &str) -> Option<String> {
+pub(super) fn get_kv(conn: &Connection, key: &str) -> Option<String> {
     conn.query_row("SELECT value FROM atlas_config WHERE key = ?1", [key], |r| r.get::<_, String>(0))
         .optional()
         .ok()
@@ -311,7 +311,7 @@ fn get_kv(conn: &Connection, key: &str) -> Option<String> {
         .filter(|s| !s.trim().is_empty())
 }
 
-fn set_kv(conn: &Connection, key: &str, value: Option<&str>) -> rusqlite::Result<()> {
+pub(super) fn set_kv(conn: &Connection, key: &str, value: Option<&str>) -> rusqlite::Result<()> {
     match value.map(str::trim).filter(|s| !s.is_empty()) {
         Some(v) => {
             conn.execute(

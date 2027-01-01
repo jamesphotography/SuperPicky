@@ -6,6 +6,7 @@ pub mod commands;
 pub mod culled;
 pub mod db;
 pub mod ingest;
+pub mod opening;
 pub mod record_batch;
 pub mod record_import;
 pub mod region_map;

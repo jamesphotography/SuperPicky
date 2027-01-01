@@ -315,6 +315,28 @@ export interface RecordBatch {
   folder: string | null;
 }
 
+/** 开场动画里的一张照片 / One photo of the opening animation. */
+export interface OpeningPhoto {
+  kind: "a" | "r";
+  id: number;
+  species: SpeciesInfo;
+  shotAt: string | null;
+  country: string | null;
+  region: string | null;
+  isNew: boolean;
+}
+
+/** 照片最多 150 张，数字是全部的 / At most 150 photos; the numbers cover everything. */
+export interface Opening {
+  photos: OpeningPhoto[];
+  artworks: number;
+  records: number;
+  species: number;
+  families: number;
+  places: number;
+  newSpecies: number;
+}
+
 export interface AddFieldRecordResult {
   record: FieldRecordItem;
   alreadyExisted: boolean;
@@ -704,6 +726,10 @@ export const atlasPlanRecords = (folder: string | null, paths: string[]) =>
 export const atlasCommitRecords = (items: BatchRecordItem[]) =>
   changingThumbs<BatchRecordResult>("atlas_commit_records", { items });
 export const atlasCancelRecords = () => invoke<void>("atlas_cancel_records");
+export const atlasOpening = (since: string | null) => invoke<Opening>("atlas_opening", { since });
+export const atlasOpeningPhoto = () => invoke<number | null>("atlas_opening_photo");
+export const atlasSetOpeningPhoto = (artworkId: number | null) =>
+  invoke<void>("atlas_set_opening_photo", { artworkId });
 export const atlasRecordBatches = () => invoke<RecordBatch[]>("atlas_record_batches");
 export const atlasUndoRecordBatch = (batchId: string) =>
   changingThumbs<number>("atlas_undo_record_batch", { batchId });
