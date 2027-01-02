@@ -12,8 +12,11 @@ import {
   gridCells,
   wrapName,
   type CardShape,
+  type CardSize,
   type CardTone,
   type Focus,
+  type HanFace,
+  type LatinFace,
   type Rect,
   type SingleStyle,
   type SingleWords,
@@ -37,10 +40,32 @@ export interface CardLook {
   appName: string;
   /** 界面字体 / The interface font. */
   font: string;
+  han: HanFace;
+  latin: LatinFace;
+  size: CardSize;
 }
 
-/** 两个系统都有的衬线字体 / Serif faces found on both systems. */
-const SERIF = '"Palatino", "Palatino Linotype", "Book Antiqua", "Songti SC", "Songti TC", "Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", "STZhongsong", "SimSun", serif';
+/** 两个系统各有的字体，前面没有的自动用后面的 / Faces found on either system; a missing one gives way to the next. */
+const LATIN: Record<Exclude<LatinFace, "auto">, string> = {
+  poppins: '"Poppins"',
+  palatino: '"Palatino", "Palatino Linotype", "Book Antiqua"',
+  georgia: '"Georgia"',
+};
+const HAN: Record<Exclude<HanFace, "auto">, string> = {
+  sans: '"PingFang SC", "PingFang TC", "Microsoft YaHei", "Microsoft JhengHei"',
+  song: '"Songti SC", "Songti TC", "Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", "STZhongsong", "SimSun"',
+  kai: '"Kaiti SC", "Kaiti TC", "STKaiti", "KaiTi", "DFKai-SB"',
+};
+
+/** 英文字体排在前面，它没有汉字，汉字就落到后面的中文字体。
+ *  The Latin face comes first; it has no Chinese, so Chinese falls through to the face after it. */
+function family(look: CardLook, serif: boolean): string {
+  const latin = look.latin !== "auto" ? look.latin : serif ? "palatino" : look.han !== "auto" ? "poppins" : null;
+  const han = look.han !== "auto" ? look.han : serif ? "song" : null;
+  return [latin && LATIN[latin], han && HAN[han], serif ? "serif" : look.font].filter(Boolean).join(", ");
+}
+
+const SCALE: Record<CardSize, number> = { small: 0.88, standard: 1, large: 1.2 };
 
 interface Palette {
   paper: string;
@@ -76,6 +101,8 @@ interface TextStyle {
   /** 字距，按字号的比例 / Letter spacing, as a share of the size. */
   track?: number;
   min?: number;
+  /** 大数字、刊头这类按版面定大小的，不随文字大小变 / Sized by the layout, so the text size leaves it alone. */
+  fixed?: boolean;
 }
 
 /** 画布加上几件反复要做的事 / The canvas with the few things every card needs. */
@@ -84,11 +111,16 @@ class Pen {
     readonly g: CanvasRenderingContext2D,
     readonly w: number,
     readonly h: number,
-    private readonly font: string,
+    private readonly look: CardLook,
   ) {}
 
+  /** 按选的文字大小折算，行距也要用它 / Scaled to the chosen text size; line spacing needs it too. */
+  scaled(n: number) {
+    return n * SCALE[this.look.size];
+  }
+
   private face(size: number, s: TextStyle) {
-    return `${s.italic ? "italic " : ""}${s.weight ?? 400} ${size}px ${s.serif ? SERIF : this.font}`;
+    return `${s.italic ? "italic " : ""}${s.weight ?? 400} ${size}px ${family(this.look, !!s.serif)}`;
   }
 
   private width(text: string, size: number, s: TextStyle) {
@@ -96,8 +128,13 @@ class Pen {
     return this.g.measureText(text).width + (s.track ?? 0) * size * Math.max(0, [...text].length - 1);
   }
 
+  measureAt(text: string, s: TextStyle) {
+    return this.width(text, s.size, s);
+  }
+
   measure(text: string, s: TextStyle) {
-    return fitText(text, s.size, s.min ?? s.size * 0.55, s.room, (str, size) => this.width(str, size, s));
+    const size = s.fixed ? s.size : this.scaled(s.size);
+    return fitText(text, size, s.min ?? size * 0.55, s.room, (str, size) => this.width(str, size, s));
   }
 
   /** 画一行，放不下就缩小再截断；返回实际宽度 / One line, shrunk then cut to fit; returns its width. */
@@ -227,10 +264,10 @@ function gallery(p: Pen, card: Card & { kind: "single" }, look: CardLook) {
     const top = r.y + 34;
     p.rule(x, r.y + 2, x + 64, r.y + 2, c.accent, 5);
     let y = top + 78;
-    const lines = wrapName(t.name, 2, (s) => widthOf(p, s, 76, 600) <= room);
+    const lines = wrapName(t.name, 2, (s) => widthOf(p, s, p.scaled(76), 600) <= room);
     for (const line of lines) {
       p.text(line, x, y, { size: 76, serif: true, weight: 600, color: c.ink, room });
-      y += 88;
+      y += p.scaled(88);
     }
     p.text(t.otherName, x, y - 12, { size: 38, serif: true, italic: !hasHan(t.otherName), color: c.ink, room });
     const last = y + (t.otherName ? 40 : -12);
@@ -243,9 +280,9 @@ function gallery(p: Pen, card: Card & { kind: "single" }, look: CardLook) {
   }
 }
 
-function widthOf(p: Pen, text: string, size: number, weight: number) {
-  p.g.font = `${weight} ${size}px ${SERIF}`;
-  return p.g.measureText(text).width;
+/** 一行有多宽，不缩放 / How wide a line is, at exactly this size. */
+function widthOf(p: Pen, text: string, size: number, weight: number, serif = true) {
+  return p.measureAt(text, { size, weight, serif, color: "", room: 0 });
 }
 
 /** 封面：照片铺满，鸟名像杂志刊头一样撑满上方；鸟多半在中间偏下，上面是背景。
@@ -268,7 +305,7 @@ function cover(p: Pen, card: Card & { kind: "single" }, look: CardLook) {
   const lead = size * 1.02;
   const first = 86 + size * 0.84;
   const last = first + lead * (lines.length - 1);
-  const under = last + Math.max(74, size * 0.42);
+  const under = last + Math.max(p.scaled(74), size * 0.42);
   const head = g.createLinearGradient(0, 0, 0, under + 260);
   head.addColorStop(0, `rgba(${shade},.72)`);
   head.addColorStop(0.55, `rgba(${shade},.4)`);
@@ -278,7 +315,7 @@ function cover(p: Pen, card: Card & { kind: "single" }, look: CardLook) {
   foot.addColorStop(0, `rgba(${shade},0)`);
   foot.addColorStop(1, `rgba(${shade},.82)`);
   p.fill(foot, { x: 0, y: h - 420, w, h: 420 });
-  lines.forEach((line, i) => p.text(line, m, first + lead * i, { size, serif: true, weight: 700, color: ink, room, min: 60 }));
+  lines.forEach((line, i) => p.text(line, m, first + lead * i, { size, serif: true, weight: 700, color: ink, room, min: 60, fixed: true }));
   const sub = p.text(t.otherName, m + 6, under, { size: 52, serif: true, italic: !hasHan(t.otherName), color: ink, room: t.sci ? room * 0.56 : room });
   p.text(t.sci, sub ? w - m : m + 6, under, { size: 38, serif: true, italic: true, color: ink, room: room * 0.4, align: sub ? "right" : "left" });
   const left = joined(t.date, t.place);
@@ -352,10 +389,10 @@ function plate(p: Pen, card: Card & { kind: "single" }, look: CardLook) {
     p.text(t.taxon, x, 212, { size: 26, color: c.soft, room, track: 0.08, min: 16 });
     p.rule(x, 246, x + room, 246, c.line);
     let y = 400;
-    const lines = wrapName(t.name, 2, (s) => widthOf(p, s, 96, 600) <= room);
+    const lines = wrapName(t.name, 2, (s) => widthOf(p, s, p.scaled(96), 600) <= room);
     for (const line of lines) {
       p.text(line, x, y, { size: 96, serif: true, weight: 600, color: c.ink, room });
-      y += 108;
+      y += p.scaled(108);
     }
     p.text(t.otherName, x, y - 26, { size: 44, serif: true, color: c.ink, room });
     p.text(t.sci, x, y + (t.otherName ? 32 : -26), { size: 38, serif: true, italic: true, color: c.accent, room });
@@ -385,8 +422,9 @@ function plumage(p: Pen, card: Card & { kind: "single" }, look: CardLook) {
     const m = 96;
     const room = w - 2 * m;
     p.text(t.name, m, 1560, { size: 132, weight: 700, color: ink, room, min: 64 });
-    const sub = p.text(t.otherName, m, 1634, { size: 46, weight: 500, color: ink, room: t.sci ? room * 0.56 : room });
-    p.text(t.sci, sub ? w - m : m, 1634, { size: 34, serif: true, italic: true, color: soft, room: room * 0.4, align: sub ? "right" : "left" });
+    const second = 1560 + Math.max(74, p.scaled(74));
+    const sub = p.text(t.otherName, m, second, { size: 46, weight: 500, color: ink, room: t.sci ? room * 0.56 : room });
+    p.text(t.sci, sub ? w - m : m, second, { size: 34, serif: true, italic: true, color: soft, room: room * 0.4, align: sub ? "right" : "left" });
     p.rule(m, 1690, w - m, 1690, ink, 3);
     const facts = [joined(t.date, t.place), joined(t.gear, t.exposure)].filter(Boolean);
     facts.forEach((line, i) => p.text(line, m, 1756 + i * 52, { size: 33, color: soft, room, min: 17 }));
@@ -396,11 +434,11 @@ function plumage(p: Pen, card: Card & { kind: "single" }, look: CardLook) {
     others.forEach((color, i, all) => p.fill(color, { x: 1290, y: (h / all.length) * i, w: 56, h: h / all.length + 1 }));
     const x = 1416;
     const room = w - 84 - x;
-    const lines = wrapName(t.name, 3, (s) => widthOf(p, s, 88, 700) <= room);
+    const lines = wrapName(t.name, 3, (s) => widthOf(p, s, p.scaled(88), 700, false) <= room);
     let y = 190;
     for (const line of lines) {
       p.text(line, x, y, { size: 92, weight: 700, color: ink, room, min: 50 });
-      y += 104;
+      y += p.scaled(104);
     }
     p.text(t.otherName, x, y - 24, { size: 38, weight: 500, color: ink, room });
     p.text(t.sci, x, y + (t.otherName ? 28 : -24), { size: 31, serif: true, italic: true, color: soft, room });
@@ -445,13 +483,13 @@ function mosaic(p: Pen, card: Card & { kind: "year" }, look: CardLook) {
   cells.forEach((r, i) => p.photo(photos[i], r));
   if (look.shape === "portrait") {
     p.text(t.title, 90, 150, { size: 60, weight: 600, color: c.ink, room: 800 });
-    const n = p.text(t.species, 74, 545, { size: 430, weight: 700, color: c.ink, room: 640 });
+    const n = p.text(t.species, 74, 545, { size: 430, weight: 700, color: c.ink, room: 640, fixed: true, min: 60 });
     p.text(t.unit, 74 + n + 30, 545, { size: 64, weight: 500, color: c.accent, room: 796 - n });
     statLines(t).forEach((line, i) => p.text(line, 1410, 150 + i * 56, { size: 36, color: c.ink, room: 560, align: "right" }));
     p.text(joined(look.author, look.appName), 1410, 545, { size: 28, color: c.soft, room: 480, align: "right", min: 15 });
   } else {
     p.text(t.title, 84, 170, { size: 60, weight: 600, color: c.ink, room: 540 });
-    p.text(t.species, 70, 620, { size: 400, weight: 700, color: c.ink, room: 560 });
+    p.text(t.species, 70, 620, { size: 400, weight: 700, color: c.ink, room: 560, fixed: true, min: 60 });
     p.text(t.unit, 84, 720, { size: 64, weight: 500, color: c.accent, room: 540 });
     p.rule(84, 800, 148, 800, c.accent, 5);
     statLines(t).forEach((line, i) => p.text(line, 84, 890 + i * 60, { size: 38, color: c.ink, room: 540 }));
@@ -497,11 +535,11 @@ function rings(p: Pen, card: Card & { kind: "year" }, look: CardLook) {
     g.lineCap = "round";
     if (len) p.rule(cx + cos * inner, cy + sin * inner, cx + cos * (inner + len), cy + sin * (inner + len), c.accent, thick);
     if (i % every || (i && t.bars.length - i < every)) return;
-    p.text(b.label, cx + cos * (inner - 40), cy + sin * (inner - 40) + 9, { size: 25, color: b.species ? c.ink : c.soft, room: 70, align: "center" });
+    p.text(b.label, cx + cos * (inner - 40), cy + sin * (inner - 40) + 9, { size: 25, color: b.species ? c.ink : c.soft, room: 70, align: "center", fixed: true });
   });
   g.lineCap = "butt";
-  p.text(t.species, cx, cy + 44, { size: 190, weight: 700, color: c.ink, room: 270, align: "center" });
-  p.text(t.unit, cx, cy + 98, { size: 38, weight: 500, color: c.accent, room: 220, align: "center" });
+  p.text(t.species, cx, cy + 44, { size: 190, weight: 700, color: c.ink, room: 270, align: "center", fixed: true, min: 60 });
+  p.text(t.unit, cx, cy + 44 + Math.max(54, p.scaled(52)), { size: 38, weight: 500, color: c.accent, room: 220, align: "center" });
   cells.forEach((cell, i) => {
     const rad = cell.w / 2;
     p.clipped(() => g.arc(cell.x + rad, cell.y + rad, rad, 0, Math.PI * 2), () => p.photo(photos[i], cell));
@@ -539,11 +577,10 @@ function checklist(p: Pen, card: Card & { kind: "year" }, look: CardLook) {
   statLines(t).forEach((line, i) => p.text(line, x + room, top + 66 + i * 50, { size: 32, color: c.soft, room: room * 0.38, align: "right" }));
   if (t.fresh) {
     // 下面鸟名前的圆点就是这个意思 / Explains the dots before the names below.
-    const wide = p.measure(t.fresh, { size: 32, color: "", room: room * 0.38 }).size;
-    p.g.font = `400 ${wide}px ${look.font}`;
-    dot(p, x + room - p.g.measureText(t.fresh).width - 22, top + 55, 7, c.accent);
+    const { size } = p.measure(t.fresh, { size: 32, color: "", room: room * 0.38 });
+    dot(p, x + room - widthOf(p, t.fresh, size, 400, false) - 22, top + 55, 7, c.accent);
   }
-  const n = p.text(t.species, x - 6, top + 400, { size: 340, serif: true, weight: 600, color: c.ink, room: room * 0.62 });
+  const n = p.text(t.species, x - 6, top + 400, { size: 340, serif: true, weight: 600, color: c.ink, room: room * 0.62, fixed: true, min: 60 });
   p.text(t.unit, x + n + 24, top + 400, { size: 60, serif: true, color: c.accent, room: room - n - 24 });
   const area: Rect = { x, y: tall ? 1070 : 560, w: room, h: (tall ? h - 180 : h - 170) - (tall ? 1070 : 560) };
   p.rule(x, area.y - 16, x + room, area.y - 16, c.ink, 2);
@@ -572,7 +609,7 @@ function nameColumns(p: Pen, t: YearWords, area: Rect, c: Palette) {
     const rows = Math.ceil(total / cols);
     const wide = (area.w / cols - 24) / (long + 0.7);
     if (cols > 1 && wide < LEAST_NAME) break;
-    const size = Math.min(44, area.h / rows / 1.5, wide);
+    const size = Math.min(p.scaled(44), area.h / rows / 1.5, wide);
     if (size > best.size) best = { size, cols, rows };
   }
   const size = Math.max(LEAST_NAME, best.size);
@@ -588,11 +625,11 @@ function nameColumns(p: Pen, t: YearWords, area: Rect, c: Palette) {
     if (n.isNew) {
       dot(p, at.x + size * 0.18, at.y - size * 0.34, size * 0.14, c.accent);
     }
-    p.text(n.name, at.x + size * 0.55, at.y, { size, serif: true, color: c.ink, room: area.w / cols - size * 0.9, min: LEAST_NAME });
+    p.text(n.name, at.x + size * 0.55, at.y, { size, serif: true, color: c.ink, room: area.w / cols - size * 0.9, min: LEAST_NAME, fixed: true });
   });
   if (shown < total) {
     const at = cell(shown);
-    p.text(`+${total - shown}`, at.x + size * 0.55, at.y, { size, serif: true, color: c.accent, room: area.w / cols - size });
+    p.text(`+${total - shown}`, at.x + size * 0.55, at.y, { size, serif: true, color: c.accent, room: area.w / cols - size, fixed: true });
   }
 }
 
@@ -607,7 +644,7 @@ export function paintCard(canvas: HTMLCanvasElement, card: Card, look: CardLook,
   const g = canvas.getContext("2d");
   if (!g) throw new Error("no 2d canvas");
   g.setTransform(density, 0, 0, density, 0, 0);
-  const p = new Pen(g, w, h, look.font);
+  const p = new Pen(g, w, h, look);
   if (card.kind === "single") SINGLE[card.style](p, card, look);
   else YEAR[card.style](p, card, look);
 }

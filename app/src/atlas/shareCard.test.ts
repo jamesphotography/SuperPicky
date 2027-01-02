@@ -6,6 +6,7 @@ import {
   DEFAULT_OPTIONS,
   fitText,
   gridCells,
+  cardLanguage,
   parseOptions,
   pickWorks,
   plumageOf,
@@ -179,6 +180,17 @@ describe("options and file names", () => {
     expect(parseOptions('{"shape":"round","tone":"light","show":{"place":"no","date":false}}')).toEqual({
       ...DEFAULT_OPTIONS, tone: "light", show: { ...DEFAULT_OPTIONS.show, date: false },
     });
+  });
+  it("remembers the language, faces and size of the words", () => {
+    const mine = { ...DEFAULT_OPTIONS, lang: "en", size: "large", han: "kai", latin: "georgia" } as const;
+    expect(parseOptions(JSON.stringify(mine))).toEqual(mine);
+    expect(parseOptions('{"lang":"fr","size":9,"han":"x","latin":null}')).toEqual(DEFAULT_OPTIONS);
+  });
+  it("follows the interface until a language is chosen", () => {
+    expect(cardLanguage(null, "zh-TW")).toBe("zh-TW");
+    expect(cardLanguage("zh", "zh-TW")).toBe("zh-TW");
+    expect(cardLanguage("zh", "en")).toBe("zh-CN");
+    expect(cardLanguage("en", "zh-CN")).toBe("en");
   });
   it("makes names every system accepts", () => {
     expect(cardFileName(["Pitta: a/b?", "", "2026-08-03"])).toBe("Pitta_ a_b_-2026-08-03.jpg");

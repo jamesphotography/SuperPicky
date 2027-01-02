@@ -19,6 +19,13 @@ export const CARD_SHAPES = ["portrait", "landscape"] as const;
 export const CARD_TONES = ["dark", "light"] as const;
 export const SINGLE_STYLES = ["gallery", "cover", "plate", "plumage"] as const;
 export const YEAR_STYLES = ["mosaic", "rings", "checklist"] as const;
+export const CARD_SIZES = ["small", "standard", "large"] as const;
+/** auto 是款式自带的字体 / "auto" keeps the style's own face. */
+export const HAN_FACES = ["auto", "sans", "song", "kai"] as const;
+export const LATIN_FACES = ["auto", "poppins", "palatino", "georgia"] as const;
+export type CardSize = (typeof CARD_SIZES)[number];
+export type HanFace = (typeof HAN_FACES)[number];
+export type LatinFace = (typeof LATIN_FACES)[number];
 export type CardShape = (typeof CARD_SHAPES)[number];
 export type CardTone = (typeof CARD_TONES)[number];
 export type SingleStyle = (typeof SINGLE_STYLES)[number];
@@ -43,6 +50,11 @@ export interface CardOptions {
   show: CardShow;
   /** 软件名 / The app's name. */
   credit: boolean;
+  /** 没选过就跟着界面 / Follows the interface until chosen. */
+  lang: "zh" | "en" | null;
+  size: CardSize;
+  han: HanFace;
+  latin: LatinFace;
 }
 
 export const DEFAULT_OPTIONS: CardOptions = {
@@ -52,7 +64,15 @@ export const DEFAULT_OPTIONS: CardOptions = {
   year: "mosaic",
   show: { otherName: true, sci: true, date: true, place: true, gear: true },
   credit: true,
+  lang: null,
+  size: "standard",
+  han: "auto",
+  latin: "auto",
 };
+
+/** 卡上用哪种语言；选中文时，繁体界面仍用繁体 / The card's language; Chinese stays Traditional for a Traditional interface. */
+export const cardLanguage = (chosen: CardOptions["lang"], ui: Language): Language =>
+  chosen === null ? ui : chosen === "en" ? "en" : ui === "zh-TW" ? "zh-TW" : "zh-CN";
 
 /** 上次的选择；读不懂的逐项退回默认 / The last choices; whatever makes no sense falls back one by one. */
 export function parseOptions(saved: string | null): CardOptions {
@@ -80,6 +100,10 @@ export function parseOptions(saved: string | null): CardOptions {
       gear: flag(show.gear, d.show.gear),
     },
     credit: flag(o.credit, d.credit),
+    lang: o.lang === "zh" || o.lang === "en" ? o.lang : d.lang,
+    size: pick(o.size, CARD_SIZES, d.size),
+    han: pick(o.han, HAN_FACES, d.han),
+    latin: pick(o.latin, LATIN_FACES, d.latin),
   };
 }
 

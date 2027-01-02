@@ -23,8 +23,12 @@ import { useEscape } from "./escLayers";
 import { loadImage } from "./openingPictures";
 import { APP_NAME } from "./openingVideo";
 import {
+  CARD_SIZES,
   cardFileName,
+  cardLanguage,
   coverCrop,
+  HAN_FACES,
+  LATIN_FACES,
   parseOptions,
   pickWorks,
   plumageOf,
@@ -38,8 +42,11 @@ import {
   type CardOptions,
   type CardShape,
   type CardShow,
+  type CardSize,
   type CardTone,
   type Focus,
+  type HanFace,
+  type LatinFace,
   type SingleStyle,
   type YearStyle,
 } from "./shareCard";
@@ -90,11 +97,37 @@ function CardCanvas({ card, look, density, className }: { card: Card; look: Card
   return <canvas ref={ref} className={className} style={{ aspectRatio: `${w} / ${h}` }} />;
 }
 
+interface FaceSelectProps<T extends string> {
+  label: string;
+  faces: readonly { id: T; label: string }[];
+  value: T;
+  disabled: boolean;
+  onChange: (face: T) => void;
+}
+
+function FaceSelect<T extends string>({ label, faces, value, disabled, onChange }: FaceSelectProps<T>) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1 text-xs text-text-secondary">
+      {label}
+      <select className={FIELD} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value as T)}>
+        {faces.map((face) => (
+          <option key={face.id} value={face.id}>
+            {face.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 /** 把一张成片或一年的回顾做成卡片 / Makes a card of one artwork, or of a year. */
 export function ShareCardDialog({ target, regions, onClose }: Props) {
   const { t, i18n } = useTranslation();
-  const lang = i18n.language as Language;
   const [options, setOptions] = useState<CardOptions>(() => parseOptions(localStorage.getItem(OPTIONS_KEY)));
+  const ui = i18n.language as Language;
+  /** 卡上的语言可以和界面不同 / The card may speak another language than the interface. */
+  const lang = cardLanguage(options.lang, ui);
+  const tc = useMemo(() => i18n.getFixedT(lang), [i18n, lang]);
   const [author, setAuthor] = useState("");
   const [title, setTitle] = useState("");
   const [font, setFont] = useState<string | null>(null);
@@ -197,8 +230,9 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
     () =>
       font === null
         ? null
-        : { shape: options.shape, tone: options.tone, author: author.trim(), appName: options.credit ? APP_NAME[lang] : "", font },
-    [font, options.shape, options.tone, options.credit, author, lang],
+        : { shape: options.shape, tone: options.tone, author: author.trim(), appName: options.credit ? APP_NAME[lang] : "", font,
+            han: options.han, latin: options.latin, size: options.size },
+    [font, options.shape, options.tone, options.credit, options.han, options.latin, options.size, author, lang],
   );
 
   /** 同样的内容，换一种款式 / The same content in any style. */
@@ -212,9 +246,9 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
     }
     const photos = works.flatMap((a) => pictures.get(a.id) ?? []);
     if (!photos.length || photos.length < works.length) return new Map();
-    const words = yearWords(target.recap, lang, t, title);
+    const words = yearWords(target.recap, lang, tc, title);
     return new Map(YEAR_STYLES.map((style) => [style, { kind: "year", style, photos, words }] as const));
-  }, [target, photo, settled, swatches, ground, works, pictures, regions, lang, options.show, title, t]);
+  }, [target, photo, settled, swatches, ground, works, pictures, regions, lang, options.show, title, tc]);
 
   // 换照片时先留着上一张，不闪 / The last card stays while a new photo loads.
   const [shown, setShown] = useState<Card | null>(null);
@@ -468,6 +502,39 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
               )}
             </div>
 
+            <section className="flex flex-col gap-2">
+              <h3 className="text-xs font-semibold text-text-secondary">{t("atlas.share.text")}</h3>
+              <SegmentedControl<"zh" | "en">
+                value={lang === "en" ? "en" : "zh"}
+                onChange={(next) => !busy && change({ lang: next })}
+                options={[
+                  { id: "zh", label: t("atlas.share.zh") },
+                  { id: "en", label: t("atlas.share.en") },
+                ]}
+              />
+              <SegmentedControl<CardSize>
+                value={options.size}
+                onChange={(size) => !busy && change({ size })}
+                options={CARD_SIZES.map((id) => ({ id, label: t(`atlas.share.${id}`) }))}
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <FaceSelect<HanFace>
+                  label={t("atlas.share.hanFace")}
+                  faces={HAN_FACES.map((id) => ({ id, label: t(`atlas.share.${id}`) }))}
+                  value={options.han}
+                  disabled={busy}
+                  onChange={(han) => change({ han })}
+                />
+                <FaceSelect<LatinFace>
+                  label={t("atlas.share.latinFace")}
+                  faces={LATIN_FACES.map((id) => ({ id, label: t(`atlas.share.${id}`) }))}
+                  value={options.latin}
+                  disabled={busy}
+                  onChange={(latin) => change({ latin })}
+                />
+              </div>
+            </section>
+
             {target.kind === "year" && (
               <label className="flex flex-col gap-1 text-xs text-text-secondary">
                 {t("atlas.share.cardTitle")}
@@ -476,7 +543,7 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
                   value={title}
                   disabled={busy}
                   maxLength={60}
-                  placeholder={yearTitle(target.recap, t)}
+                  placeholder={yearTitle(target.recap, tc)}
                   onChange={(e) => {
                     setTitle(e.target.value);
                     setDone(null);

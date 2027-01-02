@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { Rect, SingleWords } from "./shareCard";
+import { CARD_SIZES, type Rect, type SingleWords } from "./shareCard";
 import { CARD_SIZE, inkOn, paintCard, yearCells, type Card, type CardLook, type Picture } from "./shareCardPaint";
 
 interface Word extends Rect {
   text: string;
+  font: string;
 }
 
 /** 记下画了什么的假画布：每个字符宽 0.6 个字号 / A canvas that only takes notes; each character is 0.6 em wide. */
@@ -15,7 +16,7 @@ function notebook() {
     font: "10px x",
     measureText: (s: string) => ({ width: [...s].length * size() * 0.6 }),
     fillText: (text: string, x: number, y: number) =>
-      void words.push({ text, x, y: y - size() * 0.8, w: [...text].length * size() * 0.6, h: size() }),
+      void words.push({ text, x, y: y - size() * 0.8, w: [...text].length * size() * 0.6, h: size(), font: state.font }),
     drawImage: (_: unknown, ...a: number[]) => void pictures.push({ x: a[4], y: a[5], w: a[6], h: a[7] }),
     getTransform: () => ({ a: 1 }),
     createLinearGradient: () => ({ addColorStop() {} }),
@@ -27,7 +28,7 @@ function notebook() {
 }
 
 const photo = { width: 2048, height: 1365 } as Picture;
-const look = (over: Partial<CardLook> = {}): CardLook => ({ shape: "portrait", tone: "dark", author: "", appName: "", font: "sans", ...over });
+const look = (over: Partial<CardLook> = {}): CardLook => ({ shape: "portrait", tone: "dark", author: "", appName: "", font: "sans", han: "auto", latin: "auto", size: "standard", ...over });
 const shapes = ["portrait", "landscape"] as const;
 const long: SingleWords = {
   name: "Chestnut-backed Buttonquail of the Northern Escarpment Woodlands", otherName: "A rather long second name for the very same bird",
@@ -55,11 +56,18 @@ const cards: [string, Card][] = [
 ];
 
 describe.each(shapes)("%s cards", (shape) => {
-  it.each(cards)("%s keeps long words on the card and apart", (_, card) => {
+  it.each(cards.flatMap(([name, card]) => CARD_SIZES.map((size) => [name, size, card] as const)))(
+    "%s keeps long words on the card and apart (%s)", (_, size, card) => {
     const { canvas, words } = notebook();
-    paintCard(canvas, card, look({ shape, author: AUTHOR, appName: "SuperPicky" }), 1);
+    paintCard(canvas, card, look({ shape, size, author: AUTHOR, appName: "SuperPicky" }), 1);
     for (const w of words) expect(inside(w, CARD_SIZE[shape]), w.text).toBe(true);
     words.forEach((a, i) => words.slice(i + 1).forEach((b) => expect(meet(a, b), `${a.text} × ${b.text}`).toBe(false)));
+  });
+
+  it.each(["mosaic", "rings", "checklist"] as const)("%s never cuts the number of species short", (style) => {
+    const { canvas, words } = notebook();
+    paintCard(canvas, year(style, 9), look({ shape }), 1);
+    expect(words.map((w) => w.text)).toContain("1,045");
   });
 
   it.each(["gallery", "cover", "plate", "plumage"] as const)("%s draws nothing for what is missing", (style) => {
@@ -120,6 +128,31 @@ describe("checklist", () => {
     const shown = words.filter((t) => t.startsWith("White")).length;
     expect(shown).toBeGreaterThan(40);
     expect(words).toContain(`+${1200 - shown}`);
+  });
+});
+
+describe("type", () => {
+  const short: SingleWords = { ...blank, otherName: "Crested Pigeon", date: "2026-09-05", place: "北领地" };
+  const drawn = (style: (Card & { kind: "single" })["style"], over: Partial<CardLook>) => {
+    const { canvas, words } = notebook();
+    paintCard(canvas, single(style, short), look(over), 1);
+    return words;
+  };
+  it.each(["gallery", "cover", "plate", "plumage"] as const)("%s prints its details larger or smaller", (style) => {
+    const height = (size: CardLook["size"]) => drawn(style, { size }).find((w) => w.text.startsWith("2026"))!.h;
+    expect(height("small")).toBeLessThan(height("standard"));
+    expect(height("large")).toBeGreaterThan(height("standard"));
+  });
+  it("sets Latin letters and Chinese in the faces chosen, on every line", () => {
+    for (const w of drawn("plate", { han: "kai", latin: "georgia" })) {
+      expect(w.font.indexOf("Georgia")).toBeGreaterThan(0);
+      expect(w.font.indexOf("Georgia")).toBeLessThan(w.font.indexOf("Kaiti"));
+    }
+  });
+  it("keeps the style's own Latin face when only the Chinese one is chosen", () => {
+    const name = drawn("gallery", { han: "sans" })[0].font;
+    expect(name.indexOf("Palatino")).toBeLessThan(name.indexOf("PingFang"));
+    expect(name).not.toContain("Songti");
   });
 });
 
