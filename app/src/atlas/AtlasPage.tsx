@@ -89,6 +89,7 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   const [treeRegion, setTreeRegion] = useState("");
   // 看完鸟种返回时还停在那一年 / Coming back from a species page stays on the same year.
   const [recapYear, setRecapYear] = useState<string | null>(null);
+  const [mapYear, setMapYear] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const prepareRun = useRef(0);
@@ -455,7 +456,11 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
             year={recapYear}
             onYear={setRecapYear}
             onSpecies={setDetailClassId}
-            onMap={() => setTab("needs")}
+            onMap={(year, region) => {
+              setMapYear(year);
+              if (region) rememberRegion(region);
+              setTab("needs");
+            }}
             onImport={() => void importFiles()}
             onRecordFromCull={() => void recordFromCull()}
           />
@@ -465,6 +470,8 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
             regions={regions}
             initialRegion={config?.lastRegion ?? null}
             onRegion={rememberRegion}
+            year={mapYear}
+            onYear={setMapYear}
             onSpecies={setDetailClassId}
           />
         )}

@@ -494,6 +494,8 @@ export interface RegionMapStats {
   totalSubregions: number;
   totalMasteredSpecies: number;
   totalRecordOnlySpecies: number;
+  /** 能选的年份，新的在前 / The years to choose from, newest first. */
+  years: string[];
 }
 
 /** 一年（或全部）的数字 / The numbers of one year, or of all. */
@@ -785,10 +787,11 @@ export const atlasTreeFamilySpecies = (familySci: string, scope: TreeScope, regi
 export const atlasRegionList = () => invoke<RegionInfo[]>("atlas_region_list");
 export const atlasRegionMapGeometry = (level: number, parent: string | null) =>
   invoke<MapRegionPolygon[]>("atlas_region_map_geometry", { level, parent });
-export const atlasRegionMapStats = () => invoke<RegionMapStats>("atlas_region_map_stats");
+export const atlasRegionMapStats = (year: string | null) => invoke<RegionMapStats>("atlas_region_map_stats", { year });
 /** year：null 为最近有成片的一年，"all" 为全部 / null is the latest year with artworks, "all" is everything. */
 export const atlasRecap = (year: string | null) => invoke<Recap>("atlas_recap", { year });
-export const atlasRegionNeeds = (regionCode: string) => invoke<RegionNeedsSnapshot>("atlas_region_needs", { regionCode });
+export const atlasRegionNeeds = (regionCode: string, year: string | null) =>
+  invoke<RegionNeedsSnapshot>("atlas_region_needs", { regionCode, year });
 export const atlasSearchSpecies = (query: string) => invoke<SpeciesInfo[]>("atlas_search_species", { query });
 export const atlasMatchSpeciesName = (name: string) => invoke<SpeciesInfo | null>("atlas_match_species_name", { name });
 export const atlasRefMeta = () => invoke<MetaEntry[]>("atlas_ref_meta");

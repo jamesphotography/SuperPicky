@@ -1457,6 +1457,7 @@
       "tierCommon": "Common",
       "tierRegular": "Regular",
       "tierRare": "Uncommon",
+      "noLitYear": "No birds photographed in this region that year.",
       "noLitYet": "No finished artworks archived in this region yet — check Easiest Finds!"
     }
   }
