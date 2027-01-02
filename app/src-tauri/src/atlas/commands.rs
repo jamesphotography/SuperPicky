@@ -21,6 +21,7 @@ use super::culled::CulledShots;
 use super::db::{AtlasConfig, AtlasDb, load_config, save_config, save_settings};
 use super::ingest::{self, InboxSummary, IngestProgress, Prepared};
 use super::opening::{self, Opening};
+use super::recap::{self, Recap};
 use super::record_batch::{self, BatchProgress, BatchRecordItem, BatchRecordResult, RecordBatch, RecordPlan};
 use super::record_import::{self, AddFieldRecordRequest, AddFieldRecordResult, SpeciesArchiveDetail};
 use super::region_map::{self, MapRegionPolygon, RegionMapStats};
@@ -356,8 +357,14 @@ pub async fn atlas_region_map_geometry(
 }
 
 #[tauri::command]
-pub async fn atlas_region_map_stats(state: State<'_, AtlasState>) -> Result<RegionMapStats, String> {
-    blocking(&state, |e| region_map::compute_map_stats(&e.db)).await
+pub async fn atlas_region_map_stats(year: Option<String>, state: State<'_, AtlasState>) -> Result<RegionMapStats, String> {
+    blocking(&state, move |e| region_map::compute_map_stats(&e.db, year.as_deref())).await
+}
+
+/// `year`：不传是最近有成片的一年，`"all"` 是全部 / Absent means the latest year with artworks; `"all"` is everything.
+#[tauri::command]
+pub async fn atlas_recap(year: Option<String>, state: State<'_, AtlasState>) -> Result<Recap, String> {
+    blocking(&state, move |e| recap::recap(&e.db, year.as_deref())).await
 }
 
 #[tauri::command]
@@ -366,9 +373,13 @@ pub async fn atlas_region_list(state: State<'_, AtlasState>) -> Result<Vec<Regio
 }
 
 #[tauri::command]
-pub async fn atlas_region_needs(region_code: String, state: State<'_, AtlasState>) -> Result<RegionNeedsSnapshot, String> {
+pub async fn atlas_region_needs(
+    region_code: String,
+    year: Option<String>,
+    state: State<'_, AtlasState>,
+) -> Result<RegionNeedsSnapshot, String> {
     blocking(&state, move |e| {
-        let snap = region_needs::compute_region_needs(&e.db, &region_code)?;
+        let snap = region_needs::compute_region_needs(&e.db, &region_code, year.as_deref())?;
         // Remember last selected region for convenience.
         let conn = e.db.lock();
         let mut cfg = load_config(&conn);

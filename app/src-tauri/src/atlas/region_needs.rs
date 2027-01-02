@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use rusqlite::OptionalExtension;
+use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 
 use crate::species_ref::{SpeciesInfo, region_name, species};
@@ -97,7 +97,9 @@ pub fn is_regular_species(records: Option<i64>, region_total: Option<i64>) -> bo
     (n as f64) >= threshold
 }
 
-pub fn compute_region_needs(db: &AtlasDb, region_code: &str) -> Result<RegionNeedsSnapshot, String> {
+/// `year` 只点亮那一年拍的，此时「缺」的是那年没拍的，不等于从没拍过；`None` 是全部。
+/// With a `year` only its photos light species, so "missing" then means missing that year, not never seen.
+pub fn compute_region_needs(db: &AtlasDb, region_code: &str, year: Option<&str>) -> Result<RegionNeedsSnapshot, String> {
     let conn = db.lock();
 
     let reg_names = region_name(&conn, region_code);
@@ -140,19 +142,19 @@ pub fn compute_region_needs(db: &AtlasDb, region_code: &str) -> Result<RegionNee
     let mut seen_map: HashMap<i64, Seen> = HashMap::new();
     let is_subnational = region_code.contains('-');
     let art_sql = if is_subnational {
-        "SELECT id, class_id FROM artwork WHERE region = ?1 ORDER BY rating DESC, COALESCE(shot_at, archived_at) DESC, id DESC"
+        "SELECT id, class_id FROM artwork WHERE region = ?1 AND (?2 IS NULL OR substr(shot_at, 1, 4) = ?2) ORDER BY rating DESC, COALESCE(shot_at, archived_at) DESC, id DESC"
     } else {
-        "SELECT id, class_id FROM artwork WHERE country = ?1 ORDER BY rating DESC, COALESCE(shot_at, archived_at) DESC, id DESC"
+        "SELECT id, class_id FROM artwork WHERE country = ?1 AND (?2 IS NULL OR substr(shot_at, 1, 4) = ?2) ORDER BY rating DESC, COALESCE(shot_at, archived_at) DESC, id DESC"
     };
     let rec_sql = if is_subnational {
-        "SELECT id, class_id FROM field_record WHERE region = ?1 ORDER BY COALESCE(rating, 0) DESC, COALESCE(shot_at, recorded_at) DESC, id DESC"
+        "SELECT id, class_id FROM field_record WHERE region = ?1 AND (?2 IS NULL OR substr(shot_at, 1, 4) = ?2) ORDER BY COALESCE(rating, 0) DESC, COALESCE(shot_at, recorded_at) DESC, id DESC"
     } else {
-        "SELECT id, class_id FROM field_record WHERE country = ?1 ORDER BY COALESCE(rating, 0) DESC, COALESCE(shot_at, recorded_at) DESC, id DESC"
+        "SELECT id, class_id FROM field_record WHERE country = ?1 AND (?2 IS NULL OR substr(shot_at, 1, 4) = ?2) ORDER BY COALESCE(rating, 0) DESC, COALESCE(shot_at, recorded_at) DESC, id DESC"
     };
 
     {
         let mut st = conn.prepare(art_sql).map_err(|e| e.to_string())?;
-        let rows = st.query_map([region_code], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).map_err(|e| e.to_string())?;
+        let rows = st.query_map(params![region_code, year], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).map_err(|e| e.to_string())?;
         for (aid, cid) in rows.flatten() {
             let e = seen_map.entry(cid).or_default();
             e.artworks += 1;
@@ -163,7 +165,7 @@ pub fn compute_region_needs(db: &AtlasDb, region_code: &str) -> Result<RegionNee
     }
     {
         let mut st = conn.prepare(rec_sql).map_err(|e| e.to_string())?;
-        let rows = st.query_map([region_code], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).map_err(|e| e.to_string())?;
+        let rows = st.query_map(params![region_code, year], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).map_err(|e| e.to_string())?;
         for (rid, cid) in rows.flatten() {
             let e = seen_map.entry(cid).or_default();
             e.records += 1;
@@ -356,7 +358,7 @@ mod tests {
             .unwrap();
         }
 
-        let snap = compute_region_needs(&db, "AU").unwrap();
+        let snap = compute_region_needs(&db, "AU", None).unwrap();
         assert!(!snap.is_unfiltered);
         assert_eq!(snap.total_count, 4);
         assert_eq!(snap.mastered_count, 1); // 102
@@ -376,5 +378,23 @@ mod tests {
         // 本地频次 5000 / 12000 / 80000 里最少的一种 / The least recorded of the three with counts.
         assert_eq!(snap.missing_by_rarity[0].commonness, Some(33));
         assert_eq!(snap.missing_by_rarity[1].commonness, None);
+    }
+
+    #[test]
+    fn needs_for_one_year_only_light_that_years_birds() {
+        let dir = TempDir::new("atlas-needs-year");
+        let db = AtlasDb::open_test(dir.path().join("rec"));
+        db.lock()
+            .execute(
+                "INSERT INTO artwork(content_hash, file_rel, orig_filename, file_ext, file_size, class_id, shot_at, archived_at, country)
+                 VALUES ('h1', 'a.jpg', 'a.jpg', 'jpg', 100, 102, '2025-06-01T08:00:00', '2026-12-01T00:00:00Z', 'AU'),
+                        ('h2', 'b.jpg', 'b.jpg', 'jpg', 100, 101, '2026-06-01T08:00:00', '2026-12-01T00:00:00Z', 'AU')",
+                [],
+            )
+            .unwrap();
+        assert_eq!(compute_region_needs(&db, "AU", Some("2026")).unwrap().mastered_count, 1);
+        let all = compute_region_needs(&db, "AU", None).unwrap();
+        assert_eq!(all.mastered_count, 2);
+        assert!(all.missing_by_rarity.iter().all(|e| ![101, 102].contains(&e.species.class_id)));
     }
 }

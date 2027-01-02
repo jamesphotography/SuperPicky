@@ -606,7 +606,7 @@ mod tests {
         }
         let lit = |code| tree_overview(&db, TreeScope::All, Some(code)).unwrap().record_only_species;
         assert_eq!([lit("AU"), lit("AU-VIC"), lit("AU-NSW"), lit("CN")], [3, 1, 2, 0]);
-        let map = super::super::region_map::compute_map_stats(&db).unwrap();
+        let map = super::super::region_map::compute_map_stats(&db, None).unwrap();
         for r in map.regions.iter().filter(|r| r.record_only_species > 0) {
             assert_eq!(lit(&r.code), r.record_only_species, "{}", r.code);
         }

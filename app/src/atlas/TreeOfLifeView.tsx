@@ -149,7 +149,7 @@ export function TreeOfLifeView({ dataVersion, regions, region, onRegion, onSpeci
   const [regionCounts, setRegionCounts] = useState<RegionCount[]>([]);
   useEffect(() => {
     let alive = true;
-    atlasRegionMapStats()
+    atlasRegionMapStats(null)
       .then((s) => alive && setRegionCounts(s.regions))
       .catch((e) => alive && setError(atlasErrorText(e, t)));
     return () => {

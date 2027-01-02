@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import {
+  CalendarDays,
   CheckCircle2,
   Play,
   Compass,
@@ -51,13 +52,15 @@ import { RecordHistoryDialog } from "./RecordHistoryDialog";
 import { buildDemo, demoFiles } from "./openingDemo";
 import { autoPlays } from "./openingPlan";
 import { demoSeen, markDemoSeen, markSeen, readSeen, reducedMotion, sinceFor } from "./openingSeen";
+import type { MapTarget } from "./recap";
 import { PortfolioView } from "./PortfolioView";
+import { RecapView } from "./RecapView";
 import { RegionNeedsView } from "./RegionNeedsView";
 import { SpeciesArchiveDetail } from "./SpeciesArchiveDetail";
 import { TreeOfLifeView } from "./TreeOfLifeView";
 import { VideoExportDialog } from "./VideoExportDialog";
 
-type Tab = "tree" | "portfolio" | "needs";
+type Tab = "tree" | "portfolio" | "needs" | "recap";
 
 interface Props {
   /** 启动画面还在：开场等它走了再播 / The splash is still up: the opening waits for it. */
@@ -85,6 +88,11 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   const [detailClassId, setDetailClassId] = useState<number | null>(null);
   // 看完鸟种返回时树会重新打开，地区记在这里 / The tree reopens after a species page, so its region is kept here.
   const [treeRegion, setTreeRegion] = useState("");
+  // 看完鸟种返回时还停在那一年 / Coming back from a species page stays on the same year.
+  const [recapYear, setRecapYear] = useState<string | null>(null);
+  const [mapYear, setMapYear] = useState<string | null>(null);
+  // 配置可能还没读完，不能只靠上次的地区 / The config may still be loading, so the last region is not enough.
+  const [mapTarget, setMapTarget] = useState<MapTarget | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const prepareRun = useRef(0);
@@ -152,9 +160,14 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
 
   const refresh = useCallback(async () => {
     try {
-      const [cfg, reg, sum] = await Promise.all([atlasGetConfig(), atlasRegionList(), atlasScanInbox()]);
-      setConfig(cfg);
-      setRegions(reg);
+      // 收件箱可能很大，别让地名和设置等它 / The inbox may be large; names and settings do not wait for it.
+      const [, sum] = await Promise.all([
+        Promise.all([atlasGetConfig(), atlasRegionList()]).then(([cfg, reg]) => {
+          setConfig(cfg);
+          setRegions(reg);
+        }),
+        atlasScanInbox(),
+      ]);
       setInbox(sum);
     } catch (e) {
       setError(atlasErrorText(e, t));
@@ -182,10 +195,11 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   }, [dataVersion, t]);
 
   // 看完鸟种返回时，地区页会重新打开：记住刚才的地区 / The region page reopens after a species page.
-  const rememberRegion = useCallback(
-    (lastRegion: string) => setConfig((c) => c && { ...c, lastRegion }),
-    [],
-  );
+  const rememberRegion = useCallback((lastRegion: string) => {
+    setConfig((c) => c && { ...c, lastRegion });
+    // 在地图上换了地方，看完鸟种回来就不再回到跳转时的地区 / Moving on the map ends the jump, so a species page returns to the new place.
+    setMapTarget((target) => (target?.region === lastRegion ? target : null));
+  }, []);
 
   const startIngest = async (paths: string[]) => {
     if (paths.length === 0) return;
@@ -301,12 +315,14 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
           value={tab}
           onChange={(v) => {
             setDetailClassId(null);
+            setMapTarget(null);
             setTab(v);
           }}
           options={[
             { id: "tree", label: t("atlas.tabs.tree"), icon: TreePine },
             { id: "portfolio", label: t("atlas.tabs.portfolio"), icon: Images },
             { id: "needs", label: t("atlas.tabs.needs"), icon: Compass },
+            { id: "recap", label: t("atlas.tabs.recap"), icon: CalendarDays },
           ]}
         />
         {/* 开场每天只自动播一次：随时重看的入口要一眼看到，所以带文字、用强调色
@@ -443,12 +459,30 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
             onSpecies={setDetailClassId}
             onRecordFromCull={() => void recordFromCull()}
           />
+        ) : tab === "recap" ? (
+          <RecapView
+            dataVersion={dataVersion}
+            regions={regions}
+            year={recapYear}
+            onYear={setRecapYear}
+            onSpecies={setDetailClassId}
+            onMap={(year, target) => {
+              setMapYear(year);
+              setMapTarget(target);
+              setTab("needs");
+            }}
+            onImport={() => void importFiles()}
+            onRecordFromCull={() => void recordFromCull()}
+          />
         ) : (
           <RegionNeedsView
             dataVersion={dataVersion}
             regions={regions}
             initialRegion={config?.lastRegion ?? null}
+            target={mapTarget}
             onRegion={rememberRegion}
+            year={mapYear}
+            onYear={setMapYear}
             onSpecies={setDetailClassId}
           />
         )}

@@ -74,6 +74,8 @@ pub struct RegionMapStats {
     pub total_subregions: usize,
     pub total_mastered_species: usize,
     pub total_record_only_species: usize,
+    /// 能选的年份，总是全部 / The years to choose from, whichever one is shown.
+    pub years: Vec<String>,
 }
 
 /// Projects WGS-84 `(lon, lat)` to equirectangular world SVG coordinates (`0..1000` × `0..520`).
@@ -358,8 +360,9 @@ pub fn load_map_geometry(db: &AtlasDb, level: i64, parent: Option<&str>) -> Resu
     Ok(out)
 }
 
-/// Aggregates per-region mastered/record counts and clusters real GPS-tagged photos.
-pub fn compute_map_stats(db: &AtlasDb) -> Result<RegionMapStats, String> {
+/// 各地区的鸟种数和 GPS 足迹；`year` 只算那一年拍的，`None` 是全部。
+/// Aggregates per-region mastered/record counts and clusters real GPS-tagged photos, of one `year` or of all.
+pub fn compute_map_stats(db: &AtlasDb, year: Option<&str>) -> Result<RegionMapStats, String> {
     let conn = db.lock();
 
     let mut mastered_by_reg: HashMap<String, HashSet<i64>> = HashMap::new();
@@ -391,11 +394,11 @@ pub fn compute_map_stats(db: &AtlasDb) -> Result<RegionMapStats, String> {
         let mut stmt = conn
             .prepare(
                 "SELECT id, class_id, country, region, lat, lon, place_note
-                 FROM artwork ORDER BY COALESCE(shot_at, archived_at) DESC, id DESC",
+                 FROM artwork WHERE (?1 IS NULL OR substr(shot_at, 1, 4) = ?1) ORDER BY COALESCE(shot_at, archived_at) DESC, id DESC",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map([], |r| {
+            .query_map([year], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
                     r.get::<_, i64>(1)?,
@@ -469,11 +472,11 @@ pub fn compute_map_stats(db: &AtlasDb) -> Result<RegionMapStats, String> {
         let mut stmt = conn
             .prepare(
                 "SELECT id, class_id, country, region, lat, lon, place_note
-                 FROM field_record ORDER BY COALESCE(shot_at, recorded_at) DESC, id DESC",
+                 FROM field_record WHERE (?1 IS NULL OR substr(shot_at, 1, 4) = ?1) ORDER BY COALESCE(shot_at, recorded_at) DESC, id DESC",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map([], |r| {
+            .query_map([year], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
                     r.get::<_, i64>(1)?,
@@ -600,6 +603,7 @@ pub fn compute_map_stats(db: &AtlasDb) -> Result<RegionMapStats, String> {
         total_subregions: lit_subregions.len(),
         total_mastered_species: all_mastered.len(),
         total_record_only_species,
+        years: super::recap::years(&conn).map_err(|e| e.to_string())?,
     })
 }
 
@@ -639,7 +643,7 @@ mod tests {
             )
             .unwrap();
         }
-        let stats = compute_map_stats(&db).unwrap();
+        let stats = compute_map_stats(&db, None).unwrap();
         assert_eq!(stats.total_countries, 1);
         assert_eq!(stats.total_subregions, 1);
         assert_eq!(stats.total_mastered_species, 1);
@@ -647,5 +651,26 @@ mod tests {
         assert_eq!(stats.gps_spots.len(), 1);
         assert_eq!(stats.gps_spots[0].species_count, 2);
         assert_eq!(stats.gps_spots[0].place_label.as_deref(), Some("Werribee"));
+    }
+
+    #[test]
+    fn the_map_can_show_one_year() {
+        let dir = TempDir::new("atlas-map-year");
+        let db = AtlasDb::open_test(dir.path().join("rec"));
+        db.lock()
+            .execute(
+                "INSERT INTO artwork(content_hash, file_rel, orig_filename, file_ext, file_size, class_id, shot_at, archived_at, country, region, lat, lon)
+                 VALUES ('h1', 'a.jpg', 'a.jpg', 'jpg', 100, 102, '2025-06-01T08:00:00', '2026-12-01T00:00:00Z', 'AU', 'AU-VIC', -37.81, 144.96),
+                        ('h2', 'b.jpg', 'b.jpg', 'jpg', 100, 103, '2026-06-01T08:00:00', '2026-12-01T00:00:00Z', 'AU', 'AU-NT', -12.46, 130.84)",
+                [],
+            )
+            .unwrap();
+        let counts = |year| {
+            let s = compute_map_stats(&db, year).unwrap();
+            assert_eq!(s.years, ["2026", "2025"]);
+            (s.total_mastered_species, s.total_subregions, s.gps_spots.len())
+        };
+        assert_eq!(counts(Some("2026")), (1, 1, 1));
+        assert_eq!(counts(None), (2, 2, 2));
     }
 }
