@@ -2844,6 +2844,8 @@ pub fn run() {
             #[cfg(feature = "culling")]
             atlas::commands::atlas_region_map_stats,
             #[cfg(feature = "culling")]
+            atlas::commands::atlas_recap,
+            #[cfg(feature = "culling")]
             atlas::commands::atlas_region_needs,
             #[cfg(feature = "culling")]
             atlas::commands::atlas_search_species,
