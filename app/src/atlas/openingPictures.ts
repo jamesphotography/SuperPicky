@@ -32,3 +32,12 @@ export async function loadPictures(photos: readonly OpeningPhoto[]): Promise<Pic
   ]);
   return { lead: lead ?? null, all };
 }
+
+/** 依次试各个尺寸，都读不到就是 null / Tries each size in turn; null when none can be read. */
+export async function loadWork(id: number, sizes: readonly ("s" | "m" | "l")[]): Promise<HTMLImageElement | null> {
+  for (const size of sizes) {
+    const img = await loadImage(atlasThumbUrl("a", id, size)).catch(() => null);
+    if (img) return img;
+  }
+  return null;
+}

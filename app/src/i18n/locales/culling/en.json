@@ -1322,6 +1322,21 @@
       "empty": "There are no photos of your own yet. Add a few and you can export a video.",
       "noEncoder": "This computer's system cannot create H.264 video, so the export is not available."
     },
+    "reel": {
+      "title": "Photo reel",
+      "desc": "About 3 seconds a photo, no sound. Click a thumbnail to preview it, drag to reorder.",
+      "chosen": "{{count}} selected ({{min}}–{{max}})",
+      "pickHint": "Click photos to add or remove them. Your selection stays when you change filters.",
+      "next": "Next",
+      "clear": "Clear",
+      "order": "Order",
+      "earlier": "Move earlier",
+      "later": "Move later",
+      "remove": "Remove from the reel",
+      "comma": ", ",
+      "tooFew": "You need at least {{min}} artworks.",
+      "unreadable": "These photos cannot be read; the drive they are on may be disconnected: {{names}}. Remove them to export the rest."
+    },
     "share": {
       "suggested": "Suggested",
       "myFonts": "My fonts",

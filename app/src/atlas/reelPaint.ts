@@ -151,16 +151,16 @@ export class ReelPainter implements VideoFrames {
     p.fill(ACCENT, { x: x - 30, y: y - p.scaled(size) * 0.8, w: 5, h: bottom - y + p.scaled(size) * 0.84 });
   }
 
-  /** 压暗整张，标题居中 / Darkens the whole frame under a centred title. */
+  /** 鸟多半在中间，标题竖屏放上面、横屏放下面 / Birds are mostly in the middle: the title goes above in portrait, below in landscape. */
   private title() {
     const { p, look, tall } = this;
     if (!look.title) return;
-    p.fill("rgba(8,8,8,.40)");
+    p.fill("rgba(8,8,8,.28)");
     const size = tall ? 104 : 112;
     const style: TextStyle = { size, color: PAPER, room: this.w * 0.84, serif: true, weight: 600, align: "center" };
     const lines = this.lines(look.title, style);
     const lead = p.scaled(size * 1.16);
-    const y = this.h * (tall ? 0.46 : 0.53) + (lead * (lines.length - 1)) / 2;
+    const y = this.h * (tall ? 0.22 : 0.84) + (tall ? (lead * (lines.length - 1)) / 2 : 0);
     this.shadow(30);
     lines.forEach((s, i) => p.text(s, this.w / 2, y - lead * (lines.length - 1 - i), style));
     p.fill(ACCENT, { x: this.w / 2 - 44, y: y + p.scaled(56), w: 88, h: 5 });

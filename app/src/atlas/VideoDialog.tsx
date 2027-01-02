@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { save } from "@tauri-apps/plugin-dialog";
+import clsx from "clsx";
 import { CheckCircle2, Film, FolderOpen, X } from "lucide-react";
 import { reveal } from "../api";
 import { IS_MAC } from "../platform";
@@ -22,6 +23,10 @@ interface Props {
   onLeave?: () => void;
   /** 预览下方的选项，导出时应停用 / The options below the preview, to be disabled while exporting. */
   children: (busy: boolean) => ReactNode;
+  /** 有它就把选项放在右边 / When given, these options go on the right. */
+  side?: (busy: boolean) => ReactNode;
+  /** 换一个新值，预览就跳到那一刻 / A new value takes the preview to that moment. */
+  seek?: { t: number };
   onClose: () => void;
 }
 
@@ -32,7 +37,7 @@ const PREVIEW_PAUSE = 0.6;
 
 /** 导出视频的窗口：预览、选项、另存为、进度和取消。画什么由 `make` 决定。
  *  The export window: preview, options, save as, progress and cancel. `make` decides what is drawn. */
-export function VideoDialog({ title, desc, shape, make, stuck, fileName, onLeave, children, onClose }: Props) {
+export function VideoDialog({ title, desc, shape, make, stuck, fileName, onLeave, children, side, seek, onClose }: Props) {
   const { t } = useTranslation();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [progress, setProgress] = useState<number | null>(null);
@@ -45,6 +50,9 @@ export function VideoDialog({ title, desc, shape, make, stuck, fileName, onLeave
 
   // 所见即所得：预览和导出用同一套画法 / The preview is painted by the very code that paints the video.
   const at = useRef(0);
+  useEffect(() => {
+    if (seek) at.current = seek.t;
+  }, [seek]);
   useEffect(() => {
     const el = canvas.current;
     if (!el || !make || busy) return;
@@ -112,7 +120,10 @@ export function VideoDialog({ title, desc, shape, make, stuck, fileName, onLeave
       <div
         role="dialog"
         aria-label={title}
-        className="flex max-h-full w-[46rem] max-w-full flex-col gap-3 overflow-y-auto rounded-xl border border-border-color bg-bg-secondary p-4 shadow-2xl"
+        className={clsx(
+          "flex max-h-full max-w-full flex-col gap-3 rounded-xl border border-border-color bg-bg-secondary p-4 shadow-2xl",
+          side ? "h-[46rem] w-[66rem]" : "w-[46rem] overflow-y-auto",
+        )}
       >
         <div className="flex items-start justify-between gap-2">
           <div>
@@ -127,19 +138,24 @@ export function VideoDialog({ title, desc, shape, make, stuck, fileName, onLeave
 
         {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
 
-        <div className="flex h-[22rem] max-h-[50vh] min-h-40 items-center justify-center rounded-lg bg-black p-2">
-          {make ? (
-            <canvas
-              ref={canvas}
-              className="max-h-full max-w-full rounded"
-              style={{ aspectRatio: `${width} / ${height}` }}
-            />
-          ) : (
-            <span className="text-center text-sm text-text-tertiary">{stuck ?? t("atlas.video.loading")}</span>
-          )}
-        </div>
+        <div className={clsx("flex gap-4", side && "min-h-0 flex-1")}>
+          <div className="flex min-w-0 flex-1 flex-col gap-3">
+            <div className={clsx(side ? "min-h-0 flex-1" : "h-[22rem] max-h-[50vh] min-h-40", "flex items-center justify-center rounded-lg bg-black p-2")}>
+              {make ? (
+                <canvas
+                  ref={canvas}
+                  className="max-h-full max-w-full rounded"
+                  style={{ aspectRatio: `${width} / ${height}` }}
+                />
+              ) : (
+                <span className="text-center text-sm text-text-tertiary">{stuck ?? t("atlas.video.loading")}</span>
+              )}
+            </div>
 
-        {children(busy)}
+            {children(busy)}
+          </div>
+          {side && <div className="flex w-72 shrink-0 flex-col gap-4 overflow-y-auto pr-1">{side(busy)}</div>}
+        </div>
 
         <div className="flex min-h-8 items-center gap-3">
           {busy ? (
