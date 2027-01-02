@@ -13,7 +13,7 @@ import {
   type RecapBar,
   type RegionInfo,
 } from "./atlasApi";
-import { barHeights, splitPlaces } from "./recap";
+import { barHeights, placeKind, splitPlaces, type MapTarget } from "./recap";
 
 interface Props {
   dataVersion: number;
@@ -22,8 +22,8 @@ interface Props {
   year: string | null;
   onYear: (year: string) => void;
   onSpecies: (classId: number) => void;
-  /** 到地图上看；地区为 null 时只带年份 / Shows it on the map; a null region carries the year only. */
-  onMap: (year: string | null, region: string | null) => void;
+  /** 到地图上看那一年 / Shows that year on the map. */
+  onMap: (year: string | null, target: MapTarget) => void;
   onImport: () => void;
   onRecordFromCull: () => void;
 }
@@ -172,7 +172,7 @@ export function RecapView({
         <section className="rounded-lg bg-bg-secondary px-5 py-4">
           <div className="mb-3 flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-text-primary">{t("atlas.recap.footprint")}</h2>
-            <Button size="sm" variant="ghost" icon={Compass} onClick={() => onMap(recap.year, null)}>
+            <Button size="sm" variant="ghost" icon={Compass} onClick={() => onMap(recap.year, { region: recap.places[0].code, world: true })}>
               {t("atlas.recap.onMap")}
             </Button>
           </div>
@@ -181,10 +181,12 @@ export function RecapView({
               <button
                 key={p.code}
                 type="button"
-                onClick={() => onMap(recap.year, p.code)}
+                onClick={() => onMap(recap.year, { region: p.code, world: false })}
                 className="flex items-baseline gap-2 rounded-md border border-border-color bg-bg-primary px-3 py-1.5 text-sm text-text-primary transition-colors hover:border-accent"
               >
-                {regionDisplayName(p.code, regions, lang)}
+                {placeKind(p.code, regions) === "countryOnly"
+                  ? t("atlas.recap.countryOnly", { place: regionDisplayName(p.code, regions, lang) })
+                  : regionDisplayName(p.code, regions, lang)}
                 <span className="font-semibold tabular text-pick">{p.species}</span>
               </button>
             ))}

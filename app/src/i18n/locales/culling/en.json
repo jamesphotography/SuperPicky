@@ -1326,6 +1326,7 @@
       "byMonth": "Species by month",
       "byYear": "Species by year",
       "bar": "{{label}}: species {{species}}, photos {{photos}}",
+      "countryOnly": "{{place}} (region unknown)",
       "footprint": "Places",
       "more": "{{count}} more",
       "onMap": "Show on map",

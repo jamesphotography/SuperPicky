@@ -1303,6 +1303,7 @@
       "byMonth": "逐月鸟种数",
       "byYear": "逐年鸟种数",
       "bar": "{{label}}：{{species}} 种，{{photos}} 张",
+      "countryOnly": "{{place}}（未知省州）",
       "footprint": "足迹",
       "more": "还有 {{count}} 个",
       "onMap": "在地图上看",

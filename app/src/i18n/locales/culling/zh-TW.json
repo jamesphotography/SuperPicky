@@ -1303,6 +1303,7 @@
       "byMonth": "逐月鳥種數",
       "byYear": "逐年鳥種數",
       "bar": "{{label}}：{{species}} 種，{{photos}} 張",
+      "countryOnly": "{{place}}（未知省州）",
       "footprint": "足跡",
       "more": "還有 {{count}} 個",
       "onMap": "在地圖上看",

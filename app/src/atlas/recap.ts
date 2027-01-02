@@ -1,5 +1,5 @@
 /** 「回顾」分页里不依赖界面的计算 / The Recap page's arithmetic, without any interface. */
-import type { RecapBar, RecapPlace, RegionNeedsSnapshot } from "./atlasApi";
+import type { RecapBar, RecapPlace, RegionInfo, RegionNeedsSnapshot } from "./atlasApi";
 
 /** 足迹先列这么多，其余点开再看 / So many places are listed; the rest open on request. */
 const PLACES_SHOWN = 8;
@@ -22,9 +22,34 @@ export function barHeights(bars: readonly RecapBar[]): number[] {
  * The map's panel for one year: what was photographed is that year's, while what is missing still
  * covers every year, so a bird from an earlier year is never listed as missing.
  */
-export const mapPanel = (all: RegionNeedsSnapshot, ofYear: RegionNeedsSnapshot | null) => ({
-  lit: ofYear ?? all,
-  missing: all.missingByRarity,
-  upgrade: all.upgradeList,
-  unexplored: all.families.filter((f) => f.masteredCount + f.recordOnlyCount === 0),
-});
+export function mapPanel(all: RegionNeedsSnapshot, ofYear: RegionNeedsSnapshot | null) {
+  const lit = ofYear ?? all;
+  return {
+    lit,
+    /** 拍到了但不在当地常规名录里 / Photographed, but not on the regional checklist. */
+    offList: lit.vagrants,
+    /** 拍到的全部鸟种，和地图上的数字一致 / Every species photographed, the number the map shows. */
+    litCount: lit.masteredCount + lit.recordOnlyCount + lit.vagrants.length,
+    missing: all.missingByRarity,
+    upgrade: all.upgradeList,
+    unexplored: all.families.filter((f) => f.masteredCount + f.recordOnlyCount === 0),
+  };
+}
+
+/** 有省州数据的国家直接出现，说明那些照片只知道国家。
+ *  A country that has provinces shows up by itself only for photos whose province is unknown. */
+export const placeKind = (code: string, regions: readonly RegionInfo[]): "place" | "countryOnly" =>
+  regions.some((r) => r.parent === code) ? "countryOnly" : "place";
+
+/** 从回顾跳到地图要看的地方；world 为真时镜头停在全球 / Where the recap sends the map; `world` keeps the whole world in view. */
+export interface MapTarget {
+  region: string;
+  world: boolean;
+}
+
+/** 地图打开时的样子：从回顾来的先看拍到的，自己打开的先看容易拍到的。
+ *  How the map opens: on what was photographed when sent by the recap, else on what is easiest to find. */
+export const mapStart = (target: MapTarget | null, lastRegion: string | null) =>
+  target
+    ? { region: target.region, world: target.world, tab: "lit" as const }
+    : { region: lastRegion, world: !lastRegion, tab: "easy" as const };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { RecapBar, RecapPlace, RegionNeedsSnapshot, RegionSpeciesEntry, RegionTaxonGroup } from "./atlasApi";
-import { barHeights, mapPanel, splitPlaces } from "./recap";
+import type { RecapBar, RecapPlace, RegionInfo, RegionNeedsSnapshot, RegionSpeciesEntry, RegionTaxonGroup } from "./atlasApi";
+import { barHeights, mapPanel, mapStart, placeKind, splitPlaces } from "./recap";
 
 const places = (n: number): RecapPlace[] => Array.from({ length: n }, (_, i) => ({ code: `P${i}`, species: n - i }));
 const bars = (species: number[]): RecapBar[] => species.map((s, i) => ({ key: String(i), species: s, photos: s }));
@@ -33,12 +33,16 @@ describe("mapPanel", () => {
     families: [family("A", 2), family("B", 0), family("C", 0, 1)],
     missingByRarity: [entry(103, "missing")],
     upgradeList: [entry(104, "record_only")],
-  } as RegionNeedsSnapshot;
+    vagrants: [],
+  } as unknown as RegionNeedsSnapshot;
   // 那一年只拍了 102 / Only 102 was photographed that year.
   const ofYear = {
     families: [family("A", 1), family("B", 0), family("C", 0)],
     missingByRarity: [entry(101, "missing"), entry(103, "missing"), entry(104, "missing")],
     upgradeList: [],
+    masteredCount: 1,
+    recordOnlyCount: 0,
+    vagrants: [entry(200, "vagrant")],
   } as unknown as RegionNeedsSnapshot;
 
   it("never lists a bird from an earlier year as missing", () => {
@@ -48,7 +52,34 @@ describe("mapPanel", () => {
     expect(ids(p.upgrade)).toEqual([104]);
     expect(p.unexplored.map((f) => f.id)).toEqual(["B"]);
   });
+  it("counts birds outside the regional checklist, as the map does", () => {
+    const p = mapPanel(all, ofYear);
+    expect(ids(p.offList)).toEqual([200]);
+    expect(p.litCount).toBe(2);
+  });
   it("is the plain snapshot for all years", () => {
     expect(mapPanel(all, null).lit).toBe(all);
+  });
+});
+
+describe("placeKind", () => {
+  const regions = [{ code: "AU" }, { code: "AU-NT", parent: "AU" }, { code: "JP" }] as RegionInfo[];
+  it("marks a country whose photos lack the province", () => {
+    expect(placeKind("AU", regions)).toBe("countryOnly");
+    expect(placeKind("AU-NT", regions)).toBe("place");
+    expect(placeKind("JP", regions)).toBe("place");
+  });
+});
+
+describe("mapStart", () => {
+  it("opens on the place that was clicked, showing what was photographed", () => {
+    expect(mapStart({ region: "AU-NT", world: false }, "CN")).toEqual({ region: "AU-NT", world: false, tab: "lit" });
+  });
+  it("needs no remembered region", () => {
+    expect(mapStart({ region: "JP", world: true }, null)).toEqual({ region: "JP", world: true, tab: "lit" });
+  });
+  it("is unchanged when opened from its own tab", () => {
+    expect(mapStart(null, "CN")).toEqual({ region: "CN", world: false, tab: "easy" });
+    expect(mapStart(null, null)).toEqual({ region: null, world: true, tab: "easy" });
   });
 });

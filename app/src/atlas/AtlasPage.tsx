@@ -52,6 +52,7 @@ import { RecordHistoryDialog } from "./RecordHistoryDialog";
 import { buildDemo, demoFiles } from "./openingDemo";
 import { autoPlays } from "./openingPlan";
 import { demoSeen, markDemoSeen, markSeen, readSeen, reducedMotion, sinceFor } from "./openingSeen";
+import type { MapTarget } from "./recap";
 import { PortfolioView } from "./PortfolioView";
 import { RecapView } from "./RecapView";
 import { RegionNeedsView } from "./RegionNeedsView";
@@ -90,6 +91,8 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   // 看完鸟种返回时还停在那一年 / Coming back from a species page stays on the same year.
   const [recapYear, setRecapYear] = useState<string | null>(null);
   const [mapYear, setMapYear] = useState<string | null>(null);
+  // 配置可能还没读完，不能只靠上次的地区 / The config may still be loading, so the last region is not enough.
+  const [mapTarget, setMapTarget] = useState<MapTarget | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const prepareRun = useRef(0);
@@ -157,9 +160,14 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
 
   const refresh = useCallback(async () => {
     try {
-      const [cfg, reg, sum] = await Promise.all([atlasGetConfig(), atlasRegionList(), atlasScanInbox()]);
-      setConfig(cfg);
-      setRegions(reg);
+      // 收件箱可能很大，别让地名和设置等它 / The inbox may be large; names and settings do not wait for it.
+      const [, sum] = await Promise.all([
+        Promise.all([atlasGetConfig(), atlasRegionList()]).then(([cfg, reg]) => {
+          setConfig(cfg);
+          setRegions(reg);
+        }),
+        atlasScanInbox(),
+      ]);
       setInbox(sum);
     } catch (e) {
       setError(atlasErrorText(e, t));
@@ -187,10 +195,11 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   }, [dataVersion, t]);
 
   // 看完鸟种返回时，地区页会重新打开：记住刚才的地区 / The region page reopens after a species page.
-  const rememberRegion = useCallback(
-    (lastRegion: string) => setConfig((c) => c && { ...c, lastRegion }),
-    [],
-  );
+  const rememberRegion = useCallback((lastRegion: string) => {
+    setConfig((c) => c && { ...c, lastRegion });
+    // 在地图上换了地方，看完鸟种回来就不再回到跳转时的地区 / Moving on the map ends the jump, so a species page returns to the new place.
+    setMapTarget((target) => (target?.region === lastRegion ? target : null));
+  }, []);
 
   const startIngest = async (paths: string[]) => {
     if (paths.length === 0) return;
@@ -306,6 +315,7 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
           value={tab}
           onChange={(v) => {
             setDetailClassId(null);
+            setMapTarget(null);
             setTab(v);
           }}
           options={[
@@ -456,9 +466,9 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
             year={recapYear}
             onYear={setRecapYear}
             onSpecies={setDetailClassId}
-            onMap={(year, region) => {
+            onMap={(year, target) => {
               setMapYear(year);
-              if (region) rememberRegion(region);
+              setMapTarget(target);
               setTab("needs");
             }}
             onImport={() => void importFiles()}
@@ -469,6 +479,7 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
             dataVersion={dataVersion}
             regions={regions}
             initialRegion={config?.lastRegion ?? null}
+            target={mapTarget}
             onRegion={rememberRegion}
             year={mapYear}
             onYear={setMapYear}

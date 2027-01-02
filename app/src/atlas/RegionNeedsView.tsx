@@ -29,7 +29,7 @@ import {
   type RegionMapStats,
   type RegionSpeciesEntry,
 } from "./atlasApi";
-import { mapPanel } from "./recap";
+import { mapPanel, mapStart, type MapTarget } from "./recap";
 
 type DrawerTab = "easy" | "upgrade" | "lit";
 
@@ -44,6 +44,8 @@ interface Props {
   dataVersion: number;
   regions: readonly RegionInfo[];
   initialRegion: string | null;
+  /** 从回顾点过来时要看的地方 / Where the recap sent us, if it did. */
+  target: MapTarget | null;
   onRegion: (code: string) => void;
   /** 只看这一年拍的；null 是全部 / Show only this year's photos; null is every year. */
   year: string | null;
@@ -111,7 +113,7 @@ function unionBbox(polys: readonly MapRegionPolygon[]): [number, number, number,
   return [minX, minY, maxX - minX, maxY - minY];
 }
 
-export function RegionNeedsView({ dataVersion, regions, initialRegion, onRegion, year, onYear, onSpecies }: Props) {
+export function RegionNeedsView({ dataVersion, regions, initialRegion, target, onRegion, year, onYear, onSpecies }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
 
@@ -120,15 +122,16 @@ export function RegionNeedsView({ dataVersion, regions, initialRegion, onRegion,
   const [mapStats, setMapStats] = useState<RegionMapStats | null>(null);
 
   // Drill-down state: activeCountry ("WORLD" or "AU"|"CN"|"US"|country code) + activeRegion (province or country)
+  const [start] = useState(() => mapStart(target, initialRegion));
   const [activeCountry, setActiveCountry] = useState<string>(() => {
-    if (!initialRegion) return "WORLD";
-    const cc = initialRegion.includes("-") ? initialRegion.split("-")[0] : initialRegion;
+    if (start.world || !start.region) return "WORLD";
+    const cc = start.region.split("-")[0];
     return SUBNATIONAL_COUNTRIES.has(cc) ? cc : "WORLD";
   });
-  const [activeRegion, setActiveRegion] = useState<string>(() => initialRegion || "AU");
+  const [activeRegion, setActiveRegion] = useState<string>(() => start.region || "AU");
   const [activeGps, setActiveGps] = useState<GpsSpot | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(true);
-  const [drawerTab, setDrawerTab] = useState<DrawerTab>("easy");
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>(start.tab);
   const [showUnexploredFamilies, setShowUnexploredFamilies] = useState(false);
 
   const [panel, setPanel] = useState<ReturnType<typeof mapPanel> | null>(null);
@@ -331,12 +334,18 @@ export function RegionNeedsView({ dataVersion, regions, initialRegion, onRegion,
       }
     } else {
       didInitialFly.current = true;
+      // 点了没有省州数据的国家：放大到那里 / Sent to a country without provinces: zoom in on it.
+      const country = target && !start.world ? worldPolys.find((p) => p.code === activeRegion) : undefined;
+      if (country) {
+        focusPolygon(country.bbox, 1.35);
+        return;
+      }
       animateToBox(
         fitBboxToViewport([WORLD_BOX.x, WORLD_BOX.y, WORLD_BOX.w, WORLD_BOX.h], viewport.width, viewport.height, drawerOpen, 1.04),
         360,
       );
     }
-  }, [worldPolys, subPolysByCountry, activeCountry, activeRegion, focusPolygon, animateToBox, viewport.width, viewport.height, drawerOpen]);
+  }, [worldPolys, subPolysByCountry, activeCountry, activeRegion, target, start, focusPolygon, animateToBox, viewport.width, viewport.height, drawerOpen]);
 
   // Mouse wheel zoom anchored at cursor
   const onWheel = (e: React.WheelEvent<SVGSVGElement>) => {
@@ -469,6 +478,26 @@ export function RegionNeedsView({ dataVersion, regions, initialRegion, onRegion,
       ? Math.min(100, Math.round((snapshot.masteredCount / snapshot.totalCount) * 100))
       : 0;
   const ringDash = ringCirc * (1 - ringPct / 100);
+
+  const renderLit = (s: RegionSpeciesEntry) => (
+    <button
+      key={s.species.classId}
+      type="button"
+      onClick={() => onSpecies(s.species.classId)}
+      className="flex items-center gap-1.5 rounded-md border border-border-color bg-bg-secondary px-1.5 py-1 text-xs hover:border-accent"
+    >
+      {s.cover && (
+        <img
+          src={atlasThumbUrl(s.cover.kind, s.cover.id, "s")}
+          alt=""
+          className="h-5 w-5 rounded-full object-cover"
+        />
+      )}
+      <span className="max-w-[8rem] truncate text-text-primary">
+        {speciesName(s.species, lang)}
+      </span>
+    </button>
+  );
 
   const renderMissingRow = (entry: RegionSpeciesEntry) => {
     // 按本地常见度；没有本地频次的地区退回全球稀有度。
@@ -980,7 +1009,7 @@ export function RegionNeedsView({ dataVersion, regions, initialRegion, onRegion,
               [
                 { id: "easy", label: t("atlas.map.tabEasy") },
                 { id: "upgrade", label: `${t("atlas.map.tabUpgrade")} (${panel?.upgrade.length ?? 0})` },
-                { id: "lit", label: `${t("atlas.map.tabLit")} (${snapshot?.masteredCount ?? 0})` },
+                { id: "lit", label: `${t("atlas.map.tabLit")} (${panel?.litCount ?? 0})` },
               ] as const
             ).map((tab) => (
               <button
@@ -1050,7 +1079,7 @@ export function RegionNeedsView({ dataVersion, regions, initialRegion, onRegion,
               )
             ) : (
               <div className="flex flex-col gap-2">
-                {litFamilies.length === 0 ? (
+                {panel.litCount === 0 ? (
                   <p className="py-4 text-center text-xs text-text-secondary">{t(year ? "atlas.map.noLitYear" : "atlas.map.noLitYet")}</p>
                 ) : (
                   litFamilies.map((fam) => {
@@ -1070,29 +1099,22 @@ export function RegionNeedsView({ dataVersion, regions, initialRegion, onRegion,
                           </span>
                         </div>
                         <div className="flex flex-wrap gap-1.5">
-                          {litSpecies.map((s) => (
-                            <button
-                              key={s.species.classId}
-                              type="button"
-                              onClick={() => onSpecies(s.species.classId)}
-                              className="flex items-center gap-1.5 rounded-md border border-border-color bg-bg-secondary px-1.5 py-1 text-xs hover:border-accent"
-                            >
-                              {s.cover && (
-                                <img
-                                  src={atlasThumbUrl(s.cover.kind, s.cover.id, "s")}
-                                  alt=""
-                                  className="h-5 w-5 rounded-full object-cover"
-                                />
-                              )}
-                              <span className="max-w-[8rem] truncate text-text-primary">
-                                {speciesName(s.species, lang)}
-                              </span>
-                            </button>
-                          ))}
+                          {litSpecies.map(renderLit)}
                         </div>
                       </div>
                     );
                   })
+                )}
+
+                {/* 不在常规名录里的也是拍到的，少了它们数字就对不上地图
+                    Birds off the checklist were photographed too; without them the count would not match the map. */}
+                {panel.offList.length > 0 && (
+                  <div className="flex flex-col gap-1.5 rounded-lg border border-warning/40 bg-bg-primary/70 p-2.5">
+                    <span className="text-xs font-semibold text-text-primary">
+                      {t("atlas.needs.vagrantHeading", { count: panel.offList.length })}
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">{panel.offList.map(renderLit)}</div>
+                  </div>
                 )}
 
                 {unexploredFamilies.length > 0 && (
