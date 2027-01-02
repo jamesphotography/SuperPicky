@@ -34,17 +34,21 @@ export type Card =
   | { kind: "single"; style: SingleStyle; photo: Picture; focus: Focus; swatches: string[]; /** 羽色款的底色是第几个 / Which swatch is the ground. */ ground: number; words: SingleWords }
   | { kind: "year"; style: YearStyle; photos: Picture[]; words: YearWords };
 
-export interface CardLook {
-  shape: CardShape;
-  tone: CardTone;
-  author: string;
-  /** 空就不画 / Blank to omit. */
-  appName: string;
+/** 字用什么字体、多大 / The faces and size of the words. */
+export interface TextLook {
   /** 界面字体 / The interface font. */
   font: string;
   han: HanFace;
   latin: LatinFace;
   size: CardSize;
+}
+
+export interface CardLook extends TextLook {
+  shape: CardShape;
+  tone: CardTone;
+  author: string;
+  /** 空就不画 / Blank to omit. */
+  appName: string;
 }
 
 /** 两个系统各有的字体，前面没有的自动用后面的 / Faces found on either system; a missing one gives way to the next. */
@@ -63,7 +67,7 @@ const pickFace = (face: string, known: Record<string, string>): string | undefin
 
 /** 自己的字体缺字时，由款式的字体补上。英文字体排在前面，它没有汉字，汉字就落到后面的中文字体。
  *  The style's own faces fill in what the user's font lacks. The Latin face comes first; it has no Chinese, so Chinese falls through to the face after it. */
-function family(look: CardLook, serif: boolean): string {
+function family(look: TextLook, serif: boolean): string {
   const mine = [look.latin, look.han].map((f) => ownName(f)).map((n) => n && `"${faceAlias(n)}"`);
   const latin = pickFace(look.latin, LATIN) ?? (serif ? LATIN.palatino : mine[1] || look.han !== "auto" ? LATIN.poppins : null);
   const han = pickFace(look.han, HAN) ?? (serif ? HAN.song : null);
@@ -95,7 +99,7 @@ const PALETTE: Record<"plain" | "book" | "tree", Record<CardTone, Palette>> = {
 };
 
 type Align = "left" | "center" | "right";
-interface TextStyle {
+export interface TextStyle {
   size: number;
   color: string;
   room: number;
@@ -111,12 +115,12 @@ interface TextStyle {
 }
 
 /** 画布加上几件反复要做的事 / The canvas with the few things every card needs. */
-class Pen {
+export class Pen {
   constructor(
     readonly g: CanvasRenderingContext2D,
     readonly w: number,
     readonly h: number,
-    private readonly look: CardLook,
+    private readonly look: TextLook,
   ) {}
 
   /** 按选的文字大小折算，行距也要用它 / Scaled to the chosen text size; line spacing needs it too. */

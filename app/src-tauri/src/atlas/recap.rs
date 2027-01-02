@@ -13,7 +13,7 @@ use super::db::AtlasDb;
 use super::tree::ThumbRef;
 
 /// 请求「全部年份」时传的值 / What callers pass to ask for every year.
-const ALL: &str = "all";
+pub(super) const ALL: &str = "all";
 
 #[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
@@ -73,9 +73,14 @@ struct Row {
     place: Option<String>,
 }
 
+/// 拍摄时间里的年份 / The year of a capture time.
+pub(super) fn year_of(shot_at: &str) -> Option<&str> {
+    shot_at.get(..4).filter(|y| y.bytes().all(|b| b.is_ascii_digit()))
+}
+
 impl Row {
     fn year(&self) -> Option<&str> {
-        self.shot_at.as_deref().and_then(|s| s.get(..4)).filter(|y| y.bytes().all(|b| b.is_ascii_digit()))
+        self.shot_at.as_deref().and_then(year_of)
     }
 
     fn month(&self) -> Option<&str> {

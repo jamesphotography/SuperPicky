@@ -767,7 +767,9 @@ export const atlasPlanRecords = (folder: string | null, paths: string[]) =>
 export const atlasCommitRecords = (items: BatchRecordItem[]) =>
   changingThumbs<BatchRecordResult>("atlas_commit_records", { items });
 export const atlasCancelRecords = () => invoke<void>("atlas_cancel_records");
-export const atlasOpening = (since: string | null) => invoke<Opening>("atlas_opening", { since });
+/** 给了年份就只取那一年，"all" 是全部；数字都同回顾页 / With a year only that year, or "all"; numbers then match the recap. */
+export const atlasOpening = (since: string | null, year: string | null = null) =>
+  invoke<Opening>("atlas_opening", { since, year });
 export const atlasDemoSpecies = (classIds: number[]) => invoke<SpeciesInfo[]>("atlas_demo_species", { classIds });
 /** 视频按原始字节送过去，不转 base64；路径放在请求头里 / The bytes go as they are; the path travels in a header. */
 export const atlasSaveVideo = (path: string, video: ArrayBuffer) =>

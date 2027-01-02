@@ -45,7 +45,16 @@ export interface CardShow {
   gear: boolean;
 }
 
-export interface CardOptions {
+/** 文字用哪种语言、字体和大小；分享卡和影集共用 / Language, faces and size of the words, for cards and reels alike. */
+export interface TextOptions {
+  /** 没选过就跟着界面 / Follows the interface until chosen. */
+  lang: "zh" | "en" | null;
+  size: CardSize;
+  han: HanFace;
+  latin: LatinFace;
+}
+
+export interface CardOptions extends TextOptions {
   shape: CardShape;
   tone: CardTone;
   single: SingleStyle;
@@ -53,12 +62,9 @@ export interface CardOptions {
   show: CardShow;
   /** 软件名 / The app's name. */
   credit: boolean;
-  /** 没选过就跟着界面 / Follows the interface until chosen. */
-  lang: "zh" | "en" | null;
-  size: CardSize;
-  han: HanFace;
-  latin: LatinFace;
 }
+
+export const DEFAULT_TEXT: TextOptions = { lang: null, size: "standard", han: "auto", latin: "auto" };
 
 export const DEFAULT_OPTIONS: CardOptions = {
   shape: "portrait",
@@ -67,10 +73,7 @@ export const DEFAULT_OPTIONS: CardOptions = {
   year: "mosaic",
   show: { otherName: true, sci: true, date: true, place: true, gear: true },
   credit: true,
-  lang: null,
-  size: "standard",
-  han: "auto",
-  latin: "auto",
+  ...DEFAULT_TEXT,
 };
 
 /** 卡上用哪种语言；选中文时，繁体界面仍用繁体 / The card's language; Chinese stays Traditional for a Traditional interface. */
@@ -99,38 +102,48 @@ export function fontsFor(
     .sort((a, b) => a.label.localeCompare(b.label, ui));
 }
 
-/** 上次的选择；读不懂的逐项退回默认 / The last choices; whatever makes no sense falls back one by one. */
-export function parseOptions(saved: string | null): CardOptions {
-  let raw: unknown = null;
+/** 存下来的选择可能是任何东西，逐项确认 / Saved choices may hold anything, so each is checked. */
+export const savedChoice = <T extends string>(v: unknown, known: readonly T[], other: T): T => known.find((k) => k === v) ?? other;
+export const savedFlag = (v: unknown, other: boolean) => (typeof v === "boolean" ? v : other);
+export const savedGroup = (v: unknown) => (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+export function savedObject(saved: string | null): Record<string, unknown> {
   try {
-    raw = JSON.parse(saved ?? "null");
+    return savedGroup(JSON.parse(saved ?? "null"));
   } catch {
     // 当作没存过 / As if nothing had been saved.
+    return {};
   }
-  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const show = (o.show && typeof o.show === "object" ? o.show : {}) as Record<string, unknown>;
-  const pick = <T extends string>(v: unknown, known: readonly T[], other: T) => known.find((k) => k === v) ?? other;
+}
+export function savedText(o: Record<string, unknown>): TextOptions {
   const face = <T extends string>(v: unknown, known: readonly T[]) =>
-    typeof v === "string" && ownName(v) ? (v as OwnFace) : pick(v, known, known[0]);
-  const flag = (v: unknown, other: boolean) => (typeof v === "boolean" ? v : other);
-  const d = DEFAULT_OPTIONS;
+    typeof v === "string" && ownName(v) ? (v as OwnFace) : savedChoice(v, known, known[0]);
   return {
-    shape: pick(o.shape, CARD_SHAPES, d.shape),
-    tone: pick(o.tone, CARD_TONES, d.tone),
-    single: pick(o.single, SINGLE_STYLES, d.single),
-    year: pick(o.year, YEAR_STYLES, d.year),
-    show: {
-      otherName: flag(show.otherName, d.show.otherName),
-      sci: flag(show.sci, d.show.sci),
-      date: flag(show.date, d.show.date),
-      place: flag(show.place, d.show.place),
-      gear: flag(show.gear, d.show.gear),
-    },
-    credit: flag(o.credit, d.credit),
-    lang: o.lang === "zh" || o.lang === "en" ? o.lang : d.lang,
-    size: pick(o.size, CARD_SIZES, d.size),
+    lang: o.lang === "zh" || o.lang === "en" ? o.lang : DEFAULT_TEXT.lang,
+    size: savedChoice(o.size, CARD_SIZES, DEFAULT_TEXT.size),
     han: face(o.han, HAN_FACES),
     latin: face(o.latin, LATIN_FACES),
+  };
+}
+
+/** 上次的选择；读不懂的逐项退回默认 / The last choices; whatever makes no sense falls back one by one. */
+export function parseOptions(saved: string | null): CardOptions {
+  const o = savedObject(saved);
+  const show = savedGroup(o.show);
+  const d = DEFAULT_OPTIONS;
+  return {
+    shape: savedChoice(o.shape, CARD_SHAPES, d.shape),
+    tone: savedChoice(o.tone, CARD_TONES, d.tone),
+    single: savedChoice(o.single, SINGLE_STYLES, d.single),
+    year: savedChoice(o.year, YEAR_STYLES, d.year),
+    show: {
+      otherName: savedFlag(show.otherName, d.show.otherName),
+      sci: savedFlag(show.sci, d.show.sci),
+      date: savedFlag(show.date, d.show.date),
+      place: savedFlag(show.place, d.show.place),
+      gear: savedFlag(show.gear, d.show.gear),
+    },
+    credit: savedFlag(o.credit, d.credit),
+    ...savedText(o),
   };
 }
 
@@ -312,11 +325,11 @@ export function fitText(
   return { text: cut(), size: minSize };
 }
 
-/** 鸟名分行：行数尽量少，各行尽量一样长；中文按字断，英文按词和连字符断。
- *  Breaks a name into as few lines as fit, as even as possible: between characters in Chinese, and at
+/** 鸟名分行：行数尽量少，各行尽量一样长；中文按字断，夹在里面的英文词不拆，英文按词和连字符断。
+ *  Breaks a name into as few lines as fit, as even as possible: between characters in Chinese (never inside a Latin word), and at
  *  spaces and hyphens otherwise. */
 export function wrapName(name: string, most: number, fits: (line: string) => boolean): string[] {
-  const parts = /\p{Script=Han}/u.test(name) ? [...name] : name.split(/(?<=[\s-])/);
+  const parts = /\p{Script=Han}/u.test(name) ? (name.match(/[\p{Script=Latin}\p{N}'’.-]+|[^]/gu) ?? []) : name.split(/(?<=[\s-])/);
   const split = (from: number, lines: number): string[] => {
     if (lines === 1) return [parts.slice(from).join("").trim()];
     let best: string[] = [];
@@ -386,11 +399,11 @@ export function plumageOf(px: Uint8ClampedArray, w: number, h: number, most = 5)
 }
 
 /** 两个系统都能用的文件名 / A file name both systems accept. */
-export function cardFileName(parts: readonly string[]): string {
+export function cardFileName(parts: readonly string[], ext = "jpg"): string {
   const name = parts
     .filter(Boolean)
     // eslint-disable-next-line no-control-regex
     .map((s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_"))
     .join("-");
-  return `${name || "SuperPicky"}.jpg`;
+  return `${name || "SuperPicky"}.${ext}`;
 }

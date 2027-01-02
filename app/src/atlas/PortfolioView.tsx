@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FolderOpen, RefreshCw, Search, Star } from "lucide-react";
+import { Check, Film, FolderOpen, RefreshCw, Search, Star } from "lucide-react";
 import clsx from "clsx";
 import { reveal } from "../api";
 import type { Language } from "../i18n";
 import { latestGate } from "../latest";
-import { ErrorBanner, IconButton, SegmentedControl, ICON } from "../ui";
+import { Button, ErrorBanner, IconButton, SegmentedControl, ICON } from "../ui";
 import {
   atlasErrorText,
   atlasListArtworks,
@@ -23,6 +23,8 @@ import {
 } from "./atlasApi";
 import { classifyQuality } from "./quality";
 import { useArtworkMenu } from "./ArtworkMenu";
+import { byTime, NEW_REEL, REEL_MAX, REEL_MIN, toggleWork, type ReelDraft } from "./reel";
+import { ReelDialog } from "./ReelDialog";
 import { SpeciesPicker } from "./SpeciesPicker";
 import { useEscape } from "./escLayers";
 
@@ -35,12 +37,15 @@ interface Props {
   regions: readonly RegionInfo[];
   onSpecies: (classId: number) => void;
   onChanged: () => void;
+  /** 正在选的影集，没在选就是 null / The reel being put together, if any. */
+  reel: ReelDraft | null;
+  onReel: (reel: ReelDraft | null) => void;
   /** 已完成但要提醒用户的事，显示在页面顶部 / Done, with something the user should know. */
   onWarning: (message: string) => void;
   onNotice: (message: string) => void;
 }
 
-export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWarning, onNotice }: Props) {
+export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, reel, onReel, onWarning, onNotice }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const [mode, setMode] = useState<Mode>("species");
@@ -56,6 +61,29 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const { openMenu, menu } = useArtworkMenu(regions, onNotice, setError);
   useEscape(lightboxUrl !== null, () => setLightboxUrl(null));
+
+  const chosen = reel?.works ?? [];
+  const picking = reel !== null;
+  const isChosen = (a: ArtworkItem) => chosen.some((c) => c.id === a.id);
+  const toggle = (a: ArtworkItem) => reel && onReel({ ...reel, works: toggleWork(reel.works, a) });
+  const searchBox = useRef<HTMLInputElement>(null);
+  // Esc 先清搜索；选了照片就不退出，免得一按全没了 / Esc clears the search first, and never throws away a selection.
+  useEscape(picking, () => {
+    if (document.activeElement === searchBox.current) {
+      setQuery("");
+      searchBox.current?.blur();
+    } else if (!chosen.length) onReel(null);
+  });
+  const tileClass = (a: ArtworkItem) =>
+    isChosen(a)
+      ? "border-accent ring-2 ring-accent"
+      : clsx("border-border-color", picking && chosen.length >= REEL_MAX && "opacity-50");
+  const tick = (a: ArtworkItem) =>
+    isChosen(a) && (
+      <span className="absolute bottom-1.5 left-1.5 rounded-full bg-accent p-1 text-white shadow">
+        <Check size={ICON.sm} />
+      </span>
+    );
 
   // 打字时等一下再查；先发后到的旧结果不要 / Wait for a pause in typing, and drop late answers.
   const [search, setSearch] = useState("");
@@ -133,6 +161,7 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
             className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-text-tertiary"
           />
           <input
+            ref={searchBox}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("atlas.portfolio.searchPlaceholder")}
@@ -200,6 +229,18 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
             { id: "timeline", label: t("atlas.portfolio.groupTimeline") },
           ]}
         />
+        {!picking && (
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={Film}
+            disabled={(facets?.totalArtworks ?? 0) < REEL_MIN}
+            title={(facets?.totalArtworks ?? 0) < REEL_MIN ? t("atlas.reel.tooFew", { min: REEL_MIN }) : undefined}
+            onClick={() => onReel(NEW_REEL)}
+          >
+            {t("atlas.video.make")}
+          </Button>
+        )}
       </div>
 
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
@@ -217,9 +258,13 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
               <button
                 key={cover.classId}
                 type="button"
-                onClick={() => onSpecies(cover.classId)}
-                onContextMenu={(e) => openMenu(e, cover)}
-                className="group flex flex-col overflow-hidden rounded-lg border border-border-color bg-bg-secondary text-left transition-colors hover:border-accent"
+                aria-pressed={picking ? isChosen(cover) : undefined}
+                onClick={() => (picking ? toggle(cover) : onSpecies(cover.classId))}
+                onContextMenu={(e) => (picking ? e.preventDefault() : openMenu(e, cover))}
+                className={clsx(
+                  "group flex flex-col overflow-hidden rounded-lg border bg-bg-secondary text-left transition-colors hover:border-accent",
+                  tileClass(cover),
+                )}
               >
                 <div className="relative aspect-[4/3] w-full overflow-hidden bg-bg-primary">
                   <img
@@ -243,6 +288,7 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
                       {t("atlas.quality.webOnlyBadge")}
                     </span>
                   )}
+                  {tick(cover)}
                   {items.length > 1 && (
                     <span className="absolute right-1.5 bottom-1.5 rounded bg-black/70 px-1.5 py-0.5 text-xs tabular text-white">
                       {items.length}
@@ -272,12 +318,13 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
             return (
               <div
                 key={a.id}
-                onContextMenu={(e) => openMenu(e, a)}
-                className="flex flex-col overflow-hidden rounded-lg border border-border-color bg-bg-secondary"
+                onContextMenu={(e) => (picking ? e.preventDefault() : openMenu(e, a))}
+                className={clsx("flex flex-col overflow-hidden rounded-lg border bg-bg-secondary", tileClass(a))}
               >
                 <button
                   type="button"
-                  onClick={() => setLightboxUrl(atlasThumbUrl("a", a.id, "l"))}
+                  aria-pressed={picking ? isChosen(a) : undefined}
+                  onClick={() => (picking ? toggle(a) : setLightboxUrl(atlasThumbUrl("a", a.id, "l")))}
                   className="relative aspect-[4/3] w-full overflow-hidden bg-bg-primary"
                 >
                   <img
@@ -301,6 +348,7 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
                       {t("atlas.quality.webOnlyBadge")}
                     </span>
                   )}
+                  {tick(a)}
                   {a.isFlying && (
                     <span className="absolute top-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-xs text-white">
                       {t("atlas.flyingTag")}
@@ -310,7 +358,7 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
               <div className="flex flex-col gap-1 p-2.5 text-xs">
                 <button
                   type="button"
-                  onClick={() => onSpecies(a.classId)}
+                  onClick={() => (picking ? toggle(a) : onSpecies(a.classId))}
                   className="truncate text-left text-sm font-medium text-text-primary hover:text-accent"
                 >
                   {speciesName(a.species, lang)}
@@ -319,7 +367,7 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
                   <span>{formatShortDate(a.shotAt ?? a.archivedAt)}</span>
                   <span className="truncate">{regionDisplayName(a.region ?? a.country, regions, lang)}</span>
                 </div>
-                <div className="mt-1 flex items-center gap-1">
+                <div className={clsx("mt-1 flex items-center gap-1", picking && "invisible")}>
                   <IconButton
                     size="sm"
                     icon={Star}
@@ -347,6 +395,43 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
             );
           })}
         </div>
+      )}
+
+      {picking && (
+        <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-border-color bg-bg-secondary px-4 py-2.5 shadow-2xl">
+          <span className="text-sm tabular text-text-primary">
+            {t("atlas.reel.chosen", { count: chosen.length, min: REEL_MIN, max: REEL_MAX })}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-xs text-text-tertiary">{t("atlas.reel.pickHint")}</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!chosen.length}
+            onClick={() => onReel(NEW_REEL)}
+          >
+            {t("atlas.reel.clear")}
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => onReel(null)}>
+            {t("atlas.cancel")}
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            icon={Film}
+            disabled={chosen.length < REEL_MIN}
+            onClick={() => onReel({ ...reel, works: reel.arranged ? reel.works : byTime(reel.works), open: true })}
+          >
+            {t("atlas.reel.next")}
+          </Button>
+        </div>
+      )}
+      {reel?.open && (
+        <ReelDialog
+          works={chosen}
+          regions={regions}
+          onWorks={(works, moved) => onReel({ ...reel, works, arranged: reel.arranged || moved })}
+          onClose={() => onReel({ ...reel, open: false })}
+        />
       )}
 
       {lightboxUrl && (

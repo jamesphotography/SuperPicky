@@ -1,31 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CARD_SIZES, faceAlias, type Rect, type SingleWords } from "./shareCard";
 import { CARD_SIZE, inkOn, paintCard, yearCells, type Card, type CardLook, type Picture } from "./shareCardPaint";
-
-interface Word extends Rect {
-  text: string;
-  font: string;
-}
-
-/** 记下画了什么的假画布：每个字符宽 0.6 个字号 / A canvas that only takes notes; each character is 0.6 em wide. */
-function notebook() {
-  const words: Word[] = [];
-  const pictures: Rect[] = [];
-  const size = () => Number(/([\d.]+)px/.exec(state.font)![1]);
-  const state = {
-    font: "10px x",
-    measureText: (s: string) => ({ width: [...s].length * size() * 0.6 }),
-    fillText: (text: string, x: number, y: number) =>
-      void words.push({ text, x, y: y - size() * 0.8, w: [...text].length * size() * 0.6, h: size(), font: state.font }),
-    drawImage: (_: unknown, ...a: number[]) => void pictures.push({ x: a[4], y: a[5], w: a[6], h: a[7] }),
-    getTransform: () => ({ a: 1 }),
-    createLinearGradient: () => ({ addColorStop() {} }),
-    createRadialGradient: () => ({ addColorStop() {} }),
-  };
-  const g = new Proxy(state, { get: (o, k) => (k in o ? o[k as keyof typeof o] : () => {}), set: (o, k, v) => Reflect.set(o, k, v) });
-  const canvas = { width: 0, height: 0, getContext: () => g } as unknown as HTMLCanvasElement;
-  return { canvas, words, pictures };
-}
+import { notebook } from "./testCanvas";
 
 const photo = { width: 2048, height: 1365 } as Picture;
 const look = (over: Partial<CardLook> = {}): CardLook => ({ shape: "portrait", tone: "dark", author: "", appName: "", font: "sans", han: "auto", latin: "auto", size: "standard", ...over });
