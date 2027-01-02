@@ -1,0 +1,515 @@
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useTranslation } from "react-i18next";
+import { save } from "@tauri-apps/plugin-dialog";
+import clsx from "clsx";
+import { CheckCircle2, Copy, Download, FolderOpen, RectangleHorizontal, RectangleVertical, RotateCcw, Share2, X } from "lucide-react";
+import { reveal } from "../api";
+import type { Language } from "../i18n";
+import { IS_MAC } from "../platform";
+import { Button, ErrorBanner, IconButton, SegmentedControl, Switch, ICON } from "../ui";
+import {
+  atlasCopyImage,
+  atlasErrorText,
+  atlasListArtworks,
+  atlasSaveImage,
+  atlasSetShareAuthor,
+  atlasShareAuthor,
+  atlasThumbUrl,
+  type ArtworkItem,
+  type Recap,
+  type RegionInfo,
+} from "./atlasApi";
+import { useEscape } from "./escLayers";
+import { loadImage } from "./openingPictures";
+import { APP_NAME } from "./openingVideo";
+import {
+  cardFileName,
+  coverCrop,
+  parseOptions,
+  pickWorks,
+  plumageOf,
+  rankCandidates,
+  SINGLE_STYLES,
+  singleWords,
+  YEAR_STYLES,
+  yearTitle,
+  yearWords,
+  type CardOptions,
+  type CardShape,
+  type CardShow,
+  type CardTone,
+  type Focus,
+  type SingleStyle,
+  type YearStyle,
+} from "./shareCard";
+import { CARD_SIZE, cardJpeg, paintCard, singleCell, yearCells, type Card, type CardLook } from "./shareCardPaint";
+
+export type ShareTarget = { kind: "single"; artwork: ArtworkItem } | { kind: "year"; recap: Recap };
+
+interface Props {
+  target: ShareTarget;
+  regions: readonly RegionInfo[];
+  onClose: () => void;
+}
+
+const OPTIONS_KEY = "atlas.shareCard";
+const PREVIEW_DENSITY = 0.6;
+const SAMPLE_DENSITY = 0.11;
+/** 鸟多半略高于正中 / Birds mostly sit a little above the middle. */
+const START_FOCUS: Focus = { x: 0.5, y: 0.45 };
+const SHOW_KEYS: (keyof CardShow)[] = ["otherName", "sci", "date", "place", "gear"];
+const FIELD = "h-8 w-full rounded-md border border-border-color bg-bg-primary px-2 text-sm text-text-primary outline-none focus:border-accent";
+
+/** 依次试各个尺寸，都读不到就是 null / Tries each size in turn; null when none can be read. */
+async function loadWork(id: number, sizes: readonly ("s" | "m" | "l")[]): Promise<HTMLImageElement | null> {
+  for (const size of sizes) {
+    const img = await loadImage(atlasThumbUrl("a", id, size)).catch(() => null);
+    if (img) return img;
+  }
+  return null;
+}
+
+function swatchesOf(img: HTMLImageElement): string[] {
+  const edge = 72;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = edge;
+  const g = canvas.getContext("2d", { willReadFrequently: true });
+  if (!g) return [];
+  g.drawImage(img, 0, 0, edge, edge);
+  return plumageOf(g.getImageData(0, 0, edge, edge).data, edge, edge);
+}
+
+/** 一张画好的卡；内容一变就重画，预览和款式小样都用它 / A painted card, redrawn whenever it changes. */
+function CardCanvas({ card, look, density, className }: { card: Card; look: CardLook; density: number; className?: string }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    if (ref.current) paintCard(ref.current, card, look, density);
+  }, [card, look, density]);
+  const [w, h] = CARD_SIZE[look.shape];
+  return <canvas ref={ref} className={className} style={{ aspectRatio: `${w} / ${h}` }} />;
+}
+
+/** 把一张成片或一年的回顾做成卡片 / Makes a card of one artwork, or of a year. */
+export function ShareCardDialog({ target, regions, onClose }: Props) {
+  const { t, i18n } = useTranslation();
+  const lang = i18n.language as Language;
+  const [options, setOptions] = useState<CardOptions>(() => parseOptions(localStorage.getItem(OPTIONS_KEY)));
+  const [author, setAuthor] = useState("");
+  const [title, setTitle] = useState("");
+  const [font, setFont] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<{ path: string | null } | null>(null);
+
+  const [photo, setPhoto] = useState<HTMLImageElement | null>(null);
+  const [focus, setFocus] = useState(START_FOCUS);
+  const [ground, setGround] = useState(0);
+  const drag = useRef<{ x: number; y: number; focus: Focus } | null>(null);
+
+  const [ranked, setRanked] = useState<ArtworkItem[] | null>(null);
+  const [swapped, setSwapped] = useState<ReadonlySet<number>>(new Set());
+  /** 读不到的，不再选 / Unreadable ones are not picked again. */
+  const [broken, setBroken] = useState<ReadonlySet<number>>(new Set());
+  const [pictures, setPictures] = useState<ReadonlyMap<number, HTMLImageElement>>(new Map());
+
+  const change = (next: Partial<CardOptions>) => {
+    const all = { ...options, ...next };
+    setOptions(all);
+    setDone(null);
+    localStorage.setItem(OPTIONS_KEY, JSON.stringify(all));
+  };
+
+  useEffect(() => {
+    let alive = true;
+    const family = getComputedStyle(document.body).fontFamily;
+    // 没读进来的字重会先画成别的字体 / A weight not loaded yet would be painted in another face.
+    void Promise.all([400, 500, 600, 700].map((w) => document.fonts.load(`${w} 20px ${family}`)))
+      .catch(() => {})
+      .then(() => alive && setFont(family));
+    atlasShareAuthor()
+      .then((a) => alive && setAuthor(a ?? ""))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    if (target.kind === "single") {
+      // 小图放大会糊，宁可不做 / A small copy would look blurred, so none is better.
+      void loadWork(target.artwork.id, ["l"]).then((img) => {
+        if (!alive) return;
+        setPhoto(img);
+        if (!img) setError(t("atlas.share.noPhoto"));
+      });
+    } else {
+      atlasListArtworks({})
+        .then((list) => alive && setRanked(rankCandidates(list, target.recap.year)))
+        .catch((e) => alive && setError(atlasErrorText(e, t)));
+    }
+    return () => {
+      alive = false;
+    };
+    // 打开后对象不会换 / The target never changes while the dialog is open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const works = useMemo(
+    () => pickWorks(ranked ?? [], new Set([...swapped, ...broken])),
+    [ranked, swapped, broken],
+  );
+  useEffect(() => {
+    const missing = works.filter((a) => !pictures.has(a.id));
+    if (!missing.length) return;
+    let alive = true;
+    void Promise.all(missing.map(async (a) => [a.id, await loadWork(a.id, ["m", "s"])] as const)).then((loaded) => {
+      if (!alive) return;
+      const bad = loaded.filter(([, img]) => !img).map(([id]) => id);
+      if (bad.length) setBroken((b) => new Set([...b, ...bad]));
+      setPictures((p) => new Map([...p, ...loaded.filter((l): l is [number, HTMLImageElement] => l[1] !== null)]));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [works, pictures]);
+
+  const swatches = useMemo(() => (photo ? swatchesOf(photo) : []), [photo]);
+  const look = useMemo<CardLook | null>(
+    () =>
+      font === null
+        ? null
+        : { shape: options.shape, tone: options.tone, author: author.trim(), appName: options.credit ? APP_NAME[lang] : "", font },
+    [font, options.shape, options.tone, options.credit, author, lang],
+  );
+
+  /** 同样的内容，换一种款式 / The same content in any style. */
+  const cards = useMemo((): Map<SingleStyle | YearStyle, Card> => {
+    if (target.kind === "single") {
+      if (!photo) return new Map();
+      const words = singleWords(target.artwork, regions, lang, options.show);
+      return new Map(
+        SINGLE_STYLES.map((style) => [style, { kind: "single", style, photo, focus, swatches, ground, words }] as const),
+      );
+    }
+    const photos = works.flatMap((a) => pictures.get(a.id) ?? []);
+    if (!photos.length || photos.length < works.length) return new Map();
+    const words = yearWords(target.recap, lang, t, title);
+    return new Map(YEAR_STYLES.map((style) => [style, { kind: "year", style, photos, words }] as const));
+  }, [target, photo, focus, swatches, ground, works, pictures, regions, lang, options.show, title, t]);
+
+  // 换照片时先留着上一张，不闪 / The last card stays while a new photo loads.
+  const [shown, setShown] = useState<Card | null>(null);
+  const style = target.kind === "single" ? options.single : options.year;
+  const card = cards.get(style) ?? null;
+  useEffect(() => {
+    if (card) setShown(card);
+  }, [card]);
+  const preview = card ?? shown;
+
+  useEffect(() => {
+    if (ranked && !works.length) setError(t("atlas.share.noPhoto"));
+  }, [ranked, works, t]);
+
+  const close = () => {
+    if (!busy) onClose();
+  };
+  useEscape(true, close);
+
+  const keepAuthor = () => atlasSetShareAuthor(author.trim() || null).catch((e) => setError(atlasErrorText(e, t)));
+
+  const run = async (act: (c: Card, l: CardLook) => Promise<{ path: string | null } | null>) => {
+    if (!card || !look) return;
+    setBusy(true);
+    setError(null);
+    setDone(null);
+    try {
+      await keepAuthor();
+      setDone(await act(card, look));
+    } catch (e) {
+      setError(atlasErrorText(e, t));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const saveCard = () =>
+    run(async (c, l) => {
+      const names = c.kind === "single" ? [c.words.name, c.words.date] : [c.words.title];
+      const path = await save({ defaultPath: cardFileName(names), filters: [{ name: "JPEG", extensions: ["jpg", "jpeg"] }] });
+      return path ? { path: await atlasSaveImage(path, await cardJpeg(c, l)) } : null;
+    });
+  const copyCard = () =>
+    run(async (c, l) => {
+      const jpeg = await cardJpeg(c, l);
+      try {
+        await atlasCopyImage(jpeg);
+      } catch {
+        setError(t("atlas.share.copyFailed"));
+        return null;
+      }
+      return { path: null };
+    });
+
+  /** 预览上的一点在卡上的位置 / A point of the preview in card pixels. */
+  const onCard = (e: PointerEvent<HTMLElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const k = CARD_SIZE[options.shape][0] / box.width;
+    return { x: (e.clientX - box.left) * k, y: (e.clientY - box.top) * k };
+  };
+  const press = (e: PointerEvent<HTMLElement>) => {
+    if (busy || !card || e.button !== 0) return;
+    const at = onCard(e);
+    if (card.kind === "single") {
+      if (card.style === "gallery") return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      drag.current = { ...at, focus };
+      return;
+    }
+    const i = yearCells(card.style, works.length, options.shape).findIndex(
+      (r) => at.x >= r.x && at.x < r.x + r.w && at.y >= r.y && at.y < r.y + r.h,
+    );
+    if (i < 0) return;
+    const next = new Set([...swapped, works[i].id]);
+    if (pickWorks(ranked ?? [], new Set([...next, ...broken])).length) {
+      setSwapped(next);
+      setDone(null);
+    }
+  };
+  const move = (e: PointerEvent<HTMLElement>) => {
+    const from = drag.current;
+    if (!from || !photo || card?.kind !== "single" || card.style === "gallery") return;
+    const at = onCard(e);
+    const cell = singleCell(card.style, options.shape);
+    const crop = coverCrop(photo.width, photo.height, cell, from.focus);
+    const k = crop.w / cell.w;
+    const slide = (was: number, by: number, spare: number) =>
+      spare > 0.5 ? Math.min(1, Math.max(0, was - (by * k) / spare)) : was;
+    setFocus({
+      x: slide(from.focus.x, at.x - from.x, photo.width - crop.w),
+      y: slide(from.focus.y, at.y - from.y, photo.height - crop.h),
+    });
+    setDone(null);
+  };
+  const release = () => {
+    drag.current = null;
+  };
+
+  const single = target.kind === "single";
+  const movable = single && options.single !== "gallery";
+  const hint = single ? (movable ? t("atlas.share.dragHint") : "") : t("atlas.share.swapHint");
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+      onMouseDown={(e) => e.target === e.currentTarget && close()}
+    >
+      <div
+        role="dialog"
+        aria-label={t("atlas.share.title")}
+        className="flex h-[46rem] max-h-full w-[66rem] max-w-full flex-col gap-3 rounded-xl border border-border-color bg-bg-secondary p-4 shadow-2xl"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-base font-semibold text-text-primary">
+            <Share2 size={ICON.md} className="shrink-0 text-pick" />
+            {t("atlas.share.title")}
+          </h2>
+          <IconButton icon={X} label={t("atlas.close")} disabled={busy} onClick={onClose} />
+        </div>
+
+        {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+
+        <div className="flex min-h-0 flex-1 gap-4">
+          <div className="flex min-w-0 flex-1 flex-col items-center gap-2">
+            <div className="flex min-h-0 w-full flex-1 items-center justify-center rounded-lg bg-bg-primary p-4">
+              {preview && look ? (
+                <div
+                  className={clsx(
+                    "flex max-h-full max-w-full touch-none shadow-2xl select-none",
+                    movable && "cursor-grab active:cursor-grabbing",
+                    !single && "cursor-pointer",
+                    options.shape === "portrait" ? "h-full" : "w-full",
+                  )}
+                  style={{ aspectRatio: CARD_SIZE[options.shape].join(" / ") }}
+                  onPointerDown={press}
+                  onPointerMove={move}
+                  onPointerUp={release}
+                  onPointerCancel={release}
+                >
+                  <CardCanvas card={preview} look={look} density={PREVIEW_DENSITY} className="h-full w-full" />
+                </div>
+              ) : (
+                !error && <span className="text-sm text-text-tertiary">{t("atlas.video.loading")}</span>
+              )}
+            </div>
+            <div className="flex h-6 items-center gap-3 text-xs text-text-tertiary">
+              {hint}
+              {swapped.size > 0 && (
+                <Button size="sm" variant="ghost" icon={RotateCcw} disabled={busy} onClick={() => setSwapped(new Set())}>
+                  {t("atlas.share.reset")}
+                </Button>
+              )}
+            </div>
+          </div>
+
+          <div className="flex w-72 shrink-0 flex-col gap-4 overflow-y-auto pr-1">
+            <section className="flex flex-col gap-2">
+              <h3 className="text-xs font-semibold text-text-secondary">{t("atlas.share.style")}</h3>
+              <div role="radiogroup" aria-label={t("atlas.share.style")} className="grid grid-cols-2 gap-2">
+                {(single ? SINGLE_STYLES : YEAR_STYLES).map((id) => {
+                  const sample = cards.get(id);
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="radio"
+                      aria-checked={id === style}
+                      disabled={busy}
+                      onClick={() => change(single ? { single: id as SingleStyle } : { year: id as YearStyle })}
+                      className={clsx(
+                        "flex flex-col items-center gap-1.5 rounded-lg border p-2 text-xs transition-colors",
+                        id === style
+                          ? "border-accent bg-accent/10 text-text-primary"
+                          : "border-border-color text-text-secondary hover:border-accent/60",
+                      )}
+                    >
+                      <span className="flex h-24 w-full items-center justify-center">
+                        {sample && look && (
+                          <CardCanvas card={sample} look={look} density={SAMPLE_DENSITY} className="max-h-full max-w-full" />
+                        )}
+                      </span>
+                      {t(`atlas.share.${id}`)}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            <div className="flex flex-col gap-2">
+              <SegmentedControl<CardShape>
+                value={options.shape}
+                onChange={(shape) => !busy && change({ shape })}
+                options={[
+                  { id: "portrait", label: t("atlas.video.portrait"), icon: RectangleVertical },
+                  { id: "landscape", label: t("atlas.video.landscape"), icon: RectangleHorizontal },
+                ]}
+              />
+              {/* 羽色款的底色来自照片，不分深浅 / Plumage takes its ground from the photo, not from a tone. */}
+              {single && options.single === "plumage" ? (
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-xs text-text-secondary">{t("atlas.share.ground")}</span>
+                  <div className="flex gap-2">
+                    {swatches.map((color, i) => (
+                      <button
+                        key={color}
+                        type="button"
+                        aria-label={color}
+                        aria-pressed={i === ground}
+                        disabled={busy}
+                        onClick={() => {
+                          setGround(i);
+                          setDone(null);
+                        }}
+                        style={{ background: color }}
+                        className={clsx(
+                          "h-8 flex-1 rounded-md border-2",
+                          i === ground ? "border-accent" : "border-border-color hover:border-accent/60",
+                        )}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <SegmentedControl<CardTone>
+                  value={options.tone}
+                  onChange={(tone) => !busy && change({ tone })}
+                  options={[
+                    { id: "dark", label: t("atlas.share.dark") },
+                    { id: "light", label: t("atlas.share.light") },
+                  ]}
+                />
+              )}
+            </div>
+
+            <section className="flex flex-col gap-2 text-sm">
+              <h3 className="text-xs font-semibold text-text-secondary">{t("atlas.share.show")}</h3>
+              {single &&
+                SHOW_KEYS.map((key) => (
+                  <Switch
+                    key={key}
+                    checked={options.show[key]}
+                    disabled={busy}
+                    onChange={(on) => change({ show: { ...options.show, [key]: on } })}
+                    label={t(`atlas.share.${key}`)}
+                  />
+                ))}
+              <Switch
+                checked={options.credit}
+                disabled={busy}
+                onChange={(credit) => change({ credit })}
+                label={t("atlas.share.credit")}
+              />
+            </section>
+
+            {target.kind === "year" && (
+              <label className="flex flex-col gap-1 text-xs text-text-secondary">
+                {t("atlas.share.cardTitle")}
+                <input
+                  className={FIELD}
+                  value={title}
+                  disabled={busy}
+                  maxLength={60}
+                  placeholder={yearTitle(target.recap, t)}
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    setDone(null);
+                  }}
+                />
+              </label>
+            )}
+            <label className="flex flex-col gap-1 text-xs text-text-secondary">
+              {t("atlas.share.author")}
+              <input
+                className={FIELD}
+                value={author}
+                disabled={busy}
+                maxLength={60}
+                placeholder={t("atlas.share.authorHint")}
+                onChange={(e) => {
+                  setAuthor(e.target.value);
+                  setDone(null);
+                }}
+                onBlur={() => void keepAuthor()}
+              />
+            </label>
+          </div>
+        </div>
+
+        <div className="flex min-h-8 items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2 text-sm text-text-secondary">
+            {done && (
+              <>
+                <CheckCircle2 size={ICON.md} className="shrink-0 text-success" />
+                <span className="truncate" title={done.path ?? undefined}>
+                  {done.path
+                    ? t("atlas.video.saved", { name: done.path.split(/[\\/]/).pop() })
+                    : t("atlas.share.copied")}
+                </span>
+                {done.path && (
+                  <Button size="sm" variant="secondary" icon={FolderOpen} onClick={() => void reveal(done.path!)}>
+                    {t(IS_MAC ? "send.reveal" : "send.revealExplorer")}
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+          <Button size="sm" variant="secondary" icon={Copy} disabled={!card || !look || busy} onClick={() => void copyCard()}>
+            {t("atlas.share.copy")}
+          </Button>
+          <Button size="sm" variant="primary" icon={Download} disabled={!card || !look || busy} onClick={() => void saveCard()}>
+            {t("atlas.share.save")}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

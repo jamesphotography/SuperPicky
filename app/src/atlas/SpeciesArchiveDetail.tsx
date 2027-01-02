@@ -27,7 +27,7 @@ import { SpeciesPicker } from "./SpeciesPicker";
 import { useEscape } from "./escLayers";
 import { ConfirmRemoveDialog } from "./ConfirmRemoveDialog";
 import { EditArtworkDialog } from "./EditArtworkDialog";
-import { useOpeningPhotoMenu } from "./OpeningPhotoMenu";
+import { useArtworkMenu } from "./ArtworkMenu";
 
 interface Props {
   classId: number;
@@ -57,7 +57,7 @@ export function SpeciesArchiveDetail({
   const [error, setError] = useState<string | null>(null);
   const [reassignId, setReassignId] = useState<number | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
-  const { openMenu, menu } = useOpeningPhotoMenu(onNotice, setError);
+  const { openMenu, menu } = useArtworkMenu(regions, onNotice, setError);
   useEscape(true, onBack);
   useEscape(lightboxUrl !== null, () => setLightboxUrl(null));
   const [editing, setEditing] = useState<number | null>(null);
@@ -170,7 +170,7 @@ export function SpeciesArchiveDetail({
                   return (
                   <div
                     key={a.id}
-                    onContextMenu={(e) => openMenu(e, a.id)}
+                    onContextMenu={(e) => openMenu(e, a)}
                     className="flex flex-col overflow-hidden rounded-lg border border-border-color bg-bg-secondary"
                   >
                     <button

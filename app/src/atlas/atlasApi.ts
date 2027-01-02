@@ -514,6 +514,8 @@ export interface Recap {
   noDate: number;
   bars: RecapBar[];
   fresh: RecapSpecies[];
+  /** 这个范围里的全部鸟种，按分类顺序 / Every species in range, in taxonomic order. */
+  seen: SpeciesInfo[];
 }
 
 export interface RecapPlace {
@@ -770,6 +772,11 @@ export const atlasDemoSpecies = (classIds: number[]) => invoke<SpeciesInfo[]>("a
 /** 视频按原始字节送过去，不转 base64；路径放在请求头里 / The bytes go as they are; the path travels in a header. */
 export const atlasSaveVideo = (path: string, video: ArrayBuffer) =>
   invoke<string>("atlas_save_video", video, { headers: { "x-path": toBase64Url(path) } });
+export const atlasSaveImage = (path: string, jpeg: ArrayBuffer) =>
+  invoke<string>("atlas_save_image", jpeg, { headers: { "x-path": toBase64Url(path) } });
+export const atlasCopyImage = (jpeg: ArrayBuffer) => invoke<void>("atlas_copy_image", jpeg);
+export const atlasShareAuthor = () => invoke<string | null>("atlas_share_author");
+export const atlasSetShareAuthor = (author: string | null) => invoke<void>("atlas_set_share_author", { author });
 export const atlasOpeningPhoto = () => invoke<number | null>("atlas_opening_photo");
 export const atlasSetOpeningPhoto = (artworkId: number | null) =>
   invoke<void>("atlas_set_opening_photo", { artworkId });

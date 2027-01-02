@@ -43,7 +43,7 @@ export interface VideoSource {
   font: string;
 }
 
-const APP_NAME: Record<Language, string> = {
+export const APP_NAME: Record<Language, string> = {
   "zh-CN": "慧眼选鸟 SuperPicky",
   "zh-TW": "慧眼選鳥 SuperPicky",
   en: "SuperPicky",
