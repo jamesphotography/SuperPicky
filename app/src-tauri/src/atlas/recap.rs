@@ -306,7 +306,10 @@ mod tests {
         let dir = TempDir::new("atlas-recap-map");
         let db = AtlasDb::open_test(dir.path().join("rec"));
         two_years(&db);
-        let map = compute_map_stats(&db).unwrap();
-        assert_eq!(recap(&db, Some("all")).unwrap().species, map.total_mastered_species + map.total_record_only_species);
+        for (asked, year) in [("all", None), ("2026", Some("2026")), ("2025", Some("2025"))] {
+            let map = compute_map_stats(&db, year).unwrap();
+            let species = recap(&db, Some(asked)).unwrap().species;
+            assert_eq!(species, map.total_mastered_species + map.total_record_only_species, "{asked}");
+        }
     }
 }

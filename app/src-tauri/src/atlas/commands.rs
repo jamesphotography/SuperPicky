@@ -357,8 +357,8 @@ pub async fn atlas_region_map_geometry(
 }
 
 #[tauri::command]
-pub async fn atlas_region_map_stats(state: State<'_, AtlasState>) -> Result<RegionMapStats, String> {
-    blocking(&state, |e| region_map::compute_map_stats(&e.db)).await
+pub async fn atlas_region_map_stats(year: Option<String>, state: State<'_, AtlasState>) -> Result<RegionMapStats, String> {
+    blocking(&state, move |e| region_map::compute_map_stats(&e.db, year.as_deref())).await
 }
 
 /// `year`：不传是最近有成片的一年，`"all"` 是全部 / Absent means the latest year with artworks; `"all"` is everything.
@@ -373,9 +373,13 @@ pub async fn atlas_region_list(state: State<'_, AtlasState>) -> Result<Vec<Regio
 }
 
 #[tauri::command]
-pub async fn atlas_region_needs(region_code: String, state: State<'_, AtlasState>) -> Result<RegionNeedsSnapshot, String> {
+pub async fn atlas_region_needs(
+    region_code: String,
+    year: Option<String>,
+    state: State<'_, AtlasState>,
+) -> Result<RegionNeedsSnapshot, String> {
     blocking(&state, move |e| {
-        let snap = region_needs::compute_region_needs(&e.db, &region_code)?;
+        let snap = region_needs::compute_region_needs(&e.db, &region_code, year.as_deref())?;
         // Remember last selected region for convenience.
         let conn = e.db.lock();
         let mut cfg = load_config(&conn);
