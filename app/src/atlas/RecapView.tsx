@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Compass, ImagePlus, Share2, TreePine } from "lucide-react";
+import { Compass, Film, ImagePlus, Share2, TreePine } from "lucide-react";
 import type { Language } from "../i18n";
 import { Button, ErrorBanner } from "../ui";
 import {
@@ -25,6 +25,8 @@ interface Props {
   onSpecies: (classId: number) => void;
   /** 到地图上看那一年 / Shows that year on the map. */
   onMap: (year: string | null, target: MapTarget) => void;
+  /** 读好数据、打开窗口后才返回 / Resolves once the window is open. */
+  onVideo: (recap: Recap) => Promise<void>;
   onImport: () => void;
   onRecordFromCull: () => void;
 }
@@ -39,6 +41,7 @@ export function RecapView({
   onYear,
   onSpecies,
   onMap,
+  onVideo,
   onImport,
   onRecordFromCull,
 }: Props) {
@@ -48,6 +51,7 @@ export function RecapView({
   const [error, setError] = useState<string | null>(null);
   const [allPlaces, setAllPlaces] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [filming, setFilming] = useState(false);
 
   useEffect(() => {
     // 连着换年份时，只认最后一次要的 / When the year changes quickly only the last answer counts.
@@ -148,6 +152,19 @@ export function RecapView({
           onClick={() => setSharing(true)}
         >
           {t("atlas.share.make")}
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          icon={Film}
+          disabled={recap.artworks === 0 || filming}
+          title={recap.artworks === 0 ? t("atlas.video.needArtwork") : undefined}
+          onClick={() => {
+            setFilming(true);
+            void onVideo(recap).finally(() => setFilming(false));
+          }}
+        >
+          {t("atlas.video.make")}
         </Button>
       </section>
 

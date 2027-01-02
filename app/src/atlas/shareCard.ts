@@ -386,11 +386,11 @@ export function plumageOf(px: Uint8ClampedArray, w: number, h: number, most = 5)
 }
 
 /** 两个系统都能用的文件名 / A file name both systems accept. */
-export function cardFileName(parts: readonly string[]): string {
+export function cardFileName(parts: readonly string[], ext = "jpg"): string {
   const name = parts
     .filter(Boolean)
     // eslint-disable-next-line no-control-regex
     .map((s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_"))
     .join("-");
-  return `${name || "SuperPicky"}.jpg`;
+  return `${name || "SuperPicky"}.${ext}`;
 }

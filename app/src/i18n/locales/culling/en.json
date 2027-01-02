@@ -1304,6 +1304,10 @@
       "saved": "From now on “{{page}}” opens at startup."
     },
     "video": {
+      "make": "Make a video…",
+      "heading": "Title",
+      "yearDesc": "An MP4 made of your own photos. Photos and numbers cover this period only. No sound.",
+      "needArtwork": "You need at least one artwork to make a video",
       "export": "Export video",
       "title": "Export the animation as a video",
       "desc": "Makes an MP4 from your own photos, ready to share. It has no sound; add music where you post it.",

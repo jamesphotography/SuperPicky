@@ -42,6 +42,7 @@ import {
   type IngestProgress,
   type RecordBatch,
   type RegionInfo,
+  type Recap,
 } from "./atlasApi";
 import { useFolderDrop } from "../folderDrop";
 import { AtlasOpening, type OpeningData } from "./AtlasOpening";
@@ -58,6 +59,7 @@ import { RecapView } from "./RecapView";
 import { RegionNeedsView } from "./RegionNeedsView";
 import { SpeciesArchiveDetail } from "./SpeciesArchiveDetail";
 import { TreeOfLifeView } from "./TreeOfLifeView";
+import { yearTitle } from "./shareCard";
 import { VideoExportDialog } from "./VideoExportDialog";
 
 type Tab = "tree" | "portfolio" | "needs" | "recap";
@@ -69,9 +71,9 @@ interface Props {
   onClose: () => void;
 }
 
-async function readOpening(since: string | null): Promise<OpeningData> {
+async function readOpening(since: string | null, year: string | null = null): Promise<OpeningData> {
   const [opening, tree, families] = await Promise.all([
-    atlasOpening(since),
+    atlasOpening(since, year),
     atlasTreeOverview("all", null),
     atlasTreeFamilies(null, "all", null),
   ]);
@@ -107,7 +109,7 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
   const [openingData, setOpeningData] = useState<(OpeningData & { demo: boolean }) | null>(null);
-  const [videoData, setVideoData] = useState<OpeningData | null>(null);
+  const [videoData, setVideoData] = useState<{ data: OpeningData; heading?: string } | null>(null);
   // 今天还没播过：数据读好前先不显示页面，免得闪一下 / Due today: the page stays hidden until it starts, so nothing flashes.
   const [openingDue, setOpeningDue] = useState(() =>
     autoPlays(getSettings().atlasOpening, reducedMotion(), readSeen(), new Date()),
@@ -148,9 +150,14 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   // 导出的是用户自己的照片，演示不导出 / The video is made of the user's own photos, never of the demo.
   const exportVideo = () => {
     readOpening(sinceFor(true))
-      .then((own) => (own.opening.photos.length ? setVideoData(own) : setNotice(t("atlas.video.empty"))))
+      .then((own) => (own.opening.photos.length ? setVideoData({ data: own }) : setNotice(t("atlas.video.empty"))))
       .catch((e) => setError(atlasErrorText(e, t)));
   };
+
+  const exportYear = (recap: Recap) =>
+    readOpening(null, recap.year)
+      .then((data) => setVideoData({ data, heading: yearTitle(recap, t) }))
+      .catch((e) => setError(atlasErrorText(e, t)));
 
   const replayOpening = () => {
     loadOpening(true)
@@ -465,6 +472,7 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
             regions={regions}
             year={recapYear}
             onYear={setRecapYear}
+            onVideo={exportYear}
             onSpecies={setDetailClassId}
             onMap={(year, target) => {
               setMapYear(year);
@@ -517,7 +525,7 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
             setDetailClassId(classId);
           }}
           onExport={() => {
-            setVideoData(openingData);
+            setVideoData({ data: openingData });
             setOpeningData(null);
           }}
           demo={
@@ -542,7 +550,7 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
         />
       )}
 
-      {videoData && <VideoExportDialog data={videoData} regions={regions} onClose={() => setVideoData(null)} />}
+      {videoData && <VideoExportDialog {...videoData} regions={regions} onClose={() => setVideoData(null)} />}
 
       {historyOpen && (
         <RecordHistoryDialog
