@@ -9,13 +9,14 @@ use super::*;
 use crate::marks::Store;
 
 /// 选鸟部分的菜单项，前端按 id 处理 / Culling menu entries, handled by the front end by id.
-pub(crate) const MENU_ACTIONS: [&str; 8] = ["apple-photos", "bird-crop", "open-workbench", "open-stats", "birdid", "species-lookup", "animation", "pano-stitch"];
+pub(crate) const MENU_ACTIONS: [&str; 9] = ["apple-photos", "bird-crop", "open-workbench", "open-stats", "open-best", "birdid", "species-lookup", "animation", "pano-stitch"];
 
 pub(crate) struct CullingMenu {
     pub(crate) bird_crop_item: MenuItem<Wry>,
     pub(crate) tools_submenu: Submenu<Wry>,
     open_workbench_item: MenuItem<Wry>,
     open_stats_item: MenuItem<Wry>,
+    open_best_item: MenuItem<Wry>,
     birdid_item: MenuItem<Wry>,
     species_lookup_item: MenuItem<Wry>,
     animation_item: MenuItem<Wry>,
@@ -33,6 +34,7 @@ impl CullingMenu {
         let bird_crop_item = MenuItemBuilder::with_id("bird-crop", "Crop Grid to Birds (Z)").enabled(false).build(app)?;
         let open_workbench_item = MenuItemBuilder::with_id("open-workbench", "Smart Culling Workbench").build(app)?;
         let open_stats_item = MenuItemBuilder::with_id("open-stats", "Bird Statistics").build(app)?;
+        let open_best_item = MenuItemBuilder::with_id("open-best", "Best Photos by Species").build(app)?;
         let birdid_item = MenuItemBuilder::with_id("birdid", "Identify Bird…")
             .accelerator("CmdOrCtrl+Shift+I")
             .enabled(false)
@@ -52,6 +54,7 @@ impl CullingMenu {
         let mut tools_builder = SubmenuBuilder::new(app, "Tools")
             .item(&open_workbench_item)
             .item(&open_stats_item)
+            .item(&open_best_item)
             .separator()
             .item(&birdid_item)
             .item(&species_lookup_item)
@@ -66,6 +69,7 @@ impl CullingMenu {
             tools_submenu,
             open_workbench_item,
             open_stats_item,
+            open_best_item,
             birdid_item,
             species_lookup_item,
             animation_item,
@@ -79,6 +83,7 @@ impl CullingMenu {
             (&labels.bird_crop, &self.bird_crop_item),
             (&labels.open_workbench, &self.open_workbench_item),
             (&labels.open_stats, &self.open_stats_item),
+            (&labels.open_best, &self.open_best_item),
             (&labels.birdid, &self.birdid_item),
             (&labels.species_lookup, &self.species_lookup_item),
             (&labels.animation, &self.animation_item),
@@ -191,13 +196,14 @@ pub(crate) fn install(builder: tauri::Builder<Wry>) -> (tauri::Builder<Wry>, Exi
     (builder, ExitHandles { runner, worker, aesthetics, pano })
 }
 
-/// 启动时：开 Lightroom 插件端口、清理粘贴的临时图片、打开鸟类统计。
-/// At start-up: serve the Lightroom plug-in, clear pasted temporary pictures, open the bird statistics.
+/// 启动时：开 Lightroom 插件端口、清理粘贴的临时图片、打开鸟片总库和作品图鉴。
+/// At start-up: serve the Lightroom plug-in, clear pasted temporary pictures, open the bird library and the atlas.
 pub(crate) fn setup(app: &tauri::App, cache_root: &std::path::Path, ref_path: &std::path::Path, geo: &geo::GeoState) {
     let worker = Arc::clone(&app.state::<Arc<engine_worker::EngineWorker>>());
     lightroom::start(Arc::clone(&app.state::<Arc<lightroom::LightroomState>>()), worker);
     birdid_media::clear_paste_dir(&birdid_media::paste_dir(cache_root));
     let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join(brand::TEMP_PREFIX));
+    app.manage(crate::library::commands::LibraryState::open(app.handle(), &data_dir, ref_path));
     app.manage(crate::atlas::commands::AtlasState::open(&data_dir, ref_path, geo.geo()));
 }
 
@@ -246,13 +252,22 @@ pub(crate) async fn load_superpicky(
     root: String,
     rels: Vec<String>,
     thumbs: State<'_, Arc<Thumbs>>,
+    library: State<'_, crate::library::commands::LibraryState>,
 ) -> Result<Option<superpicky::SuperPickyFolder>, String> {
     let thumbs = Arc::clone(&thumbs);
+    let keeper = Arc::clone(&library.keeper);
     tauri::async_runtime::spawn_blocking(move || {
         let folder = superpicky::load_for_folder(std::path::Path::new(&root), &rels);
         // Known before the grid asks for the crops.
         let birds = folder.iter().flat_map(|f| &f.records).map(|r| r.as_ref().and_then(|r| r.bird.clone())).collect();
         thumbs.set_birds(generation, birds);
+        // 在别处选的、或还没收进总库的，打开时补上 / Culled elsewhere or not listed yet: caught up now.
+        let root = std::path::Path::new(&root);
+        let dirs: std::collections::BTreeSet<PathBuf> =
+            rels.iter().filter_map(|r| root.join(r).parent().map(std::path::Path::to_path_buf)).collect();
+        let roots: std::collections::BTreeSet<PathBuf> =
+            dirs.iter().filter_map(|d| crate::library::keeper::culled_root(d)).collect();
+        keeper.touch(roots);
         folder
     })
     .await
@@ -351,12 +366,16 @@ pub(crate) async fn superpicky_reset(
     allow_deep: Option<bool>,
     config: Option<superpicky_run::SuperPickyConfig>,
     runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>,
+    library: State<'_, crate::library::commands::LibraryState>,
 ) -> Result<(), String> {
     let cfg = superpicky_run::resolve_config(config);
     let runner = Arc::clone(&runner);
     let clear_locks = clear_species_locks.unwrap_or(false);
+    let keeper = Arc::clone(&library.keeper);
     tauri::async_runtime::spawn_blocking(move || {
-        runner.reset(&cfg, std::path::Path::new(&dir), clear_locks, allow_deep.unwrap_or(false))
+        let done = runner.reset(&cfg, std::path::Path::new(&dir), clear_locks, allow_deep.unwrap_or(false));
+        keeper.touch([PathBuf::from(dir)]);
+        done
     })
     .await
     .map_err(|e| e.to_string())?
@@ -432,20 +451,28 @@ pub(crate) async fn superpicky_start(
     app: AppHandle,
     runner: State<'_, Arc<superpicky_run::SuperPickyRunner>>,
     worker: State<'_, Arc<engine_worker::EngineWorker>>,
+    library: State<'_, crate::library::commands::LibraryState>,
 ) -> Result<superpicky_run::RunOutcome, String> {
     let cfg = superpicky_run::resolve_config(config);
     let runner = Arc::clone(&runner);
     let worker = Arc::clone(&worker);
+    let keeper = Arc::clone(&library.keeper);
     tauri::async_runtime::spawn_blocking(move || {
         let path = std::path::Path::new(&dir);
-        if let Some(outcome) = worker.run_process(&cfg, path, &options, |ev| {
-            let _ = app.emit("superpicky-progress", ev);
-        })? {
-            return Ok(outcome);
-        }
-        runner.run(&cfg, path, &options, |ev| {
-            let _ = app.emit("superpicky-progress", ev);
-        })
+        let run = || {
+            if let Some(outcome) = worker.run_process(&cfg, path, &options, |ev| {
+                let _ = app.emit("superpicky-progress", ev);
+            })? {
+                return Ok(outcome);
+            }
+            runner.run(&cfg, path, &options, |ev| {
+                let _ = app.emit("superpicky-progress", ev);
+            })
+        };
+        let done = run();
+        // 中途停下或出错的也有结果 / A run that stopped or failed leaves results too.
+        keeper.touch([path.to_path_buf()]);
+        done
     })
     .await
     .map_err(|e| e.to_string())?
@@ -836,6 +863,7 @@ pub(crate) async fn superpicky_set_rating(
     config: Option<superpicky_run::SuperPickyConfig>,
     state: State<'_, Arc<superpicky_writeback::WritebackState>>,
     store: State<'_, Arc<marks::Store>>,
+    library: State<'_, crate::library::commands::LibraryState>,
 ) -> Result<superpicky_writeback::WritebackOutcome, String> {
     if rating > 5 {
         return Err(format!("rating must be 0-5, got {rating}"));
@@ -844,7 +872,8 @@ pub(crate) async fn superpicky_set_rating(
     let store = Arc::clone(&store);
     let state = Arc::clone(&state);
     let paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
-    tauri::async_runtime::spawn_blocking(move || superpicky_writeback::set_rating(&state, &cfg, &paths, rating, &store))
+    let keeper = Arc::clone(&library.keeper);
+    tauri::async_runtime::spawn_blocking(move || keeper.after(&paths, || superpicky_writeback::set_rating(&state, &cfg, &paths, rating, &store)))
         .await
         .map_err(|e| e.to_string())
 }
@@ -856,11 +885,13 @@ pub(crate) async fn superpicky_set_species(
     species: superpicky_writeback::SpeciesName,
     config: Option<superpicky_run::SuperPickyConfig>,
     state: State<'_, Arc<superpicky_writeback::WritebackState>>,
+    library: State<'_, crate::library::commands::LibraryState>,
 ) -> Result<superpicky_writeback::WritebackOutcome, String> {
     let cfg = superpicky_run::resolve_config(config);
     let state = Arc::clone(&state);
     let paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
-    tauri::async_runtime::spawn_blocking(move || superpicky_writeback::set_species(&state, &cfg, &paths, &species))
+    let keeper = Arc::clone(&library.keeper);
+    tauri::async_runtime::spawn_blocking(move || keeper.after(&paths, || superpicky_writeback::set_species(&state, &cfg, &paths, &species)))
         .await
         .map_err(|e| e.to_string())
 }
@@ -871,11 +902,13 @@ pub(crate) async fn superpicky_mark_no_bird(
     paths: Vec<String>,
     config: Option<superpicky_run::SuperPickyConfig>,
     state: State<'_, Arc<superpicky_writeback::WritebackState>>,
+    library: State<'_, crate::library::commands::LibraryState>,
 ) -> Result<superpicky_writeback::WritebackOutcome, String> {
     let cfg = superpicky_run::resolve_config(config);
     let state = Arc::clone(&state);
     let paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
-    tauri::async_runtime::spawn_blocking(move || superpicky_writeback::mark_no_bird(&state, &cfg, &paths))
+    let keeper = Arc::clone(&library.keeper);
+    tauri::async_runtime::spawn_blocking(move || keeper.after(&paths, || superpicky_writeback::mark_no_bird(&state, &cfg, &paths)))
         .await
         .map_err(|e| e.to_string())
 }
@@ -888,11 +921,14 @@ pub(crate) async fn superpicky_merge_species(
     to: superpicky_writeback::SpeciesName,
     config: Option<superpicky_run::SuperPickyConfig>,
     state: State<'_, Arc<superpicky_writeback::WritebackState>>,
+    library: State<'_, crate::library::commands::LibraryState>,
 ) -> Result<superpicky_writeback::WritebackOutcome, String> {
     let cfg = superpicky_run::resolve_config(config);
     let state = Arc::clone(&state);
+    let keeper = Arc::clone(&library.keeper);
     tauri::async_runtime::spawn_blocking(move || {
-        superpicky_writeback::merge_species(&state, &cfg, std::path::Path::new(&path), &from, &to)
+        let path = PathBuf::from(path);
+        keeper.after(std::slice::from_ref(&path), || superpicky_writeback::merge_species(&state, &cfg, &path, &from, &to))
     })
     .await
     .map_err(|e| e.to_string())
@@ -940,15 +976,17 @@ pub(crate) async fn superpicky_forget_missing(
     moved_to: Option<String>,
     config: Option<superpicky_run::SuperPickyConfig>,
     state: State<'_, Arc<superpicky_writeback::WritebackState>>,
+    library: State<'_, crate::library::commands::LibraryState>,
 ) -> Result<superpicky_writeback::WritebackOutcome, String> {
     let cfg = superpicky_run::resolve_config(config);
     let state = Arc::clone(&state);
     let mut paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
+    let keeper = Arc::clone(&library.keeper);
     tauri::async_runtime::spawn_blocking(move || {
         if let Some(dest) = moved_to {
             paths = superpicky_writeback::moved_out_of_batch(&paths, std::path::Path::new(&dest));
         }
-        superpicky_writeback::forget_missing(&state, &cfg, &paths)
+        keeper.after(&paths, || superpicky_writeback::forget_missing(&state, &cfg, &paths))
     })
         .await
         .map_err(|e| e.to_string())

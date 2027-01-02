@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { PanelsLeftRight, Sparkles, TreePine } from "lucide-react";
+import { ArrowLeft, Crown, PanelsLeftRight, Sparkles, TreePine } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { aestheticsOn, labExports, panoramaOn, visibleAesthetics } from "../advancedFeatures";
 import { AestheticsDialog, applyAestheticsEvent, type AestheticsRunState } from "../AestheticsDialog";
@@ -46,8 +46,9 @@ import { startAutoCull, type AutoCullItem } from "../autoCull";
 import { superpickyBurstStacks } from "../burstStack";
 import { BirdIdPanel } from "../BirdIdPanel";
 import { BirdNameLookup } from "../BirdNameLookup";
-import { allCollectionPaths, collectionIdOfRoot, fullPathOfEntry, isCollectionRoot, movePhotosInCollections } from "../collections";
-import { folderRoots } from "../review";
+import { allCollectionPaths, collectionIdOfRoot, fullPathOfEntry, isCollectionRoot, movePhotosInCollections, normalizePhotoPath } from "../collections";
+import { folderRoots, spansFolders } from "../review";
+import { speciesOfRoot } from "../speciesView";
 import { announceCompletion, queueDeservesSound } from "../completionSound";
 import { engineConfigJobs } from "../engineConfigSaver";
 import { valuesOf } from "../engineSettings";
@@ -64,6 +65,8 @@ import { setSavedRecursive } from "../recursivePrefs";
 import { targets } from "../selection";
 import { getSettings, startPage, updateSettings, useSettings, type StartupMode } from "../settings";
 import { startPageOptions } from "../startPages";
+import { BestPhotosPage, type BestPageStart } from "../library/BestPhotosPage";
+import { birdLibraryChoose } from "../library/libraryApi";
 import { AtlasPage } from "../atlas/AtlasPage";
 import { RecordBatchDialog, type RecordSource } from "../atlas/RecordBatchDialog";
 import { RecordConfirmDialog, type RecordCandidateInput } from "../atlas/RecordConfirmDialog";
@@ -78,7 +81,7 @@ import { applySuperPickyEvent, type SuperPickyRunState } from "../SuperPickyDial
 import { SuperPickyWorkbench, type HomeViewMode } from "../SuperPickyWorkbench";
 import { listenSafe } from "../tauriListen";
 import { getSuperPickyConfig, isPathUnderRunningSuperPicky } from "../superpickyRunner";
-import { ErrorBanner, ICON, IconButton, SegmentedControl } from "../ui";
+import { Button, ErrorBanner, ICON, IconButton, SegmentedControl } from "../ui";
 import { useEngineCapabilities } from "../useEngineCapabilities";
 import {
   buildSpeciesList,
@@ -153,7 +156,18 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
   /** Bird statistics page shown in the main area; opening any folder leaves it. */
   // 有引导要看时先停在首页，引导指的都是那里的东西，看完再进图鉴。
   // With a guide to show, start on the home page it points at; the atlas opens afterwards.
-  const [statsOpen, setStatsOpen] = useState(() => startPage(settings) === "atlas" && startupSteps(settings) === null);
+  const [atlasOpen, setAtlasOpen] = useState(() => startPage(settings) === "atlas" && startupSteps(settings) === null);
+  /** 「鸟种精选」整页，可以盖在图鉴上面 / The best photos page; it may lie over the atlas. */
+  const [bestPage, setBestPage] = useState<BestPageStart | null>(null);
+  /** 是从生命树里打开的「按鸟种看」/ The By Species page had been opened over the atlas. */
+  const bestOverAtlas = useRef(false);
+  const [chosen, setChosen] = useState<{ generation: number; path: string | null } | null>(null);
+  const statsOpen = atlasOpen || bestPage !== null;
+  /** 打开图鉴，或离开所有整页 / Opens the atlas, or leaves every full page. */
+  const setStatsOpen = useCallback((open: boolean) => {
+    setAtlasOpen(open);
+    setBestPage(null);
+  }, []);
   const [recordBatch, setRecordBatch] = useState<RecordSource | null>(null);
   const [recordCandidate, setRecordCandidate] = useState<RecordCandidateInput | null>(null);
   const [workerStatus, setWorkerStatus] = useState<SuperPickyWorkerStatus | null>(null);
@@ -318,6 +332,8 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     setSp(null);
     setAesthetics(null);
     setDbNotice(null);
+    // 列好了才离开「按鸟种看」，免得中间闪一下首页 / The By Species page stays until now, or the home page would flash.
+    if (opened.species && !refresh) setStatsOpen(false);
     if (!refresh) setAeFilter(NO_AE_FILTER);
     if (!refresh || applyDefaults) setSpFilter(NO_SP_FILTER);
     const gen = opened.generation;
@@ -335,7 +351,8 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
         // 修后的版本没评过星时显示原片的 / An edited version without a rating shows its original's.
         const from = originalsOf(opened.entries);
         setSuperPickyRatings(gen, res ? res.records.map((_, i) => recordOrOriginal(res.records, from, i)?.rating ?? 0) : null);
-        if ((applyDefaults ?? !refresh) && res) {
+        // 按鸟种打开时一张都不藏 / A species shows every photo.
+        if ((applyDefaults ?? !refresh) && res && !opened.species) {
           const defaults = defaultSpViewState(res);
           setSpFilter(defaults.spFilter);
           // 一批里可能有还没选的一天，按星级筛会把那天整个藏起来。
@@ -587,7 +604,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
           const normRun = runDir.replace(/\\/g, "/").replace(/\/+$/, "");
           const normRoot = cur.root.replace(/\\/g, "/").replace(/\/+$/, "");
           const absItem = `${normRun}/${payload.rel.replace(/\\/g, "/")}`;
-          const targetRel = cur.review
+          const targetRel = spansFolders(cur)
             ? absItem
             : absItem.startsWith(`${normRoot}/`) ? absItem.slice(normRoot.length + 1) : payload.rel;
           const idx = cur.entries.findIndex((e) => e.rel === targetRel);
@@ -737,7 +754,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       const cur = host.current.folder();
       if (cur && runTouches(cur, dir)) {
         const nextRec = organized ? true : host.current.recursive();
-        if (organized && !cur.review && !host.current.recursive()) {
+        if (organized && !spansFolders(cur) && !host.current.recursive()) {
           host.current.setRecursive(true);
           setSavedRecursive(cur.root, true);
         }
@@ -1026,7 +1043,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       const cur = host.current.folder();
       if (cur && runTouches(cur, dir)) {
         const nextRec = organized ? true : host.current.recursive();
-        if (organized && !cur.review && !host.current.recursive()) {
+        if (organized && !spansFolders(cur) && !host.current.recursive()) {
           host.current.setRecursive(true);
           setSavedRecursive(cur.root, true);
         }
@@ -1052,8 +1069,36 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     Boolean(folder && run?.running && runTouches(folder, run.dir));
   const percent = (run: { done: number; total: number } | null) =>
     run && run.total > 0 ? Math.min(100, Math.round((run.done / run.total) * 100)) : undefined;
-  const closeStats = () => setStatsOpen(false);
+  const closeStats = () => (bestPage ? setBestPage(null) : setStatsOpen(false));
+  const openBest = (key: string | null = null, back?: Omit<BestPageStart, "key">) => {
+    host.current.exitFullscreen();
+    host.current.exitFocus();
+    setBestPage({ key, ...back });
+  };
+  const speciesView = folder?.species ? speciesOfRoot(folder.root) : null;
+  const backToSpecies = () => {
+    if (!folder || !speciesView) return false;
+    const current = selected === null ? undefined : folder.entries[selected];
+    openBest(speciesView.key, { query: speciesView.query, at: current && fullPathOfEntry(folder.root, current.rel) });
+    if (bestOverAtlas.current) setAtlasOpen(true);
+    host.current.setHome(true);
+    return true;
+  };
   const openStats = settings.labBirdStats ? () => setStatsOpen(true) : undefined;
+  const selectedPath = folder && selected !== null && folder.entries[selected] ? fullPathOfEntry(folder.root, folder.entries[selected].rel) : null;
+  const chosenPath = chosen && chosen.generation === folder?.generation ? chosen.path : (folder?.species?.chosen ?? null);
+  const isBest = selectedPath !== null && chosenPath !== null && normalizePhotoPath(chosenPath) === selectedPath;
+  const toggleBest = async () => {
+    if (!folder || !speciesView || !selectedPath) return;
+    const path = isBest ? null : selectedPath;
+    try {
+      await birdLibraryChoose(speciesView.key, path);
+      setChosen({ generation: folder.generation, path });
+      if (path) host.current.notify(t("best.chosenNow", { name: speciesView.title }));
+    } catch (e) {
+      host.current.fail(errorText(e));
+    }
+  };
   const openVideo = () => setVideoAnalysisOpen(true);
   const onStartupMode = (mode: StartupMode) => {
     if (mode !== "atlas" && (home || !folder)) setHomeMode(mode);
@@ -1074,6 +1119,27 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     host.current.setHome(true);
     host.current.showPanels();
     setTourSteps(STEPS);
+  };
+  /** 改一张照片的鸟种，照片可以在任何选过的文件夹里 / Changes one photo's species, in any culled folder. */
+  const changePhotoSpecies = async (path: string, species: SpeciesName, onWritten?: () => void) => {
+    assertPhotosFree([path]);
+    await ratingWriteback.flush();
+    await flushMarks();
+    const out = await host.current.whileBusy(() => superpickySetSpecies([path], species, getSuperPickyConfig()));
+    if (out.status === "unsupported") throw new Error(t("spSpecies.unsupported"));
+    if (out.status === "failed" && !out.items.some((i) => i.ok)) {
+      throw new Error(t("spWriteback.error", { detail: out.detail ?? "?" }));
+    }
+    onWritten?.();
+    const failed = out.items.filter((i) => !i.ok);
+    if (failed.length > 0) {
+      const detail = failed
+        .slice(0, 3)
+        .map((f) => `${f.file}: ${errorText(f.error ?? "?")}`)
+        .join("; ");
+      host.current.fail(t("spSpecies.failed", { count: failed.length, detail }));
+    }
+    await refreshAfterWriteback.current(out.moved > 0).catch((e) => host.current.fail(errorText(e)));
   };
   const entry = folder && selected !== null ? folder.entries[selected] : null;
   const record = sp && selected !== null ? (sp.records[selected] ?? null) : null;
@@ -1101,6 +1167,9 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
         return true;
       case "open-stats":
         openStats?.();
+        return true;
+      case "open-best":
+        openBest();
         return true;
       case "help-onboarding":
         openOnboarding();
@@ -1174,13 +1243,13 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       sp,
       spFilter,
       onSpFilter: setSpFilter,
-      onRunSuperPicky: () => folder && (folder.review ? openSuperPickyFor(...folder.review.dirs) : openSuperPickyFor(folder.root)),
+      onRunSuperPicky: folder?.species ? undefined : () => folder && (folder.review ? openSuperPickyFor(...folder.review.dirs) : openSuperPickyFor(folder.root)),
       spRunning: busyHere(spRun),
       spProgressPct: percent(spRun),
       aesthetics,
       aeFilter,
       onAeFilter: setAeFilter,
-      onRunAesthetics: aeOn && !folder?.review ? () => folder && openAestheticsFor(folder.root) : undefined,
+      onRunAesthetics: aeOn && !(folder && spansFolders(folder)) ? () => folder && openAestheticsFor(folder.root) : undefined,
       aeRunning: busyHere(aeRun),
       aeProgressPct: percent(aeRun),
     },
@@ -1234,6 +1303,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     },
     onMenu,
     closeStats,
+    backToSpecies,
     onStartupMode,
     pageView: statsOpen ? "stats" : null,
     infoProps: {
@@ -1251,6 +1321,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       spRun,
       onOpenBirdId: () => setBirdIdDialog({ initialImage: null }),
       onOpenSpeciesLookup: () => setSpeciesLookupDialog({ initialQuery: null, initialKey: null }),
+      onOpenBest: () => openBest(),
       onOpenStats: openStats,
       onOpenVideoAnalysis: settings.labVideoAnalysis ? openVideo : undefined,
       canIdentify,
@@ -1279,19 +1350,33 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
       <>
         {(onHome || statsOpen) && (
           <div data-tour="mode-toggle" className="shrink-0">
-            <SegmentedControl<StartupMode>
-              value={statsOpen ? "atlas" : homeMode}
-              onChange={showPage}
+            {/* 鸟种精选不在这三页里，打开时都不选中 / Best photos is none of these, so none is marked. */}
+            <SegmentedControl<StartupMode | "best">
+              value={bestPage ? "best" : atlasOpen ? "atlas" : homeMode}
+              onChange={(page) => page !== "best" && showPage(page)}
               options={startPageOptions(settings.labBirdStats, t)}
             />
           </div>
+        )}
+        {speciesView && photosShown && (
+          <Button size="sm" variant="secondary" icon={ArrowLeft} title="Esc" className="shrink-0" onClick={backToSpecies}>
+            {t("best.back")}
+          </Button>
         )}
         {settings.labBirdStats && photosShown && (
           <IconButton icon={TreePine} label={t("toolbar.stats")} onClick={() => showPage("atlas")} />
         )}
       </>
     ),
-    toolbarPhoto: panoOn && photosShown && (
+    toolbarPhoto: speciesView && photosShown ? (
+      <IconButton
+        icon={Crown}
+        label={t(isBest ? "best.unchoose" : "best.choose")}
+        active={isBest}
+        disabled={selectedPath === null}
+        onClick={() => void toggleBest()}
+      />
+    ) : panoOn && photosShown && (
       <IconButton
         icon={PanelsLeftRight}
         label={t("pano.toolbarBtn")}
@@ -1301,11 +1386,29 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
     ),
     renderPage: () =>
       statsOpen ? (
-        <AtlasPage
-          held={splashVisible}
-          onOpenPhoto={(dir, fileName) => host.current.openPhoto(dir, fileName)}
-          onClose={closeStats}
-        />
+        <div className="relative h-full">
+          {atlasOpen && (
+            <AtlasPage
+              held={splashVisible}
+              onOpenPhoto={(dir, fileName) => host.current.openPhoto(dir, fileName)}
+              onOpenBest={openBest}
+              onClose={() => setStatsOpen(false)}
+            />
+          )}
+          {bestPage && (
+            <div className="absolute inset-0 z-30">
+              <BestPhotosPage
+                start={bestPage}
+                overAtlas={atlasOpen}
+                onOpen={(view, path) => {
+                  bestOverAtlas.current = atlasOpen;
+                  host.current.openSpecies(view, path);
+                }}
+                onClose={() => setBestPage(null)}
+              />
+            </div>
+          )}
+        </div>
       ) : null,
     toolbarStatus: spRun && spRun.running && !onCullHome && (
             <button
@@ -1365,24 +1468,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
                     notifyMarksLocked();
                     return;
                   }
-                  await ratingWriteback.flush();
-                  await flushMarks();
-                  const cfg = getSuperPickyConfig();
-                  const out = await host.current.whileBusy(() => superpickySetSpecies([targetPath], species, cfg));
-                  if (out.status === "unsupported") throw new Error(t("spSpecies.unsupported"));
-                  if (out.status === "failed" && !out.items.some((i) => i.ok)) {
-                    throw new Error(t("spWriteback.error", { detail: out.detail ?? "?" }));
-                  }
-                  setBirdIdDialog(null);
-                  const failed = out.items.filter((i) => !i.ok);
-                  if (failed.length > 0) {
-                    const detail = failed
-                      .slice(0, 3)
-                      .map((f) => `${f.file}: ${errorText(f.error ?? "?")}`)
-                      .join("; ");
-                    host.current.fail(t("spSpecies.failed", { count: failed.length, detail }));
-                  }
-                  await refreshAfterWriteback.current(out.moved > 0).catch((e) => host.current.fail(errorText(e)));
+                  await changePhotoSpecies(targetPath, species, () => setBirdIdDialog(null));
                 }
               : undefined
           }

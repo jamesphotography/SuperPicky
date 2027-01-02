@@ -48,6 +48,8 @@ mod scanner;
 #[cfg(feature = "culling")]
 mod atlas;
 #[cfg(feature = "culling")]
+mod library;
+#[cfg(feature = "culling")]
 mod bird_crop;
 #[cfg(feature = "culling")]
 mod species_ref;
@@ -112,6 +114,10 @@ struct Opened {
     /// 打开的是一批待复核的照片 / Set when this is a batch to review.
     #[serde(skip_serializing_if = "Option::is_none")]
     review: Option<ReviewView>,
+    /// 打开的是一种鸟的照片 / Set when these are the photos of one species.
+    #[cfg(feature = "culling")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    species: Option<library::commands::SpeciesView>,
 }
 
 #[derive(Serialize)]
@@ -157,7 +163,16 @@ async fn open_folder(
             let _ = app.emit_to("main", "folder-changed", change);
         });
     });
-    Ok(Opened { generation, root: path, kind, entries: listing.entries, list_ms: t.elapsed().as_secs_f64() * 1000.0, review: None })
+    Ok(Opened {
+        generation,
+        root: path,
+        kind,
+        entries: listing.entries,
+        list_ms: t.elapsed().as_secs_f64() * 1000.0,
+        review: None,
+        #[cfg(feature = "culling")]
+        species: None,
+    })
 }
 
 /// 双击的照片先单独打开、立刻显示；文件夹随后由 `open_folder` 列出，监控也由它启动。
@@ -193,6 +208,8 @@ async fn open_photo(
         entries: listing.entries,
         list_ms: t.elapsed().as_secs_f64() * 1000.0,
         review: None,
+        #[cfg(feature = "culling")]
+        species: None,
     })
 }
 
@@ -231,6 +248,8 @@ async fn open_collection(
             entries: listing.entries,
             list_ms: t.elapsed().as_secs_f64() * 1000.0,
             review: None,
+            #[cfg(feature = "culling")]
+            species: None,
         },
         missing,
     })
@@ -281,6 +300,8 @@ async fn review_open(
             dirs: dirs.iter().map(|d| d.to_string_lossy().into_owned()).collect(),
             seen: batch.seen,
         }),
+        #[cfg(feature = "culling")]
+        species: None,
     })
 }
 
@@ -1390,6 +1411,9 @@ struct MenuLabels {
     #[cfg(feature = "culling")]
     #[serde(default)]
     open_stats: Option<String>,
+    #[cfg(feature = "culling")]
+    #[serde(default)]
+    open_best: Option<String>,
     window: String,
     minimize: String,
     zoom: String,
@@ -2610,6 +2634,20 @@ pub fn run() {
             rotate_entries,
             #[cfg(feature = "culling")]
             culling::load_superpicky,
+            #[cfg(feature = "culling")]
+            library::commands::bird_library_folders,
+            #[cfg(feature = "culling")]
+            library::commands::bird_library_species,
+            #[cfg(feature = "culling")]
+            library::commands::bird_library_best,
+            #[cfg(feature = "culling")]
+            library::commands::species_open,
+            #[cfg(feature = "culling")]
+            library::commands::bird_library_choose,
+            #[cfg(feature = "culling")]
+            library::commands::bird_library_scan,
+            #[cfg(feature = "culling")]
+            library::commands::bird_library_scan_cancel,
             #[cfg(feature = "culling")]
             culling::relocate_moved,
             #[cfg(feature = "culling")]

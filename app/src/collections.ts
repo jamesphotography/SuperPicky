@@ -24,9 +24,12 @@ export function isCollectionRoot(root: string | null | undefined): boolean {
 /** 一批待复核的照片，见 `review.ts` / A batch of photos to review, see `review.ts`. */
 export const REVIEW_ROOT_PREFIX = "batch://";
 
+/** 一种鸟在各个文件夹里的照片，见 `speciesView.ts` / One species across folders, see `speciesView.ts`. */
+export const SPECIES_ROOT_PREFIX = "species://";
+
 /** 不是真实文件夹，条目的 `rel` 是完整路径 / Not a real folder: every `rel` in it is a full path. */
 export function isVirtualRoot(root: string | null | undefined): boolean {
-  return isCollectionRoot(root) || Boolean(root?.startsWith(REVIEW_ROOT_PREFIX));
+  return isCollectionRoot(root) || Boolean(root?.startsWith(REVIEW_ROOT_PREFIX) || root?.startsWith(SPECIES_ROOT_PREFIX));
 }
 
 export function collectionIdOfRoot(root: string | null | undefined): string | null {

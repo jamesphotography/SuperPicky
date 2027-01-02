@@ -153,6 +153,39 @@ pub fn open_snapshot(db: &Path, now: SystemTime) -> Result<Snapshot, OpenError> 
     if stat.is_busy(now) {
         return Err(OpenError::Busy);
     }
+    open_view(db, &stat)
+}
+
+/// 连刚写完的也读，不等 WAL 放凉：调用方读完要再比一次 [`fingerprint`]，变了就重读。
+/// Reads results written just now too. The caller must compare [`fingerprint`] before and after,
+/// and read again when it changed.
+pub fn open_settled(db: &Path) -> Result<Snapshot, String> {
+    let stat = stat_db(db).ok_or("report.db cannot be read")?;
+    if stat.journal_size > 0 {
+        return Err("report.db is being written".into());
+    }
+    open_view(db, &stat).map_err(|e| match e {
+        OpenError::Busy => "report.db is being written".into(),
+        OpenError::Failed(e) => e.to_string(),
+    })
+}
+
+/// 数据库文件与 WAL 的时间和大小，内容变了它就变 / Times and sizes of the database and its WAL.
+pub struct Fingerprint {
+    pub text: String,
+    /// 两个文件里较晚的修改时间，毫秒 / The later modification time of the two, in ms.
+    pub changed_ms: i64,
+}
+
+pub fn fingerprint(db: &Path) -> Option<Fingerprint> {
+    let s = stat_db(db)?;
+    let wal = s.wal_mtime.filter(|_| s.wal_size > 0).and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+    let wal = wal.map_or(0, |d| d.as_millis() as i64);
+    let db = s.mtime.unwrap_or(0);
+    Some(Fingerprint { text: format!("{db}:{}:{wal}:{}", s.size, s.wal_size), changed_ms: db.max(wal) })
+}
+
+fn open_view(db: &Path, stat: &Stat) -> Result<Snapshot, OpenError> {
     if stat.wal_size == 0 {
         return Snapshot::immutable(db).map_err(OpenError::Failed);
     }

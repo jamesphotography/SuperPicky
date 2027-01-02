@@ -166,6 +166,7 @@ const HIDDEN_IN_VIEWER = [
   "menu.tools",
   "menu.openWorkbench",
   "menu.openStats",
+  "menu.openBest",
   "menu.birdid",
   "menu.speciesLookup",
   "menu.animation",

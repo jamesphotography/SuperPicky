@@ -9,7 +9,8 @@ import { loadWork } from "./openingPictures";
 import { APP_NAME } from "./openingVideo";
 import { moveWork, parseReelOptions, REEL_MIN, REEL_STYLES, reelTitle, sampleAt, stillAt, type ReelOptions, type ReelShow, type ReelStyle } from "./reel";
 import { ReelPainter } from "./reelPaint";
-import { cardFileName, singleWords } from "./shareCard";
+import { cardFileName, coverCrop, singleWords } from "./shareCard";
+import type { Picture } from "./shareCardPaint";
 import { AuthorField, FIELD, TextControls } from "./TextControls";
 import { useShareText } from "./useShareText";
 import { VideoDialog } from "./VideoDialog";
@@ -24,6 +25,8 @@ interface Props {
   year?: (t: TFunction) => { title: string; subtitle: string };
   /** 换了顺序或移除了几张 / After reordering or removing. */
   onWorks: (works: readonly ArtworkItem[], moved: boolean) => void;
+  /** 不在生命树里的照片从这里取图 / Where the pictures of photos outside the tree come from. */
+  pictureOf?: (a: ArtworkItem) => Promise<Picture | null>;
   onClose: () => void;
 }
 
@@ -40,8 +43,20 @@ function Still({ make, t, shape }: { make: MakeFrames; t: number; shape: VideoSh
   return <canvas ref={ref} className="max-h-full max-w-full rounded-sm" style={{ aspectRatio: `${w} / ${h}` }} />;
 }
 
+/** 排序条上的一格，画的是裁好的图 / One photo of the strip, drawn from the cropped picture. */
+function Mini({ picture }: { picture: Picture | null }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const g = ref.current?.getContext("2d");
+    if (!g || !picture) return;
+    const c = coverCrop(picture.width, picture.height, { x: 0, y: 0, w: 160, h: 128 }, { x: 0.5, y: 0.5 });
+    g.drawImage(picture, c.x, c.y, c.w, c.h, 0, 0, 160, 128);
+  }, [picture]);
+  return <canvas ref={ref} width={160} height={128} className="h-full w-full object-cover" />;
+}
+
 /** 把选好的几张成片做成一段影集视频 / Makes a photo reel of the chosen artworks. */
-export function ReelDialog({ works, regions, year, onWorks, onClose }: Props) {
+export function ReelDialog({ works, regions, year, pictureOf, onWorks, onClose }: Props) {
   const { t } = useTranslation();
   const [options, setOptions] = useState<ReelOptions>(() => parseReelOptions(localStorage.getItem(OPTIONS_KEY)));
   const [error, setError] = useState<string | null>(null);
@@ -59,13 +74,13 @@ export function ReelDialog({ works, regions, year, onWorks, onClose }: Props) {
   const title = typedTitle.trim() || suggested;
 
   /** null 是读不到 / Null when it cannot be read. */
-  const [pictures, setPictures] = useState<ReadonlyMap<number, HTMLImageElement | null>>(new Map());
+  const [pictures, setPictures] = useState<ReadonlyMap<number, Picture | null>>(new Map());
   useEffect(() => {
     let alive = true;
     // 打开后只会少不会多，读一次就够 / Photos only ever leave once it is open, so one reading is enough.
     for (const a of works) {
       // 小图放大会糊，宁可说读不到 / A small copy would look blurred, so none is better.
-      void loadWork(a.id, ["l"]).then((img) => alive && setPictures((p) => new Map(p).set(a.id, img)));
+      void (pictureOf?.(a) ?? loadWork(a.id, ["l"])).then((img) => alive && setPictures((p) => new Map(p).set(a.id, img)));
     }
     return () => {
       alive = false;
@@ -155,7 +170,11 @@ export function ReelDialog({ works, regions, year, onWorks, onClose }: Props) {
                 pictures.get(a.id) === null && "ring-2 ring-danger",
               )}
             >
-              <img src={atlasThumbUrl("a", a.id, "s")} alt="" draggable={false} className="h-full w-full object-cover" />
+              {pictureOf ? (
+                <Mini picture={pictures.get(a.id) ?? null} />
+              ) : (
+                <img src={atlasThumbUrl("a", a.id, "s")} alt="" draggable={false} className="h-full w-full object-cover" />
+              )}
               <span className="absolute bottom-0.5 left-0.5 rounded bg-black/70 px-1 text-xs tabular text-white">{i + 1}</span>
             </button>
           </li>

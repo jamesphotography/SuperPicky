@@ -832,8 +832,21 @@ pub(crate) fn crop_to_bird(
     edge: u32,
     quality: i32,
 ) -> Option<Vec<u8>> {
+    crop_to_bird_shaped(path, orientation_override, hint, edge, quality, None)
+}
+
+/// 同上，画面的宽高比可以指定 / The same with a given width-to-height ratio.
+#[cfg(feature = "culling")]
+pub(crate) fn crop_to_bird_shaped(
+    path: &Path,
+    orientation_override: Option<u16>,
+    hint: &BirdHint,
+    edge: u32,
+    quality: i32,
+    ratio: Option<f64>,
+) -> Option<Vec<u8>> {
     let (bird, head) = locate_bird(hint)?;
-    crate::bird_crop::crop_preview(path, edge, quality, orientation_override, |v| bird_rect(&bird, head, v))
+    crate::bird_crop::crop_preview(path, edge, quality, orientation_override, |v| bird_rect_with(&bird, head, v, ratio, None))
 }
 
 /// Picks the next thumbnail job: strictly on-screen cells (lowest index first,

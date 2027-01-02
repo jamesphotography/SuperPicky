@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BarChart3, Bird, BookOpen, Film } from "lucide-react";
+import { BarChart3, Bird, BookOpen, Film, Crown } from "lucide-react";
 import clsx from "clsx";
 import type { SuperPickyRunState } from "../SuperPickyDialog";
 import { ICON } from "../ui";
@@ -157,17 +157,29 @@ export function BirdTools({
   );
 }
 
-/** 快捷工具：实验室里的作品图鉴和视频分析 / Quick tools: the atlas and video analysis, when switched on. */
+/** 快捷工具：鸟种精选，以及实验室里的作品图鉴和视频分析 / Quick tools: best photos, and the atlas and video analysis when switched on. */
 export function LabTools({
+  onOpenBest,
   onOpenStats,
   onOpenVideoAnalysis,
 }: {
+  onOpenBest?: () => void;
   onOpenStats?: () => void;
   onOpenVideoAnalysis?: () => void;
 }) {
   const { t } = useTranslation();
   return (
     <>
+      {onOpenBest && (
+        <button
+          type="button"
+          onClick={onOpenBest}
+          className="flex items-center gap-1.5 rounded-md border border-border-color bg-bg-primary px-2.5 py-2 text-left text-xs text-text-primary transition-colors hover:border-accent/60 hover:text-accent"
+        >
+          <Crown size={ICON.sm} className="shrink-0 text-text-secondary" />
+          <span className="truncate">{t("best.title")}</span>
+        </button>
+      )}
       {onOpenStats && (
         <button
           type="button"

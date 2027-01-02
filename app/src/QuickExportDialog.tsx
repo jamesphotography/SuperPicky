@@ -20,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import clsx from "clsx";
-import { AnimationButton, BirdCropOption, useBirdCrops } from "@culling";
+import { AnimationButton, BirdCropOption, ShareButtons, useBirdCrops } from "@culling";
 import {
   fileInfo,
   listSystemFonts,
@@ -29,6 +29,7 @@ import {
   quickExportCancel,
   quickExportStart,
   renameReadTokens,
+  setPreviewWanted,
   reveal,
   type Entry,
   type ExportConflictMode,
@@ -159,11 +160,11 @@ export function QuickExportDialog({
   });
   const splitDragRef = useRef<{ pointerId: number; startX: number; startPct: number; totalW: number } | null>(null);
 
-  // 动图对话框盖在上面时，Esc 只关它 / while the animation dialog is up, Escape closes only that
-  const [animationOpen, setAnimationOpen] = useState(false);
+  // 动图或分享窗口盖在上面时，Esc 只关它 / while another dialog is on top, Escape closes only that
+  const [coveredBy, setCoveredBy] = useState(false);
   useEscape(() => {
     if (!running) onClose();
-  }, !animationOpen);
+  }, !coveredBy);
 
   useEffect(() => {
     saveQuickExportPrefs(prefs);
@@ -188,6 +189,18 @@ export function QuickExportDialog({
     () => indices.filter((i) => !entries[i]?.isVideo),
     [indices, entries],
   );
+  // 预览服务只解码声明过的照片，不先声明，网格里多选来的会是坏图
+  // The preview server only decodes declared photos; undeclared ones picked in the grid would show broken.
+  const [declared, setDeclared] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void setPreviewWanted(generation, photoIndices)
+      .catch(() => {})
+      .then(() => alive && setDeclared(true));
+    return () => {
+      alive = false;
+    };
+  }, [generation, photoIndices]);
   const safePreviewPos = Math.min(previewPos, Math.max(0, photoIndices.length - 1));
   const sampleIdx = photoIndices[safePreviewPos] ?? null;
   const skippedVideos = indices.length - photoIndices.length;
@@ -1153,7 +1166,7 @@ export function QuickExportDialog({
                     <div className="relative inline-flex max-h-full max-w-full items-center justify-center overflow-hidden rounded">
                       <img
                         ref={previewImgRef}
-                        src={previewUrl(generation, sampleIdx, 1024)}
+                        src={declared ? previewUrl(generation, sampleIdx, 1024) : undefined}
                         alt=""
                         onLoad={(e) => {
                           const img = e.currentTarget;
@@ -1414,7 +1427,19 @@ export function QuickExportDialog({
             </Button>
           ) : (
             <>
-              <AnimationButton generation={generation} indices={photoIndices} entries={entries} spRecords={spRecords} onOpenChange={setAnimationOpen} />
+              <div className="mr-auto flex items-center gap-2.5">
+                <ShareButtons
+                  generation={generation}
+                  indices={photoIndices}
+                  current={declared ? sampleIdx : null}
+                  entries={entries}
+                  spRecords={spRecords}
+                  loadCrops={async () => cropsToExport(photoIndices, crops, await birds.load())}
+                  onOpenChange={setCoveredBy}
+                  onError={setError}
+                />
+                <AnimationButton generation={generation} indices={photoIndices} entries={entries} spRecords={spRecords} onOpenChange={setCoveredBy} />
+              </div>
               <Button variant="ghost" onClick={onClose}>
                 {report ? t("exifEditor.close") : t("exifEditor.cancel")}
               </Button>

@@ -97,17 +97,23 @@ interface Props {
   canAnimate?: boolean;
   /** Some photos in view form a burst stack. */
   hasStacks: boolean;
+  /** Esc 离开这些照片，回到「按鸟种看」/ Esc leaves these photos for the By Species page. */
+  escBack?: boolean;
 }
 
 /** Only what works on the current page right now. */
-export function ShortcutBar({ view, hasItems, canCompare, hasRecent, hasFolder, hasBirdCrops, canAnimate = false, hasStacks }: Props) {
+export function ShortcutBar({ view, hasItems, canCompare, hasRecent, hasFolder, hasBirdCrops, canAnimate = false, hasStacks, escBack = false }: Props) {
   const { t } = useTranslation();
   const usable = (needs?: Needs) =>
     needs === undefined ||
     { items: hasItems, compare: canCompare, recent: hasRecent, folder: hasFolder, birdCrop: hasBirdCrops && hasItems, animate: canAnimate, stacks: hasStacks }[needs];
+  const items: Item[] =
+    escBack && (view === "loupe" || view === "grid")
+      ? [[["Esc"], "backToBrowser"], ...ITEMS[view].map(([keys, ...rest]): Item => [keys.filter((k) => k !== "Esc"), ...rest])]
+      : ITEMS[view];
   return (
     <div className="flex h-6 shrink-0 items-center gap-3.5 overflow-hidden px-2 text-xs whitespace-nowrap text-text-tertiary">
-      {ITEMS[view]
+      {items
         .filter(([, , needs]) => usable(needs))
         .map(([keys, label]) => (
           <span key={label} className="flex shrink-0 items-center gap-1">
