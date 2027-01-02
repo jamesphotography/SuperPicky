@@ -37,6 +37,8 @@ pub struct Recap {
     pub bars: Vec<RecapBar>,
     /// 首见晚的在前 / Latest first sighting first.
     pub fresh: Vec<RecapSpecies>,
+    /// 这个范围里的全部鸟种，按分类顺序 / Every species in range, in taxonomic order.
+    pub seen: Vec<SpeciesInfo>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -146,8 +148,12 @@ pub fn recap(db: &AtlasDb, year: Option<&str>) -> Result<Recap, String> {
     places.sort_by(|a, b| b.species.cmp(&a.species).then_with(|| a.code.cmp(&b.code)));
 
     let fresh = year.as_deref().map(|y| first_seen_in(&rows, y));
+    let ids: HashSet<i64> = in_range.iter().map(|r| r.class_id).collect();
+    let mut seen: Vec<SpeciesInfo> = ids.iter().filter_map(|&id| species(&conn, id)).collect();
+    seen.sort_by_key(|s| (s.ioc_sort.unwrap_or(i64::MAX), s.class_id));
     Ok(Recap {
-        species: in_range.iter().map(|r| r.class_id).collect::<HashSet<_>>().len(),
+        species: ids.len(),
+        seen,
         new_species: fresh.as_ref().map(Vec::len),
         artworks: in_range.iter().filter(|r| r.kind == "a").count(),
         records: in_range.iter().filter(|r| r.kind == "r").count(),
@@ -252,6 +258,9 @@ mod tests {
         assert_eq!((r.species, r.new_species, r.artworks, r.records), (3, Some(2), 2, 2));
         assert_eq!(r.fresh.iter().map(|f| f.species.class_id).collect::<Vec<_>>(), [103, 102]);
         assert_eq!((r.fresh[1].cover.kind, r.fresh[1].cover.id), ("a", 3));
+        let mut seen: Vec<_> = r.seen.iter().map(|s| s.class_id).collect();
+        seen.sort_unstable();
+        assert_eq!(seen, [101, 102, 103]);
         let places: Vec<_> = r.places.iter().map(|p| (p.code.as_str(), p.species)).collect();
         assert_eq!(places, [("AU-NT", 1), ("AU-VIC", 1), ("JP", 1)]);
         assert_eq!((r.no_place, r.no_date), (0, 0));

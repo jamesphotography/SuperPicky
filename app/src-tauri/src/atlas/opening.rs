@@ -3,7 +3,6 @@
 //! Photos for the opening animation: a selection of artworks and records, one of every species first.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 
 use rusqlite::{Connection, params};
 use serde::Serialize;
@@ -178,19 +177,8 @@ fn select(rows: &[Row], hero: usize, is_new: &impl Fn(i64) -> bool) -> Vec<usize
 /// 只写 MP4，写完整了才换上去，返回实际路径。
 /// Writes an MP4 and nothing else, in place only once complete; returns the path written.
 pub fn save_video(path: &str, video: &[u8]) -> Result<String, String> {
-    let mut path = PathBuf::from(path);
-    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) {
-        // 用户删掉了扩展名：补上；同名的已经存在就不覆盖，对话框没有问过 / The dialog never asked about this name.
-        path.as_mut_os_string().push(".mp4");
-        if path.exists() {
-            return Err(format!("file exists: {}", path.display()));
-        }
-    }
-    if !path.is_absolute() || video.get(4..8) != Some(b"ftyp".as_slice()) {
-        return Err("bad_request".into());
-    }
-    crate::quick_export::write_atomic(&path, video).map_err(|e| e.to_string())?;
-    Ok(path.to_string_lossy().into_owned())
+    let is_mp4 = video.get(4..8) == Some(b"ftyp".as_slice());
+    super::share::save_checked(path, video, &["mp4"], is_mp4)
 }
 
 #[cfg(test)]

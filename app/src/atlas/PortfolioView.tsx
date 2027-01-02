@@ -22,7 +22,7 @@ import {
   type RegionInfo,
 } from "./atlasApi";
 import { classifyQuality } from "./quality";
-import { useOpeningPhotoMenu } from "./OpeningPhotoMenu";
+import { useArtworkMenu } from "./ArtworkMenu";
 import { SpeciesPicker } from "./SpeciesPicker";
 import { useEscape } from "./escLayers";
 
@@ -54,7 +54,7 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
   const [error, setError] = useState<string | null>(null);
   const [reassignId, setReassignId] = useState<number | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
-  const { openMenu, menu } = useOpeningPhotoMenu(onNotice, setError);
+  const { openMenu, menu } = useArtworkMenu(regions, onNotice, setError);
   useEscape(lightboxUrl !== null, () => setLightboxUrl(null));
 
   // 打字时等一下再查；先发后到的旧结果不要 / Wait for a pause in typing, and drop late answers.
@@ -218,7 +218,7 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
                 key={cover.classId}
                 type="button"
                 onClick={() => onSpecies(cover.classId)}
-                onContextMenu={(e) => openMenu(e, cover.id)}
+                onContextMenu={(e) => openMenu(e, cover)}
                 className="group flex flex-col overflow-hidden rounded-lg border border-border-color bg-bg-secondary text-left transition-colors hover:border-accent"
               >
                 <div className="relative aspect-[4/3] w-full overflow-hidden bg-bg-primary">
@@ -272,7 +272,7 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
             return (
               <div
                 key={a.id}
-                onContextMenu={(e) => openMenu(e, a.id)}
+                onContextMenu={(e) => openMenu(e, a)}
                 className="flex flex-col overflow-hidden rounded-lg border border-border-color bg-bg-secondary"
               >
                 <button

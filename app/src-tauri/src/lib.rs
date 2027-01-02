@@ -2820,6 +2820,18 @@ pub fn run() {
             #[cfg(feature = "culling")]
             atlas::commands::atlas_save_video,
             #[cfg(feature = "culling")]
+            atlas::commands::atlas_save_image,
+            #[cfg(feature = "culling")]
+            atlas::commands::atlas_copy_image,
+            #[cfg(feature = "culling")]
+            atlas::commands::atlas_share_author,
+            #[cfg(feature = "culling")]
+            atlas::commands::atlas_card_fonts,
+            #[cfg(feature = "culling")]
+            atlas::commands::atlas_card_font,
+            #[cfg(feature = "culling")]
+            atlas::commands::atlas_set_share_author,
+            #[cfg(feature = "culling")]
             atlas::commands::atlas_opening_photo,
             #[cfg(feature = "culling")]
             atlas::commands::atlas_set_opening_photo,

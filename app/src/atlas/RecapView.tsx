@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Compass, ImagePlus, TreePine } from "lucide-react";
+import { Compass, ImagePlus, Share2, TreePine } from "lucide-react";
 import type { Language } from "../i18n";
 import { Button, ErrorBanner } from "../ui";
 import {
@@ -10,9 +10,10 @@ import {
   regionDisplayName,
   speciesName,
   type Recap,
-  type RecapBar,
   type RegionInfo,
 } from "./atlasApi";
+import { ShareCardDialog } from "./ShareCardDialog";
+import { barLabel } from "./shareCard";
 import { barHeights, placeKind, splitPlaces, type MapTarget } from "./recap";
 
 interface Props {
@@ -46,6 +47,7 @@ export function RecapView({
   const [recap, setRecap] = useState<Recap | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [allPlaces, setAllPlaces] = useState(false);
+  const [sharing, setSharing] = useState(false);
 
   useEffect(() => {
     // 连着换年份时，只认最后一次要的 / When the year changes quickly only the last answer counts.
@@ -90,10 +92,6 @@ export function RecapView({
   }
 
   const { shown, more } = splitPlaces(recap.places);
-  const barLabel = (bar: RecapBar) =>
-    recap.year
-      ? new Date(2000, Number(bar.key) - 1, 1).toLocaleDateString(i18n.language, { month: "short" })
-      : bar.key;
   const notes = [
     recap.noPlace > 0 && t("atlas.recap.noPlace", { count: recap.noPlace }),
     recap.year && recap.noDate > 0 && t("atlas.recap.noDate", { count: recap.noDate }),
@@ -141,6 +139,16 @@ export function RecapView({
           ))}
           <option value={ALL}>{t("atlas.portfolio.allYears")}</option>
         </select>
+        <Button
+          size="sm"
+          variant="primary"
+          icon={Share2}
+          disabled={recap.artworks === 0}
+          title={recap.artworks === 0 ? t("atlas.share.needArtwork") : undefined}
+          onClick={() => setSharing(true)}
+        >
+          {t("atlas.share.make")}
+        </Button>
       </section>
 
       {recap.bars.length > 0 && (
@@ -150,7 +158,7 @@ export function RecapView({
           </h2>
           <ul className="flex gap-1.5">
             {recap.bars.map((bar, i) => {
-              const text = t("atlas.recap.bar", { label: barLabel(bar), species: bar.species, photos: bar.photos });
+              const text = t("atlas.recap.bar", { label: barLabel(recap, bar.key, lang), species: bar.species, photos: bar.photos });
               return (
                 <li key={bar.key} title={text} aria-label={text} className="flex max-w-28 min-w-0 flex-1 flex-col items-center gap-1">
                   <div className="flex h-28 w-full flex-col items-center justify-end gap-0.5">
@@ -159,7 +167,7 @@ export function RecapView({
                     <div className="w-full rounded-t bg-pick" style={{ height: `${heights[i] * 0.82}%` }} />
                   </div>
                   <span className="w-full truncate border-t border-border-color pt-1 text-center text-xs text-text-tertiary">
-                    {barLabel(bar)}
+                    {barLabel(recap, bar.key, lang)}
                   </span>
                 </li>
               );
@@ -227,6 +235,10 @@ export function RecapView({
 
       {notes.length > 0 && (
         <p className="text-xs text-text-tertiary">{notes.join(" ")}</p>
+      )}
+
+      {sharing && (
+        <ShareCardDialog target={{ kind: "year", recap }} regions={regions} onClose={() => setSharing(false)} />
       )}
     </div>
   );
