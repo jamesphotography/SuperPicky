@@ -546,6 +546,7 @@ export interface MenuLabels {
   tools?: string;
   openWorkbench?: string;
   openStats?: string;
+  openBest?: string;
   window: string;
   minimize: string;
   zoom: string;

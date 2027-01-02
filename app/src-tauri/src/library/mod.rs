@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::cull_folder::has_results;
 use crate::import_ledger::{normal, text};
@@ -54,6 +54,13 @@ CREATE TABLE IF NOT EXISTS photo(
     burst_id INTEGER, taken TEXT, camera TEXT, lat REAL, lon REAL, bbox TEXT, head TEXT,
     PRIMARY KEY(folder_id, stem)
 ) WITHOUT ROWID;
+-- 用户为一种鸟定的最佳；不随文件夹重新收录而清掉 / The user's choice per species; a new cull does not clear it.
+CREATE TABLE IF NOT EXISTS chosen(
+    species TEXT PRIMARY KEY,
+    stem TEXT NOT NULL,
+    taken TEXT,
+    camera TEXT
+);
 PRAGMA user_version = 1;";
 
 pub struct Library {
@@ -90,9 +97,53 @@ pub struct SpeciesSummary {
     pub key: String,
     pub class_id: Option<i64>,
     pub cn: Option<String>,
+    pub zh_tw: Option<String>,
     pub en: Option<String>,
     pub photos: usize,
     pub folders: usize,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Sort {
+    #[default]
+    Score,
+    Sharpness,
+    Aesthetics,
+    Rating,
+    Newest,
+    Oldest,
+}
+
+/// 怎么列一种鸟的照片 / How to list the photos of a species.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Query {
+    pub sort: Sort,
+    pub year: Option<String>,
+    pub place: Option<String>,
+    pub flying: bool,
+    /// 只列这张所在的那一幕，每张都列 / Only the moment this photo belongs to, every photo of it.
+    pub moment: Option<PathBuf>,
+    pub limit: usize,
+}
+
+impl Default for Query {
+    fn default() -> Self {
+        Query { sort: Sort::default(), year: None, place: None, flying: false, moment: None, limit: 10 }
+    }
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BestPhotos {
+    pub photos: Vec<RankedPhoto>,
+    /// 符合筛选的一共有几幕 / How many moments match the filter.
+    pub total: usize,
+    /// 可选的年份（新的在前）、地点，和飞版张数；不随筛选变 / The choices on offer, whatever the filter.
+    pub years: Vec<String>,
+    pub places: Vec<String>,
+    pub flying: usize,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -101,6 +152,8 @@ pub struct RankedPhoto {
     pub path: String,
     pub folder: String,
     pub stem: String,
+    /// 用户定的最佳 / The user's choice for the species.
+    pub chosen: bool,
     /// 所在硬盘接着 / Its drive is connected.
     pub online: bool,
     pub rating: i32,
@@ -119,8 +172,8 @@ pub struct RankedPhoto {
     /// 同一幕里这种鸟的张数，自己算一张 / Photos of the bird at that moment, itself included.
     pub scene_photos: usize,
     pub taken: Option<String>,
-    pub lat: Option<f64>,
-    pub lon: Option<f64>,
+    /// 国家或省州的代码 / Code of the state, or else the country.
+    pub place: Option<String>,
     pub bbox: Option<String>,
     pub head: Option<String>,
 }
@@ -381,75 +434,249 @@ impl Library {
         for (k, p) in self.keys(&photos).into_iter().zip(&photos) {
             let (s, folders) = all.entry(k.key.clone()).or_insert_with(|| {
                 let (cn, en) = (p.species_cn.clone(), p.species_en.clone());
-                (SpeciesSummary { key: k.key, class_id: k.class_id, cn, en, photos: 0, folders: 0 }, HashSet::new())
+                (SpeciesSummary { key: k.key, class_id: k.class_id, cn, zh_tw: None, en, photos: 0, folders: 0 }, HashSet::new())
             });
             s.photos += 1;
             folders.insert(p.folder_id);
         }
         let mut out: Vec<SpeciesSummary> =
             all.into_values().map(|(s, folders)| SpeciesSummary { folders: folders.len(), ..s }).collect();
+        // 名字以对照库为准：同一种鸟在各次选片里可能写法不同 / Names as in the reference, as culls may spell them differently.
+        let db = self.db();
+        for s in &mut out {
+            if let Some(known) = s.class_id.and_then(|id| crate::species_ref::species(&db, id)) {
+                (s.cn, s.zh_tw, s.en) = (known.zh, known.zh_tw, Some(known.en));
+            }
+        }
         out.sort_by(|a, b| b.photos.cmp(&a.photos).then_with(|| a.key.cmp(&b.key)));
         Ok(out)
     }
 
-    /// 一种鸟最好的照片，好的在前，同一幕只出一张。排名的范围是全部鸟片，不只这一种。
-    /// 用户自己给的 4、5 星（引擎最多给 3 星）排在算出来的前面。
+    /// 一种鸟的照片，默认好的在前，同一幕只出一张。分数在全部鸟片里排，不只这一种。
+    /// 按综合分排时，用户定的最佳在最前，接着是用户自己给的 4、5 星（引擎最多给 3 星）。
+    /// `place_of`：坐标换成地点代码。
     ///
-    /// The best photos of a species, one per moment, scored against all bird photos. The user's own 4
-    /// and 5 stars, which the engine never gives, go before the computed order.
-    pub fn best(&self, key: &str, limit: usize) -> Result<Vec<RankedPhoto>, String> {
+    /// The photos of a species, by default the best first, one per moment, scored against all bird
+    /// photos. By score, the user's choice leads, then their own 4 and 5 stars, which the engine never
+    /// gives. `place_of` turns coordinates into a place code.
+    pub fn best(&self, key: &str, query: &Query, place_of: &dyn Fn(f64, f64) -> Option<String>) -> Result<BestPhotos, String> {
         let (folders, photos) = self.photos()?;
         let measures: Vec<Measures> = photos.iter().map(|p| p.measures.clone()).collect();
         let keys = self.keys(&photos);
-        let mut mine: Vec<(&Photo, rank::Score)> =
-            photos.iter().zip(scores(&measures)).zip(&keys).filter(|(_, k)| k.key == key).map(|(p, _)| p).collect();
-        let stars = |p: &Photo| if p.rating >= 4 { p.rating } else { 0 };
-        mine.sort_by(|(a, x), (b, y)| {
-            (stars(b), y.passes)
-                .cmp(&(stars(a), x.passes))
-                .then(y.q.total_cmp(&x.q))
-                .then_with(|| (&a.taken, &a.stem).cmp(&(&b.taken, &b.stem)))
+        let chosen = self.chosen(key)?;
+        let mut present = Present::default();
+        let mut mine: Vec<Candidate> = photos
+            .iter()
+            .zip(scores(&measures))
+            .zip(&keys)
+            .filter(|(_, k)| k.key == key)
+            .filter_map(|((photo, score), _)| {
+                let (folder, state) = &folders[&photo.folder_id];
+                let (path, online) = (folder.path.join(&photo.rel), *state == DirState::Ok);
+                (!online || present.has(&path)).then(|| Candidate {
+                    chosen: chosen.as_ref().is_some_and(|c| c.is(photo)),
+                    place: photo.gps.and_then(|(lat, lon)| place_of(lat, lon)),
+                    photo,
+                    score,
+                    path,
+                    online,
+                })
+            })
+            .collect();
+
+        let mut years: Vec<String> = mine.iter().filter_map(|c| c.year()).map(str::to_string).collect();
+        years.sort_unstable_by(|a, b| b.cmp(a));
+        years.dedup();
+        let mut places: Vec<String> = mine.iter().filter_map(|c| c.place.clone()).collect();
+        places.sort_unstable();
+        places.dedup();
+        let flying = mine.iter().filter(|c| c.photo.measures.flying).count();
+        let moment = query.moment.as_ref().map(|path| {
+            let path = normal(path);
+            mine.iter().find(|c| c.path == path).map(|c| c.photo)
         });
-        let mut shown: Vec<&Photo> = Vec::new();
-        let mut out: Vec<RankedPhoto> = Vec::new();
-        for (p, score) in mine {
-            if let Some(i) = shown.iter().position(|q| same_moment(p, q)) {
-                out[i].scene_photos += 1;
-                continue;
+        mine.retain(|c| {
+            if let Some(shot) = moment {
+                return shot.is_some_and(|shot| same_moment(c.photo, shot));
             }
-            let (folder, state) = &folders[&p.folder_id];
-            let path = folder.path.join(&p.rel);
-            let online = *state == DirState::Ok;
-            // 张数够了还要看完，才知道每一幕有几张 / Past the limit, only the counts still matter.
-            if out.len() >= limit || (online && !path.is_file()) {
-                continue;
+            (query.year.is_none() || query.year.as_deref() == c.year())
+                && (query.place.is_none() || query.place == c.place)
+                && (!query.flying || c.photo.measures.flying)
+        });
+
+        // 先按要看的顺序排，每一幕由排最前的那张代表；按时间排时由最好的代表，挑完再排时间。
+        // Each moment is shown by whichever comes first in the order asked for. By time that would be
+        // arbitrary, so the best is taken and only then put in order of time.
+        mine.sort_by(|a, b| a.compare(b, query.sort));
+        let mut shown: Vec<(Candidate, usize)> = Vec::new();
+        for c in mine {
+            match shown.iter_mut().find(|(s, _)| moment.is_none() && same_moment(c.photo, s.photo)) {
+                Some((_, count)) => *count += 1,
+                None => shown.push((c, 1)),
             }
-            shown.push(p);
-            out.push(RankedPhoto {
-                path: text(&path),
-                folder: text(&folder.path),
-                stem: p.stem.clone(),
-                online,
-                rating: p.rating,
-                score: score.q,
-                passes: score.passes,
-                sharpness: p.measures.sharpness(),
-                aesthetics: p.measures.topiq,
-                flying: p.measures.flying,
-                focus: p.measures.focus.clone(),
-                species_cn: p.species_cn.clone(),
-                species_en: p.species_en.clone(),
-                species_conf: p.species_conf,
-                species_locked: p.species_locked,
-                scene_photos: 1,
-                taken: p.taken.clone(),
-                lat: p.gps.map(|g| g.0),
-                lon: p.gps.map(|g| g.1),
-                bbox: p.bbox.clone(),
-                head: p.head.clone(),
+        }
+        if matches!(query.sort, Sort::Newest | Sort::Oldest) {
+            shown.sort_by_key(|(c, _)| match c.photo.seconds {
+                Some(s) => (false, if query.sort == Sort::Newest { -s } else { s }),
+                None => (true, 0),
             });
         }
-        Ok(out)
+        Ok(BestPhotos {
+            total: shown.len(),
+            photos: shown
+                .into_iter()
+                .take(query.limit)
+                .map(|(c, moment)| c.ranked(&folders[&c.photo.folder_id].0.path, moment))
+                .collect(),
+            years,
+            places,
+            flying,
+        })
+    }
+
+    fn chosen(&self, key: &str) -> Result<Option<Chosen>, String> {
+        self.db()
+            .query_row("SELECT stem, taken, camera FROM chosen WHERE species = ?1", [key], |r| {
+                Ok(Chosen { stem: r.get(0)?, taken: r.get(1)?, camera: r.get(2)? })
+            })
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    /// 把 `photo` 定为这种鸟的最佳；`None` 取消 / Makes `photo` the choice for a species; `None` clears it.
+    pub fn choose(&self, key: &str, photo: Option<&Path>) -> Result<(), String> {
+        let Some(path) = photo else {
+            return self.db().execute("DELETE FROM chosen WHERE species = ?1", [key]).map(|_| ()).map_err(|e| e.to_string());
+        };
+        let found = self.find(path).ok_or("photo is not in the bird library")?;
+        self.db()
+            .execute(
+                "INSERT OR REPLACE INTO chosen(species, stem, taken, camera)
+                 SELECT ?1, stem, taken, camera FROM photo WHERE folder_id = ?2 AND stem = ?3",
+                params![key, found.0, found.1],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// 照片改名后，定过的最佳跟着改；在重新收录之前调用 / Keeps a choice after a rename; call before the next sync.
+    pub fn renamed(&self, pairs: &[(PathBuf, PathBuf)]) {
+        for (from, to) in pairs {
+            let Some((folder, stem)) = self.find(from) else { continue };
+            let new = crate::superpicky::stem_key(&text(to));
+            let done = self.db().execute(
+                "UPDATE chosen SET stem = ?1 FROM photo p
+                 WHERE p.folder_id = ?2 AND p.stem = ?3
+                   AND chosen.stem = p.stem AND chosen.taken IS p.taken AND chosen.camera IS p.camera",
+                params![new, folder, stem],
+            );
+            if let Err(e) = done {
+                eprintln!("bird library: renamed: {e}");
+            }
+        }
+    }
+
+    /// 一张照片在总库里的位置：文件夹编号和文件名 / Where a photo is listed: folder id and stem.
+    fn find(&self, path: &Path) -> Option<(i64, String)> {
+        let stem = crate::superpicky::stem_key(&text(path));
+        let path = normal(path);
+        let folders = self.folder_rows().ok()?;
+        // 选片文件夹可以套着，取最里面的 / Culled folders may nest: the innermost counts.
+        let folder = folders.iter().filter(|f| path.starts_with(&f.path)).max_by_key(|f| f.path.components().count())?;
+        self.db()
+            .query_row("SELECT 1 FROM photo WHERE folder_id = ?1 AND stem = ?2", params![folder.id, stem], |_| Ok(()))
+            .ok()?;
+        Some((folder.id, stem))
+    }
+}
+
+struct Chosen {
+    stem: String,
+    taken: Option<String>,
+    camera: Option<String>,
+}
+
+impl Chosen {
+    fn is(&self, p: &Photo) -> bool {
+        self.stem == p.stem && self.taken == p.taken && self.camera == p.camera
+    }
+}
+
+/// 一次查询里的一张照片 / A photo within one query.
+struct Candidate<'a> {
+    photo: &'a Photo,
+    score: rank::Score,
+    path: PathBuf,
+    online: bool,
+    chosen: bool,
+    place: Option<String>,
+}
+
+impl Candidate<'_> {
+    fn year(&self) -> Option<&str> {
+        self.photo.seconds.and(self.photo.taken.as_deref()?.get(..4))
+    }
+
+    /// 谁排前面；同分时比综合分，再比时间，结果每次都一样。
+    /// Which goes first; ties fall back to the score and then the time, so the order is stable.
+    fn compare(&self, other: &Self, sort: Sort) -> std::cmp::Ordering {
+        let high = |a: Option<f64>, b: Option<f64>| b.unwrap_or(f64::NEG_INFINITY).total_cmp(&a.unwrap_or(f64::NEG_INFINITY));
+        let (a, b) = (&self.photo.measures, &other.photo.measures);
+        let stars = |c: &Self| if c.photo.rating >= 4 { c.photo.rating } else { 0 };
+        let by_score = (other.chosen, stars(other), other.score.passes)
+            .cmp(&(self.chosen, stars(self), self.score.passes))
+            .then(other.score.q.total_cmp(&self.score.q))
+            .then_with(|| (&self.photo.taken, &self.photo.stem).cmp(&(&other.photo.taken, &other.photo.stem)));
+        match sort {
+            Sort::Score | Sort::Newest | Sort::Oldest => by_score,
+            Sort::Sharpness => high(a.sharpness(), b.sharpness()).then(by_score),
+            Sort::Aesthetics => high(a.topiq, b.topiq).then(by_score),
+            Sort::Rating => other.photo.rating.cmp(&self.photo.rating).then(by_score),
+        }
+    }
+
+    fn ranked(&self, folder: &Path, moment: usize) -> RankedPhoto {
+        let p = self.photo;
+        RankedPhoto {
+            path: text(&self.path),
+            folder: text(folder),
+            stem: p.stem.clone(),
+            chosen: self.chosen,
+            online: self.online,
+            rating: p.rating,
+            score: self.score.q,
+            passes: self.score.passes,
+            sharpness: p.measures.sharpness(),
+            aesthetics: p.measures.topiq,
+            flying: p.measures.flying,
+            focus: p.measures.focus.clone(),
+            species_cn: p.species_cn.clone(),
+            species_en: p.species_en.clone(),
+            species_conf: p.species_conf,
+            species_locked: p.species_locked,
+            scene_photos: moment,
+            taken: p.taken.as_deref().and_then(crate::atlas::db::normalize_exif_datetime),
+            place: self.place.clone(),
+            bbox: p.bbox.clone(),
+            head: p.head.clone(),
+        }
+    }
+}
+
+/// 照片还在不在。一个文件夹只列一次，网络硬盘上比逐个查快得多。
+/// Whether photos are still there, listing each folder once: far quicker than asking one by one on a
+/// network drive.
+#[derive(Default)]
+struct Present(HashMap<PathBuf, HashSet<std::ffi::OsString>>);
+
+impl Present {
+    fn has(&mut self, path: &Path) -> bool {
+        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return false };
+        let names = self.0.entry(dir.to_path_buf()).or_insert_with(|| {
+            std::fs::read_dir(dir).map(|d| d.flatten().map(|e| e.file_name()).collect()).unwrap_or_default()
+        });
+        // 大小写或 Unicode 写法不同时，名单里没有但文件在 / The listing may spell the name differently.
+        names.contains(name) || path.is_file()
     }
 }
 

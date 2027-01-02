@@ -73,6 +73,8 @@ interface Props {
   /** 启动画面还在：开场等它走了再播 / The splash is still up: the opening waits for it. */
   held?: boolean;
   onOpenPhoto?: (folder: string, fileName: string) => void;
+  /** 看这种鸟在各文件夹里的照片 / Shows a species' photos across folders. */
+  onOpenBest?: (key: string) => void;
   onClose: () => void;
 }
 
@@ -85,7 +87,7 @@ async function readOpening(since: string | null, year: string | null = null): Pr
   return { opening, orders: tree.orders, families };
 }
 
-export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
+export function AtlasPage({ held, onOpenPhoto, onOpenBest, onClose }: Props) {
   const { t } = useTranslation();
   const { startupMode, startPageChosen } = useSettings();
   const [tab, setTab] = useState<Tab>("tree");
@@ -471,6 +473,7 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
               void refresh();
             }}
             onOpenPhoto={onOpenPhoto}
+            onOpenBest={onOpenBest}
             onSpecies={setDetailClassId}
             onWarning={setError}
             onNotice={setNotice}

@@ -302,7 +302,10 @@ mod records {
             let paths: Vec<PathBuf> = done.iter().map(|(_, to)| to.clone()).collect();
             let rename = || rename_photos(&self.state, &self.cfg, done);
             error_of(&match &self.keeper {
-                Some(keeper) => keeper.after(&paths, rename),
+                Some(keeper) => {
+                    keeper.library.renamed(done);
+                    keeper.after(&paths, rename)
+                }
                 None => rename(),
             })
         }

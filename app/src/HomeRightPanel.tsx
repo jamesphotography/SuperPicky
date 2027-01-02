@@ -13,6 +13,7 @@ export interface HomeRightPanelProps {
   onOpenBirdId: () => void;
   onOpenSpeciesLookup: () => void;
   onOpenIngest: () => void;
+  onOpenBest?: () => void;
   onOpenStats?: () => void;
   onOpenVideoAnalysis?: () => void;
   canIdentify: boolean;
@@ -38,6 +39,7 @@ export function HomeRightPanel({
   onOpenBirdId,
   onOpenSpeciesLookup,
   onOpenIngest,
+  onOpenBest,
   onOpenStats,
   onOpenVideoAnalysis,
   canIdentify,
@@ -69,7 +71,7 @@ export function HomeRightPanel({
             <Download size={ICON.sm} className="shrink-0 text-text-secondary" />
             <span className="truncate">{t("ingest.toolbarBtn")}</span>
           </button>
-          <LabTools onOpenStats={onOpenStats} onOpenVideoAnalysis={onOpenVideoAnalysis} />
+          <LabTools onOpenBest={onOpenBest} onOpenStats={onOpenStats} onOpenVideoAnalysis={onOpenVideoAnalysis} />
         </div>
       </section>
 

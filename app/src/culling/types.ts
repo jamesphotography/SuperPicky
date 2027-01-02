@@ -108,7 +108,7 @@ export type CullingInfoProps = Pick<
 >;
 export type CullingHomePanelProps = Pick<
   HomeRightPanelProps,
-  | "spRun" | "onOpenBirdId" | "onOpenSpeciesLookup" | "onOpenStats" | "onOpenVideoAnalysis"
+  | "spRun" | "onOpenBirdId" | "onOpenSpeciesLookup" | "onOpenBest" | "onOpenStats" | "onOpenVideoAnalysis"
   | "canIdentify" | "canLookupSpecies"
 >;
 export type CullingHelpProps = Pick<

@@ -1758,6 +1758,7 @@ export default function App() {
         tools: t("menu.tools"),
         openWorkbench: t("menu.openWorkbench"),
         openStats: t("menu.openStats"),
+        openBest: t("menu.openBest"),
         birdid: t("menu.birdid"),
         speciesLookup: t("menu.speciesLookup"),
         animation: t("menu.animation"),

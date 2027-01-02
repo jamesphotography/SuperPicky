@@ -540,7 +540,7 @@ export interface MetaEntry {
   value: string;
 }
 
-const BIRDTHUMB_ORIGIN = IS_WINDOWS ? "http://birdthumb.localhost" : "birdthumb://localhost";
+export const BIRDTHUMB_ORIGIN = IS_WINDOWS ? "http://birdthumb.localhost" : "birdthumb://localhost";
 
 // 缩略图按 id 寻址，而高清替换沿用 id、删除后 id 会复用：改过数据就换地址，免得用到缓存旧图。
 // Thumbnails are addressed by id, which an upgrade keeps and a delete frees, so any edit changes the address.

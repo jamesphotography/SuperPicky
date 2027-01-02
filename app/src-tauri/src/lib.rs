@@ -1392,6 +1392,9 @@ struct MenuLabels {
     #[cfg(feature = "culling")]
     #[serde(default)]
     open_stats: Option<String>,
+    #[cfg(feature = "culling")]
+    #[serde(default)]
+    open_best: Option<String>,
     window: String,
     minimize: String,
     zoom: String,
@@ -2618,6 +2621,8 @@ pub fn run() {
             library::commands::bird_library_species,
             #[cfg(feature = "culling")]
             library::commands::bird_library_best,
+            #[cfg(feature = "culling")]
+            library::commands::bird_library_choose,
             #[cfg(feature = "culling")]
             library::commands::bird_library_scan,
             #[cfg(feature = "culling")]

@@ -33,7 +33,16 @@ impl Setup {
     }
 
     fn best(&self, key: &str) -> Vec<String> {
-        self.library.best(key, 50).unwrap().into_iter().map(|p| p.stem).collect()
+        self.stems(key, &Query::default())
+    }
+
+    fn list(&self, key: &str, query: &Query) -> BestPhotos {
+        // 南半球算一个地方，北半球算另一个 / The hemispheres stand in for places.
+        self.library.best(key, query, &|lat, _| Some(if lat < 0.0 { "AU".into() } else { "GB".into() })).unwrap()
+    }
+
+    fn stems(&self, key: &str, query: &Query) -> Vec<String> {
+        self.list(key, query).photos.into_iter().map(|p| p.stem).collect()
     }
 
     fn species(&self) -> Vec<(String, usize, usize)> {
@@ -116,8 +125,9 @@ fn best_photos_come_from_all_folders_one_per_burst() {
     s.sync(&b);
     // The same burst number in another folder is another burst; the one failing the gates is last.
     assert_eq!(s.best("name:robin"), ["02", "04", "01", "05"]);
-    assert_eq!(s.library.best("name:robin", 2).unwrap().len(), 2);
-    let first = &s.library.best("name:robin", 1).unwrap()[0];
+    let two = s.list("name:robin", &Query { limit: 2, ..Query::default() });
+    assert_eq!((two.photos.len(), two.total), (2, 4));
+    let first = &two.photos[0];
     assert_eq!((first.scene_photos, first.path.as_str()), (2, &*text(&a.root.join("02.NEF"))));
     assert_eq!(s.species(), [("name:robin".to_string(), 5, 2), ("name:wren".to_string(), 1, 1)]);
 
@@ -146,8 +156,8 @@ fn shots_of_one_moment_show_once() {
     }
     s.sync(&day);
     // 04 is 11 s from 02, which was shown; being near 03 does not matter, as 03 is not shown.
-    let best = s.library.best("name:robin", 50).unwrap();
-    let got: Vec<_> = best.iter().map(|p| (&*p.stem, p.scene_photos)).collect();
+    let best = s.list("name:robin", &Query::default());
+    let got: Vec<_> = best.photos.iter().map(|p| (&*p.stem, p.scene_photos)).collect();
     assert_eq!(got, [("02", 3), ("04", 1), ("05", 1)]);
 }
 
@@ -221,6 +231,95 @@ fn a_parent_folder_brings_in_every_culled_folder_below() {
     assert_eq!(s.library.folders().unwrap().len(), 2);
 }
 
+#[test]
+fn photos_can_be_sorted_and_filtered() {
+    let s = Setup::new();
+    let day = s.day("day");
+    for (stem, sharp) in [("01", 300.0), ("02", 900.0), ("03", 600.0), ("04", 50.0)] {
+        day.add(stem, "Robin", sharp, None);
+    }
+    day.run(
+        "ALTER TABLE photos ADD COLUMN gps_latitude REAL; ALTER TABLE photos ADD COLUMN gps_longitude REAL;
+         UPDATE photos SET nima_score = 7, is_flying = 1, gps_latitude = -33, gps_longitude = 151 WHERE filename = '01';
+         UPDATE photos SET rating = 1, date_time_original = '2025:03:01 08:00:00' WHERE filename = '02';
+         UPDATE photos SET rating = 3, gps_latitude = 51, gps_longitude = 0 WHERE filename = '03';
+         UPDATE photos SET nima_score = NULL, date_time_original = NULL WHERE filename = '04';",
+    );
+    s.sync(&day);
+    let by = |sort| s.stems("name:robin", &Query { sort, ..Query::default() });
+    assert_eq!(by(Sort::Sharpness), ["02", "03", "01", "04"]);
+    assert_eq!(by(Sort::Aesthetics)[0], "01");
+    assert_eq!(by(Sort::Aesthetics)[3], "04");
+    assert_eq!(by(Sort::Rating)[0], "03");
+    assert_eq!(by(Sort::Rating)[3], "02");
+    // Without a time a photo comes last either way.
+    assert_eq!(by(Sort::Newest), ["03", "01", "02", "04"]);
+    assert_eq!(by(Sort::Oldest), ["02", "01", "03", "04"]);
+
+    let all = s.list("name:robin", &Query { year: Some("2025".into()), ..Query::default() });
+    assert_eq!((all.photos.len(), all.photos[0].stem.as_str(), all.flying), (1, "02", 1));
+    // The choices offered do not shrink with the filter.
+    assert_eq!((all.years, all.places), (vec!["2026".into(), "2025".into()], vec!["AU".to_string(), "GB".into()]));
+    assert_eq!(s.stems("name:robin", &Query { flying: true, ..Query::default() }), ["01"]);
+    assert_eq!(s.stems("name:robin", &Query { place: Some("GB".into()), ..Query::default() }), ["03"]);
+}
+
+/// 展开一幕：只列那一幕的每一张，不受筛选影响 / Opening a moment lists every photo of it, whatever the filter.
+#[test]
+fn a_moment_can_be_opened() {
+    let s = Setup::new();
+    let day = s.day("day");
+    day.add("01", "Robin", 800.0, Some(1));
+    day.add("02", "Robin", 400.0, Some(1));
+    day.add("03", "Robin", 900.0, None);
+    s.sync(&day);
+    let opened = s.list("name:robin", &Query { moment: Some(day.root.join("02.NEF")), flying: true, ..Query::default() });
+    assert_eq!(opened.photos.iter().map(|p| p.stem.as_str()).collect::<Vec<_>>(), ["01", "02"]);
+    assert_eq!(opened.total, 2);
+}
+
+/// 按时间排时，每一幕仍由最好的那张代表 / By time, each moment is still shown by its best photo.
+#[test]
+fn a_moment_is_shown_by_its_best_photo_when_sorted_by_time() {
+    let s = Setup::new();
+    let day = s.day("day");
+    day.add("01", "Robin", 800.0, Some(1));
+    day.add("02", "Robin", 400.0, Some(1));
+    day.add("03", "Robin", 300.0, None);
+    s.sync(&day);
+    assert_eq!(s.stems("name:robin", &Query { sort: Sort::Newest, ..Query::default() }), ["03", "01"]);
+}
+
+/// 用户定的最佳排第一；重新收录、改文件名都不丢，改成别的鸟就不算。
+/// The photo the user chose comes first and survives a new cull and a rename, but not another species.
+#[test]
+fn the_users_choice_comes_first_and_is_kept() {
+    let s = Setup::new();
+    let day = s.day("day");
+    day.add("01", "Robin", 300.0, None);
+    day.add("02", "Robin", 900.0, None);
+    s.sync(&day);
+    let low = day.root.join("01.NEF");
+    s.library.choose("name:robin", Some(&low)).unwrap();
+    assert!(s.list("name:robin", &Query::default()).photos[0].chosen);
+    assert_eq!(s.best("name:robin"), ["01", "02"]);
+
+    std::fs::rename(&low, day.root.join("new.NEF")).unwrap();
+    s.library.renamed(&[(low, day.root.join("new.NEF"))]);
+    day.run("UPDATE photos SET filename = 'new', current_path = 'new.NEF' WHERE filename = '01'");
+    s.sync(&day);
+    assert_eq!(s.best("name:robin"), ["new", "02"]);
+
+    day.run("UPDATE photos SET bird_species_en = 'Wren' WHERE filename = 'new'");
+    s.sync(&day);
+    assert!(!s.list("name:wren", &Query::default()).photos[0].chosen);
+
+    s.library.choose("name:robin", Some(&day.root.join("02.NEF"))).unwrap();
+    s.library.choose("name:robin", None).unwrap();
+    assert!(!s.list("name:robin", &Query::default()).photos[0].chosen);
+    assert!(s.library.choose("name:robin", Some(Path::new("/nowhere/x.NEF"))).is_err());
+}
+
 /// 中文名和英文名指同一种鸟；没有鸟种的单独一组 / One species under either name; unnamed birds apart.
 #[test]
 fn names_of_one_species_are_one_species() {
@@ -255,13 +354,14 @@ fn a_recorded_path_stays_in_its_folder() {
 fn rank_real_folders() {
     let (root, out) = (std::env::var("BV_LIBRARY_ROOT").unwrap(), std::env::var("BV_LIBRARY_OUT").unwrap());
     let names = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources").join("species_ref.sqlite");
-    let library = Library::open(Path::new(":memory:"), &names).unwrap();
+    let db = std::env::var("BV_LIBRARY_DB").unwrap_or(":memory:".into());
+    let library = Library::open(Path::new(&db), &names).unwrap();
     let t = std::time::Instant::now();
     let scanned = library.scan(Path::new(&root), |_| true);
     eprintln!("{scanned:?} in {:?}", t.elapsed());
     let t = std::time::Instant::now();
     let species = library.species().unwrap();
     eprintln!("{} species in {:?}", species.len(), t.elapsed());
-    let best: Vec<_> = species.iter().map(|s| (s, library.best(&s.key, 24).unwrap())).collect();
+    let best: Vec<_> = species.iter().map(|s| (s, library.best(&s.key, &Query { limit: 24, ..Query::default() }, &|_, _| None).unwrap().photos)).collect();
     std::fs::write(out, serde_json::to_string(&(library.folders().unwrap(), best)).unwrap()).unwrap();
 }

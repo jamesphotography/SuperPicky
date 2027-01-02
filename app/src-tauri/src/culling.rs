@@ -9,13 +9,14 @@ use super::*;
 use crate::marks::Store;
 
 /// 选鸟部分的菜单项，前端按 id 处理 / Culling menu entries, handled by the front end by id.
-pub(crate) const MENU_ACTIONS: [&str; 8] = ["apple-photos", "bird-crop", "open-workbench", "open-stats", "birdid", "species-lookup", "animation", "pano-stitch"];
+pub(crate) const MENU_ACTIONS: [&str; 9] = ["apple-photos", "bird-crop", "open-workbench", "open-stats", "open-best", "birdid", "species-lookup", "animation", "pano-stitch"];
 
 pub(crate) struct CullingMenu {
     pub(crate) bird_crop_item: MenuItem<Wry>,
     pub(crate) tools_submenu: Submenu<Wry>,
     open_workbench_item: MenuItem<Wry>,
     open_stats_item: MenuItem<Wry>,
+    open_best_item: MenuItem<Wry>,
     birdid_item: MenuItem<Wry>,
     species_lookup_item: MenuItem<Wry>,
     animation_item: MenuItem<Wry>,
@@ -33,6 +34,7 @@ impl CullingMenu {
         let bird_crop_item = MenuItemBuilder::with_id("bird-crop", "Crop Grid to Birds (Z)").enabled(false).build(app)?;
         let open_workbench_item = MenuItemBuilder::with_id("open-workbench", "Smart Culling Workbench").build(app)?;
         let open_stats_item = MenuItemBuilder::with_id("open-stats", "Bird Statistics").build(app)?;
+        let open_best_item = MenuItemBuilder::with_id("open-best", "Best Photos by Species").build(app)?;
         let birdid_item = MenuItemBuilder::with_id("birdid", "Identify Bird…")
             .accelerator("CmdOrCtrl+Shift+I")
             .enabled(false)
@@ -52,6 +54,7 @@ impl CullingMenu {
         let mut tools_builder = SubmenuBuilder::new(app, "Tools")
             .item(&open_workbench_item)
             .item(&open_stats_item)
+            .item(&open_best_item)
             .separator()
             .item(&birdid_item)
             .item(&species_lookup_item)
@@ -66,6 +69,7 @@ impl CullingMenu {
             tools_submenu,
             open_workbench_item,
             open_stats_item,
+            open_best_item,
             birdid_item,
             species_lookup_item,
             animation_item,
@@ -79,6 +83,7 @@ impl CullingMenu {
             (&labels.bird_crop, &self.bird_crop_item),
             (&labels.open_workbench, &self.open_workbench_item),
             (&labels.open_stats, &self.open_stats_item),
+            (&labels.open_best, &self.open_best_item),
             (&labels.birdid, &self.birdid_item),
             (&labels.species_lookup, &self.species_lookup_item),
             (&labels.animation, &self.animation_item),

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Bird, FolderOpen, Pencil, RefreshCw, Star, Trash2 } from "lucide-react";
+import { ArrowLeft, Bird, Crown, FolderOpen, Pencil, RefreshCw, Star, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { reveal } from "../api";
 import type { Language } from "../i18n";
@@ -28,6 +28,7 @@ import { useEscape } from "./escLayers";
 import { ConfirmRemoveDialog } from "./ConfirmRemoveDialog";
 import { EditArtworkDialog } from "./EditArtworkDialog";
 import { useArtworkMenu } from "./ArtworkMenu";
+import { birdLibrarySpecies, type LibrarySpecies } from "../library/libraryApi";
 
 interface Props {
   classId: number;
@@ -38,6 +39,7 @@ interface Props {
   onWarning: (message: string) => void;
   onNotice: (message: string) => void;
   onOpenPhoto?: (folder: string, fileName: string) => void;
+  onOpenBest?: (key: string) => void;
   onSpecies: (classId: number) => void;
 }
 
@@ -47,6 +49,7 @@ export function SpeciesArchiveDetail({
   onBack,
   onChanged,
   onOpenPhoto,
+  onOpenBest,
   onSpecies,
   onWarning,
   onNotice,
@@ -76,6 +79,18 @@ export function SpeciesArchiveDetail({
   useEffect(() => {
     void load();
   }, [load]);
+
+  /** 选过片的照片里有几张是它 / How many culled photos show it. */
+  const [culled, setCulled] = useState<LibrarySpecies | null>(null);
+  useEffect(() => {
+    let alive = true;
+    birdLibrarySpecies()
+      .then((all) => alive && setCulled(all.find((s) => s.classId === classId) ?? null))
+      .catch((e) => console.error("atlas: bird library", e));
+    return () => {
+      alive = false;
+    };
+  }, [classId]);
 
   const sp = data?.species;
 
@@ -143,6 +158,11 @@ export function SpeciesArchiveDetail({
                 .join(" › ")}
             </p>
           </div>
+        )}
+        {culled && onOpenBest && (
+          <Button size="sm" variant="secondary" icon={Crown} onClick={() => onOpenBest(culled.key)}>
+            {t("best.fromAtlas", { count: culled.photos })}
+          </Button>
         )}
       </div>
 

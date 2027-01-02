@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::keeper::Keeper;
-use super::{FolderInfo, Library, RankedPhoto, ScanResult, SpeciesSummary};
+use super::{BestPhotos, FolderInfo, Library, Query, ScanResult, SpeciesSummary};
 use crate::run_mark::RunMarks;
 
 pub struct LibraryState {
@@ -57,8 +57,35 @@ pub async fn bird_library_species(state: State<'_, LibraryState>) -> Result<Vec<
 }
 
 #[tauri::command]
-pub async fn bird_library_best(key: String, limit: usize, state: State<'_, LibraryState>) -> Result<Vec<RankedPhoto>, String> {
-    blocking(&state, move |l| l.best(&key, limit)).await
+pub async fn bird_library_best(
+    key: String,
+    query: Query,
+    state: State<'_, LibraryState>,
+    geo: State<'_, Arc<crate::geo::GeoState>>,
+) -> Result<BestPhotos, String> {
+    let geo = Arc::clone(&geo);
+    blocking(&state, move |l| {
+        let geo = geo.geo();
+        // 同一处拍的很多张只查一次 / Photos from one spot are looked up once.
+        let seen = std::cell::RefCell::new(std::collections::HashMap::new());
+        l.best(&key, &query, &|lat, lon| {
+            let spot = ((lat * 100.0).round() as i64, (lon * 100.0).round() as i64);
+            seen.borrow_mut()
+                .entry(spot)
+                .or_insert_with(|| {
+                    let at = geo.locate(lat, lon);
+                    at.region.or(at.country)
+                })
+                .clone()
+        })
+    })
+    .await
+}
+
+/// 定一张为这种鸟的最佳；`path` 为空则取消 / Sets the user's best photo of a species, or clears it.
+#[tauri::command]
+pub async fn bird_library_choose(key: String, path: Option<PathBuf>, state: State<'_, LibraryState>) -> Result<(), String> {
+    blocking(&state, move |l| l.choose(&key, path.as_deref())).await
 }
 
 /// 把 `root` 之下以前选过的文件夹收进来，进度发 `bird-library-scan`。
