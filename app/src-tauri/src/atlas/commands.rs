@@ -26,6 +26,7 @@ use super::record_batch::{self, BatchProgress, BatchRecordItem, BatchRecordResul
 use super::record_import::{self, AddFieldRecordRequest, AddFieldRecordResult, SpeciesArchiveDetail};
 use super::region_map::{self, MapRegionPolygon, RegionMapStats};
 use super::region_needs::{self, RegionNeedsSnapshot};
+use super::share;
 use super::thumbs::AtlasThumbs;
 use super::tree::{self, FamilyNode, GenusNode, TreeOverview, TreeScope};
 
@@ -273,19 +274,55 @@ pub async fn atlas_demo_species(class_ids: Vec<i64>, state: State<'_, AtlasState
     blocking(&state, move |e| Ok(opening::demo_species(&e.db, &class_ids))).await
 }
 
-/// 保存界面编好的开场视频：内容是原始字节，路径以 base64url 放在 `x-path` 头里。
-/// Saves the opening video the front end encoded: raw bytes, with the path as base64url in `x-path`.
-#[tauri::command]
-pub async fn atlas_save_video(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+/// 保存界面生成的文件：内容是原始字节，路径以 base64url 放在 `x-path` 头里。
+/// Saves a file the front end made: raw bytes, with the path as base64url in `x-path`.
+async fn save_upload(
+    request: tauri::ipc::Request<'_>,
+    save: fn(&str, &[u8]) -> Result<String, String>,
+) -> Result<String, String> {
     let path = request
         .headers()
         .get("x-path")
         .and_then(|v| v.to_str().ok())
         .and_then(super::thumbs::decode_path)
         .ok_or("bad_request")?;
-    let tauri::ipc::InvokeBody::Raw(video) = request.body() else { return Err("bad_request".into()) };
-    let video = video.clone();
-    tauri::async_runtime::spawn_blocking(move || opening::save_video(&path, &video)).await.map_err(|e| e.to_string())?
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("bad_request".into()) };
+    let data = data.clone();
+    tauri::async_runtime::spawn_blocking(move || save(&path, &data)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn atlas_save_video(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    save_upload(request, opening::save_video).await
+}
+
+#[tauri::command]
+pub async fn atlas_save_image(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    save_upload(request, share::save_image).await
+}
+
+/// 把分享卡放进剪贴板，内容是 JPEG 的原始字节 / Puts a share card on the clipboard; the body is the raw JPEG.
+#[tauri::command]
+pub async fn atlas_copy_image(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let tauri::ipc::InvokeBody::Raw(jpeg) = request.body() else { return Err("bad_request".into()) };
+    let jpeg = jpeg.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (rgba, w, h) = share::decode_image(&jpeg)?;
+        app.clipboard().write_image(&tauri::image::Image::new_owned(rgba, w, h)).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn atlas_share_author(state: State<'_, AtlasState>) -> Result<Option<String>, String> {
+    blocking(&state, |e| Ok(share::share_author(&e.db))).await
+}
+
+#[tauri::command]
+pub async fn atlas_set_share_author(author: Option<String>, state: State<'_, AtlasState>) -> Result<(), String> {
+    blocking(&state, move |e| share::set_share_author(&e.db, author.as_deref())).await
 }
 
 #[tauri::command]

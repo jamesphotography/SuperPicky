@@ -12,5 +12,6 @@ pub mod record_batch;
 pub mod record_import;
 pub mod region_map;
 pub mod region_needs;
+pub mod share;
 pub mod thumbs;
 pub mod tree;
