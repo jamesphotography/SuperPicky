@@ -1296,6 +1296,9 @@
       "noEncoder": "这台电脑的系统不支持生成 H.264 视频，暂时无法导出。"
     },
     "share": {
+      "suggested": "推荐",
+      "myFonts": "我的字体",
+      "fontFailed": "用不了「{{name}}」，已换回款式自带的字体。",
       "text": "文字",
       "zh": "中文",
       "en": "English",

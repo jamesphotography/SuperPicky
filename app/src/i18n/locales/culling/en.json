@@ -1319,6 +1319,9 @@
       "noEncoder": "This computer's system cannot create H.264 video, so the export is not available."
     },
     "share": {
+      "suggested": "Suggested",
+      "myFonts": "My fonts",
+      "fontFailed": "“{{name}}” cannot be used, so the style’s own font is back.",
       "text": "Text",
       "zh": "Chinese",
       "en": "English",

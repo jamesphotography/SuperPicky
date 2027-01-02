@@ -2826,6 +2826,10 @@ pub fn run() {
             #[cfg(feature = "culling")]
             atlas::commands::atlas_share_author,
             #[cfg(feature = "culling")]
+            atlas::commands::atlas_card_fonts,
+            #[cfg(feature = "culling")]
+            atlas::commands::atlas_card_font,
+            #[cfg(feature = "culling")]
             atlas::commands::atlas_set_share_author,
             #[cfg(feature = "culling")]
             atlas::commands::atlas_opening_photo,

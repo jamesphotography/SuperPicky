@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CARD_SIZES, type Rect, type SingleWords } from "./shareCard";
+import { CARD_SIZES, faceAlias, type Rect, type SingleWords } from "./shareCard";
 import { CARD_SIZE, inkOn, paintCard, yearCells, type Card, type CardLook, type Picture } from "./shareCardPaint";
 
 interface Word extends Rect {
@@ -148,6 +148,12 @@ describe("type", () => {
       expect(w.font.indexOf("Georgia")).toBeGreaterThan(0);
       expect(w.font.indexOf("Georgia")).toBeLessThan(w.font.indexOf("Kaiti"));
     }
+  });
+  it("puts the user's own fonts first, and the style's behind them for what they lack", () => {
+    const name = drawn("gallery", { han: "font:Brush", latin: "font:Gill" })[0].font;
+    const at = [faceAlias("Gill"), "Palatino", faceAlias("Brush"), "Songti"].map((f) => name.indexOf(f));
+    expect(Math.min(...at)).toBeGreaterThan(0);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
   });
   it("keeps the style's own Latin face when only the Chinese one is chosen", () => {
     const name = drawn("gallery", { han: "sans" })[0].font;

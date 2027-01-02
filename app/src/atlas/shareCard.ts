@@ -10,6 +10,7 @@ import {
   regionDisplayName,
   speciesName,
   type ArtworkItem,
+  type FontFamily,
   type Recap,
   type RegionInfo,
 } from "./atlasApi";
@@ -24,8 +25,10 @@ export const CARD_SIZES = ["small", "standard", "large"] as const;
 export const HAN_FACES = ["auto", "sans", "song", "kai"] as const;
 export const LATIN_FACES = ["auto", "poppins", "palatino", "georgia"] as const;
 export type CardSize = (typeof CARD_SIZES)[number];
-export type HanFace = (typeof HAN_FACES)[number];
-export type LatinFace = (typeof LATIN_FACES)[number];
+/** 用户自己装的字体，后面是字体名 / A font the user installed, followed by its name. */
+export type OwnFace = `font:${string}`;
+export type HanFace = (typeof HAN_FACES)[number] | OwnFace;
+export type LatinFace = (typeof LATIN_FACES)[number] | OwnFace;
 export type CardShape = (typeof CARD_SHAPES)[number];
 export type CardTone = (typeof CARD_TONES)[number];
 export type SingleStyle = (typeof SINGLE_STYLES)[number];
@@ -74,6 +77,28 @@ export const DEFAULT_OPTIONS: CardOptions = {
 export const cardLanguage = (chosen: CardOptions["lang"], ui: Language): Language =>
   chosen === null ? ui : chosen === "en" ? "en" : ui === "zh-TW" ? "zh-TW" : "zh-CN";
 
+const OWN = "font:";
+export const ownFace = (name: string): OwnFace => `font:${name}`;
+/** 是用户自己的字体就给出名字 / The name when it is one of the user's own fonts. */
+export const ownName = (face: string): string | null => (face.startsWith(OWN) && face.length > OWN.length ? face.slice(OWN.length) : null);
+
+/** 字体名里什么字符都可能有，样式里改用这个代号 / Font names may hold any character, so styles use this instead. */
+export const faceAlias = (name: string) => `own-${[...name].map((c) => c.codePointAt(0)!.toString(36)).join("-")}`;
+
+/** 列给用户挑的字体：中文要写得出卡上的简体或繁体，英文不要带汉字的。
+ *  The fonts to choose from: Chinese ones must write the card's script, Latin ones must hold no Chinese. */
+export function fontsFor(
+  kind: "han" | "latin",
+  fonts: readonly FontFamily[],
+  card: Language,
+  ui: Language,
+): { name: string; label: string }[] {
+  return fonts
+    .filter((f) => (kind === "latin" ? f.latin && !f.hans && !f.hant : card === "zh-TW" ? f.hant : f.hans))
+    .map((f) => ({ name: f.name, label: ui !== "en" && f.zh && /\p{Script=Han}/u.test(f.zh) ? f.zh : f.name }))
+    .sort((a, b) => a.label.localeCompare(b.label, ui));
+}
+
 /** 上次的选择；读不懂的逐项退回默认 / The last choices; whatever makes no sense falls back one by one. */
 export function parseOptions(saved: string | null): CardOptions {
   let raw: unknown = null;
@@ -85,6 +110,8 @@ export function parseOptions(saved: string | null): CardOptions {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const show = (o.show && typeof o.show === "object" ? o.show : {}) as Record<string, unknown>;
   const pick = <T extends string>(v: unknown, known: readonly T[], other: T) => known.find((k) => k === v) ?? other;
+  const face = <T extends string>(v: unknown, known: readonly T[]) =>
+    typeof v === "string" && ownName(v) ? (v as OwnFace) : pick(v, known, known[0]);
   const flag = (v: unknown, other: boolean) => (typeof v === "boolean" ? v : other);
   const d = DEFAULT_OPTIONS;
   return {
@@ -102,8 +129,8 @@ export function parseOptions(saved: string | null): CardOptions {
     credit: flag(o.credit, d.credit),
     lang: o.lang === "zh" || o.lang === "en" ? o.lang : d.lang,
     size: pick(o.size, CARD_SIZES, d.size),
-    han: pick(o.han, HAN_FACES, d.han),
-    latin: pick(o.latin, LATIN_FACES, d.latin),
+    han: face(o.han, HAN_FACES),
+    latin: face(o.latin, LATIN_FACES),
   };
 }
 

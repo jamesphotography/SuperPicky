@@ -1296,6 +1296,9 @@
       "noEncoder": "這台電腦的系統不支援產生 H.264 影片，暫時無法匯出。"
     },
     "share": {
+      "suggested": "推薦",
+      "myFonts": "我的字型",
+      "fontFailed": "無法使用「{{name}}」，已換回款式自帶的字型。",
       "text": "文字",
       "zh": "中文",
       "en": "English",

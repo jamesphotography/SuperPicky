@@ -8,6 +8,7 @@ import type { Language } from "../i18n";
 import { IS_MAC } from "../platform";
 import { Button, ErrorBanner, IconButton, SegmentedControl, Switch, ICON } from "../ui";
 import {
+  atlasCardFonts,
   atlasCopyImage,
   atlasErrorText,
   atlasListArtworks,
@@ -16,9 +17,11 @@ import {
   atlasShareAuthor,
   atlasThumbUrl,
   type ArtworkItem,
+  type FontFamily,
   type Recap,
   type RegionInfo,
 } from "./atlasApi";
+import { loadOwnFont } from "./cardFonts";
 import { useEscape } from "./escLayers";
 import { loadImage } from "./openingPictures";
 import { APP_NAME } from "./openingVideo";
@@ -27,8 +30,11 @@ import {
   cardFileName,
   cardLanguage,
   coverCrop,
+  fontsFor,
   HAN_FACES,
   LATIN_FACES,
+  ownFace,
+  ownName,
   parseOptions,
   pickWorks,
   plumageOf,
@@ -97,24 +103,38 @@ function CardCanvas({ card, look, density, className }: { card: Card; look: Card
   return <canvas ref={ref} className={className} style={{ aspectRatio: `${w} / ${h}` }} />;
 }
 
-interface FaceSelectProps<T extends string> {
+interface FaceSelectProps<T extends HanFace | LatinFace> {
   label: string;
   faces: readonly { id: T; label: string }[];
+  fonts: readonly { name: string; label: string }[];
   value: T;
   disabled: boolean;
   onChange: (face: T) => void;
 }
 
-function FaceSelect<T extends string>({ label, faces, value, disabled, onChange }: FaceSelectProps<T>) {
+function FaceSelect<T extends HanFace | LatinFace>({ label, faces, fonts, value, disabled, onChange }: FaceSelectProps<T>) {
+  const { t } = useTranslation();
+  const own = ownName(value);
   return (
     <label className="flex min-w-0 flex-col gap-1 text-xs text-text-secondary">
       {label}
       <select className={FIELD} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value as T)}>
-        {faces.map((face) => (
-          <option key={face.id} value={face.id}>
-            {face.label}
-          </option>
-        ))}
+        <optgroup label={t("atlas.share.suggested")}>
+          {faces.map((face) => (
+            <option key={face.id} value={face.id}>
+              {face.label}
+            </option>
+          ))}
+        </optgroup>
+        <optgroup label={t("atlas.share.myFonts")}>
+          {/* 列表还没读来，或换了卡片语言，选中的也要看得见 / The chosen one shows even while it is not listed. */}
+          {own && !fonts.some((f) => f.name === own) && <option value={value}>{own}</option>}
+          {fonts.map((f) => (
+            <option key={f.name} value={ownFace(f.name)}>
+              {f.label}
+            </option>
+          ))}
+        </optgroup>
       </select>
     </label>
   );
@@ -128,6 +148,11 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
   /** 卡上的语言可以和界面不同 / The card may speak another language than the interface. */
   const lang = cardLanguage(options.lang, ui);
   const tc = useMemo(() => i18n.getFixedT(lang), [i18n, lang]);
+  const [fonts, setFonts] = useState<readonly FontFamily[]>([]);
+  const hanFonts = useMemo(() => fontsFor("han", fonts, lang, ui), [fonts, lang, ui]);
+  const latinFonts = useMemo(() => fontsFor("latin", fonts, lang, ui), [fonts, lang, ui]);
+  /** 卡上正在用的字体；自己的字体读好了才换上 / The faces in use; the user's own take over once loaded. */
+  const [faces, setFaces] = useState<{ han: HanFace; latin: LatinFace }>({ han: "auto", latin: "auto" });
   const [author, setAuthor] = useState("");
   const [title, setTitle] = useState("");
   const [font, setFont] = useState<string | null>(null);
@@ -168,6 +193,10 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
     void Promise.all([400, 500, 600, 700].map((w) => document.fonts.load(`${w} 20px ${family}`)))
       .catch(() => {})
       .then(() => alive && setFont(family));
+    // 列不出来也能做卡，只是少了自己的字体 / Cards can still be made without the list.
+    atlasCardFonts()
+      .then((all) => alive && setFonts(all))
+      .catch(() => {});
     atlasShareAuthor()
       .then((a) => alive && !named.current && setAuthor(a ?? ""))
       .catch(() => {});
@@ -225,14 +254,40 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
     };
   }, [works, pictures, ranked]);
 
+  useEffect(() => {
+    let alive = true;
+    const { han, latin } = options;
+    const load = async (key: "han" | "latin", name: string | null) => {
+      if (!name) return true;
+      try {
+        await loadOwnFont(name);
+        return true;
+      } catch {
+        if (alive) {
+          change({ [key]: "auto" });
+          setError(t("atlas.share.fontFailed", { name }));
+        }
+        return false;
+      }
+    };
+    void Promise.all([load("han", ownName(han)), load("latin", ownName(latin))]).then(
+      (ok) => alive && ok.every(Boolean) && setFaces({ han, latin }),
+    );
+    return () => {
+      alive = false;
+    };
+    // 只在换字体时重来 / Only a change of font matters here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [options.han, options.latin]);
+
   const swatches = useMemo(() => (photo ? swatchesOf(photo) : []), [photo]);
   const look = useMemo<CardLook | null>(
     () =>
       font === null
         ? null
         : { shape: options.shape, tone: options.tone, author: author.trim(), appName: options.credit ? APP_NAME[lang] : "", font,
-            han: options.han, latin: options.latin, size: options.size },
-    [font, options.shape, options.tone, options.credit, options.han, options.latin, options.size, author, lang],
+            han: faces.han, latin: faces.latin, size: options.size },
+    [font, options.shape, options.tone, options.credit, faces, options.size, author, lang],
   );
 
   /** 同样的内容，换一种款式 / The same content in any style. */
@@ -520,6 +575,7 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
               <div className="grid grid-cols-2 gap-2">
                 <FaceSelect<HanFace>
                   label={t("atlas.share.hanFace")}
+                  fonts={hanFonts}
                   faces={HAN_FACES.map((id) => ({ id, label: t(`atlas.share.${id}`) }))}
                   value={options.han}
                   disabled={busy}
@@ -527,6 +583,7 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
                 />
                 <FaceSelect<LatinFace>
                   label={t("atlas.share.latinFace")}
+                  fonts={latinFonts}
                   faces={LATIN_FACES.map((id) => ({ id, label: t(`atlas.share.${id}`) }))}
                   value={options.latin}
                   disabled={busy}

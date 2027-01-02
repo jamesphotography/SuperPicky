@@ -775,6 +775,16 @@ export const atlasSaveVideo = (path: string, video: ArrayBuffer) =>
 export const atlasSaveImage = (path: string, jpeg: ArrayBuffer) =>
   invoke<string>("atlas_save_image", jpeg, { headers: { "x-path": toBase64Url(path) } });
 export const atlasCopyImage = (jpeg: ArrayBuffer) => invoke<void>("atlas_copy_image", jpeg);
+export interface FontFamily {
+  name: string;
+  /** 字体自带的中文名 / The Chinese name the font gives itself. */
+  zh: string | null;
+  hans: boolean;
+  hant: boolean;
+  latin: boolean;
+}
+export const atlasCardFonts = () => invoke<FontFamily[]>("atlas_card_fonts");
+export const atlasCardFont = (family: string, bold: boolean) => invoke<ArrayBuffer>("atlas_card_font", { family, bold });
 export const atlasShareAuthor = () => invoke<string | null>("atlas_share_author");
 export const atlasSetShareAuthor = (author: string | null) => invoke<void>("atlas_set_share_author", { author });
 export const atlasOpeningPhoto = () => invoke<number | null>("atlas_opening_photo");

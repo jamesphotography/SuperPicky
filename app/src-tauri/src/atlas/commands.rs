@@ -19,6 +19,7 @@ use super::archive::{
 };
 use super::culled::CulledShots;
 use super::db::{AtlasConfig, AtlasDb, load_config, save_config, save_settings};
+use super::fonts;
 use super::ingest::{self, InboxSummary, IngestProgress, Prepared};
 use super::opening::{self, Opening};
 use super::recap::{self, Recap};
@@ -313,6 +314,22 @@ pub async fn atlas_copy_image(app: AppHandle, request: tauri::ipc::Request<'_>) 
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// 电脑里装的字体 / The fonts installed on this computer.
+#[tauri::command]
+pub async fn atlas_card_fonts() -> Result<Vec<fonts::FontFamily>, String> {
+    tauri::async_runtime::spawn_blocking(fonts::families).await.map_err(|e| e.to_string())
+}
+
+/// 一款字体的文件内容，网页控件自己用不了用户装的字体。
+/// The file of one font, because the WebView cannot use installed fonts by itself.
+#[tauri::command]
+pub async fn atlas_card_font(family: String, bold: bool) -> Result<tauri::ipc::Response, String> {
+    let data = tauri::async_runtime::spawn_blocking(move || fonts::font_file(&family, bold))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(data))
 }
 
 #[tauri::command]

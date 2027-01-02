@@ -7,6 +7,8 @@ import {
   fitText,
   gridCells,
   cardLanguage,
+  faceAlias,
+  fontsFor,
   parseOptions,
   pickWorks,
   plumageOf,
@@ -185,6 +187,27 @@ describe("options and file names", () => {
     const mine = { ...DEFAULT_OPTIONS, lang: "en", size: "large", han: "kai", latin: "georgia" } as const;
     expect(parseOptions(JSON.stringify(mine))).toEqual(mine);
     expect(parseOptions('{"lang":"fr","size":9,"han":"x","latin":null}')).toEqual(DEFAULT_OPTIONS);
+  });
+  it("remembers a font of the user's own", () => {
+    const mine = { ...DEFAULT_OPTIONS, han: "font:方正 清刻本\"悦宋", latin: "font:Gill Sans" } as const;
+    expect(parseOptions(JSON.stringify(mine))).toEqual(mine);
+    expect(parseOptions('{"han":"font:"}').han).toBe("auto");
+  });
+  it("offers each language the fonts that can write it, under the name its reader knows", () => {
+    const font = (name: string, over: object) => ({ name, zh: null, hans: false, hant: false, latin: true, ...over });
+    const all = [
+      font("FZQingKe", { zh: "方正清刻本", hans: true }), font("Ming TC", { hant: true }),
+      font("Gill Sans", {}), font("Dingbats", { latin: false }), font("Odd", { zh: "Regular", hans: true }), font("Both", { hans: true, hant: true }),
+    ];
+    expect(fontsFor("han", all, "zh-CN", "zh-CN")).toEqual([{ name: "FZQingKe", label: "方正清刻本" }, { name: "Both", label: "Both" }, { name: "Odd", label: "Odd" }]);
+    expect(fontsFor("han", all, "zh-TW", "zh-TW").map((f) => f.name)).toEqual(["Both", "Ming TC"]);
+    expect(fontsFor("han", all, "en", "en").map((f) => f.label)).toEqual(["Both", "FZQingKe", "Odd"]);
+    // 有汉字的字体排在最前会把中文也接管 / One with Chinese in it would take over the Chinese as well.
+    expect(fontsFor("latin", all, "zh-CN", "zh-CN").map((f) => f.name)).toEqual(["Gill Sans"]);
+  });
+  it("gives a font an alias that is safe in a style sheet", () => {
+    expect(faceAlias('A "b"; 字')).toMatch(/^[a-z0-9-]+$/);
+    expect(faceAlias("ab")).not.toBe(faceAlias("a b"));
   });
   it("follows the interface until a language is chosen", () => {
     expect(cardLanguage(null, "zh-TW")).toBe("zh-TW");

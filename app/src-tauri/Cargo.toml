@@ -31,6 +31,9 @@ base64 = "0.23"
 turbojpeg = { version = "1.5.1", default-features = false, features = ["pkg-config"] }
 tauri-plugin-single-instance = "2"
 tiny_http = { version = "0.12", optional = true }
+# 分享卡列出并读取用户装的字体 / Lists and reads installed fonts for the share cards
+fontdb = { version = "0.24", optional = true, default-features = false, features = ["std", "fs", "memmap"] }
+ttf-parser = { version = "0.25", optional = true }
 notify = "8"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -64,5 +67,5 @@ windows = { version = "0.62", features = [
 [features]
 default = ["culling"]
 # 选鸟部分；看图版用 --no-default-features 编译 / The culling part; the viewer edition is built without it.
-culling = ["dep:tiny_http", "dep:tauri-plugin-clipboard-manager", "dep:objc2-core-image"]
+culling = ["dep:tiny_http", "dep:fontdb", "dep:ttf-parser", "dep:tauri-plugin-clipboard-manager", "dep:objc2-core-image"]
 vendor-turbojpeg = ["bv-preview/vendor-turbojpeg"]

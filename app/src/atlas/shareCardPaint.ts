@@ -8,8 +8,10 @@
  */
 import {
   coverCrop,
+  faceAlias,
   fitText,
   gridCells,
+  ownName,
   wrapName,
   type CardShape,
   type CardSize,
@@ -46,23 +48,26 @@ export interface CardLook {
 }
 
 /** 两个系统各有的字体，前面没有的自动用后面的 / Faces found on either system; a missing one gives way to the next. */
-const LATIN: Record<Exclude<LatinFace, "auto">, string> = {
+const LATIN = {
   poppins: '"Poppins"',
   palatino: '"Palatino", "Palatino Linotype", "Book Antiqua"',
   georgia: '"Georgia"',
 };
-const HAN: Record<Exclude<HanFace, "auto">, string> = {
+const HAN = {
   sans: '"PingFang SC", "PingFang TC", "Microsoft YaHei", "Microsoft JhengHei"',
   song: '"Songti SC", "Songti TC", "Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", "STZhongsong", "SimSun"',
   kai: '"Kaiti SC", "Kaiti TC", "STKaiti", "KaiTi", "DFKai-SB"',
 };
 
-/** 英文字体排在前面，它没有汉字，汉字就落到后面的中文字体。
- *  The Latin face comes first; it has no Chinese, so Chinese falls through to the face after it. */
+const pickFace = (face: string, known: Record<string, string>): string | undefined => known[face];
+
+/** 自己的字体缺字时，由款式的字体补上。英文字体排在前面，它没有汉字，汉字就落到后面的中文字体。
+ *  The style's own faces fill in what the user's font lacks. The Latin face comes first; it has no Chinese, so Chinese falls through to the face after it. */
 function family(look: CardLook, serif: boolean): string {
-  const latin = look.latin !== "auto" ? look.latin : serif ? "palatino" : look.han !== "auto" ? "poppins" : null;
-  const han = look.han !== "auto" ? look.han : serif ? "song" : null;
-  return [latin && LATIN[latin], han && HAN[han], serif ? "serif" : look.font].filter(Boolean).join(", ");
+  const mine = [look.latin, look.han].map((f) => ownName(f)).map((n) => n && `"${faceAlias(n)}"`);
+  const latin = pickFace(look.latin, LATIN) ?? (serif ? LATIN.palatino : mine[1] || look.han !== "auto" ? LATIN.poppins : null);
+  const han = pickFace(look.han, HAN) ?? (serif ? HAN.song : null);
+  return [mine[0], latin, mine[1], han, serif ? "serif" : look.font].filter(Boolean).join(", ");
 }
 
 const SCALE: Record<CardSize, number> = { small: 0.88, standard: 1, large: 1.2 };
