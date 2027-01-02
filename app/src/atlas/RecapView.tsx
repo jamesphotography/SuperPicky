@@ -120,7 +120,7 @@ export function RecapView({
         )}
         <div className="text-sm tabular text-text-secondary">
           {[
-            t("atlas.opening.artworks", { count: recap.artworks }),
+            recap.artworks > 0 && t("atlas.opening.artworks", { count: recap.artworks }),
             recap.records > 0 && t("atlas.opening.records", { count: recap.records }),
             recap.places.length > 0 && t("atlas.opening.places", { count: recap.places.length }),
           ]
@@ -152,7 +152,7 @@ export function RecapView({
             {recap.bars.map((bar, i) => {
               const text = t("atlas.recap.bar", { label: barLabel(bar), species: bar.species, photos: bar.photos });
               return (
-                <li key={bar.key} title={text} aria-label={text} className="flex max-w-16 min-w-0 flex-1 flex-col items-center gap-1">
+                <li key={bar.key} title={text} aria-label={text} className="flex max-w-28 min-w-0 flex-1 flex-col items-center gap-1">
                   <div className="flex h-28 w-full flex-col items-center justify-end gap-0.5">
                     {bar.species > 0 && <span className="text-xs tabular text-text-secondary">{bar.species}</span>}
                     {/* 上面留一行给数字 / One line above is left for the number. */}
