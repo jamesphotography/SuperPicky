@@ -1133,7 +1133,8 @@
     "tabs": {
       "portfolio": "Portfolio",
       "tree": "Tree",
-      "needs": "Regional Needs"
+      "needs": "Regional Needs",
+      "recap": "Recap"
     },
     "setup": {
       "title": "Choose your artwork archive folder",
@@ -1316,6 +1317,22 @@
       "saved": "Saved {{name}}",
       "empty": "There are no photos of your own yet. Add a few and you can export a video.",
       "noEncoder": "This computer's system cannot create H.264 video, so the export is not available."
+    },
+    "recap": {
+      "year": "Year",
+      "species": "species",
+      "newSpecies": "{{count}} new",
+      "newHint": "Seen for the first time in your Tree of Life",
+      "byMonth": "Species by month",
+      "byYear": "Species by year",
+      "bar": "{{label}}: species {{species}}, photos {{photos}}",
+      "footprint": "Places",
+      "more": "{{count}} more",
+      "onMap": "Show on map",
+      "fresh": "New in {{year}}",
+      "noDate": "Photos without a date, counted only in All Years: {{count}}.",
+      "noPlace": "Photos without a place: {{count}}.",
+      "empty": "Your Tree of Life has no photos yet. Add a few and each year's recap appears here."
     },
     "opening": {
       "title": "Tree of Life opening",

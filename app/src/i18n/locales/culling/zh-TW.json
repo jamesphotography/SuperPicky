@@ -1110,7 +1110,8 @@
     "tabs": {
       "portfolio": "作品集",
       "tree": "樹圖",
-      "needs": "地區缺鳥"
+      "needs": "地區缺鳥",
+      "recap": "回顧"
     },
     "setup": {
       "title": "先設定你的成片歸檔目錄",
@@ -1293,6 +1294,22 @@
       "saved": "已儲存 {{name}}",
       "empty": "還沒有自己的照片。收進來幾張後就能匯出影片。",
       "noEncoder": "這台電腦的系統不支援產生 H.264 影片，暫時無法匯出。"
+    },
+    "recap": {
+      "year": "年份",
+      "species": "種鳥",
+      "newSpecies": "新增 {{count}} 種",
+      "newHint": "首次出現在生命樹裡的鳥種",
+      "byMonth": "逐月鳥種數",
+      "byYear": "逐年鳥種數",
+      "bar": "{{label}}：{{species}} 種，{{photos}} 張",
+      "footprint": "足跡",
+      "more": "還有 {{count}} 個",
+      "onMap": "在地圖上看",
+      "fresh": "{{year}} 年新增",
+      "noDate": "另有 {{count}} 張沒有拍攝時間，只計入「全部年份」。",
+      "noPlace": "{{count}} 張沒有地點。",
+      "empty": "生命樹裡還沒有照片。收進來幾張後，這裡會顯示每年的回顧。"
     },
     "opening": {
       "title": "生命樹開場",

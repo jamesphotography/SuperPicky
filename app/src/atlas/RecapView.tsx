@@ -1,0 +1,231 @@
+import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Compass, ImagePlus, TreePine } from "lucide-react";
+import type { Language } from "../i18n";
+import { Button, ErrorBanner } from "../ui";
+import {
+  atlasErrorText,
+  atlasRecap,
+  atlasThumbUrl,
+  regionDisplayName,
+  speciesName,
+  type Recap,
+  type RecapBar,
+  type RegionInfo,
+} from "./atlasApi";
+import { barHeights, splitPlaces } from "./recap";
+
+interface Props {
+  dataVersion: number;
+  regions: readonly RegionInfo[];
+  /** null：由后端挑最近有成片的一年；"all"：全部 / null lets the backend choose; "all" is every year. */
+  year: string | null;
+  onYear: (year: string) => void;
+  onSpecies: (classId: number) => void;
+  /** 到地图上看；地区为 null 时只带年份 / Shows it on the map; a null region carries the year only. */
+  onMap: (year: string | null, region: string | null) => void;
+  onImport: () => void;
+  onRecordFromCull: () => void;
+}
+
+const ALL = "all";
+
+/** 某一年（或全部）拍了多少种、在哪里拍的 / How many species in one year, or in all, and where. */
+export function RecapView({
+  dataVersion,
+  regions,
+  year,
+  onYear,
+  onSpecies,
+  onMap,
+  onImport,
+  onRecordFromCull,
+}: Props) {
+  const { t, i18n } = useTranslation();
+  const lang = i18n.language as Language;
+  const [recap, setRecap] = useState<Recap | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [allPlaces, setAllPlaces] = useState(false);
+
+  useEffect(() => {
+    // 连着换年份时，只认最后一次要的 / When the year changes quickly only the last answer counts.
+    let alive = true;
+    atlasRecap(year)
+      .then((r) => {
+        if (!alive) return;
+        setRecap(r);
+        setAllPlaces(false);
+        setError(null);
+      })
+      .catch((e) => alive && setError(atlasErrorText(e, t)));
+    return () => {
+      alive = false;
+    };
+  }, [year, dataVersion, t]);
+
+  const heights = useMemo(() => barHeights(recap?.bars ?? []), [recap]);
+
+  if (!recap) {
+    return error ? (
+      <ErrorBanner message={error} onDismiss={() => setError(null)} />
+    ) : (
+      <p className="py-10 text-center text-sm text-text-secondary">{t("atlas.loading")}</p>
+    );
+  }
+
+  if (recap.artworks + recap.records === 0 && recap.years.length === 0) {
+    return (
+      <div className="flex flex-col items-center gap-4 rounded-lg border border-dashed border-border-color bg-bg-secondary/50 p-10">
+        <p className="text-center text-sm text-text-secondary">{t("atlas.recap.empty")}</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button size="sm" variant="primary" icon={ImagePlus} onClick={onImport}>
+            {t("atlas.importBtn")}
+          </Button>
+          <Button size="sm" variant="secondary" icon={TreePine} onClick={onRecordFromCull}>
+            {t("atlas.batch.btn")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const { shown, more } = splitPlaces(recap.places);
+  const barLabel = (bar: RecapBar) =>
+    recap.year
+      ? new Date(2000, Number(bar.key) - 1, 1).toLocaleDateString(i18n.language, { month: "short" })
+      : bar.key;
+  const notes = [
+    recap.noPlace > 0 && t("atlas.recap.noPlace", { count: recap.noPlace }),
+    recap.year && recap.noDate > 0 && t("atlas.recap.noDate", { count: recap.noDate }),
+  ].filter(Boolean);
+
+  return (
+    <div className="flex flex-col gap-4">
+      {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+
+      <section className="flex flex-wrap items-end gap-x-8 gap-y-3 rounded-lg bg-bg-secondary px-5 py-4">
+        <div className="flex items-baseline gap-2">
+          <span className="text-5xl leading-none font-bold tabular text-text-primary">
+            {recap.species.toLocaleString()}
+          </span>
+          <span className="text-lg font-medium text-pick">{t("atlas.recap.species", { count: recap.species })}</span>
+        </div>
+        {recap.newSpecies !== null && (
+          <div>
+            <div className="text-lg font-semibold tabular text-text-primary">
+              {t("atlas.recap.newSpecies", { count: recap.newSpecies })}
+            </div>
+            <div className="text-xs text-text-tertiary">{t("atlas.recap.newHint")}</div>
+          </div>
+        )}
+        <div className="text-sm tabular text-text-secondary">
+          {[
+            t("atlas.opening.artworks", { count: recap.artworks }),
+            recap.records > 0 && t("atlas.opening.records", { count: recap.records }),
+            recap.places.length > 0 && t("atlas.opening.places", { count: recap.places.length }),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </div>
+        <div className="flex-1" />
+        <select
+          aria-label={t("atlas.recap.year")}
+          value={recap.year ?? ALL}
+          onChange={(e) => onYear(e.target.value)}
+          className="h-8 rounded-lg border border-border-color bg-bg-primary px-2 text-sm text-text-primary"
+        >
+          {recap.years.map((y) => (
+            <option key={y} value={y}>
+              {y}
+            </option>
+          ))}
+          <option value={ALL}>{t("atlas.portfolio.allYears")}</option>
+        </select>
+      </section>
+
+      {recap.bars.length > 0 && (
+        <section className="rounded-lg bg-bg-secondary px-5 py-4">
+          <h2 className="mb-3 text-sm font-semibold text-text-primary">
+            {recap.year ? t("atlas.recap.byMonth") : t("atlas.recap.byYear")}
+          </h2>
+          <ul className="flex gap-1.5">
+            {recap.bars.map((bar, i) => {
+              const text = t("atlas.recap.bar", { label: barLabel(bar), species: bar.species, photos: bar.photos });
+              return (
+                <li key={bar.key} title={text} aria-label={text} className="flex max-w-16 min-w-0 flex-1 flex-col items-center gap-1">
+                  <div className="flex h-28 w-full flex-col items-center justify-end gap-0.5">
+                    {bar.species > 0 && <span className="text-xs tabular text-text-secondary">{bar.species}</span>}
+                    {/* 上面留一行给数字 / One line above is left for the number. */}
+                    <div className="w-full rounded-t bg-pick" style={{ height: `${heights[i] * 0.82}%` }} />
+                  </div>
+                  <span className="w-full truncate border-t border-border-color pt-1 text-center text-xs text-text-tertiary">
+                    {barLabel(bar)}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {recap.places.length > 0 && (
+        <section className="rounded-lg bg-bg-secondary px-5 py-4">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-text-primary">{t("atlas.recap.footprint")}</h2>
+            <Button size="sm" variant="ghost" icon={Compass} onClick={() => onMap(recap.year, null)}>
+              {t("atlas.recap.onMap")}
+            </Button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {(allPlaces ? recap.places : shown).map((p) => (
+              <button
+                key={p.code}
+                type="button"
+                onClick={() => onMap(recap.year, p.code)}
+                className="flex items-baseline gap-2 rounded-md border border-border-color bg-bg-primary px-3 py-1.5 text-sm text-text-primary transition-colors hover:border-accent"
+              >
+                {regionDisplayName(p.code, regions, lang)}
+                <span className="font-semibold tabular text-pick">{p.species}</span>
+              </button>
+            ))}
+            {!allPlaces && more.length > 0 && (
+              <Button size="sm" variant="ghost" onClick={() => setAllPlaces(true)}>
+                {t("atlas.recap.more", { count: more.length })}
+              </Button>
+            )}
+          </div>
+        </section>
+      )}
+
+      {recap.fresh.length > 0 && (
+        <section>
+          <h2 className="mb-2 text-sm font-semibold text-text-primary">
+            {t("atlas.recap.fresh", { year: recap.year })}
+          </h2>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-3">
+            {recap.fresh.map(({ species, cover }) => (
+              <button
+                key={species.classId}
+                type="button"
+                onClick={() => onSpecies(species.classId)}
+                className="overflow-hidden rounded-lg border border-border-color bg-bg-secondary text-left transition-colors hover:border-accent"
+              >
+                <img
+                  src={atlasThumbUrl(cover.kind, cover.id, "s")}
+                  alt=""
+                  loading="lazy"
+                  className="aspect-[4/3] w-full bg-bg-primary object-cover"
+                />
+                <div className="truncate px-2.5 py-2 text-sm text-text-primary">{speciesName(species, lang)}</div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {notes.length > 0 && (
+        <p className="text-xs text-text-tertiary">{notes.join(" ")}</p>
+      )}
+    </div>
+  );
+}

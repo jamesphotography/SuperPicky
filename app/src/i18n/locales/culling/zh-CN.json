@@ -1110,7 +1110,8 @@
     "tabs": {
       "portfolio": "作品集",
       "tree": "树图",
-      "needs": "地区缺鸟"
+      "needs": "地区缺鸟",
+      "recap": "回顾"
     },
     "setup": {
       "title": "先设置你的成片归档目录",
@@ -1293,6 +1294,22 @@
       "saved": "已保存 {{name}}",
       "empty": "还没有自己的照片。收进来几张后就能导出视频。",
       "noEncoder": "这台电脑的系统不支持生成 H.264 视频，暂时无法导出。"
+    },
+    "recap": {
+      "year": "年份",
+      "species": "种鸟",
+      "newSpecies": "新增 {{count}} 种",
+      "newHint": "首次出现在生命树里的鸟种",
+      "byMonth": "逐月鸟种数",
+      "byYear": "逐年鸟种数",
+      "bar": "{{label}}：{{species}} 种，{{photos}} 张",
+      "footprint": "足迹",
+      "more": "还有 {{count}} 个",
+      "onMap": "在地图上看",
+      "fresh": "{{year}} 年新增",
+      "noDate": "另有 {{count}} 张没有拍摄时间，只计入「全部年份」。",
+      "noPlace": "{{count}} 张没有地点。",
+      "empty": "生命树里还没有照片。收进来几张后，这里会显示每年的回顾。"
     },
     "opening": {
       "title": "生命树开场",

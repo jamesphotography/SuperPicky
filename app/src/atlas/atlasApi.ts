@@ -496,6 +496,41 @@ export interface RegionMapStats {
   totalRecordOnlySpecies: number;
 }
 
+/** 一年（或全部）的数字 / The numbers of one year, or of all. */
+export interface Recap {
+  /** 有照片的年份，新的在前 / Years with photos, newest first. */
+  years: string[];
+  /** null 是全部 / null is every year. */
+  year: string | null;
+  species: number;
+  /** 首次出现在生命树里的鸟种；看全部时为 null / First seen in the atlas that year; null for all years. */
+  newSpecies: number | null;
+  artworks: number;
+  records: number;
+  places: RecapPlace[];
+  noPlace: number;
+  noDate: number;
+  bars: RecapBar[];
+  fresh: RecapSpecies[];
+}
+
+export interface RecapPlace {
+  code: string;
+  species: number;
+}
+
+export interface RecapBar {
+  /** "01"–"12"，或四位年份 / Or a four-digit year. */
+  key: string;
+  species: number;
+  photos: number;
+}
+
+export interface RecapSpecies {
+  species: SpeciesInfo;
+  cover: ThumbRef;
+}
+
 export interface MetaEntry {
   key: string;
   value: string;
@@ -751,6 +786,8 @@ export const atlasRegionList = () => invoke<RegionInfo[]>("atlas_region_list");
 export const atlasRegionMapGeometry = (level: number, parent: string | null) =>
   invoke<MapRegionPolygon[]>("atlas_region_map_geometry", { level, parent });
 export const atlasRegionMapStats = () => invoke<RegionMapStats>("atlas_region_map_stats");
+/** year：null 为最近有成片的一年，"all" 为全部 / null is the latest year with artworks, "all" is everything. */
+export const atlasRecap = (year: string | null) => invoke<Recap>("atlas_recap", { year });
 export const atlasRegionNeeds = (regionCode: string) => invoke<RegionNeedsSnapshot>("atlas_region_needs", { regionCode });
 export const atlasSearchSpecies = (query: string) => invoke<SpeciesInfo[]>("atlas_search_species", { query });
 export const atlasMatchSpeciesName = (name: string) => invoke<SpeciesInfo | null>("atlas_match_species_name", { name });
