@@ -4,6 +4,7 @@ import type { Rect } from "./shareCard";
 export interface Word extends Rect {
   text: string;
   font: string;
+  alpha: number;
 }
 
 /** 记下画了什么的假画布：每个字符宽 0.6 个字号 / A canvas that only takes notes; each character is 0.6 em wide. */
@@ -16,9 +17,10 @@ export function notebook() {
   const size = () => Number(/([\d.]+)px/.exec(state.font)![1]);
   const state = {
     font: "10px x",
+    globalAlpha: 1,
     measureText: (s: string) => ({ width: [...s].length * size() * 0.6 }),
     fillText: (text: string, x: number, y: number) =>
-      void words.push({ text, x, y: y - size() * 0.8, w: [...text].length * size() * 0.6, h: size(), font: state.font }),
+      void words.push({ text, x, y: y - size() * 0.8, w: [...text].length * size() * 0.6, h: size(), font: state.font, alpha: state.globalAlpha }),
     drawImage: (img: unknown, ...a: number[]) => {
       const [x, y, w, h] = a.slice(-4);
       sources.push(img);

@@ -1,6 +1,7 @@
 import clsx from "clsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -42,6 +43,8 @@ import {
   type IngestProgress,
   type RecordBatch,
   type RegionInfo,
+  atlasListArtworks,
+  type ArtworkItem,
   type Recap,
 } from "./atlasApi";
 import { useFolderDrop } from "../folderDrop";
@@ -55,12 +58,13 @@ import { autoPlays } from "./openingPlan";
 import { demoSeen, markDemoSeen, markSeen, readSeen, reducedMotion, sinceFor } from "./openingSeen";
 import type { MapTarget } from "./recap";
 import { PortfolioView } from "./PortfolioView";
-import type { ReelDraft } from "./reel";
+import { BEST_OF_YEAR, byTime, REEL_MIN, type ReelDraft } from "./reel";
+import { ReelDialog } from "./ReelDialog";
 import { RecapView } from "./RecapView";
 import { RegionNeedsView } from "./RegionNeedsView";
 import { SpeciesArchiveDetail } from "./SpeciesArchiveDetail";
 import { TreeOfLifeView } from "./TreeOfLifeView";
-import { yearTitle } from "./shareCard";
+import { rankCandidates, yearTitle } from "./shareCard";
 import { VideoExportDialog } from "./VideoExportDialog";
 
 type Tab = "tree" | "portfolio" | "needs" | "recap";
@@ -111,6 +115,8 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   const [dataVersion, setDataVersion] = useState(0);
   const [openingData, setOpeningData] = useState<(OpeningData & { demo: boolean }) | null>(null);
   const [videoData, setVideoData] = useState<{ data: OpeningData; heading?: string } | null>(null);
+  /** 从回顾页来的年度精选 / The best of a year, made from the Recap page. */
+  const [yearReel, setYearReel] = useState<{ recap: Recap; works: readonly ArtworkItem[] } | null>(null);
   // 选到一半去看别的分页，回来还在 / Kept here so a half-made selection survives a look at another tab.
   const [reel, setReel] = useState<ReelDraft | null>(null);
   // 今天还没播过：数据读好前先不显示页面，免得闪一下 / Due today: the page stays hidden until it starts, so nothing flashes.
@@ -157,12 +163,31 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
       .catch((e) => setError(atlasErrorText(e, t)));
   };
 
-  const exportYear = (recap: Recap) =>
-    readOpening(null, recap.year ?? "all")
-      .then((data) =>
-        data.opening.photos.length ? setVideoData({ data, heading: yearTitle(recap, t) }) : setNotice(t("atlas.video.empty")),
-      )
-      .catch((e) => setError(atlasErrorText(e, t)));
+  const exportYear = async (recap: Recap, kind: "tree" | "best") => {
+    try {
+      if (kind === "best") {
+        // 和分享卡同一套挑法，再按时间排 / Picked as for the share card, then put in order of time.
+        const works = rankCandidates(await atlasListArtworks({}), recap.year).slice(0, BEST_OF_YEAR);
+        if (works.length < REEL_MIN) setNotice(t("atlas.reel.tooFew", { min: REEL_MIN }));
+        else setYearReel({ recap, works: byTime(works) });
+        return;
+      }
+      const data = await readOpening(null, recap.year ?? "all");
+      if (data.opening.photos.length) setVideoData({ data, heading: yearTitle(recap, t) });
+      else setNotice(t("atlas.video.empty"));
+    } catch (e) {
+      setError(atlasErrorText(e, t));
+    }
+  };
+  const yearWordsFor = useCallback(
+    (tc: TFunction) => {
+      const recap = yearReel!.recap;
+      const count = `${recap.species.toLocaleString()} ${tc("atlas.recap.species", { count: recap.species })}`;
+      const fresh = recap.newSpecies ? tc("atlas.recap.newSpecies", { count: recap.newSpecies }) : "";
+      return { title: yearTitle(recap, tc), subtitle: [count, fresh].filter(Boolean).join("  ·  ") };
+    },
+    [yearReel],
+  );
 
   const replayOpening = () => {
     loadOpening(true)
@@ -303,7 +328,7 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   // 从访达 / 资源管理器拖成片或文件夹进来，等同「导入成片」。分析中和核对中不接收。
   // Dropping photos or folders is the same as Import; refused while preparing or reviewing.
   const drop = useFolderDrop(
-    preparing || reviewCandidates !== null || recordSource !== null || historyOpen || openingData !== null || videoData !== null || !!reel?.open,
+    preparing || reviewCandidates !== null || recordSource !== null || historyOpen || openingData !== null || videoData !== null || !!reel?.open || yearReel !== null,
     (paths) => void startIngest(paths),
     (e) => setError(atlasErrorText(e, t)),
     true,
@@ -558,6 +583,16 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
       )}
 
       {videoData && <VideoExportDialog {...videoData} regions={regions} onClose={() => setVideoData(null)} />}
+
+      {yearReel && (
+        <ReelDialog
+          works={yearReel.works}
+          regions={regions}
+          year={yearWordsFor}
+          onWorks={(works) => setYearReel({ ...yearReel, works })}
+          onClose={() => setYearReel(null)}
+        />
+      )}
 
       {historyOpen && (
         <RecordHistoryDialog

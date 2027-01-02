@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ArtworkItem, RegionInfo } from "./atlasApi";
-import { byTime, DEFAULT_REEL, moveWork, parseReelOptions, placeShot, REEL_MAX, reelAt, reelSeconds, reelTitle, shotStart, toggleWork } from "./reel";
+import { byTime, DEFAULT_REEL, moveWork, parseReelOptions, placeShot, REEL_MAX, reelAt, reelSeconds, reelTitle, REEL_STYLES, stillAt, toggleWork } from "./reel";
 
 const regions = [
   { code: "AU", parent: null, nameEn: "Australia", nameZh: "澳大利亚" },
@@ -11,14 +11,16 @@ const art = (id: number, shotAt: string | null, region: string | null = "AU-NT")
 const t = ((key: string) => key) as never;
 
 describe("the timeline of a reel", () => {
-  it("runs for about a minute with twenty photos", () => {
-    expect(reelSeconds(5)).toBeCloseTo(18.1);
-    expect(reelSeconds(20)).toBeCloseTo(60.1);
+  it("runs for about a minute with twenty photos, or half that in quick cuts", () => {
+    expect(reelSeconds(5, "cinema")).toBeCloseTo(18.1);
+    expect(reelSeconds(20, "cinema")).toBeCloseTo(60.1);
+    expect(reelSeconds(20, "quick")).toBeLessThan(31);
   });
-  it.each([5, 20])("never goes blank and never goes back (%i photos)", (n) => {
+  const all = REEL_STYLES.flatMap((style) => [5, 20].map((n) => [style, n] as const));
+  it.each(all)("never goes blank and never goes back (%s, %i photos)", (style, n) => {
     let last = 0;
-    for (let f = 0; f < Math.ceil(reelSeconds(n) * 30); f++) {
-      const { shots, caption, title, end } = reelAt(f / 30, n);
+    for (let f = 0; f < Math.ceil(reelSeconds(n, style) * 30); f++) {
+      const { shots, caption, title, end } = reelAt(f / 30, n, style);
       expect(shots[0].alpha).toBe(1);
       expect(shots.length).toBeLessThanOrEqual(2);
       for (const s of shots) {
@@ -33,14 +35,10 @@ describe("the timeline of a reel", () => {
     }
     expect(last).toBe(n - 1);
   });
-  it("opens with the first photo and the title, as the cover", () => {
-    expect(reelAt(0, 5)).toMatchObject({ shots: [{ index: 0, alpha: 1 }], title: 1, caption: null, end: 0 });
-  });
-  it("ends on the signature", () => {
-    expect(reelAt((Math.ceil(reelSeconds(5) * 30) - 1) / 30, 5)).toMatchObject({ title: 0, caption: null, end: 1 });
-  });
-  it("gives every photo its words in full", () => {
-    for (let i = 0; i < 5; i++) expect(reelAt(shotStart(i) + 1.4, 5)).toMatchObject({ caption: { index: i, alpha: 1 } });
+  it.each(REEL_STYLES)("%s opens on the title, gives every photo its words and ends on the signature", (style) => {
+    expect(reelAt(0, 5, style)).toMatchObject({ shots: [{ index: 0, alpha: 1 }], title: 1, caption: null, end: 0 });
+    for (let i = 0; i < 5; i++) expect(reelAt(stillAt(i, style), 5, style)).toMatchObject({ caption: { index: i, alpha: 1 } });
+    expect(reelAt((Math.ceil(reelSeconds(5, style) * 30) - 1) / 30, 5, style)).toMatchObject({ title: 0, caption: null, end: 1 });
   });
 });
 
@@ -104,8 +102,8 @@ describe("the photos of a reel", () => {
 });
 
 it("remembers the choices of a reel, and mends what makes no sense", () => {
-  const mine = { ...DEFAULT_REEL, shape: "landscape", lang: "en", han: "font:方正清刻本", size: "large", credit: false, show: { otherName: false, date: true, place: false } } as const;
+  const mine = { ...DEFAULT_REEL, style: "quick", shape: "landscape", lang: "en", han: "font:方正清刻本", size: "large", credit: false, show: { otherName: false, date: true, place: false } } as const;
   expect(parseReelOptions(JSON.stringify(mine))).toEqual(mine);
   for (const bad of [null, "{", "3", "null"]) expect(parseReelOptions(bad)).toEqual(DEFAULT_REEL);
-  expect(parseReelOptions('{"shape":"round","size":"small","show":{"date":"no"}}')).toEqual({ ...DEFAULT_REEL, size: "small" });
+  expect(parseReelOptions('{"style":"opera","shape":"round","size":"small","show":{"date":"no"}}')).toEqual({ ...DEFAULT_REEL, size: "small" });
 });

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Compass, Film, ImagePlus, Share2, TreePine } from "lucide-react";
+import { Compass, Film, ImagePlus, Images, Share2, TreePine } from "lucide-react";
 import type { Language } from "../i18n";
-import { Button, ErrorBanner } from "../ui";
+import { ContextMenu, MenuButton, Button, ErrorBanner } from "../ui";
 import {
   atlasErrorText,
   atlasRecap,
@@ -25,8 +25,9 @@ interface Props {
   onSpecies: (classId: number) => void;
   /** 到地图上看那一年 / Shows that year on the map. */
   onMap: (year: string | null, target: MapTarget) => void;
-  /** 读好数据、打开窗口后才返回 / Resolves once the window is open. */
-  onVideo: (recap: Recap) => Promise<void>;
+  /** 读好数据、打开窗口后才返回；tree 是生命树动画，best 是年度精选
+   *  Resolves once the window is open; "tree" is the animation, "best" a reel of the best photos. */
+  onVideo: (recap: Recap, kind: "tree" | "best") => Promise<void>;
   onImport: () => void;
   onRecordFromCull: () => void;
 }
@@ -52,6 +53,7 @@ export function RecapView({
   const [allPlaces, setAllPlaces] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [filming, setFilming] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     // 连着换年份时，只认最后一次要的 / When the year changes quickly only the last answer counts.
@@ -95,6 +97,11 @@ export function RecapView({
     );
   }
 
+  const film = (kind: "tree" | "best") => {
+    setMenu(null);
+    setFilming(true);
+    void onVideo(recap, kind).finally(() => setFilming(false));
+  };
   const { shown, more } = splitPlaces(recap.places);
   const notes = [
     recap.noPlace > 0 && t("atlas.recap.noPlace", { count: recap.noPlace }),
@@ -104,6 +111,12 @@ export function RecapView({
   return (
     <div className="flex flex-col gap-4">
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+      {menu && (
+        <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
+          <MenuButton icon={TreePine} label={t("atlas.video.tree")} onClick={() => film("tree")} />
+          <MenuButton icon={Images} label={t(recap.year ? "atlas.video.best" : "atlas.video.bestAll")} onClick={() => film("best")} />
+        </ContextMenu>
+      )}
 
       <section className="flex flex-wrap items-end gap-x-8 gap-y-3 rounded-lg bg-bg-secondary px-5 py-4">
         <div className="flex items-baseline gap-2">
@@ -159,9 +172,9 @@ export function RecapView({
           icon={Film}
           disabled={recap.artworks === 0 || filming}
           title={recap.artworks === 0 ? t("atlas.video.needArtwork") : undefined}
-          onClick={() => {
-            setFilming(true);
-            void onVideo(recap).finally(() => setFilming(false));
+          onClick={(e) => {
+            const box = e.currentTarget.getBoundingClientRect();
+            setMenu({ x: box.left, y: box.bottom + 4 });
           }}
         >
           {t("atlas.video.make")}

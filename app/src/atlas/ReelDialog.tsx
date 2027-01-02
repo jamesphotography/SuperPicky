@@ -1,23 +1,27 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import clsx from "clsx";
 import { ChevronLeft, ChevronRight, RectangleHorizontal, RectangleVertical, Trash2 } from "lucide-react";
 import { ErrorBanner, IconButton, SegmentedControl, Switch } from "../ui";
 import { atlasThumbUrl, type ArtworkItem, type RegionInfo } from "./atlasApi";
 import { loadWork } from "./openingPictures";
 import { APP_NAME } from "./openingVideo";
-import { moveWork, parseReelOptions, REEL_MIN, reelTitle, shotStart, type ReelOptions, type ReelShow } from "./reel";
+import { moveWork, parseReelOptions, REEL_MIN, REEL_STYLES, reelTitle, stillAt, type ReelOptions, type ReelShow, type ReelStyle } from "./reel";
 import { ReelPainter } from "./reelPaint";
 import { cardFileName, singleWords } from "./shareCard";
 import { AuthorField, FIELD, TextControls } from "./TextControls";
 import { useShareText } from "./useShareText";
 import { VideoDialog } from "./VideoDialog";
-import type { MakeFrames, VideoShape } from "./videoEncode";
+import { VIDEO_SIZE, type MakeFrames, type VideoShape } from "./videoEncode";
 
 interface Props {
   /** 按播放顺序 / In the order they are shown. */
   works: readonly ArtworkItem[];
   regions: readonly RegionInfo[];
+  /** 年度精选才有：建议的标题，和它下面的数字；语言跟着视频走
+   *  For the best of a year: the suggested title and the numbers below it, in the video's language. */
+  year?: (t: TFunction) => { title: string; subtitle: string };
   /** 换了顺序或移除了几张 / After reordering or removing. */
   onWorks: (works: readonly ArtworkItem[], moved: boolean) => void;
   onClose: () => void;
@@ -26,8 +30,18 @@ interface Props {
 const OPTIONS_KEY = "atlas.reel";
 const SHOW_KEYS: (keyof ReelShow)[] = ["otherName", "date", "place"];
 
+/** 一种风格的小样：停在某一刻的画面 / A sample of a style: one frame of it. */
+function Still({ make, t, shape }: { make: MakeFrames; t: number; shape: VideoShape }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    if (ref.current) make(ref.current, 0.12).draw(t);
+  }, [make, t]);
+  const [w, h] = VIDEO_SIZE[shape];
+  return <canvas ref={ref} className="max-h-full max-w-full rounded-sm" style={{ aspectRatio: `${w} / ${h}` }} />;
+}
+
 /** 把选好的几张成片做成一段影集视频 / Makes a photo reel of the chosen artworks. */
-export function ReelDialog({ works, regions, onWorks, onClose }: Props) {
+export function ReelDialog({ works, regions, year, onWorks, onClose }: Props) {
   const { t } = useTranslation();
   const [options, setOptions] = useState<ReelOptions>(() => parseReelOptions(localStorage.getItem(OPTIONS_KEY)));
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +53,9 @@ export function ReelDialog({ works, regions, onWorks, onClose }: Props) {
   const text = useShareText(options, change, setError);
   const { lang, tc, look, author } = text;
   const [typedTitle, setTypedTitle] = useState("");
-  const suggested = reelTitle(works, regions, lang, tc);
+  const ofYear = useMemo(() => year?.(tc), [year, tc]);
+  const suggested = ofYear?.title ?? reelTitle(works, regions, lang, tc);
+  const subtitle = ofYear?.subtitle ?? "";
   const title = typedTitle.trim() || suggested;
 
   /** null 是读不到 / Null when it cannot be read. */
@@ -65,7 +81,8 @@ export function ReelDialog({ works, regions, onWorks, onClose }: Props) {
         ? t("atlas.reel.tooFew", { min: REEL_MIN })
         : null;
 
-  const make = useMemo<MakeFrames | null>(() => {
+  /** 同样的内容，换一种风格 / The same content in any style. */
+  const makers = useMemo<Record<ReelStyle, MakeFrames> | null>(() => {
     if (!look || stuck) return null;
     const show = { ...options.show, sci: false, gear: false };
     const shots = works.flatMap((a) => {
@@ -74,9 +91,11 @@ export function ReelDialog({ works, regions, onWorks, onClose }: Props) {
     });
     // 一张都不能少 / Not one may be missing.
     if (shots.length < works.length) return null;
-    const all = { ...look, title, author, appName: options.credit ? APP_NAME[lang] : "" };
-    return (canvas, density) => new ReelPainter(canvas, shots, options.shape, all, density);
-  }, [look, stuck, works, pictures, regions, lang, options.show, options.credit, options.shape, title, author]);
+    const all = { ...look, title, subtitle, author, appName: options.credit ? APP_NAME[lang] : "" };
+    const maker = (style: ReelStyle): MakeFrames => (canvas, density) => new ReelPainter(canvas, shots, options.shape, { ...all, style }, density);
+    return Object.fromEntries(REEL_STYLES.map((style) => [style, maker(style)])) as Record<ReelStyle, MakeFrames>;
+  }, [look, stuck, works, pictures, regions, lang, options.show, options.credit, options.shape, title, subtitle, author]);
+  const make = makers?.[options.style] ?? null;
 
   const [current, setCurrent] = useState<number | null>(null);
   const [seek, setSeek] = useState<{ t: number }>();
@@ -86,7 +105,7 @@ export function ReelDialog({ works, regions, onWorks, onClose }: Props) {
   /** 选中第 i 张，预览停在它的字已经出来的地方 / Picks photo i and shows it with its words already there. */
   const show = (list: readonly ArtworkItem[], i: number) => {
     setCurrent(list[i]?.id ?? null);
-    if (list[i]) setSeek({ t: shotStart(i) + 0.9 });
+    if (list[i]) setSeek({ t: stillAt(i, options.style) });
   };
   const move = (from: number, to: number) => {
     const next = moveWork(works, from, to);
@@ -177,6 +196,36 @@ export function ReelDialog({ works, regions, onWorks, onClose }: Props) {
       side={(busy) => (
         <>
           {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+          <section className="flex flex-col gap-2">
+            <h3 className="text-xs font-semibold text-text-secondary">{t("atlas.share.style")}</h3>
+            <div role="radiogroup" aria-label={t("atlas.share.style")} className="grid grid-cols-2 gap-2">
+              {REEL_STYLES.map((style) => (
+                <button
+                  key={style}
+                  type="button"
+                  role="radio"
+                  aria-checked={style === options.style}
+                  disabled={busy}
+                  onClick={() => {
+                    change({ style });
+                    // 各种风格快慢不同，停回同一张照片 / Styles differ in pace, so stay on the same photo.
+                    setSeek({ t: at < 0 ? 0 : stillAt(at, style) });
+                  }}
+                  className={clsx(
+                    "flex flex-col items-center gap-1.5 rounded-lg border p-2 text-xs transition-colors",
+                    style === options.style
+                      ? "border-accent bg-accent/10 text-text-primary"
+                      : "border-border-color text-text-secondary hover:border-accent/60",
+                  )}
+                >
+                  <span className="flex h-24 w-full items-center justify-center">
+                    {makers && <Still make={makers[style]} t={stillAt(0, style)} shape={options.shape} />}
+                  </span>
+                  {t(`atlas.reel.${style}`)}
+                </button>
+              ))}
+            </div>
+          </section>
           <SegmentedControl<VideoShape>
             value={options.shape}
             onChange={(shape) => !busy && change({ shape })}

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ReelPainter, type ReelLook } from "./reelPaint";
-import { reelSeconds } from "./reel";
+import { REEL_STYLES, reelAt, reelSeconds, stillAt } from "./reel";
 import { CARD_SIZES, type Rect, type SingleWords } from "./shareCard";
 import type { Picture } from "./shareCardPaint";
 import { notebook } from "./testCanvas";
@@ -17,19 +17,23 @@ const shots = Array.from({ length: 5 }, (_, i) => ({
   photo: (i % 2 ? { width: 1365, height: 2048 } : { width: 2048, height: 1365 }) as Picture, words,
 }));
 const look = (over: Partial<ReelLook> = {}): ReelLook => ({
-  title: "Ten years of birds in the far north of Australia", author: "Photographed by Somebody With An Extremely Long Name Indeed",
+  style: "cinema", subtitle: "45 species", title: "Ten years of birds in the far north of Australia", author: "Photographed by Somebody With An Extremely Long Name Indeed",
   appName: "SuperPicky", font: "sans", han: "auto", latin: "auto", size: "standard", ...over,
 });
 const meet = (a: Rect, b: Rect) => a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5;
 
-describe.each(["landscape", "portrait"] as const)("%s", (shape) => {
+const frames = (["landscape", "portrait"] as const).flatMap((shape) => REEL_STYLES.map((style) => [style, shape] as const));
+
+describe.each(frames)("%s, %s", (style, shape) => {
   const [w, h] = VIDEO_SIZE[shape];
   it.each(CARD_SIZES)("keeps every word in the frame and apart (%s)", (size) => {
     const note = notebook();
-    const painter = new ReelPainter(note.canvas, shots, shape, look({ size }));
-    expect(painter.seconds).toBe(reelSeconds(5));
+    const painter = new ReelPainter(note.canvas, shots, shape, look({ style, size }));
+    expect(painter.seconds).toBe(reelSeconds(5, style));
     const seen = new Set<string>();
     for (let t = 0; t < painter.seconds; t += 0.1) {
+      // 画展换照片时整面墙在移动，字会移出画面 / The gallery wall moves between photos and takes its words along.
+      if (style === "gallery" && reelAt(t, 5, style).shots.length > 1) continue;
       note.words.length = 0;
       painter.draw(t);
       for (const a of note.words) {
@@ -40,45 +44,52 @@ describe.each(["landscape", "portrait"] as const)("%s", (shape) => {
       }
       note.words.forEach((a, i) => note.words.slice(i + 1).forEach((b) => expect(meet(a, b), `${a.text} × ${b.text}`).toBe(false)));
     }
-    for (const part of ["Ten year", "Chestnut", "A rather", "2026-09-", "Photogra", "SuperPic"]) expect(seen).toContain(part);
+    for (const part of ["Ten year", "45 speci", "Chestnut", "A rather", "Photogra", "SuperPic"]) expect(seen).toContain(part);
+    // 图鉴横屏把日期并在别名后面 / The landscape guide puts the date after the other name.
+    expect(seen.has("2026-09-")).toBe(!(style === "guide" && shape === "landscape"));
   });
-  it("puts a soft copy behind a photo that does not fill the frame", () => {
+  it("shows the whole photo unless it nearly fills the frame", () => {
     const note = notebook();
-    const painter = new ReelPainter(note.canvas, shots, shape, look());
-    note.sources.length = note.pictures.length = 0;
-    painter.draw(3);
-    // 第一张是横图：横屏铺满，竖屏要垫底 / The first is a landscape photo.
-    expect(note.sources).toHaveLength(shape === "landscape" ? 1 : 2);
-    expect(note.sources[note.sources.length - 1]).toBe(shots[0].photo);
-    if (shape === "portrait") {
-      const [back, front] = note.pictures;
-      expect(back.x <= 0 && back.y <= 0 && back.x + back.w >= w && back.y + back.h >= h).toBe(true);
-      expect(front.x >= 0 && front.y >= 0 && front.x + front.w <= w && front.y + front.h <= h).toBe(true);
+    const painter = new ReelPainter(note.canvas, shots, shape, look({ style }));
+    for (let i = 0; i < 5; i++) {
+      note.sources.length = note.pictures.length = note.words.length = 0;
+      painter.draw(stillAt(i, style));
+      expect(note.sources[note.sources.length - 1]).toBe(shots[i].photo);
+      const r = note.pictures[note.pictures.length - 1];
+      const fills = ["cinema", "quick"].includes(style) && shape === (i % 2 ? "portrait" : "landscape");
+      expect(r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h).toBe(!fills);
+      expect(r.w / r.h).toBeCloseTo((shots[i].photo.width as number) / shots[i].photo.height);
+      // 装裱的两种，字不压照片 / In the two mounted styles no words lie on the photo.
+      if (style === "gallery" || style === "guide") note.words.forEach((a) => expect(meet(a, r), a.text).toBe(false));
     }
   });
   it("writes nothing for what is missing", () => {
     const note = notebook();
-    const painter = new ReelPainter(note.canvas, shots.map((s) => ({ ...s, words: blank })), shape, look({ title: "", author: "", appName: "" }));
+    const none = look({ style, title: "", subtitle: "", author: "", appName: "" });
+    const painter = new ReelPainter(note.canvas, shots.map((s) => ({ ...s, words: blank })), shape, none);
     for (let t = 0; t < painter.seconds; t += 0.25) painter.draw(t);
-    expect(note.words).toEqual([]);
-    // 没有署名就不压暗，最后仍是照片 / Without a signature nothing darkens the last photo.
-    note.fills.length = 0;
-    painter.draw(painter.seconds);
-    const last = note.fills.length;
-    note.fills.length = 0;
-    painter.draw(painter.seconds - 2.7);
-    expect(last).toBe(note.fills.length);
+    expect(note.words.filter((a) => !/^No\. /.test(a.text))).toEqual([]);
   });
   it("draws the same moment the same way, whatever came before", () => {
     const note = notebook();
-    const painter = new ReelPainter(note.canvas, shots, shape, look());
+    const painter = new ReelPainter(note.canvas, shots, shape, look({ style }));
     const at = (t: number) => {
       note.words.length = note.pictures.length = 0;
       painter.draw(t);
       return structuredClone([note.words, note.pictures]);
     };
     const first = at(4.4);
-    at(17);
+    at(painter.seconds - 1);
     expect(at(4.4)).toEqual(first);
   });
+});
+
+it("keeps the gallery's labels on the wall while it moves", () => {
+  const note = notebook();
+  const painter = new ReelPainter(note.canvas, shots, "portrait", look({ style: "gallery" }));
+  for (let t = stillAt(0, "gallery"); t < stillAt(4, "gallery"); t += 0.05) {
+    note.words.length = 0;
+    painter.draw(t);
+    expect(note.words.length && Math.min(...note.words.map((a) => a.alpha)), String(t)).toBe(1);
+  }
 });

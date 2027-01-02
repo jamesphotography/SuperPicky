@@ -11,45 +11,69 @@ import type { VideoShape } from "./videoEncode";
 export const REEL_MIN = 5;
 export const REEL_MAX = 20;
 
-const TITLE_SECONDS = 1.5;
-const SHOT_SECONDS = 2.8;
-const END_SECONDS = 2.6;
-/** 一张换到下一张 / From one photo to the next. */
-const FADE = 0.5;
+/** 银幕、画展、图鉴、快闪 / Full-screen, a gallery wall, a field guide, and quick cuts. */
+export const REEL_STYLES = ["cinema", "gallery", "guide", "quick"] as const;
+export type ReelStyle = (typeof REEL_STYLES)[number];
 
-export const reelSeconds = (n: number) => TITLE_SECONDS + n * SHOT_SECONDS + END_SECONDS;
-/** 第 i 张从什么时候开始换上；第一张的字在片头之后 / When photo i comes in; the first one's words follow the title. */
-export const shotStart = (i: number) => TITLE_SECONDS + i * SHOT_SECONDS;
+/** 一种风格的快慢，单位都是秒 / How fast a style goes, in seconds. */
+interface Pace {
+  title: number;
+  shot: number;
+  end: number;
+  /** 一张换到下一张；0 是直接切 / From one photo to the next; 0 is a straight cut. */
+  change: number;
+  /** 字淡入、淡出 / The words coming and going. */
+  wordsIn: number;
+  wordsOut: number;
+}
+const CALM: Pace = { title: 1.5, shot: 2.8, end: 2.6, change: 0.5, wordsIn: 0.35, wordsOut: 0.3 };
+const PACE: Record<ReelStyle, Pace> = {
+  cinema: CALM,
+  gallery: { ...CALM, shot: 3, change: 0.8, wordsOut: 0.2 },
+  guide: CALM,
+  quick: { title: 1.3, shot: 1.3, end: 2, change: 0, wordsIn: 0.12, wordsOut: 0.06 },
+};
+
+const shotStart = (i: number, p: Pace) => p.title + i * p.shot;
+export const reelSeconds = (n: number, style: ReelStyle) => shotStart(n, PACE[style]) + PACE[style].end;
+/** 第 i 张的字已经全部出来的时刻 / A moment when photo i has all its words. */
+export const stillAt = (i: number, style: ReelStyle) => {
+  const p = PACE[style];
+  return shotStart(i, p) + p.change + p.wordsIn + 0.05;
+};
 
 /** 某一刻的画面；title、end 和 alpha 是不透明度 / What shows at one moment; `title`, `end` and `alpha` are opacities. */
 export interface ReelMoment {
-  /** 从下往上画；into 是这张放大到第几成 / Painted in order; `into` is how far its slow zoom has gone, 0 to 1. */
+  /** 从下往上画；alpha 也是换过来的进度，into 是这张放到第几成
+   *  Painted in order; `alpha` is also how far the change has gone, `into` how much of its time has passed. */
   shots: { index: number; alpha: number; into: number }[];
   title: number;
   caption: { index: number; alpha: number } | null;
   end: number;
 }
 
-const ramp = (t: number, from: number, length: number) => Math.min(1, Math.max(0, (t - from) / length));
+const ramp = (t: number, from: number, length: number) => (length ? Math.min(1, Math.max(0, (t - from) / length)) : Number(t >= from));
 const ease = (x: number) => x * x * (3 - 2 * x);
 
-export function reelAt(t: number, n: number): ReelMoment {
+export function reelAt(t: number, n: number, style: ReelStyle): ReelMoment {
+  const p = PACE[style];
   const last = n - 1;
-  const now = Math.min(last, Math.max(0, Math.floor((t - TITLE_SECONDS) / SHOT_SECONDS)));
+  // 加一点点，免得正好落在换片那一刻时算成上一张 / The sliver keeps rounding from giving the photo before.
+  const now = Math.min(last, Math.max(0, Math.floor((t - p.title) / p.shot + 1e-9)));
+  const from = shotStart(now, p);
   const into = (i: number) => {
-    const from = i === 0 ? 0 : shotStart(i);
-    return ramp(t, from, (i === last ? reelSeconds(n) : shotStart(i + 1) + FADE) - from);
+    const start = i === 0 ? 0 : shotStart(i, p);
+    return ramp(t, start, (i === last ? reelSeconds(n, style) : shotStart(i + 1, p) + p.change) - start);
   };
-  const on = now === 0 ? 1 : ease(ramp(t, shotStart(now), FADE));
+  const on = now === 0 || !p.change ? 1 : ease(ramp(t, from, p.change));
   const shots = [{ index: now, alpha: on, into: into(now) }];
   if (on < 1) shots.unshift({ index: now - 1, alpha: 1, into: into(now - 1) });
-  const from = shotStart(now);
-  const words = ease(Math.min(ramp(t, from + FADE, 0.35), 1 - ramp(t, from + SHOT_SECONDS - 0.3, 0.3)));
+  const words = ease(Math.min(ramp(t, from + p.change, p.wordsIn), 1 - ramp(t, from + p.shot - p.wordsOut, p.wordsOut)));
   return {
     shots,
-    title: 1 - ease(ramp(t, TITLE_SECONDS - 0.4, 0.4)),
-    caption: words > 0 ? { index: now, alpha: words } : null,
-    end: ease(ramp(t, shotStart(n), 0.7)),
+    title: 1 - ease(ramp(t, p.title - 0.4, 0.4)),
+    caption: on === 1 && words > 0 ? { index: now, alpha: words } : null,
+    end: ease(ramp(t, shotStart(n, p), 0.7)),
   };
 }
 
@@ -91,6 +115,9 @@ export interface ReelDraft {
 }
 export const NEW_REEL: ReelDraft = { works: [], arranged: false, open: false };
 
+/** 一年的精选放几张，不到 40 秒 / Photos in the best of a year: under 40 seconds. */
+export const BEST_OF_YEAR = 12;
+
 /** 点一下选上，再点一下去掉；满了就不再加 / Chosen with one click, dropped with the next; a full list takes no more. */
 export function toggleWork(chosen: readonly ArtworkItem[], a: ArtworkItem): readonly ArtworkItem[] {
   if (chosen.some((c) => c.id === a.id)) return chosen.filter((c) => c.id !== a.id);
@@ -111,6 +138,7 @@ export function reelTitle(works: readonly ArtworkItem[], regions: readonly Regio
 export type ReelShow = Pick<CardShow, "otherName" | "date" | "place">;
 
 export interface ReelOptions extends TextOptions {
+  style: ReelStyle;
   shape: VideoShape;
   show: ReelShow;
   /** 软件名 / The app's name. */
@@ -118,6 +146,7 @@ export interface ReelOptions extends TextOptions {
 }
 
 export const DEFAULT_REEL: ReelOptions = {
+  style: "cinema",
   shape: "portrait",
   show: { otherName: true, date: true, place: true },
   credit: true,
@@ -129,6 +158,7 @@ export function parseReelOptions(saved: string | null): ReelOptions {
   const show = savedGroup(o.show);
   const d = DEFAULT_REEL;
   return {
+    style: savedChoice(o.style, REEL_STYLES, d.style),
     shape: savedChoice<VideoShape>(o.shape, ["portrait", "landscape"], d.shape),
     show: {
       otherName: savedFlag(show.otherName, d.show.otherName),

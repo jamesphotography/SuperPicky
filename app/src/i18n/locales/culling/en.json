@@ -1304,6 +1304,9 @@
       "saved": "From now on “{{page}}” opens at startup."
     },
     "video": {
+      "tree": "Tree of life animation",
+      "best": "Best photos of the year",
+      "bestAll": "Best photos",
       "saving": "Saving…",
       "make": "Make a video…",
       "heading": "Title",
@@ -1324,8 +1327,12 @@
       "noEncoder": "This computer's system cannot create H.264 video, so the export is not available."
     },
     "reel": {
+      "cinema": "Cinema",
+      "gallery": "Gallery",
+      "guide": "Field guide",
+      "quick": "Quick cuts",
       "title": "Photo reel",
-      "desc": "About 3 seconds a photo, no sound. Click a thumbnail to preview it, drag to reorder.",
+      "desc": "No sound. Click a thumbnail to preview it, drag to reorder.",
       "chosen": "{{count}} selected ({{min}}–{{max}})",
       "pickHint": "Click photos to add or remove them. Your selection stays when you change filters.",
       "next": "Next",
