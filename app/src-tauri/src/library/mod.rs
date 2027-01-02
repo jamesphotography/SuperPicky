@@ -617,12 +617,12 @@ impl Library {
     }
 }
 
-/// `rel` 里一律是 `/`；逐段接上，Windows 上才是纯 `\`，和其他地方的路径一致。
-/// `rel` always uses `/`; joining part by part gives plain `\` on Windows, like paths elsewhere.
+/// `rel` 里一律是 `/`，换成系统的分隔符，和其他地方的路径一致。要整体接一次：逐段接的话，
+/// Windows 上中间的 `D:` 会跳到别的盘，绕过 `stays_inside`。
+/// `rel` always uses `/`; switch to the system's separator, like paths elsewhere. Joined in one go:
+/// part by part, a `D:` in the middle would jump to another drive on Windows, past `stays_inside`.
 fn photo_path(folder: &Path, rel: &str) -> PathBuf {
-    let mut path = folder.to_path_buf();
-    path.extend(rel.split('/'));
-    path
+    folder.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR))
 }
 
 struct Chosen {
