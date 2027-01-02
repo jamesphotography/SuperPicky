@@ -1304,6 +1304,7 @@
       "saved": "From now on “{{page}}” opens at startup."
     },
     "video": {
+      "saving": "Saving…",
       "make": "Make a video…",
       "heading": "Title",
       "yearDesc": "An MP4 made of your own photos. Photos and numbers cover this period only. No sound.",

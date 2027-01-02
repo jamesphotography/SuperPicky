@@ -64,6 +64,8 @@ export async function encodeVideo(
       return null;
     }
     await output.finalize();
+  // 收尾时才点的取消也算 / Cancelling while the file is being closed counts too.
+  if (signal.aborted) return null;
   } catch (e) {
     await output.cancel().catch(() => {});
     throw e;

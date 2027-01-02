@@ -13,7 +13,7 @@ use super::db::AtlasDb;
 use super::tree::ThumbRef;
 
 /// 请求「全部年份」时传的值 / What callers pass to ask for every year.
-const ALL: &str = "all";
+pub(super) const ALL: &str = "all";
 
 #[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]

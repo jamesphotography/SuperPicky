@@ -46,6 +46,11 @@ describe("encodeVideo", () => {
     expect(calls).toContain("cancel");
     expect(calls).not.toContain("finalize");
   });
+  it("still counts as stopped when the file was just being closed", async () => {
+    const stop = new AbortController();
+    const file = await encodeVideo([1920, 1080], make, stop.signal, (done, total) => done === total && stop.abort());
+    expect(file).toBeNull();
+  });
   it("throws away the file when a frame fails", async () => {
     const broken = () => ({ seconds: 1, draw: () => { throw new Error("no frame"); } });
     await expect(encodeVideo([1920, 1080], broken, new AbortController().signal, () => {})).rejects.toThrow("no frame");

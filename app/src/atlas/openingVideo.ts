@@ -146,7 +146,9 @@ export class VideoPainter implements VideoFrames {
     this.g.textAlign = "left";
     const size = this.portrait ? 190 : 170;
     if (this.options.title) {
-      this.text(this.options.title, x, y - 54 - size * 0.92, this.portrait ? 48 : 40, 600, "#fff", on, room);
+      // 横屏的大数字上方是落满鸟的树，标题放到左上角 / In landscape the tree and its birds are right above the number.
+      const top = this.portrait ? y - 54 - size * 0.92 : 104;
+      this.text(this.options.title, x, top, this.portrait ? 48 : 44, 600, "#fff", on, room);
     }
     const wide = this.text(count, x, y - 54, size, 700, "#fff", on, room);
     this.text(unit, x + wide + 20, y - 54, this.portrait ? 56 : 50, 500, "#4fd1a5", on, room);

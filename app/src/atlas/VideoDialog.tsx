@@ -41,6 +41,8 @@ export function VideoDialog({ title, desc, shape, make, stuck, fileName, onLeave
   const { t } = useTranslation();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [progress, setProgress] = useState<number | null>(null);
+  /** 编完在写文件，已经不能取消 / Encoded and being written: too late to cancel. */
+  const [saving, setSaving] = useState(false);
   const [savedPath, setSavedPath] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const job = useRef<AbortController | null>(null);
@@ -101,12 +103,14 @@ export function VideoDialog({ title, desc, shape, make, stuck, fileName, onLeave
         g.drawImage(frame, 0, 0, el.width, el.height);
       });
       if (!video) return;
+      setSaving(true);
       setSavedPath(await atlasSaveVideo(path, video));
     } catch (e) {
       const noEncoder = e instanceof Error && e.message === NO_ENCODER;
       setError(noEncoder ? t("atlas.video.noEncoder") : atlasErrorText(e, t));
     } finally {
       job.current = null;
+      setSaving(false);
       setProgress(null);
     }
   };
@@ -164,9 +168,9 @@ export function VideoDialog({ title, desc, shape, make, stuck, fileName, onLeave
                 <div className="h-full bg-accent" style={{ width: `${progress * 100}%` }} />
               </div>
               <span className="text-xs tabular text-text-secondary">
-                {t("atlas.video.progress", { percent: Math.floor(progress * 100) })}
+                {saving ? t("atlas.video.saving") : t("atlas.video.progress", { percent: Math.floor(progress * 100) })}
               </span>
-              <Button size="sm" variant="secondary" onClick={() => job.current?.abort()}>
+              <Button size="sm" variant="secondary" disabled={saving} onClick={() => job.current?.abort()}>
                 {t("atlas.cancel")}
               </Button>
             </>

@@ -19,7 +19,7 @@ interface Props {
   works: readonly ArtworkItem[];
   regions: readonly RegionInfo[];
   /** 换了顺序或移除了几张 / After reordering or removing. */
-  onWorks: (works: readonly ArtworkItem[]) => void;
+  onWorks: (works: readonly ArtworkItem[], moved: boolean) => void;
   onClose: () => void;
 }
 
@@ -91,7 +91,7 @@ export function ReelDialog({ works, regions, onWorks, onClose }: Props) {
   const move = (from: number, to: number) => {
     const next = moveWork(works, from, to);
     if (next === works) return;
-    onWorks(next);
+    onWorks(next, true);
     show(next, to);
   };
   const endDrag = () => {
@@ -156,7 +156,7 @@ export function ReelDialog({ works, regions, onWorks, onClose }: Props) {
           disabled={busy || at < 0}
           onClick={() => {
             const rest = works.filter((_, i) => i !== at);
-            onWorks(rest);
+            onWorks(rest, false);
             show(rest, Math.min(at, rest.length - 1));
           }}
         />

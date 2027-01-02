@@ -80,6 +80,17 @@ export function moveWork<T>(list: readonly T[], from: number, to: number): reado
   return rest;
 }
 
+/** 给影集选照片选到哪一步；整条记录存下来，换筛选、换分页都不会丢。
+ *  How far choosing photos for a reel has got; whole items are kept, so no filter or tab loses them. */
+export interface ReelDraft {
+  works: readonly ArtworkItem[];
+  /** 用户排过顺序，就不再按时间重排 / Once put in order by hand, they are not sorted again. */
+  arranged: boolean;
+  /** 影集窗口开着 / The reel window is open. */
+  open: boolean;
+}
+export const NEW_REEL: ReelDraft = { works: [], arranged: false, open: false };
+
 /** 点一下选上，再点一下去掉；满了就不再加 / Chosen with one click, dropped with the next; a full list takes no more. */
 export function toggleWork(chosen: readonly ArtworkItem[], a: ArtworkItem): readonly ArtworkItem[] {
   if (chosen.some((c) => c.id === a.id)) return chosen.filter((c) => c.id !== a.id);

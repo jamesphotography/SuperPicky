@@ -55,6 +55,7 @@ import { autoPlays } from "./openingPlan";
 import { demoSeen, markDemoSeen, markSeen, readSeen, reducedMotion, sinceFor } from "./openingSeen";
 import type { MapTarget } from "./recap";
 import { PortfolioView } from "./PortfolioView";
+import type { ReelDraft } from "./reel";
 import { RecapView } from "./RecapView";
 import { RegionNeedsView } from "./RegionNeedsView";
 import { SpeciesArchiveDetail } from "./SpeciesArchiveDetail";
@@ -110,6 +111,8 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   const [dataVersion, setDataVersion] = useState(0);
   const [openingData, setOpeningData] = useState<(OpeningData & { demo: boolean }) | null>(null);
   const [videoData, setVideoData] = useState<{ data: OpeningData; heading?: string } | null>(null);
+  // 选到一半去看别的分页，回来还在 / Kept here so a half-made selection survives a look at another tab.
+  const [reel, setReel] = useState<ReelDraft | null>(null);
   // 今天还没播过：数据读好前先不显示页面，免得闪一下 / Due today: the page stays hidden until it starts, so nothing flashes.
   const [openingDue, setOpeningDue] = useState(() =>
     autoPlays(getSettings().atlasOpening, reducedMotion(), readSeen(), new Date()),
@@ -155,8 +158,10 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   };
 
   const exportYear = (recap: Recap) =>
-    readOpening(null, recap.year)
-      .then((data) => setVideoData({ data, heading: yearTitle(recap, t) }))
+    readOpening(null, recap.year ?? "all")
+      .then((data) =>
+        data.opening.photos.length ? setVideoData({ data, heading: yearTitle(recap, t) }) : setNotice(t("atlas.video.empty")),
+      )
       .catch((e) => setError(atlasErrorText(e, t)));
 
   const replayOpening = () => {
@@ -298,7 +303,7 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   // 从访达 / 资源管理器拖成片或文件夹进来，等同「导入成片」。分析中和核对中不接收。
   // Dropping photos or folders is the same as Import; refused while preparing or reviewing.
   const drop = useFolderDrop(
-    preparing || reviewCandidates !== null || recordSource !== null || historyOpen || openingData !== null || videoData !== null,
+    preparing || reviewCandidates !== null || recordSource !== null || historyOpen || openingData !== null || videoData !== null || !!reel?.open,
     (paths) => void startIngest(paths),
     (e) => setError(atlasErrorText(e, t)),
     true,
@@ -450,6 +455,8 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
             dataVersion={dataVersion}
             regions={regions}
             onSpecies={setDetailClassId}
+            reel={reel}
+            onReel={setReel}
             onWarning={setError}
             onNotice={setNotice}
             onChanged={() => {

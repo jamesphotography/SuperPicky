@@ -12,6 +12,7 @@ export function notebook() {
   const pictures: Rect[] = [];
   /** 画的是哪张，和 pictures 一一对应 / Which picture each of `pictures` was. */
   const sources: unknown[] = [];
+  const fills: Rect[] = [];
   const size = () => Number(/([\d.]+)px/.exec(state.font)![1]);
   const state = {
     font: "10px x",
@@ -23,11 +24,12 @@ export function notebook() {
       sources.push(img);
       pictures.push({ x, y, w, h });
     },
+    fillRect: (x: number, y: number, w: number, h: number) => void fills.push({ x, y, w, h }),
     getTransform: () => ({ a: 1 }),
     createLinearGradient: () => ({ addColorStop() {} }),
     createRadialGradient: () => ({ addColorStop() {} }),
   };
   const g = new Proxy(state, { get: (o, k) => (k in o ? o[k as keyof typeof o] : () => {}), set: (o, k, v) => Reflect.set(o, k, v) });
   const canvas = { width: 0, height: 0, getContext: () => g } as unknown as HTMLCanvasElement;
-  return { canvas, words, pictures, sources };
+  return { canvas, words, pictures, sources, fills };
 }

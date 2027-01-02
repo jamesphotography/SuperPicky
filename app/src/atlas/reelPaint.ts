@@ -168,6 +168,7 @@ export class ReelPainter implements VideoFrames {
 
   private signature() {
     const { p, look } = this;
+    if (!look.author && !look.appName) return;
     p.fill("rgba(8,8,8,.62)");
     const room = this.w * 0.8;
     const y = this.h * 0.5;

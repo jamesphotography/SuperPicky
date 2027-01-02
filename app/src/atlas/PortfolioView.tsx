@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Film, FolderOpen, RefreshCw, Search, Star } from "lucide-react";
 import clsx from "clsx";
@@ -23,7 +23,7 @@ import {
 } from "./atlasApi";
 import { classifyQuality } from "./quality";
 import { useArtworkMenu } from "./ArtworkMenu";
-import { byTime, REEL_MAX, REEL_MIN, toggleWork } from "./reel";
+import { byTime, NEW_REEL, REEL_MAX, REEL_MIN, toggleWork, type ReelDraft } from "./reel";
 import { ReelDialog } from "./ReelDialog";
 import { SpeciesPicker } from "./SpeciesPicker";
 import { useEscape } from "./escLayers";
@@ -37,12 +37,15 @@ interface Props {
   regions: readonly RegionInfo[];
   onSpecies: (classId: number) => void;
   onChanged: () => void;
+  /** 正在选的影集，没在选就是 null / The reel being put together, if any. */
+  reel: ReelDraft | null;
+  onReel: (reel: ReelDraft | null) => void;
   /** 已完成但要提醒用户的事，显示在页面顶部 / Done, with something the user should know. */
   onWarning: (message: string) => void;
   onNotice: (message: string) => void;
 }
 
-export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWarning, onNotice }: Props) {
+export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, reel, onReel, onWarning, onNotice }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
   const [mode, setMode] = useState<Mode>("species");
@@ -59,19 +62,18 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
   const { openMenu, menu } = useArtworkMenu(regions, onNotice, setError);
   useEscape(lightboxUrl !== null, () => setLightboxUrl(null));
 
-  // 给影集选照片；整条记录存下来，换筛选、分组都不会丢 / Choosing photos for a reel; whole items are kept, so no filter loses them.
-  const [chosen, setChosen] = useState<readonly ArtworkItem[] | null>(null);
-  /** 用户排过顺序，就不再按时间重排 / Once put in order by hand, they are not sorted again. */
-  const [arranged, setArranged] = useState(false);
-  const [reelOpen, setReelOpen] = useState(false);
-  const picking = chosen !== null;
-  const isChosen = (a: ArtworkItem) => !!chosen?.some((c) => c.id === a.id);
-  const toggle = (a: ArtworkItem) => setChosen((list) => toggleWork(list ?? [], a));
-  const stopPicking = () => {
-    setChosen(null);
-    setArranged(false);
-  };
-  useEscape(picking, stopPicking);
+  const chosen = reel?.works ?? [];
+  const picking = reel !== null;
+  const isChosen = (a: ArtworkItem) => chosen.some((c) => c.id === a.id);
+  const toggle = (a: ArtworkItem) => reel && onReel({ ...reel, works: toggleWork(reel.works, a) });
+  const searchBox = useRef<HTMLInputElement>(null);
+  // Esc 先清搜索；选了照片就不退出，免得一按全没了 / Esc clears the search first, and never throws away a selection.
+  useEscape(picking, () => {
+    if (document.activeElement === searchBox.current) {
+      setQuery("");
+      searchBox.current?.blur();
+    } else if (!chosen.length) onReel(null);
+  });
   const tileClass = (a: ArtworkItem) =>
     isChosen(a)
       ? "border-accent ring-2 ring-accent"
@@ -159,6 +161,7 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
             className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-text-tertiary"
           />
           <input
+            ref={searchBox}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("atlas.portfolio.searchPlaceholder")}
@@ -233,7 +236,7 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
             icon={Film}
             disabled={(facets?.totalArtworks ?? 0) < REEL_MIN}
             title={(facets?.totalArtworks ?? 0) < REEL_MIN ? t("atlas.reel.tooFew", { min: REEL_MIN }) : undefined}
-            onClick={() => setChosen([])}
+            onClick={() => onReel(NEW_REEL)}
           >
             {t("atlas.video.make")}
           </Button>
@@ -404,14 +407,11 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
             size="sm"
             variant="ghost"
             disabled={!chosen.length}
-            onClick={() => {
-              setChosen([]);
-              setArranged(false);
-            }}
+            onClick={() => onReel(NEW_REEL)}
           >
             {t("atlas.reel.clear")}
           </Button>
-          <Button size="sm" variant="secondary" onClick={stopPicking}>
+          <Button size="sm" variant="secondary" onClick={() => onReel(null)}>
             {t("atlas.cancel")}
           </Button>
           <Button
@@ -419,24 +419,18 @@ export function PortfolioView({ dataVersion, regions, onSpecies, onChanged, onWa
             variant="primary"
             icon={Film}
             disabled={chosen.length < REEL_MIN}
-            onClick={() => {
-              if (!arranged) setChosen(byTime(chosen));
-              setReelOpen(true);
-            }}
+            onClick={() => onReel({ ...reel, works: reel.arranged ? reel.works : byTime(reel.works), open: true })}
           >
             {t("atlas.reel.next")}
           </Button>
         </div>
       )}
-      {picking && reelOpen && (
+      {reel?.open && (
         <ReelDialog
           works={chosen}
           regions={regions}
-          onWorks={(works) => {
-            setChosen(works);
-            setArranged(true);
-          }}
-          onClose={() => setReelOpen(false)}
+          onWorks={(works, moved) => onReel({ ...reel, works, arranged: reel.arranged || moved })}
+          onClose={() => onReel({ ...reel, open: false })}
         />
       )}
 

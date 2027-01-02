@@ -61,6 +61,13 @@ describe.each(["landscape", "portrait"] as const)("%s", (shape) => {
     const painter = new ReelPainter(note.canvas, shots.map((s) => ({ ...s, words: blank })), shape, look({ title: "", author: "", appName: "" }));
     for (let t = 0; t < painter.seconds; t += 0.25) painter.draw(t);
     expect(note.words).toEqual([]);
+    // 没有署名就不压暗，最后仍是照片 / Without a signature nothing darkens the last photo.
+    note.fills.length = 0;
+    painter.draw(painter.seconds);
+    const last = note.fills.length;
+    note.fills.length = 0;
+    painter.draw(painter.seconds - 2.7);
+    expect(last).toBe(note.fills.length);
   });
   it("draws the same moment the same way, whatever came before", () => {
     const note = notebook();

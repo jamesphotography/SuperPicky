@@ -74,14 +74,15 @@ ORDER BY cover DESC, kind, rating DESC, COALESCE(shot_at, added_at) DESC, id DES
 /// `since` is the last showing; without one nothing counts as new.
 ///
 /// `year`：只取这一年拍的，数字与回顾页相同，「新」改指这一年首次出现在生命树里，不看 `since`。
-/// With a `year`, only photos taken in it. The numbers are those of the Recap page, and new means first
+/// `"all"` 是全部照片，数字同样取自回顾页，没有「新」。
+/// With a `year`, only photos taken in it, or every photo for `"all"`, when nothing is new. The numbers are those of the Recap page, and new means first
 /// seen in the atlas that year, whatever `since` says.
 pub fn opening(db: &AtlasDb, since: Option<&str>, year: Option<&str>) -> Result<Opening, String> {
     // 它自己要加锁，得在下面加锁之前 / It takes the lock itself, so it goes first.
     let yearly = year.map(|y| recap(db, Some(y))).transpose()?;
     let conn = db.lock();
     let mut rows = load_rows(&conn).map_err(|e| e.to_string())?;
-    if let Some(y) = year {
+    if let Some(y) = year.filter(|y| *y != recap::ALL) {
         rows.retain(|r| r.shot_at.as_deref().and_then(recap::year_of) == Some(y));
     }
     let Some(hero) = pick_hero(&rows, get_kv(&conn, OPENING_PHOTO_KEY).as_deref()) else {
@@ -319,6 +320,11 @@ mod tests {
         // 「新」指首次出现在生命树里，与上次播放无关 / New means first seen in the atlas, whatever was shown last.
         let new: HashSet<i64> = o.photos.iter().filter(|p| p.is_new).map(|p| p.species.class_id).collect();
         assert_eq!(new, HashSet::from([102]));
+        // 看全部时数字也和回顾页一样，没有「新增」 / Over all years the numbers match the recap too, and nothing is new.
+        let (o, r) = (opening(&db, None, Some("all")).unwrap(), recap(&db, Some("all")).unwrap());
+        assert_eq!((o.species, o.artworks, o.records, o.places), (r.species, r.artworks, r.records, r.places.len()));
+        assert_eq!((o.species, o.new_species, o.photos[0].id), (4, 0, 1));
+        assert!(o.photos.iter().all(|p| !p.is_new));
         // 没有照片的年份是空的，不会换成别的年份 / A year without photos is empty, never another year.
         assert!(opening(&db, None, Some("2019")).unwrap().photos.is_empty());
     }

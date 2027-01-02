@@ -325,11 +325,11 @@ export function fitText(
   return { text: cut(), size: minSize };
 }
 
-/** 鸟名分行：行数尽量少，各行尽量一样长；中文按字断，英文按词和连字符断。
- *  Breaks a name into as few lines as fit, as even as possible: between characters in Chinese, and at
+/** 鸟名分行：行数尽量少，各行尽量一样长；中文按字断，夹在里面的英文词不拆，英文按词和连字符断。
+ *  Breaks a name into as few lines as fit, as even as possible: between characters in Chinese (never inside a Latin word), and at
  *  spaces and hyphens otherwise. */
 export function wrapName(name: string, most: number, fits: (line: string) => boolean): string[] {
-  const parts = /\p{Script=Han}/u.test(name) ? [...name] : name.split(/(?<=[\s-])/);
+  const parts = /\p{Script=Han}/u.test(name) ? (name.match(/[\p{Script=Latin}\p{N}'’.-]+|[^]/gu) ?? []) : name.split(/(?<=[\s-])/);
   const split = (from: number, lines: number): string[] => {
     if (lines === 1) return [parts.slice(from).join("").trim()];
     let best: string[] = [];

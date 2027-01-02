@@ -220,3 +220,9 @@ describe("options and file names", () => {
     expect(cardFileName(["", ""])).toBe("SuperPicky.jpg");
   });
 });
+
+it("never breaks inside a Latin word of a mixed name", () => {
+  const lines = wrapName("2026 年我的 Kakadu 观鸟之旅", 2, (s) => s.length <= 12);
+  expect(lines).toHaveLength(2);
+  expect(lines.some((l) => l.includes("Kakadu"))).toBe(true);
+});
