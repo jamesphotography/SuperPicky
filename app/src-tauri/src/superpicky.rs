@@ -93,7 +93,7 @@ pub struct SuperPickyFolder {
     pub unreadable: Vec<String>,
 }
 
-fn stem_key(rel: &str) -> String {
+pub(crate) fn stem_key(rel: &str) -> String {
     let file = rel.rsplit(['/', '\\']).next().unwrap_or(rel);
     let stem = match file.rfind('.') {
         Some(dot) if dot > 0 => &file[..dot],
@@ -143,7 +143,7 @@ const WANTED_COLS: &[&str] = &[
 
 /// Whether a path from the (untrusted) database is plainly relative: no absolute, drive,
 /// network or `..` parts. Check it before touching the disk.
-fn stays_inside(p: &Path) -> bool {
+pub(crate) fn stays_inside(p: &Path) -> bool {
     p.components().next().is_some() && p.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 

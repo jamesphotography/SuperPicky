@@ -48,6 +48,8 @@ mod scanner;
 #[cfg(feature = "culling")]
 mod atlas;
 #[cfg(feature = "culling")]
+mod library;
+#[cfg(feature = "culling")]
 mod bird_crop;
 #[cfg(feature = "culling")]
 mod species_ref;
@@ -2610,6 +2612,16 @@ pub fn run() {
             rotate_entries,
             #[cfg(feature = "culling")]
             culling::load_superpicky,
+            #[cfg(feature = "culling")]
+            library::commands::bird_library_folders,
+            #[cfg(feature = "culling")]
+            library::commands::bird_library_species,
+            #[cfg(feature = "culling")]
+            library::commands::bird_library_best,
+            #[cfg(feature = "culling")]
+            library::commands::bird_library_scan,
+            #[cfg(feature = "culling")]
+            library::commands::bird_library_scan_cancel,
             #[cfg(feature = "culling")]
             culling::relocate_moved,
             #[cfg(feature = "culling")]

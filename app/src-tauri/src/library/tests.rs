@@ -1,0 +1,267 @@
+use super::*;
+use crate::testutil::TempDir;
+
+const TABLE: &str = "CREATE TABLE photos (filename TEXT, has_bird INTEGER, rating INTEGER, confidence REAL,
+    head_sharp REAL, left_eye REAL, right_eye REAL, beak REAL, nima_score REAL, iso INTEGER, is_flying INTEGER,
+    focus_status TEXT, bird_species_cn TEXT, bird_species_en TEXT, birdid_confidence REAL, burst_id INTEGER,
+    date_time_original TEXT, camera_model TEXT, current_path TEXT);";
+
+struct Setup {
+    dir: TempDir,
+    library: Library,
+}
+
+impl Setup {
+    fn new() -> Setup {
+        let dir = TempDir::new("library");
+        let library = Library::open(Path::new(":memory:"), Path::new("")).unwrap();
+        Setup { dir, library }
+    }
+
+    /// 一个选过片的文件夹 / A culled folder.
+    fn day(&self, name: &str) -> Day {
+        let root = self.dir.path().join(name);
+        std::fs::create_dir_all(root.join(".superpicky")).unwrap();
+        let root = normal(&root);
+        let conn = Connection::open(root.join(".superpicky").join("report.db")).unwrap();
+        conn.execute_batch(TABLE).unwrap();
+        Day { root, conn }
+    }
+
+    fn sync(&self, day: &Day) -> Synced {
+        self.library.sync(&day.root).unwrap()
+    }
+
+    fn best(&self, key: &str) -> Vec<String> {
+        self.library.best(key, 50).unwrap().into_iter().map(|p| p.stem).collect()
+    }
+
+    fn species(&self) -> Vec<(String, usize, usize)> {
+        self.library.species().unwrap().into_iter().map(|s| (s.key, s.photos, s.folders)).collect()
+    }
+}
+
+struct Day {
+    root: PathBuf,
+    conn: Connection,
+}
+
+impl Day {
+    /// 越锐利分数越高，其余相同 / The sharper the better; all else is equal.
+    fn add(&self, stem: &str, species: &str, sharp: f64, burst: Option<i64>) {
+        std::fs::write(self.root.join(format!("{stem}.NEF")), b"raw").unwrap();
+        self.conn
+            .execute(
+                "INSERT INTO photos VALUES (?1,1,2,0.9,?3,0.9,0.5,0.9,5.0,400,0,'GOOD',NULL,?2,92.0,?4,?5,'Z 9',?6)",
+                params![stem, species, sharp, burst, format!("2026:10:10 07:{stem}:00"), format!("{stem}.NEF")],
+            )
+            .unwrap();
+    }
+
+    fn run(&self, sql: &str) {
+        self.conn.execute_batch(sql).unwrap();
+    }
+}
+
+#[test]
+fn a_folder_is_recorded_again_only_when_its_results_change() {
+    let s = Setup::new();
+    let day = s.day("day");
+    day.add("01", "Robin", 500.0, None);
+    day.add("02", "Wren", 500.0, None);
+    day.run("INSERT INTO photos(filename, has_bird) VALUES ('03', 0)");
+    assert_eq!(s.sync(&day), Synced::Updated);
+    assert_eq!(s.sync(&day), Synced::Unchanged);
+    let folders = s.library.folders().unwrap();
+    assert_eq!((folders.len(), folders[0].photos, folders[0].birds), (1, 3, 2));
+    assert_eq!(folders[0].path, text(&day.root));
+
+    day.run("UPDATE photos SET bird_species_en = 'Robin' WHERE filename = '02'");
+    assert_eq!(s.sync(&day), Synced::Updated);
+    assert_eq!(s.species(), [("name:robin".to_string(), 2, 1)]);
+}
+
+/// 重置之后不再算选过；硬盘没插时记录留着 / Gone after a reset, but kept while the drive is away.
+#[test]
+fn a_reset_folder_is_forgotten_but_an_unplugged_one_is_kept() {
+    let s = Setup::new();
+    let day = s.day("day");
+    day.add("01", "Robin", 500.0, None);
+    s.sync(&day);
+    std::fs::remove_dir_all(day.root.join(".superpicky")).unwrap();
+    assert_eq!(s.sync(&day), Synced::Forgotten);
+    assert!(s.library.folders().unwrap().is_empty() && s.species().is_empty());
+    // Never culled: nothing to do.
+    assert_eq!(s.sync(&day), Synced::NotCulled);
+
+    let away = s.day("away");
+    away.add("01", "Robin", 500.0, None);
+    s.sync(&away);
+    std::fs::rename(&away.root, s.dir.path().join("elsewhere")).unwrap();
+    assert_eq!(s.sync(&away), Synced::Unreachable);
+    assert_eq!(s.library.folders().unwrap().len(), 1);
+}
+
+#[test]
+fn best_photos_come_from_all_folders_one_per_burst() {
+    let s = Setup::new();
+    let (a, b) = (s.day("a"), s.day("b"));
+    a.add("01", "Robin", 300.0, None);
+    a.add("02", "Robin", 700.0, Some(1));
+    a.add("03", "Robin", 690.0, Some(1));
+    b.add("04", "robin ", 500.0, Some(1));
+    b.add("05", "Robin", 40.0, None);
+    b.add("06", "Wren", 900.0, None);
+    s.sync(&a);
+    s.sync(&b);
+    // The same burst number in another folder is another burst; the one failing the gates is last.
+    assert_eq!(s.best("name:robin"), ["02", "04", "01", "05"]);
+    assert_eq!(s.library.best("name:robin", 2).unwrap().len(), 2);
+    let first = &s.library.best("name:robin", 1).unwrap()[0];
+    assert_eq!((first.scene_photos, first.path.as_str()), (2, &*text(&a.root.join("02.NEF"))));
+    assert_eq!(s.species(), [("name:robin".to_string(), 5, 2), ("name:wren".to_string(), 1, 1)]);
+
+    // The user's own 4 and 5 stars go before the computed order.
+    a.run("UPDATE photos SET rating = 5 WHERE filename = '01'");
+    s.sync(&a);
+    assert_eq!(s.best("name:robin")[0], "01");
+
+    // Deleted behind our back: the next of the burst takes its place.
+    std::fs::remove_file(a.root.join("02.NEF")).unwrap();
+    assert_eq!(s.best("name:robin"), ["01", "03", "04", "05"]);
+}
+
+/// 引擎不算连拍、但前后几秒内的几张，也只出最好的一张。
+/// Shots seconds apart show once as well, though the engine does not call them a burst.
+#[test]
+fn shots_of_one_moment_show_once() {
+    let s = Setup::new();
+    let day = s.day("day");
+    for (stem, sharp, taken) in
+        [("01", 500.0, "07:00:00"), ("02", 800.0, "07:00:09"), ("03", 700.0, "07:00:18"), ("04", 600.0, "07:00:20"), ("05", 400.0, "")]
+    {
+        day.add(stem, "Robin", sharp, None);
+        let taken = if taken.is_empty() { "NULL".into() } else { format!("'2026:10:10 {taken}'") };
+        day.run(&format!("UPDATE photos SET date_time_original = {taken} WHERE filename = '{stem}'"));
+    }
+    s.sync(&day);
+    // 04 is 11 s from 02, which was shown; being near 03 does not matter, as 03 is not shown.
+    let best = s.library.best("name:robin", 50).unwrap();
+    let got: Vec<_> = best.iter().map(|p| (&*p.stem, p.scene_photos)).collect();
+    assert_eq!(got, [("02", 3), ("04", 1), ("05", 1)]);
+}
+
+#[test]
+fn intervals_cross_midnight_and_leap_days() {
+    let gap = |a: &str, b: &str| exif_seconds(b).unwrap() - exif_seconds(a).unwrap();
+    assert_eq!(gap("2026:12:31 23:59:58", "2027:01:01 00:00:03"), 5);
+    assert_eq!(gap("2028:02:28 12:00:00", "2028-03-01T12:00:00"), 2 * 86_400);
+    assert!(["", "0000:00:00 00:00:00", "2026:10:10", "bad"].iter().all(|t| exif_seconds(t).is_none()));
+}
+
+/// 备份盘上的同一张照片只算一次，以最近选的那份为准。
+/// The same photo on a backup drive counts once, by its most recent cull.
+#[test]
+fn a_copy_of_a_folder_does_not_count_twice() {
+    let s = Setup::new();
+    let (old, new) = (s.day("old"), s.day("new"));
+    old.add("01", "Wren", 500.0, None);
+    new.add("01", "Robin", 500.0, None);
+    s.sync(&old);
+    s.sync(&new);
+    s.library.db().execute("UPDATE folder SET culled_ms = id", []).unwrap();
+    assert_eq!(s.species(), [("name:robin".to_string(), 1, 1)]);
+    // The newer copy is gone, so the one still there is used.
+    std::fs::remove_dir_all(&new.root).unwrap();
+    assert_eq!(s.species(), [("name:wren".to_string(), 1, 1)]);
+}
+
+/// 刚写进 WAL 的也要读到，并且不在用户的文件夹里留下任何文件。
+/// Rows still in the WAL are read, and nothing is left in the user's folder.
+#[test]
+fn rows_in_the_wal_are_read_without_touching_the_folder() {
+    let s = Setup::new();
+    let day = s.day("live");
+    day.run("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;");
+    day.add("01", "Robin", 500.0, None);
+    let copy = s.dir.path().join("copy");
+    std::fs::create_dir_all(copy.join(".superpicky")).unwrap();
+    for name in ["report.db", "report.db-wal"] {
+        std::fs::copy(day.root.join(".superpicky").join(name), copy.join(".superpicky").join(name)).unwrap();
+    }
+    assert_eq!(s.library.sync(&copy).unwrap(), Synced::Updated);
+    assert_eq!(s.species(), [("name:robin".to_string(), 1, 1)]);
+    let mut left: Vec<_> =
+        std::fs::read_dir(copy.join(".superpicky")).unwrap().map(|e| e.unwrap().file_name()).collect();
+    left.sort();
+    assert_eq!(left, ["report.db", "report.db-wal"]);
+}
+
+#[test]
+fn a_parent_folder_brings_in_every_culled_folder_below() {
+    let s = Setup::new();
+    for name in ["2026/a", "2026/trip/b", "2027/c"] {
+        s.day(name).add("01", "Robin", 500.0, None);
+    }
+    let bad = s.dir.path().join("2026").join("bad").join(".superpicky");
+    std::fs::create_dir_all(&bad).unwrap();
+    std::fs::write(bad.join("report.db"), b"not a database").unwrap();
+
+    let mut seen = Vec::new();
+    let done = s.library.scan(&s.dir.path().join("2026"), |p| {
+        seen.push((p.done, p.total));
+        true
+    });
+    assert_eq!((done.folders, done.unreadable.len(), done.cancelled), (2, 1, false));
+    assert_eq!(seen.last(), Some(&(3, 3)));
+    assert_eq!(s.library.folders().unwrap().len(), 2);
+
+    let stopped = s.library.scan(s.dir.path(), |_| false);
+    assert!(stopped.cancelled);
+    assert_eq!(s.library.folders().unwrap().len(), 2);
+}
+
+/// 中文名和英文名指同一种鸟；没有鸟种的单独一组 / One species under either name; unnamed birds apart.
+#[test]
+fn names_of_one_species_are_one_species() {
+    let s = Setup::new();
+    s.library.db().execute_batch("INSERT INTO ref.species(class_id, en, zh) VALUES (7, 'European Robin', '欧亚鸲')").unwrap();
+    let day = s.day("day");
+    day.add("01", "European Robin", 500.0, None);
+    day.add("02", "", 600.0, None);
+    day.run("UPDATE photos SET bird_species_cn = '欧亚鸲', bird_species_en = NULL WHERE filename = '02'");
+    day.add("03", "", 500.0, None);
+    s.sync(&day);
+    assert_eq!(s.species(), [("id:7".to_string(), 2, 1), (String::new(), 1, 1)]);
+    assert_eq!(s.best("id:7"), ["02", "01"]);
+}
+
+/// 记录里的路径不可信，不能指到文件夹外面 / A recorded path may not lead out of the folder.
+#[test]
+fn a_recorded_path_stays_in_its_folder() {
+    let s = Setup::new();
+    let day = s.day("day");
+    day.add("01", "Robin", 500.0, None);
+    day.run("UPDATE photos SET current_path = '../secret.NEF'");
+    std::fs::write(s.dir.path().join("secret.NEF"), b"x").unwrap();
+    s.sync(&day);
+    assert!(s.best("name:robin").is_empty());
+}
+
+/// 在真实的文件夹上看排名（只读）/ The ranking on real folders, read only:
+/// `BV_LIBRARY_ROOT=DIR BV_LIBRARY_OUT=FILE.json cargo test -p superpicky rank_real_folders -- --ignored`
+#[test]
+#[ignore = "needs BV_LIBRARY_ROOT"]
+fn rank_real_folders() {
+    let (root, out) = (std::env::var("BV_LIBRARY_ROOT").unwrap(), std::env::var("BV_LIBRARY_OUT").unwrap());
+    let names = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources").join("species_ref.sqlite");
+    let library = Library::open(Path::new(":memory:"), &names).unwrap();
+    let t = std::time::Instant::now();
+    let scanned = library.scan(Path::new(&root), |_| true);
+    eprintln!("{scanned:?} in {:?}", t.elapsed());
+    let t = std::time::Instant::now();
+    let species = library.species().unwrap();
+    eprintln!("{} species in {:?}", species.len(), t.elapsed());
+    let best: Vec<_> = species.iter().map(|s| (s, library.best(&s.key, 24).unwrap())).collect();
+    std::fs::write(out, serde_json::to_string(&(library.folders().unwrap(), best)).unwrap()).unwrap();
+}
