@@ -471,7 +471,7 @@ impl Library {
             .filter(|(_, k)| k.key == key)
             .filter_map(|((photo, score), _)| {
                 let (folder, state) = &folders[&photo.folder_id];
-                let (path, online) = (folder.path.join(&photo.rel), *state == DirState::Ok);
+                let (path, online) = (photo_path(&folder.path, &photo.rel), *state == DirState::Ok);
                 (!online || present.has(&path)).then(|| Candidate {
                     chosen: chosen.as_ref().is_some_and(|c| c.is(photo)),
                     place: photo.gps.and_then(|(lat, lon)| place_of(lat, lon)),
@@ -615,6 +615,14 @@ impl Library {
             .ok()?;
         Some((folder.id, stem))
     }
+}
+
+/// `rel` 里一律是 `/`；逐段接上，Windows 上才是纯 `\`，和其他地方的路径一致。
+/// `rel` always uses `/`; joining part by part gives plain `\` on Windows, like paths elsewhere.
+fn photo_path(folder: &Path, rel: &str) -> PathBuf {
+    let mut path = folder.to_path_buf();
+    path.extend(rel.split('/'));
+    path
 }
 
 struct Chosen {

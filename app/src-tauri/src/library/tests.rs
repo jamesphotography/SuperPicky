@@ -431,6 +431,9 @@ fn paths_are_the_ones_the_rest_of_the_app_uses() {
     let photo = s.list("name:robin", &Query::default()).photos.remove(0);
     assert!(!photo.path.starts_with(r"\\?") && !photo.folder.starts_with(r"\\?"), "{}", photo.path);
     assert!(!s.library.folders().unwrap()[0].path.starts_with(r"\\?"));
+    // 星级、鸟种子文件夹里的照片也只用系统自己的分隔符 / In subfolders too, only the system's own separator.
+    let nested = photo_path(&day.root, "4star/Robin/04.NEF");
+    assert_eq!(text(&nested), text(&day.root.join("4star").join("Robin").join("04.NEF")));
     // 界面给回来的路径用的是 `/` / The front end hands paths back with `/`.
     s.library.choose("name:robin", Some(Path::new(&photo.path.replace('\\', "/")))).unwrap();
     assert!(s.list("name:robin", &Query::default()).photos[0].chosen);
