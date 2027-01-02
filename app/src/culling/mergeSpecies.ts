@@ -6,6 +6,7 @@
 import { superpickyMergeSpecies, superpickyMergeSpeciesPlan, type MergePlan, type Opened, type SuperPickyFolder, type SuperPickyRecord } from "../api";
 import { entryPath } from "../entryPath";
 import { errorText } from "../errorText";
+import { spansFolders } from "../review";
 import type { SpeciesName, WritebackOutcome } from "../spWriteback";
 import type { getSuperPickyConfig } from "../superpickyRunner";
 
@@ -46,7 +47,7 @@ export async function planWholeSpecies(
   const rec = sp.records[ref];
   const from = { cn: rec?.speciesCn ?? "", en: rec?.speciesEn ?? "", latin: "" };
   const sum: MergePlan = { photos: 0, bursts: 0, folders: [] };
-  for (const i of cur.review ? onePerFolder(sp.records, ref) : [ref]) {
+  for (const i of spansFolders(cur) ? onePerFolder(sp.records, ref) : [ref]) {
     const path = entryPath(cur, i);
     if (!path) continue;
     const p = await superpickyMergeSpeciesPlan(path, from, to, cfg);
@@ -67,7 +68,7 @@ export async function mergeWholeSpecies(
   const rec = sp.records[ref];
   const from = { cn: rec?.speciesCn ?? "", en: rec?.speciesEn ?? "", latin: "" };
   const all: WritebackOutcome[] = [];
-  for (const i of cur.review ? onePerFolder(sp.records, ref) : [ref]) {
+  for (const i of spansFolders(cur) ? onePerFolder(sp.records, ref) : [ref]) {
     const path = entryPath(cur, i);
     if (!path) continue;
     try {

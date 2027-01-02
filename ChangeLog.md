@@ -1,3 +1,33 @@
+# SuperPicky 5.1.2
+
+**What's new since 5.1.1:**
+
+- **New: By Species.** See every photo of a bird across all the folders you have culled, as one wall of pictures. Sort by date, overall score, sharpness, aesthetics or stars, filter by year, place or flight, and crown one as your best. Click a photo to open it in the usual browser; Esc takes you back. It is under Tools > Photos by Species. Newly culled folders are added by themselves; for earlier ones, click **Add culled folders** and pick a parent folder. Your photos are not changed
+- **Share card**: turn a photo, or a year of birding, into a picture to post. Four styles for a photo and three for a year, in Chinese or English, with your own fonts and name. Right-click an artwork in the Tree of Life, or use Quick Export
+- **Photo reel**: make a silent MP4 from 5 to 20 photos in six styles: Cinema, Gallery, Field guide, Quick cuts, Photo wall and Dominoes, in 9:16, 3:4 or 16:9. Start from the Tree of Life's Portfolio, or from Quick Export with any photos you have selected
+- **Tree of Life: Recap.** A year at a glance: species, new species, species by month and where you took them. The map and Regional Needs can show a single year too
+- Cards and reels show the state or province at most, never coordinates
+- **Fixed**: sorting by capture time could mix up photos numbered `(2)`, such as `A (2).NEF` next to `A.NEF`, taken at different times
+- **Fixed**: in Quick Export, previews of photos picked in the grid could show as broken pictures
+- Windows: By Species, share cards and reels have passed automated tests but have not been tried by hand on a Windows PC yet. If something looks wrong, please open an issue
+
+---
+
+# SuperPicky 5.1.2（中文）
+
+**相比 5.1.1 的更新：**
+
+- **新增「按鸟种看」**：把选过的所有文件夹里同一种鸟的照片铺在一起看。可以按时间、综合分、锐度、美学或星级排序，按年份、地点、飞版筛选，还能给一张戴上皇冠，定为这种鸟的最佳。点开照片就是平时的看图界面，按 Esc 返回。入口在「工具 → 按鸟种看照片」。以后选完片的文件夹会自动收进来；以前选过的，点「收进以前选过的」选一个上级文件夹即可。不会改动照片
+- **分享卡**：把一张照片或一年的拍鸟成果做成图片，直接发到社交平台。单张四款、年度三款，可选中英文、自己电脑里的字体和署名。在生命树里右键成片，或在快速导出里制作
+- **影集视频**：用 5–20 张照片生成没有声音的 MP4，六种款式：银幕、画展、图鉴、快闪、照片墙、多米诺；画幅有 9:16、3:4、16:9。可以从生命树的作品集开始，也可以在快速导出里直接用选中的照片做
+- **生命树新增「回顾」**：一年拍了多少种、新增多少种、每个月多少种、在哪里拍的。地图和「地区缺鸟」也可以只看某一年
+- 分享卡和影集上的地点最多写到省州，不会出现坐标
+- **修复**：按拍摄时间排序时，文件名带 `(2)` 的照片（例如 `A (2).NEF` 和 `A.NEF`）拍摄时间不同，却会被排在一起，顺序错乱
+- **修复**：快速导出里，从网格多选的照片有时预览显示为坏图
+- Windows：「按鸟种看」、分享卡和影集通过了自动测试，但还没有在 Windows 电脑上实际试用过。遇到问题请提 issue
+
+---
+
 # SuperPicky 5.1.1
 
 **What's new since 5.1.0:**

@@ -1,3 +1,6 @@
+import type { Entry } from "./api";
+import { originalsOf } from "./edited";
+
 export type SortOrder = "name" | "time";
 
 export interface SortableEntry {
@@ -57,38 +60,31 @@ export interface TimeKey {
   derived: boolean;
 }
 
-const SEPARATORS = new Set(["-", "_", " ", "."]);
-
-function splitRel(rel: string): { dir: string; stem: string } {
-  const slash = rel.lastIndexOf("/");
-  const name = rel.slice(slash + 1);
-  const dot = name.lastIndexOf(".");
-  return { dir: rel.slice(0, slash + 1), stem: dot > 0 ? name.slice(0, dot) : name };
-}
-
 /**
- * Keys for "time" order over the whole folder (not just the visible subset, so an
- * export whose original is filtered out still sorts at the original's time).
- * An export is a file in the same folder whose stem is another file's stem
- * followed by `-`, `_`, space or `.` (shortest such original wins); it takes the
- * original's time and sorts right after it. Time = EXIF capture time, else mtime.
+ * 整个文件夹的时间排序键（不只是显示出来的，成品的原片被筛掉时仍按原片的时间排）。
+ * 时间取拍摄时间，没有就用修改时间。哪张是修图成品由 `originalsOf` 判断，重号加的 `(2)` 和相机 RAW 都不算。
+ * 成品只在读不到自己的拍摄时间、或和原片是同一刻时，才用原片的时间并排在它后面。
+ *
+ * Keys for "time" order over the whole folder (not just the visible subset, so an export whose original
+ * is filtered out still sorts at the original's time). Time = EXIF capture time, else mtime. `originalsOf`
+ * tells which files are exports; a photo numbered `(2)` or a camera RAW never is. An export takes its
+ * original's time, and sorts right after it, only when its own is unknown or the same moment.
  */
-export function buildTimeKeys(entries: readonly SortableEntry[], taken?: readonly (string | null)[]): TimeKey[] {
-  const parts = entries.map((e) => splitRel(e.rel));
-  const byStem = new Map<string, number>();
-  parts.forEach((p, i) => {
-    const k = p.dir + p.stem;
-    if (!byStem.has(k)) byStem.set(k, i);
-  });
-  const time = (i: number) => parseTaken(taken?.[i]) ?? entries[i].mtime;
+export function buildTimeKeys(
+  entries: readonly (SortableEntry & Pick<Entry, "ext" | "isVideo">)[],
+  taken?: readonly (string | null)[],
+): TimeKey[] {
+  const originals = originalsOf(entries);
+  const shot = entries.map((_, i) => parseTaken(taken?.[i]));
+  const time = (i: number) => shot[i] ?? entries[i].mtime;
+  /** 有的软件会丢掉秒的小数 / Some editors drop the fraction of a second. */
+  const sameMoment = (a: number, b: number | null) => b !== null && Math.abs(a - b) < 1000;
   return entries.map((e, i) => {
-    const { dir, stem } = parts[i];
-    for (let j = 1; j < stem.length; j++) {
-      if (!SEPARATORS.has(stem[j])) continue;
-      const orig = byStem.get(dir + stem.slice(0, j));
-      if (orig !== undefined && orig !== i) return { t: time(orig), group: entries[orig].rel, derived: true };
-    }
-    return { t: time(i), group: e.rel, derived: false };
+    const orig = originals[i];
+    const own = shot[i];
+    return orig >= 0 && (own === null || sameMoment(own, shot[orig]))
+      ? { t: time(orig), group: entries[orig].rel, derived: true }
+      : { t: time(i), group: e.rel, derived: false };
   });
 }
 

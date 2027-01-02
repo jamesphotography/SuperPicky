@@ -424,14 +424,15 @@ fn distance_to_ring_km(lat: f64, lon: f64, pts: &[i32]) -> f64 {
 // GeoState: place names for the place editor and card import
 // ---------------------------------------------------------------------------
 
-/// 地图坐标对应的国家 / 省州（英文名），查不到为 `None`。
-/// Country / state of a map point, English names; all `None` when unknown.
+/// 地图坐标对应的国家 / 省州（英文名和代码），查不到为 `None`。
+/// Country / state of a map point, English names and codes; all `None` when unknown.
 #[derive(Serialize, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PointPlace {
     pub country_code: Option<String>,
     pub country: Option<String>,
     pub state: Option<String>,
+    pub state_code: Option<String>,
 }
 
 #[derive(Default)]
@@ -468,7 +469,7 @@ impl GeoState {
         let l = self.loaded();
         let at = l.geo.locate(lat, lon);
         let name = |code: &Option<String>| code.as_ref().and_then(|c| l.names.get(c)).cloned();
-        PointPlace { country: name(&at.country), state: name(&at.region), country_code: at.country }
+        PointPlace { country: name(&at.country), state: name(&at.region), country_code: at.country, state_code: at.region }
     }
 
     fn loaded(&self) -> &Loaded {
@@ -754,6 +755,7 @@ mod tests {
         let t = crate::testutil::TempDir::new("geo-only");
         let state = GeoState::open(&geography_only(t.path()));
         let p = state.place(-33.87, 151.21);
+        assert_eq!(p.state_code.as_deref(), Some("AU-NSW"));
         assert_eq!(p.country_code.as_deref(), Some("AU"));
         assert_eq!(p.country.as_deref(), Some("Australia"));
         assert_eq!(p.state.as_deref(), Some("New South Wales"));

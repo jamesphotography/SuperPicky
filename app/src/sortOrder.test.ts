@@ -60,7 +60,8 @@ describe("sortOrder", () => {
 
 import { buildTimeKeys, compareEntryIndices as cmp, parseTaken } from "./sortOrder";
 
-const order = (entries: { rel: string; mtime: number }[], taken?: (string | null)[], subset?: number[]) => {
+const order = (list: { rel: string; mtime: number }[], taken?: (string | null)[], subset?: number[]) => {
+  const entries = list.map((e) => ({ ...e, ext: e.rel.slice(e.rel.lastIndexOf(".") + 1), isVideo: false }));
   const keys = buildTimeKeys(entries, taken);
   const idx = subset ?? entries.map((_, i) => i);
   return [...idx].sort((a, b) => cmp(entries, a, b, "time", keys)).map((i) => entries[i].rel);
@@ -115,6 +116,31 @@ describe("time order with exports", () => {
     ];
     const taken = ["2025:02:25 07:00:01", "2025:02:25 07:00:00", "2025:02:25 07:00:02"];
     expect(order(e, taken)).toEqual(["A.NEF", "renamed.jpg", "B.NEF"]);
+  });
+  it("photos numbered to avoid a name clash keep their own time", () => {
+    // 下午的照片和上午的重号，复制时加了 (2) / Afternoon photos reusing the morning's numbers.
+    const e = ["CXQ_5793.NEF", "CXQ_5793 (2).NEF", "CXQ_5794.NEF", "CXQ_5794 (2).NEF"].map((rel) => ({ rel, mtime: 1 }));
+    const taken = ["2026:12:31 08:56:36.900", "2026:12:31 13:26:55.160", "2026:12:31 08:56:36.950", "2026:12:31 13:26:55.210"];
+    expect(order(e, taken)).toEqual(["CXQ_5793.NEF", "CXQ_5794.NEF", "CXQ_5793 (2).NEF", "CXQ_5794 (2).NEF"]);
+  });
+  it("numbered photos without a capture time do not borrow one either", () => {
+    const e = [
+      { rel: "A.jpg", mtime: 1 },
+      { rel: "A (2).jpg", mtime: 9 },
+      { rel: "A-2.NEF", mtime: 8 },
+      { rel: "B.jpg", mtime: 5 },
+    ];
+    expect(order(e)).toEqual(["A.jpg", "B.jpg", "A-2.NEF", "A (2).jpg"]);
+  });
+  it("a file named like an export but taken at another time keeps its own", () => {
+    const e = ["A.NEF", "A-pm.jpg", "B.NEF"].map((rel) => ({ rel, mtime: 1 }));
+    expect(order(e, ["2026:12:31 08:00:00", "2026:12:31 13:00:00", "2026:12:31 09:00:00"])).toEqual(["A.NEF", "B.NEF", "A-pm.jpg"]);
+    // 原片的时间还没读到时也一样 / Also while the original's time is not known yet.
+    expect(order(e, [null, "2026:12:31 13:00:00", "2026:12:31 09:00:00"])).toEqual(["A.NEF", "B.NEF", "A-pm.jpg"]);
+  });
+  it("an export that lost the fraction of a second stays behind its original", () => {
+    const e = ["A-DxO.dng", "A.NEF", "B.NEF"].map((rel) => ({ rel, mtime: 1 }));
+    expect(order(e, ["2026:12:31 08:00:00", "2026:12:31 08:00:00.500", "2026:12:31 08:00:00.550"])).toEqual(["A.NEF", "A-DxO.dng", "B.NEF"]);
   });
   it("parseTaken reads local time and rejects junk", () => {
     expect(parseTaken("2025:02:25 07:08:09")).toBe(new Date(2025, 1, 25, 7, 8, 9).getTime());

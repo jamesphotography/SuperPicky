@@ -4,8 +4,12 @@
 //! rarity/conservation badges, region list & offline boundaries, and per-region eBird/GBIF
 //! species checklists keyed by unified `class_id`.
 
+use std::path::Path;
+
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
+
+use crate::sqlite_snapshot::sqlite_uri;
 
 /// Species information returned by reference lookup and search functions.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -57,6 +61,24 @@ pub fn create_ref_schema(conn: &Connection, schema: &str) -> rusqlite::Result<()
          CREATE TABLE IF NOT EXISTS {s}.meta(key TEXT PRIMARY KEY, value TEXT);
          CREATE INDEX IF NOT EXISTS {s}.idx_species_en ON species(lower(en));"
     ))
+}
+
+/// 把对照库挂成 `ref`；打不开时挂一个空的，查不到鸟名但不报错。
+/// Attaches the reference database as `ref`, or an empty one when it cannot be opened.
+pub fn attach_ref(conn: &Connection, ref_path: &Path) -> rusqlite::Result<()> {
+    let attached = ref_path.is_file()
+        && conn
+            .execute("ATTACH DATABASE ?1 AS ref", [sqlite_uri(ref_path, "mode=ro")])
+            .is_ok()
+        && conn
+            .query_row("SELECT count(*) FROM ref.species", [], |r| r.get::<_, i64>(0))
+            .is_ok();
+    if !attached {
+        let _ = conn.execute_batch("DETACH DATABASE ref");
+        conn.execute_batch("ATTACH DATABASE ':memory:' AS ref")?;
+        create_ref_schema(conn, "ref")?;
+    }
+    Ok(())
 }
 
 /// Look up `class_id` by English, Simplified/Traditional Chinese, or scientific name (exact match, case-insensitive).

@@ -287,16 +287,27 @@ mod records {
     pub struct Records {
         pub state: Arc<WritebackState>,
         pub cfg: SuperPickyConfig,
+        /// 鸟片总库也要跟着 / The bird library follows too.
+        pub keeper: Option<Arc<crate::library::keeper::Keeper>>,
     }
 
     impl Records {
         pub fn new(app: &AppHandle, config: Option<Config>) -> Self {
-            Self { state: Arc::clone(&app.state::<Arc<WritebackState>>()), cfg: resolve_config(config) }
+            let keeper = app.try_state::<crate::library::commands::LibraryState>().map(|l| Arc::clone(&l.keeper));
+            Self { state: Arc::clone(&app.state::<Arc<WritebackState>>()), cfg: resolve_config(config), keeper }
         }
 
         /// Tells the engine the new names; returns why the results did not (all) follow.
         pub fn follow(&self, done: &[(PathBuf, PathBuf)]) -> Option<String> {
-            error_of(&rename_photos(&self.state, &self.cfg, done))
+            let paths: Vec<PathBuf> = done.iter().map(|(_, to)| to.clone()).collect();
+            let rename = || rename_photos(&self.state, &self.cfg, done);
+            error_of(&match &self.keeper {
+                Some(keeper) => {
+                    keeper.library.renamed(done);
+                    keeper.after(&paths, rename)
+                }
+                None => rename(),
+            })
         }
     }
 
@@ -770,7 +781,7 @@ mod tests {
         let ok = script(r#"echo '{"event":"done","status":"ok"}'"#);
         let cfg = records::Config { program: ok.to_string_lossy().into_owned(), prefix_args: vec![], lang: None };
         let store = Store::default();
-        let records = Records { state: Arc::new(crate::superpicky_writeback::WritebackState::new()), cfg };
+        let records = Records { state: Arc::new(crate::superpicky_writeback::WritebackState::new()), cfg, keeper: None };
         let pair = (batch.join("A.NEF"), batch.join("山雀.NEF"));
         let (done, error) = rename_with_records(&store, &records, std::slice::from_ref(&pair)).unwrap();
         assert_eq!((done, error), (vec![pair.clone()], None));

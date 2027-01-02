@@ -1,9 +1,11 @@
 import clsx from "clsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import {
+  CalendarDays,
   CheckCircle2,
   Play,
   Compass,
@@ -41,6 +43,9 @@ import {
   type IngestProgress,
   type RecordBatch,
   type RegionInfo,
+  atlasListArtworks,
+  type ArtworkItem,
+  type Recap,
 } from "./atlasApi";
 import { useFolderDrop } from "../folderDrop";
 import { AtlasOpening, type OpeningData } from "./AtlasOpening";
@@ -51,31 +56,38 @@ import { RecordHistoryDialog } from "./RecordHistoryDialog";
 import { buildDemo, demoFiles } from "./openingDemo";
 import { autoPlays } from "./openingPlan";
 import { demoSeen, markDemoSeen, markSeen, readSeen, reducedMotion, sinceFor } from "./openingSeen";
+import type { MapTarget } from "./recap";
 import { PortfolioView } from "./PortfolioView";
+import { BEST_OF_YEAR, byTime, REEL_MIN, type ReelDraft } from "./reel";
+import { ReelDialog } from "./ReelDialog";
+import { RecapView } from "./RecapView";
 import { RegionNeedsView } from "./RegionNeedsView";
 import { SpeciesArchiveDetail } from "./SpeciesArchiveDetail";
 import { TreeOfLifeView } from "./TreeOfLifeView";
+import { rankCandidates, yearTitle } from "./shareCard";
 import { VideoExportDialog } from "./VideoExportDialog";
 
-type Tab = "tree" | "portfolio" | "needs";
+type Tab = "tree" | "portfolio" | "needs" | "recap";
 
 interface Props {
   /** 启动画面还在：开场等它走了再播 / The splash is still up: the opening waits for it. */
   held?: boolean;
   onOpenPhoto?: (folder: string, fileName: string) => void;
+  /** 看这种鸟在各文件夹里的照片 / Shows a species' photos across folders. */
+  onOpenBest?: (key: string) => void;
   onClose: () => void;
 }
 
-async function readOpening(since: string | null): Promise<OpeningData> {
+async function readOpening(since: string | null, year: string | null = null): Promise<OpeningData> {
   const [opening, tree, families] = await Promise.all([
-    atlasOpening(since),
+    atlasOpening(since, year),
     atlasTreeOverview("all", null),
     atlasTreeFamilies(null, "all", null),
   ]);
   return { opening, orders: tree.orders, families };
 }
 
-export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
+export function AtlasPage({ held, onOpenPhoto, onOpenBest, onClose }: Props) {
   const { t } = useTranslation();
   const { startupMode, startPageChosen } = useSettings();
   const [tab, setTab] = useState<Tab>("tree");
@@ -85,6 +97,11 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   const [detailClassId, setDetailClassId] = useState<number | null>(null);
   // 看完鸟种返回时树会重新打开，地区记在这里 / The tree reopens after a species page, so its region is kept here.
   const [treeRegion, setTreeRegion] = useState("");
+  // 看完鸟种返回时还停在那一年 / Coming back from a species page stays on the same year.
+  const [recapYear, setRecapYear] = useState<string | null>(null);
+  const [mapYear, setMapYear] = useState<string | null>(null);
+  // 配置可能还没读完，不能只靠上次的地区 / The config may still be loading, so the last region is not enough.
+  const [mapTarget, setMapTarget] = useState<MapTarget | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const prepareRun = useRef(0);
@@ -99,7 +116,11 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
   const [openingData, setOpeningData] = useState<(OpeningData & { demo: boolean }) | null>(null);
-  const [videoData, setVideoData] = useState<OpeningData | null>(null);
+  const [videoData, setVideoData] = useState<{ data: OpeningData; heading?: string } | null>(null);
+  /** 从回顾页来的年度精选 / The best of a year, made from the Recap page. */
+  const [yearReel, setYearReel] = useState<{ recap: Recap; works: readonly ArtworkItem[] } | null>(null);
+  // 选到一半去看别的分页，回来还在 / Kept here so a half-made selection survives a look at another tab.
+  const [reel, setReel] = useState<ReelDraft | null>(null);
   // 今天还没播过：数据读好前先不显示页面，免得闪一下 / Due today: the page stays hidden until it starts, so nothing flashes.
   const [openingDue, setOpeningDue] = useState(() =>
     autoPlays(getSettings().atlasOpening, reducedMotion(), readSeen(), new Date()),
@@ -140,9 +161,35 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   // 导出的是用户自己的照片，演示不导出 / The video is made of the user's own photos, never of the demo.
   const exportVideo = () => {
     readOpening(sinceFor(true))
-      .then((own) => (own.opening.photos.length ? setVideoData(own) : setNotice(t("atlas.video.empty"))))
+      .then((own) => (own.opening.photos.length ? setVideoData({ data: own }) : setNotice(t("atlas.video.empty"))))
       .catch((e) => setError(atlasErrorText(e, t)));
   };
+
+  const exportYear = async (recap: Recap, kind: "tree" | "best") => {
+    try {
+      if (kind === "best") {
+        // 和分享卡同一套挑法，再按时间排 / Picked as for the share card, then put in order of time.
+        const works = rankCandidates(await atlasListArtworks({}), recap.year).slice(0, BEST_OF_YEAR);
+        if (works.length < REEL_MIN) setNotice(t("atlas.reel.tooFew", { min: REEL_MIN }));
+        else setYearReel({ recap, works: byTime(works) });
+        return;
+      }
+      const data = await readOpening(null, recap.year ?? "all");
+      if (data.opening.photos.length) setVideoData({ data, heading: yearTitle(recap, t) });
+      else setNotice(t("atlas.video.empty"));
+    } catch (e) {
+      setError(atlasErrorText(e, t));
+    }
+  };
+  const yearWordsFor = useCallback(
+    (tc: TFunction) => {
+      const recap = yearReel!.recap;
+      const count = `${recap.species.toLocaleString()} ${tc("atlas.recap.species", { count: recap.species })}`;
+      const fresh = recap.newSpecies ? tc("atlas.recap.newSpecies", { count: recap.newSpecies }) : "";
+      return { title: yearTitle(recap, tc), subtitle: [count, fresh].filter(Boolean).join("  ·  ") };
+    },
+    [yearReel],
+  );
 
   const replayOpening = () => {
     loadOpening(true)
@@ -152,9 +199,14 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
 
   const refresh = useCallback(async () => {
     try {
-      const [cfg, reg, sum] = await Promise.all([atlasGetConfig(), atlasRegionList(), atlasScanInbox()]);
-      setConfig(cfg);
-      setRegions(reg);
+      // 收件箱可能很大，别让地名和设置等它 / The inbox may be large; names and settings do not wait for it.
+      const [, sum] = await Promise.all([
+        Promise.all([atlasGetConfig(), atlasRegionList()]).then(([cfg, reg]) => {
+          setConfig(cfg);
+          setRegions(reg);
+        }),
+        atlasScanInbox(),
+      ]);
       setInbox(sum);
     } catch (e) {
       setError(atlasErrorText(e, t));
@@ -182,10 +234,11 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   }, [dataVersion, t]);
 
   // 看完鸟种返回时，地区页会重新打开：记住刚才的地区 / The region page reopens after a species page.
-  const rememberRegion = useCallback(
-    (lastRegion: string) => setConfig((c) => c && { ...c, lastRegion }),
-    [],
-  );
+  const rememberRegion = useCallback((lastRegion: string) => {
+    setConfig((c) => c && { ...c, lastRegion });
+    // 在地图上换了地方，看完鸟种回来就不再回到跳转时的地区 / Moving on the map ends the jump, so a species page returns to the new place.
+    setMapTarget((target) => (target?.region === lastRegion ? target : null));
+  }, []);
 
   const startIngest = async (paths: string[]) => {
     if (paths.length === 0) return;
@@ -277,7 +330,7 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
   // 从访达 / 资源管理器拖成片或文件夹进来，等同「导入成片」。分析中和核对中不接收。
   // Dropping photos or folders is the same as Import; refused while preparing or reviewing.
   const drop = useFolderDrop(
-    preparing || reviewCandidates !== null || recordSource !== null || historyOpen || openingData !== null || videoData !== null,
+    preparing || reviewCandidates !== null || recordSource !== null || historyOpen || openingData !== null || videoData !== null || !!reel?.open || yearReel !== null,
     (paths) => void startIngest(paths),
     (e) => setError(atlasErrorText(e, t)),
     true,
@@ -301,12 +354,14 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
           value={tab}
           onChange={(v) => {
             setDetailClassId(null);
+            setMapTarget(null);
             setTab(v);
           }}
           options={[
             { id: "tree", label: t("atlas.tabs.tree"), icon: TreePine },
             { id: "portfolio", label: t("atlas.tabs.portfolio"), icon: Images },
             { id: "needs", label: t("atlas.tabs.needs"), icon: Compass },
+            { id: "recap", label: t("atlas.tabs.recap"), icon: CalendarDays },
           ]}
         />
         {/* 开场每天只自动播一次：随时重看的入口要一眼看到，所以带文字、用强调色
@@ -418,6 +473,7 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
               void refresh();
             }}
             onOpenPhoto={onOpenPhoto}
+            onOpenBest={onOpenBest}
             onSpecies={setDetailClassId}
             onWarning={setError}
             onNotice={setNotice}
@@ -427,6 +483,8 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
             dataVersion={dataVersion}
             regions={regions}
             onSpecies={setDetailClassId}
+            reel={reel}
+            onReel={setReel}
             onWarning={setError}
             onNotice={setNotice}
             onChanged={() => {
@@ -443,12 +501,31 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
             onSpecies={setDetailClassId}
             onRecordFromCull={() => void recordFromCull()}
           />
+        ) : tab === "recap" ? (
+          <RecapView
+            dataVersion={dataVersion}
+            regions={regions}
+            year={recapYear}
+            onYear={setRecapYear}
+            onVideo={exportYear}
+            onSpecies={setDetailClassId}
+            onMap={(year, target) => {
+              setMapYear(year);
+              setMapTarget(target);
+              setTab("needs");
+            }}
+            onImport={() => void importFiles()}
+            onRecordFromCull={() => void recordFromCull()}
+          />
         ) : (
           <RegionNeedsView
             dataVersion={dataVersion}
             regions={regions}
             initialRegion={config?.lastRegion ?? null}
+            target={mapTarget}
             onRegion={rememberRegion}
+            year={mapYear}
+            onYear={setMapYear}
             onSpecies={setDetailClassId}
           />
         )}
@@ -483,7 +560,7 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
             setDetailClassId(classId);
           }}
           onExport={() => {
-            setVideoData(openingData);
+            setVideoData({ data: openingData });
             setOpeningData(null);
           }}
           demo={
@@ -508,7 +585,17 @@ export function AtlasPage({ held, onOpenPhoto, onClose }: Props) {
         />
       )}
 
-      {videoData && <VideoExportDialog data={videoData} regions={regions} onClose={() => setVideoData(null)} />}
+      {videoData && <VideoExportDialog {...videoData} regions={regions} onClose={() => setVideoData(null)} />}
+
+      {yearReel && (
+        <ReelDialog
+          works={yearReel.works}
+          regions={regions}
+          year={yearWordsFor}
+          onWorks={(works) => setYearReel({ ...yearReel, works })}
+          onClose={() => setYearReel(null)}
+        />
+      )}
 
       {historyOpen && (
         <RecordHistoryDialog

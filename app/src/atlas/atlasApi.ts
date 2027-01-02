@@ -494,6 +494,45 @@ export interface RegionMapStats {
   totalSubregions: number;
   totalMasteredSpecies: number;
   totalRecordOnlySpecies: number;
+  /** 能选的年份，新的在前 / The years to choose from, newest first. */
+  years: string[];
+}
+
+/** 一年（或全部）的数字 / The numbers of one year, or of all. */
+export interface Recap {
+  /** 有照片的年份，新的在前 / Years with photos, newest first. */
+  years: string[];
+  /** null 是全部 / null is every year. */
+  year: string | null;
+  species: number;
+  /** 首次出现在生命树里的鸟种；看全部时为 null / First seen in the atlas that year; null for all years. */
+  newSpecies: number | null;
+  artworks: number;
+  records: number;
+  places: RecapPlace[];
+  noPlace: number;
+  noDate: number;
+  bars: RecapBar[];
+  fresh: RecapSpecies[];
+  /** 这个范围里的全部鸟种，按分类顺序 / Every species in range, in taxonomic order. */
+  seen: SpeciesInfo[];
+}
+
+export interface RecapPlace {
+  code: string;
+  species: number;
+}
+
+export interface RecapBar {
+  /** "01"–"12"，或四位年份 / Or a four-digit year. */
+  key: string;
+  species: number;
+  photos: number;
+}
+
+export interface RecapSpecies {
+  species: SpeciesInfo;
+  cover: ThumbRef;
 }
 
 export interface MetaEntry {
@@ -501,7 +540,7 @@ export interface MetaEntry {
   value: string;
 }
 
-const BIRDTHUMB_ORIGIN = IS_WINDOWS ? "http://birdthumb.localhost" : "birdthumb://localhost";
+export const BIRDTHUMB_ORIGIN = IS_WINDOWS ? "http://birdthumb.localhost" : "birdthumb://localhost";
 
 // 缩略图按 id 寻址，而高清替换沿用 id、删除后 id 会复用：改过数据就换地址，免得用到缓存旧图。
 // Thumbnails are addressed by id, which an upgrade keeps and a delete frees, so any edit changes the address.
@@ -728,11 +767,28 @@ export const atlasPlanRecords = (folder: string | null, paths: string[]) =>
 export const atlasCommitRecords = (items: BatchRecordItem[]) =>
   changingThumbs<BatchRecordResult>("atlas_commit_records", { items });
 export const atlasCancelRecords = () => invoke<void>("atlas_cancel_records");
-export const atlasOpening = (since: string | null) => invoke<Opening>("atlas_opening", { since });
+/** 给了年份就只取那一年，"all" 是全部；数字都同回顾页 / With a year only that year, or "all"; numbers then match the recap. */
+export const atlasOpening = (since: string | null, year: string | null = null) =>
+  invoke<Opening>("atlas_opening", { since, year });
 export const atlasDemoSpecies = (classIds: number[]) => invoke<SpeciesInfo[]>("atlas_demo_species", { classIds });
 /** 视频按原始字节送过去，不转 base64；路径放在请求头里 / The bytes go as they are; the path travels in a header. */
 export const atlasSaveVideo = (path: string, video: ArrayBuffer) =>
   invoke<string>("atlas_save_video", video, { headers: { "x-path": toBase64Url(path) } });
+export const atlasSaveImage = (path: string, jpeg: ArrayBuffer) =>
+  invoke<string>("atlas_save_image", jpeg, { headers: { "x-path": toBase64Url(path) } });
+export const atlasCopyImage = (jpeg: ArrayBuffer) => invoke<void>("atlas_copy_image", jpeg);
+export interface FontFamily {
+  name: string;
+  /** 字体自带的中文名 / The Chinese name the font gives itself. */
+  zh: string | null;
+  hans: boolean;
+  hant: boolean;
+  latin: boolean;
+}
+export const atlasCardFonts = () => invoke<FontFamily[]>("atlas_card_fonts");
+export const atlasCardFont = (family: string, bold: boolean) => invoke<ArrayBuffer>("atlas_card_font", { family, bold });
+export const atlasShareAuthor = () => invoke<string | null>("atlas_share_author");
+export const atlasSetShareAuthor = (author: string | null) => invoke<void>("atlas_set_share_author", { author });
 export const atlasOpeningPhoto = () => invoke<number | null>("atlas_opening_photo");
 export const atlasSetOpeningPhoto = (artworkId: number | null) =>
   invoke<void>("atlas_set_opening_photo", { artworkId });
@@ -750,8 +806,11 @@ export const atlasTreeFamilySpecies = (familySci: string, scope: TreeScope, regi
 export const atlasRegionList = () => invoke<RegionInfo[]>("atlas_region_list");
 export const atlasRegionMapGeometry = (level: number, parent: string | null) =>
   invoke<MapRegionPolygon[]>("atlas_region_map_geometry", { level, parent });
-export const atlasRegionMapStats = () => invoke<RegionMapStats>("atlas_region_map_stats");
-export const atlasRegionNeeds = (regionCode: string) => invoke<RegionNeedsSnapshot>("atlas_region_needs", { regionCode });
+export const atlasRegionMapStats = (year: string | null) => invoke<RegionMapStats>("atlas_region_map_stats", { year });
+/** year：null 为最近有成片的一年，"all" 为全部 / null is the latest year with artworks, "all" is everything. */
+export const atlasRecap = (year: string | null) => invoke<Recap>("atlas_recap", { year });
+export const atlasRegionNeeds = (regionCode: string, year: string | null) =>
+  invoke<RegionNeedsSnapshot>("atlas_region_needs", { regionCode, year });
 export const atlasSearchSpecies = (query: string) => invoke<SpeciesInfo[]>("atlas_search_species", { query });
 export const atlasMatchSpeciesName = (name: string) => invoke<SpeciesInfo | null>("atlas_match_species_name", { name });
 export const atlasRefMeta = () => invoke<MetaEntry[]>("atlas_ref_meta");

@@ -72,6 +72,8 @@ export interface Opened {
   listMs: number;
   /** 打开的是一批待复核的照片，`rel` 都是完整路径 / Set for a batch to review; every `rel` is a full path. */
   review?: { id: number; dirs: string[]; seen: boolean[] };
+  /** 打开的是一种鸟的照片，`rel` 都是完整路径 / Set for the photos of one species; every `rel` is a full path. */
+  species?: { dirs: string[]; chosen: string | null };
 }
 
 /** 一批待复核的照片 / A batch of photos to review. */
@@ -546,6 +548,7 @@ export interface MenuLabels {
   tools?: string;
   openWorkbench?: string;
   openStats?: string;
+  openBest?: string;
   window: string;
   minimize: string;
   zoom: string;
@@ -1639,7 +1642,7 @@ export const onPanoProgress = (cb: (p: PanoProgress) => void): Promise<UnlistenF
   listen<PanoProgress>("pano-progress", ({ payload }) => cb(payload));
 
 export const locatePoint = (lat: number, lon: number) =>
-  invoke<{ countryCode: string | null; country: string | null; state: string | null }>("locate_point", { lat, lon });
+  invoke<{ countryCode: string | null; country: string | null; state: string | null; stateCode: string | null }>("locate_point", { lat, lon });
 
 // ---- EXIF / XMP Metadata Editor (Phase 1) ----
 

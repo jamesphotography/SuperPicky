@@ -10,8 +10,7 @@ use std::sync::Mutex;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::species_ref::create_ref_schema;
-use crate::sqlite_snapshot::sqlite_uri;
+use crate::species_ref::attach_ref;
 
 const SCHEMA_VERSION: i64 = 2;
 
@@ -236,27 +235,11 @@ impl AtlasDb {
         let conn = Connection::open_in_memory().expect("memory db");
         conn.pragma_update(None, "foreign_keys", "ON").expect("fk");
         conn.execute_batch("ATTACH DATABASE ':memory:' AS ref").expect("attach");
-        create_ref_schema(&conn, "ref").expect("ref schema");
+        crate::species_ref::create_ref_schema(&conn, "ref").expect("ref schema");
         crate::species_ref::create_fixture(&conn, "ref");
         migrate(&conn).expect("migrate");
         AtlasDb { conn: Mutex::new(conn), records_dir }
     }
-}
-
-fn attach_ref(conn: &Connection, ref_path: &Path) -> rusqlite::Result<()> {
-    let attached = ref_path.is_file()
-        && conn
-            .execute("ATTACH DATABASE ?1 AS ref", [sqlite_uri(ref_path, "mode=ro")])
-            .is_ok()
-        && conn
-            .query_row("SELECT count(*) FROM ref.species", [], |r| r.get::<_, i64>(0))
-            .is_ok();
-    if !attached {
-        let _ = conn.execute_batch("DETACH DATABASE ref");
-        conn.execute_batch("ATTACH DATABASE ':memory:' AS ref")?;
-        create_ref_schema(conn, "ref")?;
-    }
-    Ok(())
 }
 
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {

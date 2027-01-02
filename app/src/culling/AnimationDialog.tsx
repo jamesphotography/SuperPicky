@@ -147,7 +147,7 @@ export function AnimationButton({ generation, indices, entries, spRecords, onOpe
   };
   return (
     <>
-      <Button variant="secondary" className="mr-auto" onClick={() => toggle(true)}>
+      <Button variant="secondary" onClick={() => toggle(true)}>
         <Film size={ICON.sm} />
         {t("animation.entry")}
       </Button>

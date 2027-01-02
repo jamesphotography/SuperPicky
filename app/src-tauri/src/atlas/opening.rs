@@ -3,7 +3,6 @@
 //! Photos for the opening animation: a selection of artworks and records, one of every species first.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 
 use rusqlite::{Connection, params};
 use serde::Serialize;
@@ -11,6 +10,7 @@ use serde::Serialize;
 use crate::species_ref::{self, SpeciesInfo};
 
 use super::db::{AtlasDb, get_kv, set_kv};
+use super::recap::{self, recap};
 
 /// 同屏最多这么多张，再多也看不清，旧电脑还会卡。
 /// More at once could not be told apart, and would stutter on older computers.
@@ -72,9 +72,19 @@ ORDER BY cover DESC, kind, rating DESC, COALESCE(shot_at, added_at) DESC, id DES
 
 /// `since`：上次播放的时间，没播过就没有「新鸟种」。
 /// `since` is the last showing; without one nothing counts as new.
-pub fn opening(db: &AtlasDb, since: Option<&str>) -> Result<Opening, String> {
+///
+/// `year`：只取这一年拍的，数字与回顾页相同，「新」改指这一年首次出现在生命树里，不看 `since`。
+/// `"all"` 是全部照片，数字同样取自回顾页，没有「新」。
+/// With a `year`, only photos taken in it, or every photo for `"all"`, when nothing is new. The numbers are those of the Recap page, and new means first
+/// seen in the atlas that year, whatever `since` says.
+pub fn opening(db: &AtlasDb, since: Option<&str>, year: Option<&str>) -> Result<Opening, String> {
+    // 它自己要加锁，得在下面加锁之前 / It takes the lock itself, so it goes first.
+    let yearly = year.map(|y| recap(db, Some(y))).transpose()?;
     let conn = db.lock();
-    let rows = load_rows(&conn).map_err(|e| e.to_string())?;
+    let mut rows = load_rows(&conn).map_err(|e| e.to_string())?;
+    if let Some(y) = year.filter(|y| *y != recap::ALL) {
+        rows.retain(|r| r.shot_at.as_deref().and_then(recap::year_of) == Some(y));
+    }
     let Some(hero) = pick_hero(&rows, get_kv(&conn, OPENING_PHOTO_KEY).as_deref()) else {
         return Ok(Opening::default());
     };
@@ -84,7 +94,12 @@ pub fn opening(db: &AtlasDb, since: Option<&str>) -> Result<Opening, String> {
         let first = first_added.entry(r.class_id).or_insert(&r.added_at);
         *first = (*first).min(&r.added_at);
     }
-    let is_new = |class_id: i64| since.is_some_and(|s| first_added.get(&class_id).is_some_and(|a| *a > s));
+    let fresh: Option<HashSet<i64>> =
+        yearly.as_ref().map(|r| r.fresh.iter().map(|f| f.species.class_id).collect());
+    let is_new = |class_id: i64| match &fresh {
+        Some(fresh) => fresh.contains(&class_id),
+        None => since.is_some_and(|s| first_added.get(&class_id).is_some_and(|a| *a > s)),
+    };
 
     let mut out = Opening {
         artworks: rows.iter().filter(|r| r.kind == "a").count(),
@@ -95,6 +110,11 @@ pub fn opening(db: &AtlasDb, since: Option<&str>) -> Result<Opening, String> {
         new_species: first_added.keys().filter(|c| is_new(**c)).count(),
         photos: Vec::new(),
     };
+    if let Some(r) = &yearly {
+        (out.artworks, out.records, out.species) = (r.artworks, r.records, r.species);
+        out.places = r.places.len();
+        out.new_species = r.new_species.unwrap_or(0);
+    }
     for i in select(&rows, hero, &is_new) {
         let r = &rows[i];
         let Some(species) = species_ref::species(&conn, r.class_id) else { continue };
@@ -178,19 +198,8 @@ fn select(rows: &[Row], hero: usize, is_new: &impl Fn(i64) -> bool) -> Vec<usize
 /// 只写 MP4，写完整了才换上去，返回实际路径。
 /// Writes an MP4 and nothing else, in place only once complete; returns the path written.
 pub fn save_video(path: &str, video: &[u8]) -> Result<String, String> {
-    let mut path = PathBuf::from(path);
-    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) {
-        // 用户删掉了扩展名：补上；同名的已经存在就不覆盖，对话框没有问过 / The dialog never asked about this name.
-        path.as_mut_os_string().push(".mp4");
-        if path.exists() {
-            return Err(format!("file exists: {}", path.display()));
-        }
-    }
-    if !path.is_absolute() || video.get(4..8) != Some(b"ftyp".as_slice()) {
-        return Err("bad_request".into());
-    }
-    crate::quick_export::write_atomic(&path, video).map_err(|e| e.to_string())?;
-    Ok(path.to_string_lossy().into_owned())
+    let is_mp4 = video.get(4..8) == Some(b"ftyp".as_slice());
+    super::share::save_checked(path, video, &["mp4"], is_mp4)
 }
 
 #[cfg(test)]
@@ -241,7 +250,7 @@ mod tests {
     fn an_empty_atlas_has_no_opening() {
         let dir = TempDir::new("atlas-opening-empty");
         let db = AtlasDb::open_test(dir.path().join("rec"));
-        assert!(opening(&db, None).unwrap().photos.is_empty());
+        assert!(opening(&db, None, None).unwrap().photos.is_empty());
     }
 
     #[test]
@@ -252,7 +261,7 @@ mod tests {
         artwork(&db, 2, 102, "2026-02-01", "2026-06-01T00:00:00Z", 3000, 2000);
         artwork(&db, 3, 103, "2026-03-01", "2026-06-01T00:00:00Z", 2000, 3000);
         record(&db, 1, 104, "2026-07-01T00:00:00Z");
-        let lead = || opening(&db, None).map(|o| (o.photos[0].kind, o.photos[0].id)).unwrap();
+        let lead = || opening(&db, None, None).map(|o| (o.photos[0].kind, o.photos[0].id)).unwrap();
         assert_eq!(lead(), ("a", 2));
         set_opening_photo(&db, Some(3)).unwrap();
         assert_eq!(lead(), ("a", 3));
@@ -266,7 +275,7 @@ mod tests {
         assert_eq!(opening_photo(&db), None);
         artwork(&db, 1, 101, "2026-01-01", "2026-06-01T00:00:00Z", 3000, 2000);
 
-        let all = opening(&db, None).unwrap();
+        let all = opening(&db, None, None).unwrap();
         assert_eq!((all.artworks, all.records, all.species, all.families, all.places), (2, 1, 3, 3, 2));
     }
 
@@ -278,7 +287,7 @@ mod tests {
         artwork(&db, 1, 102, "2026-01-01", "2026-09-01T00:00:00Z", 3000, 2000);
         artwork(&db, 2, 103, "2026-01-01", "2026-09-01T00:00:00Z", 2000, 2000);
         let new = |since| {
-            let o = opening(&db, since).unwrap();
+            let o = opening(&db, since, None).unwrap();
             let ids: HashSet<i64> = o.photos.iter().filter(|p| p.is_new).map(|p| p.species.class_id).collect();
             assert_eq!(ids.len(), o.new_species);
             ids
@@ -286,6 +295,38 @@ mod tests {
         assert_eq!(new(Some("2026-08-01T00:00:00.000Z")), HashSet::from([103]));
         assert!(new(Some("2026-10-01T00:00:00.000Z")).is_empty());
         assert!(new(None).is_empty());
+    }
+
+    #[test]
+    fn a_year_shows_only_its_own_photos_and_the_recap_numbers() {
+        let dir = TempDir::new("atlas-opening-year");
+        let db = AtlasDb::open_test(dir.path().join("rec"));
+        artwork(&db, 1, 101, "2025-05-01", "2026-06-01T00:00:00Z", 3000, 2000);
+        artwork(&db, 2, 101, "2026-01-01", "2026-06-01T00:00:00Z", 3000, 2000);
+        artwork(&db, 3, 102, "2026-02-01", "2026-06-01T00:00:00Z", 2000, 3000);
+        // 没有拍摄时间，不属于任何一年 / Without a date it belongs to no year.
+        record(&db, 1, 103, "2026-07-01T00:00:00Z");
+        // 分类表里没有的鸟种，回顾也算 / Missing from the taxonomy, but counted by the recap.
+        artwork(&db, 4, 999_999, "2026-03-01", "2026-06-01T00:00:00Z", 2000, 2000);
+        // 指定的开场照片是另一年的，不能用 / The chosen photo is from another year.
+        set_opening_photo(&db, Some(1)).unwrap();
+
+        let o = opening(&db, Some("2026-01-01T00:00:00Z"), Some("2026")).unwrap();
+        let r = recap(&db, Some("2026")).unwrap();
+        assert_eq!((o.species, o.artworks, o.records, o.places), (r.species, r.artworks, r.records, r.places.len()));
+        assert_eq!(Some(o.new_species), r.new_species);
+        assert_eq!(o.photos[0].id, 2);
+        assert!(o.photos.iter().all(|p| p.shot_at.as_deref().unwrap().starts_with("2026")));
+        // 「新」指首次出现在生命树里，与上次播放无关 / New means first seen in the atlas, whatever was shown last.
+        let new: HashSet<i64> = o.photos.iter().filter(|p| p.is_new).map(|p| p.species.class_id).collect();
+        assert_eq!(new, HashSet::from([102]));
+        // 看全部时数字也和回顾页一样，没有「新增」 / Over all years the numbers match the recap too, and nothing is new.
+        let (o, r) = (opening(&db, None, Some("all")).unwrap(), recap(&db, Some("all")).unwrap());
+        assert_eq!((o.species, o.artworks, o.records, o.places), (r.species, r.artworks, r.records, r.places.len()));
+        assert_eq!((o.species, o.new_species, o.photos[0].id), (4, 0, 1));
+        assert!(o.photos.iter().all(|p| !p.is_new));
+        // 没有照片的年份是空的，不会换成别的年份 / A year without photos is empty, never another year.
+        assert!(opening(&db, None, Some("2019")).unwrap().photos.is_empty());
     }
 
     /// 每张演示照片的编号都要能在真正的鸟种库里查到目和科，否则那只鸟没有枝头可落。
@@ -336,7 +377,7 @@ mod tests {
         for (i, class_id) in [101, 103, 104, 105].into_iter().enumerate() {
             record(&db, 500 + i as i64, class_id, "2026-01-01T00:00:00Z");
         }
-        let o = opening(&db, None).unwrap();
+        let o = opening(&db, None, None).unwrap();
         assert_eq!((o.photos.len(), o.records, o.species), (MAX_PHOTOS, 404, 5));
         let first: HashSet<i64> = o.photos[..5].iter().map(|p| p.species.class_id).collect();
         assert_eq!(first.len(), 5);

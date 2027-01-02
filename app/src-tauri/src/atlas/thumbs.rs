@@ -8,6 +8,8 @@
 //!   inside the 5-second ingest review modal.
 //! - `birdthumb://localhost/bird-<base64url_path>`: 800px crop around the bird of a culled photo,
 //!   for the batch record list.
+//! - `birdthumb://localhost/best/<base64url_path>/<base64url "bbox|head|ratio">`: the bird, cropped to
+//!   a ratio, for the page of a species, cached on disk so that it still shows when the drive is away.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -18,6 +20,7 @@ use tauri::UriSchemeResponder;
 use tauri::http::{Request, Response, StatusCode, header};
 
 use crate::diskcache::{DiskCache, IndexDb};
+use crate::superpicky::BirdHint;
 
 use super::db::{AtlasDb, load_config};
 
@@ -25,7 +28,8 @@ const SMALL_EDGE: u32 = 480;
 const MEDIUM_EDGE: u32 = 800;
 const LARGE_EDGE: u32 = 2048;
 const CACHE_CAP: u64 = 2 << 30;
-const WORKERS: usize = 3;
+/// 一屏瀑布流有二十来张，每张约 45 毫秒 / A screen of the waterfall is about twenty crops of 45 ms each.
+const MAX_WORKERS: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {
@@ -40,6 +44,8 @@ pub enum Target {
     Record(i64),
     SourceFile(String),
     SourceBird(String),
+    /// 路径，和总库里记的鸟框、头部位置 / Path, and the bird's box and head as the library has them.
+    Best(String, String),
 }
 
 /// 地址和请求头里的文件路径 / A file path as carried in URLs and headers.
@@ -55,6 +61,9 @@ pub fn parse_url(path: &str) -> Option<Target> {
     }
     if let Some(b64) = clean.strip_prefix("bird-") {
         return decode_path(b64).map(Target::SourceBird);
+    }
+    if let Some((path, place)) = clean.strip_prefix("best/").and_then(|r| r.split_once('/')) {
+        return Some(Target::Best(decode_path(path)?, decode_path(place)?));
     }
     let parts: Vec<&str> = clean.split('-').collect();
     match parts.as_slice() {
@@ -97,7 +106,8 @@ impl AtlasThumbs {
             ready: Condvar::new(),
             workers: AtomicUsize::new(0),
         });
-        for i in 0..WORKERS {
+        let workers = std::thread::available_parallelism().map_or(3, |n| n.get() / 2).clamp(3, MAX_WORKERS);
+        for i in 0..workers {
             let w = Arc::clone(&me);
             match std::thread::Builder::new().name(format!("atlasthumb-{i}")).spawn(move || w.worker()) {
                 Ok(_) => {
@@ -161,7 +171,29 @@ impl AtlasThumbs {
                     .or_else(|| crate::thumbs::make_sized(path, MEDIUM_EDGE, None))?;
                 Some((bytes, false))
             }
+            Target::Best(p, place) => self.serve_best(p, place),
         }
+    }
+
+    fn serve_best(&self, photo: &str, place: &str) -> Option<(Vec<u8>, bool)> {
+        let key = best_key(photo, place);
+        if let Some(hit) = self.disk.get(&key) {
+            self.disk.flush();
+            return Some((hit, true));
+        }
+        let path = Path::new(photo);
+        let mut parts = place.split('|');
+        let (bbox, head) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        let ratio = parts.next().and_then(|r| r.parse::<f64>().ok()).filter(|r| (0.5..=2.0).contains(r));
+        // 旧的选片结果没有鸟框，显示整张 / Older culls have no box: the whole photo.
+        let bytes = crate::bird_crop::parse_bbox(bbox)
+            .and_then(|bird| {
+                let hint = BirdHint::Box { bird, head: crate::bird_crop::parse_head(head) };
+                crate::thumbs::crop_to_bird_shaped(path, None, &hint, MEDIUM_EDGE, 84, ratio)
+            })
+            .or_else(|| crate::thumbs::make_sized(path, MEDIUM_EDGE, None))?;
+        let stored = self.disk.put(&key, &bytes);
+        Some((bytes, stored))
     }
 
     fn serve_artwork(&self, id: i64, size: Size) -> Option<(Vec<u8>, bool)> {
@@ -212,6 +244,15 @@ impl AtlasThumbs {
     }
 }
 
+/// 照片内容不会变，认路径和鸟框就够；开头的数字是裁剪规则的版本，规则变了要加一。
+/// A photo's picture never changes, so its path and box will do. Raise the number with the crop rule.
+fn best_key(photo: &str, place: &str) -> String {
+    let hash = format!("2|{photo}|{place}")
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    format!("best-{hash:016x}")
+}
+
 fn jpeg_resp(bytes: Vec<u8>, long_lived: bool) -> Response<Vec<u8>> {
     let mut b = Response::builder()
         .header(header::CONTENT_TYPE, "image/jpeg")
@@ -243,6 +284,11 @@ mod tests {
         let enc = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("/tmp/鸟.jpg");
         assert_eq!(parse_url(&format!("/src-{enc}")), Some(Target::SourceFile("/tmp/鸟.jpg".into())));
         assert_eq!(parse_url(&format!("/bird-{enc}")), Some(Target::SourceBird("/tmp/鸟.jpg".into())));
+        let place = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("0.1,0.2,0.3,0.4|0.2,0.3");
+        let best = Target::Best("/tmp/鸟.jpg".into(), "0.1,0.2,0.3,0.4|0.2,0.3".into());
+        assert_eq!(parse_url(&format!("/best/{enc}/{place}")), Some(best));
+        assert_eq!(parse_url(&format!("/best/{enc}")), None);
+        assert_ne!(best_key("/a.NEF", "1|2"), best_key("/a.NEF", "1|3"));
         assert_eq!(parse_url("/bad"), None);
     }
 }
