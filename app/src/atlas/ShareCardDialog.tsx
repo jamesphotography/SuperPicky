@@ -31,6 +31,7 @@ import {
   rankCandidates,
   SINGLE_STYLES,
   singleWords,
+  swapWork,
   YEAR_STYLES,
   yearTitle,
   yearWords,
@@ -104,12 +105,20 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
   const [photo, setPhoto] = useState<HTMLImageElement | null>(null);
   const [focus, setFocus] = useState(START_FOCUS);
   const [ground, setGround] = useState(0);
-  const drag = useRef<{ x: number; y: number; focus: Focus } | null>(null);
+  const drag = useRef<{ x: number; y: number; focus: Focus; now: Focus } | null>(null);
+  /** 小样等松手再跟上，拖动时只重画大图 / The samples catch up on release, so a drag repaints only the preview. */
+  const [settled, setSettled] = useState(START_FOCUS);
 
   const [ranked, setRanked] = useState<ArtworkItem[] | null>(null);
-  const [swapped, setSwapped] = useState<ReadonlySet<number>>(new Set());
+  const [works, setWorks] = useState<readonly ArtworkItem[]>([]);
+  const [swapped, setSwapped] = useState(false);
   /** 读不到的，不再选 / Unreadable ones are not picked again. */
-  const [broken, setBroken] = useState<ReadonlySet<number>>(new Set());
+  const broken = useRef(new Set<number>());
+  /** 做不成卡的原因，留在预览的位置上 / Why there is no card, kept where the preview would be. */
+  const [stuck, setStuck] = useState<string | null>(null);
+  /** 用户改过署名才写回；没读到的旧署名不能被空值盖掉。
+   *  Only an edited name is written back, so one that failed to load is never replaced by nothing. */
+  const named = useRef(false);
   const [pictures, setPictures] = useState<ReadonlyMap<number, HTMLImageElement>>(new Map());
 
   const change = (next: Partial<CardOptions>) => {
@@ -127,7 +136,7 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
       .catch(() => {})
       .then(() => alive && setFont(family));
     atlasShareAuthor()
-      .then((a) => alive && setAuthor(a ?? ""))
+      .then((a) => alive && !named.current && setAuthor(a ?? ""))
       .catch(() => {});
     return () => {
       alive = false;
@@ -141,12 +150,17 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
       void loadWork(target.artwork.id, ["l"]).then((img) => {
         if (!alive) return;
         setPhoto(img);
-        if (!img) setError(t("atlas.share.noPhoto"));
+        if (!img) setStuck(t("atlas.share.noPhoto"));
       });
     } else {
       atlasListArtworks({})
-        .then((list) => alive && setRanked(rankCandidates(list, target.recap.year)))
-        .catch((e) => alive && setError(atlasErrorText(e, t)));
+        .then((list) => {
+          if (!alive) return;
+          const best = rankCandidates(list, target.recap.year);
+          setRanked(best);
+          setWorks(pickWorks(best));
+        })
+        .catch((e) => alive && setStuck(atlasErrorText(e, t)));
     }
     return () => {
       alive = false;
@@ -155,10 +169,6 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const works = useMemo(
-    () => pickWorks(ranked ?? [], new Set([...swapped, ...broken])),
-    [ranked, swapped, broken],
-  );
   useEffect(() => {
     const missing = works.filter((a) => !pictures.has(a.id));
     if (!missing.length) return;
@@ -166,13 +176,21 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
     void Promise.all(missing.map(async (a) => [a.id, await loadWork(a.id, ["m", "s"])] as const)).then((loaded) => {
       if (!alive) return;
       const bad = loaded.filter(([, img]) => !img).map(([id]) => id);
-      if (bad.length) setBroken((b) => new Set([...b, ...bad]));
+      if (bad.length) {
+        bad.forEach((id) => broken.current.add(id));
+        // 原位补上；没有可补的就少一张 / Replaced in place, or dropped when nothing is left.
+        const filled = bad.reduce<readonly ArtworkItem[]>(
+          (list, id) => swapWork(list, list.findIndex((a) => a.id === id), ranked ?? [], broken.current),
+          works,
+        );
+        setWorks(filled.filter((a) => !broken.current.has(a.id)));
+      }
       setPictures((p) => new Map([...p, ...loaded.filter((l): l is [number, HTMLImageElement] => l[1] !== null)]));
     });
     return () => {
       alive = false;
     };
-  }, [works, pictures]);
+  }, [works, pictures, ranked]);
 
   const swatches = useMemo(() => (photo ? swatchesOf(photo) : []), [photo]);
   const look = useMemo<CardLook | null>(
@@ -189,34 +207,40 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
       if (!photo) return new Map();
       const words = singleWords(target.artwork, regions, lang, options.show);
       return new Map(
-        SINGLE_STYLES.map((style) => [style, { kind: "single", style, photo, focus, swatches, ground, words }] as const),
+        SINGLE_STYLES.map((style) => [style, { kind: "single", style, photo, focus: settled, swatches, ground, words }] as const),
       );
     }
     const photos = works.flatMap((a) => pictures.get(a.id) ?? []);
     if (!photos.length || photos.length < works.length) return new Map();
     const words = yearWords(target.recap, lang, t, title);
     return new Map(YEAR_STYLES.map((style) => [style, { kind: "year", style, photos, words }] as const));
-  }, [target, photo, focus, swatches, ground, works, pictures, regions, lang, options.show, title, t]);
+  }, [target, photo, settled, swatches, ground, works, pictures, regions, lang, options.show, title, t]);
 
   // 换照片时先留着上一张，不闪 / The last card stays while a new photo loads.
   const [shown, setShown] = useState<Card | null>(null);
   const style = target.kind === "single" ? options.single : options.year;
-  const card = cards.get(style) ?? null;
+  const sample = cards.get(style) ?? null;
+  const card = useMemo(() => (sample?.kind === "single" ? { ...sample, focus } : sample), [sample, focus]);
   useEffect(() => {
     if (card) setShown(card);
   }, [card]);
   const preview = card ?? shown;
 
   useEffect(() => {
-    if (ranked && !works.length) setError(t("atlas.share.noPhoto"));
+    if (ranked && !works.length) setStuck(t("atlas.share.noPhoto"));
   }, [ranked, works, t]);
 
+  const keepAuthor = async () => {
+    if (!named.current) return;
+    await atlasSetShareAuthor(author.trim() || null).catch((e) => setError(atlasErrorText(e, t)));
+  };
   const close = () => {
-    if (!busy) onClose();
+    if (busy) return;
+    // 按 Esc 关闭时输入框不一定先失焦 / Esc may close the dialog before the field loses focus.
+    void keepAuthor();
+    onClose();
   };
   useEscape(true, close);
-
-  const keepAuthor = () => atlasSetShareAuthor(author.trim() || null).catch((e) => setError(atlasErrorText(e, t)));
 
   const run = async (act: (c: Card, l: CardLook) => Promise<{ path: string | null } | null>) => {
     if (!card || !look) return;
@@ -253,8 +277,8 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
   /** 预览上的一点在卡上的位置 / A point of the preview in card pixels. */
   const onCard = (e: PointerEvent<HTMLElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
-    const k = CARD_SIZE[options.shape][0] / box.width;
-    return { x: (e.clientX - box.left) * k, y: (e.clientY - box.top) * k };
+    const [w, h] = CARD_SIZE[options.shape];
+    return { x: ((e.clientX - box.left) * w) / box.width, y: ((e.clientY - box.top) * h) / box.height };
   };
   const press = (e: PointerEvent<HTMLElement>) => {
     if (busy || !card || e.button !== 0) return;
@@ -262,18 +286,18 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
     if (card.kind === "single") {
       if (card.style === "gallery") return;
       e.currentTarget.setPointerCapture(e.pointerId);
-      drag.current = { ...at, focus };
+      drag.current = { ...at, focus, now: focus };
       return;
     }
     const i = yearCells(card.style, works.length, options.shape).findIndex(
       (r) => at.x >= r.x && at.x < r.x + r.w && at.y >= r.y && at.y < r.y + r.h,
     );
     if (i < 0) return;
-    const next = new Set([...swapped, works[i].id]);
-    if (pickWorks(ranked ?? [], new Set([...next, ...broken])).length) {
-      setSwapped(next);
-      setDone(null);
-    }
+    const next = swapWork(works, i, ranked ?? [], broken.current);
+    if (next === works) return;
+    setWorks(next);
+    setSwapped(true);
+    setDone(null);
   };
   const move = (e: PointerEvent<HTMLElement>) => {
     const from = drag.current;
@@ -284,19 +308,23 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
     const k = crop.w / cell.w;
     const slide = (was: number, by: number, spare: number) =>
       spare > 0.5 ? Math.min(1, Math.max(0, was - (by * k) / spare)) : was;
-    setFocus({
+    from.now = {
       x: slide(from.focus.x, at.x - from.x, photo.width - crop.w),
       y: slide(from.focus.y, at.y - from.y, photo.height - crop.h),
-    });
+    };
+    setFocus(from.now);
     setDone(null);
   };
   const release = () => {
+    if (drag.current) setSettled(drag.current.now);
     drag.current = null;
   };
 
   const single = target.kind === "single";
+  const [cardW, cardH] = CARD_SIZE[options.shape];
   const movable = single && options.single !== "gallery";
-  const hint = single ? (movable ? t("atlas.share.dragHint") : "") : t("atlas.share.swapHint");
+  const spare = (ranked?.length ?? 0) > works.length + broken.current.size;
+  const hint = movable ? t("atlas.share.dragHint") : spare ? t("atlas.share.swapHint") : "";
 
   return (
     <div
@@ -313,23 +341,23 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
             <Share2 size={ICON.md} className="shrink-0 text-pick" />
             {t("atlas.share.title")}
           </h2>
-          <IconButton icon={X} label={t("atlas.close")} disabled={busy} onClick={onClose} />
+          <IconButton icon={X} label={t("atlas.close")} disabled={busy} onClick={close} />
         </div>
 
         {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
 
         <div className="flex min-h-0 flex-1 gap-4">
           <div className="flex min-w-0 flex-1 flex-col items-center gap-2">
-            <div className="flex min-h-0 w-full flex-1 items-center justify-center rounded-lg bg-bg-primary p-4">
+            <div className="flex min-h-0 w-full flex-1 items-center justify-center rounded-lg bg-bg-primary p-4 [container-type:size]">
               {preview && look ? (
                 <div
                   className={clsx(
-                    "flex max-h-full max-w-full touch-none shadow-2xl select-none",
+                    "flex shrink-0 touch-none shadow-2xl select-none",
                     movable && "cursor-grab active:cursor-grabbing",
-                    !single && "cursor-pointer",
-                    options.shape === "portrait" ? "h-full" : "w-full",
+                    !single && spare && "cursor-pointer",
                   )}
-                  style={{ aspectRatio: CARD_SIZE[options.shape].join(" / ") }}
+                  // 宽高都要放得下，比例不能变 / Fits both ways without changing its proportions.
+                  style={{ aspectRatio: `${cardW} / ${cardH}`, width: `min(100cqw, calc(100cqh * ${cardW / cardH}))` }}
                   onPointerDown={press}
                   onPointerMove={move}
                   onPointerUp={release}
@@ -338,13 +366,23 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
                   <CardCanvas card={preview} look={look} density={PREVIEW_DENSITY} className="h-full w-full" />
                 </div>
               ) : (
-                !error && <span className="text-sm text-text-tertiary">{t("atlas.video.loading")}</span>
+                <span className="text-center text-sm text-text-tertiary">{stuck ?? t("atlas.video.loading")}</span>
               )}
             </div>
             <div className="flex h-6 items-center gap-3 text-xs text-text-tertiary">
               {hint}
-              {swapped.size > 0 && (
-                <Button size="sm" variant="ghost" icon={RotateCcw} disabled={busy} onClick={() => setSwapped(new Set())}>
+              {swapped && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={RotateCcw}
+                  disabled={busy}
+                  onClick={() => {
+                    setWorks(pickWorks((ranked ?? []).filter((a) => !broken.current.has(a.id))));
+                    setSwapped(false);
+                    setDone(null);
+                  }}
+                >
                   {t("atlas.share.reset")}
                 </Button>
               )}
@@ -354,7 +392,7 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
           <div className="flex w-72 shrink-0 flex-col gap-4 overflow-y-auto pr-1">
             <section className="flex flex-col gap-2">
               <h3 className="text-xs font-semibold text-text-secondary">{t("atlas.share.style")}</h3>
-              <div role="radiogroup" aria-label={t("atlas.share.style")} className="grid grid-cols-2 gap-2">
+              <div role="radiogroup" aria-label={t("atlas.share.style")} className={clsx("grid gap-2", single ? "grid-cols-2" : "grid-cols-3")}>
                 {(single ? SINGLE_STYLES : YEAR_STYLES).map((id) => {
                   const sample = cards.get(id);
                   return (
@@ -430,26 +468,6 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
               )}
             </div>
 
-            <section className="flex flex-col gap-2 text-sm">
-              <h3 className="text-xs font-semibold text-text-secondary">{t("atlas.share.show")}</h3>
-              {single &&
-                SHOW_KEYS.map((key) => (
-                  <Switch
-                    key={key}
-                    checked={options.show[key]}
-                    disabled={busy}
-                    onChange={(on) => change({ show: { ...options.show, [key]: on } })}
-                    label={t(`atlas.share.${key}`)}
-                  />
-                ))}
-              <Switch
-                checked={options.credit}
-                disabled={busy}
-                onChange={(credit) => change({ credit })}
-                label={t("atlas.share.credit")}
-              />
-            </section>
-
             {target.kind === "year" && (
               <label className="flex flex-col gap-1 text-xs text-text-secondary">
                 {t("atlas.share.cardTitle")}
@@ -475,12 +493,33 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
                 maxLength={60}
                 placeholder={t("atlas.share.authorHint")}
                 onChange={(e) => {
+                  named.current = true;
                   setAuthor(e.target.value);
                   setDone(null);
                 }}
                 onBlur={() => void keepAuthor()}
               />
             </label>
+
+            <section className="flex flex-col gap-2 text-sm">
+              <h3 className="text-xs font-semibold text-text-secondary">{t("atlas.share.show")}</h3>
+              {single &&
+                SHOW_KEYS.map((key) => (
+                  <Switch
+                    key={key}
+                    checked={options.show[key]}
+                    disabled={busy}
+                    onChange={(on) => change({ show: { ...options.show, [key]: on } })}
+                    label={t(`atlas.share.${key}`)}
+                  />
+                ))}
+              <Switch
+                checked={options.credit}
+                disabled={busy}
+                onChange={(credit) => change({ credit })}
+                label={t("atlas.share.credit")}
+              />
+            </section>
           </div>
         </div>
 

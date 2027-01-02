@@ -193,8 +193,22 @@ export function rankCandidates(artworks: readonly ArtworkItem[], year: string | 
     .map(({ a }) => a);
 }
 
-export const pickWorks = (ranked: readonly ArtworkItem[], skipped: ReadonlySet<number>): ArtworkItem[] =>
-  ranked.filter((a) => !skipped.has(a.id)).slice(0, MOST_WORKS);
+export const pickWorks = (ranked: readonly ArtworkItem[]): ArtworkItem[] => ranked.slice(0, MOST_WORKS);
+
+/** 只把第 i 格换成后面没用上的一张，到头了从最前面接着找；没有别的可换就原样返回。
+ *  Swaps place i alone for the next unused photo, going around at the end; returns the same list when
+ *  there is no other. */
+export function swapWork(
+  works: readonly ArtworkItem[],
+  i: number,
+  ranked: readonly ArtworkItem[],
+  broken: ReadonlySet<number>,
+): readonly ArtworkItem[] {
+  const used = new Set(works.map((a) => a.id));
+  const at = ranked.findIndex((a) => a.id === works[i].id);
+  const next = [...ranked.slice(at + 1), ...ranked.slice(0, at + 1)].find((a) => !used.has(a.id) && !broken.has(a.id));
+  return next ? works.map((a, k) => (k === i ? next : a)) : works;
+}
 
 /** 0–1，0.5 居中 / 0 to 1, with 0.5 in the middle. */
 export interface Focus {

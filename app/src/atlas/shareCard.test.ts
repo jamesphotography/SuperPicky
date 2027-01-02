@@ -11,6 +11,7 @@ import {
   plumageOf,
   rankCandidates,
   singleWords,
+  swapWork,
   wrapName,
   yearWords,
   type CardShow,
@@ -85,7 +86,7 @@ describe("yearWords", () => {
 });
 
 describe("rankCandidates", () => {
-  const ids = (list: ArtworkItem[]) => list.map((a) => a.id);
+  const ids = (list: readonly ArtworkItem[]) => list.map((a) => a.id);
   it("counts a year by the time of the shot alone, as the recap does", () => {
     const undated = [art({ id: 1, archivedAt: "2026-09-01" })];
     expect(rankCandidates(undated, "2026")).toEqual([]);
@@ -102,9 +103,21 @@ describe("rankCandidates", () => {
     const shotAt = "2026-09-05T08:34:01";
     expect(rankCandidates([art({ id: 1, shotAt }), art({ id: 2, shotAt })], null)).toHaveLength(1);
   });
-  it("fills a skipped place with the next one, up to nine", () => {
-    const list = Array.from({ length: 12 }, (_, i) => art({ id: i + 1, classId: i + 1, rating: 12 - i }));
-    expect(ids(pickWorks(list, new Set([2])))).toEqual([1, 3, 4, 5, 6, 7, 8, 9, 10]);
+  const list = Array.from({ length: 11 }, (_, i) => art({ id: i + 1, classId: i + 1, rating: 12 - i }));
+  it("swaps one place and leaves the others where they are", () => {
+    const nine = pickWorks(list);
+    expect(ids(nine)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    const once = swapWork(nine, 1, list, new Set());
+    expect(ids(once)).toEqual([1, 10, 3, 4, 5, 6, 7, 8, 9]);
+    // 再点继续往下，到头后从最前面没用上的接着来 / Goes on down the list, then around to the first unused one.
+    const twice = swapWork(once, 1, list, new Set());
+    expect(ids(twice)).toEqual([1, 11, 3, 4, 5, 6, 7, 8, 9]);
+    expect(ids(swapWork(twice, 1, list, new Set()))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+  it("passes over photos that cannot be read, and keeps the photo when there is no other", () => {
+    expect(ids(swapWork(pickWorks(list), 0, list, new Set([10])))).toEqual([11, 2, 3, 4, 5, 6, 7, 8, 9]);
+    const five = list.slice(0, 5);
+    expect(swapWork(five, 2, five, new Set())).toBe(five);
   });
 });
 

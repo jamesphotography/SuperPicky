@@ -83,7 +83,30 @@ describe.each(shapes)("%s cards", (shape) => {
   });
 });
 
+describe("unusual cards", () => {
+  it.each([2.6, 4])("gallery keeps its words apart beside a %s:1 panorama", (ratio) => {
+    const { canvas, words } = notebook();
+    const card = { ...single("gallery", long), photo: { width: 1000 * ratio, height: 1000 } } as Card;
+    paintCard(canvas, card, look({ shape: "landscape", author: AUTHOR, appName: "SuperPicky" }), 1);
+    words.forEach((a, i) => words.slice(i + 1).forEach((b) => expect(meet(a, b), `${a.text} × ${b.text}`).toBe(false)));
+  });
+  it("rings keeps the labels apart over many years", () => {
+    const { canvas, words } = notebook();
+    const card = year("rings", 9) as Card & { kind: "year" };
+    card.words.bars = Array.from({ length: 40 }, (_, i) => ({ label: String(1988 + i), species: i }));
+    paintCard(canvas, card, look(), 1);
+    words.forEach((a, i) => words.slice(i + 1).forEach((b) => expect(meet(a, b), `${a.text} × ${b.text}`).toBe(false)));
+  });
+});
+
 describe("checklist", () => {
+  it.each(shapes)("never prints a name too small to read (%s)", (shape) => {
+    for (const names of [45, 200, 500]) {
+      const { canvas, words } = notebook();
+      paintCard(canvas, year("checklist", 3, names), look({ shape }), 1);
+      for (const w of words.filter((x) => x.text.startsWith("White"))) expect(w.h).toBeGreaterThanOrEqual(16.9);
+    }
+  });
   const listed = (names: number) => {
     const { canvas, words } = notebook();
     paintCard(canvas, year("checklist", 3, names), look(), 1);

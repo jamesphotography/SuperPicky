@@ -233,9 +233,11 @@ function gallery(p: Pen, card: Card & { kind: "single" }, look: CardLook) {
       y += 88;
     }
     p.text(t.otherName, x, y - 12, { size: 38, serif: true, italic: !hasHan(t.otherName), color: c.ink, room });
-    p.text(t.sci, x, y + (t.otherName ? 40 : -12), { size: 29, serif: true, italic: true, color: c.soft, room });
+    const last = y + (t.otherName ? 40 : -12);
+    p.text(t.sci, x, last, { size: 29, serif: true, italic: true, color: c.soft, room });
     const tail = [t.date, t.place, t.gear, t.exposure, look.author].filter(Boolean);
-    const bottom = Math.max(r.y + r.h, 1060);
+    // 照片很扁时，这几行往下让 / Beside a very wide photo these lines move down.
+    const bottom = Math.max(r.y + r.h, 1060, last + 80 + (tail.length - 1) * 52);
     tail.forEach((line, i) => p.text(line, x, bottom - (tail.length - 1 - i) * 52, { size: 30, color: c.soft, room, min: 16 }));
     p.text(look.appName, 1890, 1450, { size: 22, color: c.soft, room: 600, align: "right", track: 0.04 });
   }
@@ -485,12 +487,16 @@ function rings(p: Pen, card: Card & { kind: "year" }, look: CardLook) {
   const inner = 222;
   const outer = (photos.length ? r - cells[0].w / 2 : r) - 28;
   const most = Math.max(1, ...t.bars.map((b) => b.species));
+  // 一圈最多摆得下十八个标签，再多就隔几个写一个 / The ring has room for eighteen labels; beyond that some are left out.
+  const every = Math.ceil(t.bars.length / 18);
+  const thick = Math.min(26, ((Math.PI * 2 * inner) / t.bars.length) * 0.6);
   t.bars.forEach((b, i) => {
     const a = (i / t.bars.length) * Math.PI * 2 - Math.PI / 2;
     const [cos, sin] = [Math.cos(a), Math.sin(a)];
     const len = b.species ? 4 + (outer - inner - 17) * (b.species / most) : 0;
     g.lineCap = "round";
-    if (len) p.rule(cx + cos * inner, cy + sin * inner, cx + cos * (inner + len), cy + sin * (inner + len), c.accent, 26);
+    if (len) p.rule(cx + cos * inner, cy + sin * inner, cx + cos * (inner + len), cy + sin * (inner + len), c.accent, thick);
+    if (i % every || (i && t.bars.length - i < every)) return;
     p.text(b.label, cx + cos * (inner - 40), cy + sin * (inner - 40) + 9, { size: 25, color: b.species ? c.ink : c.soft, room: 70, align: "center" });
   });
   g.lineCap = "butt";
@@ -553,6 +559,9 @@ function dot(p: Pen, x: number, y: number, r: number, color: string) {
   p.g.fill();
 }
 
+/** 再小就看不清 / Smaller than this cannot be read. */
+const LEAST_NAME = 17;
+
 function nameColumns(p: Pen, t: YearWords, area: Rect, c: Palette) {
   const total = t.names.length;
   if (!total) return;
@@ -561,10 +570,12 @@ function nameColumns(p: Pen, t: YearWords, area: Rect, c: Palette) {
   let best = { size: 0, cols: 1, rows: total };
   for (let cols = 1; cols <= 8; cols++) {
     const rows = Math.ceil(total / cols);
-    const size = Math.min(44, area.h / rows / 1.5, (area.w / cols - 24) / (long + 0.7));
+    const wide = (area.w / cols - 24) / (long + 0.7);
+    if (cols > 1 && wide < LEAST_NAME) break;
+    const size = Math.min(44, area.h / rows / 1.5, wide);
     if (size > best.size) best = { size, cols, rows };
   }
-  const size = Math.max(17, best.size);
+  const size = Math.max(LEAST_NAME, best.size);
   const { cols } = best;
   const step = Math.min(size * 1.85, area.h / Math.ceil(total / cols));
   const fits = Math.max(1, Math.floor(area.h / Math.max(step, size * 1.35)));
@@ -577,7 +588,7 @@ function nameColumns(p: Pen, t: YearWords, area: Rect, c: Palette) {
     if (n.isNew) {
       dot(p, at.x + size * 0.18, at.y - size * 0.34, size * 0.14, c.accent);
     }
-    p.text(n.name, at.x + size * 0.55, at.y, { size, serif: true, color: c.ink, room: area.w / cols - size * 0.9 });
+    p.text(n.name, at.x + size * 0.55, at.y, { size, serif: true, color: c.ink, room: area.w / cols - size * 0.9, min: LEAST_NAME });
   });
   if (shown < total) {
     const at = cell(shown);
