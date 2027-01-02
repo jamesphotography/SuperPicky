@@ -266,8 +266,12 @@ pub async fn atlas_cancel_records(state: State<'_, AtlasState>) -> Result<(), St
 
 /// `since`：上次播放开场的时间 / When the opening was last shown.
 #[tauri::command]
-pub async fn atlas_opening(since: Option<String>, state: State<'_, AtlasState>) -> Result<Opening, String> {
-    blocking(&state, move |e| opening::opening(&e.db, since.as_deref())).await
+pub async fn atlas_opening(
+    since: Option<String>,
+    year: Option<String>,
+    state: State<'_, AtlasState>,
+) -> Result<Opening, String> {
+    blocking(&state, move |e| opening::opening(&e.db, since.as_deref(), year.as_deref())).await
 }
 
 #[tauri::command]

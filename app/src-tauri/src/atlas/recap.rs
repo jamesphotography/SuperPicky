@@ -73,9 +73,14 @@ struct Row {
     place: Option<String>,
 }
 
+/// 拍摄时间里的年份 / The year of a capture time.
+pub(super) fn year_of(shot_at: &str) -> Option<&str> {
+    shot_at.get(..4).filter(|y| y.bytes().all(|b| b.is_ascii_digit()))
+}
+
 impl Row {
     fn year(&self) -> Option<&str> {
-        self.shot_at.as_deref().and_then(|s| s.get(..4)).filter(|y| y.bytes().all(|b| b.is_ascii_digit()))
+        self.shot_at.as_deref().and_then(year_of)
     }
 
     fn month(&self) -> Option<&str> {
