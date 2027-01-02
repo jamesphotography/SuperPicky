@@ -64,22 +64,82 @@ pub async fn bird_library_best(
     geo: State<'_, Arc<crate::geo::GeoState>>,
 ) -> Result<BestPhotos, String> {
     let geo = Arc::clone(&geo);
-    blocking(&state, move |l| {
-        let geo = geo.geo();
-        // 同一处拍的很多张只查一次 / Photos from one spot are looked up once.
-        let seen = std::cell::RefCell::new(std::collections::HashMap::new());
-        l.best(&key, &query, &|lat, lon| {
-            let spot = ((lat * 100.0).round() as i64, (lon * 100.0).round() as i64);
-            seen.borrow_mut()
-                .entry(spot)
-                .or_insert_with(|| {
-                    let at = geo.locate(lat, lon);
-                    at.region.or(at.country)
-                })
-                .clone()
-        })
+    blocking(&state, move |l| l.best(&key, &query, &places(&geo))).await
+}
+
+/// 坐标换成地点代码；同一处拍的很多张只查一次 / Coordinates to a place code; photos from one spot are looked up once.
+fn places(geo: &crate::geo::GeoState) -> impl Fn(f64, f64) -> Option<String> {
+    let geo = geo.geo();
+    let seen = std::cell::RefCell::new(std::collections::HashMap::new());
+    move |lat, lon| {
+        let spot = ((lat * 100.0).round() as i64, (lon * 100.0).round() as i64);
+        seen.borrow_mut()
+            .entry(spot)
+            .or_insert_with(|| {
+                let at = geo.locate(lat, lon);
+                at.region.or(at.country)
+            })
+            .clone()
+    }
+}
+
+#[derive(serde::Serialize)]
+pub struct SpeciesView {
+    /// 照片所在的选片文件夹 / The culled folders they are in.
+    dirs: Vec<String>,
+    /// 用户定的最佳 / The user's best one.
+    chosen: Option<String>,
+}
+
+/// 在结果浏览器里打开一种鸟的照片，跨文件夹列在一起；条目的 `rel` 是完整路径，和待复核的批次一样。
+/// 硬盘没接的不在内。`before` 见 [`Library::listed`]。
+///
+/// Opens a species in the results browser as one listing across folders; every `rel` is a full path,
+/// as in a batch to review. Photos on a missing drive are left out.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn species_open(
+    root: String,
+    key: String,
+    query: Query,
+    before: Vec<String>,
+    disk_cache: bool,
+    state: State<'_, LibraryState>,
+    geo: State<'_, Arc<crate::geo::GeoState>>,
+    thumbs: State<'_, Arc<crate::thumbs::Thumbs>>,
+    store: State<'_, Arc<crate::marks::Store>>,
+    watch: State<'_, Arc<crate::watch::FolderWatch>>,
+    turns: State<'_, crate::launch_open::OpenTurns>,
+) -> Result<crate::Opened, String> {
+    let t = std::time::Instant::now();
+    let turn = turns.start();
+    let geo = Arc::clone(&geo);
+    let (listing, species) = blocking(&state, move |l| {
+        let mut photos = l.listed(&key, &query, &places(&geo), &before)?.photos;
+        photos.retain(|p| p.online);
+        let dirs: std::collections::BTreeSet<&String> = photos.iter().map(|p| &p.folder).collect();
+        let species = SpeciesView {
+            dirs: dirs.into_iter().cloned().collect(),
+            chosen: photos.iter().find(|p| p.chosen).map(|p| p.path.clone()),
+        };
+        let paths: Vec<String> = photos.into_iter().map(|p| p.path).collect();
+        Ok((crate::scanner::list_paths(&paths).0, species))
     })
-    .await
+    .await?;
+    turns.check(turn)?;
+    let stamps = listing.entries.iter().map(|e| (e.size, e.mtime)).collect();
+    let generation = thumbs.set_folder(listing.paths.clone(), stamps, disk_cache);
+    store.set_folder(generation, listing.paths, listing.xmp);
+    watch.stop(generation);
+    Ok(crate::Opened {
+        generation,
+        root,
+        kind: None,
+        entries: listing.entries,
+        list_ms: t.elapsed().as_secs_f64() * 1000.0,
+        review: None,
+        species: Some(species),
+    })
 }
 
 /// 定一张为这种鸟的最佳；`path` 为空则取消 / Sets the user's best photo of a species, or clears it.

@@ -1,20 +1,17 @@
 import clsx from "clsx";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, Bird, ChevronLeft, ChevronRight, Columns2, Crown, FolderOpen, FolderPlus, Grid3x3, Images, Layers, ListFilter, MoreHorizontal, Search, Square, Star, TreePine, X } from "lucide-react";
-import { reveal } from "../api";
+import { Bird, Crown, FolderPlus, Grid3x3, Images, Layers, ListFilter, Search, Square, Star, X } from "lucide-react";
 import { atlasRegionList, formatShortDate, regionDisplayName, type RegionInfo } from "../atlas/atlasApi";
-import { SpeciesPicker } from "../atlas/SpeciesPicker";
 import { useEscape } from "../atlas/escLayers";
+import { normalizePhotoPath } from "../collections";
 import { errorText } from "../errorText";
 import type { Language } from "../i18n";
 import { latestGate } from "../latest";
-import { IS_MAC } from "../platform";
-import type { SpeciesName } from "../spWriteback";
-import { Button, ErrorBanner, IconButton, ICON, MenuButton, Popover, Slider, Switch } from "../ui";
+import type { SpeciesView } from "../speciesView";
+import { Button, ErrorBanner, IconButton, ICON, Popover, Slider, Switch } from "../ui";
 import { BEST_SORTS, birdRatio, figure, findSpecies, isUnsure, librarySpeciesName, savedSort, savedTile, saveSort, saveTile, splitPath, TILE, waterfall, type BestSort, type Box } from "./best";
 import {
   bestThumbUrl,
@@ -23,51 +20,61 @@ import {
   birdLibraryScan,
   birdLibraryScanCancel,
   birdLibrarySpecies,
-  wholePhotoUrl,
   type BestPhoto,
   type BestPhotos,
+  type BestQuery,
   type LibrarySpecies,
 } from "./libraryApi";
 
+/** 打开时看哪种鸟、怎么看；从结果浏览器回来时和离开时一样 / What to start with; on coming back, as it was left. */
+export interface BestPageStart {
+  key: string | null;
+  query?: BestQuery;
+  /** 停在这张照片 / The photo to be at. */
+  at?: string;
+}
+
 interface Props {
-  /** 打开时先看哪种鸟 / The species to start with. */
-  initialKey: string | null;
+  start: BestPageStart;
   /** 盖在生命树上面：Esc 只关这一页 / Shown over the atlas: Esc closes only this page. */
   overAtlas: boolean;
-  onOpenPhoto: (folder: string, fileName: string) => void;
-  onChangeSpecies: (path: string, species: SpeciesName) => Promise<void>;
-  /** 收进生命树；没开作品图鉴时没有 / Adds to the atlas, when that is switched on. */
-  onRecord?: (path: string) => void;
+  /** 到结果浏览器里看这种鸟，先看 `path` / Shows the species in the results browser, at `path`. */
+  onOpen: (view: SpeciesView, path: string) => void;
   onClose: () => void;
 }
 
 const SELECT = "h-8 rounded-md border border-border-color bg-bg-primary px-2 text-sm text-text-primary";
 const GAP = 8;
 
+/** 上次显示的内容：从结果浏览器回来时先用它，免得空白着等重新读 / What was last shown, so coming back does not start blank. */
+const last: { species: LibrarySpecies[] | null; best: { key: string; list: BestPhotos } | null } = { species: null, best: null };
+
 /** 一种鸟在各个文件夹里的全部照片，铺成瀑布流 / Every photo of a species across the culled folders, as a waterfall. */
-export function BestPhotosPage({ initialKey, overAtlas, onOpenPhoto, onChangeSpecies, onRecord, onClose }: Props) {
+export function BestPhotosPage({ start, overAtlas, onOpen, onClose }: Props) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language as Language;
-  const [species, setSpecies] = useState<LibrarySpecies[] | null>(null);
+  const [species, setSpecies] = useState(start.at ? last.species : null);
   const [regions, setRegions] = useState<RegionInfo[]>([]);
   const [search, setSearch] = useState("");
-  const [picked, setPicked] = useState<string | null>(initialKey);
-  const [sort, setSort] = useState<BestSort>(savedSort);
-  const [year, setYear] = useState<string | null>(null);
-  const [place, setPlace] = useState<string | null>(null);
-  const [flying, setFlying] = useState(false);
-  const [collapse, setCollapse] = useState(false);
+  const [picked, setPicked] = useState<string | null>(start.key);
+  const [sort, setSort] = useState<BestSort>(() => start.query?.sort ?? savedSort());
+  const [year, setYear] = useState(start.query?.year ?? null);
+  const [place, setPlace] = useState(start.query?.place ?? null);
+  const [flying, setFlying] = useState(start.query?.flying ?? false);
+  const [collapse, setCollapse] = useState(start.query?.collapse ?? false);
   const [tile, setTile] = useState(savedTile);
-  const [best, setBest] = useState<{ key: string; list: BestPhotos } | null>(null);
+  const [best, setBest] = useState(start.at ? last.best : null);
   const [version, setVersion] = useState(0);
   const [scan, setScan] = useState<{ done: number; total: number } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [viewing, setViewing] = useState<string | null>(null);
-  const [renaming, setRenaming] = useState<BestPhoto | null>(null);
   const [begin] = useState(latestGate);
 
   useEscape(overAtlas, onClose);
+  useEffect(() => {
+    if (species) last.species = species;
+    if (best) last.best = best;
+  }, [species, best]);
 
   useEffect(() => {
     atlasRegionList().then(setRegions).catch((e) => console.error("best photos: regions", e));
@@ -162,14 +169,18 @@ export function BestPhotosPage({ initialKey, overAtlas, onOpenPhoto, onChangeSpe
   // 换鸟种、排序或筛选后从头看 / Back to the top for another species, order or filter.
   useEffect(() => scroller.current?.scrollTo({ top: 0 }), [current, sort, year, place, flying, collapse]);
 
-  /** 关上大图时停在刚看的那张 / Closing a photo leaves the page at it. */
-  const closeViewer = () => {
-    const box = layout.boxes[photos.findIndex((p) => p.path === viewing)];
-    if (box && (box.y < view.top || box.y + box.h > view.top + view.height)) {
-      scroller.current?.scrollTo({ top: box.y - (view.height - box.h) / 2 });
-    }
-    setViewing(null);
-  };
+  /** 从结果浏览器回来时停在刚看的那张；改星可能搬动了它，所以也认文件名。
+   *  Back from the results browser, the page is at the photo just seen; a rating may have moved it, so its name counts too. */
+  const returnTo = useRef(start.at);
+  useLayoutEffect(() => {
+    const at = returnTo.current;
+    if (!at || !photos.length || !view.width || !view.height) return;
+    returnTo.current = undefined;
+    const same = (p: BestPhoto) => normalizePhotoPath(p.path) === at;
+    const named = (p: BestPhoto) => splitPath(p.path).name === splitPath(at).name;
+    const box = layout.boxes[photos.findIndex(photos.some(same) ? same : named)];
+    if (box) scroller.current?.scrollTo({ top: Math.max(0, box.y - (view.height - box.h) / 2) });
+  }, [photos, layout, view.width, view.height]);
 
   const pick = (key: string) => {
     setPicked(key);
@@ -207,20 +218,10 @@ export function BestPhotosPage({ initialKey, overAtlas, onOpenPhoto, onChangeSpe
     }
   };
 
-  const changeSpecies = async (p: BestPhoto, to: SpeciesName) => {
-    setRenaming(null);
-    try {
-      await onChangeSpecies(p.path, to);
-      setViewing(null);
-      setNotice(t("best.changed", { name: lang === "en" ? to.en : to.cn || to.en }));
-    } catch (e) {
-      setError(errorText(e));
-    }
-  };
-
-  const openFolder = (p: BestPhoto) => {
-    const { dir, name } = splitPath(p.path);
-    onOpenPhoto(dir, name);
+  const open = (p: BestPhoto) => {
+    if (!shownSpecies) return;
+    if (!p.online) return setNotice(t("best.offlineHint"));
+    onOpen({ key: shownSpecies.key, title: nameOf(shownSpecies), query: { sort, year, place, flying, collapse }, dir: p.folder }, normalizePhotoPath(p.path));
   };
 
   const scanning = scan && (
@@ -366,7 +367,7 @@ export function BestPhotosPage({ initialKey, overAtlas, onOpenPhoto, onChangeSpe
                       day={(sort === "newest" || sort === "oldest") && formatShortDate(p.taken) !== formatShortDate(photos[i - 1]?.taken)}
                       place={regionDisplayName(p.place, regions, lang)}
                       onRatio={p.bbox ? undefined : learnRatio}
-                      onOpen={() => setViewing(p.path)}
+                      onOpen={() => open(p)}
                       onChoose={() => void choose(p)}
                     />
                   ) : null,
@@ -375,32 +376,6 @@ export function BestPhotosPage({ initialKey, overAtlas, onOpenPhoto, onChangeSpe
             </div>
           </section>
         </div>
-      )}
-
-      {/* 挂到最外层，不然会被应用的工具栏和底栏盖住 / At the root, or the app's own bars would cover it. */}
-      {createPortal(
-        <>
-          {viewing && (
-            <Viewer
-              photos={photos}
-              path={viewing}
-              onPath={setViewing}
-              onClose={closeViewer}
-              onRecord={onRecord}
-              keysOff={renaming !== null}
-              onChoose={choose}
-              onOpenFolder={openFolder}
-              onChangeSpecies={setRenaming}
-              placeOf={(p) => regionDisplayName(p.place, regions, lang)}
-            />
-          )}
-          <SpeciesPicker
-            open={renaming !== null}
-            onPick={(s) => renaming && void changeSpecies(renaming, { cn: s.zh ?? "", en: s.en, latin: s.sci ?? "" })}
-            onClose={() => setRenaming(null)}
-          />
-        </>,
-        document.body,
       )}
     </div>
   );
@@ -487,138 +462,5 @@ function Stars({ rating }: { rating: number }) {
       {Math.max(0, rating)}
       <Star size={ICON.xs} className="fill-current" />
     </span>
-  );
-}
-
-function WholePhoto({ photo }: { photo: BestPhoto }) {
-  const { t } = useTranslation();
-  const [broken, setBroken] = useState(false);
-  return (
-    <div className="flex h-full min-w-0 flex-1 items-center justify-center text-sm text-white/70">
-      {broken ? (
-        t(photo.online ? "best.noPicture" : "best.offlineHint")
-      ) : (
-        <img src={wholePhotoUrl(photo.path)} alt="" onError={() => setBroken(true)} className="h-full w-full object-contain" />
-      )}
-    </div>
-  );
-}
-
-/** 整张看，左右键换上一张、下一张 / One photo whole; the arrow keys move through the ranking. */
-function Viewer({ photos, path, onPath, onClose, onRecord, keysOff, onChoose, onOpenFolder, onChangeSpecies, placeOf }: {
-  photos: readonly BestPhoto[];
-  path: string;
-  onPath: (path: string) => void;
-  onClose: () => void;
-  onRecord?: (path: string) => void;
-  keysOff: boolean;
-  onChoose: (p: BestPhoto) => Promise<void>;
-  onOpenFolder: (p: BestPhoto) => void;
-  onChangeSpecies: (p: BestPhoto) => void;
-  placeOf: (p: BestPhoto) => string;
-}) {
-  const { t } = useTranslation();
-  /** 并排比较时固定在左边的那张 / The photo held on the left while comparing. */
-  const [held, setHeld] = useState<BestPhoto | null>(null);
-  const at = photos.findIndex((p) => p.path === path);
-  const photo = photos[at];
-  useEscape(true, onClose);
-
-  const compare = () => {
-    setHeld(held ? null : (photo ?? null));
-    // 右边先放下一张，不然两边是同一张 / Start with the next photo, or both sides would be the same.
-    if (!held && photos.length > 1) onPath((photos[at + 1] ?? photos[at - 1]).path);
-  };
-
-  const go = useRef<(step: number) => void>(() => {});
-  go.current = (step) => {
-    const next = photos[at + step];
-    if (next) onPath(next.path);
-  };
-  useEffect(() => {
-    if (keysOff) return;
-    const onKey = (e: KeyboardEvent) => {
-      const step = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
-      if (!step) return;
-      e.preventDefault();
-      e.stopPropagation();
-      go.current(step);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [keysOff]);
-
-  // 照片被移走或筛掉了 / The photo is no longer in the list.
-  useEffect(() => {
-    if (!photo) onClose();
-  }, [photo, onClose]);
-  if (!photo) return null;
-
-  const facts = [
-    formatShortDate(photo.taken),
-    placeOf(photo),
-    photo.sharpness !== null && `${t("best.sort.sharpness")} ${figure(photo, "sharpness")}`,
-    photo.aesthetics !== null && `${t("best.sort.aesthetics")} ${figure(photo, "aesthetics")}`,
-  ].filter(Boolean);
-  const turn = "absolute top-1/2 -translate-y-1/2 rounded-full bg-black/50 p-2 text-white hover:bg-black/80 disabled:invisible";
-  return (
-    <div role="dialog" aria-modal="true" aria-label={t("best.title")} className="fixed inset-0 z-40 flex flex-col bg-black">
-      {/* 左上角只有系统的关闭按钮时，用户会以为点它是关大图，结果退出了软件。
-          With only the system's close button up here, closing the photo looked like its job, and it quit the app. */}
-      <div data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-3 bg-bg-secondary px-3" style={IS_MAC ? { paddingLeft: 86 } : undefined}>
-        <Button size="sm" variant="secondary" icon={ArrowLeft} onClick={onClose}>
-          {t("best.back")}
-        </Button>
-        <span data-tauri-drag-region className="text-sm tabular text-text-secondary">{`${at + 1} / ${photos.length}`}</span>
-      </div>
-      <div className="relative min-h-0 flex-1">
-        <div className="flex h-full gap-1">
-          {held && <WholePhoto key={`held-${held.path}`} photo={held} />}
-          <WholePhoto key={photo.path} photo={photo} />
-        </div>
-        <button type="button" aria-label={t("best.previous")} disabled={at === 0} onClick={() => go.current(-1)} className={clsx(turn, "left-4")}>
-          <ChevronLeft size={ICON.lg} />
-        </button>
-        <button type="button" aria-label={t("best.next")} disabled={at === photos.length - 1} onClick={() => go.current(1)} className={clsx(turn, "right-4")}>
-          <ChevronRight size={ICON.lg} />
-        </button>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 bg-bg-secondary px-4 py-2.5">
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm tabular text-text-primary">{facts.join("  ·  ")}</p>
-          <p className="truncate text-xs text-text-tertiary" title={photo.path}>{photo.path}</p>
-        </div>
-        {(held || photos.length > 1) && (
-          <Button size="sm" variant={held ? "primary" : "secondary"} icon={Columns2} aria-pressed={held !== null} title={t("best.compareHint")} onClick={compare}>
-            {t("best.compare")}
-          </Button>
-        )}
-        <Button size="sm" variant={photo.chosen ? "primary" : "secondary"} icon={Crown} onClick={() => void onChoose(photo)}>
-          {t(photo.chosen ? "best.unchoose" : "best.choose")}
-        </Button>
-        <Button size="sm" variant="secondary" icon={Images} disabled={!photo.online} onClick={() => onOpenFolder(photo)}>
-          {t("best.openFolder")}
-        </Button>
-        <Popover
-          compact
-          className="!top-auto bottom-full mb-1.5 w-52"
-          trigger={(open, toggle) => <IconButton icon={MoreHorizontal} label={t("best.more")} active={open} onClick={toggle} />}
-        >
-          {(close) => {
-            const act = (run: () => void) => () => {
-              close();
-              run();
-            };
-            return (
-              <>
-                <MenuButton icon={Bird} label={t("spSpecies.edit")} disabled={!photo.online} onClick={act(() => onChangeSpecies(photo))} />
-                {onRecord && <MenuButton icon={TreePine} label={t("best.recordToAtlas")} disabled={!photo.online} onClick={act(() => onRecord(photo.path))} />}
-                <MenuButton icon={FolderOpen} label={t("atlas.portfolio.reveal")} disabled={!photo.online} onClick={act(() => void reveal(photo.path))} />
-              </>
-            );
-          }}
-        </Popover>
-      </div>
-    </div>
   );
 }

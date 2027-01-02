@@ -50,6 +50,7 @@ const empty = {
     dialogOpen: false,
     keysBlocked: false,
     closeStats: noop,
+    backToSpecies: () => false,
     onStartupMode: noop,
     onMenu: () => false,
     canIdentify: false,

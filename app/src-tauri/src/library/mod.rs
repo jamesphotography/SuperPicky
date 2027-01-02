@@ -518,6 +518,41 @@ impl Library {
         })
     }
 
+    /// 在结果浏览器里打开一种鸟时用：先对一遍这些文件夹，刚改星、改种搬动的照片才找得到。
+    /// `before` 是刷新前的路径，还在的照片保持原来的顺序，免得改个星当前照片就跳走。
+    ///
+    /// For opening a species in the results browser. Its folders are checked first, so photos just
+    /// moved by a rating or a new name are found. `before` holds the paths of the listing being
+    /// refreshed: photos still there keep their order, or a new rating would swap the one on screen.
+    pub fn listed(
+        &self,
+        key: &str,
+        query: &Query,
+        place_of: &dyn Fn(f64, f64) -> Option<String>,
+        before: &[String],
+    ) -> Result<BestPhotos, String> {
+        let folders: std::collections::BTreeSet<PathBuf> =
+            self.best(key, query, place_of)?.photos.into_iter().map(|p| PathBuf::from(p.folder)).collect();
+        for dir in &folders {
+            if let Err(e) = self.sync(dir) {
+                eprintln!("bird library: {}: {e}", dir.display());
+            }
+        }
+        let mut found = self.best(key, query, place_of)?;
+        // 整理只在选片文件夹内搬动，所以按「文件夹 + 文件名」认 / Sorting moves photos only within their culled folder.
+        let mut place = HashMap::new();
+        for (i, path) in before.iter().enumerate() {
+            let owner = folders.iter().filter(|f| Path::new(path).starts_with(f)).max_by_key(|f| f.as_os_str().len());
+            if let Some(owner) = owner {
+                place.entry((text(owner), crate::superpicky::stem_key(path))).or_insert(i);
+            }
+        }
+        found.photos.sort_by_key(|p| {
+            place.get(&(p.folder.clone(), crate::superpicky::stem_key(&p.path))).copied().unwrap_or(usize::MAX)
+        });
+        Ok(found)
+    }
+
     fn chosen(&self, key: &str) -> Result<Option<Chosen>, String> {
         self.db()
             .query_row("SELECT stem, taken, camera FROM chosen WHERE species = ?1", [key], |r| {

@@ -1551,7 +1551,6 @@
       "rating": "星級"
     },
     "noMatch": "沒有符合條件的照片",
-    "more": "更多",
     "openPhoto": "開啟照片",
     "moment": "連拍 {{count}} 張",
     "chosen": "我的最佳",
@@ -1563,18 +1562,12 @@
     "offlineHint": "照片所在的硬碟沒有接上，接上後才能看大圖",
     "noPicture": "讀不出這張照片",
     "stars": "{{count}} 星",
-    "previous": "上一張",
-    "next": "下一張",
-    "openFolder": "開啟所在資料夾",
-    "changed": "鳥種已改為「{{name}}」",
     "fromAtlas": "選過的全部 {{count}} 張",
-    "compare": "並排比較",
-    "compareHint": "把這張固定在左邊，用左右鍵換右邊的",
     "filter": "篩選",
     "collapse": "連拍只看最好的一張",
-    "recordToAtlas": "收進生命樹",
     "shown": "目前 {{count}} 張",
     "back": "返回全部照片",
-    "size": "照片大小"
+    "size": "照片大小",
+    "chosenNow": "「{{name}}」的最佳就是這張了"
   }
 }

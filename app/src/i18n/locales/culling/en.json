@@ -1574,7 +1574,6 @@
       "rating": "Stars"
     },
     "noMatch": "No photos match",
-    "more": "More",
     "openPhoto": "Open photo",
     "moment": "Burst of {{count}}",
     "chosen": "My best",
@@ -1586,18 +1585,12 @@
     "offlineHint": "Connect the drive that holds this photo to see it large",
     "noPicture": "This photo could not be read",
     "stars": "Stars: {{count}}",
-    "previous": "Previous",
-    "next": "Next",
-    "openFolder": "Open its folder",
-    "changed": "Species changed to {{name}}",
     "fromAtlas": "All culled photos ({{count}})",
-    "compare": "Compare",
-    "compareHint": "Keep this photo on the left and change the right one with the arrow keys",
     "filter": "Filter",
     "collapse": "Only the best of each burst",
-    "recordToAtlas": "Add to Tree of Life",
     "shown": "Showing {{count}}",
     "back": "Back to all photos",
-    "size": "Photo size"
+    "size": "Photo size",
+    "chosenNow": "This is now your best {{name}}"
   }
 }

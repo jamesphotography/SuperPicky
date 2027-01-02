@@ -67,4 +67,3 @@ export const birdLibraryScanCancel = () => invoke<void>("bird_library_scan_cance
 /** 按鸟裁剪的小图，看过一次后硬盘没接也能显示 / The bird's crop; once seen it shows without the drive too. */
 export const bestThumbUrl = (p: Pick<BestPhoto, "path" | "bbox" | "head">) =>
   `${BIRDTHUMB_ORIGIN}/best/${toBase64Url(p.path)}/${toBase64Url(`${p.bbox ?? ""}|${p.head ?? ""}|${birdRatio(p.bbox)?.toFixed(3) ?? ""}`)}`;
-export const wholePhotoUrl = (path: string) => `${BIRDTHUMB_ORIGIN}/full-${toBase64Url(path)}`;

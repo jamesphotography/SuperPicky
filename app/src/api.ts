@@ -72,6 +72,8 @@ export interface Opened {
   listMs: number;
   /** 打开的是一批待复核的照片，`rel` 都是完整路径 / Set for a batch to review; every `rel` is a full path. */
   review?: { id: number; dirs: string[]; seen: boolean[] };
+  /** 打开的是一种鸟的照片，`rel` 都是完整路径 / Set for the photos of one species; every `rel` is a full path. */
+  species?: { dirs: string[]; chosen: string | null };
 }
 
 /** 一批待复核的照片 / A batch of photos to review. */

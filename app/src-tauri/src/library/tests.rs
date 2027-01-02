@@ -279,6 +279,40 @@ fn every_photo_is_listed_unless_collapsed() {
 }
 
 /// 按时间排时，每一幕仍由最好的那张代表 / By time, each moment is still shown by its best photo.
+/// 在结果浏览器里改星、改种会搬动照片 / Rating or renaming in the browser moves photos.
+#[test]
+fn listing_again_follows_moved_photos_and_keeps_their_order() {
+    let s = Setup::new();
+    let (a, b) = (s.day("a"), s.day("b"));
+    a.add("01", "Robin", 500.0, None);
+    a.add("02", "Robin", 500.0, None);
+    b.add("03", "Robin", 500.0, None);
+    b.add("04", "Robin", 500.0, None);
+    s.sync(&a);
+    s.sync(&b);
+    let query = Query { sort: Sort::Rating, ..Query::default() };
+    let open = |before: &[String]| -> Vec<String> {
+        s.library.listed("name:robin", &query, &|_, _| None, before).unwrap().photos.into_iter().map(|p| p.path).collect()
+    };
+    let first = open(&[]);
+    assert_eq!(first.len(), 4);
+
+    // 最后一张升到 4 星并搬走，另一张改成别的鸟 / The last goes up to 4 stars and moves; another is renamed.
+    let last = PathBuf::from(&first[3]);
+    let (day, stem) = (if last.starts_with(&a.root) { &a } else { &b }, last.file_stem().unwrap().to_str().unwrap().to_string());
+    std::fs::create_dir_all(day.root.join("4star")).unwrap();
+    let moved = day.root.join("4star").join(format!("{stem}.NEF"));
+    std::fs::rename(&last, &moved).unwrap();
+    day.run(&format!("UPDATE photos SET rating = 4, current_path = '4star/{stem}.NEF' WHERE filename = '{stem}'"));
+    let gone = PathBuf::from(&first[1]);
+    let (day, stem) = (if gone.starts_with(&a.root) { &a } else { &b }, gone.file_stem().unwrap().to_str().unwrap().to_string());
+    day.run(&format!("UPDATE photos SET bird_species_en = 'Wren' WHERE filename = '{stem}'"));
+
+    assert_eq!(open(&first), [first[0].clone(), first[2].clone(), text(&moved)]);
+    // 重新打开时按排序来 / Opened afresh, the order asked for applies.
+    assert_eq!(open(&[])[0], text(&moved));
+}
+
 #[test]
 fn a_moment_is_shown_by_its_best_photo_when_sorted_by_time() {
     let s = Setup::new();

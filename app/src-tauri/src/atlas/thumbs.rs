@@ -10,7 +10,6 @@
 //!   for the batch record list.
 //! - `birdthumb://localhost/best/<base64url_path>/<base64url "bbox|head|ratio">`: the bird, cropped to
 //!   a ratio, for the page of a species, cached on disk so that it still shows when the drive is away.
-//! - `birdthumb://localhost/full-<base64url_path>`: the whole photo at 2048px.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -47,7 +46,6 @@ pub enum Target {
     SourceBird(String),
     /// 路径，和总库里记的鸟框、头部位置 / Path, and the bird's box and head as the library has them.
     Best(String, String),
-    Whole(String),
 }
 
 /// 地址和请求头里的文件路径 / A file path as carried in URLs and headers.
@@ -66,9 +64,6 @@ pub fn parse_url(path: &str) -> Option<Target> {
     }
     if let Some((path, place)) = clean.strip_prefix("best/").and_then(|r| r.split_once('/')) {
         return Some(Target::Best(decode_path(path)?, decode_path(place)?));
-    }
-    if let Some(b64) = clean.strip_prefix("full-") {
-        return decode_path(b64).map(Target::Whole);
     }
     let parts: Vec<&str> = clean.split('-').collect();
     match parts.as_slice() {
@@ -177,7 +172,6 @@ impl AtlasThumbs {
                 Some((bytes, false))
             }
             Target::Best(p, place) => self.serve_best(p, place),
-            Target::Whole(p) => Some((crate::thumbs::make_sized(Path::new(p), LARGE_EDGE, None)?, false)),
         }
     }
 
@@ -290,7 +284,6 @@ mod tests {
         let enc = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("/tmp/鸟.jpg");
         assert_eq!(parse_url(&format!("/src-{enc}")), Some(Target::SourceFile("/tmp/鸟.jpg".into())));
         assert_eq!(parse_url(&format!("/bird-{enc}")), Some(Target::SourceBird("/tmp/鸟.jpg".into())));
-        assert_eq!(parse_url(&format!("/full-{enc}")), Some(Target::Whole("/tmp/鸟.jpg".into())));
         let place = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("0.1,0.2,0.3,0.4|0.2,0.3");
         let best = Target::Best("/tmp/鸟.jpg".into(), "0.1,0.2,0.3,0.4|0.2,0.3".into());
         assert_eq!(parse_url(&format!("/best/{enc}/{place}")), Some(best));

@@ -2,6 +2,7 @@
  * 主界面和选鸟部分之间的约定。主界面只认识这里的类型，看图版用空实现代替。
  * The contract between the app and its culling part. The viewer edition uses an empty implementation.
  */
+import type { SpeciesView } from "../speciesView";
 import type { SpeciesMenu } from "./PhotoMenu";
 import type { ReactNode, RefObject } from "react";
 import type { Opened, SuperPickyFolder } from "../api";
@@ -61,6 +62,8 @@ export interface CullingHost {
   showNewFile(path: string): void;
   /** 打开照片所在的文件夹并选中它 / Opens a photo's folder and selects the photo. */
   openPhoto(dir: string, fileName: string): void;
+  /** 在结果浏览器里打开一种鸟的照片，先看 `path` / Opens a species in the results browser, at `path`. */
+  openSpecies(view: SpeciesView, path: string): void;
   /** null = 关闭设置窗口 / null closes the settings window. */
   openSettings(page: SettingsPage | null): void;
   openHelp(): void;
@@ -170,6 +173,8 @@ export interface Culling {
   /** 开着的对话框要独占键盘 / An open dialog here takes the keyboard. */
   keysBlocked: boolean;
   closeStats(): void;
+  /** 看的是从「按鸟种看」打开的照片时，回到那一页；不是则返回 false / Back to the By Species page, if these photos came from it. */
+  backToSpecies(): boolean;
   /** 改了「启动时显示」设置 / The start-up page setting changed. */
   onStartupMode(mode: Settings["startupMode"]): void;
   /** 处理选鸟相关的菜单项，返回 true 表示已处理 / Handles a culling menu item; true = handled. */

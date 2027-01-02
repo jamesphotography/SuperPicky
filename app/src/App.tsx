@@ -96,7 +96,9 @@ import type { PickMods } from "./Grid";
 import { RecentList, Welcome } from "./Welcome";
 import {
   batchName, commonDir, firstUnseen, folderRoots, insideFolder, isIn, markSeen, reviewDirs, reviewIdOfRoot, reviewOpened, reviewRoot, seenKeys,
+  spansFolders,
 } from "./review";
+import { openSpecies, rememberSpecies, speciesOfRoot } from "./speciesView";
 import { ReviewCard, ReviewProgress } from "./ReviewCard";
 import { ReviewFinishDialog } from "./ReviewFinishDialog";
 import { nextGroups } from "./reviewFinish";
@@ -475,9 +477,9 @@ export default function App() {
     return getCollectionName(activeCollectionId) ?? t("collections.title");
   }, [activeCollectionId, collections, t]);
   /** 虚拟视图（收藏夹、待复核）的名字 / Name of a virtual view: a collection or a batch to review. */
-  const virtualTitle = folder?.review ? `${t("review.title")} · ${batchName(folder.review.dirs)}` : activeCollectionTitle;
+  const virtualTitle = folder?.review ? `${t("review.title")} · ${batchName(folder.review.dirs)}` : (speciesOfRoot(folder?.root)?.title ?? activeCollectionTitle);
   /** 对话框和外部程序要用的真实文件夹 / A real folder, for dialogs and other programs. */
-  const diskRoot = folder?.review ? commonDir(folder.review.dirs) : (folder?.root ?? "");
+  const diskRoot = folder && spansFolders(folder) ? commonDir(folderRoots(folder)) : (folder?.root ?? "");
   const [metaFilter, setMetaFilter] = useState<MetadataFilterState>(EMPTY_META_FILTER);
   const [metaIndex, setMetaIndex] = useState<{ gen: number; items: FilterMetaItem[] } | null>(null);
   const [metaIndexLoading, setMetaIndexLoading] = useState(false);
@@ -541,6 +543,8 @@ export default function App() {
         applySpDefaults?: boolean;
         /** Double-clicked photos to select; `shown` is the listing that already shows the first one. */
         photos?: { batch: FilesAdded; shown: Opened | null };
+        /** 打开后直接看选中的那张 / Go straight to the selected photo. */
+        loupe?: boolean;
       },
     ): Promise<boolean> => {
       const seq = ++openSeq.current;
@@ -555,9 +559,11 @@ export default function App() {
         // Nothing open yet (launch, BV_LOUPE): keep the view that was asked for.
         const sameFolder = !folderRef.current || folderRef.current.root === path;
         const reviewId = reviewIdOfRoot(path);
-        const diskPath = reviewId === null ? path : (reviewDirs(reviewId)[0] ?? "");
-        const opened =
-          reviewId === null
+        const species = speciesOfRoot(path);
+        const diskPath = species ? species.dir : reviewId === null ? path : (reviewDirs(reviewId)[0] ?? "");
+        const opened = species
+          ? await openSpecies(path, species, opts?.refresh ? folderRef.current : null, thumbDiskCacheFor(diskPath))
+          : reviewId === null
             ? await openFolder(path, rec, getSettings().showHidden, thumbDiskCacheFor(path))
             : await reviewOpen(reviewId, getSettings().showHidden, thumbDiskCacheFor(diskPath));
         if (seq !== openSeq.current) return false;
@@ -577,7 +583,7 @@ export default function App() {
         }
         setCmp(null);
         // The photo is gone or not in the listing (hidden, say): never show another in its place.
-        if (photos && kept === null) setView("grid");
+        if (photos && kept === null) setView(opts?.loupe && selectionForFiles(opened.entries, opened.root, photos.batch.files) ? "loupe" : "grid");
         else setView((v) => viewAfterOpen(v, { sameFolder, refresh: !!opts?.refresh }));
         if (opts?.refresh) {
           pendingRestore.current = { gen: opened.generation, pos: opts.keepPos ?? 0, kept: opts.kept };
@@ -595,7 +601,8 @@ export default function App() {
             setSel(EMPTY);
           } else if (picked) {
             setSel(kept === null ? picked : { active: kept, anchor: kept, set: new Set([kept, ...picked.set]) });
-            setOpenedFiles({ gen: opened.generation, set: picked.set });
+            // 一种鸟的照片要能逐张看完，连拍先全部展开 / All of a species is meant to be seen: its bursts start expanded.
+            setOpenedFiles({ gen: opened.generation, set: opened.species ? new Set(opened.entries.keys()) : picked.set });
           } else {
             setSelected(kept ?? (opened.entries.length > 0 ? 0 : null));
           }
@@ -606,7 +613,7 @@ export default function App() {
             photoWait.follow(from, to);
           }
           // A photo opens its folder without subfolders; how the folder itself opens stays as it was.
-          if (!opened.review) addRecent(opened.root, photos ? (recentRecursive(opened.root) ?? resolveRecursiveFor(opened.root)) : rec, opened.kind);
+          if (!spansFolders(opened)) addRecent(opened.root, photos ? (recentRecursive(opened.root) ?? resolveRecursiveFor(opened.root)) : rec, opened.kind);
         }
         reviewOpened(opened);
         setFolder(opened);
@@ -2414,6 +2421,11 @@ export default function App() {
       pendingSelectPath.current = `${dir.replace(/[\\/]$/, "")}/${fileName}`;
       openAt(dir);
     },
+    openSpecies: (view, path) => {
+      const root = rememberSpecies(view);
+      setZoom("fit");
+      void load(root, true, { loupe: true, photos: { batch: { path: root, files: [path] }, shown: null } });
+    },
     openSettings: setSettingsPage,
     openHelp: () => setHelpOpen(true),
     notify: setFileOpNotice,
@@ -2605,6 +2617,11 @@ export default function App() {
         enterCompare();
         return;
       }
+      // 从「按鸟种看」进来的，Esc 回到那一页；G 照常到网格 / Esc returns to the By Species page it came from; G still shows the grid.
+      if (key === "escape" && view !== "compare" && cullingRef.current.backToSpecies()) {
+        e.preventDefault();
+        return;
+      }
       if (key === "g" || (key === "escape" && view !== "grid")) {
         e.preventDefault();
         if (fullscreenRef.current) {
@@ -2788,7 +2805,7 @@ export default function App() {
   const reloadFolder = () => {
     if (!folder) return;
     if (activeCollectionId) void openCollectionById(activeCollectionId, { refresh: true, keepPos: Math.max(0, selectedPos) });
-    else if (folder.review) void load(folder.root, true, { refresh: true, keepPos: Math.max(0, selectedPos) });
+    else if (spansFolders(folder)) void load(folder.root, true, { refresh: true, keepPos: Math.max(0, selectedPos) });
     else void load(folder.root, recursive);
   };
   /** 顶栏打星的对象，和按数字键一样 / What the top bar's stars rate, same as the number keys. */
@@ -3600,6 +3617,7 @@ export default function App() {
           hasBirdCrops={culling.hasBirdCrops}
           canAnimate={animationAvailable && photoItemsCount >= 2}
           hasStacks={burstStacks.length > 0}
+          escBack={!!folder?.species}
         />
       )}
       {ctxMenu && folder && (() => {
@@ -3839,7 +3857,7 @@ export default function App() {
           }));
         return (
           <ApplePhotosDialog
-            rootDir={folder.review ? batchName(folder.review.dirs) : folder.root}
+            rootDir={folder.review ? batchName(folder.review.dirs) : (speciesOfRoot(folder.root)?.title ?? folder.root)}
             selectedPhotos={toInputs(targets(sel))}
             filteredPhotos={toInputs(items)}
             defaultScope={applePhotosDialog.scope}

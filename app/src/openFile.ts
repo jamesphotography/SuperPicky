@@ -4,6 +4,7 @@
  * holding requests back while the app is busy.
  */
 import type { Entry, FilesAdded, OpenRequest } from "./api";
+import { isVirtualRoot } from "./collections";
 import type { Selection } from "./selection";
 
 /** Same separators and Unicode form for paths from the system and from the listing. */
@@ -17,6 +18,10 @@ export const baseName = (path: string) => path.slice(Math.max(path.lastIndexOf("
  * A RAW and its same-name JPG are one item; the extension may be spelled in either case.
  */
 export function indexForFile(entries: readonly Entry[], root: string, file: string): number | null {
+  if (isVirtualRoot(root)) {
+    const at = entries.findIndex((e) => norm(e.rel) === norm(file));
+    return at < 0 ? null : at;
+  }
   const dir = norm(root).replace(/\/$/, "") + "/";
   const path = norm(file);
   if (!path.startsWith(dir)) return null;

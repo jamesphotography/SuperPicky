@@ -23,12 +23,15 @@ export function reviewIdOfRoot(root: string | null | undefined): number | null {
 
 /** 打开的内容实际在哪些文件夹里 / The real folders behind what is open. */
 export function folderRoots(cur: Opened): string[] {
-  return cur.review?.dirs ?? [cur.root];
+  return cur.review?.dirs ?? cur.species?.dirs ?? [cur.root];
 }
+
+/** 一个列表里有好几个文件夹的照片 / One listing with the photos of several folders. */
+export const spansFolders = (cur: Opened): boolean => !!(cur.review || cur.species);
 
 /** `path`（文件夹）里的变化在当前视图里看得到 / A change in the folder `path` shows in the open view. */
 export function insideFolder(path: string, cur: Opened, recursive: boolean): boolean {
-  return folderRoots(cur).some((r) => clean(r) === clean(path) || ((recursive || !!cur.review) && isInside(path, r)));
+  return folderRoots(cur).some((r) => clean(r) === clean(path) || ((recursive || spansFolders(cur)) && isInside(path, r)));
 }
 
 /** 这些文件夹共同的上级；没有时为空 / The folder all of them lie in; empty when there is none. */
