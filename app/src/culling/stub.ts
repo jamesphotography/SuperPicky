@@ -111,6 +111,7 @@ const empty = {
   AnimationButton: Nothing,
   AnimationDialog: Nothing,
   AnimationMenuItem: Nothing,
+  ShareButtons: Nothing,
   useAnimationAvailable: () => false,
   engineConfig: () => undefined,
 } satisfies typeof import("./index");
@@ -151,5 +152,6 @@ export const {
   AnimationButton,
   AnimationDialog,
   AnimationMenuItem,
+  ShareButtons,
   useAnimationAvailable,
 } = empty;

@@ -1345,7 +1345,8 @@
       "later": "Move later",
       "remove": "Remove from the reel",
       "comma": ", ",
-      "tooFew": "You need at least {{min}} artworks.",
+      "tooFew": "At least {{min}} photos are needed.",
+      "range": "A reel takes {{min}}–{{max}} photos",
       "unreadable": "These photos cannot be read; the drive they are on may be disconnected: {{names}}. Remove them to export the rest."
     },
     "share": {

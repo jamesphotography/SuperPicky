@@ -1642,7 +1642,7 @@ export const onPanoProgress = (cb: (p: PanoProgress) => void): Promise<UnlistenF
   listen<PanoProgress>("pano-progress", ({ payload }) => cb(payload));
 
 export const locatePoint = (lat: number, lon: number) =>
-  invoke<{ countryCode: string | null; country: string | null; state: string | null }>("locate_point", { lat, lon });
+  invoke<{ countryCode: string | null; country: string | null; state: string | null; stateCode: string | null }>("locate_point", { lat, lon });
 
 // ---- EXIF / XMP Metadata Editor (Phase 1) ----
 

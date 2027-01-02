@@ -39,7 +39,7 @@ import {
   type SingleStyle,
   type YearStyle,
 } from "./shareCard";
-import { CARD_SIZE, cardJpeg, paintCard, singleCell, yearCells, type Card, type CardLook } from "./shareCardPaint";
+import { CARD_SIZE, cardJpeg, paintCard, singleCell, yearCells, type Card, type CardLook, type Picture } from "./shareCardPaint";
 import { AuthorField, FIELD, TextControls } from "./TextControls";
 import { useShareText } from "./useShareText";
 
@@ -48,6 +48,8 @@ export type ShareTarget = { kind: "single"; artwork: ArtworkItem } | { kind: "ye
 interface Props {
   target: ShareTarget;
   regions: readonly RegionInfo[];
+  /** 不在生命树里的照片从这里取图 / Where the picture of a photo outside the tree comes from. */
+  pictureOf?: (a: ArtworkItem) => Promise<Picture | null>;
   onClose: () => void;
 }
 
@@ -58,7 +60,7 @@ const SAMPLE_DENSITY = 0.11;
 const START_FOCUS: Focus = { x: 0.5, y: 0.45 };
 const SHOW_KEYS: (keyof CardShow)[] = ["otherName", "sci", "date", "place", "gear"];
 
-function swatchesOf(img: HTMLImageElement): string[] {
+function swatchesOf(img: Picture): string[] {
   const edge = 72;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = edge;
@@ -79,7 +81,7 @@ function CardCanvas({ card, look, density, className }: { card: Card; look: Card
 }
 
 /** 把一张成片或一年的回顾做成卡片 / Makes a card of one artwork, or of a year. */
-export function ShareCardDialog({ target, regions, onClose }: Props) {
+export function ShareCardDialog({ target, regions, pictureOf, onClose }: Props) {
   const { t } = useTranslation();
   const [options, setOptions] = useState<CardOptions>(() => parseOptions(localStorage.getItem(OPTIONS_KEY)));
   const [title, setTitle] = useState("");
@@ -87,7 +89,7 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ path: string | null } | null>(null);
 
-  const [photo, setPhoto] = useState<HTMLImageElement | null>(null);
+  const [photo, setPhoto] = useState<Picture | null>(null);
   const [focus, setFocus] = useState(START_FOCUS);
   const [ground, setGround] = useState(0);
   const drag = useRef<{ x: number; y: number; focus: Focus; now: Focus } | null>(null);
@@ -116,7 +118,7 @@ export function ShareCardDialog({ target, regions, onClose }: Props) {
     let alive = true;
     if (target.kind === "single") {
       // 小图放大会糊，宁可不做 / A small copy would look blurred, so none is better.
-      void loadWork(target.artwork.id, ["l"]).then((img) => {
+      void (pictureOf?.(target.artwork) ?? loadWork(target.artwork.id, ["l"])).then((img) => {
         if (!alive) return;
         setPhoto(img);
         if (!img) setStuck(t("atlas.share.noPhoto"));
