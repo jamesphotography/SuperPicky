@@ -14,6 +14,17 @@ export function savedSort(): BestSort {
 
 export const saveSort = (sort: BestSort) => localStorage.setItem(SORT_KEY, sort);
 
+/** 每列约多宽 / About how wide a column is. */
+export const TILE = { min: 140, max: 520, step: 20, usual: 260 };
+const TILE_KEY = "bySpeciesTile";
+
+export function savedTile(): number {
+  const saved = Number(localStorage.getItem(TILE_KEY));
+  return saved >= TILE.min && saved <= TILE.max ? saved : TILE.usual;
+}
+
+export const saveTile = (width: number) => localStorage.setItem(TILE_KEY, String(width));
+
 /** 没认出鸟种的返回空串 / Empty for birds without a name. */
 export function librarySpeciesName(s: Pick<LibrarySpecies, "cn" | "zhTw" | "en">, lang: Language): string {
   const names = lang === "en" ? [s.en, s.cn] : lang === "zh-TW" ? [s.zhTw, s.cn, s.en] : [s.cn, s.en];

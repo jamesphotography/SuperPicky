@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { birdRatio, figure, findSpecies, isUnsure, librarySpeciesName, savedSort, saveSort, splitPath, waterfall } from "./best";
+import { birdRatio, figure, findSpecies, isUnsure, librarySpeciesName, savedSort, savedTile, saveSort, saveTile, splitPath, waterfall } from "./best";
 import { bestThumbUrl, type LibrarySpecies } from "./libraryApi";
 
 const species = (key: string, cn: string | null, en: string | null, zhTw: string | null = null): LibrarySpecies => ({
@@ -21,6 +21,14 @@ describe("best photos", () => {
     expect(savedSort()).toBe("score");
     localStorage.setItem("bySpeciesSort", "gone");
     expect(savedSort()).toBe("newest");
+  });
+
+  it("remembers the photo size and ignores an impossible one", () => {
+    expect(savedTile()).toBe(260);
+    saveTile(400);
+    expect(savedTile()).toBe(400);
+    localStorage.setItem("bySpeciesTile", "9000");
+    expect(savedTile()).toBe(260);
   });
 
   it("names a species in the user's language, falling back to what there is", () => {

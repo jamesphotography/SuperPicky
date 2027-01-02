@@ -1596,6 +1596,8 @@
     "filter": "Filter",
     "collapse": "Only the best of each burst",
     "recordToAtlas": "Add to Tree of Life",
-    "shown": "Showing {{count}}"
+    "shown": "Showing {{count}}",
+    "back": "Back to all photos",
+    "size": "Photo size"
   }
 }

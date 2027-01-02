@@ -1,10 +1,10 @@
 import clsx from "clsx";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
-import { Bird, ChevronLeft, ChevronRight, Columns2, Crown, FolderOpen, FolderPlus, Images, Layers, ListFilter, MoreHorizontal, Search, Star, TreePine, X } from "lucide-react";
+import { ArrowLeft, Bird, ChevronLeft, ChevronRight, Columns2, Crown, FolderOpen, FolderPlus, Grid3x3, Images, Layers, ListFilter, MoreHorizontal, Search, Square, Star, TreePine, X } from "lucide-react";
 import { reveal } from "../api";
 import { atlasRegionList, formatShortDate, regionDisplayName, type RegionInfo } from "../atlas/atlasApi";
 import { SpeciesPicker } from "../atlas/SpeciesPicker";
@@ -12,9 +12,10 @@ import { useEscape } from "../atlas/escLayers";
 import { errorText } from "../errorText";
 import type { Language } from "../i18n";
 import { latestGate } from "../latest";
+import { IS_MAC } from "../platform";
 import type { SpeciesName } from "../spWriteback";
-import { Button, ErrorBanner, IconButton, ICON, MenuButton, Popover, Switch } from "../ui";
-import { BEST_SORTS, birdRatio, figure, findSpecies, isUnsure, librarySpeciesName, savedSort, saveSort, splitPath, waterfall, type BestSort, type Box } from "./best";
+import { Button, ErrorBanner, IconButton, ICON, MenuButton, Popover, Slider, Switch } from "../ui";
+import { BEST_SORTS, birdRatio, figure, findSpecies, isUnsure, librarySpeciesName, savedSort, savedTile, saveSort, saveTile, splitPath, TILE, waterfall, type BestSort, type Box } from "./best";
 import {
   bestThumbUrl,
   birdLibraryBest,
@@ -41,8 +42,6 @@ interface Props {
 }
 
 const SELECT = "h-8 rounded-md border border-border-color bg-bg-primary px-2 text-sm text-text-primary";
-/** 每列约多宽、照片之间的空隙 / About how wide a column is, and the space between photos. */
-const COLUMN = 260;
 const GAP = 8;
 
 /** 一种鸟在各个文件夹里的全部照片，铺成瀑布流 / Every photo of a species across the culled folders, as a waterfall. */
@@ -58,6 +57,7 @@ export function BestPhotosPage({ initialKey, overAtlas, onOpenPhoto, onChangeSpe
   const [place, setPlace] = useState<string | null>(null);
   const [flying, setFlying] = useState(false);
   const [collapse, setCollapse] = useState(false);
+  const [tile, setTile] = useState(savedTile);
   const [best, setBest] = useState<{ key: string; list: BestPhotos } | null>(null);
   const [version, setVersion] = useState(0);
   const [scan, setScan] = useState<{ done: number; total: number } | null>(null);
@@ -130,9 +130,23 @@ export function BestPhotosPage({ initialKey, overAtlas, onOpenPhoto, onChangeSpe
     };
   }, [hasSpecies]);
   const layout = useMemo(
-    () => waterfall(photos.map((p) => birdRatio(p.bbox) ?? ratios[p.path] ?? 1.5), view.width, COLUMN, GAP),
-    [photos, ratios, view.width],
+    () => waterfall(photos.map((p) => birdRatio(p.bbox) ?? ratios[p.path] ?? 1.5), view.width, tile, GAP),
+    [photos, ratios, view.width, tile],
   );
+  /** 改大小时，刚才最上面的那张还留在最上面 / Resizing keeps the photo at the top where it was. */
+  const anchor = useRef<number | null>(null);
+  const resize = (width: number) => {
+    anchor.current ??= view.top > 0 ? layout.boxes.findIndex((b) => b.y + b.h / 2 >= view.top) : null;
+    setTile(width);
+    saveTile(width);
+  };
+  useLayoutEffect(() => {
+    const box = anchor.current === null ? undefined : layout.boxes[anchor.current];
+    anchor.current = null;
+    if (box) scroller.current?.scrollTo({ top: box.y });
+    // 只在改大小时归位 / Only after a resize.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tile]);
   // 先出屏幕内的，停下来再往后多备两屏 / What is on screen comes first; two more screens once scrolling rests.
   const [resting, setResting] = useState(false);
   useEffect(() => {
@@ -289,6 +303,17 @@ export function BestPhotosPage({ initialKey, overAtlas, onOpenPhoto, onChangeSpe
                   </span>
                 </div>
               )}
+              <Slider
+                label={t("best.size")}
+                value={tile}
+                min={TILE.min}
+                max={TILE.max}
+                step={TILE.step}
+                onChange={resize}
+                iconMin={Grid3x3}
+                iconMax={Square}
+                className="mr-1 w-36 shrink-0"
+              />
               <select
                 aria-label={t("best.sortBy")}
                 value={sort}
@@ -538,6 +563,14 @@ function Viewer({ photos, path, onPath, onClose, onRecord, keysOff, onChoose, on
   const turn = "absolute top-1/2 -translate-y-1/2 rounded-full bg-black/50 p-2 text-white hover:bg-black/80 disabled:invisible";
   return (
     <div role="dialog" aria-modal="true" aria-label={t("best.title")} className="fixed inset-0 z-40 flex flex-col bg-black">
+      {/* 左上角只有系统的关闭按钮时，用户会以为点它是关大图，结果退出了软件。
+          With only the system's close button up here, closing the photo looked like its job, and it quit the app. */}
+      <div data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-3 bg-bg-secondary px-3" style={IS_MAC ? { paddingLeft: 86 } : undefined}>
+        <Button size="sm" variant="secondary" icon={ArrowLeft} onClick={onClose}>
+          {t("best.back")}
+        </Button>
+        <span data-tauri-drag-region className="text-sm tabular text-text-secondary">{`${at + 1} / ${photos.length}`}</span>
+      </div>
       <div className="relative min-h-0 flex-1">
         <div className="flex h-full gap-1">
           {held && <WholePhoto key={`held-${held.path}`} photo={held} />}
@@ -551,7 +584,6 @@ function Viewer({ photos, path, onPath, onClose, onRecord, keysOff, onChoose, on
         </button>
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 bg-bg-secondary px-4 py-2.5">
-        <span className="text-sm tabular text-text-primary">{`${at + 1} / ${photos.length}`}</span>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm tabular text-text-primary">{facts.join("  ·  ")}</p>
           <p className="truncate text-xs text-text-tertiary" title={photo.path}>{photo.path}</p>
@@ -586,7 +618,6 @@ function Viewer({ photos, path, onPath, onClose, onRecord, keysOff, onChoose, on
             );
           }}
         </Popover>
-        <IconButton icon={X} label={t("common.close")} onClick={onClose} />
       </div>
     </div>
   );

@@ -1573,6 +1573,8 @@
     "filter": "筛选",
     "collapse": "连拍只看最好的一张",
     "recordToAtlas": "收进生命树",
-    "shown": "当前 {{count}} 张"
+    "shown": "当前 {{count}} 张",
+    "back": "返回全部照片",
+    "size": "照片大小"
   }
 }
