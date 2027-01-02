@@ -116,30 +116,21 @@ pub enum Sort {
 }
 
 /// 怎么列一种鸟的照片 / How to list the photos of a species.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Query {
     pub sort: Sort,
     pub year: Option<String>,
     pub place: Option<String>,
     pub flying: bool,
-    /// 只列这张所在的那一幕，每张都列 / Only the moment this photo belongs to, every photo of it.
-    pub moment: Option<PathBuf>,
-    pub limit: usize,
-}
-
-impl Default for Query {
-    fn default() -> Self {
-        Query { sort: Sort::default(), year: None, place: None, flying: false, moment: None, limit: 10 }
-    }
+    /// 同一幕只出最好的一张 / Only the best photo of each moment.
+    pub collapse: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct BestPhotos {
     pub photos: Vec<RankedPhoto>,
-    /// 符合筛选的一共有几幕 / How many moments match the filter.
-    pub total: usize,
     /// 可选的年份（新的在前）、地点，和飞版张数；不随筛选变 / The choices on offer, whatever the filter.
     pub years: Vec<String>,
     pub places: Vec<String>,
@@ -452,11 +443,11 @@ impl Library {
         Ok(out)
     }
 
-    /// 一种鸟的照片，默认好的在前，同一幕只出一张。分数在全部鸟片里排，不只这一种。
+    /// 一种鸟的全部照片，可以让同一幕只出一张。分数在全部鸟片里排，不只这一种。
     /// 按综合分排时，用户定的最佳在最前，接着是用户自己给的 4、5 星（引擎最多给 3 星）。
     /// `place_of`：坐标换成地点代码。
     ///
-    /// The photos of a species, by default the best first, one per moment, scored against all bird
+    /// Every photo of a species, or one per moment, scored against all bird
     /// photos. By score, the user's choice leads, then their own 4 and 5 stars, which the engine never
     /// gives. `place_of` turns coordinates into a place code.
     pub fn best(&self, key: &str, query: &Query, place_of: &dyn Fn(f64, f64) -> Option<String>) -> Result<BestPhotos, String> {
@@ -491,14 +482,7 @@ impl Library {
         places.sort_unstable();
         places.dedup();
         let flying = mine.iter().filter(|c| c.photo.measures.flying).count();
-        let moment = query.moment.as_ref().map(|path| {
-            let path = normal(path);
-            mine.iter().find(|c| c.path == path).map(|c| c.photo)
-        });
         mine.retain(|c| {
-            if let Some(shot) = moment {
-                return shot.is_some_and(|shot| same_moment(c.photo, shot));
-            }
             (query.year.is_none() || query.year.as_deref() == c.year())
                 && (query.place.is_none() || query.place == c.place)
                 && (!query.flying || c.photo.measures.flying)
@@ -510,22 +494,22 @@ impl Library {
         mine.sort_by(|a, b| a.compare(b, query.sort));
         let mut shown: Vec<(Candidate, usize)> = Vec::new();
         for c in mine {
-            match shown.iter_mut().find(|(s, _)| moment.is_none() && same_moment(c.photo, s.photo)) {
+            match shown.iter_mut().find(|(s, _)| query.collapse && same_moment(c.photo, s.photo)) {
                 Some((_, count)) => *count += 1,
                 None => shown.push((c, 1)),
             }
         }
         if matches!(query.sort, Sort::Newest | Sort::Oldest) {
-            shown.sort_by_key(|(c, _)| match c.photo.seconds {
-                Some(s) => (false, if query.sort == Sort::Newest { -s } else { s }),
-                None => (true, 0),
-            });
+            // 同一秒里的连拍按文件名 / Shots within one second go by file name.
+            shown.sort_by(|(a, _), (b, _)| (a.photo.seconds, &a.photo.stem).cmp(&(b.photo.seconds, &b.photo.stem)));
+            if query.sort == Sort::Newest {
+                shown.reverse();
+            }
+            shown.sort_by_key(|(c, _)| c.photo.seconds.is_none());
         }
         Ok(BestPhotos {
-            total: shown.len(),
             photos: shown
                 .into_iter()
-                .take(query.limit)
                 .map(|(c, moment)| c.ranked(&folders[&c.photo.folder_id].0.path, moment))
                 .collect(),
             years,

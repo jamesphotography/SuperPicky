@@ -963,7 +963,7 @@
     "tools": "Tools",
     "openWorkbench": "Smart Culling Workbench",
     "openStats": "Tree of Life",
-    "openBest": "Best by Species",
+    "openBest": "Photos by Species",
     "birdid": "Identify Bird…",
     "speciesLookup": "Bird Name Lookup…",
     "panoStitch": "Panorama Stitch…",
@@ -1547,8 +1547,7 @@
     }
   },
   "best": {
-    "title": "Best by Species",
-    "summary": "{{folders}} folders · {{species}} species · {{photos}} bird photos",
+    "title": "By Species",
     "add": "Add culled folders",
     "addHint": "Pick a parent folder to add every culled folder inside it",
     "addTitle": "Choose a parent folder",
@@ -1564,22 +1563,20 @@
     "count": "Photos: {{count}} · Folders: {{folders}}",
     "allYears": "All years",
     "allPlaces": "All places",
-    "flying": "In flight",
+    "flying": "In flight only",
     "sortBy": "Sort by",
     "sort": {
+      "newest": "Newest",
+      "oldest": "Oldest",
       "score": "Best overall",
       "sharpness": "Sharpness",
       "aesthetics": "Aesthetics",
-      "rating": "Stars",
-      "newest": "Newest",
-      "oldest": "Oldest"
+      "rating": "Stars"
     },
     "noMatch": "No photos match",
-    "showing": "Showing {{shown}} of {{total}}",
-    "more": "Show {{count}} more",
-    "all": "Show all",
-    "openPhoto": "Open photo {{rank}}",
-    "moment": "{{count}} of this moment",
+    "more": "More",
+    "openPhoto": "Open photo",
+    "moment": "Burst of {{count}}",
     "chosen": "My best",
     "choose": "Set as my best",
     "unchoose": "Unset my best",
@@ -1595,6 +1592,10 @@
     "changed": "Species changed to {{name}}",
     "fromAtlas": "All culled photos ({{count}})",
     "compare": "Compare",
-    "compareHint": "Keep this photo on the left and change the right one with the arrow keys"
+    "compareHint": "Keep this photo on the left and change the right one with the arrow keys",
+    "filter": "Filter",
+    "collapse": "Only the best of each burst",
+    "recordToAtlas": "Add to Tree of Life",
+    "shown": "Showing {{count}}"
   }
 }

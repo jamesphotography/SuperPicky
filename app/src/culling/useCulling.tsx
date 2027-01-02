@@ -1357,6 +1357,7 @@ export function useCulling({ folder, view, selected, sel, home, recursive }: Cul
                 overAtlas={atlasOpen}
                 onOpenPhoto={(dir, fileName) => host.current.openPhoto(dir, fileName)}
                 onChangeSpecies={changePhotoSpecies}
+                onRecord={settings.labBirdStats ? (path) => setRecordBatch({ paths: [path] }) : undefined}
                 onClose={() => setBestPage(null)}
               />
             </div>

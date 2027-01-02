@@ -943,7 +943,7 @@
     "tools": "工具",
     "openWorkbench": "智慧選鳥工作台",
     "openStats": "生命樹",
-    "openBest": "鳥種精選",
+    "openBest": "按鳥種看照片",
     "birdid": "辨識鳥種…",
     "speciesLookup": "鳥名查詢…",
     "panoStitch": "全景拼接…",
@@ -1524,8 +1524,7 @@
     }
   },
   "best": {
-    "title": "鳥種精選",
-    "summary": "{{folders}} 個資料夾 · {{species}} 種鳥 · {{photos}} 張鳥片",
+    "title": "按鳥種看",
     "add": "收進以前選過的",
     "addHint": "選一個上層資料夾，把裡面選過片的資料夾都收進來",
     "addTitle": "選擇上層資料夾",
@@ -1544,19 +1543,17 @@
     "flying": "只看飛版",
     "sortBy": "排序",
     "sort": {
+      "newest": "最近拍的",
+      "oldest": "最早拍的",
       "score": "綜合最佳",
       "sharpness": "銳度",
       "aesthetics": "美學",
-      "rating": "星級",
-      "newest": "最近拍的",
-      "oldest": "最早拍的"
+      "rating": "星級"
     },
     "noMatch": "沒有符合條件的照片",
-    "showing": "顯示 {{shown}} / {{total}}",
-    "more": "再看 {{count}} 張",
-    "all": "全部顯示",
-    "openPhoto": "開啟第 {{rank}} 張",
-    "moment": "同一幕 {{count}} 張",
+    "more": "更多",
+    "openPhoto": "開啟照片",
+    "moment": "連拍 {{count}} 張",
     "chosen": "我的最佳",
     "choose": "定為最佳",
     "unchoose": "取消最佳",
@@ -1572,6 +1569,10 @@
     "changed": "鳥種已改為「{{name}}」",
     "fromAtlas": "選過的全部 {{count}} 張",
     "compare": "並排比較",
-    "compareHint": "把這張固定在左邊，用左右鍵換右邊的"
+    "compareHint": "把這張固定在左邊，用左右鍵換右邊的",
+    "filter": "篩選",
+    "collapse": "連拍只看最好的一張",
+    "recordToAtlas": "收進生命樹",
+    "shown": "目前 {{count}} 張"
   }
 }

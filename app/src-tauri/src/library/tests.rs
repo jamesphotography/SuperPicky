@@ -33,7 +33,7 @@ impl Setup {
     }
 
     fn best(&self, key: &str) -> Vec<String> {
-        self.stems(key, &Query::default())
+        self.stems(key, &Query { collapse: true, ..Query::default() })
     }
 
     fn list(&self, key: &str, query: &Query) -> BestPhotos {
@@ -125,9 +125,7 @@ fn best_photos_come_from_all_folders_one_per_burst() {
     s.sync(&b);
     // The same burst number in another folder is another burst; the one failing the gates is last.
     assert_eq!(s.best("name:robin"), ["02", "04", "01", "05"]);
-    let two = s.list("name:robin", &Query { limit: 2, ..Query::default() });
-    assert_eq!((two.photos.len(), two.total), (2, 4));
-    let first = &two.photos[0];
+    let first = &s.list("name:robin", &Query { collapse: true, ..Query::default() }).photos[0];
     assert_eq!((first.scene_photos, first.path.as_str()), (2, &*text(&a.root.join("02.NEF"))));
     assert_eq!(s.species(), [("name:robin".to_string(), 5, 2), ("name:wren".to_string(), 1, 1)]);
 
@@ -156,7 +154,7 @@ fn shots_of_one_moment_show_once() {
     }
     s.sync(&day);
     // 04 is 11 s from 02, which was shown; being near 03 does not matter, as 03 is not shown.
-    let best = s.list("name:robin", &Query::default());
+    let best = s.list("name:robin", &Query { collapse: true, ..Query::default() });
     let got: Vec<_> = best.photos.iter().map(|p| (&*p.stem, p.scene_photos)).collect();
     assert_eq!(got, [("02", 3), ("04", 1), ("05", 1)]);
 }
@@ -264,18 +262,20 @@ fn photos_can_be_sorted_and_filtered() {
     assert_eq!(s.stems("name:robin", &Query { place: Some("GB".into()), ..Query::default() }), ["03"]);
 }
 
-/// 展开一幕：只列那一幕的每一张，不受筛选影响 / Opening a moment lists every photo of it, whatever the filter.
+/// 默认每一张都列，按时间排时连拍里的先后也不乱 / Every photo by default, and bursts keep their order by time.
 #[test]
-fn a_moment_can_be_opened() {
+fn every_photo_is_listed_unless_collapsed() {
     let s = Setup::new();
     let day = s.day("day");
-    day.add("01", "Robin", 800.0, Some(1));
-    day.add("02", "Robin", 400.0, Some(1));
-    day.add("03", "Robin", 900.0, None);
+    day.add("01", "Robin", 400.0, Some(1));
+    day.add("02", "Robin", 800.0, Some(1));
+    day.add("03", "Robin", 300.0, Some(1));
+    day.run("UPDATE photos SET date_time_original = '2026:01:02 08:00:00'");
     s.sync(&day);
-    let opened = s.list("name:robin", &Query { moment: Some(day.root.join("02.NEF")), flying: true, ..Query::default() });
-    assert_eq!(opened.photos.iter().map(|p| p.stem.as_str()).collect::<Vec<_>>(), ["01", "02"]);
-    assert_eq!(opened.total, 2);
+    let by = |sort, collapse| s.stems("name:robin", &Query { sort, collapse, ..Query::default() });
+    assert_eq!(by(Sort::Oldest, false), ["01", "02", "03"]);
+    assert_eq!(by(Sort::Newest, false), ["03", "02", "01"]);
+    assert_eq!(by(Sort::Newest, true), ["02"]);
 }
 
 /// 按时间排时，每一幕仍由最好的那张代表 / By time, each moment is still shown by its best photo.
@@ -287,7 +287,7 @@ fn a_moment_is_shown_by_its_best_photo_when_sorted_by_time() {
     day.add("02", "Robin", 400.0, Some(1));
     day.add("03", "Robin", 300.0, None);
     s.sync(&day);
-    assert_eq!(s.stems("name:robin", &Query { sort: Sort::Newest, ..Query::default() }), ["03", "01"]);
+    assert_eq!(s.stems("name:robin", &Query { sort: Sort::Newest, collapse: true, ..Query::default() }), ["03", "01"]);
 }
 
 /// 用户定的最佳排第一；重新收录、改文件名都不丢，改成别的鸟就不算。
@@ -362,6 +362,6 @@ fn rank_real_folders() {
     let t = std::time::Instant::now();
     let species = library.species().unwrap();
     eprintln!("{} species in {:?}", species.len(), t.elapsed());
-    let best: Vec<_> = species.iter().map(|s| (s, library.best(&s.key, &Query { limit: 24, ..Query::default() }, &|_, _| None).unwrap().photos)).collect();
+    let best: Vec<_> = species.iter().map(|s| (s, library.best(&s.key, &Query { collapse: true, ..Query::default() }, &|_, _| None).unwrap().photos)).collect();
     std::fs::write(out, serde_json::to_string(&(library.folders().unwrap(), best)).unwrap()).unwrap();
 }

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { figure, findSpecies, isUnsure, ownStars, librarySpeciesName, savedSort, saveSort, splitPath } from "./best";
+import { birdRatio, figure, findSpecies, isUnsure, librarySpeciesName, savedSort, saveSort, splitPath, waterfall } from "./best";
 import { bestThumbUrl, type LibrarySpecies } from "./libraryApi";
 
 const species = (key: string, cn: string | null, en: string | null, zhTw: string | null = null): LibrarySpecies => ({
@@ -16,11 +16,11 @@ describe("best photos", () => {
   });
 
   it("remembers the sort and ignores an unknown one", () => {
-    expect(savedSort()).toBe("score");
-    saveSort("newest");
     expect(savedSort()).toBe("newest");
-    localStorage.setItem("bestPhotosSort", "gone");
+    saveSort("score");
     expect(savedSort()).toBe("score");
+    localStorage.setItem("bySpeciesSort", "gone");
+    expect(savedSort()).toBe("newest");
   });
 
   it("names a species in the user's language, falling back to what there is", () => {
@@ -48,11 +48,31 @@ describe("best photos", () => {
 
   it("shows the figure the list is sorted by", () => {
     const p = { score: 1.04, sharpness: 569.6, aesthetics: 6.23 };
-    expect([figure(p, "score"), figure(p, "sharpness"), figure(p, "aesthetics"), figure(p, "newest")]).toEqual(["100", "570", "6.2", "100"]);
+    expect([figure(p, "score"), figure(p, "sharpness"), figure(p, "aesthetics"), figure(p, "newest")]).toEqual(["100", "570", "6.2", ""]);
     expect(figure({ ...p, score: -0.1, sharpness: null }, "sharpness")).toBe("");
     expect(figure({ ...p, score: -0.1 }, "score")).toBe("0");
-    expect([ownStars({ rating: 4 }, "score"), ownStars({ rating: 3 }, "score"), ownStars({ rating: 4 }, "sharpness")]).toEqual([true, false, false]);
-    expect(ownStars({ rating: 0 }, "rating")).toBe(true);
+  });
+
+  it("shapes a crop after the bird", () => {
+    expect(birdRatio("0.1,0.1,0.1,0.4,1000,1000")).toBe(3 / 4);
+    expect(birdRatio("0.1,0.1,0.2,0.3,1500,1000")).toBe(1);
+    expect(birdRatio("0.1,0.1,0.4,0.2,1024,682")).toBe(3 / 2);
+    // Without the frame's size, a 3:2 photo.
+    expect(birdRatio("0.1,0.1,0.2,0.2")).toBe(3 / 2);
+    expect(birdRatio(null)).toBeNull();
+    expect(birdRatio("")).toBeNull();
+  });
+
+  it("lays photos out in the shortest column, keeping the order down the page", () => {
+    const { boxes, height } = waterfall([1, 2, 2, 1], 210, 100, 10);
+    expect(boxes).toEqual([
+      { x: 0, y: 0, w: 100, h: 100 },
+      { x: 110, y: 0, w: 100, h: 50 },
+      { x: 110, y: 60, w: 100, h: 50 },
+      { x: 0, y: 110, w: 100, h: 100 },
+    ]);
+    expect(height).toBe(210);
+    expect(waterfall([], 210, 100, 10)).toEqual({ boxes: [], height: 0 });
   });
 
   it("splits Mac and Windows paths", () => {

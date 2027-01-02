@@ -943,7 +943,7 @@
     "tools": "工具",
     "openWorkbench": "智能选鸟工作台",
     "openStats": "生命树",
-    "openBest": "鸟种精选",
+    "openBest": "按鸟种看照片",
     "birdid": "识鸟…",
     "speciesLookup": "鸟名查询…",
     "panoStitch": "全景拼接…",
@@ -1524,8 +1524,7 @@
     }
   },
   "best": {
-    "title": "鸟种精选",
-    "summary": "{{folders}} 个文件夹 · {{species}} 种鸟 · {{photos}} 张鸟片",
+    "title": "按鸟种看",
     "add": "收进以前选过的",
     "addHint": "选一个上级文件夹，把里面选过片的文件夹都收进来",
     "addTitle": "选择上级文件夹",
@@ -1544,19 +1543,17 @@
     "flying": "只看飞版",
     "sortBy": "排序",
     "sort": {
+      "newest": "最近拍的",
+      "oldest": "最早拍的",
       "score": "综合最佳",
       "sharpness": "锐度",
       "aesthetics": "美学",
-      "rating": "星级",
-      "newest": "最近拍的",
-      "oldest": "最早拍的"
+      "rating": "星级"
     },
     "noMatch": "没有符合条件的照片",
-    "showing": "显示 {{shown}} / {{total}}",
-    "more": "再看 {{count}} 张",
-    "all": "全部显示",
-    "openPhoto": "打开第 {{rank}} 张",
-    "moment": "同一幕 {{count}} 张",
+    "more": "更多",
+    "openPhoto": "打开照片",
+    "moment": "连拍 {{count}} 张",
     "chosen": "我的最佳",
     "choose": "定为最佳",
     "unchoose": "取消最佳",
@@ -1572,6 +1569,10 @@
     "changed": "鸟种已改为「{{name}}」",
     "fromAtlas": "选过的全部 {{count}} 张",
     "compare": "并排比较",
-    "compareHint": "把这张固定在左边，用左右键换右边的"
+    "compareHint": "把这张固定在左边，用左右键换右边的",
+    "filter": "筛选",
+    "collapse": "连拍只看最好的一张",
+    "recordToAtlas": "收进生命树",
+    "shown": "当前 {{count}} 张"
   }
 }

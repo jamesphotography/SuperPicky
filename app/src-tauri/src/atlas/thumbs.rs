@@ -8,8 +8,8 @@
 //!   inside the 5-second ingest review modal.
 //! - `birdthumb://localhost/bird-<base64url_path>`: 800px crop around the bird of a culled photo,
 //!   for the batch record list.
-//! - `birdthumb://localhost/best/<base64url_path>/<base64url "bbox|head">`: the same crop for the best
-//!   photos of a species, cached on disk so that it still shows when the drive is away.
+//! - `birdthumb://localhost/best/<base64url_path>/<base64url "bbox|head|ratio">`: the bird, cropped to
+//!   a ratio, for the page of a species, cached on disk so that it still shows when the drive is away.
 //! - `birdthumb://localhost/full-<base64url_path>`: the whole photo at 2048px.
 
 use std::path::{Path, PathBuf};
@@ -29,7 +29,8 @@ const SMALL_EDGE: u32 = 480;
 const MEDIUM_EDGE: u32 = 800;
 const LARGE_EDGE: u32 = 2048;
 const CACHE_CAP: u64 = 2 << 30;
-const WORKERS: usize = 3;
+/// 一屏瀑布流有二十来张，每张约 45 毫秒 / A screen of the waterfall is about twenty crops of 45 ms each.
+const MAX_WORKERS: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {
@@ -110,7 +111,8 @@ impl AtlasThumbs {
             ready: Condvar::new(),
             workers: AtomicUsize::new(0),
         });
-        for i in 0..WORKERS {
+        let workers = std::thread::available_parallelism().map_or(3, |n| n.get() / 2).clamp(3, MAX_WORKERS);
+        for i in 0..workers {
             let w = Arc::clone(&me);
             match std::thread::Builder::new().name(format!("atlasthumb-{i}")).spawn(move || w.worker()) {
                 Ok(_) => {
@@ -186,15 +188,15 @@ impl AtlasThumbs {
             return Some((hit, true));
         }
         let path = Path::new(photo);
-        let (bbox, head) = place.split_once('|').unwrap_or((place, ""));
-        // 旧的选片结果没有鸟框，只能从检测图上找；再不行就整张 / Older culls have no box: try the
-        // picture with the box drawn, then the whole photo.
-        let hint = match crate::bird_crop::parse_bbox(bbox) {
-            Some(bird) => Some(BirdHint::Box { bird, head: crate::bird_crop::parse_head(head) }),
-            None => super::record_import::culled_record(path).and_then(|r| r.bird),
-        };
-        let bytes = hint
-            .and_then(|h| crate::thumbs::crop_to_bird(path, None, &h, MEDIUM_EDGE, 84))
+        let mut parts = place.split('|');
+        let (bbox, head) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        let ratio = parts.next().and_then(|r| r.parse::<f64>().ok()).filter(|r| (0.5..=2.0).contains(r));
+        // 旧的选片结果没有鸟框，显示整张 / Older culls have no box: the whole photo.
+        let bytes = crate::bird_crop::parse_bbox(bbox)
+            .and_then(|bird| {
+                let hint = BirdHint::Box { bird, head: crate::bird_crop::parse_head(head) };
+                crate::thumbs::crop_to_bird_shaped(path, None, &hint, MEDIUM_EDGE, 84, ratio)
+            })
             .or_else(|| crate::thumbs::make_sized(path, MEDIUM_EDGE, None))?;
         let stored = self.disk.put(&key, &bytes);
         Some((bytes, stored))
@@ -251,7 +253,7 @@ impl AtlasThumbs {
 /// 照片内容不会变，认路径和鸟框就够；开头的数字是裁剪规则的版本，规则变了要加一。
 /// A photo's picture never changes, so its path and box will do. Raise the number with the crop rule.
 fn best_key(photo: &str, place: &str) -> String {
-    let hash = format!("1|{photo}|{place}")
+    let hash = format!("2|{photo}|{place}")
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
     format!("best-{hash:016x}")

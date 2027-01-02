@@ -1,19 +1,15 @@
-/** 「最佳照片」页的纯逻辑 / Pure logic of the Best Photos page. */
+/** 「按鸟种看」页的纯逻辑 / Pure logic of the By Species page. */
 import type { Language } from "../i18n";
 import type { BestPhoto, LibrarySpecies } from "./libraryApi";
 
-export const BEST_SORTS = ["score", "sharpness", "aesthetics", "rating", "newest", "oldest"] as const;
+export const BEST_SORTS = ["newest", "oldest", "score", "sharpness", "aesthetics", "rating"] as const;
 export type BestSort = (typeof BEST_SORTS)[number];
 
-/** 先看前十，每次多看二十 / Ten to start with, then twenty more at a time. */
-export const FIRST = 10;
-export const MORE = 20;
-
-const SORT_KEY = "bestPhotosSort";
+const SORT_KEY = "bySpeciesSort";
 
 export function savedSort(): BestSort {
   const saved = localStorage.getItem(SORT_KEY);
-  return BEST_SORTS.find((s) => s === saved) ?? "score";
+  return BEST_SORTS.find((s) => s === saved) ?? "newest";
 }
 
 export const saveSort = (sort: BestSort) => localStorage.setItem(SORT_KEY, sort);
@@ -39,14 +35,43 @@ export const isUnsure = (p: Pick<BestPhoto, "speciesConf" | "speciesLocked">) =>
 export function figure(p: Pick<BestPhoto, "score" | "sharpness" | "aesthetics">, sort: BestSort): string {
   if (sort === "sharpness") return p.sharpness === null ? "" : String(Math.round(p.sharpness));
   if (sort === "aesthetics") return p.aesthetics === null ? "" : p.aesthetics.toFixed(1);
+  if (sort !== "score") return "";
   // 加减分会让分数略微越界 / Bonuses may push the score slightly out of range.
   return String(Math.round(Math.min(1, Math.max(0, p.score)) * 100));
 }
 
-/** 显示星级而不是分数：按星级排时，以及用户自己给的 4、5 星，它们因此排在分数更高的前面。
- *  Stars instead of the score: when sorted by stars, and for the user's own 4 and 5, which lead for that reason. */
-export const ownStars = (p: Pick<BestPhoto, "rating">, sort: BestSort) =>
-  sort === "rating" || (sort === "score" && p.rating >= 4);
+/** 裁到鸟的画面用什么宽高比：跟着鸟的身形，只取几档；没有鸟的位置时为 null，显示整张。
+ *  The ratio of a bird's crop: one of a few, by the shape of the bird. Null without a box: the whole photo. */
+export function birdRatio(bbox: string | null): number | null {
+  const [, , w, h, fw = 3, fh = 2] = (bbox ?? "").split(",").map(Number);
+  const shape = (w * fw) / (h * fh);
+  if (!Number.isFinite(shape) || shape <= 0) return null;
+  if (shape < 0.75) return 3 / 4;
+  if (shape < 1.05) return 1;
+  return shape < 1.5 ? 4 / 3 : 3 / 2;
+}
+
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** 瀑布流：每张放进当前最短的一列 / A waterfall: each photo goes to the shortest column. */
+export function waterfall(ratios: readonly number[], width: number, target: number, gap: number): { boxes: Box[]; height: number } {
+  const columns = Math.max(2, Math.round((width + gap) / (target + gap)));
+  const w = Math.max(1, (width - gap * (columns - 1)) / columns);
+  const ends = Array.from({ length: columns }, () => 0);
+  const boxes = ratios.map((ratio) => {
+    const end = Math.min(...ends);
+    const column = ends.indexOf(end);
+    const h = w / ratio;
+    ends[column] = end + h + gap;
+    return { x: column * (w + gap), y: end, w, h };
+  });
+  return { boxes, height: Math.max(0, Math.max(...ends) - gap) };
+}
 
 export function splitPath(path: string): { dir: string; name: string } {
   const at = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
