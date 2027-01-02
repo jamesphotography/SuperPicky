@@ -34,7 +34,7 @@ import { getSettings } from "./settings";
 import { useAutoCull, type Culling } from "@culling";
 import { EraseCardDialog } from "./EraseCardDialog";
 import { DIALOG_WIDTH, DialogShell } from "./FileOpsDialogs";
-import { DATE_LAYOUTS, formatBytes, ingestOutcome, sameCardFiles, updateIngestPrefs, useIngestPrefs, useIngestProgress, type ParkedImport } from "./ingest";
+import { DATE_LAYOUTS, folderToOpen, formatBytes, ingestOutcome, sameCardFiles, updateIngestPrefs, useIngestPrefs, useIngestProgress, type ParkedImport } from "./ingest";
 import { IngestPreviewGrid } from "./IngestPreviewGrid";
 import {
   activeDaysForSelection,
@@ -937,7 +937,7 @@ export function IngestDialog({
                 variant="primary"
                 icon={FolderOpen}
                 onClick={() => {
-                  onOpenFolder(report.destRoot);
+                  onOpenFolder(folderToOpen(report));
                   park();
                 }}
               >

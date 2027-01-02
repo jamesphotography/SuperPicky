@@ -147,6 +147,20 @@ export function useCards(): { cards: CardInfo[]; refresh: () => Promise<CardInfo
   return { cards, refresh };
 }
 
+/**
+ * 导入后「打开目标文件夹」打开哪里：照片进了哪个日期文件夹就开哪个，有几天时开最近一天；
+ * 没有新照片时开目标根目录。日期文件夹按年月日命名，按名称排序就是按日期。
+ *
+ * What "Open Destination" opens after an import: the day folder the photos went into, the latest
+ * of several; the destination itself when no photo was copied. Day folders sort by date by name.
+ *
+ * @param r - 导入报告 / The import report.
+ * @returns 要打开的文件夹 / The folder to open.
+ */
+export function folderToOpen(r: Pick<IngestReport, "destRoot" | "photoDirs">): string {
+  return [...r.photoDirs].sort().pop() ?? r.destRoot;
+}
+
 export type IngestOutcome = "safe" | "cancelled" | "failed" | "unsupported" | "excluded" | "unverified" | "skippedUnverified" | "completed";
 
 /**

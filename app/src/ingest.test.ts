@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { DATE_LAYOUTS, eraseLosses, getIngestPrefs, ingestOutcome, resetIngestPrefs, returnToImport, sameCardFiles, updateIngestPrefs } from "./ingest";
+import { DATE_LAYOUTS, eraseLosses, folderToOpen, getIngestPrefs, ingestOutcome, resetIngestPrefs, returnToImport, sameCardFiles, updateIngestPrefs } from "./ingest";
 
 describe("ingest prefs", () => {
   beforeEach(() => {
@@ -144,5 +144,16 @@ describe("sameCardFiles", () => {
     expect(sameCardFiles([f("a", 1, 5)], [f("a", 1, 6)])).toBe(false);
     expect(sameCardFiles([f("a", 1)], [f("a", 1), f("b", 2)])).toBe(false);
     expect(sameCardFiles([f("a", 1), f("b", 2)], [f("a", 1)])).toBe(false);
+  });
+});
+
+describe("folderToOpen", () => {
+  it("is the day folder the photos went into, the latest one for several days (#220)", () => {
+    expect(folderToOpen({ destRoot: "C:\\Pictures", photoDirs: ["C:\\Pictures\\2027\\01\\01"] })).toBe("C:\\Pictures\\2027\\01\\01");
+    expect(folderToOpen({ destRoot: "/p", photoDirs: ["/p/2027/01/01", "/p/2026/12/29"] })).toBe("/p/2027/01/01");
+  });
+
+  it("is the destination when no photo was copied", () => {
+    expect(folderToOpen({ destRoot: "/p", photoDirs: [] })).toBe("/p");
   });
 });

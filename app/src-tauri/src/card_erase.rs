@@ -31,7 +31,7 @@ pub struct EraseReport {
 
 /// Folders cameras, drones and recorders create at the top of a card, lower case.
 const CAMERA_DIRS: &[&str] =
-    &["dcim", "private", "misc", "avf_info", "mp_root", "m4root", "xdroot", "contents", "crm", "ad_lumix", "nikon", "lost.dir"];
+    &["dcim", "private", "misc", "avf_info", "mp_root", "m4root", "xdroot", "contents", "crm", "xfvc", "ad_lumix", "nikon", "lost.dir"];
 /// Camera index, settings and firmware files next to them.
 const CAMERA_FILE_EXTS: &[&str] = &["dsc", "dat", "bin", "ctg", "ind", "url"];
 /// Written by Windows; left alone, like every hidden folder.
@@ -206,6 +206,20 @@ mod tests {
         let snap = snapshot(&root).unwrap();
         assert!(erase(&root, &snap, &[]).unwrap().failed.is_empty());
         assert!(!root.join("NIKON").exists() && !root.join("Z_9_0532.bin").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 新款佳能机身在卡上建 DCIM、CRM、XFVC、MISC 四个目录（#219）。
+    /// Recent Canon bodies create DCIM, CRM, XFVC and MISC on the card (#219).
+    #[test]
+    fn erases_a_canon_card_with_its_video_folders() {
+        let root = card("canon");
+        fs::create_dir_all(root.join("CRM/REEL_0001")).unwrap();
+        fs::create_dir_all(root.join("XFVC/REEL_0001/XMLTAG")).unwrap();
+        fs::write(root.join("XFVC/REEL_0001/A.MP4"), b"video").unwrap();
+        let snap = snapshot(&root).unwrap();
+        assert!(erase(&root, &snap, &[]).unwrap().failed.is_empty());
+        assert!(!root.join("XFVC").exists() && !root.join("CRM").exists());
         fs::remove_dir_all(&root).unwrap();
     }
 

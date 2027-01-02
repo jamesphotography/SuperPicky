@@ -10,7 +10,7 @@ name: App CI
 
 on:
   push:
-    branches: [sp5, master]
+    branches: [dev, master]
     paths:
       - 'app/**'
       - '.github/workflows/app-ci.yml'

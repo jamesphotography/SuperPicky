@@ -34,7 +34,7 @@ user-visible defect.
    所以要先删掉已有的草稿（否则会报错，或多出一个重复的草稿）。
    The viewer shares the version and release. It joins the draft only when it built and `VIEWER_PUBLIC` is `true`; it never holds up the full edition.
 8. Mac 任务没排到 GitHub 机器时，`retry-no-runner.yml` 会自动重跑，总共最多 5 次；真报错、手动取消、标签已重打时不重跑。
-   它只有在默认分支 master 上才生效，改动时 master 与 sp5 两份要一致。
+   它只有在默认分支 master 上才生效，dev 上的改动要合进 master 才起作用。
 
 ---
 

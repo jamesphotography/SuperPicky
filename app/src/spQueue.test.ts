@@ -3,6 +3,7 @@ import type { SuperPickyRunOutcome, SuperPickyRunOptions } from "./api";
 import {
   folderAction,
   planStart,
+  rerunsEverything,
   shareChange,
   type SpStartEntry,
   folderKey,
@@ -558,5 +559,23 @@ describe("folderWasTouched", () => {
   it("is true for every folder the engine ran on", () => {
     expect((["done", "stopped", "failed"] as const).map(folderWasTouched)).toEqual([true, true, true]);
     expect((["skipped", "not_started", undefined] as const).map(folderWasTouched)).toEqual([false, false, false]);
+  });
+});
+
+describe("rerunsEverything", () => {
+  const entry = (over: Partial<SpStartEntry> = {}): SpStartEntry => ({ dir: "/a", resumable: false, processed: null, total: 10, rerun: false, ...over });
+  const done = { existing: 10, new: 0, manual: 0 };
+
+  it("is true when Start would only cull finished folders again (#221)", () => {
+    expect(rerunsEverything([entry({ processed: done })])).toBe(true);
+    expect(rerunsEverything([entry({ processed: { ...done, new: 2 }, rerun: true })])).toBe(true);
+  });
+
+  it("is false while there is anything new to cull or resume, or nothing listed", () => {
+    expect(rerunsEverything([])).toBe(false);
+    expect(rerunsEverything([entry()])).toBe(false);
+    expect(rerunsEverything([entry({ processed: { ...done, new: 2 } })])).toBe(false);
+    expect(rerunsEverything([entry({ processed: done }), entry({ dir: "/b" })])).toBe(false);
+    expect(rerunsEverything([entry({ processed: done, resumable: true })])).toBe(false);
   });
 });

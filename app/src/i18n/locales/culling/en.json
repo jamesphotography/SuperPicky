@@ -495,6 +495,7 @@
     "viewResults": "View results",
     "startBtn": "Start culling",
     "resumeBtn": "Resume",
+    "rerunBtn": "Cull again",
     "startQueueBtn": "Start culling ({{folders}} folders · {{photos}} photos)",
     "stopBtn": "Stop culling",
     "liveMonitor": "Live bird preview",
