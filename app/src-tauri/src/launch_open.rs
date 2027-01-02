@@ -76,14 +76,12 @@ impl OpenRequest {
 /// A folder that does not exist is returned unchanged.
 fn canonical_dir(dir: &Path) -> PathBuf {
     let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    #[cfg(windows)]
-    let dir = strip_verbatim(dir);
-    dir
+    strip_verbatim(dir)
 }
 
+/// Windows 的 `canonicalize` 返回 `\\?\C:\...`，其他地方都用 `C:\...`。
 /// `canonicalize` on Windows returns `\\?\C:\...`; the rest of the app uses `C:\...`.
-#[cfg(windows)]
-fn strip_verbatim(p: PathBuf) -> PathBuf {
+pub(crate) fn strip_verbatim(p: PathBuf) -> PathBuf {
     let s = p.to_string_lossy();
     if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
         PathBuf::from(format!(r"\\{rest}"))

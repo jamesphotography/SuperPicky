@@ -22,7 +22,7 @@ impl Setup {
     fn day(&self, name: &str) -> Day {
         let root = self.dir.path().join(name);
         std::fs::create_dir_all(root.join(".superpicky")).unwrap();
-        let root = normal(&root);
+        let root = plain(&root);
         let conn = Connection::open(root.join(".superpicky").join("report.db")).unwrap();
         conn.execute_batch(TABLE).unwrap();
         Day { root, conn: Some(conn) }
@@ -413,4 +413,25 @@ fn rank_real_folders() {
     eprintln!("{} species in {:?}", species.len(), t.elapsed());
     let best: Vec<_> = species.iter().map(|s| (s, library.best(&s.key, &Query { collapse: true, ..Query::default() }, &|_, _| None).unwrap().photos)).collect();
     std::fs::write(out, serde_json::to_string(&(library.folders().unwrap(), best)).unwrap()).unwrap();
+}
+
+/// Windows 的规范化路径带 `\\?\`，引擎、外部程序和界面认的都是 `C:\...`。
+/// Windows canonical paths start with `\\?\`; the engine, other programs and the front end use `C:\...`.
+#[test]
+fn paths_are_the_ones_the_rest_of_the_app_uses() {
+    use crate::launch_open::strip_verbatim;
+    assert_eq!(strip_verbatim(PathBuf::from(r"\\?\D:\鸟\day")), PathBuf::from(r"D:\鸟\day"));
+    assert_eq!(strip_verbatim(PathBuf::from(r"\\?\UNC\nas\photos")), PathBuf::from(r"\\nas\photos"));
+    assert_eq!(strip_verbatim(PathBuf::from("/photos/day")), PathBuf::from("/photos/day"));
+
+    let s = Setup::new();
+    let day = s.day("day");
+    day.add("01", "Robin", 300.0, None);
+    s.sync(&day);
+    let photo = s.list("name:robin", &Query::default()).photos.remove(0);
+    assert!(!photo.path.starts_with(r"\\?") && !photo.folder.starts_with(r"\\?"), "{}", photo.path);
+    assert!(!s.library.folders().unwrap()[0].path.starts_with(r"\\?"));
+    // 界面给回来的路径用的是 `/` / The front end hands paths back with `/`.
+    s.library.choose("name:robin", Some(Path::new(&photo.path.replace('\\', "/")))).unwrap();
+    assert!(s.list("name:robin", &Query::default()).photos[0].chosen);
 }

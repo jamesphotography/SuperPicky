@@ -217,6 +217,14 @@ struct Folder {
     culled_ms: i64,
 }
 
+/// 总库里统一的路径写法：和 [`normal`] 一样唯一，但不带 Windows 的 `\\?\` 前缀。这些路径会交给界面、引擎
+/// 和外部程序，带前缀就和它们手里的对不上。
+/// How the library writes paths: one spelling each, like [`normal`], but without the `\\?\` Windows adds. They go
+/// to the front end, the engine and other programs, where a prefixed path would match nothing.
+fn plain(path: &Path) -> PathBuf {
+    crate::launch_open::strip_verbatim(normal(path))
+}
+
 impl Library {
     /// `ref_path`：鸟名对照库，打不开也能用，只是中英文名各算各的。
     /// `ref_path`: the species names; without them a bird's two names count apart.
@@ -239,7 +247,7 @@ impl Library {
     /// 让总库里这个文件夹与它的 `report.db` 一致；没变化时只看一眼文件时间。
     /// Brings one folder in line with its `report.db`; when nothing changed it only looks at the file.
     pub fn sync(&self, dir: &Path) -> Result<Synced, String> {
-        let dir = normal(dir);
+        let dir = plain(dir);
         let path = text(&dir);
         let known: Option<(i64, String)> = self
             .db()
@@ -598,7 +606,7 @@ impl Library {
     /// 一张照片在总库里的位置：文件夹编号和文件名 / Where a photo is listed: folder id and stem.
     fn find(&self, path: &Path) -> Option<(i64, String)> {
         let stem = crate::superpicky::stem_key(&text(path));
-        let path = normal(path);
+        let path = plain(path);
         let folders = self.folder_rows().ok()?;
         // 选片文件夹可以套着，取最里面的 / Culled folders may nest: the innermost counts.
         let folder = folders.iter().filter(|f| path.starts_with(&f.path)).max_by_key(|f| f.path.components().count())?;
