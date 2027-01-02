@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ArtworkItem, RegionInfo } from "./atlasApi";
-import { byTime, DEFAULT_REEL, moveWork, parseReelOptions, placeShot, REEL_MAX, reelAt, reelSeconds, reelTitle, REEL_STYLES, stillAt, toggleWork } from "./reel";
+import { byTime, DEFAULT_REEL, moveWork, parseReelOptions, placeShot, REEL_MAX, reelAt, reelSeconds, reelTitle, REEL_STYLES, splitTitle, stillAt, toggleWork, wallTiles } from "./reel";
 
 const regions = [
   { code: "AU", parent: null, nameEn: "Australia", nameZh: "澳大利亚" },
@@ -107,3 +107,37 @@ it("remembers the choices of a reel, and mends what makes no sense", () => {
   for (const bad of [null, "{", "3", "null"]) expect(parseReelOptions(bad)).toEqual(DEFAULT_REEL);
   expect(parseReelOptions('{"style":"opera","shape":"round","size":"small","show":{"date":"no"}}')).toEqual({ ...DEFAULT_REEL, size: "small" });
 });
+
+describe("a wall of photos", () => {
+  const sizes = Array.from({ length: 20 }, (_, i) => (i % 3 ? { width: 2048, height: 1365 } : { width: 1365, height: 2048 }));
+  it.each([5, 12, 20])("holds all %i photos whole, apart and filling the frame well", (n) => {
+    for (const [w, h] of [[1080, 1920], [1080, 1440], [1920, 1080]]) {
+      const { tiles, height } = wallTiles(sizes.slice(0, n), w, h, 12);
+      expect(tiles).toHaveLength(n);
+      tiles.forEach((a, i) => {
+        expect(a.w / a.h).toBeCloseTo(sizes[i].width / sizes[i].height);
+        expect(a.x >= -0.01 && a.y >= -0.01 && a.x + a.w <= w + 0.01 && a.y + a.h <= height + 0.01).toBe(true);
+        tiles.slice(i + 1).forEach((b) => expect(a.x + a.w <= b.x + 0.01 || b.x + b.w <= a.x + 0.01 || a.y + a.h <= b.y + 0.01 || b.y + b.h <= a.y + 0.01).toBe(true));
+      });
+      const k = Math.min(1, h / height);
+      expect((w * k * height * k) / (w * h)).toBeGreaterThan(0.5);
+    }
+  });
+  it("puts each photo next to the one shown before it", () => {
+    const { tiles } = wallTiles(Array.from({ length: 12 }, () => ({ width: 3, height: 2 })), 1080, 1920, 12);
+    tiles.slice(1).forEach((b, i) => {
+      const a = tiles[i];
+      // 换行时就在正下方，不用横穿整面墙 / A new row starts right below, not across the whole wall.
+      expect(Math.abs(b.x - a.x) + Math.abs(b.y - a.y)).toBeLessThan(a.w + a.h + 20);
+    });
+  });
+});
+
+it.each([
+  ["2026 年拍鸟回顾", "2026", "拍鸟回顾"],
+  ["2026 in birds", "2026", "in birds"],
+  ["2024–2026 · 北领地", "2024–2026", "北领地"],
+  ["2026", "2026", ""],
+  ["我的生命树", "", "我的生命树"],
+  ["20260101 晨拍", "", "20260101 晨拍"],
+])("sets the year of %s apart", (title, figure, rest) => expect(splitTitle(title)).toEqual({ figure, rest }));

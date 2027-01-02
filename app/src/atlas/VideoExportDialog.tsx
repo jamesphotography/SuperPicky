@@ -10,7 +10,7 @@ import { localDay } from "./openingPlan";
 import { loadIcon, VideoPainter, type VideoSource } from "./openingVideo";
 import { cardFileName } from "./shareCard";
 import { VideoDialog } from "./VideoDialog";
-import type { MakeFrames, VideoShape } from "./videoEncode";
+import { shapeName, type MakeFrames, type VideoShape } from "./videoEncode";
 
 interface Props {
   data: OpeningData;
@@ -47,7 +47,7 @@ export function VideoExportDialog({ data, regions, heading, onClose }: Props) {
     () => source && ((canvas, density) => new VideoPainter(canvas, source, { shape, details, credit, title }, density)),
     [source, shape, details, credit, title],
   );
-  const name = [title || `${t("atlas.title")}-${localDay(new Date())}`, shape === "portrait" ? t("atlas.video.portrait") : ""];
+  const name = [title || `${t("atlas.title")}-${localDay(new Date())}`, shapeName(shape, t)];
 
   return (
     <VideoDialog

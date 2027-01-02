@@ -22,7 +22,7 @@ const look = (over: Partial<ReelLook> = {}): ReelLook => ({
 });
 const meet = (a: Rect, b: Rect) => a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5;
 
-const frames = (["landscape", "portrait"] as const).flatMap((shape) => REEL_STYLES.map((style) => [style, shape] as const));
+const frames = (["landscape", "portrait", "threeFour"] as const).flatMap((shape) => REEL_STYLES.map((style) => [style, shape] as const));
 
 describe.each(frames)("%s, %s", (style, shape) => {
   const [w, h] = VIDEO_SIZE[shape];
@@ -54,13 +54,14 @@ describe.each(frames)("%s, %s", (style, shape) => {
     for (let i = 0; i < 5; i++) {
       note.sources.length = note.pictures.length = note.words.length = 0;
       painter.draw(stillAt(i, style));
-      expect(note.sources[note.sources.length - 1]).toBe(shots[i].photo);
-      const r = note.pictures[note.pictures.length - 1];
-      const fills = ["cinema", "quick"].includes(style) && shape === (i % 2 ? "portrait" : "landscape");
+      const last = note.sources.lastIndexOf(shots[i].photo);
+      expect(last).toBeGreaterThanOrEqual(0);
+      const r = note.pictures[last];
+      const fills = ["cinema", "quick"].includes(style) && (shape === "landscape") === !(i % 2);
       expect(r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h).toBe(!fills);
       expect(r.w / r.h).toBeCloseTo((shots[i].photo.width as number) / shots[i].photo.height);
-      // 装裱的两种，字不压照片 / In the two mounted styles no words lie on the photo.
-      if (style === "gallery" || style === "guide") note.words.forEach((a) => expect(meet(a, r), a.text).toBe(false));
+      // 除了铺满的两种，字都不压照片 / Only the two full-frame styles put words on the photo.
+      if (style !== "cinema" && style !== "quick") note.words.forEach((a) => expect(meet(a, r), a.text).toBe(false));
     }
   });
   it("writes nothing for what is missing", () => {
@@ -91,5 +92,17 @@ it("keeps the gallery's labels on the wall while it moves", () => {
     note.words.length = 0;
     painter.draw(t);
     expect(note.words.length && Math.min(...note.words.map((a) => a.alpha)), String(t)).toBe(1);
+  }
+});
+
+it.each(frames)("sets a year apart, with room for it (%s, %s)", (style, shape) => {
+  const [w, h] = VIDEO_SIZE[shape];
+  for (const photos of [shots, [...shots].reverse().slice(1)]) {
+    const note = notebook();
+    new ReelPainter(note.canvas, photos, shape, look({ style, size: "large", title: "2026 年在北领地拍到的鸟和它们的故事" })).draw(0.3);
+    const inline = style === "guide" && shape === "landscape";
+    expect(note.words.some((a) => a.text === "2026")).toBe(!inline);
+    for (const a of note.words) expect(a.x >= 0 && a.y >= 0 && a.x + a.w <= w + 0.5 && a.y + a.h <= (shape === "portrait" ? h * 0.86 : h), a.text).toBe(true);
+    note.words.forEach((a, i) => note.words.slice(i + 1).forEach((b) => expect(meet(a, b), `${a.text} × ${b.text}`).toBe(false)));
   }
 });

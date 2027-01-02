@@ -2,18 +2,18 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import clsx from "clsx";
-import { ChevronLeft, ChevronRight, RectangleHorizontal, RectangleVertical, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, RectangleHorizontal, RectangleVertical, StickyNote, Trash2 } from "lucide-react";
 import { ErrorBanner, IconButton, SegmentedControl, Switch } from "../ui";
 import { atlasThumbUrl, type ArtworkItem, type RegionInfo } from "./atlasApi";
 import { loadWork } from "./openingPictures";
 import { APP_NAME } from "./openingVideo";
-import { moveWork, parseReelOptions, REEL_MIN, REEL_STYLES, reelTitle, stillAt, type ReelOptions, type ReelShow, type ReelStyle } from "./reel";
+import { moveWork, parseReelOptions, REEL_MIN, REEL_STYLES, reelTitle, sampleAt, stillAt, type ReelOptions, type ReelShow, type ReelStyle } from "./reel";
 import { ReelPainter } from "./reelPaint";
 import { cardFileName, singleWords } from "./shareCard";
 import { AuthorField, FIELD, TextControls } from "./TextControls";
 import { useShareText } from "./useShareText";
 import { VideoDialog } from "./VideoDialog";
-import { VIDEO_SIZE, type MakeFrames, type VideoShape } from "./videoEncode";
+import { shapeName, VIDEO_SIZE, type MakeFrames, type VideoShape } from "./videoEncode";
 
 interface Props {
   /** 按播放顺序 / In the order they are shown. */
@@ -190,7 +190,7 @@ export function ReelDialog({ works, regions, year, onWorks, onClose }: Props) {
       shape={options.shape}
       make={make}
       stuck={stuck}
-      fileName={cardFileName([title, options.shape === "portrait" ? t("atlas.video.portrait") : ""], "mp4")}
+      fileName={cardFileName([title, shapeName(options.shape, t)], "mp4")}
       onLeave={() => void text.keepAuthor()}
       seek={seek}
       side={(busy) => (
@@ -198,7 +198,7 @@ export function ReelDialog({ works, regions, year, onWorks, onClose }: Props) {
           {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
           <section className="flex flex-col gap-2">
             <h3 className="text-xs font-semibold text-text-secondary">{t("atlas.share.style")}</h3>
-            <div role="radiogroup" aria-label={t("atlas.share.style")} className="grid grid-cols-2 gap-2">
+            <div role="radiogroup" aria-label={t("atlas.share.style")} className="grid grid-cols-3 gap-2">
               {REEL_STYLES.map((style) => (
                 <button
                   key={style}
@@ -212,14 +212,14 @@ export function ReelDialog({ works, regions, year, onWorks, onClose }: Props) {
                     setSeek({ t: at < 0 ? 0 : stillAt(at, style) });
                   }}
                   className={clsx(
-                    "flex flex-col items-center gap-1.5 rounded-lg border p-2 text-xs transition-colors",
+                    "flex flex-col items-center gap-1.5 rounded-lg border p-1.5 text-xs transition-colors",
                     style === options.style
                       ? "border-accent bg-accent/10 text-text-primary"
                       : "border-border-color text-text-secondary hover:border-accent/60",
                   )}
                 >
                   <span className="flex h-24 w-full items-center justify-center">
-                    {makers && <Still make={makers[style]} t={stillAt(0, style)} shape={options.shape} />}
+                    {makers && <Still make={makers[style]} t={sampleAt(style)} shape={options.shape} />}
                   </span>
                   {t(`atlas.reel.${style}`)}
                 </button>
@@ -231,6 +231,7 @@ export function ReelDialog({ works, regions, year, onWorks, onClose }: Props) {
             onChange={(shape) => !busy && change({ shape })}
             options={[
               { id: "portrait", label: t("atlas.video.portrait"), icon: RectangleVertical },
+              { id: "threeFour", label: t("atlas.video.threeFour"), icon: StickyNote },
               { id: "landscape", label: t("atlas.video.landscape"), icon: RectangleHorizontal },
             ]}
           />

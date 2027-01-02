@@ -6,8 +6,15 @@
  * H.264 encoder (WebCodecs) and put into a file. The culling engine takes no part; both systems share
  * this code.
  */
-export type VideoShape = "landscape" | "portrait";
-export const VIDEO_SIZE: Record<VideoShape, [number, number]> = { landscape: [1920, 1080], portrait: [1080, 1920] };
+import type { TFunction } from "i18next";
+
+/** 文件名里的画幅；横屏不写 / The shape as part of a file name; landscape goes without. */
+export const shapeName = (shape: VideoShape, t: TFunction) =>
+  shape === "portrait" ? t("atlas.video.portrait") : shape === "threeFour" ? "3x4" : "";
+
+/** threeFour 是 3:4，图文平台常用 / `threeFour` is 3:4, as photo-sharing feeds like it. */
+export type VideoShape = "landscape" | "portrait" | "threeFour";
+export const VIDEO_SIZE: Record<VideoShape, [number, number]> = { landscape: [1920, 1080], portrait: [1080, 1920], threeFour: [1080, 1440] };
 const FPS = 30;
 const BITRATE = 16_000_000;
 
