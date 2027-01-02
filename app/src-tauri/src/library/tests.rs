@@ -25,7 +25,7 @@ impl Setup {
         let root = normal(&root);
         let conn = Connection::open(root.join(".superpicky").join("report.db")).unwrap();
         conn.execute_batch(TABLE).unwrap();
-        Day { root, conn }
+        Day { root, conn: Some(conn) }
     }
 
     fn sync(&self, day: &Day) -> Synced {
@@ -52,14 +52,14 @@ impl Setup {
 
 struct Day {
     root: PathBuf,
-    conn: Connection,
+    conn: Option<Connection>,
 }
 
 impl Day {
     /// 越锐利分数越高，其余相同 / The sharper the better; all else is equal.
     fn add(&self, stem: &str, species: &str, sharp: f64, burst: Option<i64>) {
         std::fs::write(self.root.join(format!("{stem}.NEF")), b"raw").unwrap();
-        self.conn
+        self.conn()
             .execute(
                 "INSERT INTO photos VALUES (?1,1,2,0.9,?3,0.9,0.5,0.9,5.0,400,0,'GOOD',NULL,?2,92.0,?4,?5,'Z 9',?6)",
                 params![stem, species, sharp, burst, format!("2026:10:10 07:{stem}:00"), format!("{stem}.NEF")],
@@ -68,7 +68,19 @@ impl Day {
     }
 
     fn run(&self, sql: &str) {
-        self.conn.execute_batch(sql).unwrap();
+        self.conn().execute_batch(sql).unwrap();
+    }
+
+    fn conn(&self) -> &Connection {
+        self.conn.as_ref().expect("closed")
+    }
+
+    /// 引擎已经退出。Windows 上文件还开着就不能移动或删除文件夹，所以移动之前先关；
+    /// 总库若占着 `report.db` 不放，那里也会失败。
+    /// The engine has quit. Windows refuses to move or delete a folder with an open file, so close
+    /// before doing so; it would fail there too if the library kept `report.db` open.
+    fn close(&mut self) {
+        self.conn = None;
     }
 }
 
@@ -94,18 +106,20 @@ fn a_folder_is_recorded_again_only_when_its_results_change() {
 #[test]
 fn a_reset_folder_is_forgotten_but_an_unplugged_one_is_kept() {
     let s = Setup::new();
-    let day = s.day("day");
+    let mut day = s.day("day");
     day.add("01", "Robin", 500.0, None);
     s.sync(&day);
+    day.close();
     std::fs::remove_dir_all(day.root.join(".superpicky")).unwrap();
     assert_eq!(s.sync(&day), Synced::Forgotten);
     assert!(s.library.folders().unwrap().is_empty() && s.species().is_empty());
     // Never culled: nothing to do.
     assert_eq!(s.sync(&day), Synced::NotCulled);
 
-    let away = s.day("away");
+    let mut away = s.day("away");
     away.add("01", "Robin", 500.0, None);
     s.sync(&away);
+    away.close();
     std::fs::rename(&away.root, s.dir.path().join("elsewhere")).unwrap();
     assert_eq!(s.sync(&away), Synced::Unreachable);
     assert_eq!(s.library.folders().unwrap().len(), 1);
@@ -172,7 +186,7 @@ fn intervals_cross_midnight_and_leap_days() {
 #[test]
 fn a_copy_of_a_folder_does_not_count_twice() {
     let s = Setup::new();
-    let (old, new) = (s.day("old"), s.day("new"));
+    let (old, mut new) = (s.day("old"), s.day("new"));
     old.add("01", "Wren", 500.0, None);
     new.add("01", "Robin", 500.0, None);
     s.sync(&old);
@@ -180,6 +194,7 @@ fn a_copy_of_a_folder_does_not_count_twice() {
     s.library.db().execute("UPDATE folder SET culled_ms = id", []).unwrap();
     assert_eq!(s.species(), [("name:robin".to_string(), 1, 1)]);
     // The newer copy is gone, so the one still there is used.
+    new.close();
     std::fs::remove_dir_all(&new.root).unwrap();
     assert_eq!(s.species(), [("name:wren".to_string(), 1, 1)]);
 }
